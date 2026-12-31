@@ -139,13 +139,13 @@ export async function latestCloudBundle(did: string): Promise<{ version: string;
   return latestCloudBundleOrThrow(did).catch(() => undefined);
 }
 
-/** latestCloudBundle, but only "not-found" or a build without a hash gives undefined. Other errors throw. */
+/** latestCloudBundle, but a cloud that couldn't answer throws: undefined only when it holds no build of `did` to name, or this Alto has no cloud. */
 export async function latestCloudBundleOrThrow(did: string): Promise<{ version: string; build?: number; hash: string; did?: string } | undefined> {
   try {
     const latest = await cloudJson<{ version: string; build?: number; hash?: string; did?: string }>(`/bundles/${encodeURIComponent(did)}/latest`);
     return latest.hash ? { ...latest, hash: latest.hash } : undefined;
   } catch (e) {
-    if (e instanceof CloudError && e.code === "not-found") return undefined;
+    if (e instanceof CloudError && (e.code === "not-found" || e.code === "no-cloud")) return undefined;
     throw e;
   }
 }

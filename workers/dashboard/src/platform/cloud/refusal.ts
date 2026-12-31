@@ -9,12 +9,12 @@ import { ShellError } from "../telemetry/shell-error";
 export const saidNo = (status: number): boolean => (status < 500 ? status !== 408 && status !== 429 : status === 501 || status === 507);
 
 /**
- * Whether an answer that isn't the JSON asked for says this Alto has no cloud (or sign-in) at all.
- * It has a page of its own at that address, nothing there, or the server says so.
- * Any other error is a moment's (a deploy, too many requests).
+ * Whether an answer that isn't what was asked for says that this Alto has no cloud (or sign-in) at all: its code does, or
+ * without one it is a page of its own at that address (2xx) or nothing there (404). Any other error is a moment's (a
+ * deploy, too many requests).
  */
 export const noneHere = (status: number, error?: unknown): boolean =>
-  (status >= 200 && status < 300) || status === 404 || error === "sign-in-not-configured";
+  typeof error === "string" ? error === "no-cloud" || error === "sign-in-not-configured" : (status >= 200 && status < 300) || status === 404;
 
 /**
  * Whether an answer says nothing of what became of a call: its server broke off under it (a deploy: cutAnswer; an error

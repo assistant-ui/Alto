@@ -73,15 +73,13 @@ export const readSoon = <T>(path: string, then = "Reload the page to try again."
     return cloudAnswer<T>(res, false);
   });
 
-/** The JSON of `res`, or a thrown refusal. A body cut off partway is no answer. `changes`: whether the call changes anything, so that no word of what became of it is a lost answer. */
+/** The JSON of `res`, or its refusal, thrown ("no-cloud": this Alto has none). A body cut off partway is no answer. `changes`: whether the call changes anything, so that no word of what became of it is a lost answer. */
 export async function cloudAnswer<T>(res: Response, changes: boolean): Promise<T> {
-  const type = res.headers.get("content-type") ?? "";
-  // Without JSON, the status tells us whether there's no cloud here or we can't reach it just now.
-  if (!type.includes("json")) throw new CloudError(noneHere(res.status) ? "unavailable" : "unreachable", `The Alto cloud didn't answer as expected (${res.status}). Try again.`, {}, false, changes && brokeOff(res.status, null));
-  const body = (await res.json().catch(unanswered(changes))) as T;
-  if (!res.ok) {
-    const { code, message, answered } = readRefusal(res.status, body, "unreachable");
-    throw new CloudError(code, message, {}, answered && ([401, 403, 507].includes(res.status) || "for-all"), changes && brokeOff(res.status, body as { error?: unknown } | null));
-  }
-  return body;
+  const json = res.headers.get("content-type")?.includes("json");
+  const body = json ? (await res.json().catch(unanswered(changes))) as { error?: unknown } | null : null;
+  if (res.ok && json) return body as T;
+  if (noneHere(res.status, body?.error)) throw new CloudError("no-cloud", "The Alto cloud is not available here.");
+  if (!json) throw new CloudError("unreachable", `The Alto cloud didn't answer as expected (${res.status}). Try again.`, {}, false, changes && brokeOff(res.status, null));
+  const { code, message, answered } = readRefusal(res.status, body, "unreachable");
+  throw new CloudError(code, message, {}, answered && ([401, 403, 507].includes(res.status) || "for-all"), changes && brokeOff(res.status, body));
 }
