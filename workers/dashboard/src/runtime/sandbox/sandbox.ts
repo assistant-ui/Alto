@@ -839,7 +839,7 @@ export function launch(
         break;
       }
       case "alto:page-size": {
-        // An estimate of the page's height: its frame's height on paper (tailwind.css), kept only while higher than the frame.
+        // The page's height: its frame's height on paper (tailwind.css), kept only while higher than the frame.
         const height = (data as { height?: unknown }).height;
         if (embed || PRINTS_AS_SHOWN.has(app.bundleId) || typeof height !== "number" || !Number.isFinite(height) || height <= 0) break;
         if (height > iframe.clientHeight) iframe.style.setProperty("--page-height", `${Math.min(100_000, height)}px`);
