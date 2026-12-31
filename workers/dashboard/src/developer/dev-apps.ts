@@ -370,10 +370,12 @@ export async function listFiles(id: string) {
     .sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
-export async function deleteFile(id: string, path: string) {
+/** `over`: the text it had for whoever deletes it: where it says something else by now, it stays, with FileChanged. */
+export async function deleteFile(id: string, path: string, over?: string) {
   const p = normalizePath(path);
   await change(id, (app) => {
     if (!(p in app.files)) throw new Error(`No file ${p} in ${app.name}`);
+    if (over !== undefined && app.files[p] !== over) throw new FileChanged(app.files[p]!);
     const { [p]: _, ...rest } = app.files;
     app.files = rest;
     app.updatedAt = Date.now();
