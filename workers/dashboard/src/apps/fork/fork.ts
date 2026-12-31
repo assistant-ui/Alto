@@ -10,7 +10,6 @@ import { appWithBundleId, getApp, listApps } from "../records/store";
 import type { AppSummary, InstalledApp } from "../records/model";
 import { backendApp } from "../../runtime/backend/app";
 import { forkStep } from "../../runtime/live-workers/files";
-import { noAnswer } from "../../platform/cloud/refusal";
 import { CloudError } from "../../platform/cloud/request";
 import { driveChange } from "../../files/listing/cloud-cache";
 import { appBytes } from "../bundles/bytes";
@@ -142,7 +141,7 @@ export async function forkFiles(fromId: string, files: OwnedFile[], intoId: stri
   // The fork may be open already, on a start page that lists its files: it lists them again.
   notifyLiveFilesChanged();
   const said = [
-    failed && `${failed === files.length ? "No file could be forked" : `${failed} of ${files.length} files couldn't be forked`}: ${last instanceof TypeError ? noAnswer() : last instanceof Error ? last.message : String(last)}`,
+    failed && `${failed === files.length ? "No file could be forked" : `${failed} of ${files.length} files couldn't be forked`}: ${last instanceof Error ? last.message : String(last)}`,
     unsure.length && `No answer came for ${named(unsure)}: ${unsure.length === 1 ? "it" : "they"} may be copied all the same. Look before you try again.`,
   ].filter(Boolean);
   if (said.length) throw new Error(said.join(" "));
