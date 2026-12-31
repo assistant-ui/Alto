@@ -153,6 +153,9 @@ export function cleanPath(path: string): string | undefined {
   return segs.join("/");
 }
 
+/** Whether a symbolic link can hold `data`, the path it goes to. A file's text, edited or uploaded over a link, is a file: as a link it opens nowhere, and can fail the clone. */
+const isTarget = (data: Uint8Array) => data.length > 0 && data.length < 1024 && !data.includes(0x0a) && !data.includes(0);
+
 export class Repo<F extends GitFs = GitFs> {
   /**
    * isomorphic-git's cache: each pack it read, whole, and its index parsed, until reset(). The server resets it after
@@ -469,7 +472,8 @@ export class Repo<F extends GitFs = GitFs> {
       if (data instanceof Uint8Array) oid = await git.writeBlob({ fs: this.fs, gitdir: GITDIR, blob: data });
       else if ((await this.typeOf(data.oid)) === "blob") oid = data.oid;
       else throw new Error(`No uploaded file ${data.oid} for ${name}.`);
-      entries.set(name, { mode: had?.type === "blob" ? had.mode : "100644", path: name, oid, type: "blob" });
+      const file = had?.type !== "blob" || (had.mode === "120000" && !isTarget(data instanceof Uint8Array ? data : await this.readBlob(oid)));
+      entries.set(name, { mode: file ? "100644" : had.mode, path: name, oid, type: "blob" });
     }
     if (!entries.size) return undefined;
     return this.putTree([...entries.values()]);
