@@ -65,8 +65,9 @@ export class Calendar extends DurableObject {
     if (!Number.isFinite(instant(at))) throw new GoogleError("invalid", "Give the invite's start time.");
     const from = instant(start);
     const to = instant(end);
-    if (!(to > from && to - from <= 48 * 60 * 60_000)) {
-      throw new GoogleError("invalid", "Give a calendar window of at most 48 hours.");
+    // The page's two local days: a clock change adds up to 2 hours (Antarctica/Troll).
+    if (!(to > from && to - from <= 50 * 60 * 60_000)) {
+      throw new GoogleError("invalid", "Give a calendar window of at most two days.");
     }
 
     // The file's OAuth handle can give a viewer a token too. Only use it after checking who they are.
