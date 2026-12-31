@@ -10,52 +10,19 @@
 // in without one.
 import { DurableObject } from "cloudflare:workers";
 import { fileEvents } from "@alto-os/sdk/statewire";
-import type { StatewireHost } from "statewire/host";
-import type { Doc } from "../../shared/doc";
+import { ChangedSoon } from "../../../shared/changed-soon";
 import { docsHost, Store } from "./host";
-
-/** The least time between two `changed` events of the page's: the page edits as a person types. */
-const CHANGED_MS = 1000;
 
 export class Docs extends DurableObject {
   #doc = new Store((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray());
   /** The file's MCP events, kept in its SQLite: made with the file, so none is lost before the host is built. */
   #events = fileEvents(this.ctx.storage.sql);
   #host: ((request: Request) => Promise<Response>) | undefined;
-  #told = 0;
-  #later: ReturnType<typeof setTimeout> | undefined;
-
-  /** `changed`: an agent's edit at once, told apart as its own; the page's at once after a quiet second, else once the second is up. */
-  #changed(doc: Doc, by: StatewireHost.Caller): void {
-    const tell = (from?: StatewireHost.Caller) => {
-      this.#told = Date.now();
-      this.#events.emit("changed", { title: doc.title, blocks: doc.order.length }, from);
-    };
-    const wait = this.#told + CHANGED_MS - Date.now();
-    if (by.connection?.endpoint === "mcp" || wait <= 0) tell(by);
-    else
-      this.#later ??= setTimeout(() => {
-        this.#later = undefined;
-        tell();
-      }, wait);
-  }
-
-  /** `work`'s rows, all or none. Where none, nobody is told later of a change that isn't there. */
-  #whole<T>(work: () => T): T {
-    const [told, later] = [this.#told, this.#later];
-    try {
-      return this.ctx.storage.transactionSync(work);
-    } catch (e) {
-      if (this.#later !== later) clearTimeout(this.#later);
-      this.#told = told;
-      this.#later = later;
-      throw e;
-    }
-  }
+  #soon = new ChangedSoon(this.#events, (work) => this.ctx.storage.transactionSync(work));
 
   /** The file's Statewire host, built on its first request (env.alto is ready then). */
   #serve(request: Request): Promise<Response> {
-    this.#host ??= docsHost({ doc: this.#doc, events: this.#events, changed: (doc, by) => this.#changed(doc, by), atomic: (work) => this.#whole(work) }, this.env, this.ctx.storage.sql);
+    this.#host ??= docsHost({ doc: this.#doc, events: this.#events, changed: (doc, by) => this.#soon.changed(() => ({ title: doc.title, blocks: doc.order.length }), by), atomic: (work) => this.#soon.atomic(work) }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 
