@@ -105,6 +105,12 @@ while read -r _ local_sha remote_ref remote_sha; do
   if ! git diff --quiet "$remote_sha" "$local_sha" -- packages/ui apps/kit/src apps/registry 2>/dev/null; then
     node apps/registry/check.ts & track_check
   fi
+  # The working tree's: an app's MCP tools that change something say whether they take a name they don't know.
+  # Only the apps this push touches: with no name it asks them all.
+  touched=$(git diff --name-only --no-renames "$remote_sha" "$local_sha" -- apps | cut -d/ -f2 | sort -u)
+  if [ -n "$touched" ]; then
+    node scripts/checks/open-schemas.mjs $touched & track_check
+  fi
   # Dev ports: each app's 10xxx numbers, once per app, named by more than one.
   ports=$(search -owE '10[0-9]{3}' ':(glob)apps/*/vite.config.ts') || status=1
   for port in $(echo "$ports" | sort -u | cut -d: -f2 | sort | uniq -d); do

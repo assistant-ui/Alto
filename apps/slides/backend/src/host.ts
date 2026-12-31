@@ -315,12 +315,12 @@ const SlidesHost = resource((file: SlidesFile) => {
           };
         },
       }),
-      write: tool({
+      write: elsewhere({ slides: "write takes the whole deck, as text. set_slide changes one slide." }, tool({
         description: `Replaces the whole deck, up to ${MAX_CHARS} characters. rev is the deck's revision, as read answers it (0 for a new one): where it has changed since, the write is refused (conflict), so read again. Answers the new revision.`,
-        parameters: { type: "object", properties: { text: { type: "string" }, rev: { type: "integer" } }, required: ["text", "rev"] },
+        parameters: { type: "object", properties: { text: { type: "string" }, rev: { type: "integer" } }, required: ["text", "rev"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: ({ text, rev }, { caller }) => commands.as(asAgent(caller)).write(text, rev),
-      }),
+      })),
       set_slide: elsewhere({ title: "A slide's title is its first heading, in markdown." }, tool({
         description: "Replaces one slide's Markdown, by its number (1 is the first) and the rev read answered for that slide. Refused where another slide stands there by now, or this one has changed: the refusal has what is there, with its rev. Answers the slide's new rev, as slide_rev.",
         parameters: { type: "object", properties: { slide: { type: "integer" }, rev: { type: "string" }, markdown: { type: "string" } }, required: ["slide", "rev", "markdown"], additionalProperties: false },
@@ -345,7 +345,7 @@ const SlidesHost = resource((file: SlidesFile) => {
       }),
       remove_slide: tool({
         description: "Removes a slide, by its number (1 is the first) and the rev read answered for that slide. Refused where another slide stands there by now, or this one has changed: the refusal has what is there, with its rev. The slides after it move up by one; their revs stay, but for slides with the same text.",
-        parameters: { type: "object", properties: { slide: { type: "integer" }, rev: { type: "string" } }, required: ["slide", "rev"] },
+        parameters: { type: "object", properties: { slide: { type: "integer" }, rev: { type: "string" } }, required: ["slide", "rev"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ slide, rev }, { caller }) => {
           asRead(slide, rev);

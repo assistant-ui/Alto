@@ -123,7 +123,7 @@ export class Doc extends DurableObject<Env> {
               }),
               write: tool({
                 description: `Replaces the whole text, up to ${MAX_BYTES / 1024} KB. The call itself is at most 1 MB, and quotes and line breaks take twice the room in it. rev is the revision read answered: once the document has moved past it, the write is refused (conflict), so read again. Answers the new revision.`,
-                parameters: { type: "object", properties: { text: { type: "string" }, rev: { type: "integer" } }, required: ["text", "rev"] },
+                parameters: { type: "object", properties: { text: { type: "string" }, rev: { type: "integer" } }, required: ["text", "rev"], additionalProperties: false },
                 annotations: { destructiveHint: true },
                 execute: ({ text, rev }, { caller }) => {
                   if (!canWrite(rolesOf(caller))) throw new StatewireReject("Only the document's owner and editors change it.", { code: "forbidden" });
@@ -134,7 +134,7 @@ export class Doc extends DurableObject<Env> {
               }),
               edit: tool({
                 description: "Replaces one piece of the document's text as it is now: `old_text`, which is in it exactly once, becomes `new_text`. For a small change, in place of writing the whole of it again; it takes no rev, and answers none: read has the one for a write after it. The same edit sent again right after isn't made twice, and answers `already`.",
-                parameters: { type: "object", properties: PIECES, required: ["old_text", "new_text"] },
+                parameters: { type: "object", properties: PIECES, required: ["old_text", "new_text"], additionalProperties: false },
                 annotations: { idempotentHint: true },
                 execute: (pieces, { caller }) => {
                   if (!canWrite(rolesOf(caller))) throw new StatewireReject("Only the document's owner and editors change it.", { code: "forbidden" });

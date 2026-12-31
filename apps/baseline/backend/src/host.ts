@@ -243,12 +243,12 @@ const BaselineHost = resource((file: BaselineFile) => {
       }),
       add: tool({
         description: `Adds a note, up to ${MAX_CHARS} characters. Answers its id, and its rev, which change and remove ask for.`,
-        parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+        parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false },
         execute: async ({ text }, { caller }) => ({ ...(await commands.as(caller).add(text, null, null, true)), rev: revOf({ text: words(text) }) }),
       }),
       change: tool({
         description: `Changes what a note says, by its id. Send all of its new text, up to ${MAX_CHARS} characters, and the rev list, add or change answered for it. Refused where somebody has changed it since, with what it says now. Answers its id and new rev.`,
-        parameters: { type: "object", properties: { id: { type: "integer" }, text: { type: "string" }, rev: { type: "string" } }, required: ["id", "text", "rev"] },
+        parameters: { type: "object", properties: { id: { type: "integer" }, text: { type: "string" }, rev: { type: "string" } }, required: ["id", "text", "rev"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ id, text, rev }, { caller }) => {
           asRead(id, rev, text);
@@ -264,13 +264,13 @@ const BaselineHost = resource((file: BaselineFile) => {
       }),
       move: tool({
         description: "Moves a note on the wall by its id: right after the note `under`, or to the top without it.",
-        parameters: { type: "object", properties: { id: { type: "integer" }, under: { type: "integer" } }, required: ["id"] },
+        parameters: { type: "object", properties: { id: { type: "integer" }, under: { type: "integer" } }, required: ["id"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ id, under }, { caller }) => commands.as(caller).move(id, under ?? null),
       }),
       remove: tool({
         description: "Removes a note by its id. rev: the one list, add or change answered for it. Refused where somebody has changed it since, with what it says now.",
-        parameters: { type: "object", properties: { id: { type: "integer" }, rev: { type: "string" } }, required: ["id", "rev"] },
+        parameters: { type: "object", properties: { id: { type: "integer" }, rev: { type: "string" } }, required: ["id", "rev"], additionalProperties: false },
         annotations: { destructiveHint: true, idempotentHint: true },
         execute: ({ id, rev }, { caller }) => {
           asRead(id, rev);

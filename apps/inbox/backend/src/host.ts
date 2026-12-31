@@ -344,7 +344,7 @@ const InboxHost = resource((file: InboxFile) => {
       }),
       reply: tool({
         description: `Answers in one of your threads, up to ${MAX_CHARS} characters: { thread, text, replyTo?: the message you answer, id?: your own id for it, so a retry adds nothing }. Answers its id.`,
-        parameters: { type: "object", properties: { thread: { type: "string" }, text: { type: "string" }, replyTo: { type: "string" }, id: { type: "string" } }, required: ["thread", "text"] },
+        parameters: { type: "object", properties: { thread: { type: "string" }, text: { type: "string" }, replyTo: { type: "string" }, id: { type: "string" } }, required: ["thread", "text"], additionalProperties: false },
         execute: ({ thread, text, replyTo, id }, { caller }) => commands.as(caller).reply(thread, id ?? crypto.randomUUID(), text, replyTo),
       }),
     },

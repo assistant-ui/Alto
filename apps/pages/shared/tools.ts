@@ -25,6 +25,8 @@ const BLOCK = {
     icon: { type: "string", description: 'A callout\'s icon (kind callout): one emoji, or a glyph by its name as "glyph:idea", of the names the page\'s icon takes. Without it, the mark of a note.' },
   },
   required: ["id", "kind"],
+  // strayField refuses another name, in words of its own.
+  additionalProperties: true,
 } as const;
 
 export const READ = {
@@ -58,6 +60,7 @@ export const RESOLVE = {
       resolved: { type: "boolean", description: "true settles it, false opens it again." },
     },
     required: ["id", "resolved"],
+    additionalProperties: false,
   },
 };
 
@@ -94,5 +97,6 @@ export const EDIT = {
       fileRevs: { type: "object", additionalProperties: { type: "string" }, description: "The rev of each file in files that is there already, by its path, as read or edit answered it." },
       files: { type: "object", additionalProperties: { type: ["string", "null"] }, description: `Files of a sandbox page that are new or changed, each whole by its path, or null to take it away: { "button.tsx": "export function Button…", "styles.css": "…" }. A page's first file makes it a sandbox page. At most ${PROJECT.files} files of ${MAX.text} characters, ${PROJECT.chars} in all. They import each other by path ("./button"), and react, react-dom, @ui-sdk/react/<part>, @hugeicons/react and @hugeicons/core-free-icons.` },
     },
+    additionalProperties: false,
   },
 };

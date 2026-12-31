@@ -154,7 +154,7 @@ const PreviewHost = resource((file: PreviewFile) => {
       }),
       write: tool({
         description: `Puts a text or a table here, in place of what is there, which is gone for everyone on the file. name's extension picks the viewer: notes.md, data.csv, main.py. Up to 1 MB. \`rev\`: the one read or write answered for what is there, or info where it is no text; none where nothing is. Refused where somebody has put another there since, with what that is. Answers what is there now, with its rev.`,
-        parameters: { type: "object", properties: { name: { type: "string" }, text: { type: "string" }, rev: { type: "string" } }, required: ["name", "text"] },
+        parameters: { type: "object", properties: { name: { type: "string" }, text: { type: "string" }, rev: { type: "string" } }, required: ["name", "text"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ name, text, rev }: { name: string; text: string; rev?: string }, { caller }) => {
           const kind = kindOf(nameOf(name), "");
@@ -177,7 +177,7 @@ const PreviewHost = resource((file: PreviewFile) => {
       }),
       rename: tool({
         description: "Renames the original. Its extension picks the viewer, so keep it.",
-        parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+        parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ name }: { name: string }, { caller }) => commands.as(caller).rename(name),
       }),
