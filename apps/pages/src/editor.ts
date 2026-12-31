@@ -1230,28 +1230,27 @@ export class Editor {
     return { from, to, collapsed: samePos(from, to) };
   }
 
-  /** Each block a range is in, with the part of its text that is in it. Not one at either end with nothing of it selected: a triple click in Chrome ends at the start of the next block. */
+  /**
+   * A selection without a block at either end that nothing of is selected: a triple click in Chrome ends at the start of the next block,
+   * as Shift and an arrow do. What works on the blocks selected goes by this.
+   */
+  #tight(sel: Sel): Sel {
+    const { from, to } = this.#range(sel);
+    let [i, j] = [this.#index(from.id), this.#index(to.id)];
+    const [first, last] = [i, j];
+    if (i < j && to.at === 0) j--;
+    if (i < j && from.at > 0 && from.at === len(this.blocks[i]!)) i++;
+    if (i === first && j === last) return sel;
+    const start = i === first ? from : { id: this.blocks[i]!.id, at: 0 };
+    const end = j === last ? to : { id: this.blocks[j]!.id, at: len(this.blocks[j]!) };
+    return from === sel.anchor ? { anchor: start, focus: end } : { anchor: end, focus: start };
+  }
+
+  /** Each block a range touches, with the part of its text that is in it. */
   #parts({ from, to }: { from: Pos; to: Pos }): { b: Block; from: number; to: number }[] {
     const i = this.#index(from.id);
     const j = this.#index(to.id);
-    const parts = this.blocks.slice(i, j + 1).map((b, k) => ({ b, from: k ? 0 : from.at, to: i + k === j ? to.at : len(b) }));
-    if (parts.length > 1 && to.at === 0) parts.pop();
-    if (parts.length > 1 && from.at > 0 && from.at === parts[0]!.to) parts.shift();
-    return parts;
-  }
-
-  /** For Tab in a list, give Lexical the same rows as chosen(), in the original selection direction. */
-  #listSelection(sel: Sel): Sel | undefined {
-    const range = this.#range(sel);
-    const parts = this.#parts(range);
-    const first = parts[0]!;
-    const last = parts.at(-1)!;
-    const forward = range.from === sel.anchor;
-    if (!LISTS.includes((forward ? last : first).b.kind)) return;
-    if (first.b.id === range.from.id && last.b.id === range.to.id) return sel;
-    const from = { id: first.b.id, at: first.from };
-    const to = { id: last.b.id, at: last.to };
-    return forward ? { anchor: from, focus: to } : { anchor: to, focus: from };
+    return this.blocks.slice(i, j + 1).map((b, k) => ({ b, from: k ? 0 : from.at, to: i + k === j ? to.at : len(b) }));
   }
 
   /** Where the selection is on the screen: its box, or the caret's. */
@@ -1285,7 +1284,7 @@ export class Editor {
     const sel = this.#sel();
     if (!sel) return undefined;
     const range = this.#range(sel);
-    const parts = this.#parts(range);
+    const parts = this.#parts(this.#range(this.#tight(sel)));
     if (!parts.length) return undefined;
     const ids = parts.map((p) => p.b.id);
     const kind = parts.every((p) => p.b.kind === parts[0]!.b.kind) ? parts[0]!.b.kind : undefined;
@@ -1890,23 +1889,22 @@ export class Editor {
       return;
     }
     const at = this.#at;
-    const b = at && this.#block(at.focus.id);
-    if (!at || !b) return;
-    if (key === "tab") {
+    if (key === "tab" && at) {
+      const sel = this.#tight(at);
+      const b = this.#block(sel.focus.id);
       // In code it is two spaces, in a list it sets the row in. Anywhere else it is the keyboard's way out of the page.
-      const list = this.#listSelection(at);
-      if (list) {
-        const command = e.shiftKey ? OUTDENT_CONTENT_COMMAND : INDENT_CONTENT_COMMAND;
+      if (b && CODES.includes(b.kind) && sel.anchor.id === b.id) return take(() => this.#indent(b, sel, e.shiftKey));
+      if (b && LISTS.includes(b.kind))
         return take(() =>
           this.#editor.update(() => {
-            if (list !== at && !this.#select(list)) return;
-            this.#editor.dispatchCommand(command, undefined);
+            if (sel !== at && !this.#select(sel)) return;
+            this.#editor.dispatchCommand(e.shiftKey ? OUTDENT_CONTENT_COMMAND : INDENT_CONTENT_COMMAND, undefined);
           }),
         );
-      }
-      if (CODES.includes(b.kind)) return take(() => this.#editor.update(() => void $getSelection()?.insertText("  ")));
       return;
     }
+    const b = at && this.#block(at.focus.id);
+    if (!at || !b) return;
     const first = samePos(at.anchor, at.focus) && !this.#index(b.id);
     if (key === "arrowup" && !e.shiftKey && first) {
       const line = this.rect();
@@ -1915,6 +1913,22 @@ export class Editor {
     }
     // Backspace at the very start of a page that starts with plain text goes up to the title.
     if (key === "backspace" && first && !at.focus.at && b.kind === "text") take(() => this.#opts.onTop());
+  }
+
+  /** Two spaces at the caret in code, or before each line selected, whose words stay. `out` takes them off those lines. */
+  #indent(b: Block, sel: Sel, out: boolean) {
+    const { from, to, collapsed } = this.#range(sel);
+    if (collapsed && !out) return this.#editor.update(() => void $getSelection()?.insertText("  "));
+    const text = plain(runsOf(b));
+    const start = text.slice(0, from.at).lastIndexOf("\n") + 1;
+    // Not the line it only ends at the start of.
+    const end = text.indexOf("\n", collapsed ? to.at : to.at - 1);
+    const lines = text.slice(start, end < 0 ? text.length : end);
+    const now = out ? lines.replace(/^ {1,2}/gm, "") : lines.replace(/^(?=.)/gm, "  ");
+    if (now === lines) return;
+    const last = { id: b.id, at: Math.max(start, to.at + now.length - lines.length) };
+    const next = withRuns(b, [{ text: text.slice(0, start) + now + text.slice(start + lines.length), marks: 0 }]);
+    this.#rebuild(this.blocks.map((one) => (one === b ? next : one)), { anchor: collapsed ? last : { id: b.id, at: start }, focus: last });
   }
 
   /**
@@ -2263,6 +2277,11 @@ export class Editor {
 
   /** A link opens for a viewer's press, and with ⌘ for who can write, whose press puts the caret. It never takes the page away. */
   #click(e: MouseEvent) {
+    // A third click takes the one block: with the start of the next one, Delete, Cut and typing would join that to it. After the browser said what it selected.
+    if (e.detail === 3 && this.#editable) setTimeout(() => {
+      const sel = this.#at && this.#tight(this.#at);
+      if (sel && sel !== this.#at) this.#editor.update(() => void this.#select(sel), { discrete: true });
+    });
     const link = (e.target as HTMLElement).closest("a");
     if (!link) return;
     e.preventDefault();

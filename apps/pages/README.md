@@ -91,7 +91,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   its address when you copy, download, import or paste it.
 - **List indentation.** Tab indents the selected list rows and Shift+Tab moves
   them back out. If you triple-click a row, only that row moves, even when
-  the selection ends at the start of the next row or paragraph.
+  the selection ends at the start of the next row or paragraph. In a code
+  block Tab adds two spaces at the caret, or before each selected line, and
+  Shift+Tab takes them off.
   In Markdown copies, cuts and downloads, Pages removes
   the indentation shared by each group of consecutive list rows. Copy two
   sibling bullets without their parent and both start at the left edge.
