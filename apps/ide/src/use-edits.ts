@@ -176,11 +176,17 @@ export function useEdits(project: Writes) {
         coming.delete(id);
         return text;
       },
-      /** Removes a file by `remove`, and what is typed in it. `text`: what the project has; with a write of this page's on its way, it will have that. */
-      async remove(id: string, text: string, remove: (text: string) => Promise<unknown>) {
+      /** What the person has seen of a file as Remove asks about it: its text, and those of this page's own it may have by the answer. */
+      seen: ({ id, text }: File) => [text, ...(unsure.get(id) ?? []), writing.get(id)?.text, typed[id]?.text].filter((own) => own !== undefined),
+      /**
+       * Removes a file by `remove`, and what is typed in it. `text`: what the project has; with a write of this page's on its way, it will have that.
+       * Where that isn't among the texts it was `seen` with, somebody else changed it while Remove asked: what was seen goes along, so it stays.
+       */
+      async remove(id: string, text: string, seen: string[], remove: (text: string) => Promise<unknown>) {
         removing.add(id);
+        const now = writing.get(id)?.text ?? text;
         try {
-          await remove(writing.get(id)?.text ?? text);
+          await remove(seen.includes(now) ? now : seen[0]!);
         } finally {
           removing.delete(id);
         }
