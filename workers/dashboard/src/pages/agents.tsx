@@ -340,20 +340,25 @@ function GetMacApp({ mayAdd = false }: { mayAdd?: boolean }) {
   );
 }
 
-const AnotherMac = () => (
-  <section className="agents-get my-4 mx-0 p-5 rounded-lg bg-subtle text-ui leading-ui [&_h2]:m-0 [&_h2]:text-[length:15px] [&_h2]:font-book [&_p]:m-0" aria-labelledby="another-mac">
-    <h2 id="another-mac">Another Mac</h2>
-    <p className="mt-1! text-muted-foreground">To run agents on it, open alto-os.com/mac there, get Alto for Mac and sign in.</p>
+const SetUpCard = ({ id, title, children }: { id: string; title: string; children: ReactNode }) => (
+  <section className="agents-get my-4 mx-0 p-5 rounded-lg bg-subtle text-ui leading-ui [&_h2]:m-0 [&_h2]:text-[length:15px] [&_h2]:font-book [&_p]:m-0" aria-labelledby={id}>
+    <h2 id={id}>{title}</h2>
+    {children}
   </section>
+);
+
+const AnotherMac = () => (
+  <SetUpCard id="another-mac" title="Another Mac">
+    <p className="mt-1! text-muted-foreground">To run agents on it, open alto-os.com/mac there, get Alto for Mac and sign in.</p>
+  </SetUpCard>
 );
 
 /** How a Linux server becomes a host: one line, which asks for the rest there (Alto Agent Host's installer, at /linux). */
 const SetUpServer = () => (
-  <section className="agents-get my-4 mx-0 p-5 rounded-lg bg-subtle text-ui leading-ui [&_h2]:m-0 [&_h2]:text-[length:15px] [&_h2]:font-book [&_p]:m-0" aria-labelledby="set-up-server">
-    <h2 id="set-up-server">A Linux server</h2>
+  <SetUpCard id="set-up-server" title="A Linux server">
     <p className="mt-1! text-muted-foreground">Agents run there while your computer is off. In a terminal on it:</p>
     <p className="my-2! font-mono select-all [overflow-wrap:anywhere]">curl -fsSL https://alto-os.com/linux | sh</p>
-  </section>
+  </SetUpCard>
 );
 
 /**
