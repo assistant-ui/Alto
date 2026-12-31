@@ -24,7 +24,7 @@ import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import { BlueprintScreen } from "./blueprint-screen";
 import { HistoryScreen, VersionScreen } from "./history-screen";
-import { decider, Header, liveWorker, Page, plural, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
+import { decider, Header, isOwner, liveWorker, Page, plural, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
 import { ReviewScreen } from "./review-detail";
 import { ReviewRow, ReviewsScreen } from "./review-list";
 import type { Listed, Shown, Summary } from "./routes";
@@ -107,11 +107,11 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
           {unjudged.slice(0, 5).map((r) => (
             <ReviewRow key={r.id} r={r} />
           ))}
-          <Row to="/r" line={`${more ? `The newest ${reviews.length}` : unjudged.length > 5 ? `All ${reviews.length}` : "All"} reviews, and how often you agree`} />
+          <Row to="/r" line={`${more ? `The newest ${reviews.length}` : unjudged.length > 5 ? `All ${reviews.length}` : "All"} reviews, and how often ${isOwner() ? "you agree" : "the owner agrees"}`} />
         </Section>
       )}
       {back.length > 0 && (
-        <Section title="Sent back with your comment" quiet>
+        <Section title="Sent back with a comment" quiet>
           {back.map((p) => change(p, ` · waits for ${p.by}`))}
           {backMore && <Quiet className="my-2">{`Only the newest ${back.length} are here.`}</Quiet>}
         </Section>
