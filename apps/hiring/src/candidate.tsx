@@ -1,5 +1,5 @@
 // The card about one application, in another app (alto.card): what it takes to decide, live while it is open, and once it
-// is answered who it was about and what was decided. It names the application by its uid: which of the person's files it
+// is answered what was decided. It names the application by its uid: which of the person's files it
 // opens on isn't for it to say, and each has an A-3.
 import "./styles.css";
 import "./candidate.css";
@@ -18,10 +18,11 @@ import { DECIDE, STEPS, type Step } from "../shared/application";
 
 /** The file on this device. While the card is locked it answers `application` and nothing else. */
 let worker: LiveWorker | undefined;
-/** What the app around the card keeps with the answer: it outlives the application, which can be deleted for good. So nothing that was written about them, and nobody else's id. */
-type Kept = { uid: string; title: string; role: string };
-/** This page has told the app around it: what follows is the answered card. */
-let told = false;
+/** What the app around the card keeps with the answer: it outlives the application, which can be deleted for good. So nothing about the person, not even a name. */
+type Kept = { uid: string };
+/** When this page told the app around it. The answered card takes this one's place at once: still here after a while, the answer didn't arrive. */
+let toldAt = -Infinity;
+const ARRIVES_MS = 10_000;
 const EVERY_MS = 3000;
 
 function Buttons({ card, id }: { card: Card; id?: string }) {
@@ -50,8 +51,10 @@ function Buttons({ card, id }: { card: Card; id?: string }) {
   );
 }
 
+/** Not told where the browser has forgotten the press meanwhile (a slow connection): the SDK sends nothing then, and the card asks for another. */
 const tell = (step: Step) => {
-  told = true;
+  if (navigator.userActivation?.isActive === false) return;
+  toldAt = performance.now();
   alto.card.answer({ step });
 };
 
@@ -65,15 +68,9 @@ const Row = ({ children }: { children?: (step: Step) => { disabled: boolean; onC
   </div>
 );
 
-const Head = ({ title, role }: Pick<Kept, "title" | "role">) => (
-  <>
-    <h1>{showMarks(title)}</h1>
-    {role && <p className="role">{showMarks(role)}</p>}
-  </>
-);
-
 function Application({ card, id }: { card: Card; id?: string }) {
   const { title, role, note, waits, ended, decided, step, may } = card;
+  const told = performance.now() - toldAt < ARRIVES_MS;
   const open = !told && !ended && step !== "interview" && step !== "reject";
   // Decided with this very card, whose answer didn't arrive.
   const lost = !told && id !== undefined && decided?.request === id ? decided : undefined;
@@ -88,7 +85,8 @@ function Application({ card, id }: { card: Card; id?: string }) {
   else now = waits?.what ?? "Nobody has it";
   return (
     <main>
-      <Head title={title} role={role} />
+      <h1>{showMarks(title)}</h1>
+      {role && <p className="role">{showMarks(role)}</p>}
       <p className="now">{now}</p>
       {note && <p className="words">{showMarks(note)}</p>}
       {lost ? (
@@ -117,7 +115,7 @@ alto.card<"candidate", Kept | null, { step?: Step }>({
         const actor = (await alto.liveFile())?.actor;
         worker ??= actor ? await alto.liveWorkers.open(actor) : undefined;
         const one = worker ? await worker.call<Card | null>("application", entry?.id) : null;
-        show(one && { uid: one.uid, title: one.title, role: one.role });
+        show(one && { uid: one.uid });
         if (one) root.render(<Application card={one} id={card?.id} />);
         else say("Open this application in Hiring first.");
         return one;
@@ -136,7 +134,6 @@ alto.card<"candidate", Kept | null, { step?: Step }>({
     if (!shown?.uid || !step) return root.render(null);
     root.render(
       <main>
-        <Head title={shown.title} role={shown.role} />
         <p className="now">Decided: {DECIDE[step]}</p>
       </main>,
     );

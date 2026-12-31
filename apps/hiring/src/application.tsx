@@ -138,7 +138,7 @@ export function Application({ worker, activity, commands, canEdit, me, run, onCl
         </>
       )}
       <Confirm open={deleting} onOpenChange={setDeleting} title={`Delete ${title}?`} action="Delete" onAction={() => (setDeleting(false), onClose(), run(() => commands.remove(id)))}>
-        The application, its note and its history are gone for everyone on the file. This can't be undone.
+        The application, its note and its history are gone for everyone on the file, and this can't be undone. What was written about them elsewhere, such as a message or a card in your inbox, stays there.
       </Confirm>
     </Panel>
   );
