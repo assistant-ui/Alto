@@ -16,7 +16,7 @@ import { baseOf, bytesOf, changes, countEdit, put, stageDelete, stageText, undo 
 import { baseName, committed, head, parentDir, statusOf } from "./committed";
 import { Crumbs } from "./crumbs";
 import { download } from "./import-export";
-import { began, type Began, keepEdit, leftEdit, takeEdit } from "./kept-edits";
+import { began, type Began, keepEdit, leftEdit, takeOther } from "./kept-edits";
 import { LatestLine } from "./latest-line";
 import { isMarkdown, Markdown } from "./markdown-view";
 import { openPath } from "./navigation";
@@ -290,8 +290,8 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
       {link}
       {text !== undefined && other && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-foreground/[0.06] px-4 py-2">
-          <span className={NOTE}>{other.isOpen ? "Another window has an unfinished edit of this file." : "There is another unfinished edit of this file."}</span>
-          <Button variant="outline" size="sm" onClick={() => (takeEdit(other.edit, other.isOpen), setEditing(true), void render())}>
+          <span className={NOTE}>{other === "open" ? "Another window has an unfinished edit of this file." : "There is another unfinished edit of this file."}</span>
+          <Button variant="outline" size="sm" onClick={() => void takeOther(on, p).then((took) => (took && setEditing(true), render())).catch(fail)}>
             Open it
           </Button>
         </div>

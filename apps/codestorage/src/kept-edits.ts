@@ -28,24 +28,32 @@ export const keepEdit = (on: string, p: string, edit?: Omit<KeptEdit, "branch" |
 };
 /** The files whose editor was closed in this page: another edit of one doesn't open by itself then, as if Cancel did nothing. */
 const closed = new Set<string>();
+const isOpenIn = (open: ReadonlySet<string | undefined>) => (k: KeptEdit) => k.by !== undefined && open.has(pageLock(k.by));
+/** The edits of `p` on `on`, the last typed in first. */
+const editsOf = (on: string, p: string) => listOf(own.kept<KeptEdits>(editKey())).filter(isOf(on, p));
 /** The edit `k` in this page's editor from now on. One of a page that is still open stays that page's, too. */
-export function takeEdit(k: KeptEdit, isOpen: boolean): KeptEdit {
+function take(k: KeptEdit, isOpen: boolean): KeptEdit {
   const mine = { ...k, by: THIS_PAGE };
   changeEdits((all) => [mine, ...all.filter((one) => !(isOf(k.branch, k.path)(one) && (isMine(one) || (!isOpen && one.by === k.by))))]);
   return mine;
 }
+/** Takes the last typed in of the others' edits of `p` on `on`, as it is now, into this page's editor. False: there is none any more. */
+export async function takeOther(on: string, p: string): Promise<boolean> {
+  const isOpen = isOpenIn(await openPages());
+  const other = editsOf(on, p).find((k) => !isMine(k));
+  if (other) take(other, isOpen(other));
+  return !!other;
+}
 /**
- * The edit of `p` on `on` to open its editor with: this page's, else one that a page which is gone left. `other`: the last
- * typed in of the rest, and whether its page is open.
+ * The edit of `p` on `on` to open its editor with: this page's, else one that a page which is gone left. `other`: there is
+ * another, and whether it is of a page that is open.
  */
-export async function leftEdit(on: string, p: string): Promise<{ left?: KeptEdit; other?: { edit: KeptEdit; isOpen: boolean } }> {
-  const open = await openPages();
-  const all = listOf(own.kept<KeptEdits>(editKey())).filter(isOf(on, p));
-  const isOpen = (k: KeptEdit) => k.by !== undefined && open.has(pageLock(k.by));
+export async function leftEdit(on: string, p: string): Promise<{ left?: KeptEdit; other?: "open" | "gone" }> {
+  const isOpen = isOpenIn(await openPages());
+  const all = editsOf(on, p);
   const gone = closed.has(`${on}:${p}`) ? undefined : all.find((k) => !isMine(k) && !isOpen(k));
-  const left = all.find(isMine) ?? (gone && takeEdit(gone, false));
-  const other = left ? undefined : all[0];
-  return { left, other: other && { edit: other, isOpen: isOpen(other) } };
+  const left = all.find(isMine) ?? (gone && take(gone, false));
+  return { left, other: left || !all.length ? undefined : isOpen(all[0]!) ? "open" : "gone" };
 }
 /** A new file being written in the folder `dir` on the branch `on`, kept as an edit is. */
 type KeptNew = { name: string; text: string };
@@ -74,12 +82,12 @@ alto.onRestart(() => (onlyHere() ? false : undefined));
 /** Goes to the file last typed in, unless they have gone to another one. An edit of a file that isn't there now waits for it. */
 export async function reopen(): Promise<boolean> {
   const at = path;
-  const open = await openPages();
+  const isOpen = isOpenIn(await openPages());
   if (path !== at) return false;
   for (const left of listOf(own.kept<KeptEdits>(editKey()))) {
     if (left.branch !== branch || (path && left.path !== path)) continue;
     // Another page is at it.
-    if (!isMine(left) && left.by !== undefined && open.has(pageLock(left.by))) continue;
+    if (!isMine(left) && isOpen(left)) continue;
     const data = await bytesOf(left.path).catch(() => undefined);
     if (path !== at) return false;
     if (!data) continue;
