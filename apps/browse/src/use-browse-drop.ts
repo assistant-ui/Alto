@@ -162,9 +162,9 @@ export function useBrowseDrop({
     },
     dragOf(entry: Entry) {
       if (!carriedOf(entry).length) return {};
-      // One of several that are selected takes them all with it.
-      const carried = (several.includes(entry) ? several : [entry]).flatMap(carriedOf);
-      return { draggable: true, onDragStart: (e: DragEvent) => (e.dataTransfer.setData(DRAG, JSON.stringify(carried)), void (e.dataTransfer.effectAllowed = "move")) };
+      // One of several that are selected takes them all with it. Asked as it starts: for each of many as they are drawn, it is slow.
+      const carried = () => (several.includes(entry) ? several : [entry]).flatMap(carriedOf);
+      return { draggable: true, onDragStart: (e: DragEvent) => (e.dataTransfer.setData(DRAG, JSON.stringify(carried())), void (e.dataTransfer.effectAllowed = "move")) };
     },
     dropOn: (id: string, at: string, into: string) => ({
       onDragOver: (e: DragEvent) => {
