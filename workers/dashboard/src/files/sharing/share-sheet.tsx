@@ -385,6 +385,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
     setBusy(true);
     setError("");
     setNote("");
+    owed.current = undefined;
     try {
       await takeAway(await fileApp(app), "_members", { user: state.me }, "you may still be on this file");
       await deleteLiveWorkerLiveFiles(liveWorker, eraseAppData);
@@ -713,10 +714,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
           file={{ app: app.bundleId, file: liveWorker, title: title || "this file" }}
           to={handing}
           onClose={() => setHanding(undefined)}
-          onAsked={() => {
-            setNote(`Asked ${nameOf(handing)}. The file stays yours until a day after they accept.`);
-            void read().then(setState, () => {});
-          }}
+          onAsked={() => void run({ make: async () => {}, done: () => true, said: () => `Asked ${nameOf(handing)}. The file stays yours until a day after they accept.` })}
         />
       )}
       {leaving && (
