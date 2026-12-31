@@ -9,7 +9,8 @@ const BLANK_LINE = /^[ \t]*$/;
  * nothing of it goes. `above`: the type of the block it is pasted under.
  */
 export function pasteList(text: string, above?: Block["type"]): Block[] | undefined {
-  const items = withoutBom(text).split(/\r\n?|[\n\u2028\u2029]/, MAX.blocks + 2);
+  // A list cut off here is still over the limit without the blank lines that go below.
+  const items = withoutBom(text).split(/\r\n?|[\n\u2028\u2029]/, MAX.blocks + 3);
   const heading = /^(#{1,3})[ \t]+(.*)$/.exec(items[0]!);
   if (heading) {
     const closing = /(?:^|[ \t])#+[ \t]*$/.exec(heading[2]!);
@@ -18,6 +19,8 @@ export function pasteList(text: string, above?: Block["type"]): Block[] | undefi
     items.shift();
     if (items[0]?.match(BLANK_LINE)) items.shift();
   }
+  // The line break that ends the last line is no blank line.
+  if (items.at(-1) === "") items.pop();
   if (items.at(-1)?.match(BLANK_LINE)) items.pop();
   if (!items.length) return;
 
