@@ -49,7 +49,7 @@ export const WRITE_RETRY_MS = 120_000;
 let writesUntil = Infinity;
 export const retryWritesUntil = (at: number) => void (writesUntil = at);
 /** Answers that mean the board (or the host in front of it) is restarting: the write's outcome is unknown. */
-const RESTARTING = new Set([502, 503, 504]);
+export const RESTARTING = new Set([502, 503, 504]);
 
 /** A fetch that never reached a server (no such host, nothing listening, no route, a port fetch refuses): what it carried was not done. */
 const UNSENT = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);

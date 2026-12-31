@@ -14,6 +14,7 @@
  * task the board filed into its person's session (the tool's `_meta["board/session"]`, as the module's session line).
  */
 import { BOOLEANS, Usage, flag, parseArgs } from "../args.ts";
+import { NONE } from "../boards.ts";
 import { boards, sessionState } from "../config.ts";
 import { BoardClient } from "../client.ts";
 import { main as boardModule, LOCAL } from "../cli.ts";
@@ -176,6 +177,7 @@ export async function messageAt(message: string, board?: string, going?: string)
   const span = (await reachable(boardSpan()))?.span;
   if (!span) throw new Error(UNREACHABLE);
   const found = await fileThatHas(span, "find", { message }, OPTIONS, board, going);
+  if (!found) throw new Usage(NONE);
   const task = (found.structuredContent as { task?: unknown } | undefined)?.task;
   if (typeof task !== "string") throw new Usage(`The inbox gave no task for ${message}. Nothing was sent.`);
   return { prefix: found.name, task: isTriage(task) ? INBOX : task };
