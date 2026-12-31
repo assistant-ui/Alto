@@ -180,14 +180,19 @@ function AskDialog({ ask, onClose }: { ask: Asked; onClose: () => void }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const held = useHeld(busy);
+  const dialog = useRef<HTMLDialogElement>(null);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!value.trim() || busy) return;
     setBusy(true);
-    ask.done(value.trim()).then(onClose, (why: unknown) => (setError(words(why)), setBusy(false)));
+    ask.done(value.trim()).then(onClose, (why: unknown) => {
+      if (!dialog.current?.open) return failed(why);
+      setError(words(why));
+      setBusy(false);
+    });
   };
   return (
-    <Dialog className={sheetLook} dismissOnBackdrop busy={held} onClose={onClose} heading={ask.title} description={ask.text}>
+    <Dialog className={sheetLook} dismissOnBackdrop ref={dialog} busy={held} running={busy} onClose={onClose} heading={ask.title} description={ask.text}>
       <form className="mt-4" noValidate onSubmit={submit}>
         <label className={nameField} data-invalid={error ? "" : undefined}>
           <input type="text" autoFocus aria-label={ask.label} aria-invalid={!!error} placeholder={ask.like} inputMode={ask.dollars ? "decimal" : "url"} autoCapitalize="off" autoComplete="off" spellCheck={false} maxLength={2048} value={value} onChange={(e) => (setValue(e.target.value), setError(undefined))} onFocus={(e) => e.currentTarget.select()} />
