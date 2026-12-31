@@ -53,8 +53,7 @@ export function appBytes(app: Pick<InstalledApp, "bundleId" | "bundleUrl" | "bun
 export async function fetchBundle(url: string, credentials?: RequestCredentials): Promise<ArrayBuffer> {
   const res = await askHost(url, { credentials });
   if (!res.ok) throw new Error(`Couldn't get the app from ${new URL(url, location.href).host} (${res.status}).`);
-  // Chrome says "Failed to fetch" here whatever ended the body.
-  return res.arrayBuffer().catch(lost(url));
+  return res.arrayBuffer();
 }
 
 /** Out of reach is an outage too, as hostSilent is; fetch's own words differ by browser. */
@@ -69,18 +68,23 @@ const lost = (url: string) => (e: unknown): never => {
 export async function askHost(url: string, init?: RequestInit): Promise<Response> {
   const res = await limited("log", hostSilent, (signal) => fetch(url, { ...init, signal }).catch(lost(url)));
   const from = res.body?.getReader();
+  let ended: unknown;
   const body = from && new ReadableStream<Uint8Array>({
     async pull(to) {
       const { done, value } = await limited("log", hostSilent, () => from.read().catch(lost(url))).catch((e: unknown) => {
         void from.cancel().catch(() => {});
-        throw e;
+        throw (ended = e);
       });
       if (done) to.close();
       else to.enqueue(value);
     },
     cancel: (why) => from.cancel(why),
   });
-  return new Response(body, res);
+  const answer = new Response(body, res);
+  // Chrome's says "Failed to fetch" whatever ended the body.
+  const whole = answer.arrayBuffer.bind(answer);
+  answer.arrayBuffer = () => whole().catch((e: unknown) => Promise.reject(ended ?? e));
+  return answer;
 }
 
 /** The app's bundle at `url` by range (askHost). */
