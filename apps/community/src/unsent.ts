@@ -15,8 +15,8 @@ export type Answered = Pick<Message, "id" | "author"> & Partial<Pick<Message, "a
 let replies: Replies = {};
 type Replies = Record<string, { id: string; author: string; text: string } | undefined>;
 let file = "";
-/** Two drafts of one stream as one: neither twice. */
-const both = (one: string, two: string) => (one.includes(two) ? one : two.includes(one) ? two : `${one}\n${two}`);
+/** Two drafts of one stream as one: neither twice, nor a line of `two` that `one` has. */
+const both = (one: string, two: string) => (one.includes(two) ? one : two.includes(one) ? two : beside(two, one, one));
 const joined = (one: Drafts, two: Drafts) => Object.entries(two).reduce((all, [stream, text]) => ({ ...all, [stream]: both(all[stream] ?? "", text) }), one);
 let changed = () => {};
 /** Calls `fn` when the drafts are others than the composers show: read back, or gone with a sign-out. */
@@ -209,7 +209,7 @@ export function keepDrafts(): boolean {
     return Object.keys(localStorage).some((k) => {
       if (!k.startsWith(KEPT + OWN) || !k.endsWith(` ${key()}`)) return false;
       const there = (JSON.parse(localStorage.getItem(k)!) as { value?: Drafts }).value;
-      return written.every(([stream, text]) => there?.[stream]?.includes(text));
+      return written.every(([stream, text]) => both(there?.[stream] ?? "", text) === there?.[stream]);
     });
   } catch {
     return false;
