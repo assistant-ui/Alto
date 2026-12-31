@@ -561,7 +561,7 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
   return out;
 }
 
-/** A picture whose bytes are in its address, of a type every browser shows. It is read as a media block that has its address for text, until it goes in (#kept). */
+/** A picture whose bytes are in its address, of a type every browser shows. It is read as a media block that has its address for text, until it goes in (#pasted). */
 const isInline = (img: HTMLImageElement) => /^data:image\/(png|jpeg|gif|webp);base64,./.test(img.src) && !isIcon(img);
 const isIcon = (img: HTMLImageElement) => img.getAttribute("role") === "presentation" || parseFloat(img.getAttribute("width") ?? "") <= 32;
 /** How many pictures the HTML of a paste or a drop shows that don't go in: a web address, or bytes of another type. An icon is none: a checkbox of Google Docs, an emoji. */
@@ -749,8 +749,8 @@ export class Editor {
       // Lexical runs the root's after every other, once for all an update did, before it draws any of it.
       editor.registerNodeTransform(RootNode, () => this.#check()),
       registerList(editor),
-      editor.registerCommand(PASTE_COMMAND, (e) => this.#paste(e), COMMAND_PRIORITY_HIGH),
-      editor.registerCommand(DROP_COMMAND, (e) => (this.#sayLost(e.dataTransfer), false), COMMAND_PRIORITY_HIGH),
+      editor.registerCommand(PASTE_COMMAND, (e) => this.#paste(e) || this.#sayLost(e instanceof ClipboardEvent ? e.clipboardData : null), COMMAND_PRIORITY_HIGH),
+      editor.registerCommand(DROP_COMMAND, (e) => this.#sayLost(e.dataTransfer), COMMAND_PRIORITY_HIGH),
       // What Lexical read from a paste or a drop, before it places it, with the place it would put it.
       editor.registerCommand(SELECTION_INSERT_CLIPBOARD_NODES_COMMAND, ({ nodes, selection }) => this.#pasted(nodes, selection), COMMAND_PRIORITY_HIGH),
       // Undo asked for some other way than its keys (a menu, a shake): the page's own, as the keys'.
@@ -1830,10 +1830,7 @@ export class Editor {
     }
     // A picture copied from a page is a line of Markdown, whatever comes with it.
     if (!MEDIA_LINE.test(text)) {
-      if (data.types.some((type) => type !== "text/plain")) {
-        this.#sayLost(data);
-        return false;
-      }
+      if (data.types.some((type) => type !== "text/plain")) return false;
       if (!isMarkdownPaste(text)) {
         // Lexical would keep the byte order mark and start a new paragraph after a comparison's final line break.
         const line = text.replace(/\n$/, "");
@@ -1869,7 +1866,20 @@ export class Editor {
     let blocks = $pasted(nodes);
     if (blocks.some((b) => b.kind === "table" && !b.text)) return this.#opts.onProblem(new Error(`This table is too big for a page: ${TABLE.rows} rows and ${TABLE.columns} columns at most.`)), true;
     const code = CODES.includes(spot.blocks[spot.i]!.kind);
-    blocks = blocks.flatMap((b) => this.#kept(b, code));
+    let [lost, why] = [this.#lost, undefined as unknown];
+    // A picture's address becomes a file of the page.
+    blocks = blocks.flatMap((b) => {
+      if (b.kind !== "media" || !b.text.startsWith("data:")) return [b];
+      try {
+        if (!code) return [{ ...b, text: this.#opts.onPicture(b.text) }];
+      } catch (e) {
+        if (!(e instanceof DOMException)) why = e;
+      }
+      lost++;
+      return [];
+    });
+    // Instead of what #sayLost said. Why one can't be kept is said where it is the only one.
+    if (lost > this.#lost) this.#opts.onProblem((lost === 1 && why) || leftOut(lost));
     // Nothing to put in: nothing goes, what is selected neither.
     if (nothing(blocks)) return true;
     if (code) selection.insertRawText(blocks.map((b) => (b.kind === "table" ? toPlain([b]) : plain(runsOf(b)))).join("\n"));
@@ -1896,22 +1906,13 @@ export class Editor {
     if (cutting) this.remove(this.picks, true);
   }
 
-  /** A block that goes in now: a picture's address becomes a file of the page. None for a picture that can't be read or kept, or in code. */
-  #kept(b: Loose, code: boolean): Loose[] {
-    if (b.kind !== "media" || !b.text.startsWith("data:")) return [b];
-    try {
-      if (!code) return [{ ...b, text: this.#opts.onPicture(b.text) }];
-      this.#opts.onProblem(leftOut(1));
-    } catch (e) {
-      this.#opts.onProblem(e instanceof DOMException ? leftOut(1) : e);
-    }
-    return [];
-  }
-
-  /** Says how many pictures of rich text Lexical leaves out, pasted or dropped. */
-  #sayLost(data: DataTransfer | null) {
-    const lost = picturesIn(data?.getData("text/html") ?? "");
-    if (lost) this.#opts.onProblem(leftOut(lost));
+  /** How many pictures of the rich text pasted or dropped last Lexical leaves out. */
+  #lost = 0;
+  /** Counts and says them. Answers false: the rest is Lexical's to read. */
+  #sayLost(data: DataTransfer | null): false {
+    this.#lost = picturesIn(data?.getData("text/html") ?? "");
+    if (this.#lost) this.#opts.onProblem(leftOut(this.#lost));
+    return false;
   }
 
   /** Blocks picked whole leave no caret, and Chromium would paste at the page's start: a paste goes in a new line under them. */
