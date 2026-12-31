@@ -292,7 +292,7 @@ const yearFirstDate = String.raw`(?:19|20)\d{2}(?:[${hyphenChars}]${monthNumber}
 // A phone number ends before a full date, as in “030 123 4567 2026-12-29”.
 const notDate = String.raw`(?!${space}{1,2}(?:${yearFirstDate}|${yearLastDate}(?!\d)))`;
 const phones = [
-  String.raw`\+\d(?:(?!${space}{1,2}${listDate}(?!\d))${phoneSeparator}{0,2}\d){6,14}`,
+  String.raw`\+\d(?:${notDate}${phoneSeparator}{0,2}\d){6,14}`,
   String.raw`\(\d{2,5}\)${notDate}${space}?\d{2,}(?:${notDate}${localSeparator}\d{2,})*`,
   String.raw`0\d{2,4}${notDate}${space}\d{3,}(?:${notDate}${localSeparator}\d{2,})*`,
   String.raw`(?:1[${hyphenChars}])?\d{3}[${hyphenChars}]\d{3}[${hyphenChars}]\d{4}`,
