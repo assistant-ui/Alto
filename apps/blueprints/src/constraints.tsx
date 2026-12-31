@@ -1,6 +1,7 @@
 // A blueprint's constraints section and inline rule editor: hard rules that only the owner makes, changes, or removes.
 import { Button, confirm, Textarea } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { MAX_RULE } from "../shared/limits";
 import { inline } from "./markdown";
@@ -86,7 +87,7 @@ function RuleForm({ s }: { s: BlueprintShown }) {
         }}
       />
       <TooLong text={rule.text} most={MAX_RULE} />
-      {s.failed && <p role="alert" className="text-sm text-destructive">{s.failed}</p>}
+      {s.failed && <ErrorLine className="text-sm">{s.failed}</ErrorLine>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={!ready} className="max-sm:flex-1">
           {s.busy ? "Saving" : rule.id === undefined ? "Add" : "Save"}

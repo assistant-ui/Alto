@@ -5,6 +5,7 @@ import { CloudError, type LiveWorker, type OAuthClient, type OAuthState } from "
 import { AppName } from "alto-ui/app-name";
 import { Button, Input } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { callDirect, problemOf, type Problem } from "../direct";
 import { openAppFile } from "../open-file";
@@ -140,7 +141,7 @@ function GoogleSetup({ worker, client, account, problem: backendProblem, words, 
     onChange();
   };
   const problemLine = problem && (
-    <p role="alert" className="text-meta text-destructive">
+    <ErrorLine className="text-meta">
       {problem}
       {(!stepProblem || !state) && (
         <>
@@ -150,7 +151,7 @@ function GoogleSetup({ worker, client, account, problem: backendProblem, words, 
           </button>
         </>
       )}
-    </p>
+    </ErrorLine>
   );
   const step = (work: () => Promise<OAuthState<GoogleClient> | void>, after?: () => unknown) =>
     void work().then(

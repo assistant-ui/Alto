@@ -30,6 +30,7 @@ export * from "./commenting";
 export * from "./pasted-files";
 export * from "./edit-table";
 export * from "./emoji-picker";
+export * from "./error-line";
 export * from "./field";
 export * from "./file-card";
 export * from "./file-input";

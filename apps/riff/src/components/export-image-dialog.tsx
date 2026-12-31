@@ -2,6 +2,7 @@ import { Check, Copy, Download, Loader2, Share } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, cn } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { type ImageMeta, type OutlineBlock, TALL_IMAGE, imageFilename, outlineFromBlocks } from "../export/share-image";
 import { renderShareImage } from "../export/share-image-render";
 
@@ -181,9 +182,9 @@ export function ExportImageDialog({
             </fieldset>
           )}
           {error && (
-            <p role="alert" className="text-sm text-destructive">
+            <ErrorLine className="text-sm">
               {error}
-            </p>
+            </ErrorLine>
           )}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 border-t px-5 py-3">

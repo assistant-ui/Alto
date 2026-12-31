@@ -4,6 +4,7 @@ import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { Button, confirm, ConfirmButton, PANEL, SEGMENT, SEGMENT_ON, SEGMENTS, cn } from "alto-ui";
 import { ago } from "alto-ui/ago";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { formatSize } from "alto-ui/files";
 import { AppWindow, Bot, CircleStop, Clock, Cloud, Cpu, FileCode, FlaskConical, FolderGit2, Gamepad2, Gauge, Globe, Hammer, Laptop, LoaderCircle, MessageSquare, Play as PlayIcon, Server, SquareTerminal, Trash2 } from "lucide-react";
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
@@ -337,9 +338,9 @@ export function RunPage({ client, worker, run, runs, output, picked, again, canE
         <Related run={run} runs={runs} />
         {run.error && <p className="text-meta text-destructive">{run.error}</p>}
         {problem && (
-          <p role="alert" className="text-meta text-destructive">
+          <ErrorLine className="text-meta">
             {problem}
-          </p>
+          </ErrorLine>
         )}
       </section>
       {again && <NewRun client={client} from={run} />}

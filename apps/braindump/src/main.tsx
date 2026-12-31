@@ -11,6 +11,7 @@ import { Button, cn, confirm } from "alto-ui";
 import { leftOf } from "alto-ui/as-seen";
 import { copyText } from "alto-ui/clipboard";
 import { errorText, refusedAs } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { radioKeys } from "alto-ui/keys";
 import { Offline, useCanWrite, Waiting } from "alto-ui/live";
 import { useMoveIn, useMoveSend } from "alto-ui/move-in";
@@ -297,10 +298,10 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
           </footer>
         </section>
         {stays && (
-          <p role="alert" className="px-1 pt-3 text-meta text-destructive">{stays}</p>
+          <ErrorLine className="px-1 pt-3 text-meta">{stays}</ErrorLine>
         )}
         {problem && (
-          <p role="alert" className="px-1 pt-3 text-meta text-destructive">{problem}</p>
+          <ErrorLine className="px-1 pt-3 text-meta">{problem}</ErrorLine>
         )}
       </div>
       <div className="result-side">

@@ -103,6 +103,7 @@ export const COMPONENTS: Pieces = [
   ["sandbox", "Sandbox", "An app to try, on the colors of its icon, with its code a press away. It runs on while you read. Reload starts it again.", "page"],
   ["scroll-fade", "Scroll fade", "What scrolls fades at an edge while there's more past it."],
   ["notice", "Notice", "Something to know, in the page beside what it's about, for as long as it's true. What soon goes is a message."],
+  ["error-line", "Error line", "One line under what somebody did, when it failed. Screen readers say it as it appears. With a title or a button, use a notice."],
   ["toasts", "Messages", "What just happened, or is going on, at the top of the page. Its mark says which before its words do. Swipe one up, or close it. Offline shows by itself.", "page"],
   ["empty", "Empty page", "One line on what goes here, and the button that adds it. A second way to do it is outlined.", "bar"],
 ];

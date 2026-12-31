@@ -4,6 +4,7 @@
 import { Button, cn, ConfirmButton, Input, Select } from "alto-ui";
 import { LineCounts } from "alto-ui/diff";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { escapes } from "alto-ui/keys";
 import { useRef, useState } from "react";
 import { MAX_ANSWER_NOTE } from "../shared/limits";
@@ -260,7 +261,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
             {`: ${said.note}`}
           </p>
         )}
-        {problem?.hunch === h.id && <p role="alert" className="text-sm text-destructive">{problem.text}</p>}
+        {problem?.hunch === h.id && <ErrorLine className="text-sm">{problem.text}</ErrorLine>}
       </div>
     );
   }
@@ -410,7 +411,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
                 {missBusy ? "Adding" : "Add"}
               </Button>
             </div>
-            {missProblem && <p role="alert" className="text-sm text-destructive">{missProblem}</p>}
+            {missProblem && <ErrorLine className="text-sm">{missProblem}</ErrorLine>}
           </form>
         )}
       </Section>

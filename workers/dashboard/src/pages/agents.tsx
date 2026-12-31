@@ -1146,7 +1146,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
           </p>
         )}
         {unstopped && (
-          <p className={`${agentsError} mt-1 mb-0`}>
+          <p className={`${agentsError} mt-1 mb-0`} role="alert">
             {unstopped}{" "}
             {s.stop === "failed" && (
               // Ending an ended session tells its computer to stop its agent again.
