@@ -150,13 +150,14 @@ function parts(word: string): string[] {
   const open = new Set<string>();
   let joinNext = false;
   for (const { segment, index } of words.segment(word)) {
-    // Straight quotes open at the start, close at the end, and pair by kind inside.
-    const opening = /^["'＂＇]$/u.test(segment) && index + segment.length < word.length && !open.delete(segment);
+    // Keep suffixes like C# and 27" together.
+    const last = out.at(-1) ?? "";
+    const sharp = /^[#＃]$/u.test(segment) && /\p{Script=Latin}$/u.test(last);
+    const opening = /^["'＂＇]$/u.test(segment) && index + segment.length < word.length && !open.delete(segment) && !/\p{Nd}$/u.test(last);
     if (opening) open.add(segment);
-    const last = out.at(-1);
-    if (last && (joinNext || (!opening && NEVER_FIRST.test(segment)))) out[out.length - 1] = last + segment;
+    if (last && (joinNext || sharp || (!opening && NEVER_FIRST.test(segment)))) out[out.length - 1] = last + segment;
     else out.push(segment);
-    joinNext = opening || NEVER_LAST.test(segment);
+    joinNext = opening || (!sharp && NEVER_LAST.test(segment));
   }
   return out;
 }
