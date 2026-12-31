@@ -149,6 +149,8 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
 
   // The change made last: what an earlier one reads afterwards shows no more.
   const turn = useRef(0);
+  /** With the last read failed: how to show the file once it is read, and what that says of the change before it. */
+  const owed = useRef<(now: State) => void>(undefined);
 
   const read = useCallback(async (): Promise<State> => {
     if (!liveWorker) return HERE_ONLY;
@@ -186,17 +188,35 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
   }, [app, liveWorker, given]);
 
   useEffect(() => {
-    read().then(setState, (e: Error) => setError(e.message));
+    read().then(setState, (e: Error) => {
+      setError(e.message);
+      owed.current = (now) => {
+        setState(now);
+        setError("");
+      };
+    });
   }, [read]);
-  // Back on this window: whose it is, and who is asked, may have changed meanwhile. A change made here reads by itself.
+  // Back on this window, or online: whose it is, and who is asked, may have changed meanwhile. A change made here reads by itself.
   useEffect(() => {
     if (!liveWorker || busy) return;
     const again = () => {
       const mine = turn.current;
-      void read().then((now) => mine === turn.current && setState(now), () => {});
+      void read().then(
+        (now) => {
+          if (mine !== turn.current) return;
+          const show = owed.current ?? setState;
+          owed.current = undefined;
+          show(now);
+        },
+        () => {},
+      );
     };
     window.addEventListener("focus", again);
-    return () => window.removeEventListener("focus", again);
+    window.addEventListener("online", again);
+    return () => {
+      window.removeEventListener("focus", again);
+      window.removeEventListener("online", again);
+    };
   }, [read, liveWorker, busy]);
 
   /** Takes something away in this file. No answer: what may `still` be so is said. Gone already, as after one that got none, is done. */
@@ -218,7 +238,15 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
     setError("");
     setInviteError("");
     setNote("");
+    owed.current = undefined;
     let failed = false;
+    const show = (now: State) => {
+      setState(now);
+      if (failed && !done(now)) return fail((was) => was.replace(` ${FROM_BEFORE}`, ""));
+      setError("");
+      fail(() => "");
+      setNote(said(now));
+    };
     try {
       await make(await fileApp(app));
     } catch (e) {
@@ -229,12 +257,10 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
     try {
       const now = await read();
       if (mine !== turn.current) return;
-      setState(now);
-      if (failed && !done(now)) return;
-      fail(() => "");
-      setNote(said(now));
+      show(now);
     } catch {
       if (mine !== turn.current) return;
+      owed.current = show;
       if (failed) fail((was) => was && `${was} ${FROM_BEFORE}`);
       else setError(`${said()} ${FROM_BEFORE}`.trim());
     } finally {
