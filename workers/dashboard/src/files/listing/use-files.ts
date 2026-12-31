@@ -1,4 +1,4 @@
-// The person's files as a page shows them while their hosts answer: Search, App info, the assistant's files menu.
+// The person's files as a page shows them while their hosts answer: Home, the sidebar, Search, App info, the assistant's files menu.
 import { useEffect, useState } from "react";
 import { watchListing } from "./partial-results";
 import { filesSoFar, keepingFiles, type FileTree, type ListingState } from "./tree";
@@ -6,6 +6,7 @@ import { filesNow, keepFiles, keptFiles } from "./kept-files";
 import { onPersonHere, personHere } from "../../account/person-here";
 import { onLiveFilesChanged } from "../livefile/records";
 import { askHostsAgain } from "../../runtime/live-workers/hosts";
+import { onAppsChanged } from "../../apps/records/store";
 import { onHostsChanged } from "../../runtime/live-workers/saved-hosts";
 
 /** All a listing says, but its apps: those are new objects once one changed. */
@@ -64,6 +65,7 @@ function follow() {
   );
   const offFiles = onLiveFilesChanged(refresh);
   const offHosts = onHostsChanged(refresh);
+  const offApps = onAppsChanged(refresh);
   return {
     refresh,
     revisit() {
@@ -74,6 +76,7 @@ function follow() {
       stop();
       offFiles();
       offHosts();
+      offApps();
       current = undefined;
     },
   };
@@ -104,6 +107,9 @@ export function useFiles(on = true): View {
   }, [on]);
   return on ? tree : undefined;
 }
+
+/** Asks for them again, as the person pulled the page down. */
+export const refreshFiles = (): void => active?.refresh();
 
 /** The hosts whose files aren't all in the tree, for this reason. */
 export const hostsThat = (tree: Pick<FileTree, "states"> | undefined, state: ListingState) => [...(tree?.states ?? [])].flatMap(([host, s]) => (s === state ? [host] : []));

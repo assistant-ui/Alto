@@ -3,14 +3,13 @@
 import type { AppSummary } from "../../apps/records/model";
 import { listApps, onAppsChanged } from "../../apps/records/store";
 import { onPersonHere, personHere } from "../../account/person-here";
-import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, type LiveFile } from "../../files/livefile/records";
+import { listLiveFiles, onLiveFilesChanged, type LiveFile } from "../../files/livefile/records";
 import { shownPins } from "./home-sync";
 import { getHomeLayout, getHomePins, type HomePin, type SavedHome } from "./layout";
 
 export interface HomeHere {
   apps: AppSummary[];
   liveFiles: LiveFile[];
-  hidden: Set<string>;
   layout: SavedHome;
   pins: HomePin[];
 }
@@ -35,8 +34,8 @@ export async function readHome(): Promise<void> {
   const mine = ++turn;
   const who = personHere();
   try {
-    const [apps, liveFiles, hidden, layout, pins] = await Promise.all([listApps(), listLiveFiles(), hiddenLiveWorkers(), getHomeLayout(), getHomePins().then(shownPins)]);
-    const home = { apps, liveFiles, hidden, layout, pins };
+    const [apps, liveFiles, layout, pins] = await Promise.all([listApps(), listLiveFiles(), getHomeLayout(), getHomePins().then(shownPins)]);
+    const home = { apps, liveFiles, layout, pins };
     if (mine !== turn) return;
     if (who === personHere()) last = home;
     for (const w of watchers) w.got(home);

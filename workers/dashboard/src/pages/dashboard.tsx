@@ -1,5 +1,4 @@
-import { watchListing } from "../files/listing/partial-results";
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useRef, useState } from "react";
 import { shownExtension } from "alto-ui/file-kinds";
 import { extOf, FileName } from "../components/file-name";
 import { PageToast } from "../shell/panels/said";
@@ -31,7 +30,7 @@ import { StorageBlocked } from "../platform/storage/db";
 import { getTabInfo, openTab, relaunchTab, useTabInfoVersion, useTabs } from "../shell/tabs/tabs";
 import { PIN, homeIcons, placed, renamed, type HomePin, type SavedHome } from "../shell/home/layout";
 import { addHomePin, hideFromHome, removeFromHome, removeHomePins, setHomeLayout, setHomePinView, showOnHome, unwelcomeHome } from "../shell/home/actions";
-import { getApp, onAppsChanged } from "../apps/records/store";
+import { getApp } from "../apps/records/store";
 import type { AppSummary } from "../apps/records/model";
 import { forkRefusal } from "../apps/fork/fork";
 import { personHere, personStore } from "../account/person-here";
@@ -43,23 +42,20 @@ import { earlierHome, homeHere, tellFull, toldEarlier } from "../shell/home/home
 import { browseAt, openBrowse } from "../files/browser/open-browse";
 import { pressedInAlto } from "../runtime/permissions/first-open";
 import { alreadyOffered } from "../apps/install/offered";
-import { useFiles } from "../files/listing/use-files";
+import { refreshFiles, useFiles } from "../files/listing/use-files";
 import { useOpenApp } from "../files/opening/use-open-app";
 import { copiesOf, firstPartyDids } from "../../app-moves";
 import { CloudError } from "../platform/cloud/request";
 import { accountNow, isUnread, personNow, useAccount } from "../account/session";
 import { signIn, signingIn } from "../account/sign-in/sign-in";
 import type { Toast } from "alto-ui/kit/toasts";
-import { onHostsChanged } from "../runtime/live-workers/saved-hosts";
-import { cloudSignIn, cloudWord, type HostFile, type LiveWorkerEntry } from "../runtime/live-workers/hosts";
+import { cloudSignIn, cloudWord } from "../runtime/live-workers/hosts";
 import { CLOUD } from "../../../../packages/protocol/src/live-workers";
-import type { TrashEntry } from "../runtime/live-workers/listing";
 import type { LiveFile } from "../files/livefile/records";
 import { removeAppsConfirm } from "../files/livefile/remove";
 import { removeApps, takeRemoveFailure, useRemovals } from "../apps/records/remove-app";
 import { showHome } from "../shell/home/first-picture";
 import { homeNow, readHome, watchHome } from "../shell/home/home-here";
-import { filesNow } from "../files/listing/kept-files";
 import { useHomeView } from "../shell/home/home-view";
 import { useStorePlace } from "../apps/catalog/store-role";
 import { STORE_ID, STORE_PATH } from "../shell/tabs/tab-ids";
@@ -71,12 +67,10 @@ import { fileName } from "../../../../packages/protocol/src/shown-name";
 import { homeGrid, homeLook, marqueeBand, pageGrows } from "../components/looks";
 import { downloadApp } from "../apps/install/bundle-file";
 import { fileLocation, hostLabel } from "../files/location";
-import { homeFiles, keepingNames, type HomeFile, type HostFolder, type HostName } from "../files/listing/entries";
+import type { HomeFile } from "../files/listing/entries";
 import { fileShown, openHomeFile } from "../files/opening/open-file";
 import { newFile } from "../files/create";
-import { trashFiles } from "../files/trash/entries";
-import { keepingFiles, listedSoFar, findFile, type ListingState } from "../files/listing/tree";
-import type { CloudTrashed } from "../files/listing/cloud-tree";
+import { findFile, type FileTree } from "../files/listing/tree";
 import type { Invite } from "../files/sharing/invitations";
 
 const emptyButton = "min-h-9 text-inherit!";
@@ -111,6 +105,8 @@ const SHELL_KEYS = new Set([STORE_ID, ...Object.keys(SLOTS)]);
 const [WHOSE_MS, THEIRS_MS] = [1_500, 3_000];
 /** The build draws Home into the page for a first visit, as it is while nobody knows yet whose it is. */
 const FIRST_PICTURE = !!import.meta.env.ALTO_FIRST_HOME;
+/** While they aren't listed. */
+const NO_FILES: Pick<FileTree, "files" | "folders"> = { files: [], folders: [] };
 /** Whose Home was known whole in this page: it is there at once when it opens again. */
 let settledFor: string | null | undefined;
 /** The store's entries for SLOTS, as last read, so that their icons are among the first too. */
@@ -153,22 +149,13 @@ export function Dashboard() {
   /** The store's catalog, for the icons of its apps that aren't here (SLOTS). */
   const [catalog, setCatalog] = useState<CatalogApp[] | undefined>(slotEntries.read);
   const [liveFiles, setLiveFiles] = useState<LiveFile[]>(here?.liveFiles ?? []);
-  const [liveWorkers, setLiveWorkers] = useState<Map<string, LiveWorkerEntry[]>>(new Map());
-  const [trash, setTrash] = useState<Map<string, TrashEntry[]>>(new Map());
-  const [trashElsewhere, setTrashElsewhere] = useState<CloudTrashed[]>([]);
-  const [others, setOthers] = useState<HostFile[]>([]);
-  const [{ named, filesFor }, setNamed] = useState<{ named: Map<string, HostName>; filesFor?: string }>({ named: new Map() });
-  /** The files and folders on Home (HomePin), and the hosts' folders, for a folder's name and what it holds. */
+  /** The files and folders on Home (HomePin). */
   const [pins, setPins] = useState<HomePin[]>(here?.pins ?? []);
-  const [before] = useState(filesNow);
-  const [folders, setFolders] = useState<HostFolder[]>(before?.folders ?? []);
   /** What each file shown as a widget has to say under its frame: shown, or can't be. */
   const [widgetStates, setWidgetStates] = useState<Record<string, WidgetState | undefined>>({});
   const onWidgetState = useCallback((key: string, state: WidgetState | undefined) => setWidgetStates((was) => (was[key] === state ? was : { ...was, [key]: state })), []);
-  const [hidden, setHidden] = useState<Set<string>>(here?.hidden ?? new Set());
   /** Apps being removed: gone from Home at the tap, back with the error if their removal fails. */
   const { removing, failure: removeFailure } = useRemovals();
-  const [relist, setRelist] = useState(0);
   /** A pull down from the top, on a phone, is loading Home again: its skeleton stands for it meanwhile. */
   const [reloading, setReloading] = useState(false);
   /**
@@ -221,7 +208,6 @@ export function Dashboard() {
   }, [wantsStore]);
   const read = useAccount();
   const account = read.status;
-  const user = read.status === "signed-in" ? read.user.id : undefined;
   // Whose Home it is, known before the sign-in is read where this browser knew it last.
   const person = account === "signed-in" ? undefined : personHere();
   /** Back from a sign-in, and not read yet whose. */
@@ -265,12 +251,11 @@ export function Dashboard() {
   // This device's apps and files.
   useEffect(() => {
     const off = watchHome({
-      got: ({ apps, liveFiles, hidden, layout, pins }) => {
+      got: ({ apps, liveFiles, layout, pins }) => {
         setSaved(layout);
         setPins(pins);
         setApps(new Map(apps.map((a) => [a.id, a])));
         setLiveFiles(liveFiles);
-        setHidden(hidden);
       },
       failed: (e) => {
         if (!(e instanceof StorageBlocked)) return setError({ title: e.message });
@@ -282,72 +267,10 @@ export function Dashboard() {
     return off;
   }, []);
 
-  const infoFiles = useFiles(sheet?.kind === "info");
-  const [idleReady, setIdleReady] = useState(false);
-  useEffect(() => {
-    if (idleReady) return;
-    if (!apps) return;
-    const ric = (
-      window as Window & {
-        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-        cancelIdleCallback?: (id: number) => void;
-      }
-    ).requestIdleCallback;
-    let idleId: number | undefined;
-    const timer = window.setTimeout(() => {
-      if (ric) idleId = ric(() => setIdleReady(true), { timeout: 1000 });
-      else setIdleReady(true);
-    }, 250);
-    return () => {
-      window.clearTimeout(timer);
-      if (idleId !== undefined) {
-        (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(idleId);
-      }
-    };
-  }, [idleReady, apps]);
-
-  /** The hosts whose files aren't all here: undefined until they are asked. */
-  const [unlistedHosts, setUnlistedHosts] = useState<ReadonlyMap<string, ListingState>>();
-  /** The sign-in state the hosts' files were last listed whole in. */
-  const listedFor = useRef<string>(undefined);
-  // Every host's LiveWorkers: after the local Apps grid paints,
-  // and again when apps, hosts or the sign-in change.
-  useEffect(() => {
-    if (!idleReady) return;
-    const { refresh, stop } = watchListing(listedSoFar, ({ listed: m, states }) => {
-      const whole = ![...states.values()].includes("loading");
-      // What is known at first, as it comes; after that a list replaces another once it is whole, so nothing goes and comes back.
-      if (!whole && listedFor.current === account) return;
-      if (whole) listedFor.current = account;
-      setLiveWorkers(m.actors);
-      setTrash(m.trash);
-      setTrashElsewhere(m.trashElsewhere);
-      setOthers(m.others);
-      setNamed({ named: m.named, filesFor: user });
-      // None yet, while the cloud is still asked: those from before stay.
-      setFolders((had) => (states.get(CLOUD) === "loading" && !m.folders.length ? had : m.folders));
-      setUnlistedHosts(states);
-    });
-    const offApps = onAppsChanged(refresh);
-    const offHosts = onHostsChanged(refresh);
-    return () => {
-      stop();
-      offApps();
-      offHosts();
-    };
-  }, [account, user, relist, idleReady]);
-
-  const trashed = useMemo(() => trashFiles([...(apps?.values() ?? [])], trash, trashElsewhere), [apps, trash, trashElsewhere]);
-  const previous = useRef<{ user: string; files: HomeFile[] }>(undefined);
-  const files = useMemo(() => {
-    const next = homeFiles([...(apps?.values() ?? [])], liveFiles, liveWorkers, { hidden, trashed: new Set(trashed.map((t) => t.key)), unread: unlistedHosts }, others, named);
-    const files = keepingNames(next, filesFor === user && previous.current?.user === user ? previous.current?.files : undefined);
-    // Until a host has said, its files are as they were here last: a folder's widget has its rows, and an icon its file's name.
-    return before && !guest ? keepingFiles({ files, folders: [], trash: [], states: unlistedHosts ?? before.states }, before).files : files;
-  }, [apps, liveFiles, liveWorkers, hidden, trashed, others, named, filesFor, user, before, guest, unlistedHosts]);
-  useEffect(() => {
-    previous.current = user && user === filesFor ? { user, files } : undefined;
-  }, [user, filesFor, files]);
+  /** Every host's files, as the sidebar has them: as they were here last until their host says. For a file's name, and what a folder holds. */
+  const listed = useFiles();
+  const tree = listed instanceof Error ? undefined : listed;
+  const { files, folders } = tree ?? NO_FILES;
 
   // What needs the person's account says so, with the way to it; anything else says what happened.
   const fail = (e: unknown) =>
@@ -377,7 +300,7 @@ export function Dashboard() {
   const openerOfAccepted = () => {
     const open = goFromHere();
     return async (i: Invite, last: () => boolean) => {
-      setRelist((n) => n + 1);
+      refreshFiles();
       const { appForLink, fileForLink } = await import("./share-open");
       const app = await appForLink(i.app, undefined, `${window.location.origin}/a/${encodeURIComponent(i.app)}/${encodeURIComponent(i.id)}`, alreadyOffered(i));
       await pressedInAlto(app.id);
@@ -580,9 +503,9 @@ export function Dashboard() {
         ...(pin.view && {
           widget: {
             size: pin.view,
-            ...(inside.length || (unlistedHosts && !unlistedHosts.has(pin.host ?? CLOUD))
+            ...(inside.length || (tree && !tree.states.has(pin.host ?? CLOUD))
               ? { rows: inside.slice(0, pin.view === "small" ? 5 : pin.view === "medium" ? 10 : 24) }
-              : { state: (unlistedHosts?.get(pin.host ?? CLOUD) ?? "loading") !== "loading" ? ("failed" as const) : undefined }),
+              : { state: (tree?.states.get(pin.host ?? CLOUD) ?? "loading") !== "loading" ? ("failed" as const) : undefined }),
           },
         }),
       });
@@ -702,7 +625,7 @@ export function Dashboard() {
   usePullToRefresh(homeRef, () => {
     if (reloading) return;
     setReloading(true);
-    setRelist((n) => n + 1);
+    refreshFiles();
     void Promise.all([readHome(), new Promise((r) => setTimeout(r, 700))]).finally(() => setReloading(false));
   });
   /** How many icons the page shows: with none, it says how apps get here (.home-empty). */
@@ -1019,7 +942,7 @@ export function Dashboard() {
             }
             onPublish={canPublish(infoApp) ? () => setSheet({ kind: "publish", app: infoApp }) : undefined}
             files={{
-              tree: infoFiles,
+              tree: listed,
               onOpen: (f) => {
                 setSheet(null);
                 void openHomeFile(f).then(go, fail);
