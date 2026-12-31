@@ -63,15 +63,18 @@ const lost = (url: string) => (e: unknown): never => {
 
 /**
  * What an app's host answers, as it comes: a large one takes its time on a slow line, a host that says nothing for as long
- * as `limited` gives it doesn't get it. Whoever needs no more of it cancels the body.
+ * as `limited` gives it doesn't get it. A `signal` is the caller's own limit, in place of that one: an app's first opening
+ * waits longer. Whoever needs no more of it cancels the body.
  */
 export async function askHost(url: string, init?: RequestInit): Promise<Response> {
-  const res = await limited("log", hostSilent, (signal) => fetch(url, { ...init, signal }).catch(lost(url)));
+  const own = init?.signal;
+  const within = <T,>(ask: (signal: AbortSignal) => Promise<T>) => (own ? ask(own) : limited("log", hostSilent, ask));
+  const res = await within((signal) => fetch(url, { ...init, signal }).catch(lost(url)));
   const from = res.body?.getReader();
   let ended: unknown;
   const body = from && new ReadableStream<Uint8Array>({
     async pull(to) {
-      const { done, value } = await limited("log", hostSilent, () => from.read().catch(lost(url))).catch((e: unknown) => {
+      const { done, value } = await within(() => from.read().catch(lost(url))).catch((e: unknown) => {
         void from.cancel().catch(() => {});
         throw (ended = e);
       });
@@ -80,7 +83,7 @@ export async function askHost(url: string, init?: RequestInit): Promise<Response
     },
     cancel: (why) => from.cancel(why),
   });
-  const answer = new Response(body, res);
+  const answer = Object.defineProperty(new Response(body, res), "url", { value: res.url });
   // Chrome's says "Failed to fetch" whatever ended the body.
   const whole = answer.arrayBuffer.bind(answer);
   answer.arrayBuffer = () => whole().catch((e: unknown) => Promise.reject(ended ?? e));

@@ -41,6 +41,7 @@ import { looksUp } from "../../platform/telemetry/timing-watch";
 import { storeChecked } from "../updates/check";
 import { cloudWord } from "../../runtime/live-workers/hosts";
 import { hostedListing } from "../bundles/contents";
+import { askHost } from "../bundles/bytes";
 import { servedFrom } from "../bundles/hosted";
 
 const CATALOG_URL = "/apps/catalog.json";
@@ -160,7 +161,7 @@ const FEED_MS = 8_000;
  * own. Undefined for an address that is the build itself. Throws when the store doesn't answer.
  */
 async function buildAt(address: string, until: AbortSignal): Promise<{ src: string; hash: string } | undefined> {
-  const res = await fetch(address, { method: "HEAD", cache: "no-store", signal: until }).catch((e: unknown) => {
+  const res = await askHost(address, { method: "HEAD", cache: "no-store", signal: until }).catch((e: unknown) => {
     throw until.aborted ? hostSilent(e) : e;
   });
   if (!res.ok) throw new Error(`Couldn't load the app (${res.status}).`);
