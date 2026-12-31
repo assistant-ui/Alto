@@ -28,6 +28,14 @@
   main {
     padding: 0 !important;
   }
+  /* What says what to write in an empty field, title or line, which keeps its height; not a list's number or a to-do's tick. */
+  main ::placeholder {
+    color: transparent !important;
+  }
+  main [data-placeholder]::before,
+  main [data-empty]:not([data-checked])::after {
+    visibility: hidden;
+  }
   /* What scrolls sideways on a screen is wrapped instead. */
   main :is(pre, :has(> table)) {
     overflow: visible !important;
