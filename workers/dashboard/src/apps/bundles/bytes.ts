@@ -2,6 +2,7 @@ import type { InstalledApp } from "../records/model";
 import { bundleHash, bytesHash } from "../../../../../packages/app-bundle/src/swbn/verify";
 import { isSigned, parseSignedBundle, verifySignatures } from "../../../../../packages/app-bundle/src/swbn/integrity";
 import { limited } from "../../platform/cloud/answer-limit";
+import { noAnswer } from "../../platform/cloud/refusal";
 import { hostSilent } from "../../../../../packages/shell/src/read-hosted";
 
 /** The hash of the app's bundle (bytesHash): what the cloud, hosts and share links call a build. */
@@ -27,8 +28,11 @@ export function appBytes(app: Pick<InstalledApp, "bundleId" | "bundleUrl" | "bun
   let pending = fetched.get(key);
   if (!pending) {
     pending = (async () => {
-      const res = await fetch(app.bundleUrl!, { credentials: "omit" });
-      if (!res.ok) throw new Error(`Couldn't get the app from ${new URL(app.bundleUrl!).host} (${res.status}).`);
+      const host = new URL(app.bundleUrl!).host;
+      const res = await fetch(app.bundleUrl!, { credentials: "omit" }).catch((e: unknown) => {
+        throw e instanceof TypeError ? new Error(noAnswer("repeatable", host)) : e;
+      });
+      if (!res.ok) throw new Error(`Couldn't get the app from ${host} (${res.status}).`);
       const bytes = await res.arrayBuffer();
       const signed = isSigned(new Uint8Array(bytes)) ? parseSignedBundle(new Uint8Array(bytes)) : undefined;
       if (!signed || signed.did !== app.bundleId) throw new Error(`${app.bundleUrl} doesn't hold the expected app.`);
