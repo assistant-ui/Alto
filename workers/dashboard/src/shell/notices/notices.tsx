@@ -89,7 +89,9 @@ export function NoticesCorner() {
   if (!open) return null;
   const close = () => {
     closeNotices();
-    button()?.focus({ preventScroll: true });
+    // Not out of what the person has gone on to.
+    const on = document.activeElement;
+    if (on === document.body || pile.current?.contains(on)) button()?.focus({ preventScroll: true });
   };
   return (
     <section
