@@ -20,6 +20,7 @@
 // The file's host lets a page's id be used by the person it belongs to alone, and runs no number twice (statewire.ts).
 import { KeyValueSessionStorage } from "statewire/storage";
 import { KEPT, OWN, UNSENT_COMMANDS, UNSENT_MS } from "../../../ui/src/storage/kept-names.ts";
+import { followSignOut, heldFrom, signedOutSince } from "../../../ui/src/storage/signed-out.ts";
 import { dbatToken, shellIsHome } from "../page/backend-direct.ts";
 import { getHello } from "../page/hello.ts";
 import { CloudError } from "../page/cloud-error.ts";
@@ -71,7 +72,7 @@ const hold = (name: string) =>
 async function place(liveWorker: LiveWorker): Promise<string | undefined> {
   if (typeof navigator === "undefined" || !navigator.locks) return undefined;
   const who = await person(liveWorker.path);
-  if (!who || left) return undefined;
+  if (!who || left || signedOutSince()) return undefined;
   const [host] = who.split(" ");
   // Thrown on where storage is blocked: in the page only.
   for (const key of keys()) {
@@ -96,6 +97,7 @@ let listens = false;
 function listen() {
   if (listens || typeof window === "undefined") return;
   listens = true;
+  followSignOut();
   addEventListener("message", (e: MessageEvent<{ type?: unknown } | null>) => {
     if (!fromShell(e) || e.data?.type !== "alto:signing-out") return;
     left = true;
@@ -168,11 +170,11 @@ function backendOf(liveWorker: LiveWorker): Backend {
     async setItem(_, value) {
       await placed;
       here = value;
-      if (!key) return;
+      if (!key || signedOutSince()) return;
       try {
         const waits = waiting(value);
         if (waits) tell();
-        localStorage.setItem(key, JSON.stringify({ at: Date.now(), waits, value }));
+        localStorage.setItem(key, JSON.stringify({ at: Date.now(), from: heldFrom(), waits, value }));
       } catch {
         // Full or blocked: an older copy would lack what was sent since, so none stays.
         drop();

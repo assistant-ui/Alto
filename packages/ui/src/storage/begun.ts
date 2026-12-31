@@ -254,7 +254,8 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
       if (queue.over) return;
       queue.leaves = () => queue.keep();
       queue.leaves();
-      if (now.current.lost && queue.whole) leaveIn(tab, allKey(queue.file), now.current.whole());
+      if (!queue.whole) leaveIn(tab, allKey(queue.file), []);
+      else if (now.current.lost) leaveIn(tab, allKey(queue.file), now.current.whole());
     };
     const hidden = () => (document.visibilityState === "hidden" ? leave() : back());
     // In sight again, or back as it was from the browser's own memory of it.
@@ -278,6 +279,8 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
       back();
       queue.over = true;
     });
+    const said = (e: MessageEvent<{ type?: unknown } | null>) => void (e.source === window.parent && e.data?.type === "alto:signing-out" && queue.signingOut());
+    addEventListener("message", said);
     // Opened out of sight.
     if (document.visibilityState === "hidden") leave();
     // Alto starts the page anew for an update only once all is there.
@@ -287,6 +290,7 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
       removeEventListener("pageshow", back);
       document.removeEventListener("visibilitychange", hidden);
       told?.close();
+      removeEventListener("message", said);
       stop();
     };
   }, [queue]);
