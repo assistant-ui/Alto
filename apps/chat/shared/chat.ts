@@ -52,7 +52,7 @@ export type Message =
 export type Saw = { turn: string | null; original: number | null; own: string[] };
 /** A question's turn is its message's id, an answer's the id of the run that writes it, and its end this. */
 export const endOf = (run: string) => `${run}:end`;
-const beganBy = (turn: string) => turn.replace(/:end$/, "");
+export const beganBy = (turn: string) => turn.replace(/:end$/, "");
 /** Whether the page saw `turn`: it was the newest one then, or is one of the page's own. */
 export const sawTurn = (turn: string | undefined, saw: Saw): boolean => (turn ?? null) === (saw.turn ?? null) || (!!turn && Array.isArray(saw.own) && saw.own.includes(beganBy(turn)));
 

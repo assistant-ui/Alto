@@ -37,7 +37,7 @@ import { useGateway } from "./gateway";
 import { addKey, askForKey, KEYS_PAGE, useKeyNeeded } from "./key";
 import { askable, chatModel, CLAUDE_MODELS, DEFAULT_CHAT_MODEL, GPT_MODELS } from "./models";
 import type { OldMessage } from "../../../workers/dashboard/src/lib/chats.ts";
-import { marked, MAX_TITLE, sawTurn, type Attached, type Head, type Linked, type Listed, type Made, type Message, type Part, type State, type Stop, sameFavorite } from "../shared/chat";
+import { beganBy, marked, MAX_TITLE, sawTurn, type Attached, type Head, type Linked, type Listed, type Made, type Message, type Part, type State, type Stop, sameFavorite } from "../shared/chat";
 import type { Commands } from "../backend/src/host";
 import type { Place } from "./pick";
 import { markOf } from "alto-ui/as-seen";
@@ -146,6 +146,8 @@ const note = (id: string, now?: Unsent) =>
 interface Run {
   stop(): void;
   now: Progress;
+  /** For one written here: the conversation's newest turn, each time it may be another. */
+  hear?(turn?: string): void;
 }
 
 /**
@@ -327,6 +329,9 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     const timer = setInterval(() => elsewhere.split(" ").forEach((chat) => void look(chat)), 3000);
     return () => clearInterval(timer);
   }, [elsewhere]);
+  useEffect(() => {
+    for (const chat in runs) runs[chat]!.hear?.(state.chats.find((c) => c.id === chat)?.turn);
+  }, [state.chats, runs]);
 
   // Read as it opens, and again when another page changed it. This page's own answer is newer than the file's.
   const stale = !!open && !!head && !runs[open] && shown?.rev !== head.rev;
@@ -377,8 +382,16 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     if (now.current.runs[chat]) return;
     const stop = new AbortController();
     let progress: Progress = { parts: [] };
+    let over = false;
+    let heard = beganBy(now.current.state.chats.find((c) => c.id === chat)?.turn ?? "");
+    /** Another's turn may have ended this answer: a save tells now, not after a next step, which may change a file. */
+    const hear = (turn = "") => {
+      if (beganBy(turn) === heard) return;
+      heard = beganBy(turn);
+      if (heard !== how.run && !over && !stop.signal.aborted) step();
+    };
     const show = () => {
-      setRuns((all) => ({ ...all, [chat]: { stop: () => stop.abort(), now: progress } }));
+      setRuns((all) => ({ ...all, [chat]: { stop: () => stop.abort(), now: progress, hear } }));
       tellPages({ chat, now: progress });
     };
     const message = (extra: Partial<Answer>): Answer => ({ id, from: "assistant", parts: progress.parts, ...(again && { again: true }), ...(progress.model && !sameModel(model, progress.model) && { model: progress.model }), ...extra });
@@ -423,6 +436,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       ended = stop.signal.aborted ? { code: "stopped", message: "Stopped." } : { code: e instanceof CloudError ? e.code : "error", message: errorText(e) };
     } finally {
       clearInterval(beat);
+      over = true;
     }
     const last = message(ended ? { stop: ended } : {});
     put(chat, last);
