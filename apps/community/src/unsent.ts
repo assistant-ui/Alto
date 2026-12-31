@@ -2,7 +2,7 @@
 // typed over a message, a new post. All of it is here, by the channel or thread it is in, so that nothing is left out where
 // that is deleted (useSend), or the person removed (Out).
 import { KEPT, OWN } from "alto-ui/kept-names";
-import { beside } from "alto-ui/lay";
+import { beside, together } from "alto-ui/lay";
 import { ownKept } from "alto-ui/own-kept";
 import { sameWords, type Message, type PostWords } from "../shared/community";
 
@@ -15,8 +15,8 @@ export type Answered = Pick<Message, "id" | "author"> & Partial<Pick<Message, "a
 let replies: Replies = {};
 type Replies = Record<string, { id: string; author: string; text: string } | undefined>;
 let file = "";
-/** Two drafts of one stream as one: neither twice, nor a line of `two` that `one` has. */
-const both = (one: string, two: string) => (one.includes(two) ? one : two.includes(one) ? two : beside(two, one, one));
+/** Two drafts of one stream, as they are kept, as one: neither twice. */
+const both = (one: string, two: string) => (one.includes(two) ? one : two.includes(one) ? two : beside(two, "", one));
 const joined = (one: Drafts, two: Drafts) => Object.entries(two).reduce((all, [stream, text]) => ({ ...all, [stream]: both(all[stream] ?? "", text) }), one);
 let changed = () => {};
 /** Calls `fn` when the drafts are others than the composers show: read back, or gone with a sign-out. */
@@ -51,7 +51,7 @@ export function openDrafts(id: string) {
   read();
 }
 function read() {
-  drafts = own.kept<Drafts>(key()) ?? {};
+  drafts = Object.fromEntries(Object.entries(own.kept<Drafts>(key()) ?? {}).map(([stream, text]) => [stream, together(text)]));
   replies = own.kept<Replies>(replyKey()) ?? {};
 }
 export const draftOf = (stream: string) => drafts[stream] ?? "";
@@ -197,7 +197,7 @@ export function olderDrafts(me: string) {
       if (taken.has(at)) continue;
       taken.add(at);
       const stream = at.slice(theirs.length);
-      setDraft(stream, both(olderAt(at), draftOf(stream)), replyOf(stream));
+      setDraft(stream, together(both(olderAt(at), draftOf(stream))), replyOf(stream));
     }
     // Only once they are kept under their new name: else again as it is known whose that is (known).
     if (mine.length && keepDrafts()) for (const at of mine) localStorage.removeItem(at);
@@ -210,12 +210,13 @@ export function keepDrafts(): boolean {
   const written = Object.entries(drafts).filter(([, text]) => text.trim());
   if (!written.length) return true;
   // At once, and looked for: it isn't kept while it isn't known whose it is, nor where storage is full or blocked.
-  own.change<Drafts>(key(), (was) => joined(was ?? {}, drafts), "now");
+  const has = (kept: string, text: string) => together(kept).includes(text);
+  own.change<Drafts>(key(), (was) => written.reduce((all, [stream, text]) => (has(all[stream] ?? "", text) ? all : { ...all, [stream]: beside(all[stream] ?? "", text, text) }), was ?? {}), "now");
   try {
     return Object.keys(localStorage).some((k) => {
       if (!k.startsWith(KEPT + OWN) || !k.endsWith(` ${key()}`)) return false;
       const there = (JSON.parse(localStorage.getItem(k)!) as { value?: Drafts }).value;
-      return written.every(([stream, text]) => both(there?.[stream] ?? "", text) === there?.[stream]);
+      return written.every(([stream, text]) => has(there?.[stream] ?? "", text));
     });
   } catch {
     return false;
