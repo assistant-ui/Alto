@@ -128,14 +128,16 @@ export class Blueprints extends DurableObject<Env> {
         for (const l of this.#changed) l(change);
       },
     );
-    // Each of its methods writes several rows: all of them, or none where the file has no room for one.
-    this.#proposals = new Proxy(new Proposals(this.#store, run), {
-      get(of, name) {
-        const method = Reflect.get(of, name) as (...args: unknown[]) => unknown;
-        return (...args: unknown[]) => ctx.storage.transactionSync(() => method.apply(of, args));
-      },
-    });
-    this.#reviews = new Reviews(this.#store, run);
+    // A method of these writes several rows: all of them, or none where the file has no room for one.
+    const whole = <T extends object>(of: T): T =>
+      new Proxy(of, {
+        get(_, name) {
+          const method = Reflect.get(of, name) as (...args: unknown[]) => unknown;
+          return (...args: unknown[]) => ctx.storage.transactionSync(() => method.apply(of, args));
+        },
+      });
+    this.#proposals = whole(new Proposals(this.#store, run));
+    this.#reviews = whole(new Reviews(this.#store, run));
   }
 
   /** The file's name in Alto's Open sheet. */
