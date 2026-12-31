@@ -41,6 +41,7 @@ import { hasKept } from "../../files/listing/kept-files";
 import { useFiles } from "../../files/listing/use-files";
 import { browseAt, openBrowse } from "../../files/browser/open-browse";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
+import { deviceStore } from "../../platform/storage/device-store";
 import { useKept } from "../../platform/storage/use-kept";
 import { useOpenApp } from "../../files/opening/use-open-app";
 import { useStorePlace } from "../../apps/catalog/store-role";
@@ -506,6 +507,13 @@ const FILE_SORTS: { value: FilesView["sort"]; label: string }[] = [
   { value: "name", label: "Name" },
   { value: "changed", label: "Last changed" },
 ];
+/** What has more than one choice under one key is the same in every window: a choice made in one stays when another is made in the next. */
+const choice = <T extends object>(key: string, initial: T) => deviceStore<T>(key, (kept) => (kept && typeof kept === "object" && !Array.isArray(kept) ? { ...initial, ...kept } : initial));
+const recentsView = choice<RecentsView>("alto:recents", { hide: [], since: "any", group: "none", sort: "recent" });
+const setView = (next: Partial<RecentsView>) => recentsView.change((was) => ({ ...was, ...next }));
+const appsShown = choice<AppsView>("alto:sidebar-apps", { which: "all", sort: "home", all: false });
+const setAppsView = (next: Partial<AppsView>) => appsShown.change((was) => ({ ...was, ...next }));
+const sectionsOff = deviceStore<SectionId[]>("alto:sidebar-off", (kept) => (Array.isArray(kept) ? kept : ["recents"]));
 /** With `it`, or without it if it was there. */
 const flip = <T,>(all: T[], it: T) => (all.includes(it) ? all.filter((a) => a !== it) : [...all, it]);
 const none: never[] = [];
@@ -571,9 +579,9 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
       off();
     };
   }, []);
-  const [view, setView] = useKept<RecentsView>("alto:recents", { hide: [], since: "any", group: "none", sort: "recent" });
-  const [appsView, setAppsView] = useKept<AppsView>("alto:sidebar-apps", { which: "all", sort: "home", all: false });
-  const [off, setOff] = useKept<SectionId[]>("alto:sidebar-off", ["recents"]);
+  const view = recentsView.use();
+  const appsView = appsShown.use();
+  const off = sectionsOff.use();
   const [filesView, setFilesView] = useKept<FilesView>("alto:sidebar-files", { sort: "name" });
   // Files turned off, from before this was a choice, had them under their apps.
   const [by, setBy] = useKept<By>("alto:sidebar-by", !off.includes("files") ? "folder" : off.includes("apps") ? "list" : "app");
@@ -888,14 +896,14 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
       {SECTIONS.filter(({ value }) => value === "pinned" || value === "recents" || value === HAS_FILES[by] || (value === "apps" && by !== "list")).map((s) => {
         const has = s.value === HAS_FILES[by];
         return (
-          <MenuItem key={s.value} checked={has || !off.includes(s.value)} keepOpen disabled={has} onClick={() => (setOff(flip(off, s.value)), s.value === menu?.of && setMenu(null))}>
+          <MenuItem key={s.value} checked={has || !off.includes(s.value)} keepOpen disabled={has} onClick={() => (sectionsOff.change((was) => flip(was, s.value)), s.value === menu?.of && setMenu(null))}>
             {s.label}
           </MenuItem>
         );
       })}
     </MenuSub>
   );
-  const hideOne = (id: string) => setView({ ...view, hide: flip(view.hide, id) });
+  const hideOne = (id: string) => setView({ hide: flip(view.hide, id) });
   /** The types of file, each on until it is picked off: an app's own, then the plain ones. */
   const typeRows = types.flatMap((t, i) => [
     t.plain && i > 0 && !types[i - 1]!.plain && <MenuSeparator key="plain" />,
@@ -904,7 +912,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
     </MenuItem>,
   ]);
   const showAllTypes = someHidden && (
-    <MenuItem icon="cancel-01" onClick={() => setView({ ...view, hide: view.hide.filter((id) => !types.some((t) => t.id === id)) })}>
+    <MenuItem icon="cancel-01" onClick={() => setView({ hide: view.hide.filter((id) => !types.some((t) => t.id === id)) })}>
       Clear filters
     </MenuItem>
   );
@@ -1034,7 +1042,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
           {ready && own.length === 0 && <p className={hint}>Nothing matches.</p>}
           {ownShown.map(appRows)}
           {!appsView.all && own.length > APPS && (
-            <SidebarItem media={<Icon name="more-horizontal" />} onClick={(e) => (e.stopPropagation(), setAppsView({ ...appsView, all: true }))}>
+            <SidebarItem media={<Icon name="more-horizontal" />} onClick={(e) => (e.stopPropagation(), setAppsView({ all: true }))}>
               Show {own.length - APPS} more
             </SidebarItem>
           )}
@@ -1088,10 +1096,10 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
         <Menu label="Filter and sort apps" anchor={menu.at} width={200} sideOffset={7} onClose={() => setMenu(null)}>
           {organize}
           <MenuSub icon={ArrowUpDownIcon} label="Sort by">
-            {choices(APP_SORTS, appsView.sort, (sort) => setAppsView({ ...appsView, sort }))}
+            {choices(APP_SORTS, appsView.sort, (sort) => setAppsView({ sort }))}
           </MenuSub>
           <MenuSub icon={FilterIcon} label="Filter by">
-            {choices(WHICH, appsView.which, (which) => setAppsView({ ...appsView, which }))}
+            {choices(WHICH, appsView.which, (which) => setAppsView({ which }))}
             {by === "app" && types.length > 0 && <MenuSeparator />}
             {by === "app" && typeRows}
           </MenuSub>
@@ -1102,7 +1110,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
           {by === "app" && (
             <>
               <MenuSeparator />
-              <MenuItem icon={allUnfolded ? UnfoldLessIcon : UnfoldMoreIcon} disabled={!folds.length} onClick={() => (setUnfolded(allUnfolded ? [] : folds), !allUnfolded && setAppsView({ ...appsView, all: true }))}>
+              <MenuItem icon={allUnfolded ? UnfoldLessIcon : UnfoldMoreIcon} disabled={!folds.length} onClick={() => (setUnfolded(allUnfolded ? [] : folds), !allUnfolded && setAppsView({ all: true }))}>
                 {allUnfolded ? "Collapse all apps" : "Expand all apps"}
               </MenuItem>
             </>
@@ -1113,10 +1121,10 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
         <Menu label="Filter and sort Recents" anchor={menu.at} width={200} sideOffset={7} onClose={() => setMenu(null)}>
           {organize}
           <MenuSub icon="calendar-03" label="Group by">
-            {choices(GROUPS, view.group, (group) => setView({ ...view, group }))}
+            {choices(GROUPS, view.group, (group) => setView({ group }))}
           </MenuSub>
           <MenuSub icon={ArrowUpDownIcon} label="Sort by">
-            {choices(SORTS, view.sort, (sort) => setView({ ...view, sort }))}
+            {choices(SORTS, view.sort, (sort) => setView({ sort }))}
           </MenuSub>
           <MenuSub icon={FilterIcon} label="Filter by">
             {types.length === 0 && !hasApps && !hasDrafts && <MenuItem disabled>Nothing to filter yet</MenuItem>}
@@ -1134,10 +1142,10 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
             )}
           </MenuSub>
           <MenuSub icon="history" label="Last used">
-            {choices(SINCE, view.since, (since) => setView({ ...view, since }))}
+            {choices(SINCE, view.since, (since) => setView({ since }))}
           </MenuSub>
           {filtered && (
-            <MenuItem icon="cancel-01" onClick={() => setView({ ...view, hide: [], since: "any" })}>
+            <MenuItem icon="cancel-01" onClick={() => setView({ hide: [], since: "any" })}>
               Clear filters
             </MenuItem>
           )}
