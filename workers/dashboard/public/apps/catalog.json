@@ -84,9 +84,9 @@
     },
     {
       "id": "did:web:assistant-ui.com:apps:board",
-      "name": "Board",
+      "name": "Inbox",
       "category": "planning",
-      "description": "Tasks your coding agents file and work, alone or with your team. Create a board, connect an agent.",
+      "description": "What your agents need from you. Answer their questions and follow their tasks, alone or with your team.",
       "icon": "board/did-web/icon.svg",
       "publisher": "assistant-ui",
       "feed": "board/did-web/updates.json",
@@ -293,17 +293,6 @@
       "publisher": "alto-os.com",
       "feed": "stickies/feed.json",
       "bundle": "stickies/stickies.wbn"
-    },
-    {
-      "id": "did:web:alto-os.com:apps:inbox",
-      "name": "Inbox",
-      "category": "agents",
-      "description": "Threads with the agents on your hosts. Start one, and an agent session answers it here.",
-      "needs": "sign-in",
-      "icon": "inbox/icon.svg",
-      "publisher": "alto-os.com",
-      "feed": "inbox/feed.json",
-      "bundle": "inbox/inbox.wbn"
     },
     {
       "id": "did:web:alto-os.com:apps:community",

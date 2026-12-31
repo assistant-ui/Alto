@@ -11,4 +11,6 @@ export const UNLISTED = [
   // Pages took its place (Dec 26, 2026).
   { id: "did:web:alto-os.com:apps:docs", name: "Docs", feed: "docs/feed.json", bundle: "docs/docs.wbn" },
   { id: "did:web:alto-os.com:apps:indexical", name: "Indexical", feed: "indexical/feed.json", bundle: "indexical/indexical.wbn" },
+  // The Inbox of assistant-ui.com took its place (Dec 31, 2026). Its last build says it is closed; its files keep their threads.
+  { id: "did:web:alto-os.com:apps:inbox", name: "Old Inbox", feed: "inbox/feed.json", bundle: "inbox/inbox.wbn" },
 ];
