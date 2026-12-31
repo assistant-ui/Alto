@@ -1240,6 +1240,20 @@ export class Editor {
     return parts;
   }
 
+  /** For Tab in a list, give Lexical the same rows as chosen(), in the original selection direction. */
+  #listSelection(sel: Sel): Sel | undefined {
+    const range = this.#range(sel);
+    const parts = this.#parts(range);
+    const first = parts[0]!;
+    const last = parts.at(-1)!;
+    const forward = range.from === sel.anchor;
+    if (!LISTS.includes((forward ? last : first).b.kind)) return;
+    if (first.b.id === range.from.id && last.b.id === range.to.id) return sel;
+    const from = { id: first.b.id, at: first.from };
+    const to = { id: last.b.id, at: last.to };
+    return forward ? { anchor: from, focus: to } : { anchor: to, focus: from };
+  }
+
   /** Where the selection is on the screen: its box, or the caret's. */
   rect(): DOMRect | undefined {
     if (this.picks.length) {
@@ -1880,8 +1894,17 @@ export class Editor {
     if (!at || !b) return;
     if (key === "tab") {
       // In code it is two spaces, in a list it sets the row in. Anywhere else it is the keyboard's way out of the page.
+      const list = this.#listSelection(at);
+      if (list) {
+        const command = e.shiftKey ? OUTDENT_CONTENT_COMMAND : INDENT_CONTENT_COMMAND;
+        return take(() =>
+          this.#editor.update(() => {
+            if (list !== at && !this.#select(list)) return;
+            this.#editor.dispatchCommand(command, undefined);
+          }),
+        );
+      }
       if (CODES.includes(b.kind)) return take(() => this.#editor.update(() => void $getSelection()?.insertText("  ")));
-      if (LISTS.includes(b.kind)) return take(() => this.#editor.dispatchCommand(e.shiftKey ? OUTDENT_CONTENT_COMMAND : INDENT_CONTENT_COMMAND, undefined));
       return;
     }
     const first = samePos(at.anchor, at.focus) && !this.#index(b.id);

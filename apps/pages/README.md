@@ -89,7 +89,10 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   bracket (`> \[!TIP]`) so the quote keeps its label on import. A link like
   `> [!note](https://github.com/assistant-ui/alto)` keeps both its text and
   its address when you copy, download, import or paste it.
-- **List indentation.** In Markdown copies, cuts and downloads, Pages removes
+- **List indentation.** Tab indents the selected list rows and Shift+Tab moves
+  them back out. If you triple-click a row, only that row moves, even when
+  the selection ends at the start of the next row or paragraph.
+  In Markdown copies, cuts and downloads, Pages removes
   the indentation shared by each group of consecutive list rows. Copy two
   sibling bullets without their parent and both start at the left edge.
   If the list starts partway in or skips levels, Pages limits the gap so
