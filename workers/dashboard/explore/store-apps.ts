@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Plugin } from "vite";
-import { searchName } from "../former-names.ts";
+import { searchName } from "../search-names.ts";
 import { TEAM_ONLY_DIRS } from "../team-apps.ts";
 import { STORE_NAME } from "../src/name.ts";
 import { LANGUAGES } from "./strings.ts";

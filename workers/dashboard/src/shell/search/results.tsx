@@ -23,7 +23,7 @@ import { openAt, type OpenAt } from "../tabs/opening";
 import { useOthers } from "../../apps/catalog/use-others";
 import { hostsThat, type useFiles } from "../../files/listing/use-files";
 import { docPath, type Doc } from "../../../explore/doc-list";
-import { searchName } from "../../../former-names";
+import { searchName } from "../../../search-names";
 import { openSettings } from "../settings/open";
 import { type SettingsPane, SETTINGS_FINDS } from "../settings/panes";
 import type { DrawnAt } from "../tabs/live-tab";
@@ -35,6 +35,9 @@ import { folderNames, type HomeFile } from "../../files/listing/entries";
 import { openHomeFile } from "../../files/opening/open-file";
 import { unlisted } from "../../files/listing/tree";
 import { quotedName } from "../../../../../packages/protocol/src/shown-name";
+
+/** Of the apps a guest hasn't added, which all work without an account (useOthers). */
+const NO_ACCOUNT = "No account needed";
 
 /** The most it lists, and a new tab's page: enough to pick from; more of the name finds the rest. */
 export const SHOWN = 50;
@@ -95,7 +98,8 @@ function useGuides(on: boolean): { guides: Doc[]; coming: boolean; failed: boole
  * there is: some may still be on its way (`waiting`), or not listed (`partly`).
  */
 export function useFound(query: string | undefined, tree: ReturnType<typeof useFiles>) {
-  const signedIn = useAccount().status === "signed-in";
+  const { status } = useAccount();
+  const signedIn = status === "signed-in";
   const storePlace = useStorePlace();
   const phone = useIsMobile();
   const canHide = useTopBarCanHide();
@@ -151,7 +155,7 @@ export function useFound(query: string | undefined, tree: ReturnType<typeof useF
       { ...app, key: "app:store", name: storePlace.name, ours: storePlace.ours, finds: `${storePlace.name} ${STORE.name} App Store`, meta: "Apps to add to Alto.", icon: storePlace, open: async () => ({ path: STORE_PATH }) },
       { ...app, key: "app:apps", name: "Apps", meta: "Every app, yours and the ones you haven't added.", icon: "grid-view", open: async () => ({ path: APPS_PATH }) },
     ],
-    typed ? others.map((o): Hit => ({ key: `other:${o.did}`, group: "Not added yet", name: o.name, ours: isOurPlace(o.did), finds: searchName(o.name, o.did), meta: o.description || "An app.", does: "Add and open", icon: { name: o.name, icon: o.icon, appKey: o.did }, shows: { app: o.name }, open: async () => tabOf(await o.open()) })) : [],
+    typed ? others.map((o): Hit => ({ key: `other:${o.did}`, group: status === "signed-out" ? NO_ACCOUNT : "Not added yet", name: o.name, ours: isOurPlace(o.did), finds: searchName(o.name, o.did), meta: o.description || "An app.", does: "Add and open", icon: { name: o.name, icon: o.icon, appKey: o.did }, shows: { app: o.name }, open: async () => tabOf(await o.open()) })) : [],
     // A dev app put on the home screen is that app there (an App hit), not a draft, as Home and Developer count it.
     drafts.filter((d) => !promotedApp(d, installed)).map((d) => ({ key: `draft:${d.id}`, group: "App drafts", name: d.name, meta: "A draft in Dev.", does: "Open in Dev", icon: { name: d.name, icon: d.icon, appKey: d.id }, open: async () => ({ path: `/dev/${d.id}` }) })),
     PLACES.filter((p) => (typed || !p.within) && !(p.within === "Customize" && ((phone && NOT_ON_PHONE.includes(p.name)) || (!canHide && p.name === TOP_BAR)))).map(({ key, name, within, meta, glyph, ...to }) => ({ key: `place:${key}`, group: "Settings", name, within, meta, does: "Open", icon: glyph, open: async () => to })),

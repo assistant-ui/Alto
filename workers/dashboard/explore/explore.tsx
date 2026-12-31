@@ -19,6 +19,7 @@ import { LANGUAGES, choose, chosen, detected, setTheme, theme } from "./strings"
 import { Pictured, PlacesHere } from "./places";
 import { leave, signIn } from "../src/account/sign-in/sign-in";
 import { FOR_GUESTS } from "../src/apps/catalog/public-apps";
+import { isGuestApp } from "../src/lib/guest";
 import { ErrorBoundary } from "../src/components/error-boundary";
 import { SOURCE, STORE_NAME } from "../src/name";
 import { isStaleChunk } from "../src/platform/browser/chunk-retry";
@@ -73,6 +74,8 @@ interface ShellPage {
 /** The store's controls are only available on its own page in the shell. */
 export interface InShell {
   member: boolean;
+  /** Known to be signed out. */
+  guest: boolean;
   /** Signed out: adds one of the apps a guest may have, puts it on Home and goes there. */
   toHome: (app: App) => void;
   /** An app is being added now: its button waits. */
@@ -153,6 +156,8 @@ export function Explore({ shell, catalog }: { shell?: ShellPage; catalog?: InShe
   /** Whether an app is the person's already, which only the shell knows: its button is a tick, and opens it. */
   const added = (app: App) => catalog?.store?.has(app) === true;
   const adding = (app: App) => catalog?.adding(app) === true;
+  /** Whether an app's row says that a guest can make something in it. */
+  const noAccount = (app: App) => (!catalog || catalog.guest) && isGuestApp(app.did);
   const [ownDark, setDark] = useState(() => !shell && theme() === "dark");
   const dark = shell ? shell.dark : ownDark;
   const doc = docs.find((d) => d.slug === docAt(path));
@@ -285,7 +290,7 @@ export function Explore({ shell, catalog }: { shell?: ShellPage; catalog?: InShe
         )}
         {page === "explore" ? (
           directory ? (
-            <directory.Apps apps={apps} t={t} lang={lang} open={open} onDetails={showDetails} beside={catalog && { open: catalog.detailed }} added={added} adding={adding} menu={catalog?.menu} catalog={catalog?.store?.catalog} link={linkTo} />
+            <directory.Apps apps={apps} t={t} lang={lang} open={open} onDetails={showDetails} beside={catalog && { open: catalog.detailed }} added={added} adding={adding} noAccount={noAccount} menu={catalog?.menu} catalog={catalog?.store?.catalog} link={linkTo} />
           ) : directory === undefined && <div className="ex-explore" role="status">{STORE_NAME}<span aria-busy="true" /></div>
         ) : page === "docs" ? (
           <ErrorBoundary
