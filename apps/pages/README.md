@@ -11,6 +11,9 @@ both changed the same words both versions stand, one below the other
 (`alto-ui/lay-blocks`). An agent's edit replaces the block. The editor is Lexical (`src/editor.ts`); a
 block's words are inline Markdown (`shared/doc.ts` says how).
 
+- **Color menu.** In a contrast theme, the swatches keep their colors.
+  A ring in the system text color marks the selected background for text
+  or a callout. A thicker ring in the system highlight color shows keyboard focus.
 - **Line breaks.** In paragraphs, headings, list items, quotes, callouts and
   table cells, Pages reads and saves each CR, CRLF or LF as one line break
   (`\n`), even on older pages. Code blocks and sandbox files keep their

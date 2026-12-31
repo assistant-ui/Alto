@@ -19,7 +19,7 @@
     .color-swatch[data-selected],
     [data-picked]
   ) {
-    outline: 2px solid !important;
+    outline: 2px solid CanvasText !important;
     outline-offset: -2px !important;
   }
   :where(:focus-visible:not([contenteditable]), [data-highlighted], label:has(> input.opacity-0:focus-visible)) {
