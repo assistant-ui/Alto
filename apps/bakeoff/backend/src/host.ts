@@ -178,6 +178,12 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     getStateHost(state)!.mount(DETAIL_PROTOCOL, detail, { key: [String(id)] });
   };
 
+  /** Lets go of the runs no page follows: a Detail can take tens of MB, and all of them share the LiveWorker's 128. */
+  const sweep = () => {
+    const followed = new Set([...follows.values()].flat());
+    for (const id of mounted.keys()) if (!followed.has(id) && mounted.delete(id)) getStateHost(state)!.unmount(DETAIL_PROTOCOL, [String(id)]);
+  };
+
   const commands = useStatewireCommands({
     start(prompt: string | undefined, agent: Agent = "claude-code", model?: string, effort?: string, base?: RunBase | null, test?: Test | null, once?: string) {
       writer(this, "start runs");
@@ -203,9 +209,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       const mine = [...new Set([run.id, ...had.filter((other) => beside?.includes(other)), ...had])];
       for (const other of beside ? mine.splice(KEPT) : []) this.attach.exclude(DETAIL_PROTOCOL, [String(other)]);
       follows.set(this.attach, mine);
-      // A run no page follows goes: a Detail can take tens of MB, and all of them share the LiveWorker's 128.
-      const followed = new Set([...follows.values()].flat());
-      for (const other of mounted.keys()) if (!followed.has(other) && mounted.delete(other)) getStateHost(state)!.unmount(DETAIL_PROTOCOL, [String(other)]);
+      sweep();
       if (!mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
       this.attach.include(DETAIL_PROTOCOL, [String(run.id)]);
       return {};
@@ -464,7 +468,13 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     events: { queued },
     eventStore: file.events.store,
   });
-  return { state, commands, mcp, detached: (attach: StatewireHost.Attach) => void follows.delete(attach) };
+  return {
+    state, commands, mcp,
+    detached: (attach: StatewireHost.Attach) => {
+      follows.delete(attach);
+      sweep();
+    },
+  };
 });
 
 /** The file's Statewire host as one fetch handler: its state for the page at /sw, and its MCP server at /mcp. */
