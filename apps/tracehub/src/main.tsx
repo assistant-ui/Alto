@@ -8,6 +8,7 @@ import { alto, type LiveWorker } from "@alto-os/sdk";
 import { fromTracehub } from "@assistant-ui/trajectory/convert";
 import { TrajectoryTranscript } from "@assistant-ui/trajectory/react";
 import { Boundary } from "alto-ui/boundary";
+import { otherYear } from "alto-ui/by-day";
 import { errorText } from "alto-ui/error-text";
 import {
   AlertDialog,
@@ -66,7 +67,7 @@ async function hostOf(worker: LiveWorker): Promise<HostSummary> {
   return read<HostSummary>(worker, "/host");
 }
 
-const when = (at: string) => new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(at));
+const when = (at: string) => new Intl.DateTimeFormat([], { month: "short", day: "numeric", ...otherYear(Date.parse(at)), hour: "numeric", minute: "2-digit" }).format(new Date(at));
 const nameOf = (people: Person[], id: string) => people.find((p) => p.id === id)?.name ?? "Someone";
 const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
