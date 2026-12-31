@@ -50,6 +50,7 @@ In a code block, press Enter to start a new line or replace selected text with a
 Blank lines stay in the file, including those at the end of the block.
 
 After deleting a block, table row or column from its menu, press Cmd+Z or Ctrl+Z to put it back.
+This also works when you remove an empty paragraph with Backspace.
 Undo restores consecutive deletions one at a time, most recent first, until you make another edit or reload.
 Edits by others in the remaining cells stay. If the table is gone or Docs can no longer tell which cells
 go where, Undo leaves the document alone.

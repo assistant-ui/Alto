@@ -8,7 +8,7 @@ export function afterEdit(steps: Step[], blocks: Block[], edit: Edit): Step[] {
   const previous = steps[0] && "list" in steps[0] ? [] : steps;
   const removed = edit.remove?.[0];
   if (removed) {
-    const i = blocks.findIndex((b) => b.id === removed && b.text !== "");
+    const i = blocks.findIndex((b) => b.id === removed);
     if (blocks[i]) return [...previous, { block: blocks[i], above: blocks.slice(0, i).map((b) => b.id) }];
   }
   const table = edit.put?.[0];
