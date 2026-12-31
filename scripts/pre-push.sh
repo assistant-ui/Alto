@@ -139,8 +139,10 @@ while read -r _ local_sha remote_ref remote_sha; do
       status=1
     fi
   done
-  # An app's line that says something failed is the kit's, which screen readers say (alto-ui/kit/error-line).
-  raw=$(search -nE '<(p|span) [^>]*(role="alert"[^>]*text-destructive|text-destructive[^>]*role="alert")' 'apps/*.tsx') || status=1
+  # An app's line that says something failed is the kit's, which screen readers say (alto-ui/kit/error-line). A run's own
+  # error is part of its record, read when the person gets to it.
+  raw=$(search -nE '<(p|span) [^>]*(role="alert"[^>]*text-destructive|text-destructive[^>]*(role="alert"|>\{[A-Za-z0-9_.?!()]*([Pp]roblem|[Ee]rror|[Ff]ailed)[A-Za-z0-9_.?!()]*\}))' 'apps/*.tsx') || status=1
+  raw=$(printf '%s\n' "$raw" | grep -vF '{run.error}')
   refuse_matches "$raw" "pre-push: say what failed with ErrorLine (alto-ui/kit/error-line), not a line of your own:"
   # An app is forked only through the one fork flow (workers/dashboard/src/apps/fork/fork-flow.tsx: its confirm, then
   # the files offer), so no screen forks without asking.
