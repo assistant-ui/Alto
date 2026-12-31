@@ -1072,6 +1072,8 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
     const base = layer.current?.getBoundingClientRect();
     // Behind a sandbox page's Code tab nothing has a size: the blocks keep the ones they had.
     if (!base?.width) return;
+    // Shrunk on paper (styles.css), a box is measured shrunk, and a length set here is shrunk again.
+    const zoom = layer.current!.currentCSSZoom ?? 1;
     const over = [...(layer.current!.children as HTMLCollectionOf<HTMLElement>)].map((el) => ({ el, row: editor?.el(el.dataset.for!) }));
     for (const { el, row } of over) {
       el.hidden = !row;
@@ -1089,7 +1091,7 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
     for (const { el, row } of over) {
       if (!row) continue;
       const box = row.getBoundingClientRect();
-      Object.assign(el.style, { top: `${box.top - base.top}px`, left: `${box.left - base.left}px` });
+      Object.assign(el.style, { top: `${(box.top - base.top) / zoom}px`, left: `${(box.left - base.left) / zoom}px` });
     }
   };
   useLayoutEffect(place);
@@ -1275,6 +1277,12 @@ type Sent = { ok: boolean; missed: string[] };
 function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; canEdit: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit) => Promise<Sent>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string, saw: string[]) => void; onRecomment: (id: string, text: string) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
   const root = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLTextAreaElement>(null);
+  // For paper (styles.css): the column's width on the screen.
+  useEffect(() => {
+    const keep = () => root.current?.clientWidth && root.current.parentElement!.style.setProperty("--on-screen", `${root.current.clientWidth}px`);
+    addEventListener("beforeprint", keep);
+    return () => removeEventListener("beforeprint", keep);
+  }, []);
   /** The key that took the caret up to the title may still be held: it deletes nothing there, that takes a new press. */
   const heldUp = useRef(false);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
