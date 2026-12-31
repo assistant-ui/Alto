@@ -16,7 +16,7 @@ import { Crumbs, Search, Tools } from "./bar";
 import { AskDialog, Menu } from "./dialogs";
 import { AppIcon, dragProps, DROP, dropProps, Entry, FolderIcon, HostIcon, lead, SharedMark } from "./entry";
 import { fileMeta, fileSearch, hostMeta, hostTiles, itemsIn } from "./group";
-import { confirmIt, fileItems, find, focusSearch, folderItems, getShown, go, hasTrashStatus, hostOf, load, loadTrash, newFolder, openFile, openMenu, pickIn, putBack, reveal, run, say, subscribe, up, type Found, type Snapshot, type View } from "./state";
+import { confirmIt, fileItems, find, focusSearch, folderItems, getShown, go, hostOf, load, loadTrash, newFolder, openFile, openMenu, pickIn, putBack, reveal, run, say, subscribe, up, type Found, type Snapshot, type View } from "./state";
 
 /** Search's results: each file with where it is, under its name on a tile or a phone, in Where in the list. */
 function Results({ v, found }: { v: Snapshot; found: Found }) {
@@ -128,7 +128,7 @@ function Host({ v, view }: { v: Snapshot; view: Extract<View, { level: "host" }>
 
 function Trash({ v }: { v: Snapshot }) {
   useMinute();
-  if (!v.trash.length) return v.trashReading ? <Empty>Loading…</Empty> : hasTrashStatus() ? null : <Empty>Trash is empty.</Empty>;
+  if (!v.trash.length) return v.trashReading ? <Empty>Loading…</Empty> : v.trashStatus ? null : <Empty>Trash is empty.</Empty>;
   return v.trash.map((t) => {
     // The shell says who gets in again, in no SDK type.
     const again = sharesAgain([t as BackTo]);
@@ -220,7 +220,8 @@ function Files() {
   const searching = !!v.query.trim();
   const search = useMemo(() => (v.index && searching ? fileSearch(v.index, v.sort) : undefined), [v.index, searching, v.sort]);
   const found = useMemo(() => search?.(v.query), [search, v.query]);
-  const missing = v.index && (found || v.view.level !== "trash") && unlisted(v.index, (host) => !!found || v.view.level !== "host" || host === v.view.host);
+  // Under the status: what Trash couldn't read over Trash, else what isn't listed.
+  const missing = !found && v.view.level === "trash" ? v.trashStatus : v.index && unlisted(v.index, (host) => !!found || v.view.level !== "host" || host === v.view.host);
   return (
     <div className="min-h-dvh text-body">
       <header className="sticky top-0 z-10 border-b bg-background pt-[env(safe-area-inset-top)]">
