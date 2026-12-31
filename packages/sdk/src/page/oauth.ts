@@ -29,9 +29,9 @@ export interface OAuthClient {
  *   - needs-client: no client for this app on this host yet. Show `redirectUri` (https://<host>/dbcr/<app DID>/callback)
  *     to register on an OAuth client, and give its id (and secret) with setClient.
  *   - signed-out: signIn() from a tap takes the tab to the provider and back (rejects "declined" when the person
- *     stays). `error` is how the last try ended, told once. "refused": the provider doesn't take the app's client, for
- *     a new sign-in or to renew the file's, which is said until someone signs in again. forgetClient() when the client is
- *     the owner's own. signOut() when the file still has a sign-in its provider won't renew: forgets it.
+ *     stays). `error` is how the last try ended, told once. "refused": the provider doesn't take the app's client. Of a
+ *     new sign-in that is told once too; of the file's own, which it won't renew, as long as the file keeps it, and
+ *     signOut() then forgets it. forgetClient() when the client is the owner's own.
  *   - signed-in: the backend's env.alto.oauth(client).token() answers a token.
  */
 export type OAuthState<C extends OAuthClient = OAuthClient> =
