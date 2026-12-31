@@ -1,7 +1,7 @@
 import { lay } from "alto-ui/lay";
 import { apply, sawIn } from "../../shared/model/apply";
 import { placementIn } from "./hierarchy-ops";
-import { IDENTITY, invert, localMatrix, multiply, parentMatrix, worldMatrix, type Matrix } from "../../shared/model/geometry";
+import { IDENTITY, invert, localMatrix, multiply, parentMatrix, positionForCorner, worldMatrix, type Matrix } from "../../shared/model/geometry";
 import { transact } from "../../shared/model/transact";
 import { childrenOf, subtree } from "../../shared/model/tree";
 import type { Doc, NodeProps, Op, SceneNode, TextNode } from "../../shared/model/types";
@@ -93,7 +93,7 @@ function joined(last: UndoOp[], inverse: UndoOp[], id: string, was: TextNode, no
     // Its place, where its frame gave it another, goes with its words: before them the layer isn't there yet.
     if (op.type !== "set" || op.was === undefined || typeof op.props.content !== "string") return op.type === "set" ? [] : [op];
     const props = { ...older.get(id), ...first.get(id), content: lay(op.was, was.content, op.props.content).text };
-    if (!now) return own?.type === "create" ? [...back, { ...own, node: { ...own.node, ...props } as SceneNode }] : [op];
+    if (!now) return own?.type === "create" ? [...back, { ...own, node: { ...own.node, ...positionForCorner(own.node, { ...own.node, ...props }), ...props } as SceneNode }] : [op];
     return [{ ...op, props, was: now.content }];
   });
   older.delete(id);

@@ -2,23 +2,17 @@ import { invert, localMatrix, multiply, normalizeAngle, parentMatrix, positionFo
 import { childrenOf, topLevelIds } from "../../shared/model/tree";
 import type { Doc, Op, Rect, SceneNode, Vec } from "../../shared/model/types";
 
-/**
- * `box` as a node's new one. A side that didn't change keeps its value exactly: x + w/2 - w/2 can come back a hair
- * off, and sent, it would undo someone else's move (changesOnly leaves out only what is exactly the same).
- */
-function boxFor(node: SceneNode, box: Rect): Rect {
-  const same = (next: number, was: number) => (Math.abs(next - was) < 1e-9 ? was : next);
-  return { x: same(box.x, node.x), y: same(box.y, node.y), width: same(box.width, node.width), height: same(box.height, node.height) };
-}
-
 /** Sets a node's box in its parent's coordinates, scaling path points and group contents to match. */
 function setBoxOps(doc: Doc, node: SceneNode, box: Rect): Op[] {
   const sx = node.width ? box.width / node.width : 1;
   const sy = node.height ? box.height / node.height : 1;
+  // A side that didn't change keeps its value exactly: x + w/2 - w/2 can come back a hair off, and sent, it would undo
+  // someone else's move (changesOnly leaves out only what is exactly the same).
+  const same = (next: number, was: number) => (Math.abs(next - was) < 1e-9 ? was : next);
   const props: Extract<Op, { type: "set" }> = {
     type: "set",
     id: node.id,
-    props: boxFor(node, box),
+    props: { x: same(box.x, node.x), y: same(box.y, node.y), width: same(box.width, node.width), height: same(box.height, node.height) },
   };
   if (node.type === "path") {
     const s = (v: Vec): Vec => ({ x: v.x * sx, y: v.y * sy });
@@ -38,20 +32,17 @@ function setBoxOps(doc: Doc, node: SceneNode, box: Rect): Op[] {
 }
 
 /**
- * A node's box in its parent's coordinates once it is resized to `box`, given in the node's own unrotated coordinates
- * (its current box is 0,0 → width,height). The rotation stays the same.
+ * Resizes a node to `box`, given in the node's own unrotated coordinates (its
+ * current box is 0,0 → width,height). The rotation stays the same.
  */
-export function resizedBox(node: SceneNode, box: Rect): Rect {
+export function resizeOps(doc: Doc, node: SceneNode, box: Rect): Op[] {
   const width = Math.abs(box.width);
   const height = Math.abs(box.height);
   const left = Math.min(box.x, box.x + box.width);
   const top = Math.min(box.y, box.y + box.height);
   const center = transformPoint(localMatrix(node), { x: left + width / 2, y: top + height / 2 });
-  return boxFor(node, { ...positionForCenter({ width, height }, center), width, height });
+  return setBoxOps(doc, node, { ...positionForCenter({ width, height }, center), width, height });
 }
-
-/** Resizes a node to `box` (resizedBox). */
-export const resizeOps = (doc: Doc, node: SceneNode, box: Rect): Op[] => setBoxOps(doc, node, resizedBox(node, box));
 
 /** Scales nodes from the world rect `from` to `to` (multi-selection resize). */
 export function scaleOps(doc: Doc, ids: readonly string[], from: Rect, to: Rect): Op[] {

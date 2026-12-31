@@ -140,6 +140,11 @@ export function positionForCenter(node: Pick<SceneNode, "width" | "height">, cen
   return { x: center.x - node.width / 2, y: center.y - node.height / 2 };
 }
 
+/** Where a node's x/y must be for its top left corner to stay where it is at another size: a turned one turns about its middle. */
+export function positionForCorner(node: SceneNode, size: Pick<SceneNode, "width" | "height">): Vec {
+  return node.rotation ? positionForCenter(size, transformPoint(localMatrix(node), { x: size.width / 2, y: size.height / 2 })) : { x: node.x, y: node.y };
+}
+
 function cubic(a: number, b: number, c: number, d: number, t: number): number {
   const u = 1 - t;
   return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;

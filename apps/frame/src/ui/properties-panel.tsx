@@ -1,7 +1,7 @@
 import { firstPress } from "alto-ui/first-press";
 import { useState } from "react";
 import { exportNodes, type ExportFormat } from "../canvas/export";
-import { fitted } from "../canvas/measure";
+import { measureText } from "../canvas/measure";
 import { normalizeAngle } from "../../shared/model/geometry";
 import { TYPE_NAMES } from "../../shared/model/nodes";
 import { transact } from "../../shared/model/transact";
@@ -101,7 +101,7 @@ export function PropertiesPanel() {
   const strokes = common(painted, (n) => ("strokes" in n ? n.strokes : undefined));
   const textProp = <K extends "fontFamily" | "fontSize" | "fontWeight" | "align">(key: K) => common(texts, (n) => (n.type === "text" ? n[key] : undefined));
   const frameProp = <K extends "layoutDirection" | "layoutGap" | "layoutPadding" | "clipsContent">(key: K) => common(frames, (n) => (n.type === "frame" ? n[key] : undefined));
-  const setText = (props: Partial<Pick<SceneNode & { type: "text" }, "fontFamily" | "fontSize" | "fontWeight">>) => each((n) => (n.type === "text" ? fitted(n, props) : undefined));
+  const setText = (props: Partial<Pick<SceneNode & { type: "text" }, "fontFamily" | "fontSize" | "fontWeight">>) => each((n) => (n.type === "text" ? { ...props, ...measureText({ ...n, ...props }) } : undefined));
   const setPaint = (key: "fills" | "strokes", update: (list: (Fill | Stroke)[]) => (Fill | Stroke)[]) => each((n) => (key in n ? { [key]: update((n as unknown as Record<string, (Fill | Stroke)[]>)[key] ?? []) } : undefined));
   const parentless = only && only.parentId === null;
   const direction = frameProp("layoutDirection");
@@ -175,7 +175,7 @@ export function PropertiesPanel() {
         <Section title="Text" disabled={readOnly}>
           <SelectField<FontFamily> label="Font family" value={textProp("fontFamily") ?? "sans"} options={FONT_FAMILIES} onChange={(fontFamily) => commit(setText({ fontFamily }))} />
           <div className="grid grid-cols-2 gap-1.5">
-            <NumberField label="Font size" short="Aa" min={1} value={textProp("fontSize") ?? 16} {...field((fontSize, n) => (n.type === "text" ? fitted(n, { fontSize }) : undefined))} />
+            <NumberField label="Font size" short="Aa" min={1} value={textProp("fontSize") ?? 16} {...field((fontSize, n) => (n.type === "text" ? { fontSize, ...measureText({ ...n, fontSize }) } : undefined))} />
             <SelectField<number> label="Font weight" value={textProp("fontWeight") ?? 400} options={FONT_WEIGHTS} onChange={(fontWeight) => commit(setText({ fontWeight }))} />
           </div>
           <Segmented<TextAlign>
