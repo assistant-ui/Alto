@@ -14,7 +14,7 @@ for app in candidates shortlist entries; do
 done
 ```
 
-Alto ignores `embedData` from Entries by default. In [app-screen-hosts.ts](../../../workers/dashboard/src/runtime/sandbox/app-screen-hosts.ts), add the DID of your Entries build to `SCREEN_HOSTS` and the DIDs of your Candidates and Shortlist builds to `SCREEN_APPS`.
+Alto ignores `embedData` from Entries by default. In [app-screen-hosts.ts](../../../workers/dashboard/src/runtime/sandbox/app-screen-hosts.ts), add the DID of your Entries build to `SCREEN_HOSTS`. In `SCREEN_APPS`, map the DIDs of your Candidates and Shortlist builds to `"Candidates"` and `"Shortlist"`. Alto uses these names on the **Get** button.
 
 Build the shell with `pnpm dashboard:build:shell`, which sets `VITE_APP_SCREENS=1`. For the dev server, run `VITE_APP_SCREENS=1 pnpm dev`.
 

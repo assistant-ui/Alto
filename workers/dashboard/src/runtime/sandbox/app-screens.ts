@@ -28,7 +28,7 @@ function maker(a: AppSummary) {
 }
 const warned = new Set<string>();
 function screenFor(a: AppSummary, type: ScreenType, action: ScreenAction, path?: string) {
-  if (a.brought || a.remote || !SCREEN_APPS.includes(a.bundleId)) return;
+  if (a.brought || a.remote || !Object.hasOwn(SCREEN_APPS, a.bundleId)) return;
   const [screen, duplicate] = a.screens?.filter(v => "type" in v && v.type === type && v.action === action) ?? [];
   if (duplicate && !warned.has(a.id)) {
     warned.add(a.id);
@@ -489,8 +489,8 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
         const panel = panelInBox();
         if (!apps.length) {
           panel.textContent = nothing;
-          const did = parseDid(wish);
-          if (did && SCREEN_APPS.includes(did.id)) panel.append(button("Get " + (did.method === "web" ? did.host : did.id), () => openPage("/a/" + encodeURIComponent(did.id))));
+          const did = parseDid(wish)?.id;
+          if (did && Object.hasOwn(SCREEN_APPS, did)) panel.append(button("Get " + SCREEN_APPS[did], () => openPage("/a/" + encodeURIComponent(did))));
           return;
         }
         const what = screenTypes[name].name.toLowerCase();
