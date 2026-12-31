@@ -29,11 +29,12 @@ export function appBytes(app: Pick<InstalledApp, "bundleId" | "bundleUrl" | "bun
   if (!pending) {
     pending = (async () => {
       const host = new URL(app.bundleUrl!).host;
-      const res = await fetch(app.bundleUrl!, { credentials: "omit" }).catch((e: unknown) => {
+      const lost = (e: unknown): never => {
         throw e instanceof TypeError ? new Error(noAnswer("repeatable", host)) : e;
-      });
+      };
+      const res = await fetch(app.bundleUrl!, { credentials: "omit" }).catch(lost);
       if (!res.ok) throw new Error(`Couldn't get the app from ${host} (${res.status}).`);
-      const bytes = await res.arrayBuffer();
+      const bytes = await res.arrayBuffer().catch(lost);
       const signed = isSigned(new Uint8Array(bytes)) ? parseSignedBundle(new Uint8Array(bytes)) : undefined;
       if (!signed || signed.did !== app.bundleId) throw new Error(`${app.bundleUrl} doesn't hold the expected app.`);
       await verifySignatures(signed);
