@@ -460,6 +460,8 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   let seen = [0, 0];
   window.addEventListener("scroll", () => (seen = [scrollX, scrollY]), { passive: true });
   window.addEventListener("pagehide", () => {
+    // What a router saves now by currentEntry.index (Vue Router: the scroll), the next page looks for by the browser's own.
+    entries.length = 0;
     if (!shellHistory) return;
     try {
       sessionStorage.setItem(LEFT, JSON.stringify({ to: stepping, from: seen }));
@@ -468,6 +470,13 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     }
   });
   const leave = () => (from = [scrollX, scrollY]);
+  const nav = (window as { navigation?: Navigation }).navigation;
+  /** A step's state: history.state, and with it window.navigation's own where the app gave it one. */
+  const NAV = "alto:navigation";
+  const stateNow = (): unknown => {
+    const own = nav?.currentEntry?.getState();
+    return own === undefined ? history.state : { [NAV]: own, state: history.state };
+  };
   /** Off to another page of the app's, which says where it is as it loads. */
   const off = (to: URL) => post({ type: "alto:location", path: to.pathname + to.search + to.hash, owned: true, leaving: true, from });
   const where = (push = false, loaded = false) => {
@@ -482,7 +491,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       loaded,
       ...(loaded && loadType === "back_forward" ? { returned: Date.now() - performance.now() } : {}),
       // Also once it is told to stop, as its tab goes behind another: the step it comes back to is compared with it.
-      ...(shellHistory || shellPages ? { state: history.state as unknown } : {}),
+      ...(shellHistory || shellPages ? { state: stateNow() } : {}),
       ...(push ? { push: true } : {}),
       ...(left ? { from: left } : {}),
     });
@@ -490,13 +499,24 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   where(false, true);
   const pushState = history.pushState;
   const replaceState = history.replaceState;
+  /** What moves the page now tells the shell itself, or is no step. `push`: it adds a step of the app's. */
+  let quiet: { push: boolean } | undefined;
+  const quietly = <T>(move: () => T, push = false): T => {
+    const was = quiet;
+    quiet = { push };
+    try {
+      return move();
+    } finally {
+      quiet = was;
+    }
+  };
   for (const name of ["pushState", "replaceState"] as const) {
     const original = history[name];
     history[name] = function (this: History, ...args: Parameters<History["pushState"]>) {
       const push = name === "pushState" && shellHistory;
       const was = location.href;
       const at: [number, number] = [scrollX, scrollY];
-      const result = (push ? replaceState : original).apply(this, args);
+      const result = quietly(() => (push ? replaceState : original).apply(this, args), push);
       if (push || location.href !== was) from = at;
       where(push);
       return result;
@@ -506,7 +526,6 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   window.addEventListener("hashchange", () => where());
   // Every other step goes in place of the page's entry too, and the app sees it as one that replaces. A form's post and
   // a download stay the browser's, as does every step in a browser without the Navigation API (Safari before 26.2).
-  const nav = (window as { navigation?: Navigation }).navigation;
   let steps: number[] = [];
   /**
    * Whether going to `to` is a step the shell takes: then it is told, and the page goes there in place. Any other is an
@@ -527,24 +546,124 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     if (!inPage) off(url);
     return true;
   };
+  /**
+   * The step the shell moves the page to (alto:navigate), by replaceState: `asked` till the browser offers it to the app,
+   * `moving` till the page is there. window.navigation says of it what it says of Back and Forward in a tab (`type`), as a
+   * router takes any replace for its own. `by`: how far it lies from the last step. `state`: window.navigation's own.
+   */
+  let asked: { by: number; type: NavigationType; state: unknown; info: unknown; there: boolean } | undefined;
+  let moving: typeof asked;
+  /** The address of the page the shell loads here. */
+  let loading: string | undefined;
+  /** Who waits for navigation.back(), forward() or traverseTo(). */
+  const waits: { by: number; info: unknown; end: (entry: Promise<NavigationHistoryEntry>) => void }[] = [];
+  /**
+   * The steps this page has seen, by their place in the shell's history: what window.navigation tells the app of as its
+   * entries, for the frame has one. An entry that was replaced still tells its address and state.
+   */
+  const entries: NavigationHistoryEntry[] = [];
+  /**
+   * The page's own place among them, with room for the steps before it. Counted, not looked up: WebKit makes the page's
+   * entry anew whenever the page around it takes a step.
+   */
+  let place = 100;
   if (nav) {
+    const say = (of: object, as: Record<string, unknown>) => {
+      for (const key in as) Object.defineProperty(of, key, { value: as[key], configurable: true });
+    };
     const navigate = nav.navigate;
     nav.navigate = function (this: Navigation, url: string | URL, options?: NavigationNavigateOptions) {
       const step = options?.history !== "replace" && URL.parse(String(url), document.baseURI)?.href !== location.href && taken(String(url), false);
-      return navigate.call(this, url, step ? { ...options, history: "replace" } : options);
+      const go = () => navigate.call(this, url, step ? { ...options, history: "replace" } : options);
+      // React shows that a transition takes long by a navigation to where the page is, which every router is to pass over.
+      // It takes history.state away: the step keeps its own.
+      return options?.info === "react-transition" ? quietly(go) : go();
     };
     nav.addEventListener("navigate", (e) => {
       // The app loads its page again: the browser puts its scroll back.
       if (e.navigationType === "reload" && shellHistory) restores.set.call(history, restoration);
+      // As in a tab, no router of this page's keeps out the one the shell loads.
+      if (e.destination.url === loading && e.navigationType !== "push") return e.stopImmediatePropagation();
+      // Each navigation ends the one before it.
+      moving = asked;
+      asked = undefined;
+      if (moving) {
+        const { by, type, state, info } = moving;
+        const { url } = e.destination;
+        const step = entries[place + by];
+        say(e, { navigationType: type, hashChange: url !== location.href && url.split("#")[0] === location.href.split("#")[0], info });
+        say(e.destination, { key: step?.key ?? "", id: step?.id ?? "", index: Object.values(entries.slice(0, place + by)).length, getState: () => structuredClone(state) });
+        return;
+      }
       if (e.navigationType !== "push" || !e.cancelable || e.formData || e.downloadRequest !== null || !taken(e.destination.url, e.destination.sameDocument)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      navigate.call(nav, e.destination.url, { history: "replace", state: e.destination.getState(), info: e.info });
+      // A # keeps the step's own state, which only Firefox says here.
+      navigate.call(nav, e.destination.url, { history: "replace", state: (e.hashChange ? nav.currentEntry! : e.destination).getState(), info: e.info });
     });
-    // The step is there: a #, or a page the app shows itself (intercept()).
-    nav.addEventListener("currententrychange", () => {
-      if (location.href === stepping) where();
+    nav.addEventListener("currententrychange", (e) => {
+      const type = e.navigationType;
+      if (type === null) {
+        // The step has a new state. The one the shell gives back with a step (below) is no word of the app's, and what the
+        // app says of a page as the shell takes it to another step comes too late: the shell is past that page's.
+        if (!moving) where();
+        else if (moving.there) e.stopImmediatePropagation();
+        return;
+      }
+      const now = nav.currentEntry!;
+      const push = !moving && (quiet?.push || type === "push" || location.href === stepping);
+      if (entries.length) {
+        entries[place] = e.from;
+        const at = type === "traverse" ? entries.indexOf(now) : place + (moving?.by ?? Number(push));
+        if (at >= 0) place = at;
+        if (push) {
+          entries.length = place;
+          // The browser keeps no more either.
+          delete entries[place - 50];
+        }
+        const step = entries[place];
+        // To the browser they are all one entry.
+        say(now, { key: step?.key ?? now.id, id: (moving && step?.id) ?? now.id });
+        entries[place] = now;
+      }
+      if (moving) {
+        moving.there = true;
+        say(e, { navigationType: moving.type });
+        if (nav.transition) say(nav.transition, { navigationType: moving.type });
+        if (moving.state !== undefined) nav.updateCurrentEntry({ state: moving.state });
+        moving = undefined;
+      } else if (!quiet && type !== "traverse") {
+        // A step is there: a #, a page the app shows itself (intercept()), or one in place of its page's. The frame's own
+        // Back comes with a popstate, which tells it.
+        where();
+      }
     });
+    const inOrder = () => {
+      entries[place] = nav.currentEntry!;
+      return Object.values(entries);
+    };
+    const tell = <T extends object>(of: T, name: string, how: (it: T) => unknown) => {
+      const { get } = Object.getOwnPropertyDescriptor(of, name)!;
+      Object.defineProperty(of, name, { configurable: true, enumerable: true, get(this: T) { return entries.length ? how(this) : get!.call(this); } });
+    };
+    tell(NavigationHistoryEntry.prototype, "index", (entry) => inOrder().indexOf(entry));
+    tell(Navigation.prototype, "canGoBack", () => inOrder()[0] !== nav.currentEntry);
+    tell(Navigation.prototype, "canGoForward", () => inOrder().at(-1) !== nav.currentEntry);
+    const { entries: all, back, forward, traverseTo } = nav;
+    nav.entries = () => (entries.length ? inOrder() : all.call(nav));
+    const goes = (n: number, options?: NavigationOptions): NavigationResult => {
+      const committed = n ? new Promise<NavigationHistoryEntry>((end) => waits.push({ by: n, info: options?.info, end })) : Promise.resolve(nav.currentEntry!);
+      const finished = committed.then((entry) => nav.transition?.finished.then(() => entry) ?? entry);
+      finished.catch(() => {});
+      if (n) by(n);
+      return { committed, finished };
+    };
+    nav.back = (options) => (shellHistory && shellPages ? goes(-1, options) : back.call(nav, options));
+    nav.forward = (options) => (shellHistory && shellPages ? goes(1, options) : forward.call(nav, options));
+    nav.traverseTo = (key, options) => {
+      const at = shellHistory && shellPages ? entries.indexOf(inOrder().find((entry) => entry.key === key)!) : -1;
+      return at >= 0 ? goes(at - place, options) : traverseTo.call(nav, key, options);
+    };
   }
   // The app's own Back: Chromium lets no sandboxed frame move the page around it, whose steps these are.
   const go = history.go;
@@ -569,6 +688,8 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   const owns = (own: boolean) => {
     shellHistory = own;
     restores.set.call(history, own ? "manual" : restoration);
+    // Chromium's own list has the pages before this one too, Alto's boot page among them.
+    if (own && nav && !entries.length) entries[place] = nav.currentEntry!;
   };
   /** Scrolls where the page was when the person left it, as the browser's own Back does, unless the app does that itself. */
   const scrollBack = (to: unknown) => {
@@ -728,15 +849,16 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // path }, from any parent that may open the app (embedders too). A step in
   // history, then a popstate as back and forward give, so the app's router
   // follows. A shell that owns the history (above) took the step itself: the
-  // page's one entry moves there, with the step's `state`. The popstate is the
-  // one location report (the unwrapped pushState says nothing). Only a path on this origin, "/a?b#c", as
+  // page's one entry moves there, with the step's `state`, and window.navigation
+  // says `traverse` (`moving`). `by`: how far the step lies from the last. The popstate is the
+  // one location report. Only a path on this origin, "/a?b#c", as
   // app-path.ts checks it: never "//host" or "/\host", a URL, or the
   // sandbox's own /__alto/. Nothing when the page is already
   // there, so an app that handles the message itself with the same meaning
   // moves once. `load`: the step is on another page of the app's than this one, which is loaded.
   window.addEventListener("message", (e) => {
     if (wrongParent(e)) return;
-    const d = e.data as { type?: unknown; path?: unknown; state?: unknown; load?: unknown; scroll?: unknown; own?: unknown } | null;
+    const d = e.data as { type?: unknown; path?: unknown; state?: unknown; by?: unknown; load?: unknown; scroll?: unknown; own?: unknown } | null;
     if (!d || d.type !== "alto:navigate") return;
     // A page the browser itself put back for the step may not have heard yet.
     if (d.own === true) owns(true);
@@ -745,38 +867,69 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     const url = new URL(path, location.href);
     // The shell that owns the history sends a step only when it differs (its state too, or a dropped hash).
     if (!shellHistory && url.pathname + url.search === location.pathname + location.search && (!url.hash || url.hash === location.hash)) return;
-    const state = shellHistory ? (d.state ?? null) : null;
+    const given = shellHistory ? (d.state as { [NAV]?: unknown; state?: unknown } | null | undefined) : null;
+    const own = given?.[NAV];
+    const state = (own === undefined ? given : given!.state) ?? null;
     const was = location.href;
     if (shellHistory) leave();
-    if (d.load === true) {
+    loading = d.load === true ? url.href : undefined;
+    if (loading) {
       off(url);
       // To the same page but for its #, replace() would only scroll.
       if (url.href.split("#")[0] === was.split("#")[0]) {
-        replaceState.call(history, state, "", url.href);
+        quietly(() => replaceState.call(history, state, "", url.href));
         location.reload();
       } else location.replace(url.href);
       return;
     }
+    // 0: a page that just loaded gets its step's state. An older shell doesn't say: Back, as most are.
+    const by = Number.isSafeInteger(d.by) ? (d.by as number) : -1;
+    const waiting = waits.splice(0);
+    const step: NonNullable<typeof asked> = { by, type: by || url.href !== was ? "traverse" : "replace", state: own, info: waiting.find((one) => one.by === by)?.info, there: false };
+    const move = () => (shellHistory ? replaceState : pushState).call(history, state, "", url.pathname + url.search + url.hash);
+    let committed: Promise<unknown> | undefined;
     try {
-      (shellHistory ? replaceState : pushState).call(history, state, "", url.pathname + url.search + url.hash);
-    } catch {
-      return;
+      if (shellHistory) {
+        asked = step;
+        move();
+        // The app may hold the step back till it is ready for it (intercept()'s precommitHandler), or refuse it.
+        if (nav && !step.there) committed = (moving === step && nav.transition?.committed) || Promise.reject(new DOMException("The app stays on its page.", "AbortError"));
+      } else quietly(move);
+    } catch (error) {
+      asked = undefined;
+      committed = Promise.reject(error as Error);
     }
-    window.dispatchEvent(new PopStateEvent("popstate", { state }));
-    // As the browser's own Back between two entries a hash apart.
-    if (new URL(was).hash !== location.hash) window.dispatchEvent(new HashChangeEvent("hashchange", { oldURL: was, newURL: location.href }));
-    if (!shellHistory) return;
-    if (d.scroll) return scrollBack(d.scroll);
-    // Not known (left before a reload): a step within one page goes to its #, or the top.
-    if (was.split("#")[0] !== location.href.split("#")[0]) return;
-    let to: Element | null = null;
-    try {
-      to = document.getElementById(decodeURIComponent(location.hash.slice(1)));
-    } catch {
-      // Not a name.
-    }
-    if (!to) return scrollBack(location.hash ? undefined : [0, 0]);
-    if (restoration !== "manual") to.scrollIntoView({ behavior: "instant" });
+    for (const { end } of waiting) end(Promise.resolve(committed).then(() => nav!.currentEntry!));
+    const there = () => {
+      const transition = nav?.transition;
+      window.dispatchEvent(new PopStateEvent("popstate", { state }));
+      // As the browser's own Back between two entries a hash apart.
+      if (new URL(was).hash !== location.hash) window.dispatchEvent(new HashChangeEvent("hashchange", { oldURL: was, newURL: location.href }));
+      if (!shellHistory) return;
+      const scroll = () => {
+        if (d.scroll) return scrollBack(d.scroll);
+        // Not known (left before a reload): a step within one page goes to its #, or the top.
+        if (was.split("#")[0] !== location.href.split("#")[0]) return;
+        let to: Element | null = null;
+        try {
+          to = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+        } catch {
+          // Not a name.
+        }
+        if (!to) return scrollBack(location.hash ? undefined : [0, 0]);
+        if (restoration !== "manual") to.scrollIntoView({ behavior: "instant" });
+      };
+      // A page the app shows itself (intercept()) is there once its handler is done, and goes to its top then.
+      if (transition) transition.finished.then(scroll, () => {});
+      else scroll();
+    };
+    if (!committed) return there();
+    committed.then(there, () => {
+      if (moving !== step) return;
+      // Refused: the page says where it still is.
+      moving = undefined;
+      where();
+    });
   });
 
   // The shell has a newer build for this frame: what the page still holds (in-use.ts), and whether the app wants a say

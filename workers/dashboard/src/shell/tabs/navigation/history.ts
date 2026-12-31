@@ -39,7 +39,8 @@ function canPush(): boolean {
   return recent.length < MANY || recent[0]! <= performance.now() - SPAN_MS;
 }
 
-const stepShown = () => window.history.state as { idx?: number; key?: string } | null;
+/** React Router counts the steps in `idx`. */
+export const stepShown = () => window.history.state as { idx?: number; key?: string } | null;
 
 /** What waits for the step that shows. One replaced by another file's, or by another page of Alto's own, has none. */
 function waitingHere(): Waiting | undefined {

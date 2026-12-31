@@ -44,6 +44,13 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   referrer, as in Chrome and Firefox. Before, they carried none: a YouTube video in an app said "Error 153" instead of
   playing, and a form sent to another server came with `Origin: null`. A `<meta name="referrer">` in the app's page still
   decides. This holds for every app, whatever version it is built with, and needs no new build.
+- An app that routes by the browser's Navigation API (`window.navigation`) follows Back and Forward in Alto as on its own
+  site: with Vue Router's `createNavigationHistory()`, preact-iso's `router/navigation-api` or a router of your own.
+  Before, the address changed and the app went on showing the page it was on, a `replace` never reached the address bar,
+  and `navigation.back()` failed. A step also keeps the state the app gave it there, except in Safari, which drops it in
+  a frame. `navigation.entries()`, `canGoBack` and `canGoForward` know the steps the page has seen since it loaded. A site
+  that embeds such an app hears of its steps in `onLocation` too. This holds for every app, whatever version it is built
+  with, and needs no new build.
 
 ## 0.0.19
 
