@@ -681,28 +681,25 @@ export function shift(input: string, dr: number, dc: number): string {
 /** The top or the bottom end of a range. */
 type Edge = "lo" | "hi";
 
-/** How many consecutive rows from `at` total each range that ends just above it. Only runs longer than one need keeping. */
-type Totals = Record<string, number>;
+/** Older inserts kept a separate run length for each range totaled in more than one row. */
+type LegacyTotals = Record<string, number>;
 
-function totalsBelow(cells: Cells, at: number): Totals | undefined {
-  const runs: Totals = {};
-  for (let r = at; r < MAX_ROWS; r++) {
+/** How many consecutive rows from `at` total any range ending just above the insert. */
+function totalsBelow(cells: Cells, at: number): number {
+  let r = at;
+  for (; r < MAX_ROWS; r++) {
     let found = false;
     for (let c = 0; c < MAX_COLS; c++) {
       const cell = cells[addr(r, c)];
-      if (!cell) continue;
-      for (const g of addedUp(cell.input, r)) {
-        if (g.r2 !== at - 1 || g.r1 < 0 || g.c2 >= MAX_COLS) continue;
-        const key = rangeText(g);
-        if ((runs[key] ?? 0) !== r - at) continue;
-        runs[key] = r - at + 1;
+      if (cell && addedUp(cell.input, r).some((g) => g.r2 === at - 1 && g.r1 >= 0 && g.c2 < MAX_COLS)) {
         found = true;
+        break;
       }
     }
     if (!found) break;
   }
-  const repeated = Object.entries(runs).filter(([, rows]) => rows > 1);
-  return repeated.length ? Object.fromEntries(repeated) : undefined;
+  // A total in the first row may still be on its way to the file.
+  return Math.max(1, r - at);
 }
 
 /**
@@ -711,10 +708,10 @@ function totalsBelow(cells: Cells, at: number): Totals | undefined {
  * range takes in rows inserted inside it and loses the deleted ones; a reference to a cell deleted, or a range
  * deleted whole, becomes #REF!, and so does a cell pushed off the sheet (a range's end stops at its last row).
  * One whose last text in quotes isn't closed yet, as while it is typed, is followed too.
- * `r`: the formula's row before an insert. A total just below the insert takes it in, as do consecutive totals of the same range.
+ * `r`: the formula's row before an insert. `grow` says how many rows of totals take it in, per range on older moves.
  * `only`: just these rows follow (fixedRows), each as the end of its range that it was, and the others stay as written.
  */
-function rowsMoved(input: string, at: number, count: number, r?: number, totals?: Totals, only?: Map<number, Edge>): string {
+function rowsMoved(input: string, at: number, count: number, r?: number, grow: number | LegacyTotals = 0, only?: Map<number, Edge>): string {
   if (!isFormula(input) || !count) return input;
   let toks: Token[];
   try {
@@ -724,8 +721,8 @@ function rowsMoved(input: string, at: number, count: number, r?: number, totals?
   }
   const src = input.slice(1);
   const last = at - count - 1;
-  const under = r !== undefined && (r === at || (r > at && totals))
-    ? addedUp(input, r).filter((g) => g.r2 === at - 1 && (r === at || r - at < (totals?.[rangeText(g)] ?? 0)))
+  const under = r !== undefined && r >= at && (typeof grow !== "number" || r < at + grow)
+    ? addedUp(input, r).filter((g) => g.r2 === at - 1 && (typeof grow === "number" || r === at || r - at < (grow[rangeText(g)] ?? 0)))
     : [];
   /** Where row `r` goes, or undefined for a deleted one; `edge` says which end of a range it is, which stays inside. */
   const row = (r: number, edge?: Edge): number | undefined => {
@@ -774,7 +771,7 @@ function rowsMoved(input: string, at: number, count: number, r?: number, totals?
  * rows from `at`: the cells under them move, and every formula's references follow (rowsMoved). Or why it can't: an
  * insert that would push cells off the sheet. `grow`: totals right under inserted rows take them in.
  */
-export function movingRows(cells: Cells, at: number, count: number, grow = false): { changes: Changes; totals?: Totals } | { problem: string } {
+export function movingRows(cells: Cells, at: number, count: number, grow = false): { changes: Changes; totals: number } | { problem: string } {
   if (count > 0) {
     let first = MAX_ROWS;
     for (const key of Object.keys(cells)) {
@@ -787,13 +784,13 @@ export function movingRows(cells: Cells, at: number, count: number, grow = false
       };
   }
   const what = count > 0 ? `insert ${count === 1 ? "the row" : "the rows"}` : `delete ${count === -1 ? "the row" : "the rows"}`;
-  const totals = grow && count > 0 ? totalsBelow(cells, at) : undefined;
+  const totals = grow && count > 0 ? totalsBelow(cells, at) : 0;
   const next: Cells = {};
   let total = 0;
   for (const [key, cell] of Object.entries(cells)) {
     const p = parseAddr(key);
     if (!p || (count < 0 && p.r >= at && p.r < at - count)) continue;
-    const input = rowsMoved(cell.input, at, count, grow && count > 0 ? p.r : undefined, totals);
+    const input = rowsMoved(cell.input, at, count, p.r, totals);
     // A formula gets longer when its references do (B9 to B10, a deleted cell to #REF!): said here, as what stops the rows.
     const length = characters(input);
     if (length > MAX_INPUT)
@@ -807,7 +804,7 @@ export function movingRows(cells: Cells, at: number, count: number, grow = false
     return { problem: `Can't ${what}: with the formulas' references moved the sheet would hold ${total} characters, and it holds at most ${MAX_CHARS}. Clear some cells first.` };
   const changes: Changes = {};
   for (const key of new Set([...Object.keys(cells), ...Object.keys(next)])) if (!sameCell(cells[key], next[key])) changes[key] = asChange(next[key]);
-  return { changes, ...(totals && { totals }) };
+  return { changes, totals };
 }
 
 // --- Rows that moved --------------------------------------------------------------------------------------------
@@ -820,10 +817,10 @@ export function movingRows(cells: Cells, at: number, count: number, grow = false
 /**
  * Rows inserted (count over 0) or deleted (under 0) at row `at` (from 0), or the rows `at` to `to` sorted. `back`:
  * the move takes that one back (by its number, the count it made): deleted rows put back, a sort undone. `grow`:
- * the row right below an insert takes it in, even for an edit still on its way. Earlier inserts without `grow`
- * grew no totals, and those with `grow` alone grew only that row. `totals` keeps longer runs as they were at insertion.
+ * how many rows of totals take in an insert. Earlier inserts without `grow` grew none. With `grow: true` only
+ * the first row grew, except where `totals` kept a longer run for a particular range.
  */
-export type RowMove = ({ at: number; count: number; grow?: true; totals?: Totals } | { at: number; to: number }) & { back?: number };
+export type RowMove = ({ at: number; count: number; grow?: number | true; totals?: LegacyTotals } | { at: number; to: number }) & { back?: number };
 /** How many row moves the sheet has had, and the last of them, oldest first: the last is move number `n`. */
 export type Moves = { n: number; last: RowMove[] };
 /** Twice the steps a page keeps to undo: taking each of a person's own row moves back counts one more. */
@@ -880,6 +877,7 @@ function withRows(since: (RowMove & { n?: number })[], at: number, n: number): {
       else moves.push({ ...m, to: at - 1 }, { ...m, at: at + n, to: m.to + n });
     } else if (m.count > 0) {
       const insert = { ...m, at: m.at <= at ? m.at : m.at + n };
+      if (typeof m.grow === "number" && m.at <= at && at < m.at + m.grow) insert.grow = m.grow + n;
       if (m.totals) {
         insert.totals = {};
         for (const [key, rows] of Object.entries(m.totals)) {
@@ -986,7 +984,7 @@ export function keysAfter<T>(byKey: Record<string, T>, since: RowMove[]): Record
 export function inputAfter(input: string, since: RowMove[], key?: string, only?: Map<number, Edge>): string {
   let r = key && isFormula(input) ? parseAddr(key)?.r : undefined;
   for (const m of since) {
-    if (!("to" in m)) input = rowsMoved(input, m.at, m.count, m.grow ? r : undefined, m.totals, only);
+    if (!("to" in m)) input = rowsMoved(input, m.at, m.count, r, m.grow === true ? m.totals ?? 1 : m.grow, only);
     r = r === undefined ? r : rowAfter(r, [m]);
   }
   return input;
@@ -2406,7 +2404,7 @@ export function insertingRows(sheet: Sheet, row: unknown, count: unknown, seen: 
   const at = pointAfter(from, sinceSeen(sheet, seen));
   const moved = movingRows(sheet.cells, at, n, true);
   if ("problem" in moved) return refuse(moved.problem);
-  return { changes: moved.changes, move: { at, count: n, grow: true, ...(moved.totals && { totals: moved.totals }) }, at };
+  return { changes: moved.changes, move: { at, count: n, grow: moved.totals }, at };
 }
 
 export const WRITTEN_IN = "Someone has written in the inserted rows since, so undo would delete that. Delete the rows yourself if they should go.";

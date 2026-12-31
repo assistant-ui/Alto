@@ -208,6 +208,10 @@ function asMove(text: unknown): RowMove | undefined {
   const taken = back === undefined ? {} : { back: back as number };
   if (row(to) && to >= at) return { at, to, ...taken };
   if (typeof count !== "number" || !Number.isInteger(count) || count === 0 || Math.abs(count) > MAX_ROWS) return undefined;
+  if (typeof grow === "number") {
+    if (count < 0 || !Number.isInteger(grow) || grow < 1 || grow > Math.max(1, MAX_ROWS - at - count) || totals !== undefined) return undefined;
+    return { at, count, ...taken, grow };
+  }
   const move: RowMove = { at, count, ...taken, ...(grow === true && { grow }) };
   if (grow === true && totals !== undefined) {
     if (count < 0 || !totals || typeof totals !== "object" || Array.isArray(totals)) return undefined;
@@ -486,7 +490,7 @@ const SheetsHost = resource((file: SheetsFile) => {
         },
       }),
       insert_rows: tool({
-        description: `Inserts empty rows before row \`row\` (1 to ${MAX_ROWS}): \`count\` of them, 1 if left out. The cells from that row down move down, and every formula's references follow the cells they name, as in other spreadsheets. A total right below a range takes in rows inserted between them, as do consecutive totals of that same range below it. Refused if it would push cells past row ${MAX_ROWS}. Answers how many cells changed, the \`row\` they went in before, and \`moves\`.`,
+        description: `Inserts empty rows before row \`row\` (1 to ${MAX_ROWS}): \`count\` of them, 1 if left out. The cells from that row down move down, and every formula's references follow the cells they name, as in other spreadsheets. Starting at the first row below the new rows, totals of any range ending just above the new rows include them. The first row without such a total ends the block. Refused if it would push cells past row ${MAX_ROWS}. Answers how many cells changed, the \`row\` they went in before, and \`moves\`.`,
         parameters: { type: "object", properties: { row: { type: "integer" }, count: { type: "integer" }, moves: MOVES_PARAM }, required: ["row"], additionalProperties: false },
         execute: ({ row, count, moves }, { caller }) => commands.as(caller).insertRows(row, count, seenBy(moves)),
       }),
