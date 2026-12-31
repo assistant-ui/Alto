@@ -85,7 +85,8 @@ const Container = React.createContext<HTMLElement | null | undefined>(undefined)
 
 /**
  * `still`: it opens and closes at once, with no motion (a menu on the board, which stays still). `container`: where it
- * is drawn, for a menu in an open <dialog>, which is over everything outside it.
+ * is drawn, for a menu in an open <dialog>, which is over everything outside it. Enter or Space held down picks once: the
+ * key that opened the menu doesn't pick its first row too.
  */
 function DropdownMenuContent({
   className,
@@ -106,6 +107,12 @@ function DropdownMenuContent({
         align={align}
         className={cn("z-50 max-h-(--radix-dropdown-menu-content-available-height) w-(--radix-dropdown-menu-trigger-width) min-w-32 has-[[data-inline]]:w-auto has-[[data-inline]]:max-w-[calc(100vw-1rem)] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-surface bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 data-[state=closed]:overflow-hidden", !still && MENU_MOTION, className )}
         {...props}
+        onKeyDownCapture={(e) => {
+          props.onKeyDownCapture?.(e)
+          if (!e.repeat || (e.key !== "Enter" && e.key !== " ")) return
+          e.preventDefault()
+          e.stopPropagation()
+        }}
       >
         <Container.Provider value={container}>{children}</Container.Provider>
       </DropdownMenuPrimitive.Content>
