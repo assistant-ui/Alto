@@ -5,10 +5,12 @@
  */
 import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
+import { SignedOut } from "./auth.ts";
 import { NONE, attached, sameBoardUrl, type Attached } from "./boards.ts";
 import { identityOf } from "./identity.ts";
 import { isTriage } from "./text.ts";
 import { TRIAGE_LANE } from "./triage.ts";
+import { isUpdateRequired } from "./update.ts";
 
 export const NO_WORKSPACE = `No workspace of yours is attached here. Run: ${cmd("workspace")} attach <url>   (its URL, from the Board page's Your workspace)`;
 
@@ -68,9 +70,9 @@ export async function placesNamed<P>(wanted: string | undefined, own: P | undefi
 
 /**
  * The first place that has it, or where it isn't (`missing`) and who couldn't be asked (`failed`). When none answered,
- * the first failure is thrown as it is: signed out and update required keep their kind, which the exit code goes by.
+ * the first sign-in or update refusal keeps its kind so the CLI can act on it.
  */
-export async function findPlace<P, T>(
+export async function findPlace<P extends { prefix: string }, T>(
   wanted: string | undefined,
   own: P | undefined,
   asBoard: (board: Attached) => P,
@@ -88,7 +90,7 @@ export async function findPlace<P, T>(
   if (searchLinks) {
     const links = await linked().catch((error: unknown) => {
       if (!r.failed.length) throw error;
-      if (!r.missing.length) throw r.failed[0]!.error;
+      if (!r.missing.length) throw allFailed(r.failed, error);
       if (!r.failed.some((f) => f.place === own)) r.failed.push({ place: own, error: new Error(`it couldn't list its inboxes: ${said(error)}`) });
       return [];
     });
@@ -99,11 +101,20 @@ export async function findPlace<P, T>(
     r.missing.push(...more.missing);
     r.failed.push(...more.failed);
   }
-  if (!r.missing.length) throw r.failed[0]!.error;
+  if (!r.missing.length) throw allFailed(r.failed);
   return r;
 }
 
+type Failure = { place: { prefix: string }; error: unknown };
 const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
 export const placeName = ({ prefix }: { prefix: string }) => (prefix === TRIAGE_LANE ? "your workspace" : prefix);
 /** The places that couldn't be asked, each with why. */
-export const failures = (failed: { place: { prefix: string }; error: unknown }[]) => failed.map(({ place, error }) => `${placeName(place)} couldn't be asked (${said(error)})`).join("; ");
+export const failures = (failed: Failure[]) => failed.map(({ place, error }) => `${placeName(place)} couldn't be asked (${said(error)})`).join("; ");
+
+function allFailed(failed: Failure[], discovery?: unknown) {
+  const needsAction = (error: unknown) => error instanceof SignedOut || isUpdateRequired(error);
+  const refusal = failed.find(({ error }) => needsAction(error));
+  if (refusal) return refusal.error;
+  if (needsAction(discovery)) return discovery;
+  return failed.length === 1 ? failed[0]!.error : new Error(failures(failed));
+}

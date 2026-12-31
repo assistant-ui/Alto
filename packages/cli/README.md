@@ -90,6 +90,8 @@ Board module as before.
 `alto inbox attachment get <id>` looks in your workspace first, then in the inboxes attached on this machine, then in
 the other inboxes your workspace links. Use `--board <PREFIX>` to ask just one inbox, or `--board TRIAGE` to ask only
 your workspace. You don't need to attach a linked inbox to download its files.
+If every lookup fails, the CLI shows the first request to sign in (exit 2) or update (exit 3). If neither is
+required, you see the original error for a single failure or a list of the inboxes that failed and why.
 
 ## Your files
 
