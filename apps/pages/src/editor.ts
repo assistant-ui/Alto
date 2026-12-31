@@ -1230,11 +1230,14 @@ export class Editor {
     return { from, to, collapsed: samePos(from, to) };
   }
 
-  /** Each block a range touches, with the part of its text that is in it. */
+  /** Each block a range is in, with the part of its text that is in it. Not one at either end with nothing of it selected: a triple click in Chrome ends at the start of the next block. */
   #parts({ from, to }: { from: Pos; to: Pos }): { b: Block; from: number; to: number }[] {
     const i = this.#index(from.id);
     const j = this.#index(to.id);
-    return this.blocks.slice(i, j + 1).map((b, k) => ({ b, from: k ? 0 : from.at, to: i + k === j ? to.at : len(b) }));
+    const parts = this.blocks.slice(i, j + 1).map((b, k) => ({ b, from: k ? 0 : from.at, to: i + k === j ? to.at : len(b) }));
+    if (parts.length > 1 && to.at === 0) parts.pop();
+    if (parts.length > 1 && from.at > 0 && from.at === parts[0]!.to) parts.shift();
+    return parts;
   }
 
   /** Where the selection is on the screen: its box, or the caret's. */
