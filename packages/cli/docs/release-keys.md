@@ -13,8 +13,8 @@ The same keys sign Alto Agent Host's release (`alto agent-host`, `src/agent-host
 signature for one never counts for the other. They are pinned a second time, outside this repository: on the `KEYS`
 line of Alto Agent Host's installer (assistant-ui/harness-sdk, `packages/harness-launcher/alto-launcher/install.sh`),
 which checks a release as root for the one-line install and for `alto-agent-host update`. **Every change of keys is
-made in both places**, and Alto Agent Host is packed again with it. Nothing checks yet that the two agree, and the
-site serves no Alto Agent Host release yet: whoever changes the keys here changes that line by hand.
+made in both places**, and the release this repository names in `packages/cli/agent-host.json` is packed again with
+it. The deploy holds them together: it stops when the installer in that release trusts other keys than `src/release.ts`.
 
 ## Making the backup key
 
@@ -62,8 +62,9 @@ For whoever changes the code, agents too: nothing here needs the private half.
 1. In `src/release.ts`, set `BACKUP_KEY` to the public half, in quotes, and write its fingerprint and today's date in the
    comment above it. In the same commit, say that both keys are pinned in that file's header, in the README's Updates
    paragraph and at the top of this page. The deploy fails if the value isn't an Ed25519 key, or is the first key again.
-2. Put the same public half on the `KEYS` line of Alto Agent Host's installer, after the first key and a space, and
-   pack Alto Agent Host from that commit, with the next version: that release is the one to serve from then on. A
+2. Put the same public half on the `KEYS` line of Alto Agent Host's installer, after the first key and a space. Pack
+   Alto Agent Host from that commit, with the next version, publish the file, and name it in
+   `packages/cli/agent-host.json` in the same commit as `BACKUP_KEY`: with only one of the two, the deploy stops. A
    server takes the new line when its person runs `alto-agent-host update`, and trusts both keys from then on; a server
    installed afterwards has both from the start.
 3. Land that change, with the next 0.0.x version of `@alto-os/cli` in `packages/cli-npm/package.json`: npm's package pins
@@ -84,7 +85,8 @@ on every release must be signed with a key old installs trust: the old backup.
 3. In `src/release.ts`, in one commit: `FIRST_KEY` is the old backup's public half, `BACKUP_KEY` the new one's. The old
    first key goes. Fix the comments. Don't land it yet.
    The installer's `KEYS` line gets the same two keys, without the old first one. Pack Alto Agent Host from that, with
-   the next version: that release is the one to serve from then on, signed with the old backup as the CLI's is.
+   the next version, publish the file, and name it in `packages/cli/agent-host.json` in this same commit. The deploy in
+   step 5 signs it with the old backup, as it signs the CLI.
 4. Give the deploy runner the old backup's private half as `ALTO_CLI_RELEASE_KEY` (`infra/deploy-runner/README.md`,
    Secrets), and restart it with `install.sh`. It is opened on the other computer, with the old paper's code, and goes
    through a pipe into the store the runner's secrets come from, over ssh, say:
@@ -110,7 +112,7 @@ What installs do then:
   - from the site's URL: `npm i -g --allow-remote=all 'https://alto-os.com/alto-cli.tgz'`.
 - **With `ALTO_AUTO_UPDATE=0`:** the same as the above, once somebody runs `alto update`.
 
-What servers with Alto Agent Host do then, once the site serves its releases. Nothing there updates by itself, and until one of these is done a server
+What servers with Alto Agent Host do then. Nothing there updates by itself, and until one of these is done a server
 goes on trusting the old first key, as root:
 
 - **Installed or updated after the backup was pinned:** `alto-agent-host update`. The installer there trusts the old

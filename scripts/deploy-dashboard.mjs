@@ -36,6 +36,8 @@ if (!["deploy", "upload"].includes(mode) || (mode !== "deploy" && !dirArg) || (c
 process.on("uncaughtException", (e) => (console.error(e), process.exit(networkFailed(e) ? NETWORK_EXIT : 1)));
 /** The CLI's release files. */
 const CLI_FILES = ["alto-cli.tgz", "alto-cli.json", "appos-cli.tgz", "appos-cli.json"];
+/** Alto Agent Host's release and its installer, which site.mjs packs with them (its packHost). */
+const HOST_FILES = ["alto-agent-host.tgz", "alto-agent-host.json", "alto-agent-host.sh"];
 /** The live site, whose CLI release a plain deploy keeps. */
 const LIVE = "https://alto-os.com";
 const DIST = "workers/dashboard/dist";
@@ -92,15 +94,27 @@ checkConfigsMatch();
 // An upload puts nothing live, so it goes on meanwhile, and fails with it: what it uploaded is never promoted.
 const floors = checkDidFloors();
 if (mode === "deploy") await floors;
-if (cliDir) for (const f of CLI_FILES) copyFileSync(join(cliDir, f), join("workers/dashboard/dist", f));
+if (cliDir) for (const f of [...CLI_FILES, ...HOST_FILES]) copyFileSync(join(cliDir, f), join("workers/dashboard/dist", f));
 else {
   run("pnpm", ["dashboard:build"]);
   if (mode === "deploy") {
-    for (const f of CLI_FILES) {
+    const carried = async (f) => {
       // alto-cli.json answers only a CLI that asks with ?names.
       const res = await fetch(`${LIVE}/${f}${f === "alto-cli.json" ? "?names=alto-cli" : ""}`, { redirect: "error" });
-      if (!res.ok) throw new Error(`deploy-dashboard: ${LIVE}/${f} answered ${res.status}; the deploy would leave the site without the CLI.`);
-      writeFileSync(join("workers/dashboard/dist", f), new Uint8Array(await res.arrayBuffer()));
+      return res.ok ? new Uint8Array(await res.arrayBuffer()) : res.status;
+    };
+    for (const f of CLI_FILES) {
+      const got = await carried(f);
+      if (typeof got === "number") throw new Error(`deploy-dashboard: ${LIVE}/${f} answered ${got}; the deploy would leave the site without the CLI.`);
+      writeFileSync(join("workers/dashboard/dist", f), got);
+    }
+    // Alto Agent Host's three files, once the site serves them: its .json says so, where the site has a page for the others' names.
+    if ((await carried("alto-agent-host.json")) !== 404) {
+      for (const f of HOST_FILES) {
+        const got = await carried(f);
+        if (typeof got === "number") throw new Error(`deploy-dashboard: ${LIVE}/${f} answered ${got}; the deploy would leave the site with part of Alto Agent Host.`);
+        writeFileSync(join("workers/dashboard/dist", f), got);
+      }
     }
   }
 }
