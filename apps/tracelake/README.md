@@ -15,7 +15,8 @@ format). The raw files are the record; the trajectory is made from them each tim
   safe on a schedule, with no one there. It finds the agents' session files (with Claude Code's sub-agent logs and saved
   tool outputs), newest sessions first, and sends each file's new bytes as zstd frames at the offset the file holds, so
   a rerun sends nothing new and a stopped run resumes. It imports under the hostname at its first import, kept in its
-  config (a Mac's hostname changes with its network); `--machine <name>` says another.
+  config for each file (a Mac's hostname changes with its network); a file it hasn't imported into takes the first name
+  kept there, and one that refuses a name takes the hostname on the next run. `--machine <name>` says another.
 - **The file** (`backend/`): one blob per raw file (`env.alto.blobs`, appended frame by frame) and a row per file and
   session in its SQLite, summarized as lines arrive (title, folder, model, tokens). The page's Statewire state is the
   session list. A file starts with 1 GB of room for blobs (two weeks of one busy machine's Claude
