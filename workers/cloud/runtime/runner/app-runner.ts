@@ -159,6 +159,8 @@ class FacetUnattached extends Error {}
 const RESET_EVERY_MS = 60_000;
 /** How long an object that starts anew waits for its answers to go out. */
 const LEAVE_MS = 100;
+/** How long an update of the app waits for the webhook deliveries its old build has. GitHub gives one up after 10 s. */
+const DELIVERIES_MS = 5_000;
 
 /** How often in a row the app didn't start for its schedules, and when it is tried for them again: the supervisor's "not-started". */
 type NotStarted = { tries: number; until: number };
@@ -332,6 +334,10 @@ export class AppRunner extends DurableObject<Env> {
    * flight here (the app's code can read the ticket: it can replace the wrapper's methods). `role` is the request's: an agent's is the capped one #handle sends as x-alto-roles.
    */
   #callerTickets = new Map<string, CallerTicket>();
+  /** The webhook deliveries the running facet has. Their sender may not send one again (GitHub doesn't by itself). */
+  readonly #deliveries = new Set<Promise<unknown>>();
+  /** Until when an update waits for them, and the build it is to. */
+  #deliveriesUntil?: { bundleHash: string; at: number };
   /** Calls into the facet now running (#withFacet). */
   #busy = 0;
   readonly #pendingIndex = pendingIndex(() => this.#kv);
@@ -2045,6 +2051,21 @@ export class AppRunner extends DurableObject<Env> {
     this.#secretsRev = undefined;
   }
 
+  /** How long an update to `running` still waits for the deliveries the build before it has: every call waits with it. */
+  #deliveriesLeft(running: Deployed): number {
+    if (!this.#deliveries.size || !this.#facetBuild || this.#facetBuild.endsWith(`:${running.bundleHash}`)) return 0;
+    if (this.#deliveriesUntil?.bundleHash !== running.bundleHash) this.#deliveriesUntil = { bundleHash: running.bundleHash, at: Date.now() + DELIVERIES_MS };
+    return this.#deliveriesUntil.at - Date.now();
+  }
+
+  /** A delivery the facet has, until it answers. */
+  #delivered<T>(delivery: Promise<T>): Promise<T> {
+    this.#deliveries.add(delivery);
+    const over = () => void this.#deliveries.delete(delivery);
+    delivery.then(over, over);
+    return delivery;
+  }
+
   /** Ends the running facet, and the streams it answered (#cutStreams). */
   #endFacet(reason: string) {
     this.#ended++;
@@ -2489,6 +2510,11 @@ export class AppRunner extends DurableObject<Env> {
     const [shut] = await Promise.all([this.#shut(), this.#keysHold(this.#mayRun().running)]);
     if (shut) throw new FileRestoring();
     const { meta, running } = this.#mayRun();
+    const left = this.#deliveriesLeft(running);
+    if (left > 0) {
+      await within(left, Promise.allSettled(this.#deliveries)).catch(() => {});
+      return this.#facet();
+    }
     if (this.#updateUnmeasured(running)) {
       if (!this.#copying) await this.#measureForUpdate(running);
       return this.#facet();
@@ -5218,6 +5244,7 @@ export class AppRunner extends DurableObject<Env> {
     deliverAccess: () => this.#deliverAccess(),
     deliverSessionEvents: () => this.#events.deliver(),
     fetch: (request) => this.#asked((facet) => facet.fetch(request())),
+    deliver: (request) => this.#asked((facet) => this.#delivered(facet.fetch(request()))),
     webAnswer: (res, at, until) => this.#webAnswer(res, at, until),
     measure: () => this.#fileStorage.measure(),
     streamIn: (request, limit) => this.#streamIn(request, limit),

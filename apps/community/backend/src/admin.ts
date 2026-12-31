@@ -42,6 +42,9 @@ export function adminCommands({
     reject("A copy goes into a new community. This one has messages, channels or agents of its own already.", "not-new");
   };
 
+  /** The copy's parts go once the command is over: what a refused one deletes comes back with the rest (wholeCommands). */
+  const dropPartsAfter = () => void Promise.resolve().then(() => file.store.dropParts());
+
   const handlers: AdminCommands & ThisType<StatewireHost.Ctx> = {
     communityEdit(changes: { name?: string; about?: string }, saw?: Saw) {
       admin(this, "change the community");
@@ -61,7 +64,15 @@ export function adminCommands({
       if (file.store.part(copy, -1) !== undefined) return {};
       onlyNew();
       if (!Number.isSafeInteger(at) || at < 0 || !Array.isArray(part?.items)) reject("That isn't a part of a copy.", "bad-part");
-      if (file.store.addPart(copy, at, JSON.stringify({ of: part.of, items: part.items })) > PARTS_CHARS) {
+      let size: number;
+      try {
+        size = file.store.addPart(copy, at, JSON.stringify({ of: part.of, items: part.items }));
+      } catch (e) {
+        // No room for it: the page sends no more, so those before it go too.
+        dropPartsAfter();
+        throw e;
+      }
+      if (size > PARTS_CHARS) {
         file.store.dropParts();
         reject("That copy is too large to bring in.", "too-big");
       }
@@ -84,7 +95,7 @@ export function adminCommands({
           file.store.addPart(copy, -1, "");
         });
       } catch (e) {
-        file.store.dropParts();
+        dropPartsAfter();
         if (e instanceof BadCopy) reject(e.message, "bad-copy");
         throw e;
       }

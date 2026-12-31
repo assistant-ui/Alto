@@ -35,6 +35,8 @@ import { withoutBom } from "../../../shared/bom";
 import { elsewhere } from "../../../shared/mcp";
 import { leftOpen, lf, SEPARATOR, slideRevs, split, startOf, titleOf, trimLeadingBlankLines, trimTrailingBlanks } from "../../shared/deck";
 import type { Store } from "./store";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 /**
  * The last version a save replaced (a page's typing won over a change made meanwhile): its revision, the one over it,
@@ -82,6 +84,7 @@ interface SlidesFile {
   deck: Store;
   /** The file's events (@alto-os/sdk/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
+  atomic: Atomic;
 }
 
 const reject = (message: string, code: string): never => {
@@ -164,7 +167,7 @@ const READS = readFilter([{ path: ["saves"], rule: () => null }]);
 const filterOf: StatewireHost.FilterDecider = (_protocol, _key, attach) => (canWrite((attach.caller.claims as AltoClaims).roles) ? null : READS);
 
 const SlidesHost = resource((file: SlidesFile) => {
-  const [state] = useStatewireState<State>(() => file.deck.get());
+  const [state, ctl] = useStatewireState<State>(() => file.deck.get());
   const changed = useMcpEvent({
     description: "The deck changed, on the page or by an agent.",
     // Not the new revision: write would take it for having read the deck (alto-ui/as-seen).
@@ -208,7 +211,7 @@ const SlidesHost = resource((file: SlidesFile) => {
     return { rev: saved.rev };
   }
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     write(text: string, rev?: number, replacing?: Replacing | number | boolean, page?: string, n?: number) {
       const saved = save(this, text, rev, typeof replacing === "number" || replacing === true || (typeof replacing === "object" && replacing) ? replacing : undefined);
       if (file.deck.saves.took(page, n)) {
@@ -272,7 +275,7 @@ const SlidesHost = resource((file: SlidesFile) => {
               : splice(deck, parts[i - 1]!.to, parts[i]!.to, "");
       return save(this, readsAs(next, parts.map(({ text }) => text).toSpliced(i, 1)));
     },
-  });
+  }));
 
   /**
    * Refuses an agent's change to slide number `slide` unless it is still the one that read answered `rev` for: the person,

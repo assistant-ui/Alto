@@ -76,11 +76,11 @@ export function useNewApp() {
           {sheet === "url" && (
             <AddAppSheet
               onClose={close}
-              onSubmit={async (url) => {
+              onSubmit={async (url, closed) => {
                 const open = goFromHere();
                 const { openRemoteApp } = await import("./install/remote-apps");
-                const { id } = await openRemoteApp(url);
-                open({ id });
+                const { id } = await openRemoteApp(url, closed);
+                if (!closed.aborted) open({ id });
               }}
             />
           )}

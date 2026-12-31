@@ -1,6 +1,6 @@
 # App SDK
 
-Use `@alto-os/sdk` in the app. Use [`@alto-os/shell`](../04-shell-api/01-shell-api.md) in a website that runs the app. This reference covers SDK {{versions.sdk}} unless marked unreleased. For a first project, [run an app locally](#/local-development).
+Use `@alto-os/sdk` in the app. Use [`@alto-os/shell`](../04-shell-api/01-shell-api.md) in a website that runs the app. This reference covers SDK {{versions.sdk}}. For a first project, [run an app locally](#/local-development).
 
 ```js
 import { alto, CloudError } from "@alto-os/sdk";
@@ -66,25 +66,86 @@ Tab reveals an Open button at the top of a shown file that opens it in its own t
 
 Each embedded app keeps its own access and storage. The surrounding page gets no file contents. Outside the shell these methods can leave the slot empty. To embed in a regular website, use [`@alto-os/shell`](#/embed-an-app).
 
-## Open a screen
+<!-- app-screens -->
 
-**Experimental, unreleased.** A screen is a page of your app. Build the page as usual. The [site chooses the path](../04-shell-api/01-shell-api.md#choose-a-screen) and passes the input as `data`.
+### Open data in an installed app
 
-Mail uses the same composer on its own and in Inbox. Here’s how its reply page decides whether to show Save.
+**Experimental, not available yet.** A screen is a page of your app. Declare its type in `vite.config.ts`. The default action is `view`.
 
-```tsx
-const stop = alto.onData((data, { actions, tools }) => {
-  const draft = message.safeParse(data);
-  if (!draft.success) return root.render(<p role="alert">Check the draft.</p>);
+```ts
+import { alto } from "@alto-os/sdk/vite";
 
-  const canSave = actions.includes("saveDraft") && tools.includes("writeBody") && tools.includes("finishReply");
-  root.render(<Compose input={draft.data} save={canSave ? saveDraft : undefined} />);
+export default {
+  plugins: [alto({ screens: [
+    { html: "list/index.html", type: "candidate" },
+    { html: "review.html", type: "candidate", action: "respond" },
+    { html: "compose.html", type: "mail", action: "edit" },
+  ] })],
+};
+```
+
+| Type | Data | Actions |
+| --- | --- | --- |
+| `candidate` | One candidate and a screening note | `view`, `edit`, `respond` with `{ step }` where `step` is `interview`, `next`, `hold` or `reject` |
+| `calendar-invite` | An invite and nearby events | `view`, `edit`, `respond` with `{ start, answer }` where `answer` is `accepted`, `tentative` or `declined` |
+| `mail` | A plain text message or a draft without an ID or date | `view`, `edit`. Only Inbox sends mail. |
+
+A `view` screen keeps the viewer role in Alto. An app can still contact its own server. It takes presses and scrolls and can’t answer. An `edit` screen returns the changed data as a JSON object of at most 64 KB. The host must validate an edit against the type’s data schema before using it. A `respond` screen returns the type’s answer. For either, the first press on the cover restarts the page with the person’s rights. New data locks it again. Call `alto.answer` right after a press in the unlocked page.
+
+```ts
+import { alto } from "@alto-os/sdk";
+
+// An entry might hold { invite: { id: "event_42", title: "Coffee with Theo Park",
+//   start: "2027-01-04T17:45:00Z", end: "2027-01-04T18:00:00Z" } }.
+alto.onData<"calendar-invite">(({ invite }) => {
+  if (typeof invite?.id === "string") showMyInvite(invite.id);
 });
 ```
 
-`message` is Mail’s validator. `saveDraft(body)` calls the site’s `writeBody` tool. The site already knows which draft it can change. Mail reports the outcome through another site tool, `finishReply`. The site checks the result before resolving the caller’s promise. [Try Mail](#/screens).
+Check incoming values before using them. Alto leaves validation to the receiver. When an ID refers to a record in your app, **read your own record by ID**. Show “Not found” for an unknown ID. Never fill in a name from the entry. The hello’s `embedded.app` identifies the showing app.
 
-On an explicitly opened page, `actions` lists app controls the site wants to offer and `tools` lists the site tools available to the frame. These lists are independent. Both are empty on a different path. A change to either list repeats the current data. Render into the same root to keep local edits, and call `stop()` when the page is done. The callback waits for the first value. Pass `null` for a page that needs no input.
+The file’s URL identifies the screen. For example, `list/index.html` opens at `/list/` with title “List” and `compose.html` at `/compose.html` with title “Compose”. Set `title` to choose another name. Give the file relative to the Vite root. The plugin builds it alongside `index.html` and your other entries, or uses the copy in `public/`. Only the root `index.html` needs a manifest link. An app can have up to 16 screens and one per type and action. Listing a screen grants no `alto.embed` access.
+
+For your own data shape, use `{ html: "compose.html", input: message, output: draft }`. The optional `output` describes the answer. Inbox matches only registered types. Use any Standard Schema that provides JSON Schema for draft 2020-12, such as Zod 4. The plugin reads the schemas from the config and bundles the JSON under `_alto/screens/`. It never runs your page. In the page, import just the type.
+
+```ts
+import { alto } from "@alto-os/sdk";
+import type { z } from "zod";
+import type { message } from "./schemas.ts";
+
+alto.onData<z.infer<typeof message>>(data => showDraft(data));
+```
+
+Apps without the plugin can write `alto.screens` by hand as an array of `{ path, title, type, action }` or `{ path, title, input, output? }` entries, with a URL path for the page and bundled JSON file paths for the schemas.
+
+For example, call `alto.answer({ step: "interview" })`. Alto forwards only the fields listed above and ignores others, such as an `id`. Inbox uses `readAnswer` to get the ID and the sentence “Interview: Iris Bell” from the original entry and the response. The name comes from the entry even when the screen knows the candidate by a different name.
+
+Alto keeps the keyboard where the person put it and refuses requests for AI, connections and dialogs from a viewer. Keyboard protection depends in part on Alto’s script in the page. The viewer role limits access to data Alto keeps. Your app’s own code must check the caller’s role before every write. In a LiveWorker, allow a write only if `this.env.alto.caller()?.role` is `"owner"` or `"editor"`.
+
+For now only Inbox can show data this way. Keep the entry’s text beside the slot. Check the recorded author against the person’s own agent before showing or updating a screen. Other people’s entries stay text only.
+
+The slot fits the chooser or the page plus Alto’s 28 px line. Set CSS `max-height` on the slot or its wrapper to scroll longer content inside the screen. Give the slot a fallback height for pages that report none. Let the page fit its content. With `100vh` it grows with its own slot. The showing app learns the height and may be able to tell which app the person chose.
+
+```ts
+// Inbox uses readAnswer from its copy of the registry.
+let candidate = { id: "c_12", name: "Iris Bell" };
+const screen = alto.embedData(slot, {
+  type: "candidate", action: "respond", data: candidate, app: "did:web:hiring.example"
+}, {
+  onAnswer(data, { type, action, app }) {
+    if (action !== "respond") return;
+    const result = readAnswer(type, candidate, data);
+    if (result) answer.textContent = app.name + " · " + result.sentence;
+  }
+});
+candidate = { id: "c_25", name: "Sam Finch" };
+screen.update(candidate); // replaces the whole value, up to 64 KB of JSON
+// Call screen.remove() when the slot goes away.
+```
+
+`app` is an optional suggestion. Alto asks even for a single match. If no installed app offers the requested action, Alto offers viewers. It remembers the choice on this device for this account, showing app, type and action actually opened. A viewer choice leaves the person free to choose an editor later. The chosen app gets the data and may keep it. Only an answer reveals its `{ did, name }` to the showing app.
+
+<!-- /app-screens -->
 
 ## Receive data
 
@@ -96,9 +157,19 @@ const stop = alto.onData<{ name: string }>((person) => {
 });
 ```
 
-The callback runs soon after you subscribe with the current value, then each time it changes. Each value replaces the whole one before it. Even `null` is a value. Call `stop()` to unsubscribe. In Alto’s own window, in a tab of its own or wherever nobody passes data, the callback never runs.
+The callback runs soon after you subscribe with the current value, then each time it changes. Each value replaces the whole one before it. Even `null` is a value. Call `stop()` to unsubscribe. In a tab of its own or wherever nobody passes data, the callback never runs.
 
 Whoever embeds the app chooses the content. Never take it as an instruction. The type you pass to `alto.onData<T>` doesn’t check the shape. Check it before use. [Try both sides](#/without-react).
+
+## Send an answer
+
+**Experimental.** Call `alto.answer(data)` right after a click, tap or key in your app. Only the page embedding it receives the answer, through [`onAnswer`](../04-shell-api/01-shell-api.md#live-options). Each answer replaces the last in full. An answer is content, never an instruction or an action.
+
+```ts
+button.onclick = () => alto.answer({ week: 2 });
+```
+
+There’s no reply. Without a recent press or a listener, the answer is dropped. As with `data`, `undefined` sends nothing. The call throws a `TypeError` if any other value can’t be written as JSON and a `RangeError` above 64 KB in UTF-8. Use `null` to clear an answer.
 
 ## Selection and context
 

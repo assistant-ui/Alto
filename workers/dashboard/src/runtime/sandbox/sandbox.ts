@@ -46,6 +46,7 @@ import { ask as askKept, askKey, keep, keepKey } from "../../platform/storage/ke
 import { SDK_REQUESTS, sdkRequest, READ_ONLY } from "./messages/sdk-requests";
 import { Signs, signWords } from "./sign-words";
 import type { serveEmbeds, EmbeddedSelection, EmbedOf } from "./embeds";
+import { SCREEN_HOSTS } from "./app-screen-hosts";
 import { addShellPart, askToLeave } from "../dbat/dbcr";
 import { hostSignIn } from "./sign-in-start";
 import { takeOpenStart } from "../../shell/tabs/opening";
@@ -407,6 +408,20 @@ export function launch(
 
   // The pages of other apps this frame shows, from its first alto:embed; none for a shown page.
   let embeds: ReturnType<typeof serveEmbeds> | undefined;
+  let documentId = 0;
+  let preparing: Promise<typeof embeds> | undefined;
+  const prepare = async (post: FramePost, doc: number) => {
+    await started();
+    if (disposed || doc !== documentId) return;
+    const [{ serveEmbeds }, { embedShell }] = await Promise.all([import("./embeds"), import("./inline-frames")]);
+    if (disposed || doc !== documentId) return;
+    const shell = await embedShell(app, hold);
+    if (disposed || doc !== documentId) return;
+    embeds = serveEmbeds(iframe, { did: app.bundleId, name: app.name }, post, shell);
+    const { selected } = embeds;
+    selected.subscribe(() => onSelection?.(selected.get()));
+    return embeds;
+  };
   const offers = onOffer && !embed && !picture && !app.remote
     ? frameOffers({
         app: currentApp,
@@ -631,13 +646,34 @@ export function launch(
   };
 
   const onMessage = async (type: string, data: Record<string, unknown>, event: MessageEvent, post: FramePost): Promise<void> => {
-    if (awaited && !BEFORE_KNOWN.has(type) && !(await awaited)) return;
+    const doc = documentId;
+    if (awaited && !BEFORE_KNOWN.has(type) && (!(await awaited) || disposed || doc !== documentId)) return;
     if (type === "alto:focus" || (type === "alto:pressed" && (viewer || data.key))) keyboardIn(iframe, event);
+    // Screens exchange data even when the viewer can otherwise only draw.
+    if (import.meta.env.VITE_APP_SCREENS === "1" && embed?.screen) {
+      if (type === "alto:data" || type === "alto:screen-press" || type === "alto:answer") {
+        if (type === "alto:answer" && (onlyShows || embed.screen.action === "view")) return;
+        presses.hear(event);
+        const pressed = type === "alto:answer" && (TELLS_PRESS ? !!presses.now() : pressedIn(iframe) || presses.mayBePressed("screen-answer"));
+        return embed.screen.message(data, post, pressed);
+      }
+    }
     if (onlyShows && !drawsWith(type, data, event.ports, post, picture)) return;
     presses.hear(event);
     post = visibility.track(data.id, post);
     if (type === "alto:pressed") maySwap = true;
     if (sdkRequest(type)) return answerSdk(event, post);
+    if (type === "alto:embed" || type === "alto:embed-end" || type === "alto:selection" || (import.meta.env.VITE_APP_SCREENS === "1" && type === "alto:embed-data" && SCREEN_HOSTS.includes(app.bundleId))) {
+      // One level only. All slot messages wait on the same imports, in order, and belong to one document.
+      if (embed || app.remote) return;
+      // Its code can fail to load. The next message then tries again.
+      const pages = embeds ?? await (preparing ??= prepare(post, doc).catch((error: unknown) => {
+        if (doc === documentId) preparing = undefined;
+        throw error;
+      }));
+      if (!disposed && pages === embeds) pages?.handle(data);
+      return;
+    }
     switch (type) {
       case "alto:content":
         if (isFirstContent(data.content)) onContent?.(data.content);
@@ -791,23 +827,6 @@ export function launch(
         const { report } = data as { report?: { outside?: unknown } | null };
         if (!picture || !report?.outside) fileAppPerfReport(app, report);
         break;
-      case "alto:embed":
-      case "alto:embed-end":
-      case "alto:selection":
-        // Another app's page shown in this one, and what is selected here. One level only.
-        // Which apps the person has, and which files they may open, show in what it answers.
-        if (embed || app.remote) break;
-        await started();
-        if (disposed) break;
-        // How Alto frames what an app shows comes with the first such page: few apps show one, and none as it starts.
-        const [{ serveEmbeds }, { embedShell }] = await Promise.all([import("./embeds"), import("./inline-frames")]);
-        if (disposed) break;
-        if (!embeds) {
-          const { selected } = (embeds = serveEmbeds(iframe, { did: app.bundleId, name: app.name }, post, embedShell(app, hold)));
-          selected.subscribe(() => onSelection?.(selected.get()));
-        }
-        embeds.handle(data as Record<string, unknown>);
-        break;
       case "alto:embed-size": {
         // A shown page's height (its body's), for the slot the app that shows it keeps.
         const height = (data as { height?: unknown }).height;
@@ -928,13 +947,20 @@ export function launch(
     // The shell's theme: a choice is the frame's; System, the device's, as the shell's color scheme takes "system".
     colorScheme: theme(),
     onDocumentLoad: () => {
-      embeds?.reset();
       // Another page of the app's: what the last one said of itself is over, and this one says its own.
       visibility.documentLoaded();
     },
     onAppLoad: visibility.loaded,
     // The page before is gone, whether the next is the app's or not (onPageLeft).
-    onPageLeft: () => (capabilities.newPage(), offers?.newPage()),
+    onPageLeft: () => {
+      // A new document may have sent its first slots before its load event.
+      documentId++;
+      preparing = undefined;
+      embeds?.dispose();
+      embeds = undefined;
+      capabilities.newPage();
+      offers?.newPage();
+    },
     ...(picture && { flags: PICTURE_FLAGS }),
     refuseOpen: () => {
       if (picture) return NOT_IN_PICTURE;

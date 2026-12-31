@@ -63,6 +63,7 @@ import { useCommunityMcp } from "./mcp";
 import { messageCommands } from "./messages";
 import { Store, type AccessEvent, type Person } from "./store";
 import { reject } from "./validate";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 export type ChannelSettings = { topic?: string; adminsOnly?: boolean; slow?: number; tags?: string[] };
 export type Commands = {
@@ -155,7 +156,7 @@ export interface CommunityDeps {
 }
 
 const CommunityHost = resource((file: CommunityFile) => {
-  const [state] = useStatewireState<State>(() => file.store.state());
+  const [state, ctl] = useStatewireState<State>(() => file.store.state());
   /** The streams some attach has asked for: their documents stay mounted and follow every change. */
   const [mounted] = useState(() => new Set<string>());
   /** One read filter per person (and whether they own the file), kept: its identity is what their attaches share. */
@@ -316,7 +317,7 @@ const CommunityHost = resource((file: CommunityFile) => {
 
   const deps: CommunityDeps = { file, state, mounted, open, rankOf, isAdmin, admin, agentOf, reaches, within, writer, note, unchanged, unchangedParts, isLate, channelOf, threadOf, streamOf, remount, unmount, mark, unreadAgain, unreadGone, live, endAgent, freshStream, relast, siblings, refresh, line, orderOf };
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     /** The caller's own id, which the page reads its markers and name by, and the file's clock (Saw's `at`). One the member list doesn't have yet is looked up. */
     me() {
       const id = String(this.caller.auth);
@@ -395,7 +396,10 @@ const CommunityHost = resource((file: CommunityFile) => {
       }
       return {};
     },
-  });
+  }, () => {
+    for (const id of [...mounted]) if (state.channels.some((c) => c.id === id) || state.threads.some((t) => t.id === id)) remount(id);
+      else unmount(id);
+  }));
 
   // After each change of the state, whatever made it: the page offers to bring a copy in only while onlyNew takes one.
   useEffect(() => {

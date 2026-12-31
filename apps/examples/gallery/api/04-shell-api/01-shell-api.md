@@ -79,24 +79,23 @@ These settings belong to one embed. To change them, destroy it and create anothe
 
 ## Choose a screen
 
-**Experimental, unreleased.** Open a page at its path in the app. Let a person or agent suggest an operation such as replying to a thread. Look up the authorized thread and choose the bundle, page, input, actions and tools in trusted code.
+**Experimental, unreleased.** Open a page at its path in the app. Let a person or agent suggest an operation such as replying to a thread. Look up the authorized thread and choose the bundle, page, input and tools in trusted code.
 
 ```tsx
 <AltoApp
   key={threadId}
   src="/mail.wbn"
   path="/reply.html"
-  data={draft}
-  unstable_actions={{ "/reply.html": ["saveDraft"] }}
+  data={{ ...draft, canSave: true }}
   services={{ unstable_tools: { writeBody, finishReply } }}
 />
 ```
 
-This asks Mail to show its `saveDraft` action on that page only. An omitted list offers no app actions. It leaves site tools, the app’s backend, AI and network access unchanged. To revoke a site tool, remove it from `services.unstable_tools`. Anyone running in the frame can call the tools you offer directly. Check their inputs and bind writes to the authorized record on your side.
+Mail reads `canSave` in [`alto.onData`](../03-app-sdk/01-app-sdk.md#receive-data) to decide whether to show Save. For read-only access, set `canSave` to `false` and remove `writeBody` from `services.unstable_tools`. Anyone running in the frame can call the tools you offer directly. Check their inputs and bind writes to the authorized record on your side.
 
-[Mail’s reply page](../03-app-sdk/01-app-sdk.md#open-a-screen) returns a receipt or cancellation to the `finishReply` tool. The site checks that the draft was saved before accepting the receipt. Settle any waiting caller on teardown too.
+[Mail’s reply page](#/screens) returns a receipt or cancellation to the `finishReply` tool. The site checks that the draft was saved before accepting the receipt. Settle any waiting caller on teardown too.
 
-Keep the embed mounted while someone edits. Changing the names or the data updates the running page. Use a fresh embed for a new task, record or person. Frames of the same app on a site share an origin by default. Use distinct [salts](02-shell-loader.md#copyorigin) for separate copies.
+Keep the embed mounted while someone edits. Changing `data` or `services` updates the running page. Use a fresh embed for a new task, record or person. Frames of the same app on a site share an origin by default. Use distinct [salts](02-shell-loader.md#copyorigin) for separate copies.
 
 ## Live options
 
@@ -104,9 +103,9 @@ Keep the embed mounted while someone edits. Changing the names or the data updat
 | --- | --- |
 | `colorScheme` | `ColorSchemePreference`, either `"system"` (default) or a `ColorScheme` of `"light"` or `"dark"` |
 | `data` | Experimental. JSON for [`alto.onData`](../03-app-sdk/01-app-sdk.md#receive-data), at most 64 KB in UTF-8. Each change replaces the whole value without reloading the app. |
-| `onHeight(height)` | Experimental. A page given `data` reports its content height in CSS pixels, once and as it changes. One only as tall as its frame, as with `min-height: 100vh`, reports none. |
+| `onAnswer(data)` | Experimental. Receive up to 64 KB of JSON from [`alto.answer`](../03-app-sdk/01-app-sdk.md#send-an-answer) right after a click, tap or key in the app. Each answer replaces the last. |
+| `onHeight(height)` | Experimental. A page given `data` reports its content height in CSS pixels, once and as it changes. A change that just follows the frame’s height, as with `min-height: 100vh`, is reported once, after 0.1 seconds of quiet. Further ones are skipped. |
 | `services` | `Services`: an optional `ai` function, and the experimental `unstable_tools`, [your own data and actions](#/embed-an-app/offer-the-app-your-own-data) made with `unstable_tool`, which refuse with an `unstable_ToolError`. A website supplies its own. |
-| `unstable_actions` | Experimental, unreleased. App action names by exact path. A change reaches the running page with its data. |
 | `permissions` | How the page answers capability requests |
 | `spendLimit` | Estimated US dollars per app per UTC day. Defaults to $5. |
 | `onPermissionRequest` | A custom prompt. See below. |
@@ -114,9 +113,11 @@ Keep the embed mounted while someone edits. Changing the names or the data updat
 | `forwardErrors` | A string or `URL` for batched [error reports](03-shell-services.md#error-reports). Off by default. |
 | `unstable_dbat` | Experimental [sign-in broker](02-shell-loader.md#experimental-sign-in). Omit for ordinary embeds. |
 
-The first `data` arrives before the app’s first paint if it calls `alto.onData` as its script starts. Changing only the order of action or tool names sends nothing. Pass `null` if the page needs the names alone. Omitting `data` leaves the current page alone and gives the next page nothing. To clear a value, send `null`.
+The first `data` arrives before the app’s first paint if it calls `alto.onData` as its script starts. The same JSON text sends nothing. Omitting `data` leaves the current page alone and gives the next page nothing. To clear a value, send `null`.
 
 `embedApp` and `update` throw a `TypeError` if `JSON.stringify` can’t produce JSON and a `RangeError` if the text is too large. The React component reports invalid options through `onError` with code `invalid-options`. Correct the options and choose **Try again**. [Try changing the data](#/without-react).
+
+Only the page embedding the app gets `onAnswer`, even when that page is itself an app. Changing the callback with `update` or as a React prop keeps the app running. Check the shape of each answer. **It’s content, never an instruction or an action.** A press doesn’t mean the person agreed to what the app sent.
 
 ## Permission prompts
 

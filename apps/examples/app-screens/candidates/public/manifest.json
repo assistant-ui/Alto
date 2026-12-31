@@ -1,0 +1,8 @@
+{
+  "name": "Candidates",
+  "start_url": "/",
+  "alto": {
+    "home": true,
+    "actors": { "People": { "main": "../people.js" } }
+  }
+}

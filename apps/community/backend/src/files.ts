@@ -134,8 +134,9 @@ export class Files {
     }
   }
 
-  /** Deletes the bytes of every dropped file, and then its row: what fails is dropped still, for the next sweep. */
+  /** Deletes the bytes of every dropped file, and then its row: what fails is dropped still, for the next sweep. It looks once the command it is called in is over: one that is refused brings its files back. */
   async sweep(): Promise<void> {
+    await null;
     const blobs = this.#blobs();
     if (!blobs) return;
     for (const id of this.#store.droppedFiles(Date.now() - UNSENT_MS)) {

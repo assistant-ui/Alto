@@ -94,28 +94,30 @@ export function DropToInstall() {
   here.current = key;
 
   useEffect(() => {
-    // dragstart fires only for a drag from this page; dragend, wherever it was dropped or if it was cancelled.
-    let inside = false;
+    // dragstart fires only for a drag from this page; dragend, wherever it was dropped or if it was cancelled, but not
+    // here once what was dragged has left the page.
+    let from: Node | undefined;
+    const inside = () => !!from?.isConnected;
     const clear = () => {
       depth.current = 0;
       setDragging(false);
     };
-    const onStart = () => {
-      inside = true;
+    const onStart = (e: DragEvent) => {
+      from = e.target as Node;
       clear();
     };
     const onEnd = () => {
-      inside = false;
+      from = undefined;
       clear();
     };
     const onEnter = (e: DragEvent) => {
-      if (inside || !hasFiles(e)) return;
+      if (inside() || !hasFiles(e)) return;
       e.preventDefault();
       depth.current++;
       setDragging(true);
     };
     const onOver = (e: DragEvent) => {
-      if (inside || !hasFiles(e)) return;
+      if (inside() || !hasFiles(e)) return;
       e.preventDefault();
       e.dataTransfer!.dropEffect = "copy";
     };
@@ -179,7 +181,7 @@ export function DropToInstall() {
     };
     const onDrop = (e: DragEvent) => {
       clear();
-      if (inside || !hasFiles(e)) return;
+      if (inside() || !hasFiles(e)) return;
       if (e.defaultPrevented) return;
       e.preventDefault();
       const files = [...(e.dataTransfer?.files ?? [])];

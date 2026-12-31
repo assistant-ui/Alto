@@ -9,10 +9,10 @@ import { folderId, going, hostLabel, stopUpload, takesUploads, upload as uploadT
 import { DRAG, dragged, type Dragged } from "./pane";
 import { cancelled, each, leaving, type Say } from "./use-browse-index";
 
-/** A drag that began on this page. */
-let dragsOwn = false;
+/** What a drag that began on this page drags. Gone from the page meanwhile, its dragend never comes here. */
+let dragsOwn: Node | undefined;
 
-const fromOutside = (data: DataTransfer | null) => !dragsOwn && !!data?.types.includes("Files");
+const fromOutside = (data: DataTransfer | null) => !dragsOwn?.isConnected && !!data?.types.includes("Files");
 
 export function useBrowseDrop({
   index,
@@ -127,8 +127,8 @@ export function useBrowseDrop({
   };
   useEffect(() => {
     // An image or a link dragged from the page itself is no file of theirs.
-    const from = () => (dragsOwn = true);
-    const ended = () => (dragsOwn = false);
+    const from = (e: globalThis.DragEvent) => void (dragsOwn = e.target as Node);
+    const ended = () => void (dragsOwn = undefined);
     const hover = (e: globalThis.DragEvent) => {
       if (!fromOutside(e.dataTransfer)) return;
       e.preventDefault();
@@ -165,9 +165,9 @@ export function useBrowseDrop({
     },
     dragOf(entry: Entry) {
       if (!carriedOf(entry).length) return {};
-      // One of several that are selected takes them all with it.
-      const carried = (several.includes(entry) ? several : [entry]).flatMap(carriedOf);
-      return { draggable: true, onDragStart: (e: DragEvent) => (e.dataTransfer.setData(DRAG, JSON.stringify(carried)), void (e.dataTransfer.effectAllowed = "move")) };
+      // One of several that are selected takes them all with it. Asked as it starts: for each of many as they are drawn, it is slow.
+      const carried = () => (several.includes(entry) ? several : [entry]).flatMap(carriedOf);
+      return { draggable: true, onDragStart: (e: DragEvent) => (e.dataTransfer.setData(DRAG, JSON.stringify(carried())), void (e.dataTransfer.effectAllowed = "move")) };
     },
     dropOn: (id: string, at: string, into: string) => ({
       onDragOver: (e: DragEvent) => {

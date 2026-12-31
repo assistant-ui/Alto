@@ -169,6 +169,7 @@ export async function cloudRequest(
       // A page another app shows (src/runtime/sandbox/embeds.ts): which app, and what is selected there now.
       // A file's (alto.embedFile) runs as a viewer at most (`role`): @alto-os/sdk caps its own calls with it too.
       ...(embed ? { embedded: { app: embed.by, ...(embed.role ? { role: embed.role } : {}) }, selection: embed.selection.get() } : {}),
+      ...(import.meta.env.VITE_APP_SCREENS === "1" && embed?.screen && { data: embed.screen.hello() }),
       // DBAT: where this host's broker is (src/runtime/dbat/shell.ts), for the app's own token (backend.token()). A file on
       // another host gets its host's broker only when the app first needs it (alto:dbat-broker): looking it up costs
       // that host a request, and most apps never make a direct call.

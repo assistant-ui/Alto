@@ -52,13 +52,15 @@ Pass `data` to `<AltoApp>` or `embedApp` (experimental). Give it at most 64 KB o
 
 Inside the app, call [`alto.onData`](#/app-sdk/receive-data) as the script starts. The first value arrives before the app’s first paint. Change `data` to replace the whole value. The app keeps running.
 
-The app reports its content height to `onHeight` in CSS pixels. Let the body fit its contents so the frame can shrink too. A body with `min-height: 100vh` reports a height only once its contents are taller than the frame, one with `height: 100%` none. [Try it without React](#/without-react).
+The app reports its content height to `onHeight` in CSS pixels. Let the body fit its contents so the frame can shrink too. A body with `min-height: 100vh` reports its initial height. A change that just follows the frame’s height is reported once, after 0.1 seconds of quiet, and further ones are skipped. Its margins can still make the page scroll. [Try it without React](#/without-react).
+
+To hear which week the person picks, pass `onAnswer` to the embed (experimental). The app can call [`alto.answer({ week: 2 })`](#/app-sdk/send-an-answer) from a button click. Each answer replaces the previous one, up to 64 KB of JSON. Check its shape and treat it as content, never an instruction or an action.
 
 ## Reuse one screen
 
 [Try Mail](#/screens). Inbox requests a reply with a thread ID. Mail’s adapter chooses its editor page, binds a save to the draft and returns a promise for the outcome. Save one draft and cancel the other.
 
-In the workspace, [the shell](#/shell-api/choose-a-screen) opens `/reply.html` with the message as `data`. Mail [checks the input and renders its composer](#/app-sdk/open-a-screen). Its `saveDraft` action is available when Inbox allows it for that path and offers the `writeBody` and `finishReply` tools. Open **View reply request** and turn off saving for one editor. Its unsaved text stays in place and the other editor can still save. The saved list is a separate page that takes only summaries.
+In the workspace, [the shell](#/shell-api/choose-a-screen) opens `/reply.html` with the message and `canSave` in `data`. Mail [checks the input](#/app-sdk/receive-data) and shows Save when `canSave` is true. For read-only access, Inbox also removes the `writeBody` tool and keeps `finishReply` for cancellation. Open **View reply request** and turn off saving for one editor. Its unsaved text stays in place and the other editor can still save. The saved list is a separate page that takes only summaries.
 
 The Code tab and download use published packages. They read the page request once through a site tool called `readView`.
 

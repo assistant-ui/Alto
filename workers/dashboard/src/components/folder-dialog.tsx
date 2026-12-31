@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { FolderLook } from "alto-ui/folder";
 import { LookFields, LookPicture } from "alto-ui/kit/folder-look";
-import { Dialog, dialogActions } from "./dialog";
+import { Dialog, dialogActions, useHeld } from "./dialog";
 import { field, fieldInput } from "./choice-field";
 import { sheetLook } from "./looks";
 
@@ -15,9 +15,10 @@ export function FolderDialog<T>({ folder, parent, onClose, onSave }: { folder?: 
   const [name, setName] = useState(folder?.name ?? "");
   const [look, setLook] = useState<FolderLook>({ color: folder?.color ?? "", icon: folder?.icon ?? "" });
   const [busy, setBusy] = useState(false);
+  const held = useHeld(busy);
   const [error, setError] = useState<string>();
   return (
-    <Dialog ref={dialog} className={`${sheetLook} [dialog[open]~&]:backdrop:bg-transparent!`} dismissOnBackdrop onClose={onClose} heading={folder ? `Edit ${folder.name}` : parent ? `New folder in ${parent}` : "New folder"}>
+    <Dialog ref={dialog} className={`${sheetLook} [dialog[open]~&]:backdrop:bg-transparent!`} dismissOnBackdrop busy={held} onClose={onClose} heading={folder ? `Edit ${folder.name}` : parent ? `New folder in ${parent}` : "New folder"}>
       <form
         className="grid gap-3.5"
         onSubmit={(e) => {
@@ -41,7 +42,7 @@ export function FolderDialog<T>({ folder, parent, onClose, onSave }: { folder?: 
           </p>
         )}
         <div className={`${dialogActions} mt-1.5!`}>
-          <button type="button" className="ghost" onClick={() => onClose()}>
+          <button type="button" className="ghost" disabled={held} onClick={() => onClose()}>
             Cancel
           </button>
           <button disabled={!name.trim() || busy}>{folder ? "Save" : "Create"}</button>

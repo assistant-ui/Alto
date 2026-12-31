@@ -27,6 +27,8 @@ import { tool, useMcpServer } from "statewire/mcp";
 import { notDone } from "alto-ui/as-seen";
 import { Here, type OpenIn } from "alto-ui/here-host";
 import { revOf, revsAfter, unreadLayers } from "./revs";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 export type Presence = { cursor: Vec | null; selection: string[]; at: number; moved?: number };
 export type State = {
@@ -89,6 +91,9 @@ export class Store {
     const rows = sql(`SELECT id, json FROM nodes`).map((r) => [String(r.id), String(r.json)] as const);
     this.#size = rows.reduce((n, [, json]) => n + json.length, 0);
     this.#nodes = Object.fromEntries(rows.map(([id, json]) => [id, JSON.parse(json) as SceneNode]));
+    // Until Dec 31, 2026 a batch refused for want of room could keep layers of a group it didn't: every later change was
+    // refused for them. They stand on their own.
+    this.write(Object.fromEntries(Object.entries(this.#nodes).flatMap(([id, node]) => (node.parentId === null || this.#nodes[node.parentId] ? [] : [[id, { ...node, parentId: null }]]))));
   }
 
   all(): Readonly<Record<string, SceneNode>> {
@@ -99,17 +104,16 @@ export class Store {
     return this.#size;
   }
 
-  /** Writes each changed node, or deletes it where it is null. */
+  /** Writes each changed node, or deletes it where it is null: the rows first, as one of them may be refused. */
   write(changed: Readonly<Record<string, SceneNode | null>>) {
     for (const [id, node] of Object.entries(changed)) {
+      if (node) this.#sql(`INSERT INTO nodes (id, json) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json`, id, JSON.stringify(node));
+      else this.#sql(`DELETE FROM nodes WHERE id = ?`, id);
+    }
+    for (const [id, node] of Object.entries(changed)) {
       this.#size += sizeOf(node) - sizeOf(this.#nodes[id]);
-      if (node) {
-        this.#sql(`INSERT INTO nodes (id, json) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json`, id, JSON.stringify(node));
-        this.#nodes[id] = node;
-      } else {
-        this.#sql(`DELETE FROM nodes WHERE id = ?`, id);
-        delete this.#nodes[id];
-      }
+      if (node) this.#nodes[id] = node;
+      else delete this.#nodes[id];
     }
   }
 }
@@ -155,8 +159,15 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, 
 
 const isPoint = (v: unknown): v is Vec => typeof v === "object" && v !== null && Number.isFinite((v as Vec).x) && Number.isFinite((v as Vec).y);
 
-const FrameHost = resource((nodes: Store) => {
-  const [state] = useStatewireState<State>(() => ({ nodes: { ...nodes.all() }, presence: {}, here: [] }));
+/** The file as the host reads and writes it. Frame gives it. */
+interface FrameFile {
+  nodes: Store;
+  atomic: Atomic;
+}
+
+const FrameHost = resource((file: FrameFile) => {
+  const { nodes } = file;
+  const [state, ctl] = useStatewireState<State>(() => ({ nodes: { ...nodes.all() }, presence: {}, here: [] }));
   const [here] = useState(() => new Here<{ moved: number }>((pages) => void (state.here = pages), ["moved"]));
 
   /** False for what is no presence. */
@@ -170,7 +181,7 @@ const FrameHost = resource((nodes: Store) => {
     return true;
   };
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     apply(ops: Op[]) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors change the design.", { code: "forbidden" });
       const { changed, kept, gone } = checkedBatch(nodes.all(), nodes.size, ops);
@@ -189,7 +200,7 @@ const FrameHost = resource((nodes: Store) => {
       if (!point(user, p, p?.beat)) throw invalid("Send a cursor (or null) and the selected ids.");
       return { user, writer: canWrite(this) };
     },
-  });
+  }));
 
   const mcp = useMcpServer({
     name: "frame",
@@ -262,4 +273,4 @@ const FrameHost = resource((nodes: Store) => {
  * The file's Statewire host as one fetch handler (@alto-os/sdk/statewire's statewireFile): its state for the page at /sw, and
  * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
-export const frameHost = (nodes: Store, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => FrameHost(nodes), env, sql);
+export const frameHost = (file: FrameFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => FrameHost(file), env, sql);

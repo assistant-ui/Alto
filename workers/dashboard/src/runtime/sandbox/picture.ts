@@ -119,6 +119,7 @@ export function keyboardIn(frame: HTMLIFrameElement, event: MessageEvent<{ type:
     at.blur();
   }
   if (pressedForKeyboard(frame, event)) keyboard = frame;
+  else if (event.data.type === "alto:focus") look();
   else if (webkit) afterFocus();
 }
 

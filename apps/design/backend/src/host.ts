@@ -10,8 +10,10 @@ import { parseSource, prepare, syntax } from "../../shared/jsx";
 import { editable } from "../../shared/jsx-serialize";
 import { importedBoard } from "../../shared/paper-layout";
 import { exportJsx } from "../../shared/output";
+import { sent } from "../../shared/snapshot";
 import { Store, sheet, type Atomic, type Change, type PageEdit, type Receipt } from "./store";
 import { fromTable } from "alto-ui/from-table";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 type Presence = { selected: string | null; page: string; at: number };
 export type Wire = ReturnType<Store["current"]> & {
@@ -47,7 +49,7 @@ function chunk(jsx: string, current: number, offset = 0, expected?: number) {
 }
 
 const host = resource((store: Store) => {
-  const [state] = useStatewireState<Wire>(() => ({ ...store.current(), here: [], shot: null, drawing: null }));
+  const [state, ctl] = useStatewireState<Wire>(() => ({ ...store.current(), here: [], shot: null, drawing: null }));
   const [here] = useState(() => new Here<Presence>((pages) => void (state.here = pages)));
   const [watching] = useState(() => new Map<StatewireHost.Attach, string>());
   const [mounted] = useState(() => new Map<string, number>());
@@ -60,7 +62,7 @@ const host = resource((store: Store) => {
       mounted.delete(key);
     }
     for (const p of state.pages) if (visible.has(p.id) && mounted.get(p.id) !== p.slot) {
-      host.mount("default", { slot: p.slot, doc: store.snapshot(p) }, { key: [p.id] });
+      host.mount("default", { slot: p.slot, doc: sent(store.snapshot(p)) }, { key: [p.id] });
       mounted.set(p.id, p.slot);
     }
   }
@@ -95,7 +97,7 @@ const host = resource((store: Store) => {
       return picture(caller.auth!, id, revision, sheet(state, page).id, url);
     });
   }
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(store, ctl, {
     open(id: string) {
       sheet(state, id);
       watch(this.attach, id);
@@ -116,7 +118,8 @@ const host = resource((store: Store) => {
         return receipt;
       } catch (e) {
         if (e instanceof ZodError) throw reject("Check " + e.issues[0]?.path.join(".") + ". " + e.issues[0]?.message);
-        if (e instanceof Error) throw reject(e.message);
+        // wholeCommands says a refusal for room.
+        if (e instanceof Error && !e.message.startsWith("storage-full: ")) throw reject(e.message);
         throw e;
       }
     },
@@ -133,7 +136,7 @@ const host = resource((store: Store) => {
       capture.finish?.(png);
       return true;
     },
-  });
+  }));
   const mcp = useMcpServer({
     name: "design",
     instructions: "Use list_pages and pass page to target a page, otherwise the first page is used. For long JSX repeat with offset=nextOffset and the returned revision. Read get_tree before writing and use each returned revision for the next edit. A batch is atomic and undoable. Use IDs to preserve other edits. " + syntax,

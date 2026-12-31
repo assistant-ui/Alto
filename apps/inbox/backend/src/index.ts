@@ -27,7 +27,7 @@ export class Inbox extends DurableObject {
 
   /** The file's Statewire host, built on its first call (env.alto is ready then). */
   #built() {
-    return (this.#host ??= inboxHost({ store: this.#store, events: this.#events, sessionEnds: this.#sessionEnds }, this.env, this.ctx.storage.sql));
+    return (this.#host ??= inboxHost({ store: this.#store, events: this.#events, sessionEnds: this.#sessionEnds, atomic: (work) => this.ctx.storage.transactionSync(work) }, this.env, this.ctx.storage.sql));
   }
   #serve(request: Request): Promise<Response> {
     return this.#built()(request);

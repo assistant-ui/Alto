@@ -39,7 +39,7 @@ export class Bakeoff extends DurableObject<Env> {
 
   #serve(request: Request): Promise<Response> {
     if (!this.#host) this.#duplicated();
-    this.#host ??= bakeoffHost({ runs: this.#runs, once: this.#once, events: this.#events, blobs: () => this.env.alto?.blobs }, this.env, this.ctx.storage.sql);
+    this.#host ??= bakeoffHost({ runs: this.#runs, once: this.#once, events: this.#events, blobs: () => this.env.alto?.blobs, atomic: (work) => this.ctx.storage.transactionSync(work) }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 

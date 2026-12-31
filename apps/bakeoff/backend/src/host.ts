@@ -72,6 +72,8 @@ import { AGENTS, DETAIL_PROTOCOL, EFFORTS, KINDS_OF_RUN, LIMITS, MODELS, TESTS, 
 import { COMMIT, DID_KEY, createIngest, reject, text, whole } from "./ingest";
 import { MCP_INSTRUCTIONS, RUN, bakeoffMcpTools } from "./mcp-tools";
 import { appKey, convertPrompt, type Store } from "./store";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 /** runs: newest first. agents: what the runners heard from lately run (the page offers only those). */
 export type State = { runs: Run[]; agents: Agent[] };
@@ -118,6 +120,7 @@ export interface BakeoffFile {
   events: FileEvents;
   /** Where convert runs' bundles go; undefined on a host without blob storage. */
   blobs(): Blobs | undefined;
+  atomic: Atomic;
 }
 
 const writer = (ctx: StatewireHost.Ctx, what: string) => canWrite(ctx) || reject(`Only the file's owner and editors ${what}.`, "forbidden");
@@ -127,7 +130,7 @@ const owner = (ctx: StatewireHost.Ctx, what: string) => (ctx.caller.claims as Al
 const KEPT = 4;
 
 const BakeoffHost = resource((file: BakeoffFile) => {
-  const [state] = useStatewireState<State>(() => ({ runs: file.runs.all(), agents: file.runs.agents() }));
+  const [state, ctl] = useStatewireState<State>(() => ({ runs: file.runs.all(), agents: file.runs.agents() }));
   /** The runs whose Detail is mounted (someone opened them), kept in step with the file as the runner reports. */
   const [mounted] = useState(() => new Map<number, Detail>());
   /** The runs each page follows, the latest it opened or shows first. */
@@ -184,7 +187,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     for (const id of mounted.keys()) if (!followed.has(id) && mounted.delete(id)) getStateHost(state)!.unmount(DETAIL_PROTOCOL, [String(id)]);
   };
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     start(prompt: string | undefined, agent: Agent = "claude-code", model?: string, effort?: string, base?: RunBase | null, test?: Test | null, once?: string) {
       writer(this, "start runs");
       if (test != null && !isTest(test)) reject(`No test ${String(test)}: ${Object.keys(TEST_NAMES).join(", ")}.`, "bad-test");
@@ -418,8 +421,8 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (!Number.isSafeInteger(id) || id < 1) reject("id is a run's id.", "bad-run");
       if (!piece || typeof piece !== "object") reject("A piece is { run?, commits?, log?, files?, trace?, app?, end? }.", "bad-run");
       /** Does a part of the piece, once for its ticket. */
-      const once = (part: "log" | "trace" | "end", work: () => void) =>
-        file.once.do(piece.ticket === undefined ? undefined : `copy:${id}:${part}:${text(piece.ticket, 100, "A copy's ticket")}`, piece[part] ?? null, () => (work(), true), () => reject("That ticket was another piece's.", "bad-ticket"));
+      const once = (part: "log" | "trace" | "end", work: () => void) => file.atomic(() =>
+        void file.once.do(piece.ticket === undefined ? undefined : `copy:${id}:${part}:${text(piece.ticket, 100, "A copy's ticket")}`, piece[part] ?? null, () => (work(), true), () => reject("That ticket was another piece's.", "bad-ticket")));
       let run: Run;
       if (piece.run !== undefined) {
         run = file.runs.copyIn(copiedRun(id, piece.run), cleanCommits(piece.commits ?? []));
@@ -440,7 +443,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
           );
         });
       }
-      if (piece.files !== undefined) putFiles(run.id, piece.files);
+      if (piece.files !== undefined) file.atomic(() => void putFiles(run.id, piece.files!));
       if (piece.trace !== undefined) {
         once("trace", () => {
           const chunks = cleanChunks(piece.trace);
@@ -459,7 +462,9 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
       return { run };
     },
-  });
+  }, () => {
+    for (const id of [...mounted.keys()]) if (file.runs.get(id)) remount(id, file.runs.detail(id));
+  }));
 
   const mcp = useMcpServer({
     name: "bakeoff",

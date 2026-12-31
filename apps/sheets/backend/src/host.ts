@@ -29,6 +29,7 @@ import { Here, type OpenIn } from "alto-ui/here-host";
 import { useEffect, useState } from "react";
 import type { Atomic } from "../../../shared/statewire-app";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
+import { wholeCommands } from "../../../shared/whole-commands";
 import {
   applyChanges,
   bounds,
@@ -296,7 +297,7 @@ function readCells(cells: Cells, range?: string, kept: { reading?: Reading } = {
 }
 
 const SheetsHost = resource((file: SheetsFile) => {
-  const [state] = useStatewireState<State>(() => ({ cells: file.sheet.cells(), widths: file.sheet.widths(), moves: file.sheet.moves(), here: [] }));
+  const [state, ctl] = useStatewireState<State>(() => ({ cells: file.sheet.cells(), widths: file.sheet.widths(), moves: file.sheet.moves(), here: [] }));
   const [here] = useState(() => new Here((now) => void (state.here = now)));
   const changed = useMcpEvent({
     description: "Cells changed, on the page or by an agent: the range they're in, and how many.",
@@ -353,7 +354,7 @@ const SheetsHost = resource((file: SheetsFile) => {
     });
   }
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     // `tell`: an agent's, which doesn't see the sheet: its answer has `errors`.
     write(changes: Changes | Record<string, unknown>, expected: Snapshot | undefined, seen: number, tell?: boolean) {
       mustWrite(this);
@@ -407,7 +408,7 @@ const SheetsHost = resource((file: SheetsFile) => {
       state.widths[colName(col)] = w;
       return { width: w };
     },
-  });
+  }));
 
   /**
    * The count an agent's tool call says it saw: the `moves` a read answered it, or, left out, the count now (the

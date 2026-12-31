@@ -4,9 +4,9 @@ export function screen(path: string, data: unknown, tools?: Services["unstable_t
   return { path, data, services: { unstable_tools: tools } } satisfies Partial<EmbedOptions>;
 }
 
-export function replyPages(path: string, data: unknown, tools: NonNullable<Services["unstable_tools"]>) {
+export function replyPages(path: string, data: object, tools: NonNullable<Services["unstable_tools"]>) {
   return {
-    page: { ...screen(path, data, tools), unstable_actions: { [path]: ["saveDraft"] } },
-    readOnly: screen(path, data, { finishReply: tools.finishReply }),
+    page: screen(path, { ...data, canSave: true }, tools),
+    readOnly: screen(path, { ...data, canSave: false }, { finishReply: tools.finishReply }),
   };
 }

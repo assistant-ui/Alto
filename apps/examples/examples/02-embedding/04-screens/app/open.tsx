@@ -1,7 +1,7 @@
 import { alto } from "@alto-os/sdk";
 import { createRoot } from "react-dom/client";
 import { Compose, EmailList, Mail } from "./mail";
-import { message, receipt, summaries } from "./screens";
+import { receipt, reply, summaries } from "./screens";
 
 const site = alto.experimental.site<{
   writeBody(input: { body: string }): { draftId: string };
@@ -22,17 +22,15 @@ export function openDrafts() {
 }
 
 export function openReply() {
-  return alto.onData((data, { actions, tools }) => {
-    const draft = message.safeParse(data);
+  return alto.onData((data) => {
+    const draft = reply.safeParse(data);
     if (!draft.success) return root.render(failed);
 
-    const canFinish = tools.includes("finishReply");
-    const canSave = canFinish && actions.includes("saveDraft") && tools.includes("writeBody");
     async function save(body: string) {
       const value = receipt.parse(await site.call("writeBody", { body }));
       await site.call("finishReply", { status: "completed", value });
     }
     const cancel = () => site.call("finishReply", { status: "cancelled" });
-    root.render(<Compose input={draft.data} save={canSave ? save : undefined} cancel={canFinish ? cancel : undefined} />);
+    root.render(<Compose input={draft.data} save={draft.data.canSave ? save : undefined} cancel={cancel} />);
   });
 }

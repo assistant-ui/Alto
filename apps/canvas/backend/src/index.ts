@@ -25,7 +25,7 @@ export class Canvas extends DurableObject {
 
   /** The file's Statewire host, built on its first request (env.alto is ready then). */
   #serve(request: Request): Promise<Response> {
-    this.#host ??= canvasHost({ board: this.#board, events: this.#events, agents: this.#agents }, this.env, this.ctx.storage.sql);
+    this.#host ??= canvasHost({ board: this.#board, events: this.#events, agents: this.#agents, atomic: (work) => this.ctx.storage.transactionSync(work) }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 

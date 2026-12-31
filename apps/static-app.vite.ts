@@ -17,6 +17,7 @@ import { defineConfig, type Plugin } from "vite";
 import { ApiUses } from "../packages/sdk/src/build/apis.ts";
 import { apisGate, uncommented } from "../packages/sdk/src/build/apis-gate.ts";
 import { bundleBackend } from "../packages/sdk/src/build/backend-build.ts";
+import { serveScreens, viteScreens, type ViteScreen } from "../packages/sdk/src/build/vite-screens.ts";
 import { startupAssets } from "../packages/sdk/src/build/startup.ts";
 import { afterBuild } from "../scripts/build/after-build.ts";
 import { backendEntry, inBackendPackage } from "../scripts/apps/backend.ts";
@@ -38,7 +39,7 @@ const withoutPage = (apply?: "serve"): Plugin => ({
   resolveId: (id, importer) => (id === ENTITIES && importer ? createRequire(importer).resolve(id) : undefined),
 });
 
-export function staticApp(root: string, port: number, { startup = [], csp = {} }: { startup?: string[]; csp?: Csp } = {}) {
+export function staticApp(root: string, port: number, { startup = [], csp = {}, screens }: { startup?: string[]; csp?: Csp; screens?: readonly ViteScreen[] } = {}) {
   const name = basename(root);
   const env = (key: string) => process.env[`ALTO_${name.toUpperCase()}_${key}`];
   const outDir = resolve(root, "dist");
@@ -56,14 +57,18 @@ export function staticApp(root: string, port: number, { startup = [], csp = {} }
   const apis = apisGate(name, check);
 
   function manifest(): Plugin {
+    let pages: ReturnType<typeof viteScreens>;
     const text = () => `${JSON.stringify(readManifest(), null, 2)}\n`;
     return {
       name: `${name}-manifest`,
+      configResolved(config) {
+        pages = viteScreens(config, screens);
+      },
       configureServer(server) {
-        server.middlewares.use("/manifest.webmanifest", (_req, res) => {
-          res.setHeader("content-type", "application/manifest+json");
-          res.end(text());
-        });
+        serveScreens(server, pages, (path) => path === "manifest.webmanifest" ? text() : undefined);
+      },
+      writeBundle() {
+        pages?.write(outDir, resolve(outDir, "manifest.webmanifest"));
       },
       generateBundle() {
         this.emitFile({ type: "asset", fileName: "manifest.webmanifest", source: text() });

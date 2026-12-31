@@ -19,6 +19,6 @@ Mail returns a receipt or cancellation through the `finishReply` site tool. The 
 
 In the workspace, edit Maya’s draft and open **View reply request**. Clear **Allow saving Maya’s draft**. Her text stays in place and Sam can still save. Turn it back on to keep editing.
 
-The site chooses the path and allowed app actions. The `saveDraft` action depends on a separate `writeBody` site tool. Take that tool out of `services.unstable_tools` to stop writes. Mail keeps the text and hides Save. Removing only the app action changes the controls. Never treat an action name or a recent press as authorization.
+Inbox passes `canSave` with the message in `data`. When it switches to read-only mode, Mail hides Save and keeps the text. Inbox also removes `writeBody` from `services.unstable_tools` to stop writes. The frame can still call `finishReply` to cancel.
 
-The Code tab and ZIP run on published packages. Their adapters open the start page and read the requested path and input once through a `readView` site tool. They demonstrate the same reply and cancellation flow. Live changes to actions need the workspace packages.
+The Code tab and ZIP run on published packages. Their adapters open the start page and read the requested path and input once through a `readView` site tool. They demonstrate the same reply and cancellation flow. Changing whether a draft can be saved while it is open needs the workspace packages.

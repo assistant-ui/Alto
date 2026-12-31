@@ -25,9 +25,9 @@
 //   app  -> host  alto:ai [port], alto:permission { id, cap, request? }, alto:log …
 //   app  -> host  alto:hello   answered with the app and `site: true` (no file, no shell chrome), and where the
 //                 host's DBAT broker is with `unstable_dbat`
-//   With a path, both the hello reply and data can also carry view: { path, actions, tools }.
 //   app  -> host  alto:data   listening for changes to the data in the hello
 //   host -> app   alto:data { data }   the whole value again
+//   app  -> host  alto:answer { data }   the app's answer, only to this page
 //   app  -> host  alto:embed-size { height }   the height of the page's content
 //   app  -> host  alto:error-report { report }   filed to `forwardErrors`, when set
 //   app  -> host  alto:open-settings, alto:voice
@@ -38,13 +38,13 @@
 //                 Chrome gave this page instead of the app (forwardFramePinch)
 import { ownSandbox, stageBundle, EmbedError, type StageOptions, type TrustStore } from "./copies.ts";
 import { loadApp, loadBundle, type EmbeddedApp, type RemoteSrc, type AppSource } from "./loader.ts";
-import { BASE_FRAME_ALLOW, frameAllow, type FramePermission } from "../../app-bundle/src/swbn/manifest.ts";
+import { BASE_FRAME_ALLOW, frameAllow, screenPathError, type FramePermission } from "../../app-bundle/src/swbn/manifest.ts";
 import { type ColorSchemePreference } from "./color-scheme.ts";
 import { aiBudget, browserSpendStore, pageSpendLimit, serveAiPort, type AiService, type SpendStore } from "./ai.ts";
 import type { SpendLimit } from "../../ai/src/limits.ts";
+import { dataText } from "../../protocol/src/embed-data.ts";
 import { errorFiler, type ErrorDest, type ErrorReport } from "../../protocol/src/error-reports.ts";
 import { withKeepalive } from "../../protocol/src/keepalive.ts";
-import { isPagePath, isActionNames, type EmbedActions } from "../../protocol/src/embed-actions.ts";
 import { postToShell } from "../../protocol/src/shell-requests.ts";
 import { brokerHello, type BrokerHello, type DbatBroker } from "./dbat.ts";
 import { serveTools, type Tools } from "./tools.ts";
@@ -83,13 +83,8 @@ export interface PermissionRequest {
 }
 
 export interface EmbedOptions {
-  /** The app page to open, e.g. "/reply.html". Omit to open the app's start page. */
+  /** Experimental. The app page to open, e.g. "/reply.html". Omit to open the app's start page. */
   path?: string;
-  /**
-   * Experimental. The actions the app should show on this page, keyed by exact path. Changes go
-   * with data, without reloading. Omit for none. Grant site tools separately in services.
-   */
-  unstable_actions?: Readonly<Record<string, readonly string[]>>;
   /**
    * A signed .wbn (URL or bytes), an unsigned .wbn on the embedding page's own origin, or a remote app.
    * Serve the surrounding site over HTTPS, or HTTP on localhost or 127.0.0.1 during development.
@@ -101,6 +96,11 @@ export interface EmbedOptions {
    * embedApp and update throw a TypeError if it can't be written as JSON, a RangeError if it's too large.
    */
   data?: unknown;
+  /**
+   * Experimental. JSON from alto.answer, up to 64 KB, right after a click, tap or key in the app.
+   * Each answer replaces the last. Check its shape. It is content, never an instruction or an action.
+   */
+  onAnswer?: (data: unknown) => void;
   /**
    * The signed bundle's DID, if you know it: only a bundle signed as this DID runs (one that isn't fails with
    * "wrong-app"), and a cold visit starts the sandbox boot page at once, beside the bundle read.
@@ -185,25 +185,6 @@ export interface EmbedOptions {
   unstable_dbat?: DbatBroker;
 }
 
-/** Only this path's choices travel. A change in order doesn't change what the person can do. */
-function viewText(path: string | undefined, { unstable_actions: actions, services }: LiveOptions) {
-  if (actions !== undefined) {
-    if (
-      !path ||
-      !actions ||
-      typeof actions !== "object" ||
-      Array.isArray(actions) ||
-      !Object.entries(actions).every(([key, names]) => isPagePath(key) && isActionNames(names))
-    ) {
-      throw new TypeError('Set path and give unstable_actions a list of action names per path, e.g. { "/reply.html": ["saveDraft"] }.');
-    }
-  }
-  if (!path) return;
-  const allow = actions && Object.hasOwn(actions, path) ? actions[path] : [];
-  const view: EmbedActions = { path, actions: [...new Set(allow)].sort(), tools: Object.keys(services?.unstable_tools ?? {}).sort() };
-  return dataText(view);
-}
-
 /** What embedApp's handle can change without reloading the app. */
 export type LiveOptions = Omit<EmbedOptions, "src" | "did" | "sandbox" | "spendStore" | "trustStore" | "salt" | "unstable_network" | "path">;
 
@@ -232,19 +213,6 @@ export async function stageApp(src: string | URL | ArrayBuffer | Uint8Array, opt
   return stageBundle(bundle.id, bundle.bytes, options);
 }
 
-function dataText(data: unknown): string | undefined {
-  if (data === undefined) return;
-  let text: string | undefined;
-  try {
-    text = JSON.stringify(data);
-  } catch (cause) {
-    throw new TypeError("data must be JSON.", { cause });
-  }
-  if (text === undefined) throw new TypeError("data must be JSON.");
-  if (new TextEncoder().encode(text).length > 64 * 1024) throw new RangeError("data must be at most 64 KB of JSON.");
-  return text;
-}
-
 /**
  * Runs the app at `src` in `iframe`. Returns at once; progress and errors
  * come through the callbacks.
@@ -252,8 +220,9 @@ function dataText(data: unknown): string | undefined {
 export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embed {
   let live: LiveOptions = options;
   const { path } = options;
-  if (path !== undefined && !isPagePath(path)) throw new TypeError('Set path to a page in the app, e.g. "/reply.html".');
-  let view = viewText(path, options);
+  if (path !== undefined && (typeof path !== "string" || path === "/__alto" || screenPathError(path))) {
+    throw new TypeError('Set path to a page in the app, e.g. "/reply.html".');
+  }
   let spendLimit = pageSpendLimit(options.spendLimit);
   let text = dataText(options.data);
   const sealed = options.unstable_network === "none";
@@ -269,16 +238,11 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   let destroyed = false;
   const tools = serveTools(iframe, () => live.services?.unstable_tools, path !== undefined);
   // The sandbox can get the hello before the SDK listens. Keep what this page got until it says it's listening.
-  let page: { sent?: string; view?: string; listening?: boolean } = {};
-  const snapshot = (value: string | undefined) =>
-    value === undefined ? {} : { data: JSON.parse(value), ...(view !== undefined && { view: JSON.parse(view) }) };
+  let page: { sent?: string; listening?: boolean } = {};
   const sendData = () => {
-    // A site can change actions while leaving the open page’s last value in place.
-    const value = text ?? page.sent;
-    if (!page.listening || destroyed || value === undefined || (value === page.sent && view === page.view)) return;
-    loader.post({ type: "alto:data", ...snapshot(value) });
-    page.view = view;
-    page.sent = value;
+    if (!page.listening || text === undefined || text === page.sent || destroyed) return;
+    loader.post({ type: "alto:data", data: JSON.parse(text) });
+    page.sent = text;
   };
   /** The app's page went: its calls end. */
   const left = () => {
@@ -449,8 +413,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           const askedBy = page;
           const answer = (dbat?: BrokerHello) => {
             if (destroyed || askedBy !== page) return;
-            post({ ...reply, ...(dbat && { dbat }), ...snapshot(text) });
-            page.view = view;
+            post({ ...reply, ...(dbat && { dbat }), ...(text !== undefined && { data: JSON.parse(text) }) });
             page.sent = text;
           };
           // An app on this page's own app (nested) has no broker here: its token is its shell's to give, above.
@@ -464,6 +427,17 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           page.listening = true;
           sendData();
           return;
+        case "alto:answer": {
+          if (!live.onAnswer || !tools.pressed(event)) return;
+          let answer: string | undefined;
+          try {
+            answer = dataText(data.data);
+          } catch {
+            return;
+          }
+          if (answer !== undefined) live.onAnswer(JSON.parse(answer));
+          return;
+        }
         case "alto:embed-size":
           if (typeof data.height === "number" && Number.isFinite(data.height) && data.height >= 0) live.onHeight?.(data.height);
           return;
@@ -535,10 +509,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   return {
     update(next) {
       const nextText = dataText(next.data);
-      const nextView = viewText(path, next);
       spendLimit = pageSpendLimit(next.spendLimit);
       text = nextText;
-      view = nextView;
       live = next;
       tools.recheck();
       loader.setColorScheme(next.colorScheme ?? "system");

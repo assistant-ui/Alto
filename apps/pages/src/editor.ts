@@ -1202,13 +1202,26 @@ export class Editor {
     return this.#redo.length > 0;
   }
 
-  /** Takes back this person's last change, or with `again` makes it once more: only the blocks it touched, as they were. */
-  undo(again = false) {
-    const step = (again ? this.#redo : this.#undo).pop();
-    if (!step || !this.#editable) return;
+  /**
+   * Takes back this person's last change, or with `again` makes it once more: only the blocks it touched, as they were.
+   * `id`: the table whose cell asked. Answers whether that changed its text; a change that would leave a second table, for
+   * what somebody else did in it since, isn't taken back from there.
+   */
+  undo(again = false, id = ""): boolean {
+    const steps = again ? this.#redo : this.#undo;
+    const step = steps.at(-1);
+    if (!step || !this.#editable) return false;
+    if (id) {
+      const { change, next } = this.#turned(step, again);
+      if (next.some((b) => !this.#block(b.id) && !change.put?.some((put) => put.id === b.id))) return this.#opts.onProblem(new Error("Somebody else has changed that since, so it stays as it is.")), false;
+    }
+    const was = this.#block(id)?.text;
+    steps.pop();
     (again ? this.#undo : this.#redo).push(step);
-    this.#turn(step, again);
+    this.#turn(step, again, undefined, id);
     this.#opts.onSelect();
+    const now = this.#block(id)?.text;
+    return now !== undefined && now !== was;
   }
 
   /** What the assistant changed that waits for this person's Accept or Undo. An undo of theirs takes the mark with it, and a redo brings it back. */
@@ -1248,17 +1261,23 @@ export class Editor {
     this.#opts.onSelect();
   }
 
-  /** Takes a step back, or makes it `again`. `now`: the page as it is, and its answer the page with that done beside the blocks. */
-  #turn(step: Step, again: boolean, now = this.#opts.page()): Page {
+  /** A step taken back, or made `again`: what it changes in the blocks as they are, and the blocks then. */
+  #turned(step: Step, again: boolean) {
     const [from, to] = again ? [step.before, step.after] : [step.after, step.before];
     const change = back(diff(from.blocks, to.blocks));
     const ids = new Set(from.blocks.map((b) => b.id));
     // A block somebody else deleted since stays deleted: that is their change, not this person's.
     const gone = new Set(change.from?.filter((b) => ids.has(b.id) && !carryCaret({ id: b.id, at: 0 }, b, this.blocks, BLOCKS)).map((b) => b.id));
     if (change.put && gone.size) change.put = change.put.filter((b) => !gone.has(b.id));
+    return { to, change, next: edited(this.blocks, change) };
+  }
+
+  /** Takes a step back, or makes it `again`. `now`: the page as it is, and its answer the page with that done beside the blocks. `id`: the table the keyboard is in, which keeps it where the step changed nothing else in the blocks. */
+  #turn(step: Step, again: boolean, now = this.#opts.page(), id?: string): Page {
+    const { to, change, next } = this.#turned(step, again);
     if (Object.keys(change).length) {
-      const next = edited(this.blocks, change);
-      this.#rebuild(next, carrySel(to, next), UNDOING);
+      const inside = !change.place && !change.remove && change.put?.every((b) => b.id === id);
+      this.#rebuild(next, inside ? undefined : carrySel(to, next), UNDOING);
     }
     if (step.page) {
       const back = again ? turned(step.page.before, step.page.after, now) : turned(step.page.after, step.page.before, now, step.page.over);
