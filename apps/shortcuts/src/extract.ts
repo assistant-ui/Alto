@@ -291,8 +291,9 @@ const phoneSeparator = `[${spaceChars}()./${hyphenChars}]`;
 const localSeparator = `[${spaceChars}${hyphenChars}]`;
 // In “045 2026-12-29” a date follows the number. “0151 2345-67-89” is a phone number: there is no month 67.
 const yearFirstDate = String.raw`(?:19|20)\d{2}(?:[${hyphenChars}]${monthNumber}[${hyphenChars}]|/${monthNumber}/)${day}(?!\d)`;
-// A phone number ends before a full date, as in “030 123 4567 2026-12-29”.
-const notDate = String.raw`(?!${space}{1,2}(?:${yearFirstDate}|${yearLastDate}(?!\d)))`;
+const dayAndMonth = `(?:${monthNumber}/${day}|${day}/${monthNumber})`;
+// A phone number ends before a full date, as in “030 123 4567 2026-12-29” and “(555) 123-4567 12/29/26”.
+const notDate = String.raw`(?!${space}{1,2}(?:${yearFirstDate}|(?:${yearLastDate}|${dayAndMonth}/\d\d)(?!\d)))`;
 const phones = [
   String.raw`\+\d(?:${notDate}${phoneSeparator}{0,2}\d){6,14}`,
   String.raw`\(\d{2,5}\)${notDate}${space}?\d{2,}(?:${notDate}${localSeparator}\d{2,})*`,
@@ -305,6 +306,7 @@ const wholePhone = new RegExp(`^(?:${phones.join("|")})$`);
 // “… 1 200 €”). A comma after a long group is the next value of a list, not a decimal.
 const lastGroup = new RegExp(String.raw`${phoneSeparator}*\d+\)?$`);
 const startsWithSpace = new RegExp(`^${space}`);
+const startsWithDay = new RegExp(String.raw`^${space}{1,2}${dayAndMonth}(?![\d/])`);
 const endsInPairs = /\b\d{2}\D+\d{2}$/;
 const endsInThrees = /\b\d{3}\D+\d{3}$/;
 const amountAhead = new RegExp(
@@ -422,7 +424,9 @@ function phonesAndAmounts(text: string) {
       if (amountAhead.test(text.slice(at + last.index))) value = fits ? before : value[0] === "+" ? "" : value;
       else if (fits) {
         const after = text.slice(at + value.length);
-        if (/^[.:]\d/.test(after)) value = before;
+        // In “030 1234567 12/29” a date follows. “(0511) 12 34 56/57” and “… 12 34 11/12” can end in an extension.
+        const dayAhead = startsWithDay.test(text.slice(at + last.index)) && !endsInPairs.test(value);
+        if (/^[.:]\d/.test(after) || dayAhead) value = before;
         else if (/^,\d/.test(after) && /^(?:0|[1-9]\d{0,2})$/.test(last[0].replace(/\D/g, ""))) {
           // Keep the first two pairs together (“+380 44 123 45 67,42”). After ten digits ending in pairs,
           // a space can start an amount (“… 56 78 12,50”). In “+34 612 345 678,42” the phone still needs

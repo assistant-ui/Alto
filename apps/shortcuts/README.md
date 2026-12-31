@@ -137,6 +137,7 @@ An international phone number keeps its `+` after an en dash. `Room 12–+49 30 
 A full date after a space stays separate from a signed number, range or phone number.
 For example, `5–+10 2026-12-30` gives `5–+10` and `2026-12-30`, and `030 123 4567 2026-12-29`
 gives `030 123 4567` and `2026-12-29`.
+A short date with slashes does too: `(555) 123-4567 12/29/26` gives `(555) 123-4567` and `12/29/26`.
 A date that starts with its year ends a phone number only if the year is from 1900 to 2099 and the month
 and day are possible ones, so `+49 151 2345-67-89` stays whole.
 After a space, only proper fractions with no leading zeros and a denominator of 2, 3, 4, 5, 6, 8 or 16
