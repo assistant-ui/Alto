@@ -3,7 +3,7 @@ import { accountNow, onAccount, onSignIn } from "../../../account/session";
 import { personHere, personKnown } from "../../../account/person-here";
 import { CLOUD, parseLiveWorkerId, type Role } from "../../../../../../packages/protocol/src/live-workers";
 import type { LiveFile } from "../../../files/livefile/records";
-import { DRAFT_DAY_OVER, tellRefused } from "../../../lib/guest";
+import { DRAFT_DAY_OVER, tellLost, tellRefused } from "../../../lib/guest";
 import { DRAFT_ANSWER } from "../../../../../../packages/protocol/src/guest-calls";
 import type { FramePost } from "../../../../../../packages/shell/src/sandbox-frame";
 import type { EmbedOf } from "../embeds";
@@ -109,6 +109,7 @@ export function frameAccess({ liveFile, embed, onAccess, onRestart, startNow, po
       readAs = personHere();
       early = !personKnown();
     }
+    if (own && liveFile?.guest && read && access.state !== "ok") tellLost(liveFile.id);
     // The cloud may not know for a moment what a draft may do: its page asks again (alto-ui's begun.ts openFile), and
     // nothing is said until that lasts.
     if (own && liveFile?.guest && access.state === "no-answer") return void (late ??= setTimeout(() => signal.aborted || read || found("no-answer"), LATE_MS));
