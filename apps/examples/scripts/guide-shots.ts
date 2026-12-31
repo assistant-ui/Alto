@@ -149,7 +149,11 @@ async function at(phone: boolean) {
   await page.goto(ALTO);
   await page.getByRole("main").waitFor();
   await rest(3000);
-  if (await button("Continue as guest").count()) await button("Continue as guest").click();
+  if (await button("Continue as guest").count()) {
+    await button("Continue as guest").click();
+    // It opens a board, which the pictures don't start from.
+    await rest(6000);
+  }
   return { context, page, phone, button, item, rest, app, menuOf, go, size, take };
 }
 type Alto = Awaited<ReturnType<typeof at>>;

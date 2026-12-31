@@ -1,3 +1,6 @@
+/** How long "Continue as guest" waits for its board, at most. */
+export const GUEST_MS = 8_000;
+
 /** What this browser answered to Welcome: "asked" while it waits for an answer, then "done". */
 export const WELCOME_KEY = "alto:welcome";
 
@@ -8,7 +11,7 @@ export const WELCOME_KEY = "alto:welcome";
  * nothing of Alto's here yet, or saw it and hasn't answered. Not for an installed Alto or Alto for Mac: they had it
  * from somewhere. Where storage is blocked nothing is known, and it shows each time.
  */
-export function showWelcome(key: string, leavingMs: number): void {
+export function showWelcome(key: string, leavingMs: number, guestMs: number): void {
   const page = document.getElementById("welcome") as HTMLDialogElement;
   let known = "altoDesktop" in window || matchMedia("(display-mode: standalone)").matches || !!(navigator as Navigator & { standalone?: boolean }).standalone;
   try {
@@ -26,10 +29,18 @@ export function showWelcome(key: string, leavingMs: number): void {
       /* blocked */
     }
   };
-  // As a guest: with its button, which submits the dialog's own form, the X, Escape or a click beside it.
+  // As a guest: with its button, the X, Escape or a click beside it.
   page.addEventListener("close", () => {
     answered();
     page.remove();
+  });
+  // Its button opens a board, which is the shell's to do (welcome-guest.ts): a press waits for it, and shows it does. Without it, Home.
+  const guest = page.querySelector<HTMLElement>("[data-guest]")!;
+  guest.addEventListener("click", (e) => {
+    e.preventDefault();
+    if (guest.ariaBusy) return;
+    guest.ariaBusy = "true";
+    setTimeout(() => page.close(), guestMs);
   });
   page.querySelector("[data-close]")!.addEventListener("click", () => page.close());
   page.addEventListener("click", (e) => {

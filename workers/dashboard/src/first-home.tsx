@@ -9,7 +9,7 @@ import { Dashboard } from "./pages/dashboard";
 import { loadAccount } from "./account/session";
 import { Welcome } from "./shell/home/welcome";
 import { showFirst } from "./first-home-page";
-import { WELCOME_KEY, showWelcome } from "./welcome-page";
+import { GUEST_MS, WELCOME_KEY, showWelcome } from "./welcome-page";
 import { LEAVING_MS } from "./account/sign-in/sign-in";
 
 /** The page's markup, in the look the stand-ins of the browser's own say (the build's). */
@@ -31,4 +31,4 @@ export async function draw(): Promise<string> {
 export const script = `(${showFirst})(${JSON.stringify(WELCOME_KEY)});`;
 /** The dialog over Home until it is answered, the same in every look, and the script that says who sees it. */
 export const welcome = renderToString(<Welcome />);
-export const welcomeScript = `(${showWelcome})(${JSON.stringify(WELCOME_KEY)}, ${LEAVING_MS});`;
+export const welcomeScript = `(${showWelcome})(${JSON.stringify(WELCOME_KEY)}, ${LEAVING_MS}, ${GUEST_MS});`;

@@ -57,7 +57,7 @@ If you see [two versions of a line in Pages](../02-projects/02-pages-comments.md
 
 ## One app won’t start
 
-**“This window can’t run Alto apps.”** Some in-app browsers block service workers, which Alto needs to open apps. On iPhone or iPad, tap **Open in Safari**. If the button doesn’t work, open [Alto](https://alto-os.com/) in Safari yourself. To try a board there, choose **Continue as guest** if you’re asked and [add Canvas](../01-start-here/01-first-board.md). Files saved only in the original browser stay there.
+**“This window can’t run Alto apps.”** Some in-app browsers block service workers, which Alto needs to open apps. On iPhone or iPad, tap **Open in Safari**. If the button doesn’t work, open [Alto](https://alto-os.com/) in Safari yourself. To try a board there, choose **Continue as guest** if you’re asked, or [add Canvas](../01-start-here/01-first-board.md). Files saved only in the original browser stay there.
 
 **“This app ran into an error and didn't show anything.”** Choose **Reload** in the app. If the message returns, note the app name and what you opened. [Made the app yourself?](../06-developer-tools/05-debug-an-app.md#the-screen-is-blank) You may see the line that failed.
 

@@ -13,7 +13,7 @@ import { GUEST, GUEST_APPS, GUEST_COST, GUEST_NO_MS, GUEST_SLICE_MS, askAgainAt,
 import { appRunner, appStore, keptDid, didBatch, storageDid, type StorageDid } from "../../identity/did/did-alias";
 import { ipBucket } from "../../../dashboard/src/files/livefile/protocol";
 import { CLIENT_IP_HEADER, GUEST_HEADER, GUEST_SET_HEADER } from "../../../../packages/protocol/src/cloud-headers";
-import { DAY_OVER, type GuestClaim, type GuestClaimed, type GuestDelete, type GuestDeleted, type GuestDrafts, type GuestMade, type GuestMake, type GuestRefusal } from "../../../../packages/protocol/src/guest-calls";
+import { DAY_OVER, type GuestClaim, type GuestClaimed, type GuestDelete, type GuestDeleted, type GuestDrafts, type GuestMade, type GuestMake, type GuestRefusal, type GuestRoom } from "../../../../packages/protocol/src/guest-calls";
 import { BUNDLE_HASH } from "../../../../packages/app-bundle/src/swbn/integrity";
 import { liveWorkerId } from "../../../../packages/protocol/src/live-workers";
 import { labelForId } from "../../../../packages/app-bundle/src/swbn/identity";
@@ -613,6 +613,7 @@ export async function guestToken(key: SigningKey, guest: string, app: string, jk
  *
  *   POST /guest/drafts { app, class, hash, jkt, once }   a new draft, and who its guest is
  *   GET  /guest                                          the guest's drafts, or null
+ *   GET  /guest/room                                     whether a new visitor would get a draft now
  *   POST /guest/claim { ids, tz? }                       those drafts are the signed-in person's; the others stay the guest's
  *   POST /guest/delete { ids }                           those are deleted for good
  */
@@ -625,6 +626,10 @@ export async function guestRoute(request: Request, path: string, person: string 
     const drafts: ReturnType<Guest["list"]> = await exports.Guest.getByName(known.guest).list();
     const batch = didBatch(exports);
     return json({ guest: known.guest, drafts: await Promise.all(drafts.map(async (d) => ({ ...d, app: await batch.publicDid(d.app) }))) } satisfies GuestDrafts);
+  }
+  if (path === "/guest/room" && request.method === "GET") {
+    const room = env.ALTO_GUEST_DRAFTS === "1" && !(await overNow(exports, request.headers.get(CLIENT_IP_HEADER) ?? "unknown"));
+    return json({ room } satisfies GuestRoom);
   }
   if ((path === "/guest/claim" || path === "/guest/delete") && request.method === "POST") {
     const claim = path === "/guest/claim";

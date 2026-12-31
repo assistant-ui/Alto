@@ -25,6 +25,11 @@ export interface GuestMade {
 /** GET /api/cloud/guest: null without a guest. */
 export type GuestDrafts = { guest: string; drafts: { app: string; id: string; opened: number }[] } | null;
 
+/** GET /api/cloud/guest/room: whether a new visitor would get a draft now. It counts nothing, and a create may still be refused. */
+export interface GuestRoom {
+  room: boolean;
+}
+
 /** POST /api/cloud/guest/claim: these drafts, by id, become the account's that is signed in. `tz`: an IANA zone, for a date in a name. */
 export interface GuestClaim {
   ids: string[];
