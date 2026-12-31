@@ -81,6 +81,7 @@ import {
   rangeAfter,
   rangeText,
   Refused,
+  pickedAfter,
   rowAfter,
   sameCell,
   SheetError,
@@ -462,8 +463,9 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     followed.current = moves.n;
     if (!since?.length) return;
     followRows();
-    setActive((a) => ({ ...a, r: rowAfter(a.r, since) ?? a.r }));
-    followCorner((a) => ({ ...a, r: rowAfter(a.r, since) ?? a.r }));
+    const [r1, r2] = pickedAfter(sel.r1, sel.r2, since);
+    setActive({ ...active, r: active.r === sel.r1 ? r1 : r2 });
+    followCorner({ ...corner, r: corner.r === sel.r2 ? r2 : r1 });
   }, [moves.n]);
 
   const { waits, hold, forget, sendRows, sendSort, dropped } = useRowMoves({
