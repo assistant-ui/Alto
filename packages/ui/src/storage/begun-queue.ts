@@ -11,6 +11,10 @@ export interface Sent {
   method: string;
   params: unknown[];
 }
+/** One that a page before this one left, and when it was done: a page that takes it over goes by that time, not by its own. */
+export interface LeftSent extends Sent {
+  at: number;
+}
 /** What a page left of a file as it went, and when. */
 interface Left {
   at: number;
@@ -66,11 +70,13 @@ const unsentOf = (file: string): Left[] =>
 // Whichever file this page is of.
 unsentKeys("");
 /** What a page before this one had of `file` that the file doesn't, the first to go first. `anew`: the file isn't made (again), so all that was on it counts. */
-export const leftOf = (file: string, anew = false): Sent[] => {
+export const leftOf = (file: string, anew = false): LeftSent[] => {
   // Nothing is done on a page only shown inside another, so it neither sends nor takes what another left.
   if (shownInside()) return [];
-  const unsent = unsentOf(file).flatMap((left) => left.sent);
-  return unsent.length || !anew ? unsent : (leftIn(tab, allKey(file))?.sent ?? []);
+  const timed = ({ at, from = at, sent }: Left): LeftSent[] => sent.map((one) => ({ ...one, at: from }));
+  const unsent = unsentOf(file).flatMap(timed);
+  const all = unsent.length || !anew ? undefined : leftIn(tab, allKey(file));
+  return (all ? timed(all) : unsent).filter((one) => one.at > signedOutAt(file));
 };
 
 /** The most parts of one command that go at once: a draft made without an account takes only so many changes a second. */
@@ -119,7 +125,8 @@ class Queue<S> {
   private cleared = -Infinity;
   /** Somebody pressed Sign out then. Whether that clears this draft, Alto says later (cleared): till then what was done before and since stay apart. */
   private pressed = -Infinity;
-  private readonly began: number;
+  /** Since when this page has what it shows: with what it took over, since that was done. */
+  began: number;
   /** When each was done; one made anew of others, as the oldest that changes the same things. One without a time is as old as can be. */
   private at = new WeakMap<Sent, number>();
   /** Tells this page's part of what is kept from another's. */
@@ -254,6 +261,14 @@ class Queue<S> {
   }
   /** Answers with the file's answer when the command goes at once; else that it is in the queue, which is on the page and kept. */
   send(method: string, params: unknown[]): Promise<unknown> {
+    return this.add({ method, params, at: Date.now() });
+  }
+  /** Takes over what a page before this one left. */
+  takeOver(left: LeftSent): Promise<unknown> {
+    this.began = Math.min(this.began, left.at);
+    return this.add(left);
+  }
+  private add({ method, params, at }: LeftSent): Promise<unknown> {
     const parts = this.of.parts({ method, params });
     const first = !this.sent.length;
     const ids = parts.flatMap((part) => this.of.touches(part)).filter((id) => !this.before.has(id));
@@ -267,7 +282,7 @@ class Queue<S> {
         if (thing) this.now?.set(id, thing);
       }
     }
-    for (const part of parts) this.at.set(part, Date.now());
+    for (const part of parts) this.at.set(part, at);
     this.sent.push(...parts);
     // Room may come of it, and what waits for room is tried again.
     if (this.full && this.of.past(parts[0]!, [])) this.unpause();
