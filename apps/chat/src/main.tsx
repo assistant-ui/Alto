@@ -496,7 +496,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     const sent = hold(id);
     note(id, { id, box, chat, text, links: own.flatMap(({ name, link }) => (link ? [{ name, link }] : [])) });
     try {
-      if (unfinished(chat) && !(await ended(chat))) {
+      const seen = unfinished(chat);
+      if (seen && !(await ended(chat, seen))) {
         changed();
         note(id, again ? { id, box, chat } : undefined);
         return false;
@@ -577,18 +578,25 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   }
   const askingKey = useRef(false);
   /** Asks for an answer by a button, with what `beforehand` gives while no AI key is there. Where the person says no, nothing is asked, and a second press meanwhile does nothing. */
-  const withKey = async (then: (early: Early | undefined) => unknown) => {
-    if (!needsKey) return then(undefined);
+  const withKey = async (then: (early: Early | undefined, seen: Message | undefined) => unknown) => {
+    // Before the dialog: what comes in while it is open, the person didn't mean.
+    const seen = shown?.messages.at(-1);
+    if (!needsKey) return then(undefined, seen);
     if (askingKey.current) return;
     askingKey.current = true;
     const early = await beforehand().finally(() => (askingKey.current = false));
-    if (early) return then(early);
+    if (early) return then(early, seen);
   };
-  /** The conversation as the account has it now; undefined where its last message is being answered, or isn't the one shown any more. */
-  const lastSeen = async () => {
-    const was = JSON.stringify(now.current.held[open!]!.messages.at(-1));
+  const deleted = () => problem(new Error("That conversation was deleted since."));
+  /** The conversation as the account has it now; undefined where its last message is being answered, or isn't `seen` any more: the one the person had before them at the press. */
+  const lastSeen = async (seen: Message | undefined) => {
+    const was = JSON.stringify(seen);
     const all = (await read(open!, head?.rev ?? 0).catch(problem))?.messages;
     const last = all?.at(-1);
+    if (all && !last) {
+      setHeld(({ [open!]: _, ...rest }) => rest);
+      return void deleted();
+    }
     // The page that sends it answers it, or does already.
     if (last && (await isBusy(open!, last.id))) return;
     // Another device went on with it meanwhile, or finished that answer: now it shows, and nothing is written over it.
@@ -600,9 +608,9 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     const last = chat === open ? now.current.held[chat]?.messages.at(-1) : undefined;
     return last?.from === "assistant" && last.going ? last : undefined;
   };
-  /** Before anything is sent to `chat`: its unfinished last answer is ended, so that a device still writing it stops, and no two do the same. False: it changed meanwhile, or can't be ended. */
-  async function ended(chat: string): Promise<boolean> {
-    const last = (await lastSeen())?.at(-1);
+  /** Before anything is sent to `chat`: `seen`, its unfinished last answer, is ended, so that a device still writing it stops, and no two do the same. False: it changed meanwhile, or can't be ended. */
+  async function ended(chat: string, seen: Answer): Promise<boolean> {
+    const last = (await lastSeen(seen))?.at(-1);
     if (last?.from !== "assistant") return false;
     const { going, ...answer } = last;
     const stop: Stop = going === DEVICE || Date.now() - (head?.at ?? 0) > QUIET_MS ? CLOSED : { code: "stopped", message: "Stopped." };
@@ -617,10 +625,10 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     put(chat, closed);
     return true;
   }
-  /** The last answer again, in its place; or one where a page closed before there was any. */
-  const retry = async (early: Early | undefined) => {
+  /** The last answer again, in its place; or one where a page closed before there was any. `seen`: the last message at the press. */
+  const retry = async (early: Early | undefined, seen: Message | undefined) => {
     const turn = early?.turn ?? asking(open!);
-    const all = await lastSeen();
+    const all = await lastSeen(seen);
     if (!all) return;
     const last = all.at(-1)!;
     const before = last.from === "assistant" ? all.slice(0, -1) : all;
@@ -628,8 +636,12 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     if (last.from === "assistant") void run(open!, before, last.id, turn, head?.made, last);
     else void run(open!, before, newId(), turn, head?.made);
   };
-  /** Goes on from the last answer. */
-  const goOn = async (early: Early | undefined) => {
+  /** Goes on from the last answer, `seen` at the press. */
+  const goOn = async (early: Early | undefined, seen: Message | undefined) => {
+    // Alto asked for the key meanwhile, and another device deleted the conversation or went on with it: now that shows.
+    const held = now.current.held[open!];
+    if (!held) return deleted();
+    if (JSON.stringify(held.messages.at(-1)) !== JSON.stringify(seen)) return;
     // They typed nothing, so nothing goes back to the box.
     return deliver(outgoing(early), "Go on", [], [], () => {});
   };
