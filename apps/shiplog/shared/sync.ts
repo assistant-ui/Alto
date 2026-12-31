@@ -64,7 +64,8 @@ export async function sync(store: IndexStore, github: Github, show: (commits: Co
   let all = index.commits;
   let { top, cursor, done } = index;
   let reset = false;
-  show(all, done);
+  // Empty and not done is an index not read yet: there is no list to show.
+  if (all.length || done) show(all, done);
   const head = await github.head();
 
   if (top && top !== head) {
