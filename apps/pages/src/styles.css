@@ -603,6 +603,12 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
     padding-right: 22px;
   }
 }
+@media print {
+  .tag-add,
+  .math-empty {
+    display: none;
+  }
+}
 /* Over a subpage's title: the pages it is inside, outermost first with a stroke after each, small and quiet. Each
    is a way back to that page, on the tone of what is under the pointer. */
 .crumbs {
