@@ -1,14 +1,15 @@
 // Slides' page: the file's deck, live for everyone on the file. The deck and the commands are the file's Statewire
 // host's, over cloudTransport; a slide an agent adds shows the moment it is added. Three views:
 // the deck (every slide, small), Edit (the Markdown beside the slide the caret is in) and Present (one slide filling
-// the frame). Drawn with alto-ui, as the Baseline is: quiet, no spinners, nothing moves.
+// the frame). Drawn with alto-ui, as the Baseline is: quiet.
 import "./styles.css";
 import type { LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AppName } from "alto-ui/app-name";
 import { ErrorLine } from "alto-ui/kit/error-line";
+import { Toasts } from "alto-ui/kit/toasts";
 import { Button } from "alto-ui";
-import { Offline, useCanWrite, Waiting } from "alto-ui/live";
+import { useCanWrite, Waiting } from "alto-ui/live";
 import { Unsaved } from "alto-ui/unsaved";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -148,7 +149,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
       <div className="flex h-dvh flex-col text-body">
         {header}
         {unsaved}
-        <Offline connection={connection} unsaved={canEdit} className="px-gutter pt-2" />
+        <Toasts connection={connection} canEdit={canEdit} />
         {ed.problem && <ErrorLine className="px-gutter pt-2 text-meta">{ed.problem}</ErrorLine>}
         {notice}
         {agentNotice}
@@ -185,7 +186,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
         {agentNotice}
       </div>
       <main className="mx-auto max-w-6xl px-gutter pb-8">
-        <Offline connection={connection} unsaved={canEdit} className="pt-3" />
+        <Toasts connection={connection} canEdit={canEdit} />
         {ed.problem && <ErrorLine className="pt-3 text-meta">{ed.problem}</ErrorLine>}
         {ed.slides.length ? (
           <ol ref={thumbnails} className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-4 gap-y-5 py-4">
