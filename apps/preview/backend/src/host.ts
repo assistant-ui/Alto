@@ -106,14 +106,14 @@ const PreviewHost = resource((file: PreviewFile) => {
 
   /** Refuses an agent's write unless what is here is still what it read (`rev`; none where nothing is), with what is here now. */
   const asRead = async (rev: string | undefined) => {
-    const o = state.original;
+    const o = file.store.shown();
     if ((rev ?? "") === (o?.id ?? "")) return;
     if (!o) return reject("The file you read isn't here any more. Nothing was written. To put yours here, write without a rev.", "stale");
     const kind = kindOf(o.name, o.type);
     const is = `${o.name} (${kind}, ${o.size} bytes)`;
     // Of another kind that is all read could say. Words that can't be had, as another file comes just then, are as good as too long.
     const isText = kind === "text" || kind === "table";
-    const all = isText && o.size <= SHOWN ? await file.store.bytes(0, o.size).then((bytes) => wordsOf(bytes, encodingOf(bytes)), () => undefined) : undefined;
+    const all = isText && o.size <= SHOWN ? await file.store.bytes(o, 0, o.size).then((bytes) => wordsOf(bytes, encodingOf(bytes)), () => undefined) : undefined;
     if (all && !all.clean) reject(`Nothing was done. The file here is ${is} now, not the one you read. ${NO_REV}`, "stale");
     const words = !isText ? is : all ? `${is}\n\n${all.text}` : "";
     reject(notDone({ what: "The file here", named: rev, now: o.id, text: words, ...(!words && { why: `The file here is ${is} now, not the one you read.` }) }), "stale");
@@ -139,17 +139,18 @@ const PreviewHost = resource((file: PreviewFile) => {
         parameters: { type: "object", properties: { from: { type: "integer", minimum: 0 }, bytes: { type: "integer", minimum: 4, maximum: MAX_READ }, part_of: { type: "string", description: "With from: what the part before answered." } } },
         annotations: { readOnlyHint: true },
         execute: async ({ from = 0, bytes = MAX_READ, part_of }: { from?: number; bytes?: number; part_of?: string }) => {
-          const o = state.original ?? reject("There is no file here yet.", "nothing-here");
+          // The store's: the state's own object becomes the next original while this one is read.
+          const o = file.store.shown() ?? reject("There is no file here yet.", "nothing-here");
           const kind = kindOf(o.name, o.type);
           if (kind !== "text" && kind !== "table") reject(`${o.name} is ${kind === "other" ? "not text" : `a file of kind ${kind}`}: only a text or a table can be read here.`, "not-text");
           if (!Number.isSafeInteger(from) || from < 0 || !Number.isSafeInteger(bytes) || bytes < 4 || bytes > MAX_READ) reject(`from counts from 0, and bytes is 4 to ${MAX_READ}.`, "bad-range");
           // Says that all before `at` was read, of this very file.
           const upTo = (at: number) => markOf([o.id, at]);
           if (part_of !== undefined && part_of !== upTo(from)) reject("This isn't where the part before ended, or somebody has put another file here since. Read it from the beginning.", "stale");
-          const encoding = encodingOf(await file.store.bytes(0, 3));
+          const encoding = encodingOf(await file.store.bytes(o, 0, 3));
           // UTF-16 is read from a whole unit on.
           const at = encoding?.startsWith("utf-16") ? from - (from % 2) : from;
-          const all = await file.store.bytes(at, at + bytes);
+          const all = await file.store.bytes(o, at, at + bytes);
           const more = at + all.length < o.size;
           // A character cut in two at the end is the next read's.
           const whole = more ? wholeCharacters(all, encoding) : all.length;
