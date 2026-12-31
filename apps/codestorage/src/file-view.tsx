@@ -1,4 +1,4 @@
-import { Button, cn, SEGMENT, SEGMENT_ON, SEGMENTS, Textarea } from "alto-ui";
+import { Button, cn, confirm, SEGMENT, SEGMENT_ON, SEGMENTS, Textarea } from "alto-ui";
 import { Copy, Download, Pencil, Trash2 } from "lucide-react";
 import { type ReactNode } from "react";
 import { formatSize } from "alto-ui/files";
@@ -211,6 +211,8 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
   const lines = text ? codeLines(text) : [];
   const loc = lines.filter((l) => l.trim()).length;
   const remove = async () => {
+    // Restore brings back what is committed, not these.
+    if (changes.has(p) && !(await confirm({ title: `Delete ${showMarks(baseName(p))}?`, text: "It has changes you haven't committed. Those can't be brought back.", action: "Delete" }))) return;
     await stage(at, p, null);
     if (st === "added") return openPath(parentDir(p), false);
     await render();
