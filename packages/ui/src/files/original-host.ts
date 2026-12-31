@@ -123,10 +123,8 @@ export class Store {
     return this.shown()?.id === id ? this.blobs.get(keyOf(id, n)) : null;
   }
 
-  /** The bytes from `from` up to `to` of the shown original. */
-  async bytes(from: number, to: number): Promise<Uint8Array> {
-    const o = this.shown();
-    if (!o) return new Uint8Array();
+  /** The bytes from `from` up to `to` of `o`, while it is the shown original. */
+  async bytes(o: Original, from: number, to: number): Promise<Uint8Array> {
     const end = Math.min(to, o.size);
     const out = new Uint8Array(Math.max(0, end - from));
     for (let n = Math.floor(from / PART); n * PART < end; n++) {
