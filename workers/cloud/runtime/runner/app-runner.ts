@@ -266,6 +266,8 @@ const GUEST_ANSWER_MS = 5_000;
 const today = () => Math.floor(Date.now() / 86_400_000);
 /** What a draft's facet answers as it is attached: what it counted (nth, rows changed, messages, rows billed, `busy` (GuestFacet), since when an event runs that isn't in it), and what the one before left, whoever ended it (`overran`: the rows it was billed as it ended itself). */
 type GuestAttached = { counts: [number, number, number, number, number?, number?]; overran?: number; ended?: { busy?: unknown; since?: unknown; nth?: unknown; rows?: unknown; writes?: unknown; heard?: unknown } };
+/** What a facet answers as it is attached: the revision of the secrets it started with, and of a guest's draft what it counted. */
+type Attached = { secrets?: number; draft?: GuestAttached };
 /** A guest's use of their draft is written down this often at most. */
 const GUEST_SEEN_MS = 10 * 60_000;
 
@@ -2603,8 +2605,7 @@ export class AppRunner extends DurableObject<Env> {
           log("secrets-unreadable", { app: running.did, message: e instanceof Error ? e.message : String(e) });
           return { rev: -1, values: {} };
         });
-      this.#secretsRev = secrets.rev;
-      this.#facetConfig = secrets.values;
+      this.#secretsRead = secrets;
       this.#secretsChecked = checked;
       if (secrets.rev >= 0) {
         this.#secretsTriedRev = undefined;
@@ -2641,7 +2642,7 @@ export class AppRunner extends DurableObject<Env> {
       });
       // With an update due, the constructor has its room too, for this start alone (ROOM_MS).
       const room = this.#updateDue(running) ? this.#updateRoom(running) : 0;
-      return { class: worker.getDurableObjectClass(meta.className, { props: { room, at: Date.now(), ...(isGuest(meta.owner) ? this.#guestStarts() : {}) } }) };
+      return { class: worker.getDurableObjectClass(meta.className, { props: { room, at: Date.now(), secrets: secrets.rev, ...(isGuest(meta.owner) ? this.#guestStarts() : {}) } }) };
     });
     if (!this.#attached) await this.#attach(facet);
     return facet;
@@ -2681,6 +2682,18 @@ export class AppRunner extends DurableObject<Env> {
   }
   /** The app's configuration as that facet got it, in its env. */
   #facetConfig?: Record<string, string>;
+  /** What the last start that was asked for read of them: that facet's, or nobody's, where Cloudflare asked for the start of one that runs on. */
+  #secretsRead?: Secrets;
+  /** The facet's own word, as it is attached, of the revision it runs with. */
+  #hasSecrets(rev: number | undefined) {
+    const read = this.#secretsRead;
+    this.#secretsRead = undefined;
+    if (read?.rev === rev) this.#facetConfig = read?.values;
+    else if (rev !== this.#secretsRev) this.#facetConfig = undefined;
+    // There are others already: its next call finds that out at once (#restartDue).
+    if (read && read.rev !== rev) this.#secretsChecked = 0;
+    this.#secretsRev = rev;
+  }
   #secretsChecked = 0;
   /** Secrets that didn't open: the revision last tried, the wait before trying it again, and when that is. */
   #secretsTriedRev?: number;
@@ -2716,7 +2729,7 @@ export class AppRunner extends DurableObject<Env> {
           full: this.#kv.get<string>("stored-full"),
           ...(isGuest(meta.owner) ? this.#guestInfo() : {}),
         };
-        let answer: true | GuestAttached;
+        let answer: Attached;
         try {
           this.#appStarts = ended;
           answer = await facet.__altoAttach(this.ctx.exports.InstanceApi({ props: { name: this.#name() } }), info);
@@ -2747,12 +2760,13 @@ export class AppRunner extends DurableObject<Env> {
         }
         if (this.#ended !== ended) return;
         // Before the page sends a command again that was too large, and with what it may write from now on.
-        if (typeof answer === "object") {
-          await this.#guestAttached(answer);
+        if (answer.draft) {
+          await this.#guestAttached(answer.draft);
           if (this.#ended !== ended) return;
           await facet.__altoMay(...guestRows(this.#guestAccount()));
           if (this.#ended !== ended) return;
         }
+        this.#hasSecrets(answer.secrets);
         this.#attached = true;
         this.#stopped = false;
         if (this.#kv.get("sockets-until") === undefined) this.#lookLater();
@@ -4628,7 +4642,7 @@ export class AppRunner extends DurableObject<Env> {
     if (this.#lookTimer !== undefined || isGuest(this.#meta()?.owner ?? "")) return;
     this.#lookTimer = setTimeout(() => {
       this.#lookTimer = undefined;
-      if (this.#attached) this.ctx.waitUntil(this.#closeExpired().catch(() => {}));
+      if (this.#spoke()) this.ctx.waitUntil(this.#closeExpired().catch(() => {}));
     }, LOOK_LATER_MS);
   }
   #lookTimer?: ReturnType<typeof setTimeout>;
