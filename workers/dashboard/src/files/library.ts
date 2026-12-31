@@ -961,8 +961,11 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
       const plan = forkPlan(f, await listApps(), msg.into);
       if ("error" in plan) throw new CloudError(plan.error, plan.message);
       if (plan.into && !(await ops.askFork(plan.into, f.title))) throw new CloudError("cancelled", "Nothing was copied.");
-      const copy = await forkFile(f.app, plan.liveWorker, plan.into?.id);
-      dropCloudTreeCache();
+      // Every list is read again though it failed: the answer may be lost and the copy made.
+      const copy = await forkFile(f.app, plan.liveWorker, plan.into?.id).finally(() => {
+        dropCloudTreeCache();
+        notifyLiveFilesChanged();
+      });
       return { title: copy.title } satisfies Did<"fork">;
     }
   }

@@ -64,6 +64,13 @@ export async function isBlank(app: BackendApp, id: string): Promise<boolean | un
   }
 }
 
+/** What a change that failed with `e` throws. Its answer lost, it may be done all the same, unless this device was offline before (`online`). */
+function changeFailed(id: string, e: unknown, online: boolean): unknown {
+  if (!lostAnswer(e)) return e;
+  const answered = e instanceof CloudError && e.code !== "cloud-unavailable";
+  return online || answered ? mayBeDone(id) : new CloudError("unreachable", noAnswer());
+}
+
 /** A shell call on one LiveWorker, on the host its id names. Limited, and throws the host's refusal, as a CloudError. */
 export async function liveWorkerCall(app: FileApp, id: string, call: "_delete" | "_restore", body?: unknown): Promise<{ title?: string } | null> {
   dropWarmedInfo(id);
@@ -79,10 +86,7 @@ export async function liveWorkerCall(app: FileApp, id: string, call: "_delete" |
     return said;
   }).catch((e: unknown) => {
     dropLiveWorkersCache(app.did);
-    if (!lostAnswer(e)) throw e;
-    // It may be done all the same, unless the connection was gone before.
-    const answered = e instanceof CloudError && e.code !== "cloud-unavailable";
-    throw online || answered ? mayBeDone(id) : new CloudError("unreachable", noAnswer());
+    throw changeFailed(id, e, online);
   });
 }
 
@@ -99,14 +103,21 @@ export async function liveWorkerRequest(app: BackendApp, id: string, path: strin
  * file's owner said yes. `more`: the copy isn't whole yet, and the next step goes on with it.
  */
 export async function forkStep(app: FileApp, id: string, body: { app?: string; hash?: string; fork?: string }): Promise<{ more: string } | { id: string; title: string }> {
-  const res = await actorCall(app, id, "_fork", "POST", body);
-  const out = (await res.json().catch(() => null)) as { fork?: string; id?: string; title?: string; error?: string; message?: string } | null;
-  if (!res.ok || !out) throw refusal(res, out);
-  if (res.status === 202 && out.fork) return { more: out.fork };
-  if (!out.id) throw refusal(res, null);
-  dropLiveWorkersCache(app.did);
-  if (body.app) dropLiveWorkersCache(body.app);
-  return { id: out.id, title: out.title ?? "" };
+  const online = navigator.onLine;
+  const changed = () => [app.did, ...(body.app ? [body.app] : [])].forEach(dropLiveWorkersCache);
+  try {
+    const res = await actorCall(app, id, "_fork", "POST", body);
+    const out = (await res.json().catch(() => null)) as { fork?: string; id?: string; title?: string; error?: string; message?: string } | null;
+    if (!res.ok) throw refusal(res, out);
+    if (res.status === 202 && out?.fork) return { more: out.fork };
+    // Made, but which file it is was lost on the way.
+    if (!out?.id) throw mayBeDone(id);
+    changed();
+    return { id: out.id, title: out.title ?? "" };
+  } catch (e) {
+    changed();
+    throw changeFailed(id, e, online);
+  }
 }
 
 /** A new LiveWorker of this app on the default host, made by the shell (`home`: its home file there; `draft`: unsaved draft; `once`: createLiveWorker; `sending`: Sending). Throws the host's refusal. */
