@@ -271,6 +271,8 @@ export function Dashboard() {
   const listed = useFiles();
   const tree = listed instanceof Error ? undefined : listed;
   const { files, folders } = tree ?? NO_FILES;
+  // Asked for again as App info opens: Home may have been open for long.
+  const infoFiles = useFiles(sheet?.kind === "info");
 
   // What needs the person's account says so, with the way to it; anything else says what happened.
   const fail = (e: unknown) =>
@@ -942,7 +944,7 @@ export function Dashboard() {
             }
             onPublish={canPublish(infoApp) ? () => setSheet({ kind: "publish", app: infoApp }) : undefined}
             files={{
-              tree: listed,
+              tree: infoFiles,
               onOpen: (f) => {
                 setSheet(null);
                 void openHomeFile(f).then(go, fail);
