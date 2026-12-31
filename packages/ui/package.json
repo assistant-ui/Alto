@@ -30,6 +30,7 @@
     "./flag": "./src/assistant/flag.tsx",
     "./assistant": "./src/assistant/assistant.ts",
     "./assistant-look": "./src/assistant/assistant-look.ts",
+    "./tool-input": "./src/assistant/tool-input.ts",
     "./models": "./src/assistant/models.ts",
     "./templates": "./src/files/templates.ts",
     "./attach": "./src/assistant/attach.ts",

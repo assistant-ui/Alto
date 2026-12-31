@@ -8,6 +8,7 @@ import { assistantLook, setAssistantLook } from "./assistant-look";
 import type { Attached } from "./attach";
 import { todayIs } from "../text/by-day";
 import { ownKept, type Follow, type Own } from "../storage/own-kept";
+import { unknownIn } from "./tool-input";
 
 /** A piece of an answer: its words, or something it did, said once it is done. `failed`: it couldn't. */
 export type Part = { text: string } | { did: string; failed?: true };
@@ -450,18 +451,6 @@ function saidIn(turns: readonly Turn[]): LanguageModelMessage[] {
     return [{ role: "user", content: contentOf(turn.words, files) }, ...(answered ? [{ role: "assistant" as const, content: answered }] : [])];
   });
   return messages.reverse().flat();
-}
-
-/** What of `sent` its schema refuses with `additionalProperties: false`, in toolport's words, which hold it over MCP. No app's tool here has a schema of choices or references. */
-function unknownIn(schema: any, sent: unknown, at = ""): string[] {
-  if (Array.isArray(sent)) return sent.flatMap((one, i) => unknownIn(schema?.items, one, `${at}[${i}]`));
-  if (typeof sent !== "object" || !sent || !schema) return [];
-  const known = schema.properties ?? {};
-  return Object.entries(sent).flatMap(([name, one]) => {
-    const path = at ? `${at}.${name}` : name;
-    if (Object.hasOwn(known, name)) return unknownIn(known[name], one, path);
-    return schema.additionalProperties === false && one !== undefined ? [`unknown argument "${path}" (${at && `"${at}" `}takes ${Object.keys(known).join(", ") || "none"})`] : [];
-  });
 }
 
 /**

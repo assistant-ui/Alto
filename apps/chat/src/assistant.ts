@@ -8,6 +8,7 @@
 import KIT from "virtual:app-kit";
 import { aiCall, alto, CloudError } from "@alto-os/sdk";
 import { todayIs } from "alto-ui/by-day";
+import { misfit } from "alto-ui/tool-input";
 import type { AssistantTool } from "../../../packages/sdk/src/experimental-assistant.ts";
 import { NOT_RUN, runToolLoop, type LoopMessage, type LoopTool } from "../../../packages/sdk/src/tool-loop.ts";
 import { SKILLS } from "../../../workers/dashboard/src/lib/dev-skills.ts";
@@ -122,7 +123,15 @@ const movedFrom = (was: Known | undefined, file: InFile) => (was && !isSame(was,
 /** `file`'s tools, and Chat's own, each of which asks Alto before it makes or changes an app: Alto knows what the conversation, or one linked in it, has read. `was`: a file was worked in before this answer. */
 function allTools(work: Work, file: InFile | undefined, chat: string, turn: string, was: boolean, signal: AbortSignal): LoopTool[] {
   let worked = was;
-  const own = toolsOf(work).map((t) => (CHANGES.has(t.name) ? { ...t, execute: async (input: never) => (await alto.experimental.assistant.making(chat, { signal, worked, message: turn }), t.execute(input)) } : t));
+  const own = toolsOf(work).map((t) => ({
+    ...t,
+    execute: async (input: never) => {
+      const wrong = misfit(t.inputSchema, input);
+      if (wrong) throw new Error(wrong);
+      if (CHANGES.has(t.name)) await alto.experimental.assistant.making(chat, { signal, worked, message: turn });
+      return t.execute(input);
+    },
+  }));
   const theirs = (file?.tools ?? []).map(({ name, description, inputSchema }) => ({
     name: IN_FILE + name,
     description,
@@ -173,8 +182,6 @@ function toolsOf(work: Work): LoopTool[] {
       description: "Creates or replaces a text file of the app.",
       inputSchema: object({ path: PATH, content: { type: "string", description: "Full file text." } }),
       execute: async ({ path, content }: { path: string; content: string }) => {
-        // "" is an empty file. Left out, or under another name, it isn't the file's text: the file would be emptied, and answered as written.
-        if (typeof path !== "string" || typeof content !== "string") throw new Error("write_file takes path and content, the full file text. Nothing was written.");
         await on((id) => alto.drafts.write(id, { [path]: content }));
         return { ok: true, size: content.length };
       },
