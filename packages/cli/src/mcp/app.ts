@@ -205,7 +205,7 @@ async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "n
       }
       const status = restart ? undefined : (error as { status?: unknown })?.status;
       const words = (error instanceof Error ? error.message : String(error)).replace(/^Error POSTing to endpoint: ?/, "").slice(0, 200);
-      // A 4xx did nothing, but an earlier try whose answer was lost may have.
+      // A final 4xx (exit.ts) means this try did nothing. An earlier try whose answer was lost may have succeeded.
       if (client && !lost && typeof status === "number" && status >= 400 && !inconclusive(status)) throw new Error(`${file.command} refused the call (HTTP ${status}${words && `: ${words}`}), so nothing was done.`);
       // Any other HTTP answer (a 500) comes again just the same: said at once.
       answered = typeof status === "number";

@@ -2832,8 +2832,8 @@ export async function main(given: string[], io: Out = std): Promise<number> {
       if (has(args, "json")) io.out(JSON.stringify({ ok: false, code: error.code, message, ...(error.data && { data: error.data }), ...(next && { next }) }));
       else io.err(`refused (${saidLine(error.code, 60)}): ${message}${next ? `\n${next}` : ""}`);
       nudge();
-      // A refusal the board coded is the caller's to act on (exit 2, not logged: bin/failure-log.js); a 5xx, a 429 or
-      // an answer the board didn't code (a proxy's, a platform's) failed.
+      // Only a final 4xx the board coded is the caller's to act on (exit 2, not logged by bin/failure-log.js).
+      // An inconclusive status (exit.ts) or an answer the board didn't code is a failure (exit 1).
       return refusedByCaller(error) ? 2 : 1;
     }
     if (error instanceof Usage || error instanceof SignedOut) {

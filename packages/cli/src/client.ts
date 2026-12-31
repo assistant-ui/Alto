@@ -163,8 +163,8 @@ export type ToolCaller = {
   /**
    * A tool called at once, without listing the server's tools first (a hook's process lists none: one call, not
    * three): its result, its refusal thrown, "unserved" where the server is known not to serve it (no such method or
-   * tool, a 404: the tool never ran), or "unanswered" where its outcome is unknown (no answer, a 5xx, a 429: it may have
-   * run). The hooks' board calls (`hook`), the agent's own (agent.*: toolOf) and the agent inbox go this way. A write
+   * tool, a 404: the tool never ran), or "unanswered" when the tool may have run (no answer or an inconclusive status,
+   * exit.ts). The hooks' board calls (`hook`), the agent's own (agent.*: toolOf) and the agent inbox go this way. A write
    * goes the REST way only when it is "unserved", never when "unanswered": it is sent to the tool again, with the same
    * `once` key, so a write whose answer was lost runs once (BoardClient.hook).
    */
