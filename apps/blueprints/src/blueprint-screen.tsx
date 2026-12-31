@@ -20,7 +20,7 @@ import { TooLong } from "./too-long";
 /** What the change in front is, and where it stands, for the review bar's kicker. */
 function whatOf(p: Proposal): string {
   if (p.edit) {
-    if (p.status === "applied") return `Edit, version ${p.version}, in effect: look at it`;
+    if (p.status === "applied") return `Edit, version ${p.version}, in effect: waits for ${decider()}`;
     if (p.status === "returned") return `Edit, version ${p.version}: sent back to ${p.by} with a comment`;
     if (p.status === "acknowledged") return `Edit, version ${p.version}: ${decider()} said it looks good`;
     return `Edit, version ${p.version}, ${p.status}`;
@@ -243,7 +243,7 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
           </p>
         )}
         {!front.since && p.edit && front.seen > 0 && front.seen < p.revision && <p className="mt-1.5 text-sm">{`Revision ${p.revision}: only what it changed since it was sent back.`}</p>}
-        {conflict && <p className="mt-1.5 text-sm text-destructive">{`Written against version ${p.base}, and a newer version changed the same lines. Send it back for a rewrite.`}</p>}
+        {conflict && <p className="mt-1.5 text-sm text-destructive">{`Written against version ${p.base}, and a newer version changed the same lines. ${isOwner() ? "Send it back for a rewrite." : "It needs a rewrite first."}`}</p>}
         {said.slice(-3).map((n, i) => (
           <p key={i} className="mt-1.5 text-muted-foreground">
             <span className="font-medium text-foreground">{n.who === "owner" && isOwner() ? "You" : n.by}</span>
