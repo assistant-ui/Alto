@@ -348,8 +348,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     return () => void (current = false);
   }, [stale, open, head?.rev, worker, again]);
 
-  /** This page's turns in a conversation that the file hasn't answered (chat.ts Saw), with how many saves of each. */
-  const sent = useRef<Record<string, Map<string, number>>>({});
+  /** This page's own turns in a conversation (chat.ts Saw). */
+  const sent = useRef<Record<string, Set<string>>>({});
   /** A message of `chat` on this page, and in the file: the revision the file has then. */
   const put = (chat: string, message: Message) => setHeld((all) => {
     const messages = all[chat]?.messages ?? [];
@@ -358,18 +358,9 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   });
   const save = async (chat: string, message: Message, how: { run?: string; over?: string } = {}) => {
     const turn = how.run ?? message.id;
-    const own = (sent.current[chat] ??= new Map<string, number>());
-    own.set(turn, (own.get(turn) ?? 0) + 1);
-    const answered = () => void (own.get(turn)! > 1 ? own.set(turn, own.get(turn)! - 1) : own.delete(turn));
+    (sent.current[chat] ??= new Set()).add(turn);
     const there = now.current.state.chats.some((c) => c.id === chat);
-    const { rev } = await commands.write(chat, message, { ...how, ...(there && { there }) }).then(
-      (answer) => (answered(), answer),
-      (e: unknown) => {
-        // One without an answer may have arrived: it stays the page's own.
-        if (!carriedOut(e)) answered();
-        throw e;
-      },
-    );
+    const { rev } = await commands.write(chat, message, { ...how, ...(there && { there }) });
     // Up to date still only if this was the one change since: with another's in between, it is read again.
     setHeld((all) => (all[chat]?.rev === rev - 1 ? { ...all, [chat]: { ...all[chat], rev } } : all));
     return rev;
@@ -656,9 +647,9 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
 
   async function remove(chat: Head) {
     runs[chat.id]?.stop();
-    // What is there now, read before the stopped answer's end is on its way too.
-    const { turn = null, original = null } = now.current.state.chats.find((c) => c.id === chat.id) ?? chat;
-    const own = [...(sent.current[chat.id]?.keys() ?? []), ...unsent().flatMap((m) => (m.chat === chat.id ? [m.id] : []))];
+    // As it was when the question opened, with what this page did since: what another device adds meanwhile keeps it.
+    const { turn = null, original = null } = chat;
+    const own = [...(sent.current[chat.id] ?? []), ...unsent().flatMap((m) => (m.chat === chat.id ? [m.id] : []))];
     const wasOpen = chat.id === open;
     removed.add(chat.id);
     if (wasOpen) go(undefined);

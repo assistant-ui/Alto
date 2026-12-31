@@ -46,8 +46,8 @@ export type Message =
 /**
  * What the page saw of a conversation, for a delete that arrives after it went on somewhere else (alto-ui/as-seen): its
  * newest turn, and its original. A turn is a question, an answer that began, or one that ended, not each step of an
- * answer: who deletes a conversation while it is answered saw that it is. `own`: this page's turns the file hasn't
- * answered yet, which are seen too.
+ * answer: who deletes a conversation while it is answered saw that it is. `own`: this page's own turns, which are
+ * seen too.
  */
 export type Saw = { turn: string | null; original: number | null; own: string[] };
 /** A question's turn is its message's id, an answer's the id of the run that writes it, and its end this. */
