@@ -14,6 +14,7 @@ import { iconTile, monogramTile } from "../../components/looks";
 import { choiceKey, chooseScreen, chosen, installKey, onChoiceChanged } from "../../apps/records/screen-choices";
 import { fileShellCount } from "../../platform/telemetry/error-filing";
 import type { EmbedOf, EmbedShell } from "./embeds";
+import { SCREEN_APPS } from "./app-screen-hosts";
 import { pushLog } from "./logs";
 
 const nameOf = (a: { name: string }) => cleanText(a.name, 40) ?? "This app";
@@ -23,7 +24,7 @@ function maker(a: AppSummary) {
 }
 const warned = new Set<string>();
 function screenFor(a: AppSummary, type: ScreenType, action: ScreenAction, path?: string) {
-  if (a.brought || a.remote) return;
+  if (a.brought || a.remote || !SCREEN_APPS.includes(a.bundleId)) return;
   const [screen, duplicate] = a.screens?.filter(v => "type" in v && v.type === type && v.action === action) ?? [];
   if (duplicate && !warned.has(a.id)) {
     warned.add(a.id);
