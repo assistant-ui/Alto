@@ -140,10 +140,13 @@ export abstract class Assistant {
   #before: Promise<unknown> = Promise.resolve();
   /** The answer whose changes the person approved all at once. */
   #approved?: AbortSignal;
-  /** The messages this window loaded or stored, and didn't change since: another one may be answering them again, so what is kept of them goes before what this one has. */
-  #asKept = new WeakSet<Turn>();
+  /**
+   * The messages this window made or changed (send, #change) that storage doesn't have so yet: these go over what is kept of
+   * them. Any other was read there or is stored, and another window may be answering it again, so what is kept goes first.
+   */
+  #mine = new WeakSet<Turn>();
   // Its messages, its draft and how it is open, each put with what the others keep there (Own.change), as this window has it by then.
-  readonly #byNow = (kept: Turn[]) => this.#state.turns.map((t) => (this.#asKept.has(t) && kept.find((one) => one.id === t.id)) || t);
+  readonly #byNow = (kept: Turn[]) => this.#state.turns.map((t) => (!this.#mine.has(t) && kept.find((one) => one.id === t.id)) || t);
   readonly #among = (kept: Turn[]) => {
     this.#writes = this.#state.turns;
     return together(kept, this.#byNow(kept));
@@ -152,7 +155,7 @@ export abstract class Assistant {
   #writes: Turn[] = [];
   /** Storage has them: one changed since is another object here. */
   readonly #stored = () => {
-    for (const turn of this.#writes) this.#asKept.add(turn);
+    for (const turn of this.#writes) this.#mine.delete(turn);
   };
   readonly #keepTurns = chatWith(({ turns }) => ({ turns: this.#among(turns) }));
   /** The same where messages left this window: in one change with what comes in their place and how it is open, so what is kept is never empty in between. */
@@ -179,20 +182,14 @@ export abstract class Assistant {
       this.#own.change<Talk[]>(this.#talks, (was = [], there = []) => keptTalks([...was, ...there]));
       if (talks.length) this.set({ past: newestTalks([...past, ...talks]) }, new Set(talks.map((talk) => talk.id)));
       this.cameBack = !open && was?.open === true;
-      if (was) this.set({ turns: [...this.#back(was.turns), ...turns], words: [was.words, words].filter(Boolean).join("\n\n"), files: [...(was.files ?? []), ...files], open: open || was.open === true, slim: open ? slim : was.slim === true });
+      if (was) this.set({ turns: [...(was.turns ?? []).map(halted), ...turns], words: [was.words, words].filter(Boolean).join("\n\n"), files: [...(was.files ?? []), ...files], open: open || was.open === true, slim: open ? slim : was.slim === true });
       // Said before it was known who they are, it was only in the page.
       else if (turns.length) this.#own.change(this.#key, this.#keepTurns, undefined, this.#alone, this.#stored);
     };
     this.#own = ownKept({ left, known });
     const was = this.#own.kept<Partial<State>>(this.#key);
     // What was being answered when the page closed was stopped by that.
-    this.#state = { turns: this.#back(was?.turns), past: this.#own.kept<Talk[]>(this.#talks) ?? [], words: was?.words ?? "", files: was?.files ?? [], open: was?.open === true, slim: was?.slim === true, news: false };
-  }
-  /** Messages that were kept, to show again. */
-  #back(turns: Turn[] = []): Turn[] {
-    const all = turns.map(halted);
-    for (const turn of all) this.#asKept.add(turn);
-    return all;
+    this.#state = { turns: (was?.turns ?? []).map(halted), past: this.#own.kept<Talk[]>(this.#talks) ?? [], words: was?.words ?? "", files: was?.files ?? [], open: was?.open === true, slim: was?.slim === true, news: false };
   }
   /** Its tools say what each did with `did`. */
   protected abstract job(turn: Turn, did: (part: Part) => void): Job | Promise<Job>;
@@ -256,6 +253,7 @@ export abstract class Assistant {
     const said = (words ?? this.#state.words).trim();
     if ((!said && !files.length) || this.busy) return;
     const turn: Turn = { id: crypto.randomUUID(), words: said, ...(files.length && { files }), parts: [], state: "working" };
+    this.#mine.add(turn);
     this.set({ turns: [...this.#state.turns, turn], slim: false, ...(words === undefined && { words: "", files: [] }) });
     void this.#work(turn.id);
   }
@@ -314,7 +312,11 @@ export abstract class Assistant {
     return this.#state.turns.find((t) => t.id === id);
   }
   #change(id: string, patch: Partial<Turn>) {
-    this.set({ turns: this.#state.turns.map((t) => (t.id === id ? { ...t, ...patch } : t)) });
+    const was = this.#find(id);
+    if (!was) return;
+    const turn = { ...was, ...patch };
+    this.#mine.add(turn);
+    this.set({ turns: this.#state.turns.map((t) => (t === was ? turn : t)) });
   }
   async #work(id: string) {
     const turn = this.#find(id);
