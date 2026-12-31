@@ -9,8 +9,8 @@ type List = keyof Things;
 
 /** The most of each there can be. */
 export const MOST = { strokes: 500, marks: 1000, threads: 500 } satisfies Record<List, number>;
-/** How many that were taken off can still come back to their place. */
-const GONE = 200;
+/** How many that were taken off can still come back to their place: all that one step takes off (Back to the original). */
+const GONE = MOST.strokes + MOST.marks;
 
 export class Edits {
   readonly #sql: Sql;
