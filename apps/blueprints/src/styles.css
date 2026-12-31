@@ -2,6 +2,7 @@
 @import "alto-ui/styles.css";
 @import "alto-ui/kit/shared.css";
 @import "alto-ui/kit/notice.css";
+@import "alto-ui/kit/toasts.css";
 
 /* The Board's composer at the foot: its top line only once Alto gave it a height. */
 [data-composer-slot][style*="height: 0px"] {

@@ -7,16 +7,17 @@
 // with its answer. Only the owner and editors get these buttons. The last reason (a person's, or an agent's from
 // harvest mark, with its links) shows under the item. Everything is read from and written to the file's LiveWorker;
 // nothing is kept here. The page is live: the file's head moves with every change (Statewire, as the baseline app's
-// page syncs), and the page reads what it shows again; a line under the tabs says when the file can't be reached.
-// Drawn with alto-ui, as nomOS and the Board are: quiet, no spinners, nothing moves.
+// page syncs), and the page reads what it shows again; a toast says when the file can't be reached.
+// Drawn with alto-ui, as nomOS and the Board are: quiet.
 import "./styles.css";
 import type { LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { Button, CommandLine } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { Toasts } from "alto-ui/kit/toasts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { Offline, useCanWrite } from "alto-ui/live";
+import { useCanWrite } from "alto-ui/live";
 import { useStatewire } from "statewire";
 import { useCliLogin } from "../../shared/cli-login";
 import { openAppFile } from "../../shared/open-file";
@@ -260,7 +261,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
 
 /**
  * The file's head over Statewire: each change moves it, and `onChange` reads what the page shows again. While the
- * stream is down, a line says what's shown may be behind (triage goes over REST, so nothing waits to save).
+ * stream is down, a toast says so: what's shown may be behind (triage goes over REST, so nothing waits to save).
  */
 function Live({ worker, onChange }: { worker: LiveWorker; onChange: () => void }) {
   const [transport] = useState(() => cloudTransport<{ head: number }>(worker));
@@ -274,7 +275,7 @@ function Live({ worker, onChange }: { worker: LiveWorker; onChange: () => void }
     // The first head too: a change between the first read and the stream's start shows without waiting for another.
     if (head !== was) onChange();
   }, [head]);
-  return <Offline connection={connection} className="border-t px-gutter py-1.5" />;
+  return <Toasts connection={connection} canEdit={false} />;
 }
 
 /**

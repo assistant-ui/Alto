@@ -18,13 +18,13 @@ import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AppName } from "alto-ui/app-name";
 import { errorText } from "alto-ui/error-text";
 import { Notice } from "alto-ui/kit/notice";
-import { Offline } from "alto-ui/live";
+import { Toasts } from "alto-ui/kit/toasts";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import { BlueprintScreen } from "./blueprint-screen";
 import { HistoryScreen, VersionScreen } from "./history-screen";
-import { Header, liveWorker, Page, plural, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Status, Tag, Time } from "./page";
+import { Header, liveWorker, Page, plural, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
 import { ReviewScreen } from "./review-detail";
 import { ReviewRow, ReviewsScreen } from "./review-list";
 import type { Listed, Shown, Summary } from "./routes";
@@ -158,7 +158,12 @@ function App() {
   }, [head]);
   if (!s) return null;
   // Writes go over REST, so a dropped stream only means what's shown may be behind.
-  return <Status value={<Offline connection={connection} className="border-b px-gutter py-1.5" />}>{screenOf(s)}</Status>;
+  return (
+    <>
+      <Toasts connection={connection} canEdit={false} />
+      {screenOf(s)}
+    </>
+  );
 }
 
 function screenOf(s: Shown) {
