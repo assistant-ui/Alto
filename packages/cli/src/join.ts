@@ -112,8 +112,8 @@ export const dropJoined = (session: string) => rmSync(joinedFile(session), { for
  * asked at each hook), or it joined before marks said why and BOARD_AGENT couldn't have been the reason. `here`: where
  * the session is now; its folder is the one it started in (startedIn).
  *
- * What it reads, each time it is asked: the environment (BOARD_LAUNCH, BOARD_JOIN, BOARD_AGENT, ALTO_LAUNCH: the
- * harness's, fixed for the session), `joined/<session>.json` (`board connect`, a registration, `board leave`),
+ * What it reads, each time it is asked: the environment (BOARD_LAUNCH, BOARD_JOIN, BOARD_AGENT, ALTO_AGENT,
+ * ALTO_LAUNCH: the harness's, fixed for the session), `joined/<session>.json` (`board connect`, a registration, `board leave`),
  * `plugins/<session>.json` (the folder it started in, noted at each start), `named.json` (a standing agent's folder,
  * added or removed at any time) and, for a session from before marks, `sessions/<session>.json`.
  */

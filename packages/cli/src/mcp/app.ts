@@ -456,7 +456,6 @@ export async function runSpan(command: string, span: Span, given: readonly strin
     const answer = await callOn(file, t, args, meta, o);
     const result = FILE_TOOLS.has(t.name) ? answer : withoutFiles(answer, t.name);
     if (!result.isError) await o.after?.(file, result, io);
-    else refused = refusalIn(objectOf(textOf(result)));
     return result;
   };
 
@@ -483,7 +482,13 @@ export async function runSpan(command: string, span: Span, given: readonly strin
             const typed = (flag: string) => argv.some((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
             const save = { ...(typed("out") && { out: given.out }), ...(typed("force") && { force: given.force }) };
             const to = await route(t, args);
-            if ("one" in to) return toolResult((await writeFiles(await once(to.one, t, args, meta), to.one, save, o)) as McpToolResult);
+            if ("one" in to) {
+              const result = await once(to.one, t, args, meta);
+              if (result.isError) refused = refusalIn(objectOf(textOf(result)));
+              // Another file's words name no command to run: only the root's own server says what is next.
+              if (refused && to.one !== span.root) refused = { ...refused, next: undefined };
+              return toolResult((await writeFiles(result, to.one, save, o)) as McpToolResult);
+            }
             if (to.across === "first") {
               const places = [...(span.root && rootTools.has(t.name) ? [{ ...span.root, name: "INBOX" }] : []), ...parts];
               let last: Result | undefined;
@@ -524,7 +529,7 @@ export async function runSpan(command: string, span: Span, given: readonly strin
     const { said, status, ...r } = refused;
     const next = r.next ?? o.hint?.(r.code);
     if (argv.includes("--json")) io.out(JSON.stringify({ ok: false, ...r, ...(next && { next }) }));
-    else io.err(`refused (${r.code}): ${said ?? r.message}${next ? `\n${next}` : ""}`);
+    else io.err(`refused (${r.code.replace(/\s+/g, " ").slice(0, 60)}): ${said ?? r.message}${next ? `\n${next}` : ""}`);
     return callersMistake(status!, true) ? 2 : 1;
   }
   // A command line the tool doesn't take, refused before it was sent: what it does take.
