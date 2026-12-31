@@ -13,7 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import { openAppFile } from "../../shared/open-file";
-import { titleOf } from "../shared/deck";
+import { startOf, titleOf } from "../shared/deck";
 import type { Commands, State } from "../backend/src/host";
 import { Present, Slide } from "./present";
 import { useDeckEditor } from "./use-deck-editor";
@@ -138,7 +138,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
   // Not once the file has the draft after all, as another window or a save whose answer was lost left it.
   const unsaved = ed.refusal && ed.draft !== undefined && ed.draft !== ed.known && (
     <div className="px-gutter pt-3">
-      <Unsaved why={ed.refusal} text={ed.getText} name={`${titleOf(ed.text) || "Deck"}.md`} next={canEdit} />
+      <Unsaved why={ed.refusal} text={ed.getText} name={`${titleOf(ed.text.slice(startOf(ed.text))) || "Deck"}.md`} next={canEdit} />
     </div>
   );
 

@@ -33,7 +33,7 @@ import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { mayGo, notDone } from "alto-ui/as-seen";
 import { withoutBom } from "../../../shared/bom";
 import { elsewhere } from "../../../shared/mcp";
-import { leftOpen, lf, SEPARATOR, slideRevs, split, titleOf, trimLeadingBlankLines, trimTrailingBlanks } from "../../shared/deck";
+import { leftOpen, lf, SEPARATOR, slideRevs, split, startOf, titleOf, trimLeadingBlankLines, trimTrailingBlanks } from "../../shared/deck";
 import type { Store } from "./store";
 
 /**
@@ -96,7 +96,8 @@ function mustWrite(ctx: StatewireHost.Ctx) {
 function oneSlide(markdown: unknown): string {
   if (typeof markdown !== "string") reject("Send the slide's Markdown as `markdown`.", "invalid");
   const parts = split(lf(markdown as string));
-  if (parts.length > 1) reject("A slide can't hold a `---` line after a blank line: that starts another slide. Add each slide on its own, or write the whole deck.", "several-slides");
+  // At the top of a deck it could start settings, which aren't part of a slide.
+  if (parts.length > 1 || /^---[ \t]*(?:[\r\n]|$)/.test(withoutBom(markdown as string))) reject("A slide can't hold a `---` line after a blank line: that starts another slide. Add each slide on its own, or write the whole deck.", "several-slides");
   const text = parts[0]?.text ?? "";
   if (leftOpen(text)) reject("A code block in the slide isn't closed, so what follows it may read as code. Close each with its ``` (or ~~~); in a list, indent that line, and the code, as the item's text is.", "open-fence");
   return text;
@@ -245,7 +246,7 @@ const SlidesHost = resource((file: SlidesFile) => {
       const at = after ?? parts.length;
       if (!Number.isSafeInteger(at) || at < 0 || at > parts.length) reject(`\`after\` is a slide number from 0 (first) to ${parts.length} (last).`, "not-found");
       const md = oneSlide(markdown);
-      const start = parts[0]?.from ?? deck.length - withoutBom(deck).length;
+      const start = startOf(deck);
       const next = !parts.length
         ? `${deck.slice(0, start)}${md}\n`
         : at === 0
