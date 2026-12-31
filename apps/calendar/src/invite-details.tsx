@@ -47,14 +47,16 @@ function Around({ event, events, more }: { event: Invite; events: DayEvent[]; mo
   );
 }
 
-export function InviteDetails({ event, day, children }: {
+/** An open calendar row already shows the title. Only the invite screen supplies the surrounding day. */
+export function InviteDetails({ event, day, titled, children }: {
   event: Invite;
   day?: Pick<InviteDay, "events" | "more">;
+  titled?: boolean;
   children?: ReactNode;
 }) {
   return (
     <article className="invite">
-      <h2>{showMarks(event.summary)}</h2>
+      {!titled && <h2>{showMarks(event.summary)}</h2>}
       <div className="invite-facts">
         <p><Icon name={Calendar03Icon} />{when(event)}</p>
         {event.who && <p><Icon name={UserIcon} />{showMarks(event.who)}</p>}
