@@ -11,6 +11,7 @@ import { Boundary } from "alto-ui/boundary";
 import { otherYear } from "alto-ui/by-day";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
+import { Notice } from "alto-ui/kit/notice";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -118,6 +119,7 @@ function Repos({ host, line }: { host: HostSummary; line?: string | null }) {
 function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostSummary; owner: string; repo: string }) {
   const [traces, setTraces] = useState<TraceListItem[]>();
   const [problem, setProblem] = useState<string>();
+  const [tries, setTries] = useState(0);
   /** The owner's delete waiting for a yes: one trace, or "all" of the repository's. */
   const [asked, setAsked] = useState<TraceListItem | "all">();
   const [deleteProblem, setDeleteProblem] = useState<string>();
@@ -142,8 +144,8 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
     return () => {
       live = false;
     };
-  }, [worker, owner, repo]);
-  if (problem) return <ErrorLine className="py-6">{problem}</ErrorLine>;
+  }, [worker, owner, repo, tries]);
+  if (problem) return <div className="py-6"><Notice tone="problem" title="Couldn't read these traces" action={{ label: "Try again", run: () => setTries(tries + 1) }}>{problem}</Notice></div>;
   if (!traces) return null;
   return (
     <>
@@ -253,21 +255,23 @@ function SessionView({ session, people }: { session: TraceSession; people: Perso
 function Trace({ worker, host, owner, repo, trace }: { worker: LiveWorker; host: HostSummary; owner: string; repo: string; trace: string }) {
   const [found, setFound] = useState<{ doc: TraceDocument; unread: string[] }>();
   const [problem, setProblem] = useState<string>();
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     // A read for a trace the page has since left is dropped: only the current one's answer shows.
     let live = true;
     setFound(undefined);
     setProblem(undefined);
     traceOf(worker, owner, repo, trace).then(
-      (r) => live && (r.doc.sessions.length || r.unread.length ? setFound(r) : setProblem("Its author retracted this trace.")),
+      (r) => live && setFound(r),
       (e) => live && setProblem(errorText(e)),
     );
     return () => {
       live = false;
     };
-  }, [worker, owner, repo, trace]);
-  if (problem) return <ErrorLine className="mx-auto max-w-3xl px-gutter py-6">{problem}</ErrorLine>;
+  }, [worker, owner, repo, trace, tries]);
+  if (problem) return <div className="mx-auto max-w-3xl px-gutter py-6"><Notice tone="problem" title="Couldn't read this trace" action={{ label: "Try again", run: () => setTries(tries + 1) }}>{problem}</Notice></div>;
   if (!found) return <p className={`py-10 text-center ${MUTED}`}>Reading the trace…</p>;
+  if (!found.doc.sessions.length && !found.unread.length) return <ErrorLine className="mx-auto max-w-3xl px-gutter py-6">Its author retracted this trace.</ErrorLine>;
   return (
     <div className="mx-auto flex max-w-4xl min-w-0 flex-col px-gutter pt-5">
       {found.doc.sessions.map((s) => (
@@ -291,6 +295,7 @@ function Host({ worker }: { worker: LiveWorker }) {
   const login = useCliLogin(worker, "tracehub", ["setup", "--host"]);
   const line = login && login.line;
   const [problem, setProblem] = useState<string>();
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     // Only the latest read answers: an older one landing late changes nothing. One that works clears the last failure.
     let latest = true;
@@ -305,7 +310,7 @@ function Host({ worker }: { worker: LiveWorker }) {
     return () => {
       latest = false;
     };
-  }, [worker, owner, repo]);
+  }, [worker, owner, repo, tries]);
   return (
     <div className="flex h-dvh flex-col text-body">
       <header className="flex h-bar shrink-0 items-center gap-2 border-b bg-background px-gutter">
@@ -332,7 +337,9 @@ function Host({ worker }: { worker: LiveWorker }) {
       </header>
       {/* A failed refresh over a host already read keeps showing it. */}
       {problem && !host ? (
-        <ErrorLine className="mx-auto max-w-3xl px-gutter py-6">{problem}</ErrorLine>
+        <div className="mx-auto w-full max-w-3xl px-gutter py-6">
+          <Notice tone="problem" title="Couldn't read this host" action={{ label: "Try again", run: () => setTries(tries + 1) }}>{problem}</Notice>
+        </div>
       ) : !host ? null : owner && repo && trace ? (
         <main className="min-h-0 flex-1 overflow-auto">
           <Trace worker={worker} host={host} owner={owner} repo={repo} trace={trace} />
