@@ -99,14 +99,9 @@ export async function ownedFiles(app: InstalledApp): Promise<OwnedFile[]> {
 export async function forkFile(from: Pick<AppSummary, "id" | "bundleId">, liveWorker: string, intoId?: string): Promise<{ id: string; title: string }> {
   const [app, into] = await Promise.all([fileApp(from), intoId ? getApp(intoId) : undefined]);
   if (intoId && !into) throw new Error("The app is no longer installed.");
-  // No copy is asked for till it is there: with its answer lost, none may be made all the same.
-  const buildOf = (fork: InstalledApp, again: boolean) =>
-    uploadedBuild(backendApp(fork), again).catch((e: unknown) => {
-      throw e instanceof CloudError && e.lost ? new CloudError(e.code, "The Alto cloud didn't answer. Try again.") : e;
-    });
   const copy = async (again: boolean) => {
     // The host runs a fork's copy on the fork's build, so it holds that build first.
-    let step = await forkStep(app, liveWorker, into ? { app: into.bundleId, hash: await buildOf(into, again) } : {});
+    let step = await forkStep(app, liveWorker, into ? { app: into.bundleId, hash: await uploadedBuild(backendApp(into), again) } : {});
     // A big file is copied over several calls; each goes on where the last stopped.
     for (let n = 0; "more" in step; n++) {
       if (n > 10_000) throw new Error("The copy didn't finish. Try again.");

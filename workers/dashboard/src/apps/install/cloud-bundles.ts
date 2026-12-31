@@ -100,7 +100,8 @@ export async function ensureUploaded(did: string, bundle: ArrayBuffer | LazyBund
         }
       } catch (e) {
         if (e instanceof CloudError && e.final) refusedUploads.set(key, { said: e, at: Date.now() });
-        throw e;
+        // A build sent twice is there once, and whatever waits for it wasn't sent: with its answer lost, nothing may be done all the same.
+        throw e instanceof CloudError && e.lost ? new CloudError(e.code, "The Alto cloud didn't answer. Try again.") : e;
       }
       uploaded.add(key);
     })().finally(() => {
