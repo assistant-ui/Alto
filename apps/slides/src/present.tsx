@@ -51,7 +51,14 @@ export function Present({ slides, start, onExit }: { slides: string[]; start: nu
   if (slides !== before) go(slideAfter(before, slides, at));
 
   // A dialog with the focus: Alto takes it for a place somebody has, and waits with an update that would start the page again.
-  useEffect(() => stage.current?.focus(), []);
+  // A focused link goes with its slide, or with an edit, and the dialog has the focus again.
+  useEffect(() => {
+    const box = stage.current!;
+    box.focus();
+    const back = new MutationObserver(() => document.hasFocus() && document.activeElement === document.body && box.focus());
+    back.observe(box, { childList: true, subtree: true });
+    return () => back.disconnect();
+  }, []);
   // The screen stays on while presenting. The browser may say no (a low battery); presenting goes on without it. It
   // lets go of the lock while the page is hidden, so coming back takes it again.
   useEffect(() => {
