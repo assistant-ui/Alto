@@ -394,8 +394,8 @@ function end(m: RegExpExecArray, withRow: boolean): End {
   return { c: colIndex(m[2]!), ac: m[1] === "$", ...(withRow ? { r: Number(m[4]) - 1, ar: m[3] === "$" } : { ar: false }) };
 }
 
-/** A formula's tokens, from after its =. Each knows where it is in the text (s to e), for shift() to rewrite it. */
-function tokenize(src: string): Token[] {
+/** A formula's tokens, from after its =. Each knows where it is in the text (s to e), for shift() to rewrite it. `typing`: a text in quotes may still be open, and goes to the end. */
+function tokenize(src: string, typing = false): Token[] {
   const out: Token[] = [];
   let i = 0;
   while (i < src.length) {
@@ -424,6 +424,7 @@ function tokenize(src: string): Token[] {
       let j = i + 1;
       let v = "";
       for (;;) {
+        if (j >= src.length && typing) break;
         if (j >= src.length) throw new ReadError("A text in quotes isn't closed: add its closing \".");
         if (src[j] === '"') {
           if (src[j + 1] === '"') {
@@ -675,13 +676,14 @@ type Edge = "lo" | "hi";
  * -count rows from `at` deleted: each reference follows the cells it names, $ or not, as in other spreadsheets. A
  * range takes in rows inserted inside it and loses the deleted ones; a reference to a cell deleted, or a range
  * deleted whole, becomes #REF!, and so does a cell pushed off the sheet (a range's end stops at its last row).
+ * One whose last text in quotes isn't closed yet, as while it is typed, is followed too.
  * `only`: just these rows follow (fixedRows), each as the end of its range that it was, and the others stay as written.
  */
 function rowsMoved(input: string, at: number, count: number, only?: Map<number, Edge>): string {
   if (!isFormula(input) || !count) return input;
   let toks: Token[];
   try {
-    toks = tokenize(input.slice(1));
+    toks = tokenize(input.slice(1), true);
   } catch {
     return input;
   }
@@ -947,7 +949,7 @@ function fixedRows(input: string, since: RowMove[], by: number, own?: Range, ove
  */
 export function typingAfter(shown: string, moved: string, at: number[]): { text: string; at: number[] } {
   if (shown === moved) return { text: shown, at };
-  const [was, now] = [tokenize(shown.slice(1)), tokenize(moved.slice(1))];
+  const [was, now] = [tokenize(shown.slice(1), true), tokenize(moved.slice(1), true)];
   let text = "=";
   let from = 1;
   const to = [...at];

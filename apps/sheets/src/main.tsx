@@ -97,7 +97,6 @@ import {
   type Moves,
   type Plan,
   type Range,
-  type RowMove,
   type Snapshot,
   type Values,
 } from "../shared/sheet";
@@ -455,14 +454,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const since = movesSince(moves, from);
     followed.current = moves.n;
     if (!since?.length) return;
-    const e = editingRef.current;
-    if (e) {
-      // From where the edit was right, not from the last move: an edit whose row was deleted stays without a cell
-      // when another row moves after, and finds its cell again if the delete is undone.
-      const fromEdit = movesSince(moves, e.seen);
-      const key = fromEdit && addrAfter(e.key, fromEdit);
-      if (key) followRows(e, fromEdit, key);
-    }
+    followRows();
     setActive((a) => ({ ...a, r: rowAfter(a.r, since) ?? a.r }));
     followCorner((a) => ({ ...a, r: rowAfter(a.r, since) ?? a.r }));
   }, [moves.n]);
@@ -489,10 +481,16 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (at[1] === input.value.length) input.scrollTop = input.scrollHeight;
   }, [editing]);
 
-  /** Moves the open edit `e` to `key`, and its formula's references with the rows moved `since` it was there. */
-  function followRows(e: Editing, since: RowMove[], key: string) {
-    // A composition would end if its field changed under it.
-    if (composition.current || barComposing.current) return setEditing({ ...e, key, seen: moves.n }, true);
+  /** Moves the open edit, and its formula's references, with the rows moved since it was right. */
+  function followRows() {
+    const e = editingRef.current;
+    // A composition would end if its field changed under it: the edit follows once it ends (composedIn).
+    if (!e || composition.current || barComposing.current) return;
+    // From where the edit was right, not from the last move: an edit whose row was deleted stays without a cell
+    // when another row moves after, and finds its cell again if the delete is undone.
+    const since = movesSince(moves, e.seen);
+    const key = since && addrAfter(e.key, since);
+    if (!key) return;
     const typed = typedEdit.current!;
     const fromTyped = movesSince(moves, typed.seen);
     // Typed longer ago than moves are kept: from what it shows, which is then the edit to follow from.
@@ -508,6 +506,14 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const anchor = g && first?.g ? { r: first.anchor.r === first.g.r1 ? g.r1 : g.r2, c: first.anchor.c } : p?.anchor;
     const pointing = p && anchor && { at, length: end - at, g, anchor };
     setEditing({ ...e, key, seen: moves.n, initial: inputAfter(was.initial, from), text: next.text, pointing }, !!fromTyped);
+  }
+
+  /** A composition in the open edit has ended with `text` in its field: the edit follows the rows moved meanwhile. */
+  function composedIn(text: string) {
+    const e = editingRef.current;
+    if (!e || e.seen === moves.n) return;
+    if (e.text !== text) setEditing({ ...e, text, pointing: undefined });
+    followRows();
   }
 
   /** The open edit to save: with every reference where its cell is now, also one that waited for the caret or a composition (followRows). */
@@ -641,6 +647,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       addText(text);
     } // Cancelled: the edit it opened goes too, or leaving the cell would empty it.
     else if (opened && editingRef.current?.from === "cell" && !text) setEditing(undefined);
+    else composedIn(text);
   }
 
   /** Ends a composition before a click moves the selection, as leaving a text box does: its text stays in its cell. */
@@ -1412,7 +1419,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             onChange={(e) => setEditing({ ...(editingRef.current ?? activeEdit("bar")), text: e.target.value, pointing: undefined })}
             onKeyDown={(e) => composes(e) || editKey(e)}
             onCompositionStart={() => (barComposing.current = true)}
-            onCompositionEnd={() => (barComposing.current = false)}
+            onCompositionEnd={(e) => ((barComposing.current = false), composedIn(e.currentTarget.value))}
             onBlur={() => editingRef.current?.from === "bar" && commit()}
           />
         </div>
