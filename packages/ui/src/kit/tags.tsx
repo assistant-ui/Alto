@@ -10,7 +10,7 @@ import "./tags.css";
 const COLORS = ["#e5484d", "#f76b15", "#e2a336", "#30a46c", "#12a594", "#3e8ef7", "#8e4ec6", "#d6409f"];
 const colorOf = (tag: string) => COLORS[[...tag].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) >>> 0, 7) % COLORS.length];
 
-/** With `onChange` there is a field after them that adds one: Enter or a comma adds what is typed, and Backspace in the empty field takes the last one off. `most`: how many it can have. */
+/** With `onChange` there is a field after them that adds one: Enter or a comma adds what is typed, and a new press of Backspace in the empty field takes the last one off. `most`: how many it can have. */
 export function Tags({ label = "Tags", tags, most = 12, onChange }: { label?: string; tags: string[]; most?: number; onChange?: (tags: string[]) => void }) {
   const [text, setText] = useState("");
   const add = (typed: string) => {
@@ -50,7 +50,7 @@ export function Tags({ label = "Tags", tags, most = 12, onChange }: { label?: st
             onKeyDown={(e) => {
               if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
               if (e.key === "Enter") (e.preventDefault(), add(text));
-              else if (e.key === "Backspace" && !text && tags.length) onChange(tags.slice(0, -1));
+              else if (e.key === "Backspace" && !e.repeat && !text && tags.length) onChange(tags.slice(0, -1));
             }}
           />
         </label>

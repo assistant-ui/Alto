@@ -573,7 +573,7 @@ function Tags({ tags, canEdit, onChange, onProblem }: { tags: string[]; canEdit:
             onKeyDown={(e) => {
               if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
               if (e.key === "Enter") (e.preventDefault(), add());
-              else if (e.key === "Backspace" && !text && tags.length) onChange(tags.slice(0, -1));
+              else if (e.key === "Backspace" && !e.repeat && !text && tags.length) onChange(tags.slice(0, -1));
             }}
           />
         </label>
@@ -1338,6 +1338,8 @@ type Sent = { ok: boolean; missed: string[] };
 function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; canEdit: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit) => Promise<Sent>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string) => void; onRecomment: (id: string, text: string) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
   const root = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLTextAreaElement>(null);
+  /** The key that took the caret up to the title may still be held: it deletes nothing there, that takes a new press. */
+  const heldUp = useRef(false);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   /** The title was typed in, and its field isn't left yet. */
   const [retitling, setRetitling] = useState(false);
@@ -1756,6 +1758,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       offered: () => latest.current.offering || latest.current.tags.waiting,
       onTop() {
         const field = title.current!;
+        heldUp.current = true;
         field.focus();
         field.setSelectionRange(field.value.length, field.value.length);
       },
@@ -2272,6 +2275,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
             }}
             onKeyDown={(e) => {
               if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
+              if (!e.repeat) heldUp.current = false;
+              else if (heldUp.current && e.key === "Backspace") e.preventDefault();
               const end = e.currentTarget.selectionStart === shown.length && e.currentTarget.selectionEnd === shown.length;
               if (e.key === "Enter" || (e.key === "ArrowDown" && end)) e.preventDefault();
               if (e.key === "Enter" && canEdit) editor?.open();
