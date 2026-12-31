@@ -3,6 +3,7 @@
 // remove one: that is gone for everyone, so it stays the person's.
 import { Assistant, tagged, tooling, type Job, type OwnTool, type Part, type Turn } from "alto-ui/assistant";
 import { markOf } from "alto-ui/as-seen";
+import { losing } from "alto-ui/gone";
 import { lay, standsAt } from "alto-ui/lay";
 import { rebase } from "alto-ui/rebase";
 import type { useStatewire } from "statewire";
@@ -34,14 +35,14 @@ export class Readings {
   }
 }
 
-/** One change of its own to a note: what the note said right before it, none for a note it added, and right after. */
-export type Wrote = { from?: string; to: string };
+/** One change of its own to a note: what the note said right before it, none for a note it added, and right after. `turn`: the answer it was made in. */
+export type Wrote = { id: number; turn: string; from?: string; to: string };
 
 /**
  * What a note says (`now`) with its changes taken back, the last one first: each by itself, so what anybody else
  * wrote before, between or after them stays. One whose words somebody wrote in since is `left` as it is.
  */
-export function takenBack(wrote: readonly Wrote[], now: string): { text: string; left: boolean } {
+export function takenBack(wrote: readonly Pick<Wrote, "from" | "to">[], now: string): { text: string; left: boolean } {
   let left = false;
   for (const { from, to } of [...wrote].reverse()) {
     if (from === undefined) continue;
@@ -58,7 +59,7 @@ export type Desk = { notes: State["notes"]; commands?: ReturnType<typeof useStat
 export class NotesAssistant extends Assistant {
   desk: Desk = { notes: [] };
   /** It added a note, or changed one: the page marks it (alto-ui/flag), or where the person `read` all it says now, before they approved it, marks it no more. */
-  onChanged?: (id: number, wrote: Wrote, read: boolean) => void;
+  onChanged?: (wrote: Wrote, read: boolean) => void;
 
   protected job({ words }: Turn, did: (part: Part) => void): Job {
     const readings = new Readings();
@@ -99,11 +100,11 @@ export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) 
       description: "Adds a note, for everyone on the file. Answers its id and rev.",
       inputSchema: { type: "object", properties: { text }, required: ["text"], additionalProperties: false },
       change: ({ text }: { text: string }) => ({ title: "Add a note", lines: [{ now: text }] }),
-      act: async (sent: { text: string }, read) => {
+      act: async (sent: { text: string }, read, turn) => {
         // Known as the file keeps it, trimmed: a space more would pass for one somebody else took out.
         const text = sent.text.trim();
         const { id } = await commands().add(text, null, null, true);
-        onChanged?.(id, { to: text }, read);
+        onChanged?.({ id, turn, to: text }, read);
         return { said: "Added a note", answer: { id, rev: readings.give(id, text) } };
       },
     }),
@@ -111,19 +112,19 @@ export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) 
       name: "change",
       description: "Changes what a note says, for everyone on the file. Answers its new rev.",
       inputSchema: { type: "object", properties: { id: { type: "integer" }, rev: { type: "string", description: "The note's rev, as you got it with what it says." }, text }, required: ["id", "rev", "text"], additionalProperties: false },
-      // One that takes words out could lose them: the page's Undo is there only until it is closed.
+      // Asked about before most of a note goes. A smaller loss is the page's Undo to bring back, which is there only until the page is closed.
       change: ({ id, rev, text }: { id: number; rev: string; text: string }) => {
         // One that will be refused isn't asked about.
         if (!readings.has(id, rev)) return undefined;
         const was = desk().notes.find((note) => note.id === id)?.text;
-        return { title: "Change a note", lines: [{ was, now: text }], loses: !!was && !text.includes(was) };
+        return { title: "Change a note", lines: [{ was, now: text }], loses: losing(was, text) };
       },
-      act: async ({ id, rev, text: sent }: { id: number; rev: string; text: string }, read) => {
+      act: async ({ id, rev, text: sent }: { id: number; rev: string; text: string }, read, turn) => {
         const text = sent.trim();
         const from = readings.of(id, rev);
         // A file still served by a build from before it answered with these says neither.
         const { was = from, now = text } = await commands().change(id, text, from);
-        onChanged?.(id, { from: was, to: now }, read);
+        onChanged?.({ id, turn, from: was, to: now }, read);
         return { said: "Changed a note", answer: { id, rev: readings.give(id, text) } };
       },
     }),

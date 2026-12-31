@@ -5,7 +5,7 @@ import type { Sent } from "alto-ui/begun";
 import { MOVING, type MoveIn, type MoveWords } from "alto-ui/move-in";
 import { sameItems } from "alto-ui/shared-kept";
 import type { Thing } from "alto-ui/since";
-import type { Statewire } from "statewire";
+import { StatewireSendError, type Statewire } from "statewire";
 import type { Commands } from "../backend/src/host";
 import { place, written, type Note, type State } from "../shared/board";
 
@@ -79,7 +79,16 @@ export function localSend(put: (make: (state: State) => State) => unknown, refus
     write: async (id, text, from) => change((notes) => notes.map((n) => (n.id === id ? { ...n, text: written(n, text, from, true)?.text ?? n.text } : n))),
     paint: async (id, color) => edit(id, { color }),
     move: async (id, x, y) => edit(id, place(x, y)),
-    remove: async (id, saw) => change((notes) => notes.filter((n) => n.id !== id || !asSeen(n.text, saw))),
+    // Refused as the file does it (Commands.remove): the page says so, and goes on keeping what is written on it.
+    remove: async (id, saw) => {
+      let stays = false;
+      change((notes) => {
+        const left = notes.filter((n) => n.id !== id || !asSeen(n.text, saw));
+        stays = left.some((n) => n.id === id);
+        return left;
+      });
+      if (stays) throw new StatewireSendError({ fate: "rejected", cause: "server", code: "changed", message: "That sticky has been written on since, so it stays." });
+    },
   };
 }
 

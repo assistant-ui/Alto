@@ -36,6 +36,7 @@ import {
   literal,
   movesSince,
   parseAddr,
+  narrow,
   parseNumber,
   rangeText,
   reads,
@@ -74,13 +75,14 @@ export function plainNumber(cell: Cell | undefined): number | undefined {
   return typeof v === "number" ? v : undefined;
 }
 
-const isPercent = (cell: Cell) => cell.format === "percent" || (!cell.format && cell.input.trim().endsWith("%"));
+const isPercent = (cell: Cell) => cell.format === "percent" || (!cell.format && narrow(cell.input).endsWith("%"));
 /** Without the last digits a step in binary leaves (0.1 + 0.2). */
 const tidy = (n: number) => Number(n.toPrecision(12));
 
 /** `n` typed the way the cell's number was: 6.5% for 5%, $1,300 for $1,200. */
 function typed(n: number, like: string): string {
-  const percent = like.trim().endsWith("%");
+  like = narrow(like);
+  const percent = like.endsWith("%");
   const currency = currencyOf(like);
   const size = Math.abs(n);
   const grouped = like.includes(",") || (!!currency && Math.abs(parseNumber(like) ?? 0) < 1000);
@@ -535,7 +537,7 @@ function Entry({ label, cell, n, minus, check, onTake }: { label: string; cell: 
   const text = typed(n, percent ? "%" : cell.input);
   const take = () => {
     if (draft === undefined || draft === text) return setDraft(undefined);
-    const input = draft.trim();
+    const input = narrow(draft);
     const to = parseNumber(percent && !input.endsWith("%") ? `${input}%` : input);
     const wrong = to === undefined ? "Not a number" : check?.(to);
     setError(wrong);

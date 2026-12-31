@@ -1,6 +1,6 @@
 /**
  * A command this CLI doesn't have, run by the board it is for (AUI-437): the board's own commands
- * (apps/board/src/actor/cli.ts) through `POST <board url>/cli { command, args, cwd }`, with this CLI's sign-in for that
+ * (apps/inbox/src/actor/cli.ts) through `POST <board url>/cli { command, args, cwd }`, with this CLI's sign-in for that
  * board and its agent and session (BoardClient.cli: the board runs it as them, as its API does). This file prints the
  * answer as it comes: application/x-ndjson, `{"out": text}` to stdout, `{"err": text}` to stderr, then `{"exit": n}`,
  * the exit code. It holds no list of the board's commands: a board that doesn't have one answers 404, and the command is

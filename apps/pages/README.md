@@ -11,6 +11,9 @@ both changed the same words both versions stand, one below the other
 (`alto-ui/lay-blocks`). An agent's edit replaces the block. The editor is Lexical (`src/editor.ts`); a
 block's words are inline Markdown (`shared/doc.ts` says how).
 
+- **Color menu.** In a contrast theme, the swatches keep their colors.
+  A ring in the system text color marks the selected background for text
+  or a callout. A thicker ring in the system highlight color shows keyboard focus.
 - **Line breaks.** In paragraphs, headings, list items, quotes, callouts and
   table cells, Pages reads and saves each CR, CRLF or LF as one line break
   (`\n`), even on older pages. Code blocks and sandbox files keep their
@@ -86,13 +89,28 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   bracket (`> \[!TIP]`) so the quote keeps its label on import. A link like
   `> [!note](https://github.com/assistant-ui/alto)` keeps both its text and
   its address when you copy, download, import or paste it.
-- **List indentation.** In Markdown copies, cuts and downloads, Pages removes
+- **List indentation.** Tab indents the selected list rows and Shift+Tab moves
+  them back out. If you triple-click a row, only that row moves, even when
+  the selection ends at the start of the next row or paragraph. In a code
+  block Tab adds two spaces at the caret, or before each selected line, and
+  Shift+Tab takes them off.
+  In Markdown copies, cuts and downloads, Pages removes
   the indentation shared by each group of consecutive list rows. Copy two
   sibling bullets without their parent and both start at the left edge.
   If the list starts partway in or skips levels, Pages limits the gap so
   Markdown readers keep the rows separate and out of code blocks. A direct
   child of a numbered item gets a leading tab, which Pages reads as one level.
+  Under a number of three digits or more, spaces follow the tab, up to the
+  item's text.
   HTML on the clipboard and in web page downloads keeps each row's exact depth.
+- **List numbers.** Importing Markdown, and pasting several lines of it or an
+  HTML list, keep the number a numbered list starts at, also where it goes on
+  after code or a paragraph (`2. Start it.`). The list's first row holds it as
+  `start`, and has none where that is 1. It stays with that row through edits;
+  where another row of the list is before it, it doesn't show, and the row
+  counts on. A list typed in Pages starts at 1, also when it is begun with
+  `5. `. Markdown copies and downloads put a blank line before a list that
+  starts at another number than 1 under a row, so other readers keep them apart.
 - **Markdown code blocks.** On import or multiline plain-text paste, three or
   more backticks at the start of a line can open a code block only if the
   rest of that line contains no backticks. The closing line needs at least
@@ -171,6 +189,7 @@ block's words are inline Markdown (`shared/doc.ts` says how).
 - **Comments** are beside the page, not in it (`src/comments.tsx`): about some
   words, which stay marked, or a whole block, in threads with replies and
   reactions. A comment's words may run over a line break and over several blocks.
+  Comments follow their words when you split or join paragraphs, including through Undo and Redo.
 - **Sandbox.** A sandbox block is a small web app in files. It is code the app
   doesn't trust, so it is drawn in a sandboxed frame inside `frame.html`
   (which says why there are two), with no script until the person presses Run.
@@ -206,8 +225,8 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   had on for now, and Safari drops them when it quits. Its options pick the
   model, how long it thinks, and which of its changes wait for the person's
   approval: all, those that could lose something, or none. What it
-  changes is marked on the page (`src/flagged.tsx`, `alto-ui/flag`), to undo, have
-  changed again or accept. Its card is
+  changes is marked on the page (`src/flagged.tsx`, `alto-ui/flag`). Undo takes back
+  one answer at a time, newest first. Accept keeps all marked changes. Its card is
   dragged anywhere, by its edges to another size, or is a panel at the right.
 - **Alto's own assistant** stands in its place where Alto says that it works in
   the file (`alto-ui/alto-eyes`), with the same tools (`src/offer.ts`). Alto asks
@@ -215,9 +234,10 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   An edit that plainly shows a picture or anything else from another site is
   refused. Nothing on a page reaches one by itself before a person presses Run.
   After that, code it wrote can do what any code there can, other sites too. What is
-  selected comes with its reading of the page: Pages doesn't tell Alto of it
-  otherwise (`alto.setSelection`), as the pages it shows of other apps would hear
-  that too.
+  selected comes with its reading of the page. Beside its tools Pages says only
+  that something is selected, or that the person took back a change of its, and
+  only Alto's assistant hears that. `alto.setSelection` would tell the pages it
+  shows of other apps too.
 - **Find.** The bar's search button opens out to a field (`src/find.tsx`) that goes
   through the words as they are drawn, and marks them where they stand.
   Find ignores case and keeps accents distinct. It finds `Café` whether

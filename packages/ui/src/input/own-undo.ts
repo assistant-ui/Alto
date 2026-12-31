@@ -125,6 +125,7 @@ class Field<El extends HTMLElement = any> {
   forget() {
     for (const steps of [undos, redos]) steps.splice(0, Infinity, ...steps.filter((step) => step.field !== this));
     if (run?.field === this) run = undefined;
+    this.text = this.words.read(this.el);
   }
 
   /** This person changed it, by an input event of type `how`. */
@@ -235,7 +236,15 @@ function listen() {
   // While a word is composed Undo is the browser's, which takes that word back.
   let composes = false;
   window.addEventListener("compositionstart", () => void (composes = true), true);
-  window.addEventListener("compositionend", () => void (composes = false), true);
+  window.addEventListener(
+    "compositionend",
+    (e) => {
+      composes = false;
+      // Firefox sends the last input after this, and the page may put in somebody else's words at once.
+      fields.get(e.target!)?.typed("insertCompositionText");
+    },
+    true,
+  );
   /** What was written in, the last one last: also what has an Undo of its own, such as the page in Pages. */
   let written: HTMLElement[] = [];
   const write = ({ target }: Event) => {

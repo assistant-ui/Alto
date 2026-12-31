@@ -1,10 +1,10 @@
 import { alto, CloudError, type LiveFile, type LiveWorker } from "@alto-os/sdk";
-import { beginning, draftOf, leftOf, madeForKept, openFile, startsHere, type Begun, type Sent } from "alto-ui/begun";
+import { beginning, draftOf, leftOf, madeForKept, openFile, startsHere, type Begun, type LeftSent } from "alto-ui/begun";
 import { errorText } from "alto-ui/error-text";
 import { unsentKey } from "alto-ui/kept-names";
 import { forgetMove } from "alto-ui/move-in";
 
-export type LiveBoardFile = { worker: LiveWorker; file?: string; begun?: Begun; left?: Sent[]; moveIn: string[] };
+export type LiveBoardFile = { worker: LiveWorker; file?: string; begun?: Begun; /** It begins for somebody Alto knows no account of. */ guest?: boolean; left?: LeftSent[]; moveIn: string[] };
 export type BoardFile = LiveBoardFile | { local: string; id?: string } | { problem: string };
 
 /** Where this browser keeps the board of the device file `id`, or with none the signed-out one. */
@@ -42,7 +42,7 @@ export async function openBoard(kind: string, options: {
     if (startsHere(file)) {
       if (!options.hasKept(localKey(file.id), file.id)) {
         const begun = beginning(file, kind);
-        return { worker: begun.worker, file: file.id, begun, left: leftOf(file.id, true), moveIn: [] };
+        return { worker: begun.worker, file: file.id, begun, guest: file.unmade === true, left: leftOf(file.id, true), moveIn: [] };
       }
       id = await madeForKept(file, kind);
     }

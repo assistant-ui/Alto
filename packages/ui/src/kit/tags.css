@@ -8,6 +8,9 @@
   font-size: 13px;
   line-height: 18px;
 }
+.tag-list:empty {
+  display: none;
+}
 .tag-pill,
 .tag-new {
   position: relative;
@@ -103,7 +106,7 @@
 }
 .tag-new > input {
   field-sizing: content;
-  width: 4ch;
+  width: 7ch;
   min-width: 26px;
   max-width: 180px;
   color: var(--ink);
@@ -116,4 +119,9 @@
 .tag-new > input::placeholder {
   color: var(--ink-2);
   opacity: 1;
+}
+@media print {
+  .tag-new {
+    display: none;
+  }
 }

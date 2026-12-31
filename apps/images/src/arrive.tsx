@@ -2,6 +2,7 @@
 import { Upload04Icon } from "@hugeicons/core-free-icons";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { onRestart } from "alto-ui/restart";
+import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
 import { formatSize } from "alto-ui/files";
 import { commenting, Icon, IconButton, ImageGeneration, type Toast } from "alto-ui/kit";
 import { MAX_BYTES, PART } from "alto-ui/original";
@@ -24,6 +25,14 @@ const startOf = ({ prompt, shape }: Template): Start => ({ words: prompt, shape:
 
 type Sending = { url: string; name: string; share: number; stop?: () => void };
 type Making = { words: string; ratio: string; change: boolean; stop: () => void };
+/** `saw`: only while the file may have the picture already, which showed that one before it. Else it goes in place of the one there now. */
+type Retry = {
+  id: string;
+  saw?: string;
+  taken: Awaited<ReturnType<typeof takeIn>>;
+  finish: boolean;
+};
+type Made = { stopping: AbortController; from?: string; missingKey?: string; retry?: Retry };
 
 type ArriveInput = {
   worker: LiveWorker;
@@ -50,36 +59,96 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
   const [making, setMaking] = useState<Making>();
   const busy = !!sending || !!making;
 
-  /** `made`: by a model, out of the picture `from`. That one stays among the versions, so it goes in place of whichever is here by then. */
-  async function bring(given: File, { made, from }: { made?: AbortController; from?: string } = {}): Promise<boolean> {
+  /** A model's picture goes in place of whichever is here when it arrives. So does a retry, unless the file may have its picture already: then a later one stays. */
+  async function bring(given: File, made?: Made): Promise<boolean> {
     if (sending) return false;
-    const id = crypto.randomUUID();
-    // What it takes the place of, as this was asked.
-    const saw = wire.getState()?.picture?.id ?? "";
-    const stopping = made ?? new AbortController();
+    const { from, retry } = made ?? {};
+    const id = retry?.id ?? crypto.randomUUID();
+    const now = wire.getState();
+    const saw = retry?.saw ?? now?.picture?.id ?? "";
+    const stopping = made?.stopping ?? new AbortController();
     let url: string | undefined;
+    let taken = retry?.taken;
+    let checking = retry?.finish ?? false;
+    let finishing = false;
     try {
-      const { file, size, resized } = await takeIn(given);
+      taken ??= await takeIn(given);
+      const { file, size, resized } = taken;
+      const inVersions = (state: State | undefined) => state?.versions.some((one) => one.id === id);
+      const saved = () => {
+        if (retry) {
+          // The page may still show the previous picture when finish answers. A later one keeps its title and history.
+          const latest = wire.getState();
+          const current = latest?.picture?.id ?? "";
+          if (current !== id && (current !== saw || inVersions(latest))) return true;
+        }
+        if (saw) swapped(saw, id);
+        if (saw && !made)
+          say({
+            text: "Replaced",
+            detail: "The one before is under Versions, in the file's menu.",
+          });
+        if (resized)
+          say({
+            text: `Made smaller, to ${size.w} × ${size.h}`,
+            detail: "It was larger than Images works with.",
+          });
+        if (!from) void alto.setTitle(bare(given.name)).catch(() => {});
+        if (made?.missingKey)
+          say({
+            text: "Claude drew this one",
+            detail: `For photos, add ${made.missingKey} in AI Gateway.`,
+          });
+        return true;
+      };
+      if (retry && (now?.picture?.id === id || inVersions(now))) return saved();
       if (file.size > MAX_BYTES) throw new Error(`${given.name} is ${formatSize(file.size)}. A picture is at most ${MAX_BYTES / PART} MB.`);
       url = URL.createObjectURL(file);
+      const finish = () => wire.commands.finish(id, size, made && !retry ? undefined : saw, from);
+      // The file may be ahead of the page. Only send the bytes again if it has given up the upload.
+      if (checking) {
+        setSending({ url, name: given.name, share: 1 });
+        try {
+          await finish();
+          return saved();
+        } catch (e) {
+          if (refusedAs(e) !== "no-upload") throw e;
+          checking = false;
+        }
+      }
       setSending({ url, name: given.name, share: 0, stop: () => stopping.abort() });
       await upload(worker, wire.commands, id, file, {
         stopping,
         onProgress: (share) => setSending((was) => was && { ...was, share }),
         finish: () => {
+          finishing = true;
           setSending((was) => was && { ...was, stop: undefined });
           mine.current = { id, file };
           own.current = id;
-          return wire.commands.finish(id, size, made ? undefined : saw, from);
+          return finish();
         },
       });
-      if (saw) swapped(saw, id);
-      if (saw && !made) say({ text: "Replaced", detail: "The one before is under Versions, in the file's menu." });
-      if (resized) say({ text: `Made smaller, to ${size.w} × ${size.h}`, detail: "It was larger than Images works with." });
-      if (!from) void alto.setTitle(bare(given.name)).catch(() => {});
-      return true;
+      return saved();
     } catch (e) {
-      if (!(e instanceof DOMException && e.name === "AbortError")) problem(e);
+      if (e instanceof DOMException && e.name === "AbortError") return false;
+      if (!made || !url || !taken) return problem(e), false;
+      const unsure = carriedOut(e) === "maybe";
+      // "changed" is the file's word that it doesn't have this picture.
+      const finish = refusedAs(e) !== "changed" && (checking || (finishing && unsure));
+      const next = { id, saw: finish ? saw : undefined, taken, finish };
+      let tried = false;
+      const again = () => {
+        if (going.current || tried) return;
+        tried = true;
+        close();
+        void bring(given, { ...made, stopping: new AbortController(), retry: next });
+      };
+      const close = say({
+        text: finish || unsure ? "The picture is made" : "The picture is made, but it isn't in the file yet",
+        detail: `${bare(given.name)}: ${errorText(e)}`,
+        problem: true,
+        action: { label: "Try again", stays: true, run: again },
+      });
       return false;
     } finally {
       setSending(undefined);
@@ -99,7 +168,7 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
     // A call is at most 4 MB, in base64.
     return whole && whole.size < 2_500_000 ? whole : fileOf(shown!.painted, look, shown!.full, [], { by, kind: "jpeg", quality: 0.9 });
   };
-  /** Asks a model for a picture and puts it here. `from`: the one to change (toChange), which shows; without it a new one. Throws why there is none; false where it was stopped. */
+  /** Asks a model for a picture and puts it here. `from`: the one to change (toChange), which shows; without it a new one. False when stopped or the save wasn't confirmed. */
   const generate = async ({ words, from, model = pickedModel().id, shape = pickedShape() }: { words: string; from?: NonNullable<State["picture"]> } & Partial<Pick<Ask, "model" | "shape">>): Promise<boolean> => {
     if (busy) throw new Error("A picture is on its way here already.");
     const stopping = new AbortController();
@@ -107,9 +176,8 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
     try {
       const of = from && { picture: await sent(), size };
       const { file, drawn } = await make({ words, model: from && model === CLAUDE ? modelOf().id : model, shape, of }, stopping.signal);
-      const here = await bring(file, { made: stopping, from: from?.id });
-      if (here && drawn && model !== CLAUDE) say({ text: "Claude drew this one", detail: `For photos, add ${modelOf(model).by} in AI Gateway.` });
-      return here;
+      const missingKey = drawn && model !== CLAUDE ? modelOf(model).by : undefined;
+      return await bring(file, { stopping, from: from?.id, missingKey });
     } catch (e) {
       if (stopping.signal.aborted) return false;
       throw e;

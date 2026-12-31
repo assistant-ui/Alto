@@ -16,7 +16,8 @@ export type Editing = { what: "channel"; channel?: Channel; category: string | n
 export type Deleting =
   | { kind: "channel"; channel: Channel }
   | { kind: "category"; category: Category }
-  | { kind: "message"; message: Message }
+  /** `thread`: the one under it, here and in `post` as it was when the question opened: a post that got an answer since stays. */
+  | { kind: "message"; message: Message; thread?: Thread }
   | { kind: "post"; post: Thread }
   | { kind: "member"; member: Member }
   | { kind: "agent"; agent: Agent };
@@ -167,7 +168,6 @@ export function CommunityDialogs({
   channel,
   categories,
   ordered,
-  threads,
   sessions,
   mentionable,
   editing,
@@ -190,7 +190,6 @@ export function CommunityDialogs({
   channel?: Channel;
   categories: Category[];
   ordered: Channel[];
-  threads: Thread[];
   sessions: Map<string, AgentSession>;
   mentionable: Mentionable[];
   editing?: Editing;
@@ -225,10 +224,10 @@ export function CommunityDialogs({
         return { title: `Remove ${d.agent.name}?`, action: "Remove", about: `It can't read or write here any more. Its messages stay.${sessions.get(d.agent.id)?.startedHere ? " Its session ends." : ""}`, run: () => send.agentRemove(d.agent.id) };
       case "post":
       case "message": {
-        const from = d.kind === "post" ? d.post : threads.find((t) => t.root === d.message.id);
+        const from = d.kind === "post" ? d.post : d.thread;
         const root = d.kind === "post" ? d.post.root : d.message.id;
         const about = !from || (!channel?.forum && !from.count) ? "It's gone for everyone." : deletePost(from) ? "The post and its replies are gone for everyone, for good." : "Its words are gone for everyone. The replies stay.";
-        return { title: from && channel?.forum && deletePost(from) ? "Delete this post?" : "Delete this message?", action: "Delete", about, run: () => send.delete(root, all(root, state.threads.find((t) => t.root === root)?.last?.n)) };
+        return { title: from && channel?.forum && deletePost(from) ? "Delete this post?" : "Delete this message?", action: "Delete", about, run: () => send.delete(root, all(root, from?.last?.n)) };
       }
     }
   }

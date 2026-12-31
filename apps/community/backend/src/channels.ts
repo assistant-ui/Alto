@@ -1,5 +1,5 @@
 import type { StatewireHost } from "statewire/host";
-import { channelName, LIMITS, moveChannel, place, SLOW, type Category, type Channel, type Saw } from "../../shared/community";
+import { channelName, inOrder, LIMITS, moveChannel, place, SLOW, type Category, type Channel, type Saw } from "../../shared/community";
 import type { ChannelSettings, Commands, CommunityDeps } from "./host";
 import { checkId, reject, tagsOf, text, wait } from "./validate";
 
@@ -156,7 +156,7 @@ export function channelCommands({
       if (!Number.isFinite(index)) reject("index is a number.", "bad-index");
       unchanged(saw, `category:${id}:place`, `Someone moved ${c.name} since, so it stays where it is.`);
       note(saw, `category:${id}:place`);
-      const all = [...state.categories].sort((a, b) => a.pos - b.pos);
+      const all = inOrder(state.categories);
       place(all, c, indexIn(all, c, index, saw?.after), (t) => file.store.setCategory(t));
       return { id };
     },
@@ -177,7 +177,7 @@ export function channelCommands({
       });
       file.store.removeCategory(id);
       state.categories = state.categories.filter((x) => x.id !== id);
-      state.categories.forEach((x, i) => x.pos !== i && ((x.pos = i), file.store.setCategory(x)));
+      inOrder(state.categories).forEach((x, i) => x.pos !== i && ((x.pos = i), file.store.setCategory(x)));
       return { deleted: id };
     },
   };

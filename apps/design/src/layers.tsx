@@ -11,12 +11,14 @@ export type LibrarySection = "Tokens" | "Data" | "Fonts";
 type PagesProps = {
   pageScroll: React.RefObject<number>;
   pages: Sheet[]; page: string; choose: (id: string) => void;
-  manage?: (id: string, op: PageEdit) => Promise<boolean>;
+  revision: number;
+  manage?: (id: string, op: PageEdit, revision?: number) => Promise<boolean>;
 };
 
-function Pages({ pageScroll, pages, page, manage, choose }: PagesProps) {
+function Pages({ pageScroll, pages, page, revision, manage, choose }: PagesProps) {
   const [draft, setDraft] = useState<{ id: string; type: "create" | "rename"; name: string }>();
-  const [removing, remove] = useState<Sheet>();
+  /** The page Delete asks about, and the file as it was seen then: what somebody else adds meanwhile doesn't go with it. */
+  const [removing, remove] = useState<{ page: Sheet; revision: number }>();
   const [saving, save] = useState(false);
   const [folded, fold] = useState(false);
   const list = useRef<HTMLDivElement>(null);
@@ -57,7 +59,7 @@ function Pages({ pageScroll, pages, page, manage, choose }: PagesProps) {
           <Item onSelect={() => void manage(p.id, { type: "create", name: cut(p.name, 95) + " copy", copy: true })}>Duplicate page</Item>
           {!!i && <Item onSelect={() => void manage(p.id, { type: "reorder", index: i - 1 })}>Move up</Item>}
           {i < pages.length - 1 && <Item onSelect={() => void manage(p.id, { type: "reorder", index: i + 1 })}>Move down</Item>}
-          {pages.length > 1 && <Item onSelect={() => remove(p)}>Delete page…</Item>}
+          {pages.length > 1 && <Item onSelect={() => remove({ page: p, revision })}>Delete page…</Item>}
         </Menu>}
       </div>)}
     </div>}
@@ -82,8 +84,8 @@ function Pages({ pageScroll, pages, page, manage, choose }: PagesProps) {
       </form>
     </Dialog>}
     <Confirm open={!!removing} onOpenChange={(v) => !v && remove(undefined)} title="Delete this page?" action="Delete"
-      onAction={() => { if (removing) void manage?.(removing.id, { type: "delete" }); remove(undefined); }}>
-      This removes {removing?.name} and all its artboards for everyone in this file.
+      onAction={() => { if (removing) void manage?.(removing.page.id, { type: "delete" }, removing.revision); remove(undefined); }}>
+      This removes {removing?.page.name} and all its artboards for everyone in this file.
     </Confirm>
   </div>;
 }

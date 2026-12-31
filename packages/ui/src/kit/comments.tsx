@@ -97,7 +97,7 @@ export function CommentField({ label, was = "", focus, most, readOnly, refocus, 
   );
 }
 
-/** The first comment, its answers, and a field to answer in. Each `on` is there for who can do it: with none of them it is only read. The first one's tick settles the thread, or opens it again. `me`: this person, whose face stands by the field. `on`: what it is about, as "the page", for the question before a delete. `most`: how many characters a comment holds. `keep`: the thread's own id, for a reply or an edit that isn't sent to be there when it is opened again. */
+/** The first comment, its answers, and a field to answer in. Each `on` is there for who can do it: with none of them it is only read. The first one's tick settles the thread, or opens it again. `me`: this person, whose face stands by the field. `on`: what it is about, as "the page", for the question before a delete. `most`: how many characters a comment holds. `keep`: the thread's own id, for a reply or an edit that isn't sent to be there when it is opened again. `onRemove`: `seen` are the comments that were there as Delete asked; a thread that got an answer since stays. */
 export function CommentThread({ comments, resolved, me, on, most, keep, onReply, onResolve, onReact, onEdit, onRemove }: {
   comments: ThreadComment[];
   resolved?: boolean;
@@ -109,11 +109,12 @@ export function CommentThread({ comments, resolved, me, on, most, keep, onReply,
   onResolve?: (resolved: boolean) => void;
   onReact?: (id: string, emoji: string) => void;
   onEdit?: (id: string, text: string) => void;
-  onRemove?: (id: string) => void;
+  onRemove?: (id: string, seen: string[]) => void;
 }) {
   const [editing, setEditing] = useState<string>();
-  const [removing, setRemoving] = useState<string>();
-  const thread = removing === comments[0]?.id;
+  /** The one Delete asks about, and what was in the thread as it began to ask. */
+  const [removing, setRemoving] = useState<{ id: string; seen: string[] }>();
+  const thread = removing?.id === comments[0]?.id;
   const self = useRef<HTMLDivElement>(null);
   return (
     <div ref={self} className="talk" role="group" aria-label="Comments">
@@ -142,7 +143,7 @@ export function CommentThread({ comments, resolved, me, on, most, keep, onReply,
                 {mine && (onEdit || onRemove) && (
                   <Menu label="More" width={180} align="end" trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}>
                     {onEdit && <Item icon={PencilEdit02Icon} onSelect={() => setEditing(id)}>Edit comment</Item>}
-                    {onRemove && <Item icon={Delete02Icon} danger onSelect={() => setRemoving(id)}>{i === 0 ? "Delete thread" : "Delete comment"}</Item>}
+                    {onRemove && <Item icon={Delete02Icon} danger onSelect={() => setRemoving({ id, seen: comments.map((c) => c.id) })}>{i === 0 ? "Delete thread" : "Delete comment"}</Item>}
                   </Menu>
                 )}
               </span>
@@ -166,7 +167,7 @@ export function CommentThread({ comments, resolved, me, on, most, keep, onReply,
         <CommentFace by={me} />
         <CommentField label="Reply…" keep={keep} most={most} readOnly={!onReply || resolved} onSend={(text) => onReply!(text)} />
       </div>
-      <Confirm open={removing !== undefined} onOpenChange={(to) => !to && setRemoving(undefined)} title={thread ? "Delete this thread?" : "Delete this comment?"} action="Delete" onAction={() => onRemove!(removing!)}>
+      <Confirm open={removing !== undefined} onOpenChange={(to) => !to && setRemoving(undefined)} title={thread ? "Delete this thread?" : "Delete this comment?"} action="Delete" onAction={() => onRemove!(removing!.id, removing!.seen)}>
         {`${thread ? "The comment and its replies go" : "It goes"} for everyone${on ? ` on ${on}` : ""}, and can't be brought back.`}
       </Confirm>
     </div>

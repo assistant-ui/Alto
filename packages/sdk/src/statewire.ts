@@ -138,7 +138,8 @@ function altoStatewireOptions(env: unknown): Pick<StatewireHost.ServeOptions, "a
  * and /sw/frames (Statewire over HTTP: hosts without sockets, and pages built before them), and its MCP server
  * (useMcpServer) at /mcp, which is onMcp's request; any other path is 404.
  * Who calls is the person the platform verified (altoStatewireOptions: `this.caller.auth` is their id, `this.caller.claims` AltoClaims), and a page's
- * attach comes only from env.alto.origins. A frame over 1 MB comes in parts from those who may write (/sw/part, frameParts). A command a page sends again after a restart never runs twice (fileClients,
+ * attach comes only from env.alto.origins. Over HTTP, frames over 1 MB and up to 8 MB come in parts from those who
+ * may write (/sw/part, frameParts). A command a page sends again after a restart never runs twice (fileClients,
  * in `sql`, the LiveWorker's SQLite). Build it once per LiveWorker, on its first request (env.alto is ready then).
  * The LiveWorker is the one instance, so the host is served alone (statewire's serveHost), with no router.
  */

@@ -31,7 +31,7 @@ export type ScreenHost<App extends ScreenApp = ScreenApp, Loaded extends App = A
   offer?(did: string): { name: string; get(): void } | undefined;
   warn(id: string, message: string): void;
   count?(event: "screen-press/control" | "screen-press/other"): void;
-  /** Pin this build. Cap every viewer call in the host. Pass only a verified press to screen.message. */
+  /** Pin this build. Cap every viewer call in the host. Drop an edit's alto:answer without a press known to be in its frame. */
   mount: EmbedShell<Loaded>["mount"];
 };
 
@@ -64,7 +64,7 @@ function styleSlot(box: HTMLElement) {
 }
 .alto-screen, .alto-screen * { box-sizing: border-box }
 .alto-screen button { margin: 0; cursor: pointer; font: inherit; color: inherit; border: 0; border-radius: 9999px; background: transparent; padding: 0 }
-.alto-screen .as-quiet { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border: 1px solid transparent; color: var(--muted, light-dark(#686868, #8f8f8f)) }
+.alto-screen .as-quiet { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border: 1px solid transparent; color: var(--sub) }
 @media (hover: hover) {
   .alto-screen .as-quiet:hover { background: var(--hover, var(--kit-hover, #0000000d)); color: var(--fg, var(--ink)) }
 }
@@ -364,7 +364,7 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
         uncover();
       };
       const start = async (replace?: () => void) => {
-        // View has no cover. The viewer role is its only guard and lasts for the whole frame.
+        // View has no cover and stays a viewer for the whole frame.
         const viewer = screen.action === "view" || !replace;
         const frame = part("div", "as-frame");
         frame.style.visibility = "hidden";
@@ -424,7 +424,7 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
               sent = data;
               return data;
             },
-            message(msg, postToFrame, pressed) {
+            message(msg, postToFrame) {
               if (!live()) return;
               if (msg.type === "alto:data") {
                 send = postToFrame;
@@ -434,7 +434,7 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
                 askedHit = false;
                 host.count?.(msg.control ? "screen-press/control" : "screen-press/other");
               }
-              if (msg.type !== "alto:answer" || !pressed || viewer || frame.inert || !loaded || screen.action === "view") return;
+              if (msg.type !== "alto:answer" || viewer || frame.inert || !loaded || screen.action === "view") return;
               const value = json(msg.data);
               const answer = screen.action === "respond" ? readAnswer(screen.type, data, value)?.answer : value;
               if (!answer || typeof answer !== "object" || Array.isArray(answer)) {

@@ -18,6 +18,8 @@ const MAX_TABS = 16;
 const MAX_AWAKE_APPS = 3;
 /** Background idle time after which an unpinned, unheld app frame hibernates. */
 const IDLE_HIBERNATE_MS = 10 * 60 * 1000;
+/** How long a tab stays awake for work that isn't saved before it may be picked to sleep, and so asked, again. */
+const ASK_AGAIN_MS = 60 * 1000;
 
 const KEY = "alto:tabs";
 
@@ -165,7 +167,8 @@ let visiblePinned = new Set<string>();
 /** Panes currently opening behind the view, protected from eviction. */
 let openingPinned = new Set<string>();
 /** In-flight background work (`alto:ai`, `alto:voice`, prompts/pickers) per tab id, one token per hold. */
-const awakeHolds = new Map<string, Set<object>>();
+type AwakeHold = { kind?: "ai" };
+const awakeHolds = new Map<string, Set<AwakeHold>>();
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
 function emitAwake() {
@@ -192,7 +195,30 @@ export function isAwake(id: string): boolean {
   return isBuiltinId(id) || awake.has(id);
 }
 
-const isProtected = (id: string) => visiblePinned.has(id) || openingPinned.has(id) || isHeld(id);
+/** Tabs asked whether they may sleep, and those that answered no. */
+const asking = new Set<string>();
+const unsaved = new Set<string>();
+let holdsWork = async (_id: string): Promise<boolean> => false;
+/** Whether a tab's page holds work that sleep would lose (close-ask.ts, which reads this file). */
+export const askBeforeSleep = (fn: typeof holdsWork) => void (holdsWork = fn);
+
+const isProtected = (id: string) => visiblePinned.has(id) || openingPinned.has(id) || isHeld(id) || asking.has(id) || unsaved.has(id);
+
+/** Puts `id` to sleep, unless its page says that would lose something. */
+async function sleep(id: string) {
+  asking.add(id);
+  const used = state.used[id];
+  const holds = await holdsWork(id);
+  asking.delete(id);
+  // Used, or closed and opened, since: the answer is from before that.
+  if (awake.has(id) && state.used[id] === used) {
+    if (holds) {
+      unsaved.add(id);
+      setTimeout(() => unsaved.delete(id) && trimAwake(), ASK_AGAIN_MS);
+    } else if (!isProtected(id)) awake.delete(id);
+  }
+  trimAwake();
+}
 
 function touchUsed(idsToTouch: Iterable<string>, now = Date.now()) {
   let changed = false;
@@ -226,11 +252,9 @@ function trimAwake(now = Date.now()) {
       awake.delete(id);
       continue;
     }
-    if (!isProtected(id) && now - (state.used[id] ?? 0) >= IDLE_HIBERNATE_MS) {
-      awake.delete(id);
-    }
+    if (!isProtected(id) && now - (state.used[id] ?? 0) >= IDLE_HIBERNATE_MS) void sleep(id);
   }
-  while (awake.size > MAX_AWAKE_APPS) {
+  while (awake.size - asking.size > MAX_AWAKE_APPS) {
     let victim: string | undefined;
     let oldest = Infinity;
     for (const id of awake) {
@@ -242,7 +266,7 @@ function trimAwake(now = Date.now()) {
       }
     }
     if (!victim) break;
-    awake.delete(victim);
+    void sleep(victim);
   }
   scheduleIdleTrim(now);
   emitAwake();
@@ -288,11 +312,11 @@ export function appsInUse(): boolean {
  * Keeps `id` awake while background work is in flight (AI streaming, voice capture, file/permission dialogs).
  * Releasing stamps `used` so the tab gets a normal idle window afterward.
  */
-export function holdAwake(id: string): () => void {
+export function holdAwake(id: string, kind?: AwakeHold["kind"]): () => void {
   if (!id || isBuiltinId(id)) return () => {};
   // A hold from a frame of a tab since closed (and maybe reopened) ends only itself: closing forgets the tab's set.
-  const token = {};
-  const holds = awakeHolds.get(id) ?? new Set<object>();
+  const token = { kind };
+  const holds = awakeHolds.get(id) ?? new Set<AwakeHold>();
   holds.add(token);
   awakeHolds.set(id, holds);
   const endWork = startWork();
@@ -310,14 +334,18 @@ export function holdAwake(id: string): () => void {
   };
 }
 
-/** Whether background work of `id`'s frame is in flight (holdAwake). */
-export const isHeld = (id: string): boolean => (awakeHolds.get(id)?.size ?? 0) > 0;
+/** Sleep and updates wait for every hold. Closing asks about AI calls alone. */
+export function isHeld(id: string, kind?: AwakeHold["kind"]): boolean {
+  const holds = awakeHolds.get(id);
+  if (!holds) return false;
+  return kind ? [...holds].some((hold) => hold.kind === kind) : holds.size > 0;
+}
 
 /**
  * The holds of a tab closed while its frame still lingers (AppView's LINGER_MS): reopened in time, that same frame is
  * its pane again, and what it still has in flight holds it awake again (frameKept). Its frame gone, they end with it.
  */
-const lingeringHolds = new Map<string, Set<object>>();
+const lingeringHolds = new Map<string, Set<AwakeHold>>();
 
 /** A tab's lingering frame is its pane again: its holds (work still in flight there) keep it awake again. */
 export function frameKept(id: string) {

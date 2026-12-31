@@ -1,9 +1,10 @@
-import { apply } from "./apply";
+import { apply, changesOnly } from "./apply";
 import { parentBounds, rotate, transformVector, unionRects } from "./geometry";
 import { childrenOf, depthOf } from "./tree";
 import type { Doc, FrameNode, Op } from "./types";
 
-const EPSILON = 1e-6;
+/** How far off rounding may leave a layer's box. */
+export const EPSILON = 1e-6;
 
 interface TransactResult {
   doc: Doc;
@@ -66,10 +67,37 @@ function fitGroupOps(doc: Doc, groupId: string): Op[] {
 }
 
 /**
+ * Keep a group's size only if the batch places it or one of its layers.
+ * Resizing that group also places a layer in its parent.
+ */
+function withoutLoneSizes(doc: Doc, ops: readonly Op[]): readonly Op[] {
+  const placed = new Set<string | null | undefined>();
+  const sizedGroups = new Set<string>();
+  for (const op of changesOnly(doc, ops)) {
+    if (op.type === "create") placed.add(op.node.parentId);
+    if (op.type !== "set") continue;
+    const { x, y, width, height, parentId } = op.props;
+    const node = doc.nodes[op.id];
+    const sized = (width ?? height) !== undefined;
+    if (sized && node?.type === "group") sizedGroups.add(op.id);
+    if ((x ?? y) !== undefined || (sized && node?.type !== "group")) placed.add(op.id).add(node?.parentId).add(parentId);
+  }
+  for (const id of [...sizedGroups].sort((a, b) => depthOf(doc, b) - depthOf(doc, a))) {
+    if (placed.has(id)) placed.add(doc.nodes[id]?.parentId);
+  }
+  return ops.map((op) => {
+    if (op.type !== "set" || doc.nodes[op.id]?.type !== "group" || placed.has(op.id)) return op;
+    const { width: _width, height: _height, ...props } = op.props;
+    return { ...op, props };
+  });
+}
+
+/**
  * Applies `ops`, then the derived fixes that keep the document consistent: group
  * boxes fit their children (deepest first) and auto layout frames place theirs.
  */
 export function transact(doc: Doc, ops: readonly Op[]): TransactResult {
+  ops = withoutLoneSizes(doc, ops);
   let current = apply(doc, ops);
   const all: Op[] = [...ops];
   let { inverse } = current;

@@ -4,7 +4,7 @@
 //   node scripts/guide-shots.ts [guest] [walk]
 //
 // guest: home, new-file, route, rename, library, location and notes, signed out. walk: the project folder's four, signed
-// in as Lee, whose account exists only here. Both without a name. It starts `pnpm dev` and `pnpm sandbox` on their ports,
+// in as Lee, whose account exists only here (guest signs Lee in once too, see seed). Both without a name. It starts `pnpm dev` and `pnpm sandbox` on their ports,
 // with the cloud's data in a folder of its own, and stops them. Canvas, Pages and the other apps are the published ones.
 // Look at each picture before you commit it: a step that finds nothing stops the script, a changed look doesn't. The
 // others in that folder (chat, desk, skill, slides, review, tally, upload) are taken by hand.
@@ -166,19 +166,28 @@ async function draw({ page, phone, app, rest }: Alto) {
   const board = await app('button[aria-label="Sticky note"]');
   const tool = (name: string) => board.getByRole("button", { name, exact: true }).click();
   const [from, to] = phone ? [[100, 170], [284, 412]] : [[440, 210], [830, 330]];
+  const top = async () => (await (await board.frameElement()).boundingBox())!.y;
+  const before = await top();
+  /** How far the line a guest's draft puts above the page has moved the board down. */
+  let down = 0;
   for (const [text, [x, y]] of [["Station, 10:00", from], ["Lake, 11:00", to]] as const) {
     await tool("Sticky note");
-    if (phone) await page.touchscreen.tap(x!, y!);
-    else await page.mouse.click(x!, y!);
+    if (phone) await page.touchscreen.tap(x!, y! + down);
+    else await page.mouse.click(x!, y! + down);
     await rest(700);
     await page.keyboard.type(text);
     await page.keyboard.press("Escape");
+    await rest(2000);
+    // The first note makes a guest's draft. Its long line closes to a short one, which leaves a phone's board room for both.
+    const close = page.locator('[data-guest-draft="lasts"]').getByRole("button", { name: "Close" });
+    if (await close.count()) await close.click();
     await rest(500);
+    down = (await top()) - before;
   }
   await tool("Arrow");
-  await page.mouse.move(from![0]!, from![1]! + 20);
+  await page.mouse.move(from![0]!, from![1]! + 20 + down);
   await page.mouse.down();
-  await page.mouse.move(to![0]!, to![1]!, { steps: 12 });
+  await page.mouse.move(to![0]!, to![1]! + down, { steps: 12 });
   await page.mouse.up();
   await rest(600);
   await page.keyboard.press("Escape");
@@ -187,6 +196,20 @@ async function draw({ page, phone, app, rest }: Alto) {
   else await page.mouse.click(700, 440);
   await rest(1500);
   return board;
+}
+
+/** Puts Canvas's build in this local cloud, by one board of Lee's: a guest's draft needs it there, and a guest can't send it. */
+async function seed() {
+  const alto = await lee(false);
+  const { page, item, rest, menuOf, context } = alto;
+  await add(alto, "Canvas");
+  await alto.button("Close Canvas").first().click();
+  await page.goto(ALTO);
+  await rest(3000);
+  await menuOf(page.getByRole("main").getByRole("button", { name: "Canvas", exact: true }).first());
+  await item("New file").click();
+  await rest(10_000);
+  await context.close();
 }
 
 /** Signed out: Home, a first board, and Library with it. */
@@ -208,26 +231,38 @@ async function guest(phone: boolean) {
   await take("new-file", { "New file": item("New file") });
   await item("New file").click();
   await rest(6000);
-  const board = await draw(alto);
-  const tool = (name: string) => board.getByRole("button", { name, exact: true });
-  await take("route", { "Sticky note": tool("Sticky note"), Arrow: tool("Arrow"), Select: tool("Select"), Share: tool("Share") });
-
-  if (phone) {
-    await button("Open menu").click();
+  /** The board's menu, from the sidebar or the phone's menu. */
+  const more = async (name: string) => {
+    if (phone) {
+      await button("Open menu").click();
+      await rest();
+      await page.getByRole("dialog", { name: "Menu" }).getByRole("button", { name: "Files", exact: true }).click();
+      await rest();
+    } else await page.getByRole("complementary").getByRole("button", { name: `${name}.canvas` }).first().hover();
+    await button(`More for ${name}`).first().click();
     await rest();
-    await page.getByRole("dialog", { name: "Menu" }).getByRole("button", { name: "Files", exact: true }).click();
-    await rest();
-  } else await page.getByRole("complementary").getByRole("button", { name: "Canvas.canvas" }).first().hover();
-  await button("More for Canvas").first().click();
-  await rest();
-  await take("rename", { Rename: item("Rename") });
+  };
+  const closeMenu = async () => {
+    if (phone && (await button("Close menu").count())) await button("Close menu").click();
+  };
+  // Named before the first change: the cloud refuses a guest's Rename of a draft, and a board still in its page keeps the name.
+  await more("Canvas");
   await item("Rename").click();
   await rest();
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.type("Saturday route");
   await page.keyboard.press("Enter");
   await rest(2500);
-  if (phone && (await button("Close menu").count())) await button("Close menu").click();
+  await closeMenu();
+  const board = await draw(alto);
+  const tool = (name: string) => board.getByRole("button", { name, exact: true });
+  await take("route", { "Sticky note": tool("Sticky note"), Arrow: tool("Arrow"), Select: tool("Select"), Share: tool("Share") });
+
+  await more("Saturday route");
+  await take("rename", { Rename: item("Rename") });
+  await page.keyboard.press("Escape");
+  await rest();
+  await closeMenu();
 
   await size("library");
   await go("Library");
@@ -240,7 +275,7 @@ async function guest(phone: boolean) {
   await menuOf(card("Saturday route"));
   await library.getByRole("menuitem", { name: "Get info" }).click();
   await rest(7000);
-  await take("location", { "Check a file": library.getByText(/By you/).first() });
+  await take("location", { "Check a file": library.getByText(/By you · Alto cloud/).first() });
 
   if (!phone) {
     await size("notes");
@@ -393,7 +428,10 @@ try {
       await alto.context.close();
     }
   }
-  for (const phone of [false, true]) if (!wanted.length || wanted.includes("guest")) await guest(phone);
+  if (!wanted.length || wanted.includes("guest")) {
+    await seed();
+    for (const phone of [false, true]) await guest(phone);
+  }
 } finally {
   writeFileSync(BOXES, JSON.stringify(boxes, null, 2).replace(/\[[^\]]+\]/g, (box) => box.replace(/\s+/g, " ")) + "\n");
   await browser.close();

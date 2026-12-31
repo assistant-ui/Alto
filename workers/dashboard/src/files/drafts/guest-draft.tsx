@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { guestOf, useAccount } from "../../account/session";
 import { KEEP } from "./drafts";
 import { DraftBar } from "./save-bar";
-import { DRAFT_GONE, DRAFT_LASTS, GUEST_REFUSED, type Refused } from "../../lib/guest";
+import { DRAFT_GONE, DRAFT_LASTS, DRAFT_LOST, GUEST_REFUSED, type Refused } from "../../lib/guest";
 import { liveFileTitle } from "../livefile/names";
 import type { LiveFile } from "../livefile/records";
 import type { InstalledApp } from "../../apps/records/model";
@@ -19,7 +19,7 @@ const CLOSED = "alto:draft-words-closed";
  * it, so nothing an app shows or offers at its top lies under them. Closing them gives the room back. On a phone: the words
  * over the width with Close beside them, and Sign in below.
  */
-const noticeLook = "-order-1 flex-none flex items-center gap-1 min-h-10 py-1 pl-4 pr-1.5 border-b border-line bg-background text-ui leading-ui text-foreground [&>span]:flex-1 [&>span]:min-w-0 [&>span]:text-pretty max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:gap-x-1 max-sm:gap-y-0.5 max-sm:py-2";
+export const noticeLook = "-order-1 flex-none flex items-center gap-1 min-h-10 py-1 pl-4 pr-1.5 border-b border-line bg-background text-ui leading-ui text-foreground [&>span]:flex-1 [&>span]:min-w-0 [&>span]:text-pretty max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:gap-x-1 max-sm:gap-y-0.5 max-sm:py-2";
 const closedIds = (): string[] => {
   try {
     const kept: unknown = JSON.parse(localStorage.getItem(CLOSED) ?? "[]");
@@ -31,6 +31,8 @@ const closedIds = (): string[] => {
 
 /** How often a draft left open is asked about, at most. */
 const LOOK_MS = 10 * 60_000;
+/** And one whose page had no answer from it. */
+const LOST_MS = 10_000;
 
 /**
  * Over the page of a draft made without an account (lib/guest.ts): how long it lasts, or why it couldn't be made, each with
@@ -72,6 +74,22 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
       stop();
     };
   }, [id, draft, shown]);
+  // Its page had no answer from it: asked at once, whichever tab is in front, as the page may not ask again.
+  useEffect(() => {
+    if (!draft) return;
+    let asked = -Infinity;
+    let live = true;
+    const lost = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== id || Date.now() - asked < LOST_MS) return;
+      asked = Date.now();
+      void draftGone(id).then((is) => live && setGone(is), () => {});
+    };
+    window.addEventListener(DRAFT_LOST, lost);
+    return () => {
+      live = false;
+      window.removeEventListener(DRAFT_LOST, lost);
+    };
+  }, [id, draft]);
   const keep = () => void signInFrom(id);
   const close = () => {
     setClosed(true);

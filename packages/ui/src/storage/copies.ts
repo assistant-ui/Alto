@@ -7,11 +7,12 @@
 // As the person signs out they all go: here while the app is open, else by Alto's erase page, which empties every database whose
 // name starts with COPIES. Until somebody is signed in again nothing is kept or read.
 import { COPIES } from "./kept-names";
+import { followSignOut, heldFrom, signedOutSince } from "./signed-out";
 
 const STORE = "kept";
 
-/** What is kept: `at`, when (ms). */
-export type Copy<T> = { at: number; value: T };
+/** What is kept: `at`, when (ms); `from`: signed-out.ts heldFrom. */
+export type Copy<T> = { at: number; from?: number; value: T };
 
 /** The copies of the app `name` (its database is COPIES and that). `max`: at most so many, the oldest out first. */
 export function copies(name: string, max?: number) {
@@ -70,6 +71,7 @@ export function copies(name: string, max?: number) {
   const back = new Set<() => void>();
   const on = (listeners: Set<() => void>) => (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn));
   const clear = async (): Promise<void> => void (await run("readwrite", (s) => s.clear()));
+  followSignOut(() => void clear());
   if (typeof window !== "undefined")
     addEventListener("message", (e: MessageEvent<{ type?: unknown } | null>) => {
       if (e.source !== window.parent) return;
@@ -83,8 +85,10 @@ export function copies(name: string, max?: number) {
     /** The copy under `key`, if any. */
     get: async <T>(key: IDBValidKey): Promise<Copy<T> | undefined> => (out ? undefined : run<Copy<T> | undefined>("readonly", (s) => s.get(key))),
     async put(key: IDBValidKey, value: unknown): Promise<void> {
-      if (out) return;
-      await run("readwrite", (s) => s.put({ at: Date.now(), value } satisfies Copy<unknown>, key));
+      // Asked once the database is open, right before the write.
+      await open();
+      if (out || signedOutSince()) return;
+      await run("readwrite", (s) => s.put({ at: Date.now(), from: heldFrom(), value } satisfies Copy<unknown>, key));
       if (max === undefined) return;
       const keys = await run<IDBValidKey[]>("readonly", (s) => s.getAllKeys());
       if (!keys || keys.length <= max) return;

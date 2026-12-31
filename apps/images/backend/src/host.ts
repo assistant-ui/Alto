@@ -18,7 +18,7 @@ import { canWrite, statewireFile, type AltoClaims, type FileEvents, type Sql as 
 import { useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
 import { useMcpEvent, useMcpServer } from "statewire/mcp";
-import { asSeen } from "alto-ui/as-seen";
+import { asSeen, leftOf } from "alto-ui/as-seen";
 import { REACTIONS } from "alto-ui/file-rules";
 import { Here, type OpenIn } from "alto-ui/here-host";
 import type { Original } from "alto-ui/original";
@@ -40,6 +40,7 @@ export type State = { picture: Picture | null; versions: Version[]; look: Look; 
 export type Commands = {
   begin(id: string, name: string, type: string, size: number): { id: string };
   /**
+   * Repeating a saved id returns that picture without changing which version is shown.
    * `saw`: the id of the original there was for whoever puts this one in its place, "" for none (alto-ui/as-seen); another one put here since stays.
    * `from`: the original this one was made out of, as it showed: the marks and comments on it go along.
    */
@@ -52,20 +53,23 @@ export type Commands = {
    * from before this names the one that was shown, and every other goes, or names nothing, and all that aren't shown go.
    */
   forget(saw?: string | string[]): { done: true };
-  /** Changes only the parts of the look that are named. */
-  look(change: Partial<Look>): { done: true };
+  /**
+   * Changes only the parts of the look that are named.
+   * `of`, here and below: the id of the original this was done to, which goes there also when another one is shown by then. Without it, the one that is shown.
+   */
+  look(change: Partial<Look>, of?: string): { done: true };
   /** Puts strokes there, each by the id the page gave it. */
-  paint(strokes: Stroke[]): { done: true };
-  unpaint(ids: string[]): { done: true };
+  paint(strokes: Stroke[], of?: string): { done: true };
+  unpaint(ids: string[], of?: string): { done: true };
   /** Puts marks there, or changes the ones with these ids. */
-  mark(marks: Mark[]): { done: true };
-  unmark(ids: string[]): { done: true };
+  mark(marks: Mark[], of?: string): { done: true };
+  unmark(ids: string[], of?: string): { done: true };
   /** `agent`, here and in reply: an agent writes it for the person. */
-  comment(place: { x: number; y: number; w?: number; h?: number }, id: string, text: string, agent?: boolean): { thread: string };
+  comment(place: { x: number; y: number; w?: number; h?: number }, id: string, text: string, agent?: boolean, of?: string): { thread: string };
   reply(thread: string, id: string, text: string, agent?: boolean): { thread: string };
   edit(thread: string, note: string, text: string): { thread: string };
-  /** Deletes an answer, or with the first one the thread. */
-  drop(thread: string, note: string): { thread: string };
+  /** Deletes an answer, or with the first one the thread: not where somebody answered since the page saw the notes `saw` in it (alto-ui/as-seen). */
+  drop(thread: string, note: string, saw?: string[]): { thread: string };
   resolve(thread: string, resolved: boolean): { thread: string };
   react(thread: string, note: string, emoji: string, on: boolean): { thread: string };
   /** The picture as this page draws it, small, for agents to look at. */
@@ -92,9 +96,8 @@ const COMMENTED = { type: "object", properties: { thread: { type: "string" }, no
 
 const ImagesHost = resource((file: ImagesFile) => {
   const { store, edits, events } = file;
-  /** The picture that is shown, as the file has it. */
-  const kept = (): Omit<State, "here"> => {
-    const original = store.shown();
+  /** A picture as the file has it, the one that is shown unless another is named. */
+  const kept = (original = store.shown()): Omit<State, "here"> => {
     const sheet = edits.open(original?.id);
     const here = original && sheet;
     return {
@@ -118,13 +121,19 @@ const ImagesHost = resource((file: ImagesFile) => {
     if (!canWrite(who as Parameters<typeof canWrite>[0])) reject(`Only the file's owner and editors ${what}.`, "forbidden");
   };
   const picture = () => state.picture ?? reject("There is no picture here yet.", "nothing-here");
+  /** What a command changes: the state, or a version that isn't shown, as the file has it. `edits` is about that one from here on. */
+  const onto = (of = picture().id): Omit<State, "here"> => {
+    if (of !== state.picture?.id) return kept(store.kept().find(({ id }) => id === of) ?? reject("This version was deleted.", "not-found"));
+    edits.open(of);
+    return state;
+  };
   /** Its list in the state, with this one in place of the one with its id, or after the others. */
   const put = <T extends { id: string }>(list: T[], thing: T): T[] => (list.some((one) => one.id === thing.id) ? list.map((one) => (one.id === thing.id ? thing : one)) : [...list, thing]);
-  const threadOf = (id: unknown): Thread => state.threads.find((one) => one.id === id) ?? reject("This comment was deleted.", "not-found");
+  const threadOf = (id: unknown): Thread => onto(edits.whose(id)).threads.find((one) => one.id === id) ?? reject("This comment was deleted.", "not-found");
   const noteOf = (thread: Thread, id: unknown): Note => thread.notes.find((one) => one.id === id) ?? reject("This comment was deleted.", "not-found");
-  const setThread = (thread: Thread) => {
+  const setThread = (thread: Thread, on = onto(edits.whose(thread.id))) => {
     edits.put("threads", thread);
-    state.threads = put(state.threads, thread);
+    on.threads = put(on.threads, thread);
     return { thread: thread.id };
   };
   const byOf = ({ caller }: { caller: { auth?: string | null; claims: unknown } }, agent?: boolean) => {
@@ -145,6 +154,7 @@ const ImagesHost = resource((file: ImagesFile) => {
       mayWrite(this, "put a picture here");
       const there = state.picture;
       if (there?.id === id) return there;
+      if (state.versions.some((one) => one.id === id)) return onto(id).picture!;
       if (!asSeen(there?.id ?? "", saw)) reject("Someone has put another picture here since, so it stays.", "changed");
       const size = sizeOf(full);
       const along = there && from === there.id ? carried(state.look, { w: there.w, h: there.h }, size) : undefined;
@@ -181,57 +191,60 @@ const ImagesHost = resource((file: ImagesFile) => {
       await store.cancel(idOf(id));
       return { canceled: id };
     },
-    look(change: Partial<Look>) {
+    look(change: Partial<Look>, of?: string) {
       mayWrite(this, "change the picture");
-      const { w, h } = picture();
-      state.look = { ...state.look, ...lookOf(change, { w, h }) };
-      edits.look(state.look);
+      const on = onto(of);
+      const { w, h } = on.picture!;
+      on.look = { ...on.look, ...lookOf(change, { w, h }) };
+      edits.look(on.look);
       events.emit("changed", { what: "edit" }, this.caller);
       return { done: true as const };
     },
-    paint(sent: Stroke[]) {
+    paint(sent: Stroke[], of?: string) {
       mayWrite(this, "change the picture");
-      picture();
+      const on = onto(of);
       const strokes = (Array.isArray(sent) ? sent : []).map(strokeOf);
-      if (state.strokes.length + strokes.length > MOST.strokes) reject(`A picture has at most ${MOST.strokes} strokes. Undo some first.`, "full");
+      if (on.strokes.length + strokes.length > MOST.strokes) reject(`A picture has at most ${MOST.strokes} strokes. Undo some first.`, "full");
       for (const stroke of strokes) edits.put("strokes", stroke);
-      state.strokes = edits.all("strokes");
+      on.strokes = edits.all("strokes");
       events.emit("changed", { what: "touches" }, this.caller);
       return { done: true as const };
     },
-    unpaint(ids: string[]) {
+    unpaint(ids: string[], of?: string) {
       mayWrite(this, "change the picture");
+      const on = onto(of);
       edits.take(idsOf(ids));
-      state.strokes = edits.all("strokes");
+      on.strokes = edits.all("strokes");
       events.emit("changed", { what: "touches" }, this.caller);
       return { done: true as const };
     },
-    mark(sent: Mark[]) {
+    mark(sent: Mark[], of?: string) {
       mayWrite(this, "draw on the picture");
-      picture();
+      const on = onto(of);
       const marks = (Array.isArray(sent) ? sent : []).map(markOf);
-      if (state.marks.length + marks.length > MOST.marks) reject(`A picture has at most ${MOST.marks} marks. Remove some first.`, "full");
+      if (on.marks.length + marks.length > MOST.marks) reject(`A picture has at most ${MOST.marks} marks. Remove some first.`, "full");
       for (const mark of marks) edits.put("marks", mark);
-      state.marks = edits.all("marks");
+      on.marks = edits.all("marks");
       events.emit("changed", { what: "marks" }, this.caller);
       return { done: true as const };
     },
-    unmark(ids: string[]) {
+    unmark(ids: string[], of?: string) {
       mayWrite(this, "draw on the picture");
+      const on = onto(of);
       edits.take(idsOf(ids));
-      state.marks = edits.all("marks");
+      on.marks = edits.all("marks");
       events.emit("changed", { what: "marks" }, this.caller);
       return { done: true as const };
     },
-    comment(place: { x: number; y: number; w?: number; h?: number }, sent: string, text: string, agent?: boolean) {
+    comment(place: { x: number; y: number; w?: number; h?: number }, sent: string, text: string, agent?: boolean, of?: string) {
       mayWrite(this, "comment");
-      picture();
+      const on = onto(of);
       const id = idOf(sent);
-      if (state.threads.some((one) => one.id === id)) return { thread: id };
-      if (state.threads.length >= MOST.threads) reject(`A picture has at most ${MOST.threads} comments. Delete some first.`, "full");
+      if (on.threads.some((one) => one.id === id)) return { thread: id };
+      if (on.threads.length >= MOST.threads) reject(`A picture has at most ${MOST.threads} comments. Delete some first.`, "full");
       const note: Note = { id, by: byOf(this, agent), at: Date.now(), text: wordsOf(text), reactions: [] };
       events.emit("commented", { thread: id, note: id, text: note.text, by: note.by }, this.caller);
-      return setThread({ id, ...placeOf(place?.x, place?.y, place?.w, place?.h), resolved: false, notes: [note] });
+      return setThread({ id, ...placeOf(place?.x, place?.y, place?.w, place?.h), resolved: false, notes: [note] }, on);
     },
     reply(thread: string, sent: string, text: string, agent?: boolean) {
       mayWrite(this, "comment");
@@ -252,16 +265,18 @@ const ImagesHost = resource((file: ImagesFile) => {
       if (words !== note.text) events.emit("commented", { thread, note: id, text: words, by: note.by }, this.caller);
       return setThread({ ...to, notes: put(to.notes, { ...note, text: words, edited: true as const }) });
     },
-    drop(thread: string, id: string) {
+    drop(thread: string, id: string, saw?: string[]) {
       mayWrite(this, "comment");
-      const to = state.threads.find((one) => one.id === thread);
+      const on = onto(edits.whose(thread));
+      const to = on.threads.find((one) => one.id === thread);
       const note = to?.notes.find((one) => one.id === id);
       // Gone already: the same command again.
       if (!to || !note) return { thread };
       if (note.by.user !== this.caller.auth && !(this.caller.claims as AltoClaims).roles.includes("owner")) reject("Only who wrote a comment, and the file's owner, delete it.", "forbidden");
       if (to.notes[0]!.id !== id) return setThread({ ...to, notes: to.notes.filter((one) => one.id !== id) });
+      if (leftOf(to.notes, saw).length) reject("Someone answered since, so it stays.", "changed");
       edits.take([thread]);
-      state.threads = state.threads.filter((one) => one.id !== thread);
+      on.threads = on.threads.filter((one) => one.id !== thread);
       return { thread };
     },
     resolve(thread: string, resolved: boolean) {

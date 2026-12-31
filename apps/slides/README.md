@@ -41,5 +41,5 @@ it while they are the newest.
 Present fills the app's frame, not the screen: Alto doesn't delegate `fullscreen` to app frames. No speaker notes or
 themes yet.
 
-Not in the App Store yet. Release: `pnpm app publish slides` (Mint signs it), then add it
-to `workers/dashboard/public/apps/catalog.json`. See it with no shell: `pnpm app:stub slides`.
+In the App Store. Release: `pnpm app publish slides` has Mint sign it and uploads it.
+See it with no shell: `pnpm app:stub slides`.

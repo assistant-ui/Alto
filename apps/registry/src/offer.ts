@@ -29,7 +29,7 @@ export function offerComponents(desk: () => Desk, mode: Mode): () => void {
     ...offered({ name, ...tool }),
     name: NAMES[name]!,
     ...(name.startsWith("read") && { writes: "nothing" as const }),
-    description: name === "add" ? `${description} They all have it at once, and there is no undo. ${AFTER_ADD} You can't see or run one.\n${guide}` : name === "save" ? `${description} They all have it at once, and there is no undo. Alto's own can't be changed: for one like that, add a new one. A component can't be removed here: the person does that, with Edit on it and then Remove.` : name === "write" ? `${description} Read it with read_draft first.\n${guide}` : description,
+    description: name === "add" ? `A component or an icon they ask you to make goes in this registry by this. ${description} They all have it at once, and there is no undo. ${AFTER_ADD} You can't see or run one.\n${guide}` : name === "save" ? `${description} They all have it at once, and there is no undo. Alto's own can't be changed: for one like that, add a new one. A component can't be removed here: the person does that, with Edit on it and then Remove.` : name === "write" ? `${description} Read it with read_draft first.\n${guide}` : description,
   }));
   const tools: OfferedTool[] = [
     {

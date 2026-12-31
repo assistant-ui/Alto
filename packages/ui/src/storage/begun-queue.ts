@@ -4,15 +4,22 @@ import { brokeOver, carriedOut, refusedAs } from "../text/error-text";
 import { shownInside } from "../files/here";
 import { since, type Thing, type Things } from "../text/since";
 import { UNSENT, UNSENT_MS, unsentKey } from "./kept-names";
+import { afterNote, signedOutAt } from "./signed-out";
 
 /** One command of a page's to its file. */
 export interface Sent {
   method: string;
   params: unknown[];
 }
+/** One that a page before this one left, and when it was done: a page that takes it over goes by that time, not by its own. */
+export interface LeftSent extends Sent {
+  at: number;
+}
 /** What a page left of a file as it went, and when. */
 interface Left {
   at: number;
+  /** When the first of `sent` was done: Alto's erase page goes by it as somebody signed out (signed-out.ts). */
+  from?: number;
   sent: Sent[];
   /** The things they change, as they were before. Not there: null. */
   before?: [string, Thing | null][];
@@ -34,9 +41,9 @@ const leftIn = (storage: () => Storage, key: string): Left | undefined => {
   }
 };
 /** False when it isn't kept: too much for the storage, or that is off. */
-export const leaveIn = (storage: () => Storage, key: string, sent: readonly Sent[], before: ReadonlyMap<string, Thing | undefined> = new Map()): boolean => {
+export const leaveIn = (storage: () => Storage, key: string, sent: readonly Sent[], before: ReadonlyMap<string, Thing | undefined> = new Map(), from?: number): boolean => {
   try {
-    if (sent.length) storage().setItem(key, JSON.stringify({ at: Date.now(), sent: [...sent], before: [...before].map(([id, thing]) => [id, thing ?? null]) } satisfies Left));
+    if (sent.length) storage().setItem(key, JSON.stringify({ at: Date.now(), from, sent: [...sent], before: [...before].map(([id, thing]) => [id, thing ?? null]) } satisfies Left));
     else storage().removeItem(key);
     return true;
   } catch {
@@ -63,11 +70,13 @@ const unsentOf = (file: string): Left[] =>
 // Whichever file this page is of.
 unsentKeys("");
 /** What a page before this one had of `file` that the file doesn't, the first to go first. `anew`: the file isn't made (again), so all that was on it counts. */
-export const leftOf = (file: string, anew = false): Sent[] => {
+export const leftOf = (file: string, anew = false): LeftSent[] => {
   // Nothing is done on a page only shown inside another, so it neither sends nor takes what another left.
   if (shownInside()) return [];
-  const unsent = unsentOf(file).flatMap((left) => left.sent);
-  return unsent.length || !anew ? unsent : (leftIn(tab, allKey(file))?.sent ?? []);
+  const timed = ({ at, from = at, sent }: Left): LeftSent[] => sent.map((one) => ({ ...one, at: from }));
+  const unsent = unsentOf(file).flatMap(timed);
+  const all = unsent.length || !anew ? undefined : leftIn(tab, allKey(file));
+  return (all ? timed(all) : unsent).filter((one) => one.at > signedOutAt(file));
 };
 
 /** The most parts of one command that go at once: a draft made without an account takes only so many changes a second. */
@@ -112,8 +121,12 @@ class Queue<S> {
   unkept = false;
   /** The draft is another account's now, or was deleted by the person: nothing more of it is kept here. */
   over = false;
-  /** Somebody signed out here then: what was done up to it is kept no more, what was done since is. */
-  private from = -Infinity;
+  /** Alto cleared what was kept of the draft as somebody signed out then: what was done up to it is kept no more, what was done since is. */
+  private cleared = -Infinity;
+  /** Somebody pressed Sign out then. Whether that clears this draft, Alto says later (cleared): till then what was done before and since stay apart. */
+  private pressed = -Infinity;
+  /** Since when this page has what it shows: with what it took over, since that was done. */
+  began: number;
   /** When each was done; one made anew of others, as the oldest that changes the same things. One without a time is as old as can be. */
   private at = new WeakMap<Sent, number>();
   /** Tells this page's part of what is kept from another's. */
@@ -140,6 +153,7 @@ class Queue<S> {
     readonly changed: () => void,
     readonly refused: (e: unknown) => void,
   ) {
+    this.began = afterNote(file);
     this.sent = [];
     for (const { before } of unsentOf(file)) for (const [id, thing] of before ?? []) if (!this.before.has(id)) this.before.set(id, thing ?? undefined);
     this.gap = this.before.size > 0;
@@ -151,32 +165,36 @@ class Queue<S> {
   private get key() {
     return `${unsentKey(this.file)}${this.page}`;
   }
+  /** As the page was told, or as it is noted (signed-out.ts). */
+  private get from() {
+    return Math.max(this.cleared, signedOutAt(this.file));
+  }
   /** Whether all of it may be kept, what the file itself showed too: nobody signed out since the page began. */
   get whole() {
-    return !this.over && this.from === -Infinity;
+    return !this.over && this.from <= this.began;
   }
   /** Keeps what waits for the page after this one. */
   keep() {
     if (this.over) return;
-    const sent = this.since();
+    const sent = this.after(this.from);
     const ids = new Set(sent.flatMap((one) => this.of.touches(one)));
-    this.unkept = !leaveIn(device, this.key, sent, new Map([...this.before].filter(([id]) => ids.has(id))));
+    this.unkept = !leaveIn(device, this.key, sent, new Map([...this.before].filter(([id]) => ids.has(id))), Math.max(0, Math.min(...sent.map((one) => this.when(one)))));
   }
-  /** Somebody signed out at `before`. */
+  /** What was kept up to `before` was cleared, as somebody signed out then. */
   keepSince(before: number) {
-    this.from = Math.max(this.from, before);
+    this.cleared = Math.max(this.cleared, before);
     this.leaves?.();
   }
-  /**
-   * What waits and was done since somebody signed out here last. Not a change to a thing that one from before it waits for
-   * as well: it has that one's words in it.
-   */
-  private since(): Sent[] {
-    if (this.from === -Infinity) return this.sent;
+  /** Somebody signs out now. */
+  signingOut() {
+    this.pressed = Date.now();
+  }
+  /** Those of `some` that were done after `at`. Not a change to a thing that one from before it waits for as well: it has that one's words in it. */
+  private after(at: number, some: Sent[] = this.sent): Sent[] {
     const before = new Set<string>();
-    return this.sent.filter((one) => {
+    return some.filter((one) => {
       const ids = this.of.touches(one);
-      if (this.when(one) > this.from && !ids.some((id) => before.has(id))) return true;
+      if (this.when(one) > at && !ids.some((id) => before.has(id))) return true;
       for (const id of ids) before.add(id);
       return false;
     });
@@ -186,10 +204,10 @@ class Queue<S> {
   }
   /**
    * Makes what waits anew, the same changes: an app may put several things in one command. What was done before somebody
-   * signed out and what was done since are made apart, and never change the same thing (since).
+   * signed out and what was done since are made apart, and never change the same thing (after).
    */
   private anew(make: (sent: Sent[]) => Sent[]) {
-    const since = this.since();
+    const since = this.after(Math.max(this.from, this.pressed));
     const old = this.sent.filter((one) => !since.includes(one));
     this.sent = [old, since].flatMap((some) => (some.length ? this.timed(some, make(some)) : []));
   }
@@ -243,6 +261,14 @@ class Queue<S> {
   }
   /** Answers with the file's answer when the command goes at once; else that it is in the queue, which is on the page and kept. */
   send(method: string, params: unknown[]): Promise<unknown> {
+    return this.add({ method, params, at: Date.now() });
+  }
+  /** Takes over what a page before this one left. */
+  takeOver(left: LeftSent): Promise<unknown> {
+    this.began = Math.min(this.began, left.at);
+    return this.add(left);
+  }
+  private add({ method, params, at }: LeftSent): Promise<unknown> {
     const parts = this.of.parts({ method, params });
     const first = !this.sent.length;
     const ids = parts.flatMap((part) => this.of.touches(part)).filter((id) => !this.before.has(id));
@@ -256,7 +282,7 @@ class Queue<S> {
         if (thing) this.now?.set(id, thing);
       }
     }
-    for (const part of parts) this.at.set(part, Date.now());
+    for (const part of parts) this.at.set(part, at);
     this.sent.push(...parts);
     // Room may come of it, and what waits for room is tried again.
     if (this.full && this.of.past(parts[0]!, [])) this.unpause();

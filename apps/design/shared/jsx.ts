@@ -160,6 +160,8 @@ function parseJsx(input: string, resources: Resources = {}): Layer[] {
     // Export writes type="button". Only an input's type is kept.
     if (kind === "button") delete attrs.type;
     if (kind === "input" && attrs.type && !["text","email","password"].includes(attrs.type)) fail();
+    // A picture's size may stand on its tag, as in HTML.
+    if (kind === "image") for (const key of ["width", "height"] as const) if (attrs[key]) style[key] ??= /^\d+(?:\.\d+)?$/.test(attrs[key]) ? Number(attrs[key]) : attrs[key];
     let fill = attrs.fill;
     if (style.backgroundImage !== undefined) {
       const url = /^url\(\s*(["']?)([^'")\s]+)\1\s*\)$/.exec(String(style.backgroundImage));

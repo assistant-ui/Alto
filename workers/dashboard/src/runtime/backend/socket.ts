@@ -1,5 +1,6 @@
 import { CloudError } from "../../platform/cloud/request";
 import { parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
+import { SCREEN_ONLY } from "../../../../../packages/protocol/src/screen-calls";
 import { ROLE_CAP_PARAM } from "../../../../../packages/protocol/src/cloud-headers";
 import { ensureUploaded } from "../../apps/install/cloud-bundles";
 import { buildOf, uploadOf } from "./app";
@@ -24,6 +25,7 @@ export function socketRelay(frame: BackendFrame, aborts: Map<number, AbortContro
     const abort = new AbortController();
     aborts.set(m.id, abort);
     try {
+      if (frame.screen) throw new CloudError("screen-call", SCREEN_ONLY);
       if (!url) throw new CloudError("bad-path", "Not a backend path.");
       const liveWorker = /^\/actor\/([^/?]+)/.exec(path);
       if (liveWorker && parseLiveWorkerId(liveWorker[1])?.host !== "cloud") {

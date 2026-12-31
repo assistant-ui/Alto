@@ -14,6 +14,7 @@ import { useAssistantLook } from "alto-ui/assistant-look";
 import { canDictate, dictate } from "alto-ui/dictate";
 import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
 import { Flag } from "alto-ui/flag";
+import { lastAnswer } from "alto-ui/last-answer";
 import { useHere, useProfiles } from "alto-ui/here";
 import { AskBar, Confirm, Skeleton, SkeletonReveal, Toasts, useNarrow, Waiting, type Toast } from "alto-ui/kit";
 import { lay, type Kept } from "alto-ui/lay";
@@ -126,19 +127,14 @@ function Notes({ worker }: { worker: LiveWorker }) {
   const desk = useRef<Desk>(assistant.desk);
   desk.current = assistant.desk;
   const here = !!state;
-  useEffect(() => (here ? offerNotes(() => desk.current, canEdit) : undefined), [here, canEdit]);
+  useEffect(() => (here ? offerNotes(() => desk.current, canEdit, (...made) => assistant.onChanged?.(...made)) : undefined), [here, canEdit, assistant]);
   /** The note Remove asks about, as it is while it asks: what somebody else changes meanwhile doesn't go with it. */
   const [removing, setRemoving] = useState<{ id: number; text: string; picture: Saw["picture"] | Promise<Saw["picture"]> }>();
-  /** What the assistant wrote that the person hasn't seen to: each of its changes to a note, in the order it made them. */
-  const [flags, setFlags] = useState<ReadonlyMap<number, Wrote[]>>(new Map());
-  assistant.onChanged = (id, wrote, read) =>
-    setFlags((all) => {
-      const next = new Map(all);
-      if (read) next.delete(id);
-      else next.set(id, [...(all.get(id) ?? []), wrote]);
-      return next;
-    });
-  const flagged = canEdit ? (state?.notes ?? []).filter((note) => flags.has(note.id)) : [];
+  /** What the assistant wrote that the person hasn't seen to: each of its changes, in the order it made them. */
+  const [flags, setFlags] = useState<readonly Wrote[]>([]);
+  assistant.onChanged = (wrote, read) => setFlags((all) => (read ? all.filter(({ id }) => id !== wrote.id) : [...all, wrote]));
+  const flagged = canEdit ? (state?.notes ?? []).filter((note) => flags.some(({ id }) => id === note.id)) : [];
+  const { last, earlier } = lastAnswer(flags.filter(({ id }) => flagged.some((note) => note.id === id)), ({ turn }) => turn);
   const answering = useAssistant(assistant, (a) => a.turns.some(isBusy));
 
   /** A note as the page has it now, with what was written on it here a moment ago. */
@@ -186,13 +182,15 @@ function Notes({ worker }: { worker: LiveWorker }) {
     return kept;
   };
 
-  /** Takes back what the assistant wrote. What somebody wrote in a note since stays, and so does a note it added that has some. */
+  /** Takes back what the assistant wrote in its last answer. What somebody wrote in a note since stays, and so does a note it added that has some. */
   const unwrite = () => {
-    setFlags(new Map());
+    setFlags((all) => all.filter((wrote) => !last.includes(wrote)));
     void run(() =>
       Promise.all(
         flagged.map(async (note) => {
-          const [wrote, was] = [flags.get(note.id)!, now(note).text];
+          const wrote = last.filter(({ id }) => id === note.id);
+          if (!wrote.length) return;
+          const was = now(note).text;
           const { text, left } = takenBack(wrote, was);
           const [first] = wrote;
           if (first!.from === undefined && text === first!.to) return await removed.take(note.id, () => commands.remove(note.id, { text: was, picture: null }));
@@ -280,7 +278,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
                   <NoteCard
                     key={note.id}
                     note={note}
-                    flagged={canEdit && flags.has(note.id)}
+                    flagged={flagged.includes(note)}
                     by={note.by && { ...names[note.by.user], agent: note.by.agent, me: note.by.user === me }}
                     canEdit={canEdit}
                     onChange={(text, from) => write(note, text, from)}
@@ -315,9 +313,10 @@ function Notes({ worker }: { worker: LiveWorker }) {
         <Flag
           els={() => flagged.map((note) => document.querySelector(`.note[data-id="${note.id}"]`))}
           over=".add:not([data-empty])"
+          last={earlier}
           onUndo={unwrite}
           onAsk={rewrite}
-          onAccept={() => setFlags(new Map())}
+          onAccept={() => setFlags([])}
           onProblem={(text) => setToasts([{ id: Date.now(), text, problem: true }])}
           mayRestart={mayRestart}
           onRestart={(words) => assistant.draft(words, [written()])}

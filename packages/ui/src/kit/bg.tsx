@@ -37,7 +37,7 @@ export type BgProps = {
   dark?: boolean;
   /** Whether it flows. Off, it holds where it is. */
   motion?: boolean;
-  /** A small picture of it: its colors alone, with no shader. */
+  /** A small picture without a shader. It keeps its colors even in a contrast theme. */
   swatch?: boolean;
   className?: string;
   style?: CSSProperties;
@@ -73,7 +73,7 @@ export function Bg({ name, dark = false, motion = true, swatch = false, classNam
     <div
       className={className}
       aria-hidden
-      style={{ overflow: "hidden", background: bgGradient(colors), ...style }}
+      style={{ overflow: "hidden", background: bgGradient(colors), forcedColorAdjust: swatch ? "none" : undefined, ...style }}
     >
       {draws && <ShaderMount width="100%" height="100%" fragmentShader={FRAGMENT} uniforms={uniforms} minPixelRatio={1} maxPixelCount={MAX_PIXELS} speed={calm || !motion ? 0 : 0.22} />}
     </div>

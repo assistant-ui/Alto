@@ -8,20 +8,8 @@
 import { CANVAS_ENTRY, STICKIES_ENTRY } from "../apps/catalog/public-apps";
 
 /** The switch: whether new files without an account start this way. Off, they start in the browser, as they did. Drafts already made open either way. */
-const ON = false;
-/** On this device alone, to try it on the live site. Goes with the switch. */
-const TRY_KEY = "alto:guest-drafts";
-let on: boolean | undefined;
-export function guestDraftsOn(): boolean {
-  if (on === undefined) {
-    try {
-      on = ON || localStorage.getItem(TRY_KEY) === "1";
-    } catch {
-      on = ON;
-    }
-  }
-  return on;
-}
+const ON: boolean = true;
+export const guestDraftsOn = (): boolean => ON;
 
 /** Whether a guest may have drafts of this app, as the cloud has it (GUEST_APPS). */
 export const isGuestApp = (did: string): boolean => did === CANVAS_ENTRY.id || did === STICKIES_ENTRY.id;
@@ -39,3 +27,7 @@ export interface Refused {
   message: string;
 }
 export const tellRefused = (file: string, why: Refused | undefined): void => void window.dispatchEvent(new CustomEvent(GUEST_REFUSED, { detail: { file, why } }));
+
+/** The page of a draft, by its live file, had no answer from it: it may be deleted, which the line over the page then says (GuestDraft). */
+export const DRAFT_LOST = "alto:draft-lost";
+export const tellLost = (file: string): void => void window.dispatchEvent(new CustomEvent(DRAFT_LOST, { detail: file }));

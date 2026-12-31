@@ -1,6 +1,6 @@
 # Make your first board
 
-Sketch a Saturday walk in Canvas. You can try it signed out in this browser. For a private invitation or a second device, [sign in](02-sign-in.md). Accounts are free during the developer preview and require joining Alto’s Discord.
+Sketch a Saturday walk in Canvas. You can try it signed out. The board is then a draft for a day. For a private invitation or a second device, [sign in](02-sign-in.md). Accounts are free during the developer preview and require joining Alto’s Discord.
 
 ## Start a blank board
 
@@ -32,9 +32,9 @@ A blank board opens. Its tab says **Canvas.canvas** until you name it.
 
 ## Keep it and invite a friend
 
-**Your guest board starts only in this browser.** Copying the address from your browser won’t share it. Closing a regular tab usually keeps the board. Clearing site data, leaving a private window or quitting Safari can erase it.
+**Your guest board is a draft that only this browser can open.** Copying its address won’t share it. It’s deleted 24 hours after it was last open. Clearing site data or leaving a private window loses it.
 
-[Sign in here](02-sign-in.md#bring-a-board-with-you) and reopen the board while online. If asked to move your work, check who can see the board first. Once **Library → Alto cloud** has your board with both stops, you can [open it on another device](04-devices.md).
+[Sign in from the board](02-sign-in.md#bring-a-board-with-you) and it goes to your account. Once **Library → Alto cloud** has your board with both stops, you can [open it on another device](04-devices.md).
 
 To invite just one friend, use an Alto account for each of you.
 

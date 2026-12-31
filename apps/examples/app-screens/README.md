@@ -6,6 +6,8 @@ A screen is a page of an app. Its path identifies it. Give each screen its own H
 
 [Candidates](candidates/vite.config.ts) and [Shortlist](shortlist/vite.config.ts) declare their pages, types and actions in `alto({ screens })`. The plugin adds the pages to the build, links the manifest from `index.html` and packs the pages into one bundle.
 
+Both candidate screens list `calls: ["candidate"]` to read the person from their own file while viewing or locked. The draft screen needs no calls. Candidates calls `interview` only after unlock.
+
 Build from the repository root with the workspace SDK.
 
 ```sh

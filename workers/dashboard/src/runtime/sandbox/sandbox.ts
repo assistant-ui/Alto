@@ -1,10 +1,12 @@
 import { frameBoot } from "./frame-boot";
+import type { Hold } from "./frame-build";
 import { frameVisibility } from "./frame-visibility";
 import { drawsWith, keyboardIn, leavesKeyboard, NOT_DRAWN, NOT_IN_PICTURE, PICTURE_FLAGS } from "./picture";
 import { openSettings } from "../../shell/settings/open";
 import { getApp, onAppsChanged, updateApp } from "../../apps/records/store";
 import type { InstalledApp, VerifiedSummary } from "../../apps/records/model";
 import { authorLine } from "../../apps/catalog/publisher";
+import { appHash } from "../../apps/bundles/bytes";
 import { backendApp } from "../backend/app";
 import { serveBackend } from "../backend/port";
 import { CloudError } from "../../platform/cloud/request";
@@ -17,7 +19,7 @@ import { fileAppErrorReport, fileAppPerfReport, fileShellCount } from "../../pla
 import { getLiveFile, type LiveFile } from "../../files/livefile/records";
 import { keepsFilesOnHosts } from "../../files/create";
 import { saveTab } from "../../files/drafts/drafts";
-import { noHosts } from "../../files/picker/picker";
+import { noHosts, sandboxFile } from "../../files/picker/picker";
 import { PERMISSIONS } from "../../files/permissions-key";
 import { isExploreApp } from "../../apps/catalog/public-apps";
 import { onStoreShown, toldTo } from "../../apps/catalog/store-shown";
@@ -49,7 +51,9 @@ import type { serveEmbeds, EmbeddedSelection, EmbedOf } from "./embeds";
 import { opensScreens } from "./app-screen-hosts";
 import { addShellPart, askToLeave } from "../dbat/dbcr";
 import { hostSignIn } from "./sign-in-start";
+import { appUrl, cleanAppPath } from "../../shell/tabs/navigation/location";
 import { takeOpenStart } from "../../shell/tabs/opening";
+import { getTabs } from "../../shell/tabs/tabs";
 import { trackFrame } from "./erase";
 import { frameShows } from "../dbat/shown";
 import { openShare } from "../../files/sharing/open-share";
@@ -99,6 +103,19 @@ const NEEDS_SHARE_GESTURE = SDK_REQUESTS["alto:share-sheet"].needsClick;
 function clickedIn(iframe: HTMLIFrameElement): boolean {
   const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
   return ((activation?.isActive ?? true) && document.activeElement === iframe) || pressedIn(iframe);
+}
+
+/**
+ * Alto's address of `file` on the page of `app` that `url` names, for a new tab, where the app's own origin has no app
+ * (inject.ts). Undefined where there is none: no file (an app's start page), a copy to try, or a page of the sandbox's own.
+ */
+function pageAddress(app: InstalledApp, file: LiveFile | undefined, url: URL): string | undefined {
+  const page = cleanAppPath(url.pathname + url.search + url.hash);
+  if (!file || file.id === sandboxFile(app).id || page === undefined) return undefined;
+  // One that isn't a tab here may be kept nowhere (a file another app shows): its LiveWorker's id opens it all the same.
+  const id = file.actor && !getTabs().includes(file.id) ? encodeURIComponent(file.actor) : file.id;
+  // A file's address alone is the file on the page it was last on. A slash after its id is the app's first page.
+  return location.origin + (page === "/" ? `/apps/${id}/` : appUrl(id, page));
 }
 
 /** How an open reached the app. */
@@ -200,7 +217,7 @@ export interface LaunchOptions {
   /** The frame is the assistant's, in its panel: what it hears of what is in front. No other frame has it. */
   front?: Front;
   /** Keeps the hosting tab awake while background work (AI stream, voice capture, prompts/pickers) runs. */
-  hold?: () => () => void;
+  hold?: Hold;
   /** Whether the person can see the frame now. Default: whenever the window shows. */
   looked?: () => boolean;
   /**
@@ -269,6 +286,8 @@ export function launch(
   const abort = new AbortController();
   const viewer = !picture && embed?.role === "viewer";
   const onlyShows = picture || viewer;
+  const locked = viewer && embed.screen;
+  const screen = locked ? appHash(app).then(hash => ({ hash, type: locked.type, action: locked.action, file: liveFile?.actor })) : undefined;
   // An app a link brought waits for the person's first press in it for whatever needs one.
   const waiting = unpressed(app);
   /** The person's presses in this app. */
@@ -624,6 +643,7 @@ export function launch(
           );
         },
         cap: embed?.role,
+        screen,
         started: (making) => {
           if (making) void wantsFile(true);
           return started();
@@ -654,8 +674,10 @@ export function launch(
       if (type === "alto:data" || type === "alto:screen-press" || type === "alto:answer") {
         if (type === "alto:answer" && (onlyShows || embed.screen.action === "view")) return;
         presses.hear(event);
-        const pressed = type === "alto:answer" && (TELLS_PRESS ? !!presses.now() : pressedIn(iframe) || presses.mayBePressed("screen-answer"));
-        return embed.screen.message(data, post, pressed);
+        // The person sees a response in the app beside it and sends it there. An edit first needs a press known to be in this
+        // frame, which Safari and Firefox don't always tell: there it can be dropped.
+        if (type === "alto:answer" && embed.screen.action !== "respond" && !(TELLS_PRESS ? presses.now() : pressedIn(iframe))) return;
+        return embed.screen.message(data, post);
       }
     }
     if (onlyShows && !drawsWith(type, data, event.ports, post, picture)) return;
@@ -971,8 +993,10 @@ export function launch(
     },
     // At once from a press that is surely here, as the browser opens a page only then. Else Alto asks, and its Open is the press.
     openExternal: (value) => {
+      // One of the app's own pages opens at Alto's address for it.
       // Alto's own pages too, where a link may go: a file or an app someone shared in a message.
-      const url = externalUrl(value) ?? linkedPage(value);
+      const at = typeof value === "string" ? URL.parse(value) : null;
+      const url = at?.origin === frame.origin ? pageAddress(app, liveFile, at) : (externalUrl(value) ?? linkedPage(value));
       // The person pressed, and nothing would show for it.
       if (!url) say("Alto can't open this link", true);
       else if (presses.here()) openPage(url);
@@ -1005,7 +1029,7 @@ export function launch(
   const unmark = markRunning(app.id);
   const offKeyboard = untouched || viewer ? leavesKeyboard(iframe) : undefined;
   const untrack = trackFrame(app.id, iframe);
-  const unshown = frameShows(iframe, onlyShows);
+  const unshown = frameShows(iframe, onlyShows, screen);
   const quiet = () => {
     ports.stopCalls();
     frame.dispose();

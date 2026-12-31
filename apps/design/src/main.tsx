@@ -56,10 +56,10 @@ function File({ worker }: { worker: LiveWorker }) {
   const { state: wire, documents, getState, commands, connection, setContext } = useStatewire<Wire | undefined, Commands>({
     transport, optimistic: (draft, command) => optimistic(draft, command, current.current),
   });
-  const [requested, choose] = useState<string>();
+  const [requested, setRequested] = useState<string>();
   const item = wire?.pages.find((p) => p.id === requested) ?? wire?.pages[0];
   const page = item?.id;
-  useEffect(() => { if (page && requested !== page) choose(page); }, [page, requested]);
+  useEffect(() => { if (page && requested !== page) setRequested(page); }, [page, requested]);
   const [views] = useState(() => new Map<string, Viewport>());
   const pageScroll = useRef(0);
   const [layersOpen, showLayers] = useState(innerWidth >= 1100);
@@ -109,7 +109,16 @@ function File({ worker }: { worker: LiveWorker }) {
   /** How many Undos, Redos and changes to the pages aren't answered. They show here only once they are. */
   const [waiting, wait] = useState(0);
   /** This page's last write, and how many of those that count the revision up here at once aren't answered: until then it is a guess. */
-  const [sent] = useState({ last: undefined as string | undefined, counted: 0 });
+  const [sent] = useState({ last: undefined as string | undefined, counted: 0, choices: 0 });
+  function choose(id: string | undefined) {
+    sent.choices++;
+    setRequested(id);
+  }
+  /** Opens the page an answer names, unless the person picks one before it comes, even the same page again. */
+  function follow() {
+    const { choices } = sent;
+    return (id: string | undefined) => { if (choices === sent.choices) setRequested(id); };
+  }
   useEffect(() => onRestart(() => sending.size || words.refused ? false : undefined, () => sending.settled()), [words.refused]);
   const shown = selected && shownText(state.doc, selected);
   useEffect(() => {
@@ -151,7 +160,9 @@ function File({ worker }: { worker: LiveWorker }) {
   }
   const edit = (changes: Op[] | "undo" | "redo", revision = getState()!.revision) => run(async () => {
     try {
-      await send(revision, changes, uid());
+      const open = follow();
+      const receipt = await send(revision, changes, uid());
+      if (!Array.isArray(changes)) open(receipt.page);
     } catch (e) {
       if (Array.isArray(changes)) {
         const written: Record<string, string> = {};
@@ -161,11 +172,13 @@ function File({ worker }: { worker: LiveWorker }) {
       throw e;
     }
   });
-  const manage = (target: string, op: PageEdit) => run(async () => {
-    const receipt = await send(state!.revision, op, uid(), false, target);
-    if (op.type === "create" || (op.type === "delete" && target === page)) choose(receipt.page);
+  const manage = (target: string, op: PageEdit, revision = state!.revision) => run(async () => {
+    const open = follow();
+    const receipt = await send(revision, op, uid(), false, target);
+    if (op.type === "create" || (op.type === "delete" && target === page)) open(receipt.page);
   });
   const importPages = (file: File) => run(async () => {
+    const open = follow();
     if (file.size > 64000000) throw new Error("Choose a design file up to 64 MB.");
     const text = await textOf(file);
     const data = JSON.parse(text);
@@ -198,7 +211,7 @@ function File({ worker }: { worker: LiveWorker }) {
         throw new Error("Imported " + (validated.length - left) + " of " + validated.length + " pages. " + errorText(error));
       }
     }
-    choose(target);
+    open(target);
   });
   const backup = () => void run(async () => {
     if (!state) return;

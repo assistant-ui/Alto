@@ -118,20 +118,10 @@
     bottom: 76px;
   }
 }
-/* On a phone its button has a line of its own. */
+/* Not on a phone, where it would lie over the apps. */
 @container (max-width: 560px) {
-  .story-bar > .toast {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    align-items: start;
-  }
-  .story-bar .toast-act {
-    grid-row: 2;
-    grid-column: 1 / -1;
-    justify-content: center;
-  }
-  .story-bar .toast-close {
-    margin: -6px -4px 0 0;
+  .ex-explore > .story-bar {
+    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

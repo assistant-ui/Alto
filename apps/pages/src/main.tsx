@@ -91,10 +91,9 @@ import { commitFirst, composing, shortcutKey } from "alto-ui/keys";
 import { copyText } from "alto-ui/clipboard";
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
-import { nameMatch } from "alto-ui/find";
-import { firstPress } from "alto-ui/first-press";
+import { findByName, nameMatch } from "alto-ui/find";
 import { shownInside } from "alto-ui/here";
-import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
+import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tags, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
 import { Bg } from "alto-ui/kit/bg";
 import "alto-ui/kit/mark-space";
 import { BgChoice } from "alto-ui/kit/bg-choice";
@@ -116,7 +115,7 @@ import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, us
 import { useStatewire, type Statewire } from "statewire";
 import { useFirstContent } from "../../shared/first-content";
 import type { SandboxFile } from "../../shared/sandbox/files";
-import { addComment, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, gridText, MAX, mediaText, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
+import { addComment, answeredSince, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, gridText, MAX, mediaText, numbered, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
 import type { Commands, State } from "../backend/src/host";
 import { isSeen, type Named, type Seen } from "../shared/named";
 import { GLYPHS } from "../shared/glyphs";
@@ -147,7 +146,7 @@ import { FileEditor } from "../../shared/sandbox/file-editor";
 import { Sandbox, SandboxHead } from "./sandbox";
 import { DocTable } from "./table";
 import { sayDay, TagMenu, useOffers, useTags, type Tag, type TagSources } from "./tagging";
-import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, pageOf, plain, type Color, type Mark } from "../shared/inline";
+import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, pageOf, plain, toMarkdown, type Color, type Mark } from "../shared/inline";
 import { applyWithComments } from "../shared/comments";
 import { AppPage } from "./app";
 import { Files, MediaBlock, PageFiles, sidesIn, TAKES } from "./media";
@@ -174,7 +173,7 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
       // One the file will refuse: it says why when it does.
     }
   } else if (command.method === "resolve") resolveComment(draft.comments, command.params[0].id, command.params[0].resolved);
-  else if (command.method === "uncomment") removeComment(draft.comments, command.params[0].id);
+  else if (command.method === "uncomment") answeredSince(draft.comments, command.params[0].id, command.params[0].saw) || removeComment(draft.comments, command.params[0].id);
   else if (command.method === "react") reactComment(draft.comments, command.params[0].id, command.params[0].reaction, me.user);
   else if (command.method === "recomment") {
     try {
@@ -484,7 +483,7 @@ function LinkForm({ href, pages, onSet }: { href?: string; pages: Listed[]; onSe
     if (link) onSet(link);
   };
   // What is typed finds a page by its name as well: the first few that have it, or the first few of all.
-  const found = pages.filter((p) => !p.byName && nameMatch(p.title || "Untitled", text) !== undefined).slice(0, 5);
+  const found = findByName(pages.filter((p) => !p.byName), text, (p) => p.title || "Untitled").slice(0, 5);
   return (
     <>
       <form className="field link-field" aria-label="Link" onSubmit={set}>
@@ -519,68 +518,6 @@ const iconSaid = (icon: string) => (icon.startsWith(GLYPH) ? (GLYPHS.find((g) =>
 
 /** A day and the time of it, as the person's own language writes them: when a page was made. */
 const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-
-/**
- * A page's tags, each a pill after Base's Badge, and for who can change them a field after them that adds one: Enter
- * or a comma adds what is typed (a comma however it comes, a paste of several too), and Backspace in the empty field
- * takes the last one off. A tag's own cross, which takes it off, shows under the pointer (styles.css); the second press
- * of two may be on the next tag's, which has moved there.
- */
-function Tags({ tags, canEdit, onChange, onProblem }: { tags: string[]; canEdit: boolean; onChange: (tags: string[]) => void; onProblem: (text: string) => void }) {
-  const [text, setText] = useState("");
-  const add = (typed = text) => {
-    const next = [...tags];
-    const left: string[] = [];
-    for (const tag of oneLine(typed).split(",").map((t) => t.trim())) if (tag && !next.includes(tag)) (tag.length <= MAX.tag && next.length < MAX.tags ? next : left).push(tag);
-    if (next.length > tags.length) onChange(next);
-    if (left.length) onProblem(`A page holds ${MAX.tags} tags of up to ${MAX.tag} characters. ${left.length} left out: ${cut(left.join(", "), 100)}`);
-    setText("");
-  };
-  return (
-    <div className="tags" role="group" aria-label="Tags">
-      {tags.map((tag) => (
-        <span key={tag} className="tag">
-          <span>{tag}</span>
-          {canEdit && (
-            <button type="button" aria-label={`Remove ${tag}`} onClick={firstPress(() => onChange(tags.filter((t) => t !== tag)))}>
-              <Icon name={Cancel01Icon} size={10} />
-            </button>
-          )}
-        </span>
-      ))}
-      {canEdit && (tags.length < MAX.tags || text) && (
-        <label className="tag-add">
-          <Icon name={Add01Icon} size={12} />
-          <input
-            aria-label="Add a tag"
-            placeholder="Add tag"
-            value={text}
-            // Off while a pasted piece over it is in the field: nothing could be typed there, not even over a selection.
-            maxLength={text.length > MAX.tag ? undefined : MAX.tag}
-            onPaste={(e) => {
-              // maxLength is one tag's, and would cut a paste of several: it is off until that is in (onChange).
-              if (e.clipboardData.getData("text/plain").includes(",")) e.currentTarget.removeAttribute("maxlength");
-            }}
-            onChange={(e) => {
-              if (text.length <= MAX.tag) e.target.maxLength = MAX.tag;
-              // What comes after the last comma is still being typed: it stays in the field.
-              const at = e.target.value.lastIndexOf(",");
-              if (at < 0) return setText(e.target.value);
-              add(e.target.value.slice(0, at));
-              setText(e.target.value.slice(at + 1).trimStart());
-            }}
-            onBlur={() => add()}
-            onKeyDown={(e) => {
-              if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
-              if (e.key === "Enter") (e.preventDefault(), add());
-              else if (e.key === "Backspace" && !text && tags.length) onChange(tags.slice(0, -1));
-            }}
-          />
-        </label>
-      )}
-    </div>
-  );
-}
 
 /**
  * What says a page is a skill, under its title: the mark, the name agents call it by, and what it does and when to use
@@ -718,8 +655,8 @@ function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit
  * the picture is what picking it gives. Only to look at.
  */
 function TemplateLook({ template }: { template: Template }) {
-  /** The number the next numbered row gets, for each depth, as the editor counts them. */
-  const counts: number[] = [];
+  const blocks = templateBlocks(template);
+  const rows = numbered(blocks);
   return (
     <span className="template-look" aria-hidden>
       <span className="template-sheet">
@@ -732,12 +669,8 @@ function TemplateLook({ template }: { template: Template }) {
           </span>
         )}
         <span className="doc">
-          {templateBlocks(template).map((b, i) => {
+          {blocks.map((b, i) => {
             const depth = b.indent ?? 0;
-            if (b.kind === "number") {
-              counts[depth] = (counts[depth] ?? 0) + 1;
-              counts.length = depth + 1;
-            } else counts.length = b.kind === "bullet" || b.kind === "todo" ? Math.min(counts.length, depth) : 0;
             // A table, small: its rows of cells, with no way to type in them. A grid is one of its boxes' names.
             if (b.kind === "table" || b.kind === "grid")
               return (
@@ -767,7 +700,7 @@ function TemplateLook({ template }: { template: Template }) {
                 </span>
               );
             return (
-              <span key={i} className="blk" data-kind={b.kind} data-indent={depth || undefined} data-checked={b.checked ? "" : undefined} data-n={b.kind === "number" ? counts[depth] : undefined}>
+              <span key={i} className="blk" data-kind={b.kind} data-indent={depth || undefined} data-checked={b.checked ? "" : undefined} data-n={rows[i]?.n}>
                 {(CODES.includes(b.kind) ? b.text : plain(fromMarkdown(b.text))) || "\u200b"}
               </span>
             );
@@ -1198,7 +1131,7 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
         ) : (
           b.kind === "table" && (
             <div key={b.id} className="drawn-table" data-for={b.id} data-kind="table">
-              <DocTable text={b.text} canEdit={canEdit} focus={b.id === made} onWrite={(text) => !!editor?.write(b.id, text)} onUndo={(again) => !!editor?.undo(again, b.id)} onProblem={(text) => say(text, true)} />
+              <DocTable text={b.text} canEdit={canEdit} focus={b.id === made} onWrite={(text) => !!editor?.write(b.id, text)} onUndo={(again) => !!editor?.undo(again, b.id)} onLeave={(up) => editor?.leave(b.id, up)} onProblem={(text) => say(text, true)} />
             </div>
           )
         ),
@@ -1339,9 +1272,11 @@ type Sent = { ok: boolean; missed: string[] };
  * `onChange`: an edit to one of the person's pages, this one or another (its pin, the page it is under). `people`: who
  * has the page open now, this person first. `away`: the others it is shared with.
  */
-function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; canEdit: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit) => Promise<Sent>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string) => void; onRecomment: (id: string, text: string) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
+function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; canEdit: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit) => Promise<Sent>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string, saw: string[]) => void; onRecomment: (id: string, text: string) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
   const root = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLTextAreaElement>(null);
+  /** The key that took the caret up to the title may still be held: it deletes nothing there, that takes a new press. */
+  const heldUp = useRef(false);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   /** The title was typed in, and its field isn't left yet. */
   const [retitling, setRetitling] = useState(false);
@@ -1663,7 +1598,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     const was = { ...state.files, ...typed };
     typeLast();
     handed.current = undefined;
-    editor?.edit(edit, { ...state, files: was });
+    editor?.edit(edit, { ...state, files: was }, "person");
     if (handed.current) runs.change(changed, was, handed.current);
     return true;
   };
@@ -1760,6 +1695,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       offered: () => latest.current.offering || latest.current.tags.waiting,
       onTop() {
         const field = title.current!;
+        heldUp.current = true;
         field.focus();
         field.setSelectionRange(field.value.length, field.value.length);
       },
@@ -1951,7 +1887,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
         ? ""
         : `---\nname: ${skillName(state.title)}\ndescription: ${JSON.stringify(state.skill)}\n---\n\n`;
     const heading = state.skill === null ? title : named;
-    const first = heading ? toText([{ kind: "h1", text: heading }]) + "\n\n" : "";
+    // A title is plain words: a sign in it is no mark.
+    const first = heading ? toText([{ kind: "h1", text: toMarkdown([{ text: heading, marks: 0 }]) }]) + "\n\n" : "";
     return front + first + toText(blocks);
   };
   /** Nothing is written on the page: there is nothing to clear. */
@@ -1970,7 +1907,15 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   // The page's assistant works on the page as it is now, with what this person has selected in it.
   assistant.desk = { page: state, editor, canEdit, at: chosen?.ids ?? [], caret: !!chosen?.collapsed && !chosen.whole, members };
   // Alto's works on the same.
-  useEffect(() => (ready ? offerPage(() => assistant.desk, canEdit) : undefined), [ready, canEdit, assistant]);
+  const offer = useRef<ReturnType<typeof offerPage>>(undefined);
+  useEffect(() => {
+    if (!ready) return;
+    const one = (offer.current = offerPage(() => assistant.desk, canEdit));
+    return () => ((offer.current = undefined), one.stop());
+  }, [ready, canEdit, assistant]);
+  const selected = !!chosen && !chosen.collapsed;
+  const undone = !!editor?.undone;
+  useEffect(() => offer.current?.tell({ selected, undone }), [ready, canEdit, assistant, selected, undone]);
   /**
    * A file of Markdown or plain text from the person's computer, as a page's writing: this page's while it is empty, or
    * a new page's (`fresh`, as the menu's New page asks). Its first heading, or its name, is the title of a page with none.
@@ -2275,13 +2220,15 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
             }}
             onKeyDown={(e) => {
               if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
+              if (!e.repeat) heldUp.current = false;
+              else if (heldUp.current && e.key === "Backspace") e.preventDefault();
               const end = e.currentTarget.selectionStart === shown.length && e.currentTarget.selectionEnd === shown.length;
               if (e.key === "Enter" || (e.key === "ArrowDown" && end)) e.preventDefault();
               if (e.key === "Enter" && canEdit) editor?.open();
               else if (e.key === "Enter" || (e.key === "ArrowDown" && end)) editor?.focus();
             }}
           />
-          <Fold open={state.skill !== null}>{state.skill !== null && <Skill name={skillName(state.title)} about={state.skill} canEdit={canEdit} onChange={(skill) => (skill === null ? editor?.edit({ skill }, state) : send({ skill }))} />}</Fold>
+          <Fold open={state.skill !== null}>{state.skill !== null && <Skill name={skillName(state.title)} about={state.skill} canEdit={canEdit} onChange={(skill) => (skill === null ? editor?.edit({ skill }, state, "person") : send({ skill }))} />}</Fold>
           {/* The page's details, where it shows them: who made it and when on one quiet line, and under it its tags, which are given here. */}
           <Fold open={state.details}>
             {state.details && (
@@ -2294,7 +2241,13 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
                     {state.created > 0 && <time dateTime={new Date(state.created).toISOString()}>{WHEN.format(state.created)}</time>}
                   </p>
                 )}
-                <Tags tags={state.tags} canEdit={canEdit} onChange={(tags) => send({ tags })} onProblem={say} />
+                <Tags
+                  tags={state.tags}
+                  most={MAX.tags}
+                  long={MAX.tag}
+                  onChange={canEdit ? (tags) => send({ tags }) : undefined}
+                  onLeft={(left) => say(`A page holds ${MAX.tags} tags of up to ${MAX.tag} characters. ${left.length} left out: ${cut(left.join(", "), 100)}`)}
+                />
                 {canEdit && <IconButton icon={Cancel01Icon} label="Hide details" className="details-hide" onClick={() => send({ details: false })} />}
               </div>
             )}
@@ -2638,6 +2591,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
             const at = [...flagged.runs.flat(), ...flagged.gaps.flatMap((id) => id ?? [])];
             return at.length ? at.map((id) => editor?.el(id)) : [title.current];
           }}
+          last={flagged.earlier}
           onUndo={() => editor!.refuse()}
           onAccept={() => editor!.accept()}
           onAsk={altos ? undefined : (words) => ask(words, changed())}
@@ -3020,7 +2974,7 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   return (
     <>
       {/* Until its state comes there is the skeleton (open.tsx); Waiting says why it can't come. */}
-      {state ? <Files value={files}><Sheet file={worker.id} state={state} canEdit={canEdit} owned={worker.roles.includes("owner")} people={people} away={away} members={members} onMembers={readMembers} cursors={cursors} onWhere={tellWhere} author={state.author ? who(state.author) : undefined} who={who} self={who(self ?? "")} send={send} onNamed={(now, seen) => commands.named({ ...now, name: oneLine(now.name), title: oneLine(now.title) }, seen)} onComment={(comment) => commented(commands.comment(comment))} onResolve={(id, resolved) => commented(commands.resolve({ id, resolved }))} onUncomment={(id) => commented(commands.uncomment({ id }))} onRecomment={(id, text) => commented(commands.recomment({ id, text }))} onReact={(id, reaction) => commented(commands.react({ id, reaction }))} say={said} onDuplicate={duplicate} onDelete={remove} onMake={(edit) => make(edit)} onChange={change} onShare={share} editor={editor} /></Files> : connection.degraded && <Waiting connection={connection} worker={worker} what="page" />}
+      {state ? <Files value={files}><Sheet file={worker.id} state={state} canEdit={canEdit} owned={worker.roles.includes("owner")} people={people} away={away} members={members} onMembers={readMembers} cursors={cursors} onWhere={tellWhere} author={state.author ? who(state.author) : undefined} who={who} self={who(self ?? "")} send={send} onNamed={(now, seen) => commands.named({ ...now, name: oneLine(now.name), title: oneLine(now.title) }, seen)} onComment={(comment) => commented(commands.comment(comment))} onResolve={(id, resolved) => commented(commands.resolve({ id, resolved }))} onUncomment={(id, saw) => commented(commands.uncomment({ id, saw }))} onRecomment={(id, text) => commented(commands.recomment({ id, text }))} onReact={(id, reaction) => commented(commands.react({ id, reaction }))} say={said} onDuplicate={duplicate} onDelete={remove} onMake={(edit) => make(edit)} onChange={change} onShare={share} editor={editor} /></Files> : connection.degraded && <Waiting connection={connection} worker={worker} what="page" />}
       <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
     </>
   );

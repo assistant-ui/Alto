@@ -48,8 +48,8 @@ export const GUEST = {
  *
  * An app's computing has a price for each message and request (`messageMs` and the rest), and what a clock sees is added:
  * a socket's events where they run (platform.ts #ran), and a request from its call to its answer
- * (app-runner.ts #guestTimed), where waiting counts as computing. Afterwards Cloudflare says what it was (Tail): what was
- * paid too little is paid then, and we hear of it. One that ended with nothing said costs what it held, or all the time
+ * (app-runner.ts #guestTimed), where waiting counts as computing. Afterwards Cloudflare says what it was (Tail), and if that is
+ * more, the rest is paid then, and we hear of it. One that ended with nothing said costs what it held, or all the time
  * since it last said anything, if that is more (account.ts guestUnsaidCpu).
  *
  * A draft spends only what it was given: GuestCount gives, and counts it at once; a draft (app-runner.ts #guestSpend) holds
@@ -58,7 +58,8 @@ export const GUEST = {
  * or until others give enough back, for `read` more in all, and can be claimed always. A draft that had `draft` itself, or whose network had its share, stops the same
  * way, alone. So a day costs at worst `day`, and for each of GUEST.live drafts a `start` and a `read`: 6 + 1,000 x 0.003 = $9. Were our own app to fail
  * as it starts, the last such start before a draft closes isn't counted either (account.ts GUEST_READ_MOST): $1 more.
- * These are the amounts for the first days.
+ * And what a draft computed over its price is paid only once it is 5 s, or 60 s for one that lost its app midway (account.ts
+ * GUEST_LOST_SLACK_MS): $1 more for 1,000 drafts. These are the amounts for the first days.
  */
 export const GUEST_COST = {
   day: 6_000_000,
@@ -106,17 +107,17 @@ export const GUEST_COST = {
   requestMs: 90,
   /**
    * What a WebSocket message is taken to compute: this, `thingsMs` for each 1,000 things on the board, `kbMs` for each KB
-   * of it, and `rowMs` for each row it writes; a request, over what it has in it, the last two. Paid by the message, as no
+   * of cursors, or `writesKbMs` of any other, which may write, and `rowMs` for each row; a request, over what it has in it, the last two. Paid by the message, as no
    * clock can say: Cloudflare's stands still while code runs. Twice what cursors, changes and notes took on Dec 31, 2026 by
-   * Cloudflare's own count, on boards of 20 to 2,000 things. What it says a draft really computed is held against this
-   * (account.ts guestShort).
+   * Cloudflare's own count, on boards of 20 to 2,000 things. A message that writes may be a text that two people
+   * changed, compared letter by letter: 17 ms a KB at worst. If a draft computes more than all this, we hear of it
+   * (app-runner.ts platformGuestSeen).
    */
   messageMs: 2.5,
   thingsMs: 1.5,
   kbMs: 1.2,
+  writesKbMs: 20,
   rowMs: 1.3,
-  /** Hearing from Cloudflare what it computed: a call to its runner, and the row that keeps it. */
-  told: 1.3,
 } as const;
 
 /** An open draft's time awake is paid for so far ahead, again and again (app-runner.ts #guestPays). */

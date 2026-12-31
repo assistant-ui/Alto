@@ -3,6 +3,7 @@ import { Add01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import { useState, type CSSProperties } from "react";
 import { firstPress } from "../input/first-press";
 import { commitFirst, composing } from "../input/keys";
+import { oneLine } from "../text/one-line";
 import { Icon } from "./icons";
 import "./tags.css";
 
@@ -10,13 +11,19 @@ import "./tags.css";
 const COLORS = ["#e5484d", "#f76b15", "#e2a336", "#30a46c", "#12a594", "#3e8ef7", "#8e4ec6", "#d6409f"];
 const colorOf = (tag: string) => COLORS[[...tag].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) >>> 0, 7) % COLORS.length];
 
-/** With `onChange` there is a field after them that adds one: Enter or a comma adds what is typed, and Backspace in the empty field takes the last one off. `most`: how many it can have. */
-export function Tags({ label = "Tags", tags, most = 12, onChange }: { label?: string; tags: string[]; most?: number; onChange?: (tags: string[]) => void }) {
+/**
+ * With `onChange` there is a field after them that adds one: Enter or a comma adds what is typed (a paste of several too),
+ * and a new press of Backspace in the empty field takes the last one off. `most`: how many it can have, each of `long`
+ * characters at most. `onLeft`: the ones that were over that, for the app to say.
+ */
+export function Tags({ label = "Tags", tags, most = 12, long = 32, onChange, onLeft }: { label?: string; tags: string[]; most?: number; long?: number; onChange?: (tags: string[]) => void; onLeft?: (left: string[]) => void }) {
   const [text, setText] = useState("");
   const add = (typed: string) => {
     const next = [...tags];
-    for (const tag of typed.split(",").map((t) => t.trim())) if (tag && !next.includes(tag) && next.length < most) next.push(tag);
+    const left: string[] = [];
+    for (const tag of oneLine(typed).split(",").map((t) => t.trim())) if (tag && !next.includes(tag)) (tag.length <= long && next.length < most ? next : left).push(tag);
     if (next.length > tags.length) onChange!(next);
+    if (left.length) onLeft?.(left);
     setText("");
   };
   return (
@@ -32,25 +39,32 @@ export function Tags({ label = "Tags", tags, most = 12, onChange }: { label?: st
           )}
         </span>
       ))}
-      {onChange && tags.length < most && (
+      {onChange && (tags.length < most || text) && (
         <label className="tag-new">
           <Icon name={Add01Icon} size={12} />
           <input
             aria-label="Add a tag"
-            placeholder="Add"
+            placeholder="Add tag"
             value={text}
-            maxLength={32}
+            // Off while a pasted piece over it is in the field: nothing could be typed there, not even over a selection.
+            maxLength={text.length > long ? undefined : long}
+            onPaste={(e) => {
+              // maxLength is one tag's, and would cut a paste of several: it is off until that is in (onChange).
+              if (e.clipboardData.getData("text/plain").includes(",")) e.currentTarget.removeAttribute("maxlength");
+            }}
             onChange={(e) => {
-              // What comes after the last comma is still being typed.
+              if (text.length <= long) e.target.maxLength = long;
+              // What comes after the last comma is still being typed: it stays in the field.
               const at = e.target.value.lastIndexOf(",");
-              if (at >= 0) add(e.target.value.slice(0, at));
+              if (at < 0) return setText(e.target.value);
+              add(e.target.value.slice(0, at));
               setText(e.target.value.slice(at + 1).trimStart());
             }}
             onBlur={() => add(text)}
             onKeyDown={(e) => {
               if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
               if (e.key === "Enter") (e.preventDefault(), add(text));
-              else if (e.key === "Backspace" && !text && tags.length) onChange(tags.slice(0, -1));
+              else if (e.key === "Backspace" && !e.repeat && !text && tags.length) onChange(tags.slice(0, -1));
             }}
           />
         </label>

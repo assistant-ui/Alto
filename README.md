@@ -11,7 +11,7 @@ Alto is a [developer preview](https://alto-os.com/docs/developer-preview): thing
 - **Embed an app.** [Put a counter on a website](https://alto-os.com/docs/embed-an-app) using React or plain JavaScript.
 - **Read more.** [User guides](https://alto-os.com/docs) · [How apps and files fit together](https://alto-os.com/docs/web-apps-as-files) · [API reference](https://alto-os.com/docs/app-sdk)
 
-**Your own server.** Signed out, your files stay in your browser. Signed in, they’re kept in Alto’s cloud, or on a server you run with [altod](packages/altod/README.md). altod is for one person for now, [without sharing, live sockets or notifications](packages/altod/README.md#what-it-doesnt-do-yet).
+**Your own server.** Signed out, boards in Canvas and Stickies are drafts in Alto’s cloud, deleted 24 hours after they were last open. Other files stay in your browser. Signed in, they’re kept in Alto’s cloud, or on a server you run with [altod](packages/altod/README.md). altod is for one person for now, [without sharing, live sockets or notifications](packages/altod/README.md#what-it-doesnt-do-yet).
 
 **AI** is optional. It runs on [your own key from an AI provider](https://alto-os.com/docs/ai-and-voice#add-your-first-key), who bills you for it.
 
@@ -26,7 +26,7 @@ pnpm dev
 
 Open [Alto](http://localhost:10031) or [the docs](http://localhost:10031/docs). To open apps, also run `pnpm sandbox` in a second terminal. It serves the sandbox on port 10032.
 
-Signing in to a local Alto works for the team only for now. Signed out, you can add Canvas and Stickies from Explore. Their data stays in this browser.
+Signing in to a local Alto works for the team only for now. Signed out, you can add Canvas and Stickies from Explore. Their boards are drafts in your local cloud, deleted 24 hours after they were last open.
 
 ### Run one app
 

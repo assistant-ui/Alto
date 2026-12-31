@@ -8,7 +8,7 @@ import { alto, type LiveWorker } from "@alto-os/sdk";
 import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
 import { type Gap, gapAfter, gapIndex, gapKey, gapOf } from "alto-ui/gap";
-import { shortcutKey } from "alto-ui/keys";
+import { composing, shortcutKey } from "alto-ui/keys";
 import { Toasts } from "alto-ui/kit/toasts";
 import { Waiting } from "alto-ui/kit/waiting";
 import { carryCaret } from "alto-ui/lay-blocks";
@@ -20,7 +20,7 @@ import { keepScroll } from "alto-ui/places";
 import { RefusedWords } from "alto-ui/unsaved";
 import { useRefusedWords } from "alto-ui/use-refused-words";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
@@ -34,7 +34,7 @@ import { DocOutline, type DocOutlineHeading } from "./base/doc-outline";
 import { DocTopBar } from "./base/doc-top-bar";
 import { caretIn, wordsIn } from "./base/shared/doc-editable";
 import { pasteList } from "./paste-list";
-
+import { afterEdit, undoEdit, type Step } from "./undo";
 
 /** This page's edits the file hasn't answered yet, made in the document as the file has it. */
 function optimistic(draft: State, command: Statewire.Command<Commands>) {
@@ -84,8 +84,8 @@ function Doc({ worker }: { worker: LiveWorker }) {
   const [refused, setRefused] = useState({ times: 0, block: "" });
   const [outline, setOutline] = useState(true);
   const roomy = useWide();
-  /** The list just pasted, until the next edit here, and the paragraph under it that has the caret: Undo there takes the list out. */
-  const pasted = useRef<{ list: Block[]; under: EventTarget }>(undefined);
+  /** A pasted list or consecutive deletes, until the next other edit here. Typing has its own Undo in the fields. */
+  const steps = useRef<Step[]>([]);
   useLayoutEffect(() => (state ? keepScroll(worker.id, document.querySelector(".os-doc-page")!) : undefined), [!state, refused.times]);
   useLayoutEffect(() => {
     if (refused.block) document.querySelector(`[data-doc-block="${refused.block}"]`)?.scrollIntoView({ block: "nearest" });
@@ -131,6 +131,24 @@ function Doc({ worker }: { worker: LiveWorker }) {
     // Not where an edit made here in the same draw has already put it in another block.
     if (to && to.id !== caret.id && (at ?? caret).id === caret.id) putCaret(to);
   });
+  const undo = useEffectEvent((event: KeyboardEvent) => {
+    const last = steps.current.at(-1);
+    if (!last || !state || !canEdit || event.defaultPrevented || composing(event)) return;
+    if (shortcutKey(event) !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || target instanceof HTMLInputElement || (target !== document.body && !page.current?.contains(target))) return;
+    if ("under" in last && target !== last.under) return;
+    // Consume even a stale delete. Falling through to the field would take back earlier typing.
+    event.preventDefault();
+    steps.current.pop();
+    const edit = undoEdit(last, state.blocks);
+    if (edit) send(edit, steps.current);
+  });
+  // A menu or a remote change can remove the focused cell, leaving the keyboard on the body.
+  useEffect(() => {
+    document.addEventListener("keydown", undo);
+    return () => document.removeEventListener("keydown", undo);
+  }, []);
   // A document with nothing in it yet starts with the name its file was given, in New say.
   const shown = useRef(state);
   shown.current = state;
@@ -153,7 +171,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
    * Sends the file an edit. One it would refuse (a block too long) is never made here, and says why. What was typed or
    * pasted stays on the page until a block's text changes, so the editor is drawn again from the file's blocks.
    */
-  function send(raw: Edit) {
+  function send(raw: Edit, history: Step[] = []) {
     let edit: Edit;
     try {
       edit = readEdit(raw, state!);
@@ -162,17 +180,14 @@ function Doc({ worker }: { worker: LiveWorker }) {
       return setProblem(errorText(e));
     }
     if (!Object.keys(edit).length) return;
+    steps.current = history;
     sending
       .add(commands.edit(edit))
       .then(
         () => setProblem(undefined),
         (e: unknown) => {
           const written: Record<string, string> = {};
-          for (const block of edit.put ?? []) {
-            // Splitting a paragraph adds no new words.
-            if (block.text !== undefined && edit.from?.some((before) => before.text?.includes(block.text!))) continue;
-            written[block.id] = block.rows?.map((row) => row.join("\t")).join("\n") ?? block.text ?? "";
-          }
+          for (const block of edit.put ?? []) written[block.id] = block.rows?.map((row) => row.join("\t")).join("\n") ?? block.text ?? "";
           if (edit.title !== undefined) written["$title"] = edit.title;
           words.add(e, written);
           setProblem(errorText(e));
@@ -193,19 +208,9 @@ function Doc({ worker }: { worker: LiveWorker }) {
     if (!list || visible.length + list.length > MAX.blocks) return;
     event.preventDefault();
     // Leave the paragraph under the caret. A concurrent edit to it should survive the paste.
-    send({ ...diff(blocks, [...visible.slice(0, index), ...list, ...visible.slice(index)]), ...(!blocks.length && { from: START }) });
-    pasted.current = { list, under: target };
+    send({ ...diff(blocks, [...visible.slice(0, index), ...list, ...visible.slice(index)]), ...(!blocks.length && { from: START }) }, [{ list, under: target }]);
     // A long list moves the caret's paragraph out of sight.
     requestAnimationFrame(() => target.scrollIntoView({ block: "nearest" }));
-  }
-  /** Undo in a block (alto-ui/own-undo) doesn't know the paste: it would take back what was typed before it. What someone else changed stays. */
-  function undoPaste(event: React.KeyboardEvent) {
-    if (shortcutKey(event) !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.target !== pasted.current?.under) return;
-    const from = pasted.current.list.filter((b) => JSON.stringify(state!.blocks[b.id]) === JSON.stringify(b));
-    pasted.current = undefined;
-    if (!from.length) return;
-    event.preventDefault();
-    send({ remove: from.map((b) => b.id), from });
   }
 
   /** The first words that come in after somebody took the block away: a block of this person's own takes them, where it was. */
@@ -229,9 +234,9 @@ function Doc({ worker }: { worker: LiveWorker }) {
       key={refused.times}
       value={visible}
       onChange={(next) => {
-        pasted.current = undefined;
+        const edit = diff(blocks, next);
         // START has the same id for everyone: two who begin an empty document at once write in one block, each from nothing.
-        send({ ...diff(blocks, next), ...(!blocks.length && { from: START }) });
+        send({ ...edit, ...(!blocks.length && { from: START }) }, afterEdit(steps.current, blocks, edit));
       }}
       title={state.title}
       onTitleChange={(title) => send({ title: oneLine(title), titleFrom: state.title })}
@@ -256,7 +261,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
     />
   );
   return (
-    <div ref={page} tabIndex={-1} className="os-root docs" onPasteCapture={fillGap} onPaste={paste} onKeyDownCapture={fillGap} onKeyDown={undoPaste}>
+    <div ref={page} tabIndex={-1} className="os-root docs" onPasteCapture={fillGap} onPaste={paste} onKeyDownCapture={fillGap}>
       <Toasts connection={connection} canEdit={canEdit} toasts={[]} onClose={() => {}} />
       <MovedCaret />
       {editor}

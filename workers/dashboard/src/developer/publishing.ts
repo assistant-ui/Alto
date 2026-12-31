@@ -1,7 +1,7 @@
 import type { PublishedApp, Publishing } from "../../../cloud/apps/publishing/mint";
 import type { InstalledApp } from "../apps/records/model";
 import { accountNow } from "../account/session";
-import { cloudJson } from "../platform/cloud/request";
+import { cloudJson, readSoon } from "../platform/cloud/request";
 import { dropCloudTreeCache } from "../files/listing/cloud-cache";
 
 /** What the person published on alto.town, and under which name (workers/cloud/apps/publishing/mint.ts). */
@@ -31,4 +31,10 @@ export async function publishApp(as: string, bytes: Uint8Array, app: { app: stri
   return now;
 }
 
-export const unpublishApp = (as: string, slug: string): Promise<Publishing> => cloudJson(`/publish?${new URLSearchParams({ as, app: slug })}`, { method: "DELETE" });
+/** Takes the published app `slug` down. An error after which it has no page is one that only lost the answer: it is down. */
+export const unpublishApp = (as: string, slug: string): Promise<Publishing> =>
+  cloudJson<Publishing>(`/publish?${new URLSearchParams({ as, app: slug })}`, { method: "DELETE" }).catch(async (e: unknown) => {
+    const now = await readSoon<Publishing>("/publish").catch(() => undefined);
+    if (now?.user !== as || now.apps.some((a) => a.slug === slug && a.page)) throw e;
+    return now;
+  });

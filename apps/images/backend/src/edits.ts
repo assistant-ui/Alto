@@ -14,7 +14,7 @@ const GONE = MOST.strokes + MOST.marks;
 
 export class Edits {
   readonly #sql: Sql;
-  /** The original that is shown: all but prune is about it. */
+  /** The original that open or start named last: all but prune and whose is about it. */
   #of = "";
 
   constructor(sql: Sql) {
@@ -33,7 +33,7 @@ export class Edits {
     sql(`CREATE TABLE IF NOT EXISTS drawn (id INTEGER PRIMARY KEY CHECK (id = 1), rev TEXT NOT NULL, data TEXT NOT NULL)`);
   }
 
-  /** Goes on with the original that is shown: how large it is, and its look. Undefined before there is one. */
+  /** Goes on with this original: how large it is, and its look. Undefined before there is one. */
   open(of: string | undefined): { full: Size; look: Look } | undefined {
     this.#of = of ?? "";
     const [row] = this.#sql(`SELECT w, h, look FROM sheets WHERE of = ?`, this.#of);
@@ -48,6 +48,10 @@ export class Edits {
   prune(here: string[]) {
     const all = here.map(() => "?").join();
     for (const table of ["sheets", "things"]) this.#sql(`DELETE FROM ${table} WHERE of NOT IN (${all})`, ...here);
+  }
+  /** The original that one of the things is on. */
+  whose(id: unknown): string | undefined {
+    return this.#sql(`SELECT of FROM things WHERE id = ?`, String(id))[0]?.of as string | undefined;
   }
   look(look: Look) {
     this.#sql(`UPDATE sheets SET look = ? WHERE of = ?`, JSON.stringify(look), this.#of);

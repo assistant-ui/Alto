@@ -266,7 +266,7 @@ const peopleOf = (board: Attached, signal?: AbortSignal): Promise<Names | undefi
 
 const positionKey = (board: Attached) => board.client.identity.agent ?? "member";
 
-/** What a lane row is about, as the board's open names its items (apps/board/src/engine/open.ts idOf). */
+/** What a lane row is about, as the board's open names its items (apps/inbox/src/engine/open.ts idOf). */
 const rowId = (e: Pick<BoardEvent, "type" | "task" | "data">): string | undefined => {
   const data = (e.data ?? {}) as { step?: string; message?: { id?: string } };
   if (e.type === "step.outcome") return `${e.task}:${data.step}`;

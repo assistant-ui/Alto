@@ -44,7 +44,7 @@ const KEEP_LISTS = 40;
 const KEEP_MESSAGES = 500;
 const MAX_KEPT_CHARS = 2_000_000;
 /** What a kept message's key starts with. A message kept is not read again, so what changes in one takes a new version here. */
-const MESSAGES = "message:v3";
+const MESSAGES = "message:v4";
 
 export class Mail extends DurableObject {
   #sql = (() => {

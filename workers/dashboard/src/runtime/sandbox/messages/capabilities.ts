@@ -1,4 +1,5 @@
 import type { FramePorts } from "./ports";
+import type { Hold } from "../frame-build";
 import type { InstalledApp } from "../../../apps/records/model";
 import { CloudError } from "../../../platform/cloud/request";
 import { loadAccount } from "../../../account/session";
@@ -29,7 +30,7 @@ export function frameCapabilities({ appId, liveFile, started, currentApp, seen, 
   seen: Promise<void>;
   shownYet(): Promise<boolean>;
   showing(act: () => void): Promise<void>;
-  hold?: () => () => void;
+  hold?: Hold;
   canRestart: boolean;
   ports: FramePorts;
 }) {
@@ -64,7 +65,7 @@ export function frameCapabilities({ appId, liveFile, started, currentApp, seen, 
           onNotConfigured: () => askToSetUpAi(a),
           onOtherProvider: async () => (await shownYet()) && askInstead(a),
           onOverLimit: () => askToRaiseLimit(a),
-          hold,
+          hold: hold && (() => hold("ai")),
           ended: () => {
             answered();
             ended();

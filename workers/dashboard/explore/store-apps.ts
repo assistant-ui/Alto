@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Plugin } from "vite";
-import { searchName } from "../former-names.ts";
+import { otherWords } from "../search-names.ts";
 import { TEAM_ONLY_DIRS } from "../team-apps.ts";
 import { STORE_NAME } from "../src/name.ts";
 import { LANGUAGES } from "./strings.ts";
@@ -69,7 +69,7 @@ export function storeApps(files = false): Plugin {
       if (id !== "\0" + ID) return;
       this.addWatchFile(catalog);
       const { apps } = JSON.parse(readFileSync(catalog, "utf8")) as { apps: { id: string; name: string; category: string; description: string; needs?: string; publisher: string; feed: string; icon?: string }[] };
-      const listed = apps.filter(({ feed }) => !TEAM_ONLY_DIRS.has(feed.split("/")[0]!)).map(({ id, name, category, description, needs, publisher, feed, icon }) => ({ name, did: id, finds: searchName(name, id), category, description, needs, publisher, apis: apis(feed), icon }));
+      const listed = apps.filter(({ feed }) => !TEAM_ONLY_DIRS.has(feed.split("/")[0]!)).map(({ id, name, category, description, needs, publisher, feed, icon }) => ({ name, did: id, finds: otherWords(id), category, description, needs, publisher, apis: apis(feed), icon }));
       all = [...listed, ...Object.entries(SOON).map(soon)].map(({ icon, ...app }) => {
         const file = icon && iconFile(icon);
         if (!file || !existsSync(file)) return app;

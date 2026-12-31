@@ -2,7 +2,7 @@
 // account, which decides (workers/cloud/agents/assistant-files.ts); here Alto asks them, in its own words and once for each message at most, whether for a call in a file or for an app made from what was read (offers.ts Said).
 // Before a call takes away what people wrote it asks as well, each time, or once for all of the message. That is kept nowhere.
 // In doubt it is a no.
-import type { AssistantTool, Loss } from "../../../../../packages/sdk/src/experimental-assistant";
+import { SAID_NO, type AssistantTool, type Loss } from "../../../../../packages/sdk/src/experimental-assistant";
 import type { AssistantAsk, AssistantGrants, AssistantMay } from "../../../../cloud/agents/assistant-files";
 import { accountResource } from "../../account/account-resource";
 import { getLiveFile } from "../../files/livefile/records";
@@ -20,7 +20,6 @@ export const onFileGrantsChanged = kept.onChanged;
 export const forgetFileGrant = (what: { file: string } | { app: string }): Promise<unknown> => kept.change("", { method: "DELETE", body: JSON.stringify(what) }, (now) => !("file" in what ? now.files[what.file] : now.apps[what.app]));
 
 export const CANT_CHECK = "Alto can't check right now whether the person allows this. They can try again in a moment.";
-const SAID_NO = "The person said no. Don't try again before their next message.";
 const ASKED = "The person was asked something already for this message. Say what else you would do, and go on once they write again.";
 const OUTSIDE_NEXT = "The person let you work in this file. This step goes beyond it or can't be taken back, so they are asked about it on its own: say what you would do, and do it once they write again.";
 

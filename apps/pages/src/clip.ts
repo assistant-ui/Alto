@@ -11,18 +11,25 @@ import {
   SANDBOX as SANDBOX_LIMITS,
   type SandboxFile,
 } from "../../shared/sandbox/files";
-import { appPage, block, CODES, GRID, gridRows, gridText, inlineText, lineBreaks, linkEnd, LISTS, MAX, mediaOf, mediaText, sandboxFiles, sandboxText, SOLIDS, tableRows, tableText, type Block, type Cell, type Kind, type Media } from "../shared/doc";
+import { appPage, block, CODES, GRID, gridRows, gridText, inlineText, lineBreaks, linkEnd, LISTS, MAX, mediaOf, mediaText, numbered, sandboxFiles, sandboxText, SOLIDS, startOf, tableRows, tableText, type Block, type Cell, type Kind, type Media } from "../shared/doc";
 import { BIT, ESCAPED_NUMBER, fromMarkdown, isTag, linkOf, OPENING_NUMBER, plain, slice, toMarkdown, type Color, type Run } from "../shared/inline";
 
 /** A block with no id yet. */
 export type Loose = Omit<Block, "id">;
 
-const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number } = {}): Loose => ({
+const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number; start?: number } = {}): Loose => ({
   kind,
   text: kind === "divider" ? "" : CODES.includes(kind) || SOLIDS.includes(kind) ? plain(runs) : toMarkdown(runs),
   ...(kind === "todo" && more.checked && { checked: true as const }),
   ...(LISTS.includes(kind) && more.indent && { indent: Math.min(more.indent, MAX.indent) }),
+  ...(kind === "number" && startOf(more.start) !== undefined && { start: more.start }),
 });
+
+/** Blocks that came in, with a number (`start`) on the first row of a list alone. */
+export function firstNumbers(blocks: Loose[]): Loose[] {
+  const rows = numbered(blocks);
+  return blocks.map(({ start, ...b }, i) => (start === undefined || rows[i]?.n !== rows[i]?.from ? b : { ...b, start }));
+}
 
 const FENCE = /^(\s*)(`{3,})[^`]*$/;
 /** A sandbox fence can name a language, one word, before the word sandbox and a file path after it. Any other title is plain code's. */
@@ -275,7 +282,7 @@ function escapeItemLine(line: string) {
 }
 
 /** Lines as one block, or as several where one can't hold them all: `rest` is what the others are. */
-function held(kind: Kind, lines: string[], rest: Kind, more?: { checked?: boolean; indent?: number }): Loose[] {
+function held(kind: Kind, lines: string[], rest: Kind, more?: { checked?: boolean; indent?: number; start?: number }): Loose[] {
   const numbers = kind === "quote" ? "each" : LISTS.includes(kind) ? "first" : undefined;
   const whole = loose(kind, fromMarkdown(lines.join("\n"), { numbers }), more);
   if (whole.text.length <= MAX.text || lines.length === 1) return [whole];
@@ -360,6 +367,8 @@ export function fromText(text: string, inLines = false): Loose[] {
   /** Whether line `i`, set in as `line`, ends the list item above it. A heading, quote or picture there is the item's words. */
   const leavesItem = (i: number, line: string) =>
     startsTable(i) || (/^\s*(?:```|\$\$)/.test(line) ? opens(i) : endsItem(line) && !FULL_DATE.test(line.trimStart()));
+  /** The rows that are open since one with a long marker (WIDE), each with the column its text is in. toText sets those under them in with a tab and spaces. */
+  const wide: { depth: number; text: number }[] = [];
   let previous: { row: RegExpExecArray; end: number } | undefined;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
@@ -472,7 +481,12 @@ export function fromText(text: string, inLines = false): Loose[] {
         }
       }
       previous = { row, end: j };
-      const more = { checked: row[4]?.toLowerCase() === "x", indent: Math.floor(indent.length / 2) };
+      const at = columns(row[1]!);
+      while (wide.length && (at < wide.at(-1)!.text || !LISTS.includes(out.at(-1)!.kind))) wide.pop();
+      const over = row[1]!.startsWith("\t ") ? wide.at(-1) : undefined;
+      const depth = over ? over.depth + 1 + Math.ceil((at - over.text) / 2) : Math.floor(indent.length / 2);
+      if (over || width > WIDE) wide.push({ depth, text: at + width });
+      const more = { checked: row[4]?.toLowerCase() === "x", indent: depth, start: Number(row[3]) };
       for (const made of held(kind, words, "text", more)) add(made, i);
       i = j - 1;
     } else if (quote) {
@@ -483,7 +497,7 @@ export function fromText(text: string, inLines = false): Loose[] {
       i = j - 1;
     } else add(loose("text", fromMarkdown(trimParagraph(paragraph(line, "read")), {})), i);
   }
-  return out;
+  return firstNumbers(out);
 }
 
 const PREFIX: Record<Kind, string> = { text: "", h1: "# ", h2: "## ", h3: "### ", bullet: "- ", number: "1. ", todo: "- [ ] ", quote: "> ", callout: "", code: "", math: "", sandbox: "", app: "", grid: "", example: "", media: "", table: "", divider: "---" };
@@ -491,12 +505,15 @@ const PREFIX: Record<Kind, string> = { text: "", h1: "# ", h2: "## ", h3: "### "
 /** A table as Markdown: its headings between bars, a line of dashes, and a line a row. */
 const tableMarkdown = (rows: string[][]) => [rows[0]!, rows[0]!.map(() => "---"), ...rows.slice(1)].map((row, i) => `| ${row.map((cell) => (i === 1 ? cell : toCell(cell))).join(" | ")} |`).join("\n");
 
+/** The longest marker a tab reaches past ("99. "). Under a longer one, rows are set in to its text with a tab and spaces, and read back by that. */
+const WIDE = 4;
+
 /** A single backslash already in the file must survive the block's number escape on import. */
 const protectNumber = (text: string) => text.replace(ESCAPED_NUMBER, "$1\\\\.");
 
 /** A selection can omit parents. Measure each row from its nearest remaining parent, so siblings stay level. */
-function listIndents(blocks: Loose[]): string[] {
-  const open: { depth: number; indent: string; numbered: boolean }[] = [];
+function listIndents(blocks: Loose[], markers: string[]): string[] {
+  const open: { depth: number; indent: string; numbered: boolean; width: number; wide: boolean }[] = [];
   let base = 0;
   return blocks.map((b, i) => {
     if (!LISTS.includes(b.kind)) {
@@ -518,9 +535,9 @@ function listIndents(blocks: Loose[]): string[] {
       const gap = Math.min(depth - parent.depth, parent.numbered ? 3 : 2);
       // Two spaces fall short of "1. ". A leading tab spans four columns but counts as one level on import.
       indent =
-        parent.numbered && gap === 1 ? "\t" + parent.indent : parent.indent + "  ".repeat(gap);
+        parent.wide ? "\t" + " ".repeat(columns(parent.indent) + parent.width - 4 + [0, 2, 3][gap - 1]!) : parent.numbered && gap === 1 ? "\t" + parent.indent : parent.indent + "  ".repeat(gap);
     }
-    open.push({ depth, indent, numbered: b.kind === "number" });
+    open.push({ depth, indent, numbered: b.kind === "number", width: b.kind === "number" ? markers[i]!.length : 2, wide: !!parent?.wide || (b.kind === "number" && markers[i]!.length > WIDE) });
     return indent;
   });
 }
@@ -532,9 +549,14 @@ function lineByLine(text: string): string {
   return plain(runs).split("\n").map((words) => toMarkdown(slice(runs, at, (at += words.length + 1) - 1))).join("\n");
 }
 
-/** Blocks as Markdown, with one blank line between blocks, two between grids and none between list items. */
+/** Blocks as Markdown, with one blank line between blocks, two between grids and none between list items, but before a list inside or after them that starts at another number than 1. */
 export function toText(blocks: Loose[]): string {
-  const indents = listIndents(blocks);
+  // A list that starts at 1 is a "1. " a row, which Markdown counts on from.
+  const rows = numbered(blocks);
+  const markers = rows.map((row, i) => (row && row.from !== 1 ? `${Math.min(row.n, 999_999_999)}. ` : PREFIX[blocks[i]!.kind]));
+  const indents = listIndents(blocks, markers);
+  /** Only a list that starts at 1 can follow a line of words: before another's first row goes a blank line. */
+  const starts = (row: (typeof rows)[number]) => !!row && row.n === row.from && row.n !== 1;
   return blocks
     .map((b, i) => {
       const indent = indents[i]!;
@@ -545,7 +567,7 @@ export function toText(blocks: Loose[]): string {
       } else if (LISTS.includes(b.kind)) {
         text = protectNumber(text).replace(
           /\n([^\n]*)/g,
-          (_, line: string) => `\n${indent}${b.kind === "number" ? "   " : "  "}${escapeItemLine(line)}`,
+          (_, line: string) => `\n${indent}${b.kind === "number" ? " ".repeat(markers[i]!.length) : "  "}${escapeItemLine(line)}`,
         );
         if (b.kind !== "todo") text = text.replace(/^([^\S\n]*)(\[[ \txX]\])(?=\s|$)/, "$1\\$2");
         if (b.kind === "bullet") text = bulletText(text, "write");
@@ -558,10 +580,10 @@ export function toText(blocks: Loose[]): string {
       }
       // A sandbox is fences that say so (sandboxFences), which this app reads back as one and any other reads as code.
       // A callout is GitHub's note: a quote whose first line says so. Math is its LaTeX between lines of two dollar signs.
-      const line = b.kind === "callout" ? `> [!${NOTES.find(([, color]) => color === b.color)?.[0] ?? "NOTE"}]\n> ${text}` : b.kind === "math" ? `$$\n${mathText(b.text, "write")}\n$$` : b.kind === "table" ? tableMarkdown(rowsOf(b.text)) : b.kind === "sandbox" ? sandboxFences(filesOf(b.text)) : b.kind === "media" ? mediaMarkdown(b.text) : b.kind === "app" ? fenced(b.text, "app") : b.kind === "example" ? fenced(b.text, "tsx example") : b.kind === "grid" ? gridIn(b.text).map((row) => row.map((c) => fenced(c.html, `html grid ${c.name}`.trim())).join("\n")).join("\n\n") : CODES.includes(b.kind) ? fenced(b.text) : indent + (b.checked ? "- [x] " : PREFIX[b.kind]) + text;
+      const line = b.kind === "callout" ? `> [!${NOTES.find(([, color]) => color === b.color)?.[0] ?? "NOTE"}]\n> ${text}` : b.kind === "math" ? `$$\n${mathText(b.text, "write")}\n$$` : b.kind === "table" ? tableMarkdown(rowsOf(b.text)) : b.kind === "sandbox" ? sandboxFences(filesOf(b.text)) : b.kind === "media" ? mediaMarkdown(b.text) : b.kind === "app" ? fenced(b.text, "app") : b.kind === "example" ? fenced(b.text, "tsx example") : b.kind === "grid" ? gridIn(b.text).map((row) => row.map((c) => fenced(c.html, `html grid ${c.name}`.trim())).join("\n")).join("\n\n") : CODES.includes(b.kind) ? fenced(b.text) : indent + (b.checked ? "- [x] " : markers[i]) + text;
       const next = blocks[i + 1];
       if (b.kind === "grid" && next?.kind === "grid") return line + "\n\n\n";
-      return line + (!next ? "" : LISTS.includes(b.kind) && LISTS.includes(next.kind) ? "\n" : "\n\n");
+      return line + (!next ? "" : LISTS.includes(b.kind) && LISTS.includes(next.kind) && !starts(rows[i + 1]) ? "\n" : "\n\n");
     })
     .join("");
 }
@@ -602,7 +624,8 @@ export function toHtml(blocks: Loose[]): string {
   const shut = (depth: number) => {
     while (open.length > depth) out += `</li></${open.pop()}>`;
   };
-  for (const b of blocks) {
+  const rows = numbered(blocks);
+  for (const [i, b] of blocks.entries()) {
     if (LISTS.includes(b.kind)) {
       const tag = b.kind === "number" ? "ol" : "ul";
       const indent = b.indent ?? 0;
@@ -617,7 +640,7 @@ export function toHtml(blocks: Loose[]): string {
           out += '<ul><li style="list-style:none">';
         }
         open.push(tag);
-        out += `<${tag}>`;
+        out += rows[i] && rows[i].n !== 1 ? `<ol start="${rows[i].n}">` : `<${tag}>`;
       }
       out += `<li>${b.kind === "todo" ? `<input type="checkbox"${b.checked ? " checked" : ""} disabled> ` : ""}${inlineHtml(b)}`;
       continue;
@@ -645,16 +668,11 @@ export const toPlain = (blocks: Loose[]) => plainBlocks(blocks, (rows) => format
 
 /** Blocks as plain text, a line each: no marks on the words, a list's rows with a dot, their number or a box, set in as they are. */
 function plainBlocks(blocks: Loose[], writeTable: (rows: string[][]) => string): string {
-  /** The number the next numbered row gets, for each depth. */
-  const counts: number[] = [];
+  const rows = numbered(blocks);
   return blocks
-    .map((b) => {
+    .map((b, i) => {
       const depth = b.indent ?? 0;
-      if (b.kind === "number") {
-        counts[depth] = (counts[depth] ?? 0) + 1;
-        counts.length = depth + 1;
-      } else counts.length = LISTS.includes(b.kind) ? Math.min(counts.length, depth) : 0;
-      const mark = b.kind === "bullet" ? "\u2022 " : b.kind === "number" ? `${counts[depth]}. ` : b.kind === "todo" ? (b.checked ? "[x] " : "[ ] ") : "";
+      const mark = b.kind === "bullet" ? "\u2022 " : b.kind === "number" ? `${rows[i]!.n}. ` : b.kind === "todo" ? (b.checked ? "[x] " : "[ ] ") : "";
       if (b.kind === "table") return writeTable(rowsOf(b.text));
       // A sandbox's files are their text, one after another, each under its path where there are several.
       if (b.kind === "sandbox") return filesOf(b.text).map((f, _, all) => (all.length > 1 ? `${f.path}\n${f.text}` : f.text)).join("\n\n");

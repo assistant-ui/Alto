@@ -1,7 +1,7 @@
 // AppRunner: the Durable Object that runs one LiveWorker (a file of an app): its version gate, facet, sharing,
 // no-sign-in paths, connections, agents, blobs and storage. Moved out of worker.ts as it was.
 import { cut } from "../../../../packages/protocol/src/cut";
-import { GUEST_READ_MOST, GUEST_READING_ROWS, guestBudget, guestCarried, guestMessagesMs, guestShort, guestExit, guestFacet, guestRows, guestRequest, guestTaken, guestUnheard, guestUnsaidCpu, type GuestAccount, type GuestEnded } from "../../files/guests/account";
+import { GUEST_READ_MOST, GUEST_READING_ROWS, GUEST_CPU_SLACK_MS, GUEST_LOST_SLACK_MS, guestBudget, guestMessagesMs, guestExit, guestFacet, guestRows, guestRequest, guestTaken, guestUnheard, guestUnsaidCpu, type GuestAccount, type GuestEnded } from "../../files/guests/account";
 import { pendingIndex, type Entry } from "../../files/drive/pending-index";
 import { appRunner, appStore, keptDid, publicDid, storageDid, type StorageDid } from "../../identity/did/did-alias";
 import { named } from "../../agents/sessions/agentbase";
@@ -52,6 +52,7 @@ import { SIG_PARAM, canonicalPath, signPath, signedUrlLifetime } from "../../ide
 import { drop, endable, isLongLived } from "../../platform/streams";
 import { cleanImage, cleanName } from "../../identity/auth/token";
 import { draftFail, fail, json } from "../../answers";
+import { SCREEN_ONLY } from "../../../../packages/protocol/src/screen-calls";
 import { shellOnlyCall } from "../../../../packages/protocol/src/shell-calls";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
 import { FileGone, Unreached, type AppFailed } from "./runner-errors";
@@ -76,6 +77,7 @@ import {
   isMcpPath,
   jsonBody,
   readsOnly,
+  screenAllows,
   signedOut,
   storageFull,
   withRole,
@@ -262,7 +264,7 @@ const GUEST_PAY_ROWS = 3;
 /** How long a draft's facet has for saying what it counted, or whether it is open, before it is ended. */
 const GUEST_ANSWER_MS = 5_000;
 const today = () => Math.floor(Date.now() / 86_400_000);
-/** What a draft's facet answers as it is attached: what it counted (nth, rows changed, messages, rows billed, ms its sockets' events ran, since when one runs that isn't in them), and what the one before left, whoever ended it (`overran`: the rows it was billed as it ended itself). */
+/** What a draft's facet answers as it is attached: what it counted (nth, rows changed, messages, rows billed, `busy` (GuestFacet), since when an event runs that isn't in it), and what the one before left, whoever ended it (`overran`: the rows it was billed as it ended itself). */
 type GuestAttached = { counts: [number, number, number, number, number?, number?]; overran?: number; ended?: { busy?: unknown; since?: unknown; nth?: unknown; rows?: unknown; writes?: unknown; heard?: unknown } };
 /** A guest's use of their draft is written down this often at most. */
 const GUEST_SEEN_MS = 10 * 60_000;
@@ -828,7 +830,9 @@ export class AppRunner extends DurableObject<Env> {
     await this.#upgrades.followFeeds(call.app);
     const refused = await this.#upgrades.gate(call, isOwner);
     if (refused) return refused;
-    if (!this.#running()!.backend?.classes.includes(meta.className)) {
+    const running = this.#running()!;
+    if (call.screen && !screenAllows(running, call.screen)) return fail("screen-call", SCREEN_ONLY, 403);
+    if (!running.backend?.classes.includes(meta.className)) {
       return fail("no-class", `This app's backend has no class ${meta.className}.`, 404);
     }
     // The file's MCP server (alto.mcp): /mcp is the platform's. The runtime hands it to the
@@ -836,7 +840,7 @@ export class AppRunner extends DurableObject<Env> {
     // Every spelling of that first segment, and what is under it, is the platform's too: only /mcp itself, in a
     // build that declares it, goes on; nothing reaches fetch() there.
     if (target.call === undefined && (isMcpPath(target.path) || target.path === "/agent")) {
-      const mcp = this.#running()!.mcp === true;
+      const mcp = running.mcp === true;
       if (isMcpPath(target.path) && !(mcp && target.path === "/mcp")) return fail("no-mcp", "This app serves no MCP here (alto.mcp, at /mcp).", 404);
       if (target.path === "/agent" && mcp) {
         if (request.method !== "GET") return fail("method", "GET.", 405);
@@ -1151,8 +1155,7 @@ export class AppRunner extends DurableObject<Env> {
       const day = today();
       // A new day begins with nothing spent; what is awake, and until when it is paid for, goes on.
       const fresh = (of: GuestAccount | undefined): GuestAccount => (of?.day === day ? of : { day, state: "open", spent: 0, left: 0, asked: 0, items: of?.items ?? 0, full: of?.full, paid: of?.paid, facet: of?.facet,
-        // What was paid and not yet heard of (platformGuestSeen) is heard of on the new day.
-        ...(of?.cpu && { cpu: guestCarried(of) }), ...(of?.facet && of.build !== undefined && { build: of.build, builds: 1 }) });
+        ...(of?.facet && of.build !== undefined && { build: of.build, builds: 1 }) });
       const a = fresh(was);
       const start = was?.day === day ? 0 : GUEST_COST.start;
       const { want, least } = guestRequest(a, start, extra);
@@ -1239,7 +1242,7 @@ export class AppRunner extends DurableObject<Env> {
       return await run();
     } finally {
       const alone = !others && nth === this.#guestBegun;
-      const ms = Math.max(0, this.#guestCalls.end() - (alone ? GUEST_COST.requestMs : 0)) + (bytes / 1024) * GUEST_COST.kbMs;
+      const ms = Math.max(0, this.#guestCalls.end() - (alone ? GUEST_COST.requestMs : 0)) + (bytes / 1024) * GUEST_COST.writesKbMs;
       if (ms > 0) {
         this.#guestSpend(ms * GUEST_COST.cpu, ms);
         this.#guestOver();
@@ -1466,7 +1469,7 @@ export class AppRunner extends DurableObject<Env> {
     const held = Math.max(0, a.left, computed);
     const lost = (a.lost ?? 0) + 1;
     // `asked`, too: it isn't what the draft uses, so it asks for no more because of it.
-    this.#guestAccountNow = { ...a, spent: a.spent + held, left: a.left - held, asked: a.asked + held, lost, cpu: (a.cpu ?? 0) + computed / GUEST_COST.cpu };
+    this.#guestAccountNow = { ...a, spent: a.spent + held, left: a.left - held, asked: a.asked + held, lost };
     log("guest-lost", { app: this.#meta()?.app, lost, dollars: held / 1e6 });
     // Once a day for each draft; its name makes it a case of nomOS's, one for all.
     if (lost === GUEST_COST.losses + 1) log("guest-lost-error", { message: `Drafts of people without an account lose their inner object more than ${GUEST_COST.losses} times a day with a page connected and no word why: somebody means to, or something of ours ends it` });
@@ -1483,7 +1486,7 @@ export class AppRunner extends DurableObject<Env> {
     if (!a || !isGuest(this.#meta()?.owner ?? "")) return;
     if (a.state !== "open") return this.#guestSpend(rows === undefined ? Math.max(GUEST_READ_MOST * GUEST_COST.row, computed) : rows * GUEST_COST.row + computed);
     const cost = rows === undefined ? Math.max(0, a.left, computed) : rows * GUEST_COST.row + computed;
-    this.#guestAccountNow = { ...a, spent: a.spent + cost, left: a.left - cost, more: a.more ? GUEST_COST.holdMost : GUEST_COST.holdMore, cpu: (a.cpu ?? 0) + computed / GUEST_COST.cpu };
+    this.#guestAccountNow = { ...a, spent: a.spent + cost, left: a.left - cost, more: a.more ? GUEST_COST.holdMost : GUEST_COST.holdMore };
     log("guest-command-large", { app: this.#meta()?.app, rows });
     // One it asked before this was for less.
     await this.#guestAsking;
@@ -1503,8 +1506,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * The facet `nth` reports cumulative counts of rows changed, messages heard and rows billed by Cloudflare.
-   * `busy` counts elapsed ms for socket events plus the estimated ms for each KB of message data.
-   * The runner adds the per-message estimate separately with `guestMessagesMs`.
+   * `busy` is GuestFacet's; the runner adds the per-message estimate separately with `guestMessagesMs`.
    * Reports can arrive by several routes. Late reports and reports from earlier facets add nothing.
    * Returns whether `nth` is the facet being counted.
    */
@@ -1539,41 +1541,29 @@ export class AppRunner extends DurableObject<Env> {
     return true;
   }
   /**
-   * Cloudflare's word of what the draft's app computed (Tail), some seconds or minutes after: `ms` more. It is paid for, as
-   * a request is. What was paid too little for is paid now, and we hear of it once a day for each draft: then a price of GUEST_COST is too low.
+   * Cloudflare's word of what the draft's app computed (Tail), some seconds or minutes after: `ms` more. The prices are
+   * higher than what was measured, so mostly nothing comes of it. Where one was too low, the difference is paid now, once,
+   * so the limit holds for what nobody measured, too; we hear of it, and again each time it is five times as much. A draft
+   * at rest (#guestDue) asks for nothing: what comes then counts as it is open again that day.
    * `full`: it logged that the draft is full, which is worth one note, not an error for each try.
    */
-  async platformGuestSeen(ms: unknown, full: unknown): Promise<void> {
-    let a = this.#guestAccount();
+  platformGuestSeen(ms: unknown, full: unknown): void {
+    const a = this.#guestAccount();
     if (!a || !isGuest(this.#meta()?.owner ?? "")) return;
     if (full === true && !a.full) {
       a.full = true;
       log("guest-full", { app: this.#meta()?.app });
     }
     if (typeof ms === "number" && ms > 0) a.real = (a.real ?? 0) + ms;
-    // The last word tends to come after its facet ended and what was left went back (#guestDue): it is only written down
-    // then, for the next opening to pay. Asked for now, it would lie here until the day is over.
-    if (!a.facet && !this.#attaching && !this.#appRuns() && (a.paid ?? 0) <= Date.now()) {
-      const short = guestShort(a);
-      if (short) this.#guestPaidShort(a, short);
-      const cost = GUEST_COST.told + short * GUEST_COST.cpu;
-      return this.#kv.put("guest-account", Object.assign(a, { spent: a.spent + cost, left: a.left - cost, cpu: (a.cpu ?? 0) + short }));
+    const short = (a.real ?? 0) - (a.cpu ?? 0);
+    if (!a.facet || short <= (a.lost || a.more ? GUEST_LOST_SLACK_MS : GUEST_CPU_SLACK_MS)) return this.#kv.put("guest-account", a);
+    a.over = (a.over ?? 0) + short;
+    if (a.over > 5 * (a.dear ?? 0)) {
+      a.dear = a.over;
+      log("guest-price-error", { message: "A draft of somebody without an account computed more than it paid for: a price of GUEST_COST is too low. The rest is paid now", app: this.#meta()?.app, ms: Math.round(a.real ?? 0), paid: Math.round(a.cpu ?? 0) });
     }
-    this.#guestSpend(GUEST_COST.told);
-    // The facet says what its messages were every few seconds alone: asked now, it may have paid already.
-    if (guestShort(a) && this.#attached && a.facet) await this.#guestCounted(GUEST_ANSWER_MS).catch(() => {});
-    a = this.#guestAccount();
-    if (!a || !isGuest(this.#meta()?.owner ?? "")) return;
-    const short = guestShort(a);
-    if (!short) return;
-    this.#guestPaidShort(a, short);
     this.#guestSpend(short * GUEST_COST.cpu, short);
     this.#guestOver();
-  }
-  /** Said once a day for each draft. */
-  #guestPaidShort(a: GuestAccount, short: number) {
-    if (!a.short) log("guest-price-error", { message: "A draft of somebody without an account computed more than it paid for: a price of GUEST_COST is too low. The rest is paid now", app: this.#meta()?.app, ms: Math.round(a.real ?? 0), paid: Math.round(a.cpu ?? 0) });
-    a.short = (a.short ?? 0) + short;
   }
   /** Counts what requests wrote, which no message tells of: after each, since a facet that ends takes its count with it. How many rows the facet changed. */
   async #guestCounted(ms?: number): Promise<number> {
@@ -2117,6 +2107,7 @@ export class AppRunner extends DurableObject<Env> {
   /** Ends the running facet, and the streams it answered (#cutStreams). */
   #endFacet(reason: string) {
     this.#ended++;
+    this.#stopped = true;
     try {
       this.ctx.facets.abort("app", new Error(reason));
     } catch {
@@ -2136,6 +2127,8 @@ export class AppRunner extends DurableObject<Env> {
 
   /** How often this runner ended its facet: a call sees whether another one did meanwhile (#withFacet). */
   #ended = 0;
+  /** It ended its facet, and none was attached since. */
+  #stopped = false;
 
   /**
    * The last resort for a facet that never stays attached (#withFacet): this whole object starts anew, as a deploy makes
@@ -2590,8 +2583,8 @@ export class AppRunner extends DurableObject<Env> {
     if (!this.#guestLoads(build)) throw new CallUnrun();
     this.#facetBuild = build;
     const facet = this.ctx.facets.get("app", async () => {
-      // The runtime starts the facet: on its own too, under a supervisor that attached the one before. This one has
-      // nothing attached yet. (It can also start again without asking here: runtime.ts FACET_UNATTACHED.)
+      // Cloudflare can ask for a new facet or ask again for one still running (#spoke). Attach on the next call either way.
+      // It can also restart a facet without asking here (runtime.ts FACET_UNATTACHED).
       this.#attached = false;
       const ended = this.#ended;
       this.#loadOpen = true;
@@ -2761,6 +2754,7 @@ export class AppRunner extends DurableObject<Env> {
           if (this.#ended !== ended) return;
         }
         this.#attached = true;
+        this.#stopped = false;
         if (this.#kv.get("sockets-until") === undefined) this.#lookLater();
         this.#limitsHeard(this.#limits(info));
         this.#sayLimits();
@@ -3014,7 +3008,7 @@ export class AppRunner extends DurableObject<Env> {
    */
   #noteChange() {
     // Only the facet running now, never one this would start or restart (#facet): the answer may still be streaming.
-    if (!this.#attached || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
+    if (!this.#spoke() || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
     void (async () => {
       const guest = isGuest(this.#meta()?.owner ?? "");
       const n: unknown = guest ? await this.#guestCounted() : await this.#withFacet((facet) => facet.__altoWrites());
@@ -3064,6 +3058,16 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
+   * Whether the facet whose word brought us here still runs, for a call back into it a moment later. Not only when it is
+   * attached: Cloudflare may have made this object anew under a facet that runs on, and asks for a running one's start
+   * again (#facetWith), which takes it for a new one. The call attaches it. One this object ended may have had a word on
+   * its way, and isn't started for that.
+   */
+  #spoke(): boolean {
+    return this.#attached || !this.#stopped;
+  }
+
+  /**
    * The facet's word that its sockets had many messages since the last (facet/platform.ts BUSY_MESSAGES). Cloudflare books
    * what an app puts off to a later turn, as Statewire does each change and cursor it sends on, on the last call that came
    * into the facet, and counts its computing limit (LIMITS.cpuMs) with it. The messages of a socket the app accepted
@@ -3078,7 +3082,7 @@ export class AppRunner extends DurableObject<Env> {
     if (this.#anewTimer !== undefined || this.#anewWaits) return;
     this.#anewTimer = setTimeout(() => {
       this.#anewTimer = undefined;
-      if (!this.#attached || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
+      if (!this.#spoke() || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
       this.#anewWaits = true;
       const done = () => void (this.#anewWaits = false);
       this.#withFacetNow((facet) => facet.__altoWrites()).then(done, done);
@@ -3104,7 +3108,7 @@ export class AppRunner extends DurableObject<Env> {
     this.#limitsTimer = setTimeout(() => {
       this.#limitsTimer = undefined;
       // Ended meanwhile: its next attach says them.
-      if (!this.#attached) return;
+      if (!this.#spoke()) return;
       const [limits, full, most] = [this.#limits(), this.#kv.get<string>("stored-full"), this.#kv.get<number>("guest-most")];
       this.#withFacet(async (facet) => {
         await facet.__altoFull(full);

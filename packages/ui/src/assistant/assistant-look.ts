@@ -5,6 +5,9 @@ import type { LogoMark } from "../kit/icons";
 import { ClaudeIconLogo, GeminiLogo, OpenaiLogo } from "../kit/logos";
 import { CLAUDE, GPT, modelNow } from "./models";
 import { change, kept } from "../storage/kept";
+import { KEPT } from "../storage/kept-names";
+import { ownKept } from "../storage/own-kept";
+import { markOf } from "../storage/as-seen";
 
 /**
  * The models it offers, by who makes them. Claude is Alto's own to call (CLAUDE).
@@ -56,16 +59,63 @@ export type AssistantLook = {
   wide?: number;
 };
 const KEY = "ask-alto";
-// `asks`: from when it could be set to change nothing. Whoever set that is asked about each change.
-const { asks, ...was } = kept<Partial<AssistantLook> & { asks?: boolean }>(KEY) ?? {};
-let look: AssistantLook = { ...was, model: MODELS.find((m) => m.id === modelNow(was.model ?? ""))?.id ?? "claude-sonnet-5-6", permission: was.permission ?? (asks ? "ask" : "safe") };
+/** What is kept. `approvals`: each person's `permission`, by their mark (chooser). The one without a name, and `asks` from before it, count only where they ask, for everybody, until somebody chooses. */
+type Look = Partial<AssistantLook> & { approvals?: Record<string, AssistantLook["permission"]>; asks?: boolean };
+// Whose page it is may change while it is open, or be known only later: what is approved goes with it.
+const own = ownKept({
+  left: () => over(),
+  known() {
+    coming = false;
+    const chosen = early;
+    over();
+    if (chosen) setAssistantLook({ permission: chosen });
+  },
+});
+/** What was chosen here before it was known who it is: it is theirs once it is. */
+let early: AssistantLook["permission"] | undefined;
+/** Somebody signed in to a page that was nobody's, and it isn't known yet who. */
+let coming = false;
+/** Who is signed in, as a mark; null for nobody, undefined until it is known. */
+const chooser = (who = own.who()): string | null | undefined => (coming || who === undefined ? undefined : who === "nobody" ? null : markOf(who));
+function lookKept(): AssistantLook {
+  const { asks, approvals, permission = asks ? "ask" : "safe", ...was } = kept<Look>(KEY) ?? {};
+  const mark = chooser();
+  // A word this build doesn't know asks.
+  const known = (word: unknown) => PERMISSIONS.find((p) => p.value === word)?.value ?? "ask";
+  // Not known yet, they may be anybody who chose here.
+  const strict = known(permission) === "ask" || (mark === undefined && Object.values(approvals ?? {}).some((word) => known(word) === "ask"));
+  return {
+    ...was,
+    model: MODELS.find((m) => m.id === modelNow(was.model ?? ""))?.id ?? "claude-sonnet-5-6",
+    // A word this build doesn't know: it thinks as long as it does by itself.
+    thinking: THINKING.find((t) => t.value === was.thinking)?.value,
+    permission: strict ? "ask" : known((mark && approvals?.[mark]) ?? "safe"),
+  };
+}
+let look = lookKept();
 const hear = new Set<() => void>();
+// Set in another window, it holds here too, for the next change of an answer that is under way. Where the card is stays each window's.
+function again() {
+  const { model, thinking, permission } = lookKept();
+  look = { ...look, model, thinking, permission };
+  for (const fn of [...hear]) fn();
+}
+const over = () => ((early = undefined), again());
+addEventListener("storage", (e: StorageEvent) => void (e.key === KEPT + KEY && e.newValue !== null && again()));
+// What was chosen signed out ends as somebody signs in, before it is known who.
+addEventListener("message", (e: MessageEvent) => {
+  if (e.data?.type !== "alto:signed-in") return;
+  coming = own.who() === "nobody";
+  over();
+});
 
 export const assistantLook = (): AssistantLook => look;
 export function setAssistantLook(to: Partial<AssistantLook>) {
   look = { ...look, ...to };
   // Only what was set here: another window may have set the rest since.
-  change<Partial<AssistantLook>>(KEY, (was) => ({ ...was, ...to }));
+  if (to.permission && chooser() === undefined) early = to.permission;
+  const mark = to.permission && chooser();
+  change<Look>(KEY, (was) => ({ ...was, ...to, ...(mark && { permission: undefined, asks: undefined, approvals: { ...was?.approvals, [mark]: to.permission! } }) }));
   for (const fn of [...hear]) fn();
 }
 export const useAssistantLook = (): AssistantLook =>

@@ -37,13 +37,13 @@ function replaying(step: Step, back: boolean, sheet: { cells: Cells; moves: Move
     const since = movesSince(sheet.moves, step.n);
     if (!since) return { problem: "Rows have moved too many times since that change for its cells to be found again." };
     // Each cell where it is now, its formula reading the cells it read; only the ones still as the step left them.
-    const follow = (cell: Cell | null | undefined) => (cell ? { ...cell, input: inputAfter(cell.input, since) } : null);
+    const follow = (cell: Cell | null | undefined, key: string) => (cell ? { ...cell, input: inputAfter(cell.input, since, key) } : null);
     const changes: Changes = {};
     const applied = { kind: "cells" as const, before: {} as Snapshot, after: {} as Snapshot, n: seen };
     for (const key of Object.keys(step.before)) {
       const at = addrAfter(key, since);
       if (!at) continue;
-      const [before, after] = [follow(step.before[key]), follow(step.after[key])];
+      const [before, after] = [follow(step.before[key], key), follow(step.after[key], key)];
       if (!sameCell(sheet.cells[at], back ? after : before)) continue;
       changes[at] = asChange(back ? before : after);
       applied.before[at] = before;

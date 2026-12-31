@@ -5,7 +5,8 @@
 // later wakes it, or the page reloads. Each is kept a moment after the last change (and at once as the page goes away),
 // until the app drops it. One left behind (its page never opened again) goes after KEEP_DAYS.
 import { onPageAway } from "./on-page-away";
-import { KEPT } from "./kept-names";
+import { KEPT, NOBODY, OWN } from "./kept-names";
+import { heldFrom, signedOutSince } from "./signed-out";
 
 const WAIT_MS = 300;
 const KEEP_DAYS = 30;
@@ -65,11 +66,13 @@ function write(key: string) {
   if (value === undefined) return keep(key, undefined);
   let stored: Here | undefined;
   let full = false;
-  for (const make of [() => value, alone]) {
+  /** A person's alone (own-kept.ts). Once somebody signed out it stays in this page (signed-out.ts). */
+  const personal = key.startsWith(OWN) && !key.startsWith(NOBODY);
+  for (const make of personal && signedOutSince() ? [] : [() => value, alone]) {
     try {
       const one = make?.();
       if (one === undefined) continue;
-      localStorage.setItem(KEPT + key, JSON.stringify({ value: one, at: Date.now() }));
+      localStorage.setItem(KEPT + key, JSON.stringify({ value: one, at: Date.now(), ...(personal && { from: heldFrom() }) }));
       stored = { value: one };
       break;
     } catch (e) {
@@ -175,8 +178,11 @@ if (typeof window !== "undefined") {
   // Another window dropped it: it is gone here too. All of storage cleared (no key) isn't that.
   addEventListener("storage", (e) => {
     const { key, newValue } = e as StorageEvent;
-    if (!key?.startsWith(KEPT) || newValue !== null) return;
-    gone(key.slice(KEPT.length));
+    if (!key?.startsWith(KEPT)) return;
+    if (newValue === null) return gone(key.slice(KEPT.length));
+    // Another window wrote it: what this one's waiting changes made of it is from before that.
+    const own = here.get(key.slice(KEPT.length));
+    if (own?.changes && waits(own)) own.stale = true;
   });
   // Back from the browser's back cache, it wasn't told what others dropped.
   addEventListener("pageshow", (e) => {

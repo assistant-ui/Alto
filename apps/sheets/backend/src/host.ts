@@ -201,12 +201,17 @@ function asMove(text: unknown): RowMove | undefined {
     return undefined;
   }
   if (typeof m !== "object" || m === null) return undefined;
-  const { at, count, to, back } = m as Record<string, unknown>;
+  const { at, count, to, back, totals, ...kept } = m as Record<string, unknown>;
   const row = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < MAX_ROWS;
   if (!row(at) || (back !== undefined && !Number.isInteger(back))) return undefined;
   const taken = back === undefined ? {} : { back: back as number };
   if (row(to) && to >= at) return { at, to, ...taken };
-  return Number.isInteger(count) && count !== 0 && Math.abs(count as number) <= MAX_ROWS ? { at, count: count as number, ...taken } : undefined;
+  if (typeof count !== "number" || !Number.isInteger(count) || count === 0 || Math.abs(count) > MAX_ROWS) return undefined;
+  // Until Dec 31, 2026 an insert kept `true` for its one row of totals, with the longer runs by their range in `totals`.
+  const grow = kept.grow === true ? Math.max(1, ...Object.values(totals ?? {})) : kept.grow;
+  if (grow === undefined) return { at, count, ...taken };
+  if (typeof grow !== "number" || count < 0 || !Number.isInteger(grow) || grow < 1 || grow > Math.max(1, MAX_ROWS - at - count)) return undefined;
+  return { at, count, ...taken, grow };
 }
 
 /** The file as the host reads and writes it. Sheets (index.ts) gives it. */
@@ -476,7 +481,7 @@ const SheetsHost = resource((file: SheetsFile) => {
         },
       }),
       insert_rows: tool({
-        description: `Inserts empty rows before row \`row\` (1 to ${MAX_ROWS}): \`count\` of them, 1 if left out. The cells from that row down move down, and every formula's references follow the cells they name, as in other spreadsheets. Refused if it would push cells past row ${MAX_ROWS}. Answers how many cells changed, the \`row\` they went in before, and \`moves\`.`,
+        description: `Inserts empty rows before row \`row\` (1 to ${MAX_ROWS}): \`count\` of them, 1 if left out. The cells from that row down move down, and every formula's references follow the cells they name, as in other spreadsheets. Starting at the first row below the new rows, totals of any range ending just above the new rows include them. The first row without such a total ends the block. Refused if it would push cells past row ${MAX_ROWS}. Answers how many cells changed, the \`row\` they went in before, and \`moves\`.`,
         parameters: { type: "object", properties: { row: { type: "integer" }, count: { type: "integer" }, moves: MOVES_PARAM }, required: ["row"], additionalProperties: false },
         execute: ({ row, count, moves }, { caller }) => commands.as(caller).insertRows(row, count, seenBy(moves)),
       }),

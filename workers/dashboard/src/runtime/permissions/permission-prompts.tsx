@@ -146,9 +146,7 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
       description={<p>{prompt.publisher}</p>}
     >
       <p className={noticeLine}>
-        <span>
-          {PROVIDER_NAMES[provider] ?? provider} starts on the host you pick, in a session named <QuotedName max={80}>{prompt.name}</QuotedName> with {prompt.appName}’s file open. {prompt.appName} sees only that session and when the agent ends a turn, never your files or what the agent does on that host.
-        </span>
+        {PROVIDER_NAMES[provider] ?? provider} starts on the host you pick, in a session named <QuotedName max={80}>{prompt.name}</QuotedName> with {prompt.appName}’s file open. {prompt.appName} sees only that session and when the agent ends a turn, never your files or what the agent does on that host.
       </p>
       {prompt.brief && (
         <>

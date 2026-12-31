@@ -28,6 +28,7 @@
 //                      gives up waiting
 //   page   -> parent  alto:erased, or alto:error { message, code }
 import { BEGUN_CHANNEL, COPIES, KEPT, NOBODY, OWN, UNSENT_COMMANDS, UNSENT_MS, unsentKey } from "../../../packages/ui/src/storage/kept-names";
+import { noteSignedOut } from "../../../packages/ui/src/storage/signed-out";
 import { SALT_RE } from "../../../packages/app-bundle/src/swbn/identity";
 import { originLabel } from "./config";
 import { copyOf, eraseCopy } from "./erase-copy";
@@ -94,11 +95,24 @@ function unsentOf(files: unknown): string[] {
   return files.filter((file): file is string => typeof file === "string" && !!file && keys.some((key) => (key.startsWith(unsentKey(file)) || commands(file)(key)) && kept(key)));
 }
 
+/** When what is under `key` was written, and since when its page had it (signed-out.ts), which one from before that doesn't say. */
+function timesOf(key: string): { at?: number; from?: number } {
+  try {
+    const { at, from } = JSON.parse(localStorage.getItem(key)!) as { at?: unknown; from?: unknown };
+    return { ...(typeof at === "number" && { at }), ...(typeof from === "number" && { from }) };
+  } catch {
+    // Not written whole: nobody can read it either.
+    return {};
+  }
+}
+
 /** So soon after a sign-out no page is from after it: nobody signed in, opened the file and changed it by then. */
 const SOON_MS = 15_000;
 /** Whether something is left: what was kept after `before`. A time later than now is none, as in eraseOwn. */
 function eraseUnsent(file: unknown, before?: number): boolean {
   if (typeof file !== "string" || !file) throw new Error("Which file?");
+  // Noted before anything goes: every page asks it at each write (signed-out.ts).
+  noteSignedOut(before ?? Date.now(), file);
   // The pages first: one that goes now would keep it again. One of a build that doesn't know `before` only takes that the file
   // is over, which stops it from keeping what is done later too.
   const pages = new BroadcastChannel(BEGUN_CHANNEL);
@@ -107,13 +121,8 @@ function eraseUnsent(file: unknown, before?: number): boolean {
   let newer = false;
   for (const key of Object.keys(localStorage)) {
     if (!key.startsWith(unsentKey(file))) continue;
-    let at: unknown;
-    try {
-      at = (JSON.parse(localStorage.getItem(key)!) as { at?: unknown }).at;
-    } catch {
-      // Not written whole: nobody can read it either.
-    }
-    if (typeof at === "number" && before !== undefined && at > before && at <= Date.now()) newer = true;
+    const { at, from } = timesOf(key);
+    if (before !== undefined && at !== undefined && Math.min(at, from ?? at) > before && at <= Date.now()) newer = true;
     else localStorage.removeItem(key);
   }
   return newer;
@@ -122,25 +131,26 @@ function eraseUnsent(file: unknown, before?: number): boolean {
 /**
  * Each person's goes, and nobody's stays. `waits`: their sign-in only ended, so of what is kept by name only what is a day
  * old goes, by its own time or else by `before`: the rest may be what they wrote and didn't send. The copies go either way,
- * and what was written since `before`, or `since`, stays either way.
+ * and what was written since `before`, or `since`, stays either way. But not what a page wrote then that is open from before
+ * the sign-out (`from`): that may be what was here before it.
  */
 async function eraseOwn(before: unknown, waits = false, since?: number) {
   if (typeof before !== "number") throw new Error("Until when?");
   const until = since ?? before;
+  // Before anything goes, as in eraseUnsent. A sign-in that only ended isn't noted: its person's pages go on keeping.
+  if (!waits) noteSignedOut(before);
   for (const key of Object.keys(localStorage)) {
     if (!key.startsWith(KEPT + OWN) || key.startsWith(KEPT + NOBODY)) continue;
-    let at: unknown;
-    try {
-      at = (JSON.parse(localStorage.getItem(key)!) as { at?: unknown }).at;
-    } catch {
-      // Not written whole: nobody can read it either.
-    }
+    const { from, ...times } = timesOf(key);
+    let { at } = times;
     // A time later than now is none: a clock that was wrong wrote it, or an app that wants it kept for good.
-    if (typeof at === "number" && at > Date.now()) at = undefined;
+    if (at !== undefined && at > Date.now()) at = undefined;
     // Written since then: of whoever signed in since, whichever way the sign-in before theirs ended.
-    if (typeof at === "number" && at > until) continue;
-    if (!waits || Date.now() - (typeof at === "number" ? at : before) >= UNSENT_MS) localStorage.removeItem(key);
+    if (at !== undefined && at > until && (waits || (from ?? at) > until)) continue;
+    if (!waits || Date.now() - (at ?? before) >= UNSENT_MS) localStorage.removeItem(key);
   }
+  // Once more: there may have been no room for it.
+  if (!waits) noteSignedOut(before);
   // Emptied, not deleted: that would wait for a page that has it open, and keep the next one from opening it.
   for (const { name } of (await indexedDB.databases?.()) ?? []) if (name?.startsWith(COPIES)) await empty(name, until);
 }
@@ -166,8 +176,8 @@ async function empty(name: string, before: number) {
       all.objectStore(store).openCursor().onsuccess = (e) => {
         const at = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
         if (!at) return;
-        const kept = (at.value as { at?: unknown } | null)?.at;
-        if (!(typeof kept === "number" && kept > before && kept <= Date.now())) at.delete();
+        const { at: kept, from = kept } = (at.value ?? {}) as { at?: unknown; from?: unknown };
+        if (!(typeof kept === "number" && kept > before && kept <= Date.now() && typeof from === "number" && from > before)) at.delete();
         at.continue();
       };
     await done;

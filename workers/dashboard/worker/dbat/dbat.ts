@@ -35,6 +35,7 @@ import { isChain, parseDid, provesOrigin } from "../../../../packages/app-bundle
 import { isGuestApp } from "../../src/lib/guest";
 import { loopback, webOrigin } from "../../../../packages/protocol/src/web-origin";
 import { guestCookie, type GuestCloud } from "../../guest";
+import type { ScreenFrame } from "../../../../packages/protocol/src/screen-calls";
 import { BROKER_RENEW_MS, parseBrokerCookie, parseRefreshCookie, sidTag, type MintResult, type Requester } from "../../../cloud/identity/auth/dbat-record";
 
 export const BROKER_COOKIE = "__Host-dbat_session";
@@ -182,7 +183,12 @@ async function requesterOf(body: unknown, host: URL, deps: DbatDeps): Promise<{ 
   if (!(await provesOrigin(origin, { did: b.did, chain: b.chain }, deps.sandboxes))) return "wrong_origin";
   // The broker's word, from the shell's: the frame that asks only shows a file.
   if (b.cap !== undefined && b.cap !== "viewer") return "invalid_request";
-  return { requester: { did: b.did, chain: b.chain, origin, shell, ...(b.cap ? { cap: b.cap } : {}) }, ownShell: shell === host.origin };
+  const screen = b.screen as ScreenFrame | undefined;
+  if (screen !== undefined) {
+    if (shell !== host.origin || !b.cap || !screen || typeof screen.hash !== "string" || typeof screen.type !== "string" || typeof screen.action !== "string") return "invalid_request";
+    if (screen.file !== undefined && typeof screen.file !== "string") return "invalid_request";
+  }
+  return { requester: { did: b.did, chain: b.chain, origin, shell, ...(b.cap ? { cap: b.cap, screen } : {}) }, ownShell: shell === host.origin };
 }
 
 // ---- Routes
@@ -414,7 +420,12 @@ addEventListener("message", async (e) => {
   if (!s) return post(e.source, { type: "dbat:error", error: shellError || "temporarily_unavailable" }, origin);
   const cap = await capOf(e.source, origin);
   if (cap === undefined) return post(e.source, { type: "dbat:error", error: "temporarily_unavailable" }, origin);
-  serve(e.source, origin, { did: d.did, chain: d.chain, origin, shell: s, ...(cap ? { cap } : {}) });
+  let screen;
+  if (shows === true && cap) {
+    try { screen = await parent.dbatScreenOf?.(e.source); }
+    catch { return post(e.source, { type: "dbat:error", error: "temporarily_unavailable" }, origin); }
+  }
+  serve(e.source, origin, { did: d.did, chain: d.chain, origin, shell: s, ...(cap ? { cap, screen } : {}) });
 });
 // Clickjacking (click-arming.ts): the button counts a click only once the row has been in full view, uncovered, a while.
 const armed = armClicks(button, ui, () => true);

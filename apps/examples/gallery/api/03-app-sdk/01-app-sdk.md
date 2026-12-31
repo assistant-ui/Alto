@@ -33,7 +33,9 @@ The `default` export is the same `alto` object. Run page code in a browser. For 
 ## Updates and restarts
 
 - `alto.onUpgrade((from, to) => …)` runs on a change of local label. Use this to update a cache. Keep the schema version of durable data with the data itself. Storage can be empty even for someone upgrading.
-- `alto.onRestart(fn)` returns an unsubscribe function. The callback can save, then return `true` when everything is safe or `false` to defer an automatic restart. It can run more than once. With no answer, an error or a timeout, Alto decides based on page activity. A person can still choose **Update**. Alto also calls it before a person closes the tab: on `false`, or when the callback is still saving after a moment, it asks them whether to close anyway. Whatever the app answers, Alto also asks when it finds something the page hasn’t sent.
+- `alto.onRestart(fn)` returns an unsubscribe function. The callback can save, then return `true` when everything is safe or `false` to defer an automatic restart. It can run more than once. For an automatic restart, Alto decides based on page activity if the callback gives no answer, throws or times out. If the person chooses **Update**, Alto gives `fn` a moment to save, then updates the app regardless of the answer.
+  - Before a background tab sleeps, Alto calls `fn`. If `fn` returns `false` or is still saving after about a second, the tab stays awake without a prompt. Unsent changes keep it awake even if `fn` returns `true`. Alto checks again after about a minute if the tab is still eligible for sleep.
+  - When a person closes the tab, Alto runs the same check. For unsent changes, `false` or a save still in progress, it asks whether to close anyway.
 - `await alto.checkForUpdate()` checks the feed and can replace the frame. When there’s no update, expect `status: "none"`. A build that reaches more hosts waits for the person’s OK: `status: "held"` with those `hosts`. On a failed check, handle `status: "failed"` and `error`. The call can also reject.
 - `await alto.restart()` starts the current page afresh. It skips `onRestart` and never resolves on success. Save first.
 
@@ -76,7 +78,7 @@ import { alto } from "@alto-os/sdk/vite";
 export default {
   plugins: [alto({ screens: [
     { html: "list/index.html", type: "candidate" },
-    { html: "review.html", type: "candidate", action: "respond" },
+    { html: "review.html", type: "candidate", action: "respond", calls: ["candidate"] },
     { html: "compose.html", type: "mail", action: "edit" },
   ] })],
 };
@@ -104,6 +106,10 @@ Check incoming values before using them. Alto leaves validation to the receiver.
 
 The file’s URL identifies the screen. For example, `list/index.html` opens at `/list/` with title “List” and `compose.html` at `/compose.html` with title “Compose”. Set `title` to choose another name. Give the file relative to the Vite root. The plugin builds it alongside `index.html` and your other entries, or uses the copy in `public/`. Only the root `index.html` needs a manifest link. An app can have up to 16 screens and one per type and action. Listing a screen grants no `alto.embed` access.
 
+List the LiveWorker methods the screen needs while viewing or locked in `calls`. For example, `calls: ["candidate"]` lets the screen read a candidate with `worker.call("candidate", id)`. Opening the current file with `alto.liveWorkers.open` reads its info automatically. Omit `calls` or use `[]` if the screen needs no methods.
+
+Use up to 16 method names, each starting with a letter and containing up to 64 ASCII letters, digits or underscores. Lifecycle and platform methods are reserved. The plugin checks names against the LiveWorker when it can read the class. In the local app stub, open a respond or edit page with `?role=viewer` to try it locked.
+
 For your own data shape, use `{ html: "compose.html", input: message, output: draft }`. The optional `output` describes the answer. Use any Standard Schema that provides JSON Schema for draft 2020-12, such as Zod 4. The plugin reads the schemas from the config and bundles the JSON under `_alto/screens/`. It never runs your page. In the page, import just the type.
 
 ```ts
@@ -114,7 +120,7 @@ import type { message } from "./schemas.ts";
 alto.onData<z.infer<typeof message>>(data => showDraft(data));
 ```
 
-Apps without the plugin can write `alto.screens` by hand as an array of `{ path, title, type, action }` or `{ path, title, input, output? }` entries, with a URL path for the page and bundled JSON file paths for the schemas.
+Apps without the plugin can write `alto.screens` by hand as an array of `{ path, title, type, action, calls? }` or `{ path, title, input, output?, calls? }` entries, with a URL path for the page and bundled JSON file paths for the schemas.
 
 <!-- app-screens -->
 
@@ -122,7 +128,9 @@ Apps without the plugin can write `alto.screens` by hand as an array of `{ path,
 
 **Experimental, not available yet.** An entry in Inbox can open in one of your app’s [screens](#list-your-apps-screens).
 
-A `view` screen keeps the viewer role in Alto. An app can still contact its own server. It takes presses and scrolls and can’t answer. An `edit` screen returns the changed data as a JSON object of at most 64 KB. The host must validate an edit against the type’s data schema before using it. A `respond` screen returns the type’s answer. For either, the first press on the cover restarts the page with the person’s rights. New data locks it again. Call `alto.answer` right after a press in the unlocked page.
+A `view` screen keeps the viewer role in Alto. It takes presses and scrolls and can’t answer. While viewing or locked, the screen can read its file’s info and call only the methods in its `calls` list. Other routes, including streams, WebSockets and the app’s server, become available on unlock.
+
+An `edit` screen returns the changed data as a JSON object of at most 64 KB. The host must validate an edit against the type’s data schema before using it. A `respond` screen returns the type’s answer. For either, the first press on the cover restarts the page with the person’s rights. New data locks it again. The SDK sends `alto.answer` only right after a press in the unlocked page. Alto checks the press again for an edit, not for a response, which the person sees in the showing app and sends there.
 
 For example, call `alto.answer({ step: "interview" })`. Alto forwards only the fields listed above and ignores others, such as an `id`. Alto drops an invite’s answer for another time than the entry’s. Inbox uses `readAnswer` to get the ID and the sentence “Interview: Iris Bell” from the original entry and the response. The name comes from the entry even when the screen knows the candidate by a different name.
 

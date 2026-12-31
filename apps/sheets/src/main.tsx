@@ -511,7 +511,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const [was, from] = fromTyped ? [typed, fromTyped] : [e, since];
     const input = (e.from === "bar" ? barInput : editorInput).current;
     const p = e.pointing;
-    const next = typingAfter(e.text, inputAfter(was.text, from), [input?.selectionStart ?? 0, input?.selectionEnd ?? 0, p?.at ?? 0, p ? p.at + p.length : 0]);
+    const next = typingAfter(e.text, inputAfter(was.text, from, was.key), [input?.selectionStart ?? 0, input?.selectionEnd ?? 0, p?.at ?? 0, p ? p.at + p.length : 0]);
     const [start, stop, at, end] = next.at as [number, number, number, number];
     if (input && next.text !== e.text) caret.current = [start, stop, input.selectionDirection];
     // Its cells deleted, it reads #REF! and has no range. The next click still replaces it, and an undo gives its cells back.
@@ -519,7 +519,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const first = was.pointing;
     const anchor = g && first?.g ? { r: first.anchor.r === first.g.r1 ? g.r1 : g.r2, c: first.anchor.c } : p?.anchor;
     const pointing = p && anchor && { at, length: end - at, g, anchor };
-    setEditing({ ...e, key, seen: moves.n, initial: inputAfter(was.initial, from), text: next.text, pointing }, !!fromTyped);
+    setEditing({ ...e, key, seen: moves.n, initial: inputAfter(was.initial, from, was.key), text: next.text, pointing }, !!fromTyped);
   }
 
   /** A composition in the open edit has ended with `text` in its field: the edit follows the rows moved meanwhile. */
@@ -534,7 +534,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   function settled(): Editing | undefined {
     const e = editingRef.current;
     const since = e && movesSince(moves, typedEdit.current!.seen);
-    return since ? { ...e, text: inputAfter(typedEdit.current!.text, since), initial: inputAfter(typedEdit.current!.initial, since) } : e;
+    const typed = typedEdit.current!;
+    return since ? { ...e, text: inputAfter(typed.text, since, typed.key), initial: inputAfter(typed.initial, since, typed.key) } : e;
   }
 
   /** What holds the grid's focus: its field, or under a finger the grid itself. */
@@ -755,7 +756,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   /** Inserts `count` empty rows before row `at` (from 0), or with a negative `count`, deletes the rows from it: one step to undo, made of what the file answers. */
   function moveRows(at: number, count: number) {
     if (!canEdit || !commit()) return;
-    const moved = movingRows(cells, at, count);
+    const moved = movingRows(cells, at, count, true);
     if ("problem" in moved) return setProblem(moved.problem);
     if (!Object.keys(moved.changes).length) return;
     track(sendRows(at, count, active.c));
@@ -840,9 +841,10 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   }
 
   /**
-   * Text from the clipboard into the cells from the selection's top left (one value fills the whole selection). A
-   * copy from this page goes in as its cells, each formula's references moved by as far as it moved. A cut's stay. They
-   * follow the rows inserted and deleted since: all of a cut's, and a copy's fixed with $.
+   * Text from the clipboard into the cells from the selection's top left. One value fills the whole selection, and a
+   * block does where it fits a whole number of times (whole rows count as its width), except a cut one or into whole
+   * columns. A copy from this page goes in as its cells, each formula's references moved by as far as it moved. A cut's
+   * stay. They follow the rows inserted and deleted since: all of a cut's, and a copy's fixed with $.
    */
   function pasteIn(e: ClipboardEvent) {
     if (!canEdit) return;
@@ -856,15 +858,16 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const h = mine ? mine.cells.length : rows!.length;
     const w = mine ? (mine.cells[0]?.length ?? 0) : rows!.reduce((max, row) => Math.max(max, row.length), 0);
     if (!h || !w) return;
-    const fill = h === 1 && w === 1 && (sel.r1 !== sel.r2 || sel.c1 !== sel.c2);
-    const g = fill ? inUse(sel, cells) : { r1: sel.r1, c1: sel.c1, r2: sel.r1 + h - 1, c2: sel.c1 + w - 1 };
+    const down = sel.r2 - sel.r1 + 1;
+    const across = sel.c2 - sel.c1 + 1 === MAX_COLS ? w : sel.c2 - sel.c1 + 1;
+    const fits = !mine?.cut && down < MAX_ROWS && down % h === 0 && across % w === 0;
+    const g = h === 1 && w === 1 ? inUse(sel, cells) : { r1: sel.r1, c1: sel.c1, r2: sel.r1 + (fits ? down : h) - 1, c2: sel.c1 + (fits ? across : w) - 1 };
     if (g.r2 >= MAX_ROWS || g.c2 >= MAX_COLS) {
       return setProblem(
         `That's ${h} row${h === 1 ? "" : "s"} by ${w} column${w === 1 ? "" : "s"}: from ${addr(sel.r1, sel.c1)} it runs past the sheet, which ends at row ${MAX_ROWS} and column ${colName(MAX_COLS - 1)}.`,
       );
     }
     const since = (mine && movesSince(moves, mine.seen)) ?? [];
-    const own = mine?.g.r1 === g.r1 ? mine.g : undefined;
     const changes: Changes = {};
     for (const p of each(g)) {
       const i = (p.r - g.r1) % h;
@@ -872,7 +875,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       if (mine) {
         const from = mine.cells[i]![j];
         const by = p.r - (mine.g.r1 + i);
-        const moved = from && { ...from, input: mine.cut ? inputAfter(from.input, since) : shift(copiedAfter(from.input, since, by, own, mine.g.c1 === g.c1), by, p.c - (mine.g.c1 + j)) };
+        const over = p.c - (mine.g.c1 + j);
+        const moved = from && { ...from, input: mine.cut ? inputAfter(from.input, since, addr(mine.g.r1 + i, mine.g.c1 + j)) : shift(copiedAfter(from.input, since, by, by ? undefined : mine.g, !over), by, over) };
         changes[addr(p.r, p.c)] = asChange(moved);
       } else {
         const field = rows![i]![j];

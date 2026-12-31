@@ -2,7 +2,7 @@ import { decimalSignsOf } from "../../shared/decimal-sign";
 import { cellsOf, nextBar } from "../../shared/markdown-table";
 import { separatorOf } from "../../shared/separator";
 import { isQuotedTsvField } from "../../shared/tsv-quote";
-import { CURRENCIES, parseNumber } from "../shared/sheet";
+import { CURRENCIES, narrow, parseNumber } from "../shared/sheet";
 
 /** The rows of `text`, separated by `separator`: "," or ";" for CSV, "\t" for what Google Sheets and Excel copy. */
 export function parseRows(text: string, separator: "," | ";" | "\t"): string[][] {
@@ -84,8 +84,9 @@ const NEGATIVE = new RegExp(String.raw`^([${CURRENCIES}]?)\s*\((.*)\)$`);
 const SPACED = new RegExp(String.raw`^(-?[${CURRENCIES}])\s+`);
 /** A number in an accounting format as Sheets spells it: " $ (1,234.50) " is -$1,234.50, " $ 5.00 " is $5.00. Undefined for other text. */
 function accounting(field: string): string | undefined {
-  const plain = field.trim().replace(NEGATIVE, "-$1$2").replace(SPACED, "$1");
-  return plain !== field.trim() && parseNumber(plain) !== undefined ? plain : undefined;
+  const spelled = narrow(field);
+  const plain = spelled.replace(NEGATIVE, "-$1$2").replace(SPACED, "$1");
+  return plain !== spelled && parseNumber(plain) !== undefined ? plain : undefined;
 }
 
 /** What a field that is pasted or imported puts in its cell. A cell consumes one leading apostrophe, so a literal one is doubled. */
@@ -100,6 +101,7 @@ const isNumber = (input: string) => parseNumber(input) !== undefined && !/^\D*0\
  * numbers up to 255, which could be an IP address, and for a whole part of more digits than a number keeps.
  */
 export function fromCommas(field: string): string | undefined {
+  field = narrow(field);
   const turned = field.replace(/[.,]/g, (mark) => (mark === "." ? "," : "."));
   const input = accounting(turned) ?? turned;
   const parts = field.split(".");
@@ -130,17 +132,18 @@ export function inputsOf(csv: string): { rows: string[][]; commas?: string } {
   if (!semicolons || !(semicolons.like === 1 || (semicolons.like > 0.5 && separatorOf(csv.trimStart()) === ";"))) return { rows: parseRows(csv, ",").map((row) => row.map(asInput)) };
   const { rows } = semicolons;
   const point = (field: string) => isNumber(asInput(field)) || undefined;
-  const signs = decimalSignsOf(rows, point, fromCommas);
+  const signs = decimalSignsOf(rows.map((row) => row.map(narrow)), point, fromCommas);
   let commas: string | undefined;
   const inputOf = (field: string, column: number) => {
     const sign = signs[column];
-    const turned = fromCommas(field);
+    const spelled = narrow(field);
+    const turned = fromCommas(spelled);
     if (sign === "," && turned !== undefined) {
-      if (field.includes(",") && !point(field)) commas ??= field;
+      if (spelled.includes(",") && !point(spelled)) commas ??= field;
       return turned;
     }
     const input = asInput(field);
-    const either = field.includes(",") || (turned !== undefined && field.includes(".") && sign !== ".");
+    const either = spelled.includes(",") || (turned !== undefined && spelled.includes(".") && sign !== ".");
     return either && parseNumber(input) !== undefined ? `'${field}` : input;
   };
   return { rows: rows.map((row) => row.map(inputOf)), commas };

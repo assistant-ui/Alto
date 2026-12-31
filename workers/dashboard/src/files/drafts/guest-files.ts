@@ -1,4 +1,5 @@
 import { signIn } from "../../account/sign-in/sign-in";
+import { starterKey } from "../../apps/catalog/public-apps";
 import { listApps } from "../../apps/records/store";
 import type { InstalledApp } from "../../apps/records/model";
 import { guestDraftsOn, isGuestApp } from "../../lib/guest";
@@ -9,6 +10,7 @@ import { beginAgain } from "../livefile/hosts";
 import { createLiveFile } from "../livefile/create";
 import { keepGuestDrafts } from "./local-drafts";
 import { firstClass } from "../picker/picker";
+import { getHomeLayout } from "../../shell/home/layout";
 import { getTabs } from "../../shell/tabs/tabs";
 import { guestDrafts } from "./cloud-drafts";
 
@@ -62,9 +64,17 @@ export async function readGuestDrafts(): Promise<void> {
   if (account.status !== "signed-out") return;
   const there = account.guest ? await guestDrafts() : [];
   await keepGuestDrafts(new Set(there.map((d) => d.id)), getTabs());
+  const { hidden = [] } = there.length ? await getHomeLayout() : {};
   for (const { app: did, id } of there) {
-    const app = (await listApps()).find((a) => a.bundleId === did);
-    // One this browser forgot, as Safari does what pages keep: its cookie stays.
+    let app: InstalledApp | undefined = (await listApps()).find((a) => a.bundleId === did);
+    // This browser forgot the app with its drafts, as Safari does what pages keep: its cookie stays. One the person removed is noted, and stays away.
+    if (!app && !hidden.includes(starterKey(did))) {
+      const { addForGuest } = await import("../../apps/catalog/catalog");
+      // Signed in since: what is here is theirs.
+      if (accountNow().status !== "signed-out") return;
+      // One that can't be had now is tried again as Alto next starts.
+      app = await addForGuest(did).catch(() => undefined);
+    }
     if (app && !(await findLiveWorkerLiveFile(app.id, id))) await createLiveFile(app, { kind: "cloud", actor: id, from: "home", guest: true });
   }
 }

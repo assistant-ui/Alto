@@ -60,6 +60,8 @@ export interface Deployed {
   home?: true;
   /** alto.embeddable: the pages of the app other apps may show inside theirs (alto.embed), by path. */
   embeddable?: string[];
+  /** Kit 80: alto.screens: the methods each registered screen lists in `calls`. A screen that lists none is left out. */
+  screens?: { type: string; action: string; calls: string[] }[];
   /**
    * alto.connections: the person's accounts at other services through env.alto.connections (their GitHub with these
    * scopes; their Atmosphere account, to publish records of these collections; servers they choose). A host without
@@ -800,8 +802,10 @@ export interface DbatSql {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
 }
 export type MintError = "no_refresh" | "login_required" | "consent_required" | "wrong_origin" | "invalid_request";
+/** Kit 81: a view or locked screen: its type and action, the build its shell opened and its file. */
+type ScreenFrame = { type: string; action: string; hash: string; file?: string };
 /** Who asks the broker: an app (its DID, proved by its chain on `origin`) or a shell (its CIMD URL, on `origin`). Kit 76: `cap`: the app's frame only shows a file, as its shell told the broker; its token says so (DbatClaims.cap). */
-export type Requester = { did: string; chain: string; origin: string; shell: string; cap?: "viewer" } | { client_id: string; origin: string };
+export type Requester = { did: string; chain: string; origin: string; shell: string; cap?: "viewer"; screen?: ScreenFrame } | { client_id: string; origin: string };
 export type MintResult = { ok: true; token: string; expires_in: number; refresh: string } | { ok: false; error: MintError };
 /** One person's broker cookies, refresh families and approved shells over `sql` (with DBAT_TABLES). Override `approved` for shells the person let in another way. */
 export declare class DbatRecord {
@@ -852,6 +856,8 @@ export interface DbatClaims {
   origin: string;
   /** Kit 76: it went to a page that only shows a file: run its calls as a viewer's at most; the app's code gets that role, and what it then does is the app's to hold. Unlike x-alto-role-cap, the page can't leave it out. */
   cap?: "viewer";
+  /** Kit 81: it went to a view or locked screen of this file and build: take only GET _info and the methods Deployed.screens lists for it. */
+  screen?: ScreenFrame;
   scope: "app";
   iat: number;
   exp: number;
@@ -997,10 +1003,16 @@ export interface OldSignInRow {
   at: number;
 }
 export interface KeptSignIns {
-  state(def: unknown): Promise<{ status: "needs-client" } | { status: "signed-in" } | { status: "signed-out"; own: boolean; error?: string }>;
+  /**
+   * Pass the answer on to the page whole. Kit 80: error "refused": the provider doesn't take the app's client. `kept`: the
+   * file still has a sign-in whose renewal was refused so; the page then offers to forget it (op "sign-out").
+   */
+  state(def: unknown): Promise<{ status: "needs-client" } | { status: "signed-in" } | { status: "signed-out"; own: boolean; error?: string; kept?: true }>;
   start(def: unknown, input: { state: string; redirectUri: string }): Promise<{ url: string } | { error: "needs-client" }>;
   /** The flow kept the definition it started with. */
   finish(input: { state: string; code?: string; error?: string }): Promise<{ ok: true } | { error: string }>;
+  /** Kit 79: whether a sign-in at this token URL was kept, with any client. It may have run out since: state() tells. */
+  keptAt(token: string): boolean;
   signOut(def: unknown): Promise<void>;
   /** As the file is deleted: each sign-in ended where its row says; a row goes only once its provider said so. */
   signOutAll(): Promise<{ ended: number; failed: number }>;

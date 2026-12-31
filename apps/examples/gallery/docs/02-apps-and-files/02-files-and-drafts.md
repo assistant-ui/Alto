@@ -31,12 +31,13 @@ In Alto cloud, a new document can already be keeping changes before you choose a
 
 **Will the board be on my other device?** The first screen in Library mixes files from several places. Open **Alto cloud** and look for the board inside. Open **This device** to see local files.
 
-To check one file, right-click it or touch and hold, then choose **Get info**. Look under the filename for the author and location, such as **By you · This device**.
+To check one file, right-click it or touch and hold, then choose **Get info**. Look under the filename for the author and location, such as **By you · Alto cloud**.
 
 | Location | What to expect |
 | --- | --- |
 | **This device** | The file is stored on this computer or phone, in this browser or app. People using [the same browser profile](../04-help/02-your-data.md#leave-a-shared-computer) can see it. Another device can’t. |
 | **Alto cloud** | Your account holds the file. Sign in to the same account to open it elsewhere. |
+| **Alto cloud**, as a draft made without an account | Only this browser can open it. It’s deleted 24 hours after it was last open. [Sign in to keep it](../01-start-here/02-sign-in.md#bring-a-board-with-you). |
 | Another host’s name | That host runs the file. You need access to it and a connection to reach it. |
 
 Apps such as Canvas, Draw, Frame and Markdown can [move local work into your account](../01-start-here/02-sign-in.md#bring-a-board-with-you) when you reopen a file online.

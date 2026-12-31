@@ -1,3 +1,60 @@
-/* The look is Alto's (alto-ui): nomOS's and the Board's tokens, type and components. */
-@import "alto-ui/styles.css";
-@source "../../shared/google/sign-in.tsx";
+@import "alto-ui/kit.css";
+
+.calendar-scroll {
+  height: 100%;
+  overflow: auto;
+  mask-image: linear-gradient(transparent 16px, var(--ink) 60px);
+}
+.calendar-list {
+  max-width: 680px;
+  margin: auto;
+  padding: 72px 16px 32px;
+  overflow-wrap: anywhere;
+}
+.calendar-list > section {
+  margin-bottom: 28px;
+}
+.calendar-list h2 {
+  margin: 0 0 8px 6px;
+  font: 500 14px/20px var(--font);
+}
+.calendar-list > p,
+.calendar-list > section > p {
+  margin: 8px 6px;
+  color: var(--ink-2);
+}
+.calendar-list > p,
+.calendar-event > span:first-child {
+  font: 400 12px/16px var(--font);
+}
+.calendar-event {
+  display: flex;
+  width: 100%;
+  padding: 10px;
+  border-radius: 10px;
+  align-items: baseline;
+  transition: background-color 80ms var(--ease);
+}
+.calendar-event:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.calendar-event[aria-expanded="true"] {
+  background: var(--pick);
+  font-weight: 500;
+}
+.calendar-event > span:first-child {
+  flex: 0 0 80px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+.calendar-event[aria-expanded="false"] > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.calendar-details {
+  padding: 12px 10px;
+}
+.calendar-details > .tb {
+  margin: 8px 0 0 -10px;
+}
