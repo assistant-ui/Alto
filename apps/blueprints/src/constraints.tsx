@@ -27,14 +27,15 @@ async function saveRule(id: string, r: { id?: number; text?: string; remove?: bo
   } catch (e) {
     if (!here()) return;
     const failed = errorText(e);
-    // Changed meanwhile: read again, the words typed kept, now against the rule as it is (said in the failure).
+    // Changed meanwhile: read again, the words typed kept, now against the rule as it is (said in the failure), or as a new one once it is gone.
     try {
       const fresh = await blueprintShown(id);
       const s = here();
       if (!s) return;
       if (!sent || s.rule !== sent) return setShown({ ...fresh, rule: begun(s) });
       const now = sent.id === undefined ? undefined : fresh.page.constraints.find((c) => c.id === sent.id);
-      setShown({ ...fresh, rule: sent.id !== undefined && !now ? undefined : { ...sent, ...(now && { was: now.text }) }, failed });
+      const gone = sent.id !== undefined && !now;
+      setShown({ ...fresh, rule: gone && r.remove ? undefined : { text: sent.text, id: now?.id, was: now?.text }, failed: gone ? "This constraint was removed. Add it to keep yours as a new one." : failed });
     } catch {
       if (here()) patch({ busy: false, failed });
     }
