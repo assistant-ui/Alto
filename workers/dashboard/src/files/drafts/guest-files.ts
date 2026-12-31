@@ -70,11 +70,11 @@ export async function readGuestDrafts(): Promise<void> {
     // This browser forgot the app with its drafts, as Safari does what pages keep: its cookie stays. One the person removed is noted, and stays away.
     if (!app && !hidden.includes(starterKey(did))) {
       const { addForGuest } = await import("../../apps/catalog/catalog");
-      // Signed in since: what is here is theirs.
+      // Signed in since: no app is added to theirs.
       if (accountNow().status !== "signed-out") return;
       // One that can't be had now is tried again as Alto next starts.
       app = await addForGuest(did).catch(() => undefined);
     }
-    if (app && !(await findLiveWorkerLiveFile(app.id, id))) await createLiveFile(app, { kind: "cloud", actor: id, from: "home", guest: true });
+    if (app && !(await findLiveWorkerLiveFile(app.id, id))) await createLiveFile(app, { kind: "cloud", actor: id, from: "home", guest: true, who: null });
   }
 }
