@@ -22,6 +22,7 @@ import { ExploreMenu } from "../apps/catalog/explore-menu";
 import { ConfirmDialog } from "../components/home-sheets";
 import { BesidePage } from "../shell/panels/page-panels";
 import { NARROW } from "../components/panels";
+import { stillHere } from "../shell/tabs/navigation/still-here";
 import { STORE_PATH } from "../shell/tabs/tab-ids";
 import { useKept } from "../platform/storage/use-kept";
 import { useCloudSignIn } from "../account/identity/host-accounts";
@@ -40,7 +41,7 @@ export function Explore() {
   const pictureOf = usePictureOf();
   const store = useStore(add);
   const toHome = async (app: App) => {
-    const at = window.location.href;
+    const still = stillHere();
     const added = await add(app, async () => {
       const { id } = copyOf(await listApps(), app.did) ?? (await storeApp(catalogEntry(FOR_GUESTS.find((e) => e.id === app.did)!)!));
       // Theirs from now on, also when a link had brought it here; and back on Home, where they had hidden it.
@@ -48,7 +49,7 @@ export function Explore() {
       await showOnHome([id]);
     });
     // Not over a person who went elsewhere meanwhile.
-    if (added && window.location.href === at) navigate("/");
+    if (added && still()) navigate("/");
   };
   /** The app whose + someone signed out pressed: it says why it leaves for sign-in, before it does. */
   const [wanted, setWanted] = useState<App>();

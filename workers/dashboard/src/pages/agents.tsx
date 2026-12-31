@@ -5,6 +5,7 @@
 // person's messages and the channel the agent hears (the session's events, or some open files'). A host is a Mac running
 // Alto (harness-sdk's alto-desktop app) or Agentbase (its agentbase-desktop app). GetMacApp offers Alto once it is out.
 import { openSettings } from "../shell/settings/open";
+import { stillHere } from "../shell/tabs/navigation/still-here";
 import { ALTO_INSTALL } from "../../../../packages/cli/src/connect.ts";
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -260,12 +261,12 @@ function AgentsHead({ children }: { children?: ReactNode }) {
  */
 function useGoFromHere() {
   const navigate = useNavigate();
-  const here = useRef<string>(undefined);
+  const here = useRef<() => boolean>(undefined);
   useEffect(() => {
-    here.current = window.location.pathname;
+    here.current = stillHere("pathname");
     return () => void (here.current = undefined);
   }, []);
-  return (to: string) => void (here.current === window.location.pathname && navigate(to));
+  return (to: string) => void (here.current?.() && navigate(to));
 }
 
 /** Where the page is: in Settings, which opens over it. */

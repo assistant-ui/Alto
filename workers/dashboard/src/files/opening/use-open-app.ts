@@ -6,6 +6,7 @@ import { useNavigate } from "react-router";
 import { openStoreApp, type CatalogApp } from "../../apps/catalog/catalog";
 import { openApp } from "./open-app";
 import { openAt, type OpenAt, markOpenStart } from "../../shell/tabs/opening";
+import { stillHere } from "../../shell/tabs/navigation/still-here";
 import { looksUp } from "../../platform/telemetry/timing-watch";
 
 export function useOpenApp(fail: (e: unknown) => void) {
@@ -15,10 +16,10 @@ export function useOpenApp(fail: (e: unknown) => void) {
   const go = (to: string | OpenAt) => openAt(typeof to === "string" ? { id: to } : to, navigate);
   /** `go`, unless the person went elsewhere (another tab) while the file was looked up: then it doesn't open over them. Nothing to open (openApp's no) opens nothing. */
   const goFromHere = () => {
-    const at = window.location.href;
+    const still = stillHere();
     const found = looksUp();
     return (to: string | OpenAt | undefined) => {
-      if (!to || window.location.href !== at) return;
+      if (!to || !still()) return;
       found(typeof to === "string" ? to : to.id);
       go(to);
     };
