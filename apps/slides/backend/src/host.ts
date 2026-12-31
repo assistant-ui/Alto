@@ -248,7 +248,7 @@ const SlidesHost = resource((file: SlidesFile) => {
       const md = oneSlide(markdown);
       const start = startOf(deck);
       const next = !parts.length
-        ? `${deck.slice(0, start)}${md}\n`
+        ? `${deck.slice(0, start).replace(/-[ \t]*$/, "$&\n")}${md}\n`
         : at === 0
           ? splice(deck, start, start, md + SEPARATOR)
           : at === parts.length
