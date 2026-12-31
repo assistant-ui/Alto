@@ -13,12 +13,17 @@
     min-height: 0 !important;
     max-height: none !important;
     overflow: visible !important;
-    background: #fff !important;
     -webkit-mask: none !important;
     mask: none !important;
-    /* The grounds of code, callouts and ticked boxes, which browsers leave out. */
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
+  }
+  /* Not where the browser doesn't know `update`: a Dark theme somebody chose is on paper too there (kit/theme.tsx), and the browser darkens its words only without this. */
+  @media (update: none) {
+    :is(main, :has(main)) {
+      background: #fff !important;
+      /* The grounds of code, callouts and ticked boxes, which browsers leave out. */
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
   }
   main {
     padding: 0 !important;

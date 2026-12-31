@@ -17,9 +17,13 @@ const kept = (() => {
 })();
 let chosen = kept === "light" || kept === "dark" ? kept : undefined;
 
+/** Whether the browser knows `update`, which then is one of these on a screen and on paper. Safari before 17 and Chromium before 113 don't: nothing said of it is true there. */
+const KNOWS_UPDATE = !!globalThis.matchMedia?.("(update), (update: none)").matches;
 /** CSS whose prefers-color-scheme answers as `theme`, and on paper, which has no `update`, as light. */
-export const themed = (css: string, theme: "light" | "dark") =>
-  css.replace(/\(prefers-color-scheme:\s*(light|dark)\)/g, (_, of) => (theme === "dark" ? (of === "dark" ? "(update)" : "(not (update))") : of === "light" ? "(min-width: 0px)" : "(max-width: 0px)"));
+export const themed = (css: string, theme: "light" | "dark") => {
+  const [on, off] = theme === "dark" && KNOWS_UPDATE ? ["(update)", "(not (update))"] : ["(min-width: 0px)", "(max-width: 0px)"];
+  return css.replace(/\(prefers-color-scheme:\s*(light|dark)\)/g, (_, of) => (of === theme ? on! : off!));
+};
 
 /** What each rule about the system's theme said before this changed it. */
 const said = new WeakMap<CSSMediaRule, string>();
