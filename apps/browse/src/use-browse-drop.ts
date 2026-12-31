@@ -3,11 +3,11 @@ import { alto, type FileIndex } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
 import { canMove, fileAt, folderAt } from "alto-ui/files";
 import { type Toast } from "alto-ui/kit";
-import { named } from "alto-ui/named";
+import { cancelled, each, named } from "alto-ui/named";
 import { useEffect, useRef, useState, type Dispatch, type DragEvent, type RefObject, type SetStateAction } from "react";
 import { folderId, going, hostLabel, stopUpload, takesUploads, upload as uploadTo, uploadShare, whereIs, type Entry, type Host, type Made } from "./files";
 import { DRAG, dragged, type Dragged } from "./pane";
-import { cancelled, each, leaving, type Say } from "./use-browse-index";
+import { leaving, type Say } from "./use-browse-index";
 
 /** What a drag that began on this page drags. Gone from the page meanwhile, its dragend never comes here. */
 let dragsOwn: Node | undefined;
