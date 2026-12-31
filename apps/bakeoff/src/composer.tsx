@@ -5,6 +5,7 @@ import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { commitFirst } from "alto-ui/keys";
 import { keys } from "alto-ui/kit/tip";
+import { beside } from "alto-ui/lay";
 import { ownKept, type Own } from "alto-ui/own-kept";
 import { ArrowUp, Bot, ChevronDown, Cpu, FlaskConical, FolderGit2, Gauge, Globe, Hammer, ScanSearch, ShieldCheck, SquareTerminal, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
@@ -119,6 +120,20 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
   const fromSetup = was?.setup?.join(" && ") ?? "";
   const [setupWords, setSetupWords] = useState(left?.setup ?? fromSetup);
   const [test, setTest] = useState<Test | undefined>(left ? left.test : from?.test);
+  /** Nothing typed or picked: the prompt of the run to run again isn't kept. */
+  const untouched: KeptRun = { prompt: "", job: from?.craft ? "craft" : "build", target: from?.craft?.target ?? "", base: fromBase, was, setup: fromBase.trim() ? fromSetup : undefined, test: from?.test, ...usual };
+  const said = useRef(left ?? untouched);
+  /** Keeps what was typed and picked here, or nothing. What this window didn't change stays as another one has it, and that one's prompt under this one's. */
+  function keep(typed?: KeptRun) {
+    const had = said.current;
+    const now = (said.current = typed ?? untouched);
+    own.change<KeptRun>(key, (kept) => {
+      const mine = Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== had[k as keyof KeptRun]));
+      const all: KeptRun = { ...now, ...kept, ...mine, prompt: beside(kept?.prompt ?? "", had.prompt, now.prompt) };
+      const words = all.prompt.trim() || (typed ? all.target.trim() || all.base?.trim() : all.target !== untouched.target || all.base !== untouched.base);
+      return words ? all : undefined;
+    });
+  }
   const on: RunsOn = "local";
   const [problem, setProblem] = useState<string>();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -135,7 +150,7 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
     // Without a base its box isn't shown, and it goes with no run.
     const setup = baseWords.trim() && setupWords !== fromSetup ? { setup: setupWords } : undefined;
     const typed = !!removed || prompt !== (from?.prompt ?? "") || target !== (from?.craft?.target ?? "") || baseWords !== fromBase || !!setup || (Object.keys(usual) as (keyof Picks)[]).some((k) => picks[k] !== usual[k]);
-    own.keep(key, typed && (prompt.trim() || target.trim() || baseWords.trim()) ? { prompt, job, target, base: baseWords, was, ...(baseWords.trim() && { setup: setupWords }), ...(test && { test }), ...picks } : undefined);
+    keep(typed ? { prompt, job, target, base: baseWords, was, setup: baseWords.trim() ? setupWords : undefined, test, ...picks } : undefined);
   }, [key, prompt, job, target, baseWords, setupWords, test, picks]);
   // An agent no runner runs any more (its runner came back without it) waits for another pick, never a stuck run.
   const gone = job === "build" && !(agent in offered);
@@ -163,7 +178,7 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
       .then(
         ({ id }) => {
           sent.current = true;
-          own.keep(key, undefined);
+          keep();
           if (location.pathname + location.search === at) go({ run: id });
         },
         (err: unknown) => setProblem(errorText(err)),
