@@ -249,7 +249,7 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
           {...(exporting.points ? { points: exporting.points } : {})}
         />
       )}
-      <VocabularyDialog open={!!vocabularyOpen} terms={vocabulary.terms} onSave={vocabulary.save} onClose={() => setVocabularyOpen((now) => (now === vocabularyOpen ? undefined : now))} />
+      <VocabularyDialog open={!!vocabularyOpen} canEdit={writer} terms={vocabulary.terms} onSave={vocabulary.save} onClose={() => setVocabularyOpen((now) => (now === vocabularyOpen ? undefined : now))} />
     </>
   );
 }
