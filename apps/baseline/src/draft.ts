@@ -3,9 +3,20 @@
 import { ownKept } from "alto-ui/own-kept";
 import { useEffect, useRef, useState } from "react";
 
-/** The next note's words in `file`, for an AskBar. `add` answers whether they were taken. `notes`: the file's, as another window may have added these words. */
-export function useDraft(file: string, notes: unknown, add: (text: string) => Promise<boolean>) {
+/** Words that were sent and not answered, the id they went under, and the newest note there was. */
+type Tried = { text: string; id: string; after: number };
+
+/**
+ * The next note's words in `file`, for an AskBar. `add` answers whether they were taken, under an id that is the same
+ * when these words are sent again, also by a later page. `notes`: the file's, as another window may have added these words.
+ */
+export function useDraft(file: string, notes: { id: number; text: string }[] | undefined, add: (text: string, id: string) => Promise<boolean>) {
   const key = `baseline:note:${file}`;
+  const triedKey = `${key}:tried`;
+  const listed = useRef(notes);
+  listed.current = notes;
+  /** Whether the file has the words after all. */
+  const added = (tried?: Tried) => !!tried && !!listed.current?.some((note) => note.id > tried.after && note.text === tried.text);
   const [words, show] = useState("");
   const shown = useRef(words);
   shown.current = words;
@@ -16,11 +27,17 @@ export function useDraft(file: string, notes: unknown, add: (text: string) => Pr
   // Another window's words, written since, stay.
   const drop = () => own.kept(key) === shown.current && own.keep(key, undefined);
   useEffect(() => {
+    if (added(own.kept(triedKey))) {
+      own.keep(triedKey, undefined);
+      own.keep(key, undefined);
+      show("");
+    }
     if (offered.current && offered.current === shown.current && own.kept(key) === undefined) show("");
-  }, [notes]);
+  }, [notes, words]);
   return {
     words,
     onWords(text: string) {
+      own.keep(triedKey, undefined);
       if (text.trim()) own.keep(key, text);
       else drop();
       show(text);
@@ -29,9 +46,15 @@ export function useDraft(file: string, notes: unknown, add: (text: string) => Pr
       // On its way it isn't offered again, so it can't be added twice.
       offered.current = "";
       drop();
-      const taken = await add(text);
-      if (!taken && shown.current.trim() && own.kept(key) === undefined) own.keep(key, shown.current);
-      return taken;
+      const before = own.kept<Tried>(triedKey);
+      own.keep(triedKey, undefined);
+      const tried = before?.text === text ? before : { text, id: crypto.randomUUID(), after: Math.max(0, ...(listed.current ?? []).map((note) => note.id)) };
+      if ((await add(text, tried.id)) || added(tried)) return true;
+      if (shown.current.trim() && own.kept(key) === undefined) {
+        own.keep(key, shown.current);
+        if (shown.current.trim() === text) own.keep(triedKey, tried);
+      }
+      return false;
     },
   };
 }

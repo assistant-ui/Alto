@@ -98,8 +98,6 @@ function Notes({ worker }: { worker: LiveWorker }) {
     },
   });
   const once = useOnce(outbox);
-  /** For the note being typed, which outlives the page (useDraft). */
-  const onceTyped = useOnce(outbox, { keepId: true });
   const removed = useRemovedWords<Note>("note", {
     change: commands.change,
     add: async (_, text, key) => {
@@ -225,7 +223,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
     }
   }
 
-  const draft = useDraft(worker.id, state?.notes, (text) => run(() => onceTyped(`add:${worker.id}`, (id) => commands.add(text, id))));
+  const draft = useDraft(worker.id, state?.notes, (text, as) => run(() => once(`add:${as}`, (id) => commands.add(text, id), { as })));
   /** A note that is spoken: its words come into the field, to look at before they are added. */
   const [hearing, setHearing] = useState<ReturnType<typeof dictate>>();
   const speak = (into: HTMLTextAreaElement, write: (text: string) => void) => {
