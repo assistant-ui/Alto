@@ -144,3 +144,9 @@
     grid-template-columns: 16px minmax(0, 1fr) 16px;
   }
 }
+/* On paper the gutters would narrow the column, and more lines would pass the height the shell printed. */
+@media print {
+  .sheet.is-project {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 720px) minmax(0, 1fr);
+  }
+}
