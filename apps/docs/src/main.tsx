@@ -2,7 +2,7 @@
 // editor (Docs' copy of it): the top bar, the page of blocks and the outline. The document and
 // its one command are the file's Statewire host's, over cloudTransport. The editor hands back the
 // whole list of blocks after every change; the page sends the file what differs (diff), and Statewire lays the edits
-// the file hasn't answered yet over the document it has (optimistic), so typing never waits. Nothing is kept here.
+// the file hasn't answered yet over the document it has (optimistic), so typing never waits. Only what the file hasn't answered is kept here, for a day (useKeepUnsent).
 import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import "alto-ui/caret-in-sight";
@@ -25,6 +25,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import { cut } from "../../../packages/protocol/src/cut";
+import { isFromBefore, joinTyping, useKeepUnsent } from "../../shared/use-keep-unsent";
 import { openAppFile } from "../../shared/open-file";
 import { typedName } from "../../shared/typed-name";
 import { apply, BLOCKS, diff, MAX, readEdit, type Block, type Edit } from "../shared/doc";
@@ -37,8 +38,8 @@ import { pasteList } from "./paste-list";
 import { afterEdit, undoEdit, type Step } from "./undo";
 
 /** This page's edits the file hasn't answered yet, made in the document as the file has it. */
-function optimistic(draft: State, command: Statewire.Command<Commands>) {
-  if (command.method === "edit") apply(draft, command.params[0]);
+function optimistic(draft: State, command: Statewire.Command<Commands>, sent: { ts: number }) {
+  if (!isFromBefore(sent) && command.method === "edit") apply(draft, command.params[0]);
 }
 
 /** What a document with no blocks shows, so there is a line to type in. It is kept with the first edit. */
@@ -70,9 +71,16 @@ const useWide = () =>
     () => wide.matches,
   );
 
+/** The words `edit` writes, by block. */
+const writtenIn = ({ put = [], title }: Edit): Record<string, string> => ({
+  ...Object.fromEntries(put.map((block) => [block.id, block.rows?.map((row) => row.join("\t")).join("\n") ?? block.text ?? ""])),
+  ...(title !== undefined && { $title: title }),
+});
+
 function Doc({ worker }: { worker: LiveWorker }) {
+  const kept = useKeepUnsent<Commands>(worker, ({ params: [edit] }, answer) => (answer ? undefined : writtenIn(edit)), joinTyping);
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic });
+  const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic, ...kept.keeps });
   const canEdit = useCanWrite(worker);
   const [saving, setSaving] = useState(0);
   const [problem, setProblem] = useState<string>();
@@ -186,10 +194,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
       .then(
         () => setProblem(undefined),
         (e: unknown) => {
-          const written: Record<string, string> = {};
-          for (const block of edit.put ?? []) written[block.id] = block.rows?.map((row) => row.join("\t")).join("\n") ?? block.text ?? "";
-          if (edit.title !== undefined) written["$title"] = edit.title;
-          words.add(e, written);
+          words.add(e, writtenIn(edit));
           setProblem(errorText(e));
         },
       )
@@ -262,7 +267,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
   );
   return (
     <div ref={page} tabIndex={-1} className="os-root docs" onPasteCapture={fillGap} onPaste={paste} onKeyDownCapture={fillGap}>
-      <Toasts connection={connection} canEdit={canEdit} toasts={[]} onClose={() => {}} />
+      <Toasts connection={connection} canEdit={canEdit} toasts={kept.toasts} onClose={kept.close} />
       <MovedCaret />
       {editor}
       <RefusedWords words={words} name="Docs text.txt" />

@@ -690,7 +690,7 @@ export interface EditorOptions {
   /** The page as it is now, with everyone's changes. */
   page(): Page;
   /** The person changed the page: what changed. `undone`: the page before, where it takes back a step beside the blocks or makes it again. */
-  onChange(edit: Edit, undone?: Page): void;
+  onChange(edit: Edit, undone?: Page, assistant?: boolean): void;
   /** Puts a picture in the page's files, from its data: address: the text of its media block. Throws where it can't be read (atob's DOMException) or kept. */
   onPicture(src: string): string;
   /** Files are copied, by their media blocks' texts: the id of what is noted of them, for the clipboard. */
@@ -1108,7 +1108,7 @@ export class Editor {
       if (this.#undo.length > 200) this.#undo.shift();
       this.#redo = [];
     }
-    this.#opts.onChange(undoing ? back(edit) : edit);
+    this.#opts.onChange(undoing ? back(edit) : edit, undefined, this.#assistant);
   }
 
   /** Each row's element says which block it is and what kind, for the styles and for what finds blocks on the screen. */
@@ -1607,6 +1607,9 @@ export class Editor {
     return this.#block(id)?.text === text;
   }
 
+  /** An assistant's edit is being drawn and handed on (edit). */
+  #assistant = false;
+
   /** The file's blocks as the page has them now: none while only the line to start on is shown. */
   get held(): Block[] {
     return this.#phantom ? [] : this.blocks;
@@ -1631,7 +1634,9 @@ export class Editor {
     const picked = drawn && document.activeElement === this.#root ? this.picks : [];
     const kept = picked.filter((id) => next.some((b) => b.id === id));
     const sel = drawn ? this.#stays(next) : undefined;
+    this.#assistant = by !== "person";
     this.#both(page, was, drawn ? () => this.#rebuild(next, sel, SKIP_SCROLL_INTO_VIEW_TAG) : undefined, over);
+    this.#assistant = false;
     if (kept.length) this.choose(kept);
     const step = this.#undo.at(-1);
     if (!step || step === last) return;
@@ -1676,7 +1681,7 @@ export class Editor {
       this.#undo.push({ before: { blocks: this.blocks }, after: { blocks: this.blocks }, at: Date.now(), page: step });
       this.#redo = [];
     }
-    this.#opts.onChange(page.files ? { ...page, filesFrom: over ?? filesFrom(page.files, was.files) } : page);
+    this.#opts.onChange(page.files ? { ...page, filesFrom: over ?? filesFrom(page.files, was.files) } : page, undefined, this.#assistant);
     this.#opts.onSelect();
   }
 

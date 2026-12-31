@@ -4,7 +4,19 @@ import { errorText } from "alto-ui/error-text";
 import { unsentKey } from "alto-ui/kept-names";
 import { forgetMove } from "alto-ui/move-in";
 
-export type LiveBoardFile = { worker: LiveWorker; file?: string; begun?: Begun; /** It begins for somebody Alto knows no account of. */ guest?: boolean; left?: LeftSent[]; moveIn: string[] };
+export type LiveBoardFile = {
+  worker: LiveWorker;
+  /** Its id here where it starts on this page, is a draft made without an account, or has changes left by such a page (leftOf). */
+  file?: string;
+  /** The file isn't made before the first change to it (alto-ui/begun). */
+  begun?: Begun;
+  /** It begins for somebody Alto knows no account of. */
+  guest?: boolean;
+  /** What a page before this one did that the file doesn't have. */
+  left?: LeftSent[];
+  /** Where this browser keeps boards that move into it. */
+  moveIn: string[];
+};
 export type BoardFile = LiveBoardFile | { local: string; id?: string } | { problem: string };
 
 /** Where this browser keeps the board of the device file `id`, or with none the signed-out one. */

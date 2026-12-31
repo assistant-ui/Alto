@@ -109,9 +109,8 @@ function useHere(): boolean {
 }
 
 /**
- * The file's board, live for everyone on it. `moveIn`: where this browser kept boards (kept), to move into it (moveOf).
- * `file`: its id here where it starts on this page, is a draft made without an account, or has changes left by such a page (leftOf). `begun`: the file isn't made before the first change to it, and starts as `first`, which goes into it before that change. `left`: what a page before this one did that
- * the file doesn't have.
+ * The file's board, live for everyone on it. One that begins here (`begun`) starts as `first`, which goes
+ * into the file before the first change to it.
  */
 function LiveBoard(board: LiveBoardFile) {
   const { worker, file, moveIn, begun, guest, left = [] } = board;

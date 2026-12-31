@@ -43,7 +43,7 @@ function Thumbnail({ text, number, onOpen }: { text: string; number: number; onO
 
 function Deck({ worker }: { worker: LiveWorker }) {
   const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => (answer || method !== "write" ? undefined : { deck: params[0] }));
-  const [transport] = useState(() => cloudTransport<State, Commands>(worker, { onFlush: kept.onFlush }));
+  const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport, ...kept.keeps });
   const canEdit = useCanWrite(worker);
   const [editing, setEditing] = useState(false);

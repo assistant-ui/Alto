@@ -90,7 +90,7 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
     // Those of a layer that somebody deleted are not refused: the answer names it.
     return Object.fromEntries(answer ? written.filter(([id]) => "gone" in answer && answer.gone?.includes(id)) : written);
   });
-  const [transport] = useState(() => cloudTransport<State, Commands>(worker, { onFlush: unsent.onFlush }));
+  const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, getState, commands, invoke, outbox, connection, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic, ...unsent.keeps });
   const saved = useSavedViewport(viewport);
 

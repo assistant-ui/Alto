@@ -19,7 +19,7 @@ export function useLiveBoard<S, C extends Statewire.Commands>(
   },
 ) {
   const kept = useKeepUnsent<C>(worker, options.lost);
-  const [transport] = useState(() => options.transport(worker, begun?.options ?? draftOptions(file, worker) ?? { onFlush: kept.onFlush }));
+  const [transport] = useState(() => options.transport(worker, begun?.options ?? draftOptions(file, worker)));
   const queue = useQueue<S>(file, options.queue);
   const { state, getState, commands, invoke, outbox, connection: line, setContext } = useStatewire<S | undefined, C>({
     transport,

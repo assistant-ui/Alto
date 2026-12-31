@@ -205,7 +205,7 @@ function trace(g: CanvasRenderingContext2D, s: Stroke, k: number, ink: string, f
 
 function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
   const unsent = useKeepUnsent<BoardCommands>(board, ({ method }, answer) => (answer || method === "me" ? undefined : {}));
-  const [transport] = useState(() => cloudTransport<BoardState, BoardCommands>(board, { onFlush: unsent.onFlush }));
+  const [transport] = useState(() => cloudTransport<BoardState, BoardCommands>(board));
   const { state, getState, commands, invoke, outbox, connection } = useStatewire<BoardState | undefined, BoardCommands>({ transport, optimistic, ...unsent.keeps });
   // Not on an empty board: a command marks the file as used, and New hands out a draft only while it is blank.
   const inked = !!state?.strokes.length;

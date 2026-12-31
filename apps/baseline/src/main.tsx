@@ -81,7 +81,7 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
 
 function Notes({ worker }: { worker: LiveWorker }) {
   const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer): Record<string, string> => (answer ? {} : method === "change" ? { [params[0]]: params[1] } : method === "add" ? { [params[0]]: params[0] } : {}));
-  const [transport] = useState(() => cloudTransport<State, Commands>(worker, { onFlush: kept.onFlush }));
+  const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const [toasts, setToasts] = useState<Toast[]>([]);
   const { state, getState, commands, invoke, connection, outbox, setContext } = useStatewire<State | undefined, Commands>({
     transport,

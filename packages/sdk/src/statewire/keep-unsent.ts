@@ -116,22 +116,34 @@ function listen() {
 
 type Backend = KeyValueSessionStorage.Backend;
 
+/** The parameters of two commands of one method, one right after the other, as one that does what both do; undefined where none can. */
+export type Join = (first: any[], then: any[]) => unknown[] | undefined;
+
+/** The `localMeta` of a person's command that a page before this one kept. One the page itself made has none. */
+export const KEPT_COMMAND = "kept";
+const own = ({ localMeta }: { localMeta?: unknown }) => localMeta === undefined || localMeta === KEPT_COMMAND;
 /** The method of a command kept without what it was: no file has it. */
 const NOTHING = "nothing";
 /**
- * Statewire's record without what the commands do that say in `localMeta` whose they are: an assistant's, whose run ends
- * with the page, and a move's, which goes on by itself (alto-ui/move-in). One with a number keeps that, as a file takes a
- * page's numbers without a gap or not at all.
+ * Statewire's record as the next page gets it: the person's commands, marked KEPT_COMMAND. Of those that say in `localMeta`
+ * whose they are, it doesn't have what they do: an assistant's, whose run ends with the page, and a move's, which goes on by
+ * itself (alto-ui/move-in). One with a number keeps that, as a file takes a page's numbers without a gap or not at all.
+ * One that was never sent has none yet: `join` may put it into the one before.
  */
-function toKeep(value: string): string {
-  if (!value.includes('"localMeta"')) return value;
-  type Kept = { localMeta?: unknown };
+function toKeep(value: string, join?: Join): string {
+  type Kept = { localMeta?: unknown; method: string; params: unknown[] };
   const record = JSON.parse(value) as { lanes: Record<string, { commands: Kept[]; outbox?: Kept[]; inbox?: Kept[] }> };
-  const own = (one: Kept) => one.localMeta === undefined;
+  const mark = (one: Kept) => ({ ...one, localMeta: KEPT_COMMAND });
   for (const lane of Object.values(record.lanes)) {
-    lane.commands = lane.commands.map((one) => (own(one) ? one : { ...one, method: NOTHING, params: [] }));
-    if (lane.outbox) lane.outbox = lane.outbox.filter(own);
-    if (lane.inbox) lane.inbox = lane.inbox.filter(own);
+    lane.commands = lane.commands.map((one) => (own(one) ? mark(one) : { ...one, method: NOTHING, params: [] }));
+    lane.inbox = lane.inbox?.filter(own).map(mark);
+    lane.outbox = lane.outbox?.filter(own).reduce<Kept[]>((all, one) => {
+      const last = all.at(-1);
+      const params = last?.method === one.method ? join?.(last.params, one.params) : undefined;
+      if (params) all.pop();
+      all.push(mark(params ? { ...one, params } : one));
+      return all;
+    }, []);
   }
   return JSON.stringify(record);
 }
@@ -156,13 +168,13 @@ function tell() {
 function waiting(value: string): number {
   try {
     const { lanes } = JSON.parse(value) as { lanes: Record<string, { commands: { localMeta?: unknown }[]; outbox?: unknown[]; inbox?: { failure?: unknown }[] }> };
-    return Object.values(lanes).reduce((n, lane) => n + lane.commands.filter((one) => one.localMeta === undefined).length + (lane.outbox?.length ?? 0) + (lane.inbox?.filter((told) => told.failure).length ?? 0), 0);
+    return Object.values(lanes).reduce((n, lane) => n + lane.commands.filter(own).length + (lane.outbox?.length ?? 0) + (lane.inbox?.filter((told) => told.failure).length ?? 0), 0);
   } catch {
     return 1;
   }
 }
 
-function backendOf(liveWorker: LiveWorker): Backend {
+function backendOf(liveWorker: LiveWorker, join?: Join): Backend {
   /** What the page has of it: storage may not. Undefined until it is read. */
   let here: string | null | undefined;
   let key: string | undefined;
@@ -184,6 +196,8 @@ function backendOf(liveWorker: LiveWorker): Backend {
       if (here !== undefined) return here;
       try {
         here = (key && (JSON.parse(localStorage.getItem(key) ?? "null") as { value?: string } | null)?.value) || null;
+        // Marked here too: a build before the marks may have kept it.
+        if (here) here = toKeep(here, join);
       } catch {
         here = null;
       }
@@ -196,7 +210,7 @@ function backendOf(liveWorker: LiveWorker): Backend {
       here = value;
       if (!key || signedOutSince()) return;
       try {
-        const keeps = toKeep(value);
+        const keeps = toKeep(value, join);
         const waits = waiting(keeps);
         if (waits) tell();
         localStorage.setItem(key, JSON.stringify({ at: Date.now(), from: heldFrom(), waits, value: keeps }));
@@ -223,12 +237,12 @@ const unsendable = () => null;
  * when the same person opens the file again, each command once. Off unless an app passes it. Only for a file whose
  * commands say what they saw, so the file can tell that somebody changed the same thing meanwhile: it then merges, or
  * refuses, and `onCommandChange` hears a kept command's end (`status: "settled"`, with `failure` where it was refused)
- * in the page that sent it again, which can hand the person their words back. It hears the page's own commands end
- * too: those are the ones `cloudTransport`'s `onFlush` named with the reason "enqueue". Needs statewire 0.38.7 or newer.
+ * in the page that sent it again, which can hand the person their words back. A kept
+ * command has KEPT_COMMAND as its `localMeta` there, the page's own none. Needs statewire 0.38.7 or newer.
  */
-export function unstable_keepUnsent(liveWorker: LiveWorker) {
+export function unstable_keepUnsent(liveWorker: LiveWorker, join?: Join) {
   listen();
   let backend = backends.get(liveWorker.path);
-  if (!backend) backends.set(liveWorker.path, (backend = backendOf(liveWorker)));
+  if (!backend) backends.set(liveWorker.path, (backend = backendOf(liveWorker, join)));
   return KeyValueSessionStorage({ backend, key: liveWorker.id, principal: "own", migrate: unsendable });
 }

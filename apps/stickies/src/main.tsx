@@ -32,11 +32,7 @@ const MOST = MAX_CHARS.toLocaleString("en-US");
 /** A board in this browser has no connection to lose. */
 const HERE: Connection = { reconnect: () => {}, degraded: false };
 
-/**
- * The person's own board, live for everyone on it. `moveIn`: where this browser kept stickies (kept), to move into it
- * (movesOf). `file`: its id here, for a draft made without an account. `begun`: the file isn't made before the first change
- * to it (alto-ui/begun). `left`: what a page before this one did that the file doesn't have.
- */
+/** The person's own board, live for everyone on it. */
 function LiveBoard(board: LiveBoardFile) {
   const { worker, moveIn, begun } = board;
   const { state, getState, send, connection, note, kept, onCloseNote, canEdit, sendMove } = useLiveBoard<State, Commands>(board, {

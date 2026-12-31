@@ -56,7 +56,7 @@ const writtenIn = (changes: Op[]): Record<string, string> => Object.fromEntries(
 
 function File({ worker }: { worker: LiveWorker }) {
   const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => (answer || method !== "edit" ? undefined : Array.isArray(params[1]) ? writtenIn(params[1]) : {}));
-  const [transport] = useState(() => cloudTransport<Wire, Commands>(worker, { onFlush: kept.onFlush }));
+  const [transport] = useState(() => cloudTransport<Wire, Commands>(worker));
   const current = useRef<Detail>(undefined);
   const { state: wire, documents, getState, commands, invoke, connection, setContext } = useStatewire<Wire | undefined, Commands>({
     transport, optimistic: (draft, command) => optimistic(draft, command, current.current), ...kept.keeps,

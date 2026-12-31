@@ -59,7 +59,7 @@ const DEMOS: { name: string; text: string }[] = [
 function LiveDump({ worker, moveIn = [] }: { worker: LiveWorker; moveIn?: string[] }) {
   // Its text goes in whole, over the one it was changed from alone: else the answer has the one that is there.
   const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => (method === "write" && (!answer || "text" in answer) ? { dump: params[0] } : answer ? undefined : {}));
-  const [transport] = useState(() => cloudTransport<State, Commands>(worker, { onFlush: kept.onFlush }));
+  const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, getState, commands, invoke, connection, outbox } = useStatewire<State | undefined, Commands>({ transport, ...kept.keeps });
   const sendMove = useMoveSend({ invoke, outbox, connection });
   const canEdit = useCanWrite(worker);
