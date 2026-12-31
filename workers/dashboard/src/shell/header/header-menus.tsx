@@ -12,6 +12,7 @@ import { signIn } from "../../account/sign-in/sign-in";
 import { useAccounts, useCloudSignIn } from "../../account/identity/host-accounts";
 import { SETTINGS_KEY, openSettings } from "../settings/open";
 import { openMore } from "../panels/more";
+import { stillHere } from "../tabs/navigation/still-here";
 import { dayName, listDays, WHATS_NEW_PATH, type DayListed } from "./whats-new";
 import { PRODUCT_NAME, PRODUCT_VERSION, DISCORD, SOURCE, X } from "../../name";
 import { Icon as KitIcon } from "alto-ui/kit/icons";
@@ -116,9 +117,9 @@ export function AltoMenu({ anchor, side, sideOffset, align = "end", onClose, hel
   // The address of the person's page, asked for as the menu opens, so that a press goes there at once.
   const page = useRef<Promise<string | null>>(null);
   const openPage = () => {
-    const at = window.location.href;
+    const still = stillHere();
     // Gone elsewhere before the address came: they stay there.
-    void (page.current ?? myHandle()).catch(myHandle).then((handle) => handle && window.location.href === at && navigate(`/${handle}`)).catch(failed);
+    void (page.current ?? myHandle()).catch(myHandle).then((handle) => handle && still() && navigate(`/${handle}`)).catch(failed);
   };
   const inCloud = cloud.status === "signed-in";
   useEffect(() => void loadVideo().catch(() => {}), []);
