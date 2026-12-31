@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { commitFirst, composing, escapes } from 'alto-ui/keys';
 import { DocBlockHandle } from './doc-block-handle';
 import { DocSelectionToolbar, type DocTextFormat } from './doc-selection-toolbar';
@@ -112,6 +112,94 @@ function caretOffset(el: HTMLElement): number {
 }
 
 const START: DocBlock[] = [{ id: 'b0', type: 'paragraph', text: '' }];
+
+/** What a row calls. */
+interface RowCalls {
+  update(id: string, patch: Partial<DocBlock>): void;
+  insertAfter(index: number, block: DocBlock, at?: 'start' | 'end'): void;
+  turnInto(index: number, type: DocBlockType): void;
+  remove(index: number): void;
+  move(index: number, by: -1 | 1): void;
+  onText(block: DocBlock, text: string): void;
+  onKeyDown(block: DocBlock, index: number): (event: KeyboardEvent<HTMLElement>) => void;
+  onCopyLink?(blockId: string): void;
+}
+
+interface DocRowProps {
+  block: DocBlock;
+  index: number;
+  last: boolean;
+  only: boolean;
+  /** Its number in a numbered list. */
+  number: number;
+  readOnly?: boolean;
+  canCopyLink: boolean;
+  /** The "/" menu, while it is open in this row. */
+  menu: ReactNode;
+  elements: RefObject<Map<string, HTMLElement>>;
+  setSlash: Dispatch<SetStateAction<{ id: string; index: number } | null>>;
+  /** As of the last render: a row drawn long ago would call with the blocks of then. */
+  latest: RefObject<RowCalls>;
+}
+
+/* One block of the page. It is drawn again only when what it is given changes: drawing all of a long page at every key is slow.
+   It isn't made inside DocEditor, as a function made there keeps that whole render in memory for as long as the row stays. */
+const DocRow = memo(function DocRow({ block, index, last, only, number, readOnly, canCopyLink, menu, elements, setSlash, latest }: DocRowProps) {
+  const marks = (block.marks ?? []).map((mark) => `is-${mark}`);
+  const text = isText(block.type) ? (
+    <DocEditable
+      as={TAGS[block.type as keyof typeof TAGS]}
+      className={cx('os-doc-editor-text', ...marks)}
+      value={block.text ?? ''}
+      placeholder={PLACEHOLDERS[block.type]}
+      readOnly={readOnly}
+      innerRef={(el) => {
+        if (el) {
+          el.dataset.docBlock = block.id;
+          elements.current.set(block.id, el);
+        } else elements.current.delete(block.id);
+      }}
+      onChange={(next) => latest.current.onText(block, next)}
+      onKeyDown={(event) => latest.current.onKeyDown(block, index)(event)}
+      onBlur={() => {
+        setSlash((at) => (at?.id === block.id ? null : at));
+      }}
+    />
+  ) : null;
+  return (
+    <div key={block.id} className={cx('os-doc-editor-row', `is-${block.type}`, block.checked && 'is-checked', only && 'is-only')}>
+      {readOnly ? null : (
+        <DocBlockHandle
+          blockType={block.type}
+          onInsertBelow={() => latest.current.insertAfter(index, createDocBlock(isList(block.type) ? block.type : 'paragraph'))}
+          onTurnInto={(type) => latest.current.turnInto(index, type)}
+          onDuplicate={() => latest.current.insertAfter(index, { ...block, id: createDocBlock().id, rows: block.rows?.map((row) => [...row]) }, 'end')}
+          onCopyLink={canCopyLink ? () => latest.current.onCopyLink?.(block.id) : undefined}
+          onMoveUp={index > 0 ? () => latest.current.move(index, -1) : undefined}
+          onMoveDown={last ? undefined : () => latest.current.move(index, 1)}
+          onDelete={() => latest.current.remove(index)}
+        />
+      )}
+      {block.type === 'divider' ? <hr className="os-doc-editor-rule" /> : null}
+      {block.type === 'table' ? <DocTable value={block.rows ?? []} readOnly={readOnly} onChange={(rows) => latest.current.update(block.id, { rows })} /> : null}
+      {block.type === 'check' ? (
+        <input
+          type="checkbox"
+          className="os-doc-editor-check"
+          checked={!!block.checked}
+          disabled={readOnly}
+          aria-label={block.text ? `Done: ${block.text}` : 'Done'}
+          onChange={(event) => latest.current.update(block.id, { checked: event.target.checked })}
+        />
+      ) : null}
+      {block.type === 'bullet' ? <span className="os-doc-editor-marker" aria-hidden="true">•</span> : null}
+      {block.type === 'numbered' ? <span className="os-doc-editor-marker" aria-hidden="true">{number}.</span> : null}
+      {block.type === 'callout' ? <Icon name="information-circle" size={18} className="os-doc-editor-callout-icon" /> : null}
+      {text}
+      {menu}
+    </div>
+  );
+});
 
 /** The page of a document: an icon, a title and a list of typed blocks, with slots for a top bar and a side panel.
     Each text block is a plain `contentEditable` element that reports its text as it is typed. Enter splits the block
@@ -295,10 +383,8 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
     update(pickedBlock.id, { marks: marks.includes(format) ? marks.filter((mark) => mark !== format) : [...marks, format] });
   };
 
-  /* A row whose block, place and conditions are the same is used again as it is: making all of a long page at every key is slow.
-     latest.current has the rows and the functions of the last render, as those in a row from long ago have the blocks of then. */
-  const now = { rows: new Map<string, { shows: unknown[]; row: ReactNode }>(), update, insertAfter, turnInto, remove, move, pick, onText, onKeyDown, onCopyLink };
-  const latest = useRef(now);
+  const now = { update, insertAfter, turnInto, remove, move, onText, onKeyDown, onCopyLink };
+  const latest = useRef<RowCalls>(now);
   useLayoutEffect(() => {
     latest.current = now;
   });
@@ -329,77 +415,27 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
             <div className="os-doc-editor-body">
               {blocks.map((block, index) => {
                 number = block.type === 'numbered' ? number + 1 : 0;
-                const shows = [block, index, index === blocks.length - 1, number, readOnly, !onCopyLink, slash?.id === block.id && slash, slashItems];
-                const drawn = latest.current.rows.get(block.id);
-                if (drawn?.shows.every((it, i) => it === shows[i])) {
-                  now.rows.set(block.id, drawn);
-                  return drawn.row;
-                }
-                const marks = (block.marks ?? []).map((mark) => `is-${mark}`);
-                const text = isText(block.type) ? (
-                  <DocEditable
-                    as={TAGS[block.type as keyof typeof TAGS]}
-                    className={cx('os-doc-editor-text', ...marks)}
-                    value={block.text ?? ''}
-                    placeholder={PLACEHOLDERS[block.type]}
-                    readOnly={readOnly}
-                    innerRef={(el) => {
-                      if (el) {
-                        el.dataset.docBlock = block.id;
-                        elements.current.set(block.id, el);
-                      } else elements.current.delete(block.id);
-                    }}
-                    onChange={(next) => latest.current.onText(block, next)}
-                    onKeyDown={(event) => latest.current.onKeyDown(block, index)(event)}
-                    onBlur={() => {
-                      if (slash?.id === block.id) setSlash(null);
-                    }}
+                return (
+                  <DocRow
+                    key={block.id}
+                    {...{ block, index, number, readOnly, elements, setSlash, latest }}
+                    last={index === blocks.length - 1}
+                    only={blocks.length === 1}
+                    canCopyLink={!!onCopyLink}
+                    menu={
+                      slash?.id === block.id && slashQuery != null ? (
+                        <DocSlashMenu
+                          className="os-doc-editor-slash"
+                          items={slashItems}
+                          query={slashQuery}
+                          highlighted={Math.min(slash.index, Math.max(0, slashRows.length - 1))}
+                          onHighlightChange={(next) => setSlash({ id: block.id, index: next })}
+                          onPick={pick}
+                        />
+                      ) : null
+                    }
                   />
-                ) : null;
-                const row = (
-                  <div key={block.id} className={cx('os-doc-editor-row', `is-${block.type}`, block.checked && 'is-checked', blocks.length === 1 && 'is-only')}>
-                    {readOnly ? null : (
-                      <DocBlockHandle
-                        blockType={block.type}
-                        onInsertBelow={() => latest.current.insertAfter(index, createDocBlock(isList(block.type) ? block.type : 'paragraph'))}
-                        onTurnInto={(type) => latest.current.turnInto(index, type)}
-                        onDuplicate={() => latest.current.insertAfter(index, { ...block, id: createDocBlock().id, rows: block.rows?.map((row) => [...row]) }, 'end')}
-                        onCopyLink={onCopyLink ? () => latest.current.onCopyLink?.(block.id) : undefined}
-                        onMoveUp={index > 0 ? () => latest.current.move(index, -1) : undefined}
-                        onMoveDown={index < blocks.length - 1 ? () => latest.current.move(index, 1) : undefined}
-                        onDelete={() => latest.current.remove(index)}
-                      />
-                    )}
-                    {block.type === 'divider' ? <hr className="os-doc-editor-rule" /> : null}
-                    {block.type === 'table' ? <DocTable value={block.rows ?? []} readOnly={readOnly} onChange={(rows) => latest.current.update(block.id, { rows })} /> : null}
-                    {block.type === 'check' ? (
-                      <input
-                        type="checkbox"
-                        className="os-doc-editor-check"
-                        checked={!!block.checked}
-                        disabled={readOnly}
-                        aria-label={block.text ? `Done: ${block.text}` : 'Done'}
-                        onChange={(event) => latest.current.update(block.id, { checked: event.target.checked })}
-                      />
-                    ) : null}
-                    {block.type === 'bullet' ? <span className="os-doc-editor-marker" aria-hidden="true">•</span> : null}
-                    {block.type === 'numbered' ? <span className="os-doc-editor-marker" aria-hidden="true">{number}.</span> : null}
-                    {block.type === 'callout' ? <Icon name="information-circle" size={18} className="os-doc-editor-callout-icon" /> : null}
-                    {text}
-                    {slash?.id === block.id && slashQuery != null ? (
-                      <DocSlashMenu
-                        className="os-doc-editor-slash"
-                        items={slashItems}
-                        query={slashQuery}
-                        highlighted={Math.min(slash.index, Math.max(0, slashRows.length - 1))}
-                        onHighlightChange={(next) => setSlash({ id: block.id, index: next })}
-                        onPick={(item) => latest.current.pick(item)}
-                      />
-                    ) : null}
-                  </div>
                 );
-                now.rows.set(block.id, { shows, row });
-                return row;
               })}
             </div>
           </main>
