@@ -150,8 +150,15 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
         if (wrongParent(e)) return;
         const d = e.data as { type?: unknown; id?: unknown; embedded?: { role?: string } } | null;
         if (d?.type !== "alto:hello:reply" || d.id !== bootHelloId) return;
-        // In WebKit the shown file's window tells Alto when it has the keyboard.
-        if (webkit && d.embedded?.role === "viewer") {
+        if (d.embedded?.role === "viewer") {
+          // A previous press can still count for the browser. Don't let focus() take a key
+          // from the host while the shell is restoring focus. Native presses still work.
+          for (const target of [window, HTMLElement.prototype, SVGElement.prototype]) {
+            const focus = target.focus;
+            target.focus = function (this: Window | Element, options?: FocusOptions) {
+              if (document.hasFocus()) focus.call(this, options);
+            };
+          }
           const focused = () => {
             keyTold = -Infinity;
             post({ type: "alto:focus" });
