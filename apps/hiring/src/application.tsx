@@ -4,7 +4,7 @@ import { MoreHorizontalIcon } from "@hugeicons/core-free-icons";
 import { ago } from "alto-ui/ago";
 import { showMarks } from "alto-ui/hidden-marks";
 import { useProfiles } from "alto-ui/here";
-import { IconButton, Item, Line, Menu, Panel, Skeleton } from "alto-ui/kit";
+import { Confirm, IconButton, Item, Line, Menu, Panel, Skeleton } from "alto-ui/kit";
 import { useEffect, useState } from "react";
 import type { By, Commands, Envelope, Fact, Whole } from "../../shared/collection";
 import { read, type Step } from "../shared/application";
@@ -24,6 +24,7 @@ export function Application({ worker, activity, commands, canEdit, me, run, onCl
   const { id, rev, title, waits, ended } = activity;
   const [whole, setWhole] = useState<Whole>();
   const [sending, setSending] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   useEffect(() => {
     let gone = false;
     commands.read(id).then(
@@ -58,9 +59,10 @@ export function Application({ worker, activity, commands, canEdit, me, run, onCl
       top={56}
       onClose={onClose}
       actions={
-        can && (
+        canEdit &&
+        whole && (
           <Menu label="More" align="end" width={200} trigger={<IconButton icon={MoreHorizontalIcon} label="More" disabled={busy} />}>
-            {decided && (
+            {can && decided && (
               <>
                 {(Object.keys(DECIDE) as Step[]).reverse().map((step) => (
                   <Item key={step} checked={it.step === step} onSelect={() => it.step !== step && decide(step)()}>
@@ -70,11 +72,16 @@ export function Application({ worker, activity, commands, canEdit, me, run, onCl
                 <Line />
               </>
             )}
-            {OUTCOMES.map((outcome) => (
-              <Item key={outcome} onSelect={() => void act("close", { outcome })}>
-                Close as {outcome.toLowerCase()}
-              </Item>
-            ))}
+            {can &&
+              OUTCOMES.map((outcome) => (
+                <Item key={outcome} onSelect={() => void act("close", { outcome })}>
+                  Close as {outcome.toLowerCase()}
+                </Item>
+              ))}
+            {can && <Line />}
+            <Item danger onSelect={() => setDeleting(true)}>
+              Delete
+            </Item>
           </Menu>
         )
       }
@@ -130,6 +137,9 @@ export function Application({ worker, activity, commands, canEdit, me, run, onCl
           </section>
         </>
       )}
+      <Confirm open={deleting} onOpenChange={setDeleting} title={`Delete ${title}?`} action="Delete" onAction={() => run(() => commands.remove(id))}>
+        The application, its note and its history are gone for everyone on the file. This can't be undone.
+      </Confirm>
     </Panel>
   );
 }

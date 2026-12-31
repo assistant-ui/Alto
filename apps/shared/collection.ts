@@ -6,7 +6,8 @@
 //   - An activity is its envelope (Envelope), which is all that a list or a host reads, and `data`, an open record. A write
 //     merges into `data` and keeps the names it doesn't know. A name never changes what it means: a new meaning gets a new
 //     name. The app reads `data` through one function that takes any of it missing.
-//   - Each change writes one fact with it, in one transaction. Facts are only ever added.
+//   - Each change writes one fact with it, in one transaction. Facts are only ever added, until the activity is deleted:
+//     then nothing of it stays but one fact, that its id was deleted, by whom and when.
 //   - An activity is open until it ended. Open, it waits on somebody for something; with no `waits`, nobody has it.
 //   - `uid` is the activity's for good, wherever it is kept. `id` is its short name in this file: the file's link, "#" and
 //     the id is its address.
@@ -51,6 +52,8 @@ export type Commands = {
   /** `rev`: the one the caller saw; refused where it is another by now. The same `request` again does nothing and answers its fact. */
   act(name: string, id: string | null, input: Data, how?: How): Fact & { repeated?: true };
   read(id: string): Whole;
+  /** Takes an activity and its facts out for good. */
+  remove(id: string): { removed: string };
 };
 
 /** The ended ones a page starts with, the newest. An agent's list has them all. */
@@ -89,8 +92,13 @@ class Rows {
       a.id, a.uid, a.kind, a.title, JSON.stringify(a.data), json(a.waits), json(a.ended), a.rev, a.created, a.updated,
     );
   }
+  /** Never one that was deleted: its fact stays. */
   nextId(): string {
-    return `A-${Number(this.#sql(`SELECT max(${NUMBER}) AS n FROM activities`)[0]!.n) + 1}`;
+    return `A-${Number(this.#sql(`SELECT max(CAST(substr(activity, 3) AS INTEGER)) AS n FROM facts`)[0]!.n) + 1}`;
+  }
+  remove(id: string) {
+    this.#sql(`DELETE FROM activities WHERE id = ?`, id);
+    this.#sql(`DELETE FROM facts WHERE activity = ?`, id);
   }
 
   addFact(f: Omit<Fact, "n">): Fact {
@@ -141,7 +149,7 @@ const CollectionHost = resource(({ file, of, owner }: { file: File; of: Definiti
   const { rows } = file;
   const [state, ctl] = useStatewireState<State>(() => ({ activities: [...rows.list(`ended IS NULL ORDER BY ${NUMBER}`), ...rows.list(`ended IS NOT NULL ORDER BY updated DESC LIMIT ?`, ENDED)], here: [] }));
   const [here] = useState(() => new Here((now) => void (state.here = now)));
-  const changed = useMcpEvent({ description: "Something was done with one, on the page or by an agent: `fact` says what. show reads it.", payload: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, waits: {}, ended: {}, fact: { type: "object" } }, required: ["id", "title", "waits", "ended", "fact"] } });
+  const changed = useMcpEvent({ description: "Something was done with one, on the page or by an agent: `fact` is its name and who did it. show has the rest, unless it was deleted.", payload: { type: "object", properties: { id: { type: "string" }, waits: {}, ended: { type: "boolean" }, fact: { type: "object", properties: { name: { type: "string" }, by: { type: "object" } } } }, required: ["id", "waits", "ended", "fact"] } });
   const { emit } = changed;
   useEffect(() => file.events.attach({ changed: emit }), [file, emit]);
 
@@ -151,8 +159,22 @@ const CollectionHost = resource(({ file, of, owner }: { file: File; of: Definiti
     return { ...one, facts: rows.facts(one.id, FACTS) };
   };
 
+  /** Events go to every listener and are kept apart from the activity, so nothing that somebody wrote is in one. */
+  const tell = (id: string, waits: Waits | null, ended: boolean, name: string, by: By, caller: StatewireHost.Caller) => file.events.emit("changed", { id, waits, ended, fact: { name, by } }, caller, { tool: "show", args: { id } });
+
   const commands = useStatewireCommands(wholeCommands(file, ctl, {
     read: whole,
+    // No tool calls it, so only a person on the page does (fromPage).
+    remove(id: string) {
+      if (!canWrite(this)) throw no("Only the file's owner and editors do this.", "forbidden");
+      const { rev } = whole(id);
+      const by: By = { user: this.caller.auth ?? "" };
+      rows.remove(id);
+      rows.addFact({ activity: id, rev: rev + 1, at: Date.now(), by, name: "deleted", data: {} });
+      state.activities = state.activities.filter((a) => a.id !== id);
+      tell(id, null, false, "deleted", by, this.caller);
+      return { removed: id };
+    },
     /** `agent`: the tools' call. The page is the only one that gets here without it (fromPage). */
     act(name: string, id: string | null, sent: Data, { request, rev, agent = false }: How = {}) {
       if (!canWrite(this)) throw no("Only the file's owner and editors do this.", "forbidden");
@@ -190,7 +212,7 @@ const CollectionHost = resource(({ file, of, owner }: { file: File; of: Definiti
       const done = rows.addFact({ activity: envelope.id, rev: envelope.rev, at, by, request, name, data: fact });
       const i = state.activities.findIndex((a) => a.id === envelope.id);
       state.activities[i < 0 ? state.activities.length : i] = envelope;
-      file.events.emit("changed", { id: envelope.id, title: envelope.title, waits: envelope.waits, ended: envelope.ended, fact: done }, this.caller, { tool: "show", args: { id: envelope.id } });
+      tell(envelope.id, envelope.waits, !!outcome, name, by, this.caller);
       return done;
     },
   }));
@@ -248,11 +270,11 @@ const CollectionHost = resource(({ file, of, owner }: { file: File; of: Definiti
 
 /** All that the platform says of a page's person. Whatever else it says of a caller (via, agent, session, client...) is no page's. */
 const PERSON = new Set(["user", "roles", "role", "until"]);
-/** Whether this comes from the app's page, with a person at it: by what the platform says of the caller, and from an origin of its own. */
+/** Whether this comes from the app's page, with a person at it: by what the platform says of the caller, and from an origin of its own. A via the runtime doesn't know is only in the header. */
 function fromPage({ alto }: Platform, request: Request): boolean {
   const caller = alto.caller();
   const origin = request.headers.get("origin");
-  return !!caller && "user" in caller && Object.keys(caller).every((name) => PERSON.has(name)) && !!origin && !!alto.origins?.includes(origin);
+  return !!caller && "user" in caller && !request.headers.has("x-alto-via") && Object.keys(caller).every((name) => PERSON.has(name)) && !!origin && !!alto.origins?.includes(origin);
 }
 
 /** The app's LiveWorker. Agents come in at /mcp alone: every other door, where a person's own actions are, is the page's. */
