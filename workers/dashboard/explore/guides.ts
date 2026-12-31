@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { normalizePath, type Plugin, type ViteDevServer } from "vite";
-import { apiPagePath } from "../../../apps/examples/gallery/doc-names.ts";
+import { apiPagePath, publicMarkdown } from "../../../apps/examples/gallery/doc-names.ts";
 import { docPages, guides, iconName, readme, render, type DocAssets } from "../../../apps/examples/gallery/doc-pages.ts";
 import { chapterOf, markdownPath, sections, type Doc, type Category } from "./doc-list.ts";
 import { portableMarkdown } from "../../../apps/examples/gallery/portable.ts";
@@ -98,19 +98,16 @@ async function pages(watch: (path: string) => void): Promise<Content> {
   }
 
   const api = join(gallery, "api");
+  const readApi = (file: string) => publicMarkdown(read(join(api, file)), file);
   const reference = Object.fromEntries(readdirSync(api, { recursive: true, encoding: "utf8" })
     .filter((file) => file.endsWith(".md") && file !== "web-sandbox.md")
-    .map((file) => {
-      // What a screen opened inside Inbox does isn't public yet: its parts stay out until the markers go.
-      const text = read(join(api, file));
-      return [apiPagePath(file), text.replace(/<!-- app-screens -->[\s\S]*?<!-- \/app-screens -->\n*/g, "")];
-    }));
+    .map((file) => [apiPagePath(file), readApi(file)]));
   for (const page of docPages(reference, assets).grouped) {
     all.push({ ...page, category: "api", group: page.group!, text: reference[page.file] });
   }
 
   const file = "web-sandbox.md";
-  const text = `# Web sandbox\n\n${read(join(gallery, "api", file))}`;
+  const text = `# Web sandbox\n\n${readApi(file)}`;
   all.push({ slug: "spec", category: "api", group: "Platform", title: "Web sandbox", file, text, html: render(text, new Map([[file, "spec"]]), file, assets) });
 
   const bySlug = new Map(all.map((p) => [p.slug, p]));
