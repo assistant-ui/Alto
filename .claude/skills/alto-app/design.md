@@ -148,7 +148,7 @@ written under it.
 | let people try an app, and read its code | `Sandbox` from `alto-ui/kit/sandbox`, with the app's `icon` and its `files`. Code that isn't trusted runs in an iframe with a `sandbox` of its own |
 | show how long each step of a run took | `TraceWaterfall` with a span for each step |
 | say something that stays true, in the page | `Notice`, its `tone` `info`, `good`, `warning` or `problem`. One at a time where you can. For text a file refused, `Unsaved` (`alto-ui/unsaved`) |
-| take a row, a file or a question away at one press | `firstPress` (`alto-ui/first-press`) round what the button does: the second press of a double-click is on the next one |
+| take a row, a file or a question away at one press | Nothing, where the button goes with it: the second press of a double-click isn't heard on what moved there. `firstPress` (`alto-ui/first-press`) round what the button does, where the button stays and is the next one's. `data-many` on a button made to be pressed fast, as a tab's Close |
 | say how long ago something was | `ago` or `agoShort` (`alto-ui/ago`), and `useMinute` (`alto-ui/use-minute`) in the component that says it, or "just now" stays on a page left open |
 | say that what somebody just did failed, in one line beside it | `ErrorLine` (`alto-ui/kit/error-line`), which screen readers say. Never a red `p` of your own |
 | show a list whose newest is at its foot (a chat, a log, words that stream in) | `useFoot` (`alto-ui/use-foot`): it goes along with what comes until the person goes up, and again once they are back down |
