@@ -79,8 +79,15 @@ export function useDeckEditor({
   const replacing = useRef<{ revs: number[]; ranges: Range[] }>(undefined);
   /** The revisions this page saved: one a later save replaced is this person's edit, lost, to tell them of. */
   const wrote = useRef(new Set<number>());
-  /** The replacing save whose notice the person closed (its revision). */
+  /** Agents' newest change, where the person closed its notice (its revision). */
   const [heardOf, setHeardOf] = useState<number>();
+  /**
+   * This person's edits that were replaced, the oldest first, each until they dismiss it: the revision that had it, and
+   * that version, read at once, as the file keeps only the last one replaced.
+   */
+  const [losses, setLosses] = useState<{ rev: number; over: number; read: () => ReturnType<DeckCommands["replaced"]> }[]>([]);
+  /** The replacing save looked at last (its revision). */
+  const replacedBy = useRef<number>(undefined);
   /** Their replaced version, shown to copy from. */
   const [yours, setYours] = useState<string>();
 
@@ -330,15 +337,25 @@ export function useDeckEditor({
   // and any revision after that, up to the one replaced, may be in it.
   const was = state?.replaced;
   const replacedRevs = was && (was.revs ?? [...wrote.current].filter((w) => w > (was.from ?? was.rev - 1) && w <= was.rev));
-  const lost = was && heardOf !== was.over && !wrote.current.has(was.over) && replacedRevs!.some((w) => wrote.current.has(w)) ? was : undefined;
+  const mineLost = was && !wrote.current.has(was.over) && replacedRevs!.some((w) => wrote.current.has(w)) ? was : undefined;
+  useLayoutEffect(() => {
+    if (!mineLost || replacedBy.current === mineLost.over) return;
+    replacedBy.current = mineLost.over;
+    const { rev, over } = mineLost;
+    const first = commands.replaced();
+    first.catch(() => {});
+    // One that failed (the connection, say) is asked for again at the press.
+    setLosses((all) => [...all, { rev, over, read: () => first.catch(() => commands.replaced()) }]);
+  });
+  const lost = losses[0];
   const dismissLost = () => {
-    setHeardOf(lost?.over);
+    setLosses((all) => all.filter((one) => one !== lost));
     setYours(undefined);
   };
   const putBack = () =>
-    commands.replaced().then(
+    lost?.read().then(
       (r) => {
-        if (r.rev !== lost?.rev) return;
+        if (r.rev !== lost.rev) return;
         // Just the lines the winning save replaced (where its `won` differs from yours), put back into the deck as it is
         // now: what changed since stays, and the person's own typing goes over it. That save replaces the winning lines
         // in turn, and says so.
@@ -351,7 +368,7 @@ export function useDeckEditor({
           return;
         }
         const pending = (replacing.current ??= { revs: [], ranges: [] });
-        if (!pending.revs.includes(lost!.over)) pending.revs.push(lost!.over);
+        if (!pending.revs.includes(lost.over)) pending.revs.push(lost.over);
         pending.ranges.push(...back.ranges);
         if (merged) moveCaret.current = merged.move;
         flushSync(() => edit(merged?.text ?? back.text));
@@ -361,8 +378,8 @@ export function useDeckEditor({
       (e: unknown) => setProblem(errorText(e)),
     );
   const show = () =>
-    commands.replaced().then(
-      (r) => r.rev === lost?.rev && setYours(r.text),
+    lost?.read().then(
+      (r) => r.rev === lost.rev && setYours(r.text),
       (e: unknown) => setProblem(errorText(e)),
     );
 
