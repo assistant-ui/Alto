@@ -303,8 +303,9 @@ const phones = [
 const phone = String.raw`${notAdding}${phones[0]}(?!\d)|${phones[1]}|(?<![\p{L}\p{N}_.]|\d,)(?:${phones[2]}|${phones[3]}(?=,\d))`;
 const wholePhone = new RegExp(`^(?:${phones.join("|")})$`);
 // Where one ends: before a last group that is an amount by the % or currency after it (“+49 30 1234567 5 €”, “… 12,50 €”,
-// “… 1 200 €”). A comma after a long group is the next value of a list, not a decimal.
-const lastGroup = new RegExp(String.raw`${phoneSeparator}*\d+\)?$`);
+// “… 1 200 €”). A comma after a long group is the next value of a list, not a decimal. “+49 30 1234567 12/29” takes in the
+// whole date after it, which goes as one.
+const lastGroup = new RegExp(String.raw`(?:${space}{1,2}${dayAndMonth}|${phoneSeparator}*\d+\)?)$`);
 const startsWithSpace = new RegExp(`^${space}`);
 const startsWithDay = new RegExp(String.raw`^${space}{1,2}${dayAndMonth}(?![\d/])`);
 const endsInPairs = /\b\d{2}\D+\d{2}$/;
@@ -425,7 +426,7 @@ function phonesAndAmounts(text: string) {
       else if (fits) {
         const after = text.slice(at + value.length);
         // In “030 1234567 12/29” a date follows. “(0511) 12 34 56/57” and “… 12 34 11/12” can end in an extension.
-        const dayAhead = startsWithDay.test(text.slice(at + last.index)) && !endsInPairs.test(value);
+        const dayAhead = startsWithDay.test(text.slice(at + last.index)) && !endsInPairs.test(before + last[0].replace(/\/.*/, ""));
         if (/^[.:]\d/.test(after) || dayAhead) value = before;
         else if (/^,\d/.test(after) && /^(?:0|[1-9]\d{0,2})$/.test(last[0].replace(/\D/g, ""))) {
           // Keep the first two pairs together (“+380 44 123 45 67,42”). After ten digits ending in pairs,
