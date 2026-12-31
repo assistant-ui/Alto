@@ -95,13 +95,17 @@ export function Editor({
   );
 }
 
+/** What says that `p`, with `data`, is a symbolic link, if it is one there. */
+export const linkNote = (there: Awaited<ReturnType<typeof committed>>, p: string, data: Uint8Array | null | undefined) =>
+  data &&
+  there.get(baseName(p))?.mode === "120000" && (
+    <Marks>{isTarget(data) ? "This is a symbolic link. Its text is the path it goes to." : "This was a symbolic link. Your text isn't a path, so it will be committed as a file."}</Marks>
+  );
+
 export async function fileView(p: string): Promise<ReactNode> {
   const at = head;
   // Both read `head` at once: it may be another by the first answer.
   const [st, data, there, base] = await Promise.all([statusOf(p), bytesOf(p), committed(parentDir(p)), baseOf(at, p)]);
-  const link = data && there.get(baseName(p))?.mode === "120000" && (
-    <Marks>{isTarget(data) ? "This is a symbolic link. Its text is the path it goes to." : "This was a symbolic link. Your text isn't a path, so it will be committed as a file."}</Marks>
-  );
   return (
     <div className={PAGE}>
       <div className={TOOLBAR}>
@@ -122,7 +126,7 @@ export async function fileView(p: string): Promise<ReactNode> {
               }
             />
           )}
-          {await fileBox(at, p, data, base, st, link)}
+          {await fileBox(at, p, data, base, st, linkNote(there, p, data))}
         </>
       )}
     </div>
