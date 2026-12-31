@@ -13,8 +13,10 @@ import { terminalsOverPort } from "../../src/terminal";
 const TERMINAL_PROFILE = "appos.linux";
 const NEW_TERMINAL_COMMAND = "workspaceFs.newLinuxTerminal";
 
-const OTHER_ENCODING =
-  "This file isn't in UTF-8, and saving it would replace the letters shown as \uFFFD for good. Copy what you changed and revert the file. Then click UTF-8 in the status bar and choose Reopen with Encoding.";
+const UNREAD =
+  "Some letters of this file couldn't be read. They show as \uFFFD, and saving would lose them for good. Copy what you changed and revert the file. Then click the encoding in the status bar, choose Reopen with Encoding and pick the one the file was written in. A wrong one shows \uFFFD again, or other wrong letters.";
+
+const marksIn = (text: string) => text.split("\uFFFD").length - 1;
 
 /** The text of `data`; undefined where it isn't UTF-8. */
 function inUtf8(data: Uint8Array): string | undefined {
@@ -23,6 +25,15 @@ function inUtf8(data: Uint8Array): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** How many U+FFFD a file really has in it, as UTF-8 or UTF-16: no other encoding can hold one. */
+function marksKept(data: Uint8Array): number {
+  const text = inUtf8(data);
+  if (text !== undefined && !text.includes("\0")) return marksIn(text);
+  let kept = 0;
+  for (let i = 0; i + 1 < data.length; i += 2) if ((data[i]! === 0xff && data[i + 1]! === 0xfd) || (data[i]! === 0xfd && data[i + 1]! === 0xff)) kept++;
+  return kept;
 }
 
 export function activate(context: vscode.ExtensionContext) {
@@ -46,6 +57,18 @@ export function activate(context: vscode.ExtensionContext) {
     }
   };
 
+  /** How many U+FFFD each open file had as it was read, before the person changed it. */
+  const opened = new WeakMap<vscode.TextDocument, number>();
+  const read = (document: vscode.TextDocument) => {
+    if (document.uri.scheme === SCHEME && !document.isDirty) opened.set(document, marksIn(document.getText()));
+  };
+  vscode.workspace.textDocuments.forEach(read);
+  context.subscriptions.push(
+    vscode.workspace.onDidOpenTextDocument(read),
+    // Reverted, or opened again in another encoding. What somebody types makes it dirty a moment after this event.
+    vscode.workspace.onDidChangeTextDocument((e) => void setTimeout(() => read(e.document), 100)),
+  );
+
   const provider: vscode.FileSystemProvider = {
     onDidChangeFile: changed.event,
     // Every change comes through this provider, which reports it as it makes it.
@@ -61,12 +84,16 @@ export function activate(context: vscode.ExtensionContext) {
       fire(vscode.FileChangeType.Created, uri);
     },
     writeFile: async (uri, content, options) => {
-      // An editor shows what it can't read as U+FFFD: saved as UTF-8, that takes the letters' place for good.
-      if (inUtf8(content)?.includes("\uFFFD")) {
+      // An editor shows each letter it can't read as U+FFFD, and saves that, or a "?", in its place.
+      const document = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
+      const text = document ? document.getText() : inUtf8(content);
+      const unread = document ? (opened.get(document) ?? 0) : marksIn(text ?? "");
+      if (unread && text?.includes("\uFFFD")) {
         const stored = await store.call("readFile", uri.path).catch(() => undefined);
-        if (stored && inUtf8(stored) === undefined) throw new vscode.FileSystemError(OTHER_ENCODING);
+        if (stored && (document ? marksKept(stored) !== unread : inUtf8(stored) === undefined)) throw new vscode.FileSystemError(UNREAD);
       }
       const created = await run(uri, (s) => s.call("writeFile", uri.path, content, options));
+      if (document) opened.set(document, marksKept(content));
       fire(created ? vscode.FileChangeType.Created : vscode.FileChangeType.Changed, uri);
     },
     delete: async (uri, options) => {
