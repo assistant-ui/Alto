@@ -108,6 +108,9 @@ async function fill(cache, previous) {
 // which reloads nothing, gives the Store's first click its head start.
 self.addEventListener("install", (event) => {
   if (!self.registration.active) defer(2500);
+  // A POST goes straight to the network. Without this route Chrome asks this worker first and then has the page send it,
+  // which a page that goes no longer does: its last errors and timings would be lost (src/platform/telemetry/error-filing.ts).
+  event.addRoutes?.({ condition: { requestMethod: "POST" }, source: "network" });
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
     const key = (await caches.keys()).findLast((name) => SHELL_CACHE.test(name) && name !== CACHE);
