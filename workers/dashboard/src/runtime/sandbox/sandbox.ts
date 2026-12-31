@@ -19,7 +19,7 @@ import { fileAppErrorReport, fileAppPerfReport, fileShellCount } from "../../pla
 import { getLiveFile, type LiveFile } from "../../files/livefile/records";
 import { keepsFilesOnHosts } from "../../files/create";
 import { saveTab } from "../../files/drafts/drafts";
-import { noHosts } from "../../files/picker/picker";
+import { noHosts, sandboxFile } from "../../files/picker/picker";
 import { PERMISSIONS } from "../../files/permissions-key";
 import { isExploreApp } from "../../apps/catalog/public-apps";
 import { onStoreShown, toldTo } from "../../apps/catalog/store-shown";
@@ -51,7 +51,9 @@ import type { serveEmbeds, EmbeddedSelection, EmbedOf } from "./embeds";
 import { opensScreens } from "./app-screen-hosts";
 import { addShellPart, askToLeave } from "../dbat/dbcr";
 import { hostSignIn } from "./sign-in-start";
+import { appUrl, cleanAppPath } from "../../shell/tabs/navigation/location";
 import { takeOpenStart } from "../../shell/tabs/opening";
+import { getTabs } from "../../shell/tabs/tabs";
 import { trackFrame } from "./erase";
 import { frameShows } from "../dbat/shown";
 import { openShare } from "../../files/sharing/open-share";
@@ -101,6 +103,19 @@ const NEEDS_SHARE_GESTURE = SDK_REQUESTS["alto:share-sheet"].needsClick;
 function clickedIn(iframe: HTMLIFrameElement): boolean {
   const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
   return ((activation?.isActive ?? true) && document.activeElement === iframe) || pressedIn(iframe);
+}
+
+/**
+ * Alto's address of `file` on the page of `app` that `url` names, for a new tab, where the app's own origin has no app
+ * (inject.ts). Undefined where there is none: no file (an app's start page), a copy to try, or a page of the sandbox's own.
+ */
+function pageAddress(app: InstalledApp, file: LiveFile | undefined, url: URL): string | undefined {
+  const page = cleanAppPath(url.pathname + url.search + url.hash);
+  if (!file || file.id === sandboxFile(app).id || page === undefined) return undefined;
+  // One that isn't a tab here may be kept nowhere (a file another app shows): its LiveWorker's id opens it all the same.
+  const id = file.actor && !getTabs().includes(file.id) ? encodeURIComponent(file.actor) : file.id;
+  // A file's address alone is the file on the page it was last on. A slash after its id is the app's first page.
+  return location.origin + (page === "/" ? `/apps/${id}/` : appUrl(id, page));
 }
 
 /** How an open reached the app. */
@@ -978,8 +993,10 @@ export function launch(
     },
     // At once from a press that is surely here, as the browser opens a page only then. Else Alto asks, and its Open is the press.
     openExternal: (value) => {
+      // One of the app's own pages opens at Alto's address for it.
       // Alto's own pages too, where a link may go: a file or an app someone shared in a message.
-      const url = externalUrl(value) ?? linkedPage(value);
+      const at = typeof value === "string" ? URL.parse(value) : null;
+      const url = at?.origin === frame.origin ? pageAddress(app, liveFile, at) : (externalUrl(value) ?? linkedPage(value));
       // The person pressed, and nothing would show for it.
       if (!url) say("Alto can't open this link", true);
       else if (presses.here()) openPage(url);

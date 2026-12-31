@@ -31,6 +31,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   step's scroll, and undo the next link to another page. Such a link could also be undone after quick Backs, and after a
   tapped notice had opened a page of the app that was showing. An app that starts while the person goes on to another no
   longer gets that one's address. This holds for every app, whatever version it is built with, and needs no new build.
+- In Alto, a link to one of an app's own pages that opens in a new tab (`target="_blank"`, ⌘-, Ctrl- or Shift-click, the
+  middle button) opens the same file on that page there. Before, the tab said "No app is loaded in this sandbox." A link
+  with `target="_top"` or `_parent` opens in the app's frame; in Chrome it did nothing. `alto.openExternal` takes such a
+  page's address too. On another site that shows the app all of this is as before. This holds for every app, whatever
+  version it is built with, and needs no new build.
 
 ## 0.0.19
 

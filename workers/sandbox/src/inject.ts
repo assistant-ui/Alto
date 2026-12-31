@@ -379,6 +379,10 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // its own links as they are. One with a name or password in it (https://alto-os.com@evil.example) reads like another
   // site's and opens nowhere. Alto's shell hears of it, refuses it and says so (external-link.ts externalUrl); another
   // site doesn't, as it may open what it is asked to (@alto-os/host up to 0.0.7 does).
+  // A link to one of the app's own pages is the browser's, except two kinds in Alto. One that opens in a new tab goes to the
+  // shell, which opens the file on that page at Alto's own address (sandbox.ts pageAddress): browsers keep what this origin
+  // stores in Alto apart from what it stores in a tab, so a tab at this origin has no app. One to _top or _parent opens in
+  // this frame. Another site has no address for an app's page, so there both stay the browser's.
   // The app has the last word, as with the keys above (link-click.ts). One that gets past it takes the frame there as before.
   const LINK = "alto:link";
   const inAlto = ["https://alto-os.com", "https://appos.assistant-ui.workers.dev", "http://localhost:10031"].includes(target);
@@ -387,12 +391,25 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   const webkit = "GestureEvent" in window;
   const clicked = (e: MouseEvent) => {
     if (!e.isTrusted) return;
-    const tab = !webkit && (e.button === 1 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
+    // Ctrl isn't for a new tab in Safari: a Control-click there is a click too where the page prevents its menu.
+    const wantsTab = e.button === 1 || e.metaKey || (e.ctrlKey && !webkit) || e.shiftKey;
+    const tab = !webkit && (wantsTab || e.altKey);
     linkClick(e, (link) => {
-      // _top and _parent do nothing in this frame.
       const name = link.getAttribute("target") ?? document.querySelector("base[target]")?.getAttribute("target") ?? "";
+      // _top and _parent do nothing in this frame.
+      const here = /^(_self|_top|_parent)?$/i.test(name);
       const url = URL.parse(hrefOf(link) ?? "", link.baseURI);
-      if (!url || (!isNamed(url) && !(inAlto && url.origin === target) && (tab || !/^(_self|_top|_parent)?$/i.test(name)))) return;
+      if (inAlto && url?.origin === location.origin && /^https?:$/.test(url.protocol)) {
+        // With Alt alone it is a download, as with `download` (downloads.ts). Another name may be a frame's in the app's page.
+        if (link.hasAttribute("download") || (e.altKey && !wantsTab)) return;
+        const away = wantsTab || (!here && ![...document.getElementsByName(name)].some((el) => "contentWindow" in el));
+        if (!away && !/^_(top|parent)$/i.test(name)) return;
+        e.preventDefault();
+        if (away) post({ type: "alto:open-external", id: LINK, url: url.href });
+        else location.assign(url.href);
+        return;
+      }
+      if (!url || (!isNamed(url) && !(inAlto && url.origin === target) && (tab || !here))) return;
       // Mail and calls: Chromium refuses this frame them as it does another site. In a new tab the browser hands them to
       // the person's own program, by its own rules. Chrome leaves no empty tab behind; whether Safari does isn't known.
       const program = /^(mailto|tel):$/.test(url.protocol);
