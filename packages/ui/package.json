@@ -41,6 +41,7 @@
     "./saves-host": "./src/storage/saves-host.ts",
     "./last-words-host": "./src/storage/last-words-host.ts",
     "./since": "./src/text/since.ts",
+    "./bare-address": "./src/markdown/bare-address.ts",
     "./boundary": "./src/controls/boundary.tsx",
     "./clipboard": "./src/input/clipboard.ts",
     "./diff": "./src/text/diff.tsx",
