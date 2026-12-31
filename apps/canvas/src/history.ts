@@ -98,7 +98,7 @@ export function useBoardHistory({
       // Only what is done now is there to take back.
       (back ? undone : steps).current.push(Object.assign(step, back ? { undo: op, redo: left } : { undo: left, redo: op }));
       void carryOut(op);
-    } else flash("Someone has changed that since, so it stays.");
+    } else flash("Someone has changed or deleted that since, so it stays as it is.");
     // What it brought back or changed is picked, each once: a line that moved with what it is joined to is in the step twice.
     return [...new Set([...(op.add ?? []), ...(op.change ?? [])].map((i) => i.id))];
   }

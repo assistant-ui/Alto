@@ -41,6 +41,11 @@ export function unlessChanged(op: Op, left: Op, byId: ById): [op: Op, left: Op] 
     change: all.change?.flatMap((patch) => {
       const item = byId.get(patch.id) as Record<string, unknown> | undefined;
       const was = made.get(patch.id);
+      // Somebody deleted it since, unless the step brings it back.
+      if (!item && !all.add?.some((added) => added.id === patch.id)) {
+        theirsToo = true;
+        return [];
+      }
       if (!item || !was) return [patch];
       const differs = (key: string) => key in was && (item[key] ?? null) !== (was[key] ?? null);
       const box = ["x", "y", "w", "h"];
