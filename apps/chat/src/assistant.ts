@@ -54,8 +54,8 @@ const START = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta 
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) => ({ type: "object", properties, required, additionalProperties: false });
 const PATH = { type: "string", description: 'File path inside the app, e.g. "/index.html" or "src/main.js".' };
 
-/** The paths of files as a bundle has them, whichever way the model wrote one. */
-const same = (a: string, b: string) => a.replace(/^\/+/, "") === b.replace(/^\/+/, "");
+/** A file's path as a bundle has it, whichever way the model wrote it: "/my%20list.js" for "my list.js". */
+const pathOf = (path: string) => new URL(path.replace(/^\/+/, "").replace(/[?#]/g, encodeURIComponent), "https://app.invalid/").pathname;
 
 /** The draft the conversation is about, as the tools read and change it. */
 export interface Work {
@@ -148,6 +148,12 @@ function toolsOf(work: Work): LoopTool[] {
       throw new Error(`The draft "${work.made!.name}" isn't in this browser: it was deleted, or made in another one. Tell the person, and offer to make it again here.`);
     }
   };
+  /** The file at `path`, as the app has it. */
+  const fileAt = async (path: string) => {
+    const file = Object.entries(await on((id) => alto.drafts.read(id))).find(([p]) => pathOf(p) === pathOf(path));
+    if (!file) throw new Error(`There is no file ${path}.`);
+    return file;
+  };
   return [
     {
       name: "create_dev_app",
@@ -183,11 +189,7 @@ function toolsOf(work: Work): LoopTool[] {
       name: "read_file",
       description: "Reads a text file of the app.",
       inputSchema: object({ path: PATH }),
-      execute: async ({ path }: { path: string }) => {
-        const file = Object.entries(await on((id) => alto.drafts.read(id))).find(([p]) => same(p, path));
-        if (!file) throw new Error(`There is no file ${path}.`);
-        return file[1];
-      },
+      execute: async ({ path }: { path: string }) => (await fileAt(path))[1],
     },
     {
       name: "list_files",
@@ -199,7 +201,11 @@ function toolsOf(work: Work): LoopTool[] {
       name: "delete_file",
       description: "Deletes a file of the app.",
       inputSchema: object({ path: PATH }),
-      execute: async ({ path }: { path: string }) => (await on((id) => alto.drafts.write(id, { [path]: null })), { ok: true }),
+      execute: async ({ path }: { path: string }) => {
+        const [at] = await fileAt(path);
+        await on((id) => alto.drafts.write(id, { [at]: null }));
+        return { ok: true };
+      },
     },
     {
       name: "get_app_logs",

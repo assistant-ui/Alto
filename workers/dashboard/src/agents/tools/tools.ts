@@ -94,7 +94,7 @@ export function createTools(host: ToolHost): Record<string, ToolImpl> {
 
     async list_files(args) {
       const { listFiles } = await devApps();
-      return { files: await listFiles(str(args, "appId")) };
+      return listFiles(str(args, "appId"));
     },
 
     async delete_file(args) {

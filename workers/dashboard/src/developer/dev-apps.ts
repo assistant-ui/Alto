@@ -363,11 +363,14 @@ export async function readFile(id: string, path: string): Promise<string> {
   return app.files[p];
 }
 
+/** `notText`: a forked build's fonts and images, which are kept as they are: nobody reads or changes them here. */
 export async function listFiles(id: string) {
-  const app = await mustGet(id);
-  return Object.entries(app.files)
-    .map(([path, content]) => ({ path, size: content.length }))
-    .sort((a, b) => (a.path < b.path ? -1 : 1));
+  const { files, assets = {} } = await mustGet(id);
+  const listed = (of: Record<string, { length: number }>) =>
+    Object.entries(of)
+      .map(([path, { length }]) => ({ path, size: length }))
+      .sort((a, b) => (a.path < b.path ? -1 : 1));
+  return { files: listed(files), ...(Object.keys(assets).length > 0 && { notText: listed(assets) }) };
 }
 
 /** `over`: the text it had for whoever deletes it: where it says something else by now, it stays, with FileChanged. */
