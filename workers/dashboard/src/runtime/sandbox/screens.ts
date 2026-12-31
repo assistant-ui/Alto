@@ -21,13 +21,18 @@ export type ScreenHost<App extends ScreenApp = ScreenApp, Loaded extends App = A
   maker(app: App): string;
   /** Undefined until known, null for a local account. Notify on sign-out and account switches. */
   personNow(): string | null | undefined;
+  /** The file at an address, for the person here, and the app that opens it, ready to run. Undefined for every other case alike:
+   * nothing there, not theirs to open, no answer, an app this host doesn't trust for screens. Bring its app here if needed. */
+  fileAt?(address: string): Promise<{ app: Loaded; file: string } | undefined>;
   signOutUnderWay(): boolean;
   onAccount(fn: () => void): () => void;
   /** Opaque, scoped by person, showing app, type and action. Omit the value to forget. */
   chosen(key: string): string | undefined;
   chooseScreen(key: string, value?: string): void;
   onChoiceChanged(fn: () => void): () => void;
-  open(app: Loaded, current: () => boolean): void;
+  open(app: Loaded, current: () => boolean, file?: string): void;
+  /** The person pressed to use this app, as good as a press in it. */
+  used?(app: Loaded): void;
   offer?(did: string): { name: string; get(): void } | undefined;
   warn(id: string, message: string): void;
   count?(event: "screen-press/control" | "screen-press/other"): void;
@@ -108,6 +113,10 @@ function part<K extends keyof HTMLElementTagNameMap>(tag: K, classes: string, te
 
 const nothing = "Nothing here opens this yet.";
 const pressToUse = "Press to use";
+/** All that is ever said of a named file that doesn't open. Which case it is, neither the person's screen nor the page around it says. */
+const noFile = "This can't be opened here.";
+/** That is said no sooner than this after the ask, so how long it took says nothing either. */
+const NO_FILE_MS = 1500;
 const STEADY_MS = 600;
 
 /** The showing app controls the slot's position, clipping and other slots. Check again in the click itself. */
@@ -252,6 +261,9 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
     let data: unknown;
     let card: string | undefined;
     let handled: Handled | undefined;
+    /** The address of the file the screen is to run on, and that file. */
+    let address: string | undefined;
+    let named: { did: string; file: string } | undefined;
     let revision: number | undefined;
     let generation = 0;
     let key = "";
@@ -283,16 +295,25 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
       stops.add(() => sizes.disconnect());
       return panel;
     };
-    /** Whether the person's choice lets this app open here. An answered card opens in the app that answered it, and in no other. */
-    const mayOpen = (app: ScreenApp) => handled ? app.bundleId === wish : chosen(key) === installKey(app);
+    /** Whether an answer or a file decides which app opens here, and the person has nothing to choose. */
+    const fixed = () => !!handled || address !== undefined;
+    /** Whether this app may open here: the one that answered, the one the named file is of, else the person's choice. */
+    const mayOpen = (app: ScreenApp) => handled ? app.bundleId === wish : address !== undefined ? app.bundleId === named?.did : chosen(key) === installKey(app);
     /** An answered card can't be shown: the page around it shows its own view of it. */
     const unavailable = () => {
       reset();
       box.style.visibility = "hidden";
       post({ type: "alto:embed-unavailable", revision });
     };
+    /** The same words, height and message for every named file that doesn't open. */
+    const notHere = () => {
+      reset();
+      box.style.visibility = "visible";
+      panelInBox().textContent = noFile;
+      post({ type: "alto:embed-unavailable", revision });
+    };
     const failed = () => {
-      if (handled) return unavailable();
+      if (fixed()) return handled ? unavailable() : notHere();
       reset();
       panelInBox().textContent = "Can't open this screen.";
     };
@@ -313,9 +334,9 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
       if (generation !== turn || key !== accountKey() || signOutUnderWay()) return;
       if (app === null) return failed();
       const screen = app && sameScreen(app);
-      if (!app || !screen || (opened !== requested && screenFor(app, type, requested))) {
+      if (!app || !screen || (app.onlyNamed && !fixed()) || (opened !== requested && screenFor(app, type, requested))) {
         host.invalidateApps?.();
-        return handled ? unavailable() : refresh(true);
+        return fixed() ? failed() : refresh(true);
       }
       if (choose) chooseScreen(key, installKey(app));
       if (!mayOpen(app)) return refresh(true);
@@ -337,14 +358,14 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
         icon.classList.add("as-letter");
         icon.textContent = name[0];
       }
-      const launch = button("", () => host.open(app, current), "as-quiet as-launch");
+      const launch = button("", () => host.open(app, current, named?.file), "as-quiet as-launch");
       launch.setAttribute("aria-label", "Open " + name);
       launch.append(icon, part("bdi", "as-name", name));
       const locked = "Locked";
       // Moving off the cover mustn't resize the button and restart its steady check.
       const status = part("span", "as-status", views ? "View" : locked);
       line.append(launch, part("span", "as-maker", maker(app)), status);
-      if (!handled) line.append(button("Open with…", () => refresh(true)));
+      if (!fixed()) line.append(button("Open with…", () => refresh(true)));
       const body = part("div", "as-body");
       box.append(line, body);
 
@@ -424,7 +445,7 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
           },
           role: viewer ? "viewer" : undefined,
           screen: {
-            type: screen.type, action: screen.action, card, handled,
+            type: screen.type, action: screen.action, card, handled, file: named?.file,
             current(now) {
               return live() && (!now || (now.hash === app.hash && !!sameScreen(now)));
             },
@@ -482,6 +503,7 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
             status.textContent = "Unlocking…";
             again();
             update = undefined;
+            host.used?.(app);
             if (e.detail) {
               const r = frame.getBoundingClientRect();
               askedHit = true;
@@ -528,7 +550,7 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
 
     // refresh(true) asks for a press here. refresh() follows the choice for this key unless already asking or the screen changed.
     const refresh = (menu = asking) => {
-      asking = menu && !handled;
+      asking = menu && !fixed();
       reset(asking ? undefined : viewing);
       if (!type) {
         box.style.visibility = "visible";
@@ -539,6 +561,26 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
       const name = type;
       key = accountKey();
       const turn = generation;
+      if (address !== undefined && !handled) {
+        opened = requested;
+        // Finding it can bring its app or a build of it here. Told of that, this must not start again.
+        viewing = named = undefined;
+        key = accountKey();
+        const fresh = () => turn === generation && key === accountKey() && !signOutUnderWay();
+        const soonest = new Promise((done) => setTimeout(done, NO_FILE_MS));
+        box.style.visibility = "visible";
+        panelInBox().textContent = "Opening…";
+        void (personNow() ? Promise.resolve(host.fileAt?.(address)) : Promise.resolve(undefined)).catch(() => undefined).then(async (found) => {
+          if (!fresh()) return;
+          if (found && screenFor(found.app, name, requested)) {
+            named = { did: found.app.bundleId, file: found.file };
+            return open(found.app, false);
+          }
+          await soonest;
+          if (fresh()) notHere();
+        });
+        return;
+      }
       void host.listApps().then((all) => {
         if (turn !== generation || key !== accountKey() || signOutUnderWay()) return;
         if (handled) {
@@ -550,10 +592,11 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
           return open(app, false);
         }
         let action = requested;
-        let apps = all.filter(a => screenFor(a, name, action));
+        const free = all.filter(a => !a.onlyNamed);
+        let apps = free.filter(a => screenFor(a, name, action));
         if (!apps.length && action !== "view") {
           action = "view";
-          apps = all.filter(a => screenFor(a, name, action));
+          apps = free.filter(a => screenFor(a, name, action));
         }
         if (opened && opened !== action) asking = true;
         opened = action;
@@ -589,17 +632,24 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
     const offApps = host.onAppsChanged(() => {
       const was = viewing;
       if (!type) return;
+      if (address !== undefined && !handled) {
+        // Only a running screen follows its app. Its file is looked up again, as the person's access may have changed.
+        if (was) void host.getApp(was.app.id).catch(() => undefined).then((now) => {
+          if (viewing === was && now?.hash !== was.app.hash) refresh();
+        });
+        return;
+      }
       if (!was) return refresh();
       const name = type;
       void host.listApps().then((apps) => {
         if (viewing !== was) return;
         const now = apps.find(a => a.id === was.app.id);
-        if (!now || !sameScreen(now) || (opened !== requested && apps.some(a => screenFor(a, name, requested)))) return refresh(true);
+        if (!now || !sameScreen(now) || (now.onlyNamed && !fixed()) || (opened !== requested && apps.some(a => !a.onlyNamed && screenFor(a, name, requested)))) return refresh(true);
         if (now.hash !== was.app.hash) refresh();
       }, () => { if (viewing === was) failed(); });
     });
     const offChoice = host.onChoiceChanged(() => {
-      if (handled || !opened || key !== accountKey() || signOutUnderWay()) return;
+      if (fixed() || !opened || key !== accountKey() || signOutUnderWay()) return;
       if (viewing) {
         if (!mayOpen(viewing.app)) refresh(true);
       } else if (!asking && chosen(key)) refresh();
@@ -620,8 +670,10 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
         const request = namedScreen(screenType(msg.screenType), msg.action);
         const kept = msg.handled as Partial<Handled> | undefined;
         const id = isCardId(msg.card) ? msg.card : undefined;
+        // Anything but text names no file, which isn't the same as naming none.
+        const at = msg.file === undefined ? undefined : typeof msg.file === "string" ? msg.file : "";
         // A page hears of its card and its answer only as it starts.
-        const same = type === request?.type && requested === request?.action && wish === msg.app && card === id && !handled && !kept;
+        const same = type === request?.type && requested === request?.action && wish === msg.app && card === id && address === at && !handled && !kept;
         if (!same) {
           opened = undefined;
           viewing = undefined;
@@ -631,6 +683,8 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
         wish = typeof msg.app === "string" ? msg.app : undefined;
         data = value;
         card = id;
+        address = at;
+        if (!same) named = undefined;
         handled = kept ? { shown: json(kept.shown), answer: json(kept.answer) } : undefined;
         revision = typeof msg.revision === "number" ? msg.revision : undefined;
         // Only a running viewer may take an update in place. Drop an unlocked or still starting frame.

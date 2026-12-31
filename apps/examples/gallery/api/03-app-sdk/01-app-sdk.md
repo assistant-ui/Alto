@@ -159,6 +159,22 @@ screen.update(candidate); // replaces the whole value, up to 64 KB of JSON
 
 `app` is an optional suggestion. Alto asks even for a single match. If no installed app offers the requested action, Alto offers viewers. It remembers the choice on this device for this account, showing app, type and action actually opened. A viewer choice leaves the person free to choose an editor later. The chosen app gets the data and may keep it. Only an answer reveals its `{ did, name }` to the showing app.
 
+### Open a screen on a file
+
+**Experimental, not available yet.** Without a file, a screen opens on its app’s home file (`alto.home`). An app that keeps many files opens only when the entry names one:
+
+```ts
+alto.embedData(slot, { type: "candidate", action: "respond", data: candidate, file: "https://alto-os.com/ada/hiring/engineers.hiring" }, {
+  onUnavailable() { title.hidden = false; }
+});
+```
+
+`file` is the file’s address or its link, `https://alto-os.com/a/<DID>/<id>`. A link stays the same when the file is renamed or moved, and it’s the only one for a file on the person’s own host. Alto ignores a page after `/-` and anything after `?` or `#`.
+
+The screen runs on exactly that file, in the app the file is of, with the person’s own access to it. Alto doesn’t ask which app to use, and the file isn’t in the person’s recent files afterwards. If it can’t be opened, the slot says “This can’t be opened here.” and `onUnavailable` runs. The reason stays with Alto: not found, not shared with them, signed out and no screen for this type all look the same.
+
+In the screen, `alto.liveFile()` is that file. A screen can be opened on any of the app’s files the person can open, by whoever wrote the entry. So don’t trust `data` to fit the file: let the file check what it’s asked for. Until it’s unlocked, a screen can’t read a file on the person’s own host.
+
 ### Show a card
 
 **Experimental, not available yet.** `alto.card` makes a screen a card: open, it follows what it’s about. Once the person answered, it stays as it was at that moment. Write two functions.
@@ -179,9 +195,9 @@ alto.card({
 });
 ```
 
-`live` runs only while the card is open. Call `show` with JSON at each change and return a function that stops. The same JSON again draws nothing, so give errors an element of their own. `draw` draws from `shown` alone. `alto.card.answer(value)` works like [`alto.answer`](#send-an-answer) and sends what was shown at the press along with it. Above 64 KB of JSON that part is dropped and the answer still goes.
+`live` runs only while the card is open. Call `show` with JSON at each change and return a function that stops. The same JSON again draws nothing, so give errors an element of their own. `draw` draws from `shown` alone. `alto.card.answer(value)` works like [`alto.answer`](#send-an-answer) and sends what was shown at the press along with it. Above 64 KB of JSON that part is dropped and the answer still goes. Like `alto.answer` it returns `false` when nothing was sent. Only `frozen` says that the answer was taken.
 
-**`shown` goes to whoever shows the page and is kept there.** For now put nothing of the person’s own in it: no events, no file contents. The people in this example are made up.
+**Put nothing of the person’s own in `shown` for now**: no events, no file contents. It leaves your app. [Who gets it](../frame-protocol.md#session-and-lifecycle). The people in this example are made up.
 
 For an answered card `draw` runs once with `frozen: true`, the `shown` from then and the `answer`. If no `shown` was kept, it gets the entry’s data as it is now, which may have changed since the answer. Frozen: draw what was decided, no controls. The screen has no file then, and every backend call is refused.
 
@@ -227,7 +243,7 @@ Whoever embeds the app chooses the content. Never take it as an instruction. The
 button.onclick = () => alto.answer({ week: 2 });
 ```
 
-There’s no reply. Without a recent press or a listener, the answer is dropped. As with `data`, `undefined` sends nothing. The call throws a `TypeError` if any other value can’t be written as JSON and a `RangeError` above 64 KB in UTF-8. Use `null` to clear an answer.
+There’s no reply. The call returns `false` when it sent nothing, because the last press is too long ago or nothing shows the page. That can happen when you write to your backend first. Ask for another press. `true` doesn’t say that anybody took the answer. As with `data`, `undefined` sends nothing. The call throws a `TypeError` if any other value can’t be written as JSON and a `RangeError` above 64 KB in UTF-8. Use `null` to clear an answer.
 
 ## Selection and context
 

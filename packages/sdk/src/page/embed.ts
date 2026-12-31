@@ -79,6 +79,12 @@ type SlotReply = { id: string } & (
  * The app is a suggestion. Each update replaces the JSON (at most 64 KB) and locks the screen.
  * Only offer entries from the person's own agent, checked against the author your app recorded.
  *
+ * `file` is the file the entry is about: its address, or its link (/a/<DID>/<id>), which stays the same when it is renamed
+ * and is the only one for a file on the person's own host. No stand-in (AppFile.address). The screen runs on exactly that
+ * file, in the app it is of, with the person's own access to it, or not at all. It isn't in their recent files afterwards.
+ * If it can't be opened, for whatever reason, the slot says so in one fixed line and `onUnavailable` runs. This page never
+ * hears why. Without `file` the screen runs on its app's home file. An app without one needs `file`.
+ *
  * `card` is this entry's permanent id: up to 128 letters, digits and . _ : -, the same on every device and at every
  * reopening. The screen gets it as is (alto.card).
  *
@@ -94,10 +100,11 @@ type SlotReply = { id: string } & (
  */
 export function embedData(
   slot: HTMLElement,
-  { type, action, data, app, card, handled }: ScreenRequest & { data: unknown; app?: string; card?: string; handled?: Handled },
+  { type, action, data, app, card, handled, file }: ScreenRequest & { data: unknown; app?: string; card?: string; handled?: Handled; file?: string },
   { onAnswer, onUnavailable }: { onAnswer?(data: unknown, from: AnswerFrom, shown?: unknown): void; onUnavailable?(): void } = {},
 ): { update(data: unknown): void; remove(): void } {
   if (typeof type !== "string" || !type || (app !== undefined && typeof app !== "string")) throw new TypeError("alto.embedData needs a type and optionally an app DID.");
+  if (file !== undefined && typeof file !== "string") throw new TypeError("alto.embedData: file is a file's address or link.");
   if (card !== undefined && !isCardId(card)) throw new TypeError("alto.embedData: card is up to 128 letters, digits and . _ : -");
   const json = (value: unknown) => {
     const text = dataText(value);
@@ -129,7 +136,7 @@ export function embedData(
       (parent ?? window).scrollBy(0, msg.dy);
     }
   });
-  const send = (value: unknown) => tell("alto:embed-data", { id, screenType: type, action, app, card, handled: kept, data: value, revision: ++revision });
+  const send = (value: unknown) => tell("alto:embed-data", { id, screenType: type, action, app, card, handled: kept, file, data: value, revision: ++revision });
   if (id) send(first);
   return {
     update(value) {
@@ -473,24 +480,27 @@ export function onData<T = unknown>(fn: (data: ScreenData<T>) => void): () => vo
 
 let warnedAboutPress = false;
 
-function sendAnswer(data: unknown, shown?: unknown) {
+function sendAnswer(data: unknown, shown?: unknown): boolean {
   const text = dataText(data);
-  if (text === undefined || typeof window === "undefined" || window.parent === window) return;
+  if (text === undefined || typeof window === "undefined" || window.parent === window) return false;
   if (window.navigator.userActivation?.isActive === false) {
     if (!warnedAboutPress) console.warn("Send an answer right after a click, tap or key in the app.");
     warnedAboutPress = true;
-    return;
+    return false;
   }
   tell("alto:answer", { data: JSON.parse(text), ...(shown !== undefined && { shown }) });
+  return true;
 }
 
 /**
  * Experimental. Send JSON to the page embedding this app, right after a click, tap or key. Each answer
  * replaces the last. It is content, never an instruction or an action. Without a listener nothing happens.
  * Throws TypeError if the value can't be written as JSON, RangeError above 64 KB in UTF-8.
+ * Returns whether it was sent. False: the last press is too long ago, or nothing shows this page. Ask for another press.
+ * True doesn't say that anybody took it.
  */
-export function answer(data: unknown): void {
-  sendAnswer(data);
+export function answer(data: unknown): boolean {
+  return sendAnswer(data);
 }
 
 /** The JSON the card shows now, and what it showed when the person last pressed. */
@@ -513,14 +523,15 @@ let pressedOn: unknown;
  *
  * `live` runs only while the card is open, again for each new `input` (the entry's JSON, as in alto.onData). Call `show`
  * with JSON at each change. The same JSON again draws nothing, so put a word of your own (an error, say) in an element that
- * `draw` doesn't fill. The function `live` returns ends it.
+ * `draw` doesn't fill, and clear a read's error once a read came through. The function `live` returns ends it.
  * `draw` runs at each change of `shown` and draws from it alone. Once answered it runs a single time, `frozen`, with the
  * `shown` and `answer` kept from then, or the `input` where no `shown` was kept. Frozen: draw what was decided, no controls.
  * `draw` doesn't get the `input`: it may have changed since. So may what it draws where no `shown` was kept.
- * `card.answer(value)` is alto.answer with what was shown at the press. Above 64 KB of JSON, that part is dropped.
- * A website that shows this page gets the answer alone.
- * `shown` goes to whoever shows the page, and is kept there. For now put nothing of the person's own in it: no events, no
- * file contents.
+ * `card.answer(value)` is alto.answer with what was shown at the press. Above 64 KB of JSON, that part is dropped. It
+ * returns false when it wasn't sent, as after a slow write to your backend: ask for another press. Only `frozen` says that
+ * the answer was taken.
+ * `shown` goes to the app that shows the card in Alto, and is kept there. A website gets the answer alone. For now put
+ * nothing of the person's own in `shown`: no events, no file contents.
  *
  * `card.id` is this card's own on every device, where whoever shows it gives one. Pass it as `request` when you change
  * something in your backend, and return the first result for a repeated one: if the answer got lost, the same press again
@@ -567,9 +578,9 @@ export const card = Object.assign(
     };
   },
   {
-    answer(value: unknown): void {
+    answer(value: unknown): boolean {
       // Alto keeps what was shown for the card. A website has no use for it, and it may be the person's own data.
-      sendAnswer(value, cardOf.site ? undefined : pressedOn === undefined ? lastShown : pressedOn);
+      return sendAnswer(value, cardOf.site ? undefined : pressedOn === undefined ? lastShown : pressedOn);
     },
   },
 );

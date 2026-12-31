@@ -7,6 +7,7 @@
 // learns none of this. A file that won't open is a refusal, in words for the person, shown in the slot.
 import { splitAddress } from "../../shell/tabs/navigation/addresses";
 import { cleanHandle } from "../../../../../packages/protocol/src/handles";
+import { parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { cloudWord } from "../live-workers/hosts";
 
 /** The cloud's answer for an address (resolvePath): the file's app (DID), its LiveWorker, the person's role. */
@@ -22,15 +23,9 @@ const NOT_EMBEDDABLE = "This app doesn't allow its files to be shown in other ap
  * The path of a file's address, as the cloud resolves it: a URL on this shell's `origin` or a path, naming a handle and
  * at least a name. The app's page after "/-" is not the file and is left off. Undefined for anything else.
  */
-function addressPath(address: string, origin: string): string | undefined {
-  let url: URL;
-  try {
-    url = new URL(address, origin);
-  } catch {
-    return undefined;
-  }
-  if (url.origin !== origin || address.startsWith("//")) return undefined;
-  const { address: path } = splitAddress(url.pathname);
+export function addressPath(address: string, origin: string): string | undefined {
+  const path = pathHere(address, origin);
+  if (!path) return undefined;
   const [handle, ...rest] = path.split("/").filter(Boolean);
   if (!rest.length) return undefined;
   try {
@@ -39,6 +34,27 @@ function addressPath(address: string, origin: string): string | undefined {
     return undefined;
   }
   return path;
+}
+
+/** The path of a URL on this shell's `origin`, or of a path, without the app's page after "/-". Undefined for a URL elsewhere. */
+function pathHere(address: string, origin: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(address, origin);
+  } catch {
+    return undefined;
+  }
+  return url.origin !== origin || address.startsWith("//") ? undefined : splitAddress(url.pathname).address;
+}
+
+/** The LiveWorker a file's link (/a/<DID>/<id>) names. Its DID is only the link's word. */
+export function linkedFile(address: string, origin: string): string | undefined {
+  const [, id] = /^\/a\/[^/]+\/([^/]+)$/.exec(pathHere(address, origin) ?? "") ?? [];
+  try {
+    return id && parseLiveWorkerId(decodeURIComponent(id)) ? decodeURIComponent(id) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The app's say, from its manifest: alto.embeddableFiles. */

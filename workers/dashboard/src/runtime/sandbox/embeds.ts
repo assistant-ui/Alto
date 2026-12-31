@@ -66,6 +66,8 @@ export type ScreenApp = {
   icon?: string;
   screens?: readonly { type?: string; action?: string; path: string }[];
   embeddable?: string[];
+  /** Nobody is asked to choose it: it keeps many files, or came here with one. It opens on a named file, or to show its answer. */
+  onlyNamed?: boolean;
 } & ({ install: string; addedAt?: number } | { install?: string; addedAt: number });
 
 /** What launch() needs to run a frame as a shown page: who shows it, the selection there, and its height going back. */
@@ -86,6 +88,8 @@ export type EmbedOf = {
     card?: string;
     /** Answered already: for its page's hello too. The frame gets no file and may call nothing, not even what the screen lists. */
     handled?: { shown?: unknown; answer: unknown };
+    /** The LiveWorker the frame runs on, where the page around it named one: that file or none. */
+    file?: string;
     /** `pressed`, of an answer: whether the shell knows of a press in this frame that no earlier answer used. "unknown" where the browser can't tell. Never the frame's own word. */
     message(data: Record<string, unknown>, post: (msg: unknown) => void, pressed?: boolean | "unknown"): void;
     type: string;
