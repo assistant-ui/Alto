@@ -4,8 +4,9 @@ import { useArmed } from "../../components/use-armed";
 import { answerInvite, INVITE_ANSWERED, invites, type Invite } from "./invitations";
 import { dropLiveWorkersCache } from "../../runtime/live-workers/cache";
 import { ghostButton } from "../../components/button";
-import { LeftDialog, TakeOverDialog, dueAt, useHandOverAsks } from "./hand-over-dialogs";
+import { LeftDialog, TakeOverDialog, useHandOverAsks } from "./hand-over-dialogs";
 import type { HandOverAsk } from "./hand-over";
+import { shortDayTime } from "alto-ui/by-day";
 import { Name } from "../../components/file-name";
 
 const invitedError = "error text-danger mt-3 mx-0 mb-0 basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui";
@@ -112,7 +113,7 @@ export function Invited({ account, onAccept }: { account: string; onAccept: () =
                     {a.left
                       ? `Yours now: its owner ${a.left === "passed" ? "passed it on" : "closed their account"}`
                       : a.due !== undefined
-                        ? `Yours on ${dueAt(a.due)}, from ${a.byHandle ? `@${a.byHandle}` : "its owner"}`
+                        ? `Yours on ${shortDayTime(a.due)}, from ${a.byHandle ? `@${a.byHandle}` : "its owner"}`
                         : `${a.byHandle ? `@${a.byHandle}` : "Someone"} wants to hand this file over to you`}
                   </span>
                 </span>
