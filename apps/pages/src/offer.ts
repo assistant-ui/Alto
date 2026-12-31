@@ -7,7 +7,7 @@ import type { Offer, OfferedTool } from "../../../packages/sdk/src/experimental-
 import { isAltoApp } from "../../../packages/app-bundle/src/app-roles";
 import { apply, appPage, gridRows, readEdit, same, sandboxFiles, type Block, type Edit, type Page } from "../shared/doc";
 import { GUIDE } from "../shared/tools";
-import { pageOf, tagOf, toolsOf, WRITING, type Desk } from "./assistant";
+import { isPart, pageOf, tagOf, toolsOf, WRITING, type Desk } from "./assistant";
 import { SUGGESTED } from "./suggested";
 
 /** What stands for something shown on the page, or loaded for it, and names it on another site: an address that isn't a link's (href), as HTML, CSS and JSX write one. */
@@ -84,7 +84,7 @@ export function offerPage(desk: () => Desk, canEdit: boolean) {
           const answer = (await own.execute(input, how)) as object;
           const { at, caret, editor } = desk();
           // Of a part it is told again with the whole.
-          const undone = !(input as { ids?: unknown }).ids && editor?.told();
+          const undone = !isPart(input) && editor?.told();
           return { ...answer, ...(undone && { undone }), ...(at.length > 0 && (caret ? { caret: at[0] } : { selected: at })) };
         },
       };

@@ -635,7 +635,7 @@ const had = (shown: Shown, edit: Edit): Shown => {
   const blocks = edited(shown.blocks, edit);
   return { blocks, sel: carrySel(shown, blocks) };
 };
-type Step = { before: Shown; after: Shown; words?: Edit["words"]; group?: string; at: number; /** The assistant's, and not accepted yet: the blocks it put or moved, and those it took out, each with the ones over it, the nearest first. `read`: the edits the person approved since, having read them. */ flag?: { turn: string; put: string[]; gone: string[][]; read: Edit[] }; /** What it changed beside the blocks: the page's title, icon, tags and so on, as they were and as they became. */ page?: { before: Edit; after: Edit; /** Its files as the page's file had them, where `before` has what was typed in them last too. */ over?: Edit["filesFrom"] } };
+type Step = { before: Shown; after: Shown; words?: Edit["words"]; group?: string; at: number; /** The assistant made it, also once it is accepted: one object for each such step, which its copies keep. */ made?: object; /** The assistant's, and not accepted yet: the blocks it put or moved, and those it took out, each with the ones over it, the nearest first. `read`: the edits the person approved since, having read them. */ flag?: { turn: string; put: string[]; gone: string[][]; read: Edit[] }; /** What it changed beside the blocks: the page's title, icon, tags and so on, as they were and as they became. */ page?: { before: Edit; after: Edit; /** Its files as the page's file had them, where `before` has what was typed in them last too. */ over?: Edit["filesFrom"] } };
 
 /** A step without what it did to that which `read`, an edit after it, changed too: the person has read what that says now, so it stays. */
 function unread(step: Step, { put = [], remove = [], place: _, from: __, filesFrom: ___, ...page }: Edit): Step {
@@ -759,8 +759,8 @@ export class Editor {
   #words?: (prev: Block[], next: Block[]) => Edit["words"];
   #undo: Step[] = [];
   #redo: Step[] = [];
-  /** The assistant's changes the person took back, or made again, since it read the page (told), by their flags. */
-  #undone = new Set<Step["flag"]>();
+  /** The assistant's changes the person took back, or made again, since it read the page (told), by their `made`. */
+  #undone = new Set<object>();
   /** The rows as #check read them, for the draw that follows. */
   #ready: { blocks: Block[]; ids: Map<NodeKey, string> } | undefined;
   /** The place of a block that somebody took from under the caret, or of the ones picked (alto-ui/gap), while the caret is still where that left it (`sel`). */
@@ -1413,7 +1413,7 @@ export class Editor {
       step = { ...step, [side]: { ...step[side], blocks: step[side].blocks.map((b) => some.find((one) => one.id === b.id) ?? b) } };
       this.#opts.onProblem(new Error("What was changed again since stays as it is."));
     }
-    if (step.flag && !this.#undone.delete(step.flag)) this.#undone.add(step.flag);
+    if (step.made && !this.#undone.delete(step.made)) this.#undone.add(step.made);
     const { to, change, next } = this.#turned(step, again);
     if (Object.keys(change).length || step.page) (again ? this.#undo : this.#redo).push(step);
     const words = step.words;
@@ -1638,6 +1638,7 @@ export class Editor {
     if (!step || step === last) return;
     // What the person types next is a step of theirs.
     step.group = undefined;
+    step.made = {};
     if (seen) this.#approved({ put, remove, ...page });
     else step.flag = { turn, read: [], put: [...(put ?? []), ...(place ?? [])].map((b) => b.id), gone: (remove ?? []).filter((id) => held.includes(id)).map((id) => held.slice(0, held.indexOf(id)).reverse()) };
     this.#dress();

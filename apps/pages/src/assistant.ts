@@ -245,6 +245,9 @@ function changeOf(edit: Edit, before: Page): Change {
   };
 }
 
+/** Whether a reading names something: only that is in its answer then, not the whole page. */
+export const isPart = ({ ids, files, comments }: { ids?: unknown; files?: unknown; comments?: unknown }): boolean => Array.isArray(ids) || Array.isArray(files) || comments === true;
+
 /** The page's tools for the model: who can't change the page gets none that does. `did` hears what each one did. `may`: the person's word on a change; without it Alto has that. `turn`: the answer that calls. */
 export function toolsOf(desk: () => Desk, did: (part: Part) => void, may?: (change: Change) => Promise<May>, turn?: () => string): OwnTool[] {
   const tool = tooling(did, "Ask for less: read takes the blocks (ids) and files (files) to give, and leaves the comments out with comments: false.", may);
@@ -262,7 +265,7 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, may?: (chan
     },
     act: ({ ids, files, comments }: { ids?: unknown; files?: unknown; comments?: unknown }) => {
       const page = pageOf(desk());
-      const named = Array.isArray(ids) || Array.isArray(files) || comments === true;
+      const named = isPart({ ids, files, comments });
       const has = (list: unknown, one: string) => (Array.isArray(list) ? list.includes(one) : !named);
       const threads = desk().page.comments;
       /** Whether a comment's thread is about one of `ids`, or with none in it about no block there is. */
