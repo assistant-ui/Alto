@@ -78,24 +78,26 @@ export function links(text: string): string[] {
   const found: string[] = [];
   const start = /https?:\/\//gi;
   const labelChar = String.raw`(?:\\.|[^\n\\[\]])`;
-  // Only a title can follow the destination. In “[a]: nice site” the second group stays undefined.
-  const title = String.raw`(?:[ \t]+["'(].*["')])?[ \t]*$`;
+  // A title can run over lines, but not over a blank one.
+  const title = ['""', "''", "()"]
+    .map(([open, close]) => String.raw`[${open}](?:\\.|\\?\n(?!\s*\n)|[^\n\\${open}${close}])*[${close}]`)
+    .join("|");
+  const address = String.raw`(?:(?<=<)(?:\\.|[^\n\\<>])*>|(?<!<)[^\s<]\S*)`;
+  // Only a title can follow the address of a definition. In “[a]: nice site” the second group stays undefined.
   const definition = new RegExp(
-    String.raw`^ {0,3}\[(${labelChar}+)\]:[ \t]*(?:\n[ \t]*)?<?(?=\S+(?:(${title})|))`,
+    String.raw`^ {0,3}\[(${labelChar}+)\]:[ \t]*(?:\n[ \t]*)?<?(?=${address}((?:[ \t]+(?:${title}))?[ \t]*$)|\S)`,
     "gm",
   );
   const addressAt = (index: number) => decodeLink(readLink(source.slice(index), true));
   const references = new Map<string, string>();
-  // For [text][] and [text]. Any brackets look like these, so a note like “[a]: nice site” must not define them.
-  const shortReferences = new Map<string, string>();
   const destinations = new Set<number>();
   // A definition can follow its uses. The first definition of a name wins.
   for (const match of source.matchAll(definition)) {
     const key = referenceKey(match[1]!);
     const index = match.index + match[0].length;
+    // A note like “[a]: https://a.test/a\_b is nice” defines nothing, but its URL is still read as an address.
     destinations.add(index);
-    if (!references.has(key)) references.set(key, addressAt(index));
-    if (match[2] !== undefined && !shortReferences.has(key)) shortReferences.set(key, addressAt(index));
+    if (match[2] !== undefined && !references.has(key)) references.set(key, addressAt(index));
   }
   // Pairs of backslashes leave the opening bracket unescaped.
   const textStart = new RegExp(String.raw`(?<!\\)(?:\\\\)*(\[${labelChar}*)$`);
@@ -114,7 +116,7 @@ export function links(text: string): string[] {
       ? addressAt(after + end[0].length)
       : end?.[3]
         ? references.get(referenceKey(end[3]))
-        : end && shortReferences.get(referenceKey(label!.slice(1) + link + end[1]!));
+        : end && references.get(referenceKey(label!.slice(1) + link + end[1]!));
     const markdown = destination || target != null;
     if (label && !markdown) link = link.split("\\", 1)[0]!;
     if (before.endsWith("‘")) {
