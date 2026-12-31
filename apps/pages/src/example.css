@@ -77,8 +77,11 @@
   border-top: 1px solid var(--line);
   background: var(--surface);
 }
-.page[data-wide] .sheet.is-project {
-  grid-template-columns: 40px minmax(0, 1fr) 40px;
+/* Wider than 720px only: under that the gutters are 16px, which this would outrank. */
+@media screen and (min-width: 721px) {
+  .page:is([data-width="wide"], [data-width="full"]) .sheet.is-project {
+    grid-template-columns: 40px minmax(0, 1fr) 40px;
+  }
 }
 .sheet.is-project > * {
   grid-column: 2;
@@ -148,5 +151,9 @@
 @media print {
   .sheet.is-project {
     grid-template-columns: minmax(0, 1fr) minmax(0, 720px) minmax(0, 1fr);
+  }
+  /* A Wide or Full sheet is as wide as its column was on screen (styles.css): all of it is the column's. */
+  .page:is([data-width="wide"], [data-width="full"]) .sheet.is-project {
+    grid-template-columns: 0 minmax(0, 1fr) 0;
   }
 }
