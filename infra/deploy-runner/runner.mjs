@@ -494,7 +494,7 @@ async function checkRelease({ checkout, step, out }) {
 }
 
 /**
- * The live CLI releases, as JSON for site.mjs's ALTO_CLI_LIVE, the same for the build's pack and the checker's: what the
+ * The live CLI and Alto Agent Host releases, as JSON for site.mjs's ALTO_CLI_LIVE, the same for the build's pack and the checker's: what the
  * site answers, or what this runner last put live (state.cli) when that is newer. Just after a deploy the site still
  * answers with the release before for some seconds, and an unchanged CLI would be signed as a new release. The site's is
  * the newer one when somebody deployed from elsewhere since. One that is in neither is left out.
@@ -514,11 +514,11 @@ async function liveCli() {
     log(`the site answers with ${name}'s release ${site?.build ?? "(none)"}, older than ${kept.build}, which this runner put live: compared with that one`);
     return kept;
   };
-  const [alto, appos] = await Promise.all([read("alto-cli.json?names=alto-cli"), read("appos-cli.json")]);
-  return JSON.stringify({ "alto-cli": newest("alto-cli", alto), "appos-cli": newest("appos-cli", appos) });
+  const [alto, appos, host] = await Promise.all([read("alto-cli.json?names=alto-cli"), read("appos-cli.json"), read("alto-agent-host.json")]);
+  return JSON.stringify({ "alto-cli": newest("alto-cli", alto), "appos-cli": newest("appos-cli", appos), "alto-agent-host": newest("alto-agent-host", host) });
 }
 
-/** The CLI releases a deploy just put live, from what it deployed: the signed ones. */
+/** The CLI and Alto Agent Host releases a deploy just put live, from what it deployed: the signed ones. */
 function deployedCli() {
   const read = (name) => {
     try {
@@ -528,7 +528,7 @@ function deployedCli() {
       return undefined;
     }
   };
-  return { "alto-cli": read("alto-cli"), "appos-cli": read("appos-cli") };
+  return { "alto-cli": read("alto-cli"), "appos-cli": read("appos-cli"), "alto-agent-host": read("alto-agent-host") };
 }
 
 async function deploy(reasons) {
