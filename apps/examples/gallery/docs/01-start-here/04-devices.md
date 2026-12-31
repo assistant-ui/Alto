@@ -26,6 +26,8 @@ Before you lose Wi-Fi or mobile service, sign in, [accept any invitation](../02-
 
 Some apps let you keep editing while disconnected. **Keep the tab open.** Closing or reloading it can lose changes that haven’t reached the file. Signed in, Canvas and Stickies keep such changes in that browser for a day and send them when you open the file again there. Safari forgets them when you quit it.
 
+In Canvas, wait for **Generate board** to finish and the board to reconnect before you close the tab. When you reopen the board, Canvas won’t resend unsaved parts of an AI drawing.
+
 In Pages, Canvas and Slides, **Offline** means the app is trying to reconnect. If you see **Disconnected**, choose **Try again** once you’re online. Wait for the message to clear, then check your last change on a second device or ask a coauthor to check it. [See how Pages combines edits](../02-projects/02-pages-comments.md#work-at-the-same-time).
 
 ## Before you lend someone your phone

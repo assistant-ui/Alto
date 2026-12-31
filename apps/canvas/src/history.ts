@@ -38,7 +38,7 @@ export function useBoardHistory({
   /** `drawn`: the generator drew them. */
   const add = async (items: Item[], drawn = false) => {
     for (const { id } of items) adding.current.add(id);
-    await ((drawn && send.draw) || send.add)(items);
+    await (drawn ? send.draw(items) : send.add(items));
     for (const { id } of items) adding.current.delete(id);
   };
 

@@ -14,7 +14,8 @@
 // have been deleted under it, and once the person signs in Alto makes the file anew, from what was still here.
 //
 // Such a draft takes only so many changes a second, and may be read-only for the rest of a day: its page sends through a
-// queue (Queue), so nothing done on it is lost or done out of turn. No other file's page has one.
+// queue (Queue). A page that starts a file or takes over what such a page left uses it too, even signed in.
+// What the generator adds goes in order with the rest, but only this page sends it.
 import { alto, CloudError, LiveWorker, type LiveFile } from "@alto-os/sdk";
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../text/error-text";
@@ -189,7 +190,7 @@ const [NOTE, SAID] = [3, 4];
 /**
  * How the page of a file sends, and what it says of it. `begun`: the file isn't made before the first change to it.
  * `restore`: what the page before this one had, which goes first (leftOf). `whole`: the commands that make all that is on
- * the page. `commands`: the file's own, which any file but a draft made without an account takes as they are.
+ * the page. `commands`: the file's own, used directly on pages without a queue.
  */
 export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, commands, invoke, canEdit, restore, whole, getState, worker }: {
   begun: Begun | undefined;
@@ -255,7 +256,10 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
       queue.leaves = () => queue.keep();
       queue.leaves();
       if (!queue.whole) leaveIn(tab, allKey(queue.file), []);
-      else if (now.current.lost) leaveIn(tab, allKey(queue.file), now.current.whole(), undefined, queue.began);
+      else if (now.current.lost) {
+        const sent = queue.forNextPage(now.current.whole());
+        leaveIn(tab, allKey(queue.file), sent, undefined, queue.began);
+      }
     };
     const hidden = () => (document.visibilityState === "hidden" ? leave() : back());
     // In sight again, or back as it was from the browser's own memory of it.

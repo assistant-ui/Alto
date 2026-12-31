@@ -21,13 +21,14 @@ export function useLiveBoard<S, C extends Statewire.Commands>(
   const kept = useKeepUnsent<C>(worker, options.lost);
   const [transport] = useState(() => options.transport(worker, begun?.options ?? draftOptions(file, worker) ?? { onFlush: kept.onFlush }));
   const queue = useQueue<S>(file, options.queue);
+  const pending = queue.queue;
   const { state, getState, commands, invoke, outbox, connection: line, setContext } = useStatewire<S | undefined, C>({
     transport,
     optimistic: options.optimistic,
-    // A draft made without an account keeps its own (alto-ui/begun).
+    // A board that starts here, a guest draft or a page taking over their changes keeps its own queue.
     ...(!file && kept.keeps),
     ...(options.initialState !== undefined && { initialState: options.initialState }),
-    ...(queue.queue && { materialize: queue.queue.materialize, materializeKey: queue.queue.turn }),
+    ...(pending && { materialize: pending.materialize, materializeKey: pending.turn }),
   });
   const sendMove = useMoveSend({ invoke, outbox, connection: line });
   const canEdit = useCanWrite(worker);
@@ -49,8 +50,10 @@ export function useLiveBoard<S, C extends Statewire.Commands>(
   return {
     ...live,
     kept: kept.toasts,
-    /** For what no page after this one sends (notKept). A draft has none. */
-    unkept: file ? undefined : notKept<typeof commands>(invoke),
+    /** For additions that only this page sends, in the same order as the person's own. */
+    unkept: notKept<typeof commands>(
+      pending ? (_, method, params) => pending.send(method, params, false) : invoke,
+    ),
     onCloseNote: (id: number) => (live.onCloseNote(id), kept.close(id)),
     state,
     getState,

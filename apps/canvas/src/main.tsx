@@ -110,7 +110,7 @@ function useHere(): boolean {
 
 /**
  * The file's board, live for everyone on it. `moveIn`: where this browser kept boards (kept), to move into it (moveOf).
- * `file`: its id here, for a draft made without an account, or one that was and has changes left (leftOf). `begun`: the file isn't made before the first change to it, and starts as `first`, which goes into it before that change. `left`: what a page before this one did that
+ * `file`: its id here when it starts on this page, is a guest draft or has changes left (leftOf). `begun`: the file isn't made before the first change to it, and starts as `first`, which goes into it before that change. `left`: what a page before this one did that
  * the file doesn't have.
  */
 function LiveBoard(board: LiveBoardFile) {
@@ -156,8 +156,9 @@ function LiveBoard(board: LiveBoardFile) {
   /** What the board started with is on its way into the file. */
   const sown = useRef(!first);
   const mended = useMemo(() => withPictures(sent, (id) => images.current[id]), [sent]);
-  const send = useRef<Send>(mended);
-  send.current = first ? sowing(mended, first, sown) : { ...mended, draw: unkept?.add };
+  const commands = { ...mended, draw: unkept.add };
+  const send = useRef<Send>(commands);
+  send.current = first ? sowing(commands, first, sown) : commands;
   const keepPicture = useCallback((id: string, data: string) => {
     known.current.set(id, Promise.resolve(data));
     images.current = { ...images.current, [id]: data };
@@ -229,7 +230,10 @@ function wholeOf({ items, settings }: State, images: Record<string, string>): Se
  * picture after the other, each with its data from this page (`dataOf`) where the file has let go of it, then the rest.
  * So whatever adds a picture, a paste, Undo or Redo, needs no way of its own for that.
  */
-function withPictures(commands: Send, dataOf: (id: string) => string | undefined): Send {
+function withPictures(
+  commands: Omit<Send, "draw">,
+  dataOf: (id: string) => string | undefined,
+): Omit<Send, "draw"> {
   /** What each add still has to put on the board, by id: what is removed meanwhile (an Undo) isn't added again. */
   const adding = new Set<Set<string>>();
   const add = async (items: Item[], wanted: Set<string>): Promise<unknown> => {
@@ -282,14 +286,38 @@ const sowing = (commands: Send, first: State, sown: { current: boolean }): Send 
     }
     return send(...args);
   };
-  return { add: after(commands.add), change: after(commands.change), remove: after(commands.remove), settings: after(commands.settings), image: after(commands.image) };
+  return {
+    add: after(commands.add),
+    draw: after(commands.draw),
+    change: after(commands.change),
+    remove: after(commands.remove),
+    settings: after(commands.settings),
+    image: after(commands.image),
+  };
 };
 
 const nothing = async () => null;
 /** A template as the board it makes, for a card of it on Alto's start page: only to look at, and no file's. */
 function TemplateBoard({ items }: { items: Item[] }) {
   const [state] = useState<State>(() => ({ items, settings: DEFAULTS }));
-  return <Board state={state} send={{ add: nothing, change: nothing, remove: nothing, settings: nothing, image: nothing }} canEdit={false} connection={HERE} pictures={nothing} keepPicture={nothing} onShare={nothing} />;
+  return (
+    <Board
+      state={state}
+      send={{
+        add: nothing,
+        draw: nothing,
+        change: nothing,
+        remove: nothing,
+        settings: nothing,
+        image: nothing,
+      }}
+      canEdit={false}
+      connection={HERE}
+      pictures={nothing}
+      keepPicture={nothing}
+      onShare={nothing}
+    />
+  );
 }
 
 type Shown = BoardFile | { link: LiveText } | { template: Item[] };

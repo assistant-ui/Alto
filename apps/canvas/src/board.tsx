@@ -30,9 +30,12 @@ import { useEvent } from "./use-event";
 import { K_MAX, K_MIN, useBoardViewport, useCaretInSight } from "./viewport";
 import { hasWords, useBoardWords } from "./words";
 
-/** The board's commands, as the page sends them: the file's, or this browser's own. */
-/** `draw`: as `add`, for what the generator draws, which ends with its page (useLiveBoard's `unkept`). */
-export type Send = { [K in keyof Commands]: (...args: Parameters<Commands[K]>) => Promise<unknown> } & { draw?: (items: Item[]) => Promise<unknown> };
+/** The board's commands, as the page sends them. Only this page sends what the generator adds with `draw`. */
+export type Send = {
+  [K in keyof Commands]: (...args: Parameters<Commands[K]>) => Promise<unknown>;
+} & {
+  draw: (items: Item[]) => Promise<unknown>;
+};
 export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "shape" | "line" | "arrow" | "text" | "note";
 
 /** A board in this browser has no connection to lose. */
