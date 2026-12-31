@@ -1,7 +1,7 @@
 import type { InstalledApp } from "../records/model";
 import { bundleHash, bytesHash } from "../../../../../packages/app-bundle/src/swbn/verify";
 import { isSigned, parseSignedBundle, verifySignatures } from "../../../../../packages/app-bundle/src/swbn/integrity";
-import { BundleRangeError } from "../../../../../packages/app-bundle/src/swbn/range";
+import { BundleRangeError, HttpRangeSource } from "../../../../../packages/app-bundle/src/swbn/range";
 import { limited } from "../../platform/cloud/answer-limit";
 import { noAnswer } from "../../platform/cloud/refusal";
 import { hostSilent } from "../../../../../packages/shell/src/read-hosted";
@@ -57,9 +57,8 @@ export async function fetchBundle(url: string, credentials?: RequestCredentials)
 }
 
 /**
- * What an app's host answers, once all of it is here: every request for a bundle's bytes is made with this. It may take
- * as long as it comes: a large one takes its time on a slow line, a host that says nothing doesn't get it. One asked for
- * a range that starts on the whole bundle is stopped.
+ * What an app's host answers, once all of it is here. It may take as long as it comes: a large one takes its time on a
+ * slow line, a host that says nothing doesn't get it.
  */
 export const askHost = (url: string, init?: RequestInit): Promise<Response> =>
   limited("log", hostSilent, async (signal, heard) => {
@@ -68,11 +67,10 @@ export const askHost = (url: string, init?: RequestInit): Promise<Response> =>
       throw e instanceof TypeError ? new BundleRangeError(noAnswer("repeatable", new URL(url, location.href).host), "fetch", { cause: e }) : e;
     };
     const res = await fetch(url, { ...init, signal }).catch(lost);
-    if (res.status === 200 && new Headers(init?.headers).has("range")) {
-      void res.body?.cancel().catch(() => {});
-      throw new BundleRangeError(`${url} isn't served by range.`);
-    }
     heard();
     const counted = res.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform: (part, to) => (heard(), to.enqueue(part)) }));
     return new Response(await new Response(counted).arrayBuffer().catch(lost), res);
   });
+
+/** The app's bundle at `url` by range (askHost). */
+export const hostSource = (url: string): HttpRangeSource => new HttpRangeSource(url, (_, init) => askHost(url, init));
