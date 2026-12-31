@@ -10,8 +10,6 @@ export interface GuestMake {
   /** The page's key, which the answer's app token is bound to. */
   jkt: string;
   once: string;
-  /** Only from a check run against the live cloud (ALTO_GUEST_TEST_KEY): lets it in while drafts are off. `address`: as if from there, one of 192.0.2.0/24. */
-  test?: { key: string; address?: string };
 }
 export interface GuestMade {
   id: string;
