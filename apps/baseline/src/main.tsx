@@ -6,7 +6,6 @@
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { unstable_keepUnsent } from "../../../packages/sdk/src/statewire/keep-unsent.ts";
 import { CheckListIcon, File01Icon, Idea01Icon, Luggage01Icon, PencilEdit02Icon, TextCheckIcon } from "@hugeicons/core-free-icons";
 import { AskAlto, PANEL, type Suggested } from "alto-ui/ask-alto";
 import { isBusy, useAssistant, type Given } from "alto-ui/assistant";
@@ -26,6 +25,7 @@ import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import { firstWithDial } from "../../../packages/sdk/src/statewire/statewire-socket.ts";
 import { openAppFile } from "../../shared/open-file";
+import { useKeepUnsent } from "../../shared/use-keep-unsent";
 import type { Commands, State } from "../backend/src/host";
 import { sameNote, type Saw } from "../shared/saw";
 import { place } from "../shared/order";
@@ -80,23 +80,14 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
 }
 
 function Notes({ worker }: { worker: LiveWorker }) {
-  /** The commands made on this page, by Statewire's id: any other that ends here was kept by a page before it (unstable_keepUnsent). */
-  const made = useRef(new Set<string>()).current;
-  // A command is first sent by the page that made it, as "enqueue". One kept from before comes as "reload" or "reconnect".
-  const [transport] = useState(() => cloudTransport<State, Commands>(worker, { onFlush: ({ commands, reason }) => void (reason === "enqueue" && commands.forEach(({ id }) => made.add(id))) }));
+  const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer): Record<string, string> => (answer ? {} : method === "change" ? { [params[0]]: params[1] } : method === "add" ? { [params[0]]: params[0] } : {}));
+  const [transport] = useState(() => cloudTransport<State, Commands>(worker, { onFlush: kept.onFlush }));
   const [toasts, setToasts] = useState<Toast[]>([]);
   const { state, getState, commands, connection, outbox, setContext } = useStatewire<State | undefined, Commands>({
     transport,
     optimistic,
     // What a page sent while disconnected is sent by the next one. A change says what it began with, so both stay.
-    storage: { session: unstable_keepUnsent(worker) },
-    onCommandChange: ({ id, status, method, params, failure }) => {
-      // Refused now, with nobody there who typed it: they get their words back. Each is said on its own, as Statewire
-      // hands them over one after another and keeps none once this has returned.
-      if (status !== "settled" || failure?.fate !== "rejected" || (id && made.has(id))) return;
-      const words = method === "change" ? params[1] : method === "add" ? params[0] : "";
-      removed.say({ problem: true, text: `A change you made before you left couldn't be saved. ${failure.message ?? ""}`.trim() }, words);
-    },
+    ...kept.keeps,
   });
   const once = useOnce(outbox);
   const removed = useRemovedWords<Note>("note", {
@@ -332,7 +323,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
       <Confirm open={!!removing} onOpenChange={(open) => !open && setRemoving(undefined)} title="Remove this note?" action="Remove" onAction={() => void remove(removing!)}>
         It's gone for everyone on the file.
       </Confirm>
-      <Toasts connection={connection} canEdit={canEdit} toasts={removed.toasts.length ? [...removed.toasts, ...toasts] : toasts} onClose={(id) => (removed.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
+      <Toasts connection={connection} canEdit={canEdit} toasts={[...kept.toasts, ...removed.toasts, ...toasts]} onClose={(id) => (kept.close(id), removed.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
     </>
   );
 }

@@ -54,8 +54,9 @@ export type Actions = {
 const elsewhere = (target: EventTarget | null) => target instanceof Element && !!target.closest("input, textarea, [contenteditable], [role='menu'], [role='dialog'], [popover], .panel");
 
 const NOBODY: readonly Other[] = [];
+const NONE: Toast[] = [];
 
-export function Board({ state, send, canEdit, connection, pictures, keepPicture, pictureMax, begun, guest, movingOut, here, peers = NOBODY, onPresence, onShare, note, onCloseNote }: {
+export function Board({ state, send, canEdit, connection, pictures, keepPicture, pictureMax, begun, guest, movingOut, here, peers = NOBODY, onPresence, onShare, note, kept = NONE, onCloseNote }: {
   state: State;
   send: Send;
   canEdit: boolean;
@@ -81,6 +82,8 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   onShare: () => Promise<unknown>;
   /** What the page itself has to say, with the board's own messages, and what closing one does (its id). */
   note?: Toast;
+  /** What came of changes a page before this one made (useKeepUnsent). */
+  kept?: Toast[];
   onCloseNote?: (id: number) => void;
 }) {
   const { items, settings } = state;
@@ -339,8 +342,8 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
 
   // While it goes on a toast says so, with Stop, and no other message takes its place. Undoing the board stops it too (undo).
   const shownToasts = useMemo<Toast[]>(
-    () => [...(ai.isMaking ? [{ id: 0, text: "Drawing your board…", busy: true, action: { label: "Stop", run: () => ai.stopMaking() } }] : []), ...(note ? [note] : []), ...removed.toasts, ...toasts],
-    [ai.isMaking, ai.stopMaking, note, removed.toasts, toasts],
+    () => [...(ai.isMaking ? [{ id: 0, text: "Drawing your board…", busy: true, action: { label: "Stop", run: () => ai.stopMaking() } }] : []), ...(note ? [note] : []), ...kept, ...removed.toasts, ...toasts],
+    [ai.isMaking, ai.stopMaking, note, kept, removed.toasts, toasts],
   );
 
   // The keyboard

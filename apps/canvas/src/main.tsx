@@ -22,8 +22,9 @@ import { useMoveIn } from "alto-ui/move-in";
 import { MoveQuestion } from "alto-ui/move-question";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { DEFAULTS, type AgentNames, type Item, type Presence, type State } from "../shared/board";
+import { DEFAULTS, type AgentNames, type Item, type Patch, type Presence, type State } from "../shared/board";
 import type { Commands } from "../backend/src/host";
+import type { Statewire } from "statewire";
 import { Board, HERE, type Send } from "./board";
 import { LinkBoard } from "./link-board";
 import { dropKept, kept, LocalBoard, MOVE_WORDS, moveOf, unset } from "./local-board";
@@ -120,12 +121,13 @@ function LiveBoard(board: LiveBoardFile) {
   });
   /** The data of the pictures this page has: for the page after it too, where the file is lost (whole). */
   const images = useRef<Record<string, string>>(Object.fromEntries(left.flatMap(({ method, params }) => (method === "image" ? [params as [string, string]] : []))));
-  const { state, getState, send: sent, connection, note, onCloseNote, canEdit, sendMove, line, setContext } = useLiveBoard<State, Commands>(board, {
+  const { state, getState, send: sent, connection, note, kept, onCloseNote, canEdit, sendMove, line, setContext } = useLiveBoard<State, Commands>(board, {
     transport: cloudTransport<State, Commands>,
     initialState: first,
     optimistic: fold,
     queue: QUEUE,
     whole: (current) => wholeOf(current, images.current),
+    lost: wordsLost,
   });
   const [tab] = useState(() => newId());
   const profiles = useProfiles(worker, (state?.peers ?? []).map((p) => p.user));
@@ -201,12 +203,17 @@ function LiveBoard(board: LiveBoardFile) {
         onPresence={here && there ? onPresence : undefined}
         onShare={() => (begun?.made() === false ? alto.share() : alto.share(worker.id))}
         note={moved.toast ?? note}
+        kept={kept}
         onCloseNote={(id) => (onCloseNote(id), moved.close(id))}
       />
       <MoveQuestion question={moved.question} />
     </>
   );
 }
+
+/** The words that aren't on the board, by item, after a kept command (useKeepUnsent): all of one refused, else those of the items a change couldn't be made in, which its answer leaves out. */
+const wordsLost = ({ method, params }: Statewire.CommandUpdate<Commands>, answer: unknown) =>
+  Object.fromEntries((method === "change" || (method === "add" && !answer) ? (params[0] as Patch[]) : []).flatMap(({ id, text }) => (typeof text === "string" && !(answer as { ids: string[] } | undefined)?.ids.includes(id) ? [[id, text]] : [])));
 
 /** The commands that make a board: its pictures, its items and its settings. An item that is there already is left as it is. */
 function wholeOf({ items, settings }: State, images: Record<string, string>): Sent[] {

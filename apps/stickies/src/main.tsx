@@ -39,12 +39,13 @@ const HERE: Connection = { reconnect: () => {}, degraded: false };
  */
 function LiveBoard(board: LiveBoardFile) {
   const { worker, moveIn, begun } = board;
-  const { state, getState, send, connection, note, onCloseNote, canEdit, sendMove } = useLiveBoard<State, Commands>(board, {
+  const { state, getState, send, connection, note, kept, onCloseNote, canEdit, sendMove } = useLiveBoard<State, Commands>(board, {
     transport: cloudTransport<State, Commands>,
     initialState: begun ? BLANK : undefined,
     optimistic,
     queue: QUEUE,
     whole: wholeOf,
+    lost: ({ method, params }, answer): Record<string, string | undefined> => (answer ? {} : method === "write" ? { [params[0]]: params[1] } : method === "add" ? { [params[0]]: params[4] } : {}),
   });
   const moved = useMoveIn(!!state, () => movesOf(moveIn, worker.id, getState as () => State, (...note) => sendMove("add", ...note)), MOVE_WORDS);
   if (!state)
@@ -56,7 +57,7 @@ function LiveBoard(board: LiveBoardFile) {
     );
   return (
     <>
-      <Board state={state} send={send} canEdit={canEdit} connection={connection} note={moved.toast ?? note} onCloseNote={(id) => (onCloseNote(id), moved.close(id))} />
+      <Board state={state} send={send} canEdit={canEdit} connection={connection} note={moved.toast ?? note} kept={kept} onCloseNote={(id) => (onCloseNote(id), moved.close(id))} />
       <MoveQuestion question={moved.question} />
     </>
   );
@@ -76,7 +77,7 @@ function LocalBoard({ storage }: { storage: string }) {
  * file's, for one that is live. `note`: what the page itself has to say, with the board's own messages, and what closing
  * one does (its id).
  */
-function Board({ state, send, canEdit, connection = HERE, note, onCloseNote }: { state: State; send: Send; canEdit: boolean; connection?: Connection; note?: Toast; onCloseNote?: (id: number) => void }) {
+function Board({ state, send, canEdit, connection = HERE, note, kept = [], onCloseNote }: { state: State; send: Send; canEdit: boolean; connection?: Connection; note?: Toast; kept?: Toast[]; onCloseNote?: (id: number) => void }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   /** The sticky Remove asks about, as it is while it asks: what somebody else writes meanwhile doesn't go with it. */
   const [removing, setRemoving] = useState<Note>();
@@ -148,7 +149,7 @@ function Board({ state, send, canEdit, connection = HERE, note, onCloseNote }: {
   /** Its words go along as they were seen: written on by somebody else since, it stays. */
   const remove = ({ id, text }: Note) => void run(removed.take(id, () => send.remove(id, text)));
 
-  const shown = useMemo(() => [...(note ? [note] : []), ...removed.toasts, ...toasts], [note, removed.toasts, toasts]);
+  const shown = useMemo(() => [...(note ? [note] : []), ...kept, ...removed.toasts, ...toasts], [note, kept, removed.toasts, toasts]);
   // Room past the last sticky each way, so one can be put beyond it.
   const far = state.notes.reduce((to, n) => ({ x: Math.max(to.x, n.x), y: Math.max(to.y, n.y) }), { x: 0, y: 0 });
   return (
