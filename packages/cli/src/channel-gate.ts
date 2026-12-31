@@ -132,7 +132,7 @@ export function sessionWatch(transcript: () => string | undefined) {
  * session isn't busy; else it is held, in order, until the session isn't busy (or HOLD_MAX_MS). `end` sends what is
  * held and lets everything through from then on.
  */
-export function ownerFirst<T>(o: { send: (item: T) => void; urgent: (item: T) => boolean; busy: () => boolean; pollMs?: number; holdMaxMs?: number }) {
+export function ownerFirst<T>(o: { send: (item: T) => void; urgent: (item: T) => boolean; busy: () => boolean }) {
   const held: { item: T; at: number }[] = [];
   let ended = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -144,14 +144,14 @@ export function ownerFirst<T>(o: { send: (item: T) => void; urgent: (item: T) =>
   const tick = () => {
     timer = undefined;
     if (!held.length) return;
-    if (!o.busy() || Date.now() - held[0]!.at >= (o.holdMaxMs ?? HOLD_MAX_MS)) return release();
-    timer = setTimeout(tick, o.pollMs ?? GATE_POLL_MS);
+    if (!o.busy() || Date.now() - held[0]!.at >= HOLD_MAX_MS) return release();
+    timer = setTimeout(tick, GATE_POLL_MS);
   };
   return {
     push(item: T) {
       if (ended || o.urgent(item) || (!held.length && !o.busy())) return o.send(item);
       held.push({ item, at: Date.now() });
-      timer ??= setTimeout(tick, o.pollMs ?? GATE_POLL_MS);
+      timer ??= setTimeout(tick, GATE_POLL_MS);
     },
     end() {
       ended = true;

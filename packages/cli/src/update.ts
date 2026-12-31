@@ -200,9 +200,6 @@ export function hearLatest(headers: Headers): void {
   if (latest && behind(latest)) heard = latest;
 }
 
-/** Forgets what this command heard (main runs once per command; its tests run many). */
-export const forgetHeard = () => void (heard = undefined);
-
 /** How often the nudge is said at most. */
 export const NUDGE_EVERY_MS = 24 * 3600_000;
 const nudgeFile = () => join(configDir(), "update-nudge.json");

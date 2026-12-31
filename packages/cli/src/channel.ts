@@ -31,7 +31,7 @@ import { attached, boardFor, type Attached } from "./boards.ts";
 import { followLanesWith, type Identity } from "./client.ts";
 import { sessionState } from "./config.ts";
 import { envSession, identityOf } from "./identity.ts";
-import { sessionLaneFollower, sessionLanes, type SessionLaneOptions } from "./session-lane.ts";
+import { sessionLaneFollower, sessionLanes } from "./session-lane.ts";
 import { triageClient, personalTriage } from "./triage.ts";
 import type { Message } from "./protocol.ts";
 import { stream, type Lanes } from "./stream.ts";
@@ -238,15 +238,15 @@ export type ChannelServer = {
 /**
  * The server, apart from stdio: `send` writes one JSON-RPC message to Claude Code. `env`: INBOX_CHANNEL=on to follow;
  * for measuring, INBOX_CHANNEL_LOG=<file> (one JSON line per push, reply and approval) and INBOX_CHANNEL_START_MS
- * (START_MS). `lanes`, `watchMs`, `startMs`: for tests.
+ * (START_MS).
  *
  * INBOX_CHANNEL_STATUS=<file> (board agent --channels sets it, AUI-474): it notes there when Claude Code started it and when
  * it pushed its first message, then, DELIVERY_WAIT_MS later, whether that message reached the session's transcript. One
  * that didn't (Claude Code drops a channel not on its allowlist without a word): it stops following, and the plugin's
- * monitor says why and follows the board instead (channel-check.ts). `delivered`, `deliveryMs`: for tests.
+ * monitor says why and follows the board instead (channel-check.ts).
  */
-export function channelServer(options: { version: string; send: (message: Out) => void; env?: NodeJS.ProcessEnv; lanes?: () => Lanes; watchMs?: number; retryMs?: number; startMs?: number; delivered?: () => boolean | undefined; deliveryMs?: number; transcript?: () => string | undefined; session?: Partial<SessionLaneOptions>; gate?: { pollMs: number; holdMaxMs: number } }): ChannelServer {
-  const env = options.env ?? process.env;
+export function channelServer(options: { version: string; send: (message: Out) => void }): ChannelServer {
+  const env = process.env;
   const on = env.INBOX_CHANNEL === "on";
   const statusFile = env.INBOX_CHANNEL_STATUS;
   let pushedOnce = false;
@@ -275,20 +275,20 @@ export function channelServer(options: { version: string; send: (message: Out) =
       noteStatus(statusFile, { pushed: Date.now() });
       // Did it reach the session? Undefined (no transcript to read): nothing is concluded.
       deliveryCheck = setTimeout(() => {
-        const heard = (options.delivered ?? (() => transcriptHasChannel(env)))();
+        const heard = transcriptHasChannel(env);
         if (heard === true) noteStatus(statusFile, { delivered: Date.now() });
         else if (heard === false) {
           noteStatus(statusFile, { dropped: Date.now() });
           log({ kind: "dropped" });
           controller.abort();
         }
-      }, options.deliveryMs ?? DELIVERY_WAIT_MS);
+      }, DELIVERY_WAIT_MS);
       deliveryCheck.unref?.();
     }
   };
   // The owner's words first (channel-gate.ts): the other events wait here while the session is busy.
-  const watch = sessionWatch(options.transcript ?? (() => transcriptOf(env)));
-  const gate = ownerFirst<Brief>({ send, urgent: (b) => !!b.owner, busy: () => watch.busy(), ...(options.gate && { pollMs: options.gate.pollMs, holdMaxMs: options.gate.holdMaxMs }) });
+  const watch = sessionWatch(() => transcriptOf(env));
+  const gate = ownerFirst<Brief>({ send, urgent: (b) => !!b.owner, busy: () => watch.busy() });
   const push = (brief: Brief) => gate.push(brief);
   const write = (line: string) => {
     let parsed: unknown;
@@ -313,22 +313,19 @@ export function channelServer(options: { version: string; send: (message: Out) =
   const start = () => {
     if (!on || followed) return;
     log({ kind: "start" });
-    const lanes = options.lanes ?? (() => channelLanes(env));
     // The lanes this run hears through its agent's Alto session (session-lane.ts); the others as before.
     const through = sessionLanes(env);
     if (Object.keys(through).length) {
       const before = followLanesWith(undefined);
-      followLanesWith(sessionLaneFollower(through, { say: (board, text) => options.send({ jsonrpc: "2.0", method: CHANNEL, params: { content: text, meta: { board, type: "session-lane" } } }), signal: controller.signal, ...options.session }, before));
+      followLanesWith(sessionLaneFollower(through, { say: (board, text) => options.send({ jsonrpc: "2.0", method: CHANNEL, params: { content: text, meta: { board, type: "session-lane" } } }), signal: controller.signal }, before));
     }
     followed = stream([], {
       signal: controller.signal,
       write,
-      attached: lanes,
+      attached: () => channelLanes(env),
       // What already waits on the agent first, once a session (AUI-451), as the monitor's stream starts.
       open: true,
       identity: identityOf(envSession(env), env),
-      ...(options.watchMs !== undefined && { watchMs: options.watchMs }),
-      ...(options.retryMs !== undefined && { retryMs: options.retryMs }),
     }).then(
       () => queue,
       (error: unknown) => {
@@ -351,7 +348,7 @@ export function channelServer(options: { version: string; send: (message: Out) =
         // before it without a word: the first lines wait well past that.
         log({ kind: "initialized" });
         noteStatus(statusFile, { initialized: Date.now() });
-        setTimeout(start, options.startMs ?? Number(env.INBOX_CHANNEL_START_MS ?? START_MS)).unref?.();
+        setTimeout(start, Number(env.INBOX_CHANNEL_START_MS ?? START_MS)).unref?.();
         return undefined;
       case "ping":
         return result({});

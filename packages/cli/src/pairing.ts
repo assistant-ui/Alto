@@ -70,23 +70,14 @@ export type Found = { code: string; key: string; name: string; at?: string; boar
  */
 export type RootCommand = { run: string } | { why: string };
 
-let ownerHere = 0;
 /**
- * The tests' own uid, counted as root's for the files a printed command runs (`owner` below), in their process (as
- * setPairedKeys): the CLI's commands end to end print the line for a harness-launcher a test made. Nothing outside a
- * process can set it; everywhere else only root's files count.
+ * Why root shouldn't run `file` (a real path, links followed): it or a folder above it is someone's other than root's, or
+ * others may write to it (a sticky folder, as /tmp, lets nobody replace what is another's). Undefined when only root can change it.
  */
-export const setRootOwner = (uid: number) => void (ownerHere = uid);
-
-/**
- * Why root shouldn't run `file` (a real path, links followed): it or a folder above it is someone's other than root's
- * (or `owner`'s, which only tests set), or others may write to it (a sticky folder, as /tmp, lets nobody replace what is
- * another's). Undefined when only root can change it.
- */
-function notRootOnly(file: string, owner: number): string | undefined {
+function notRootOnly(file: string): string | undefined {
   for (let p = file; ; p = dirname(p)) {
     const s = statSync(p);
-    if (s.uid !== 0 && s.uid !== owner) return `${p} isn't root's (its owner is uid ${s.uid})`;
+    if (s.uid !== 0) return `${p} isn't root's (its owner is uid ${s.uid})`;
     if (s.mode & 0o022 && !(s.isDirectory() && s.mode & 0o1000)) return `${p} is writable by ${s.mode & 0o002 ? "anyone" : "its group"}`;
     if (dirname(p) === p) return undefined;
   }
@@ -104,14 +95,14 @@ const onPath = (name: string, path: string | undefined): string | undefined => a
  * the first only root can change (one dropped into a folder others can write to, ahead on the owner's PATH, is passed
  * over), else the first.
  */
-function nodeOf(path: string | undefined, owner: number): string | undefined {
+function nodeOf(path: string | undefined): string | undefined {
   const onIt = (path ?? "").split(delimiter).filter((dir) => isAbsolute(dir)).map((dir) => join(dir, "node"));
   // Named node once links are followed: a version manager's link to its shim (volta-shim) is passed over.
   const found = [...onIt, process.execPath]
     .filter(executable)
     .map((file) => realpathSync(file))
     .filter((file) => /^node(\.exe)?$/.test(basename(file)));
-  return found.find((file) => !notRootOnly(file, owner)) ?? found[0];
+  return found.find((file) => !notRootOnly(file)) ?? found[0];
 }
 /**
  * What runs `name` from `file` (found on `path`), as absolute paths: the file itself when it is a program, node and the script when it is
@@ -120,10 +111,10 @@ function nodeOf(path: string | undefined, owner: number): string | undefined {
  * another name, as a link to /bin/sh or npm's script, given these arguments could run what the owner's folders hold).
  * Why not, when it is none of those.
  */
-function programOf(name: string, file: string | undefined, path: string | undefined, owner: number): string[] | string {
+function programOf(name: string, file: string | undefined, path: string | undefined): string[] | string {
   if (!file) return `${name} isn't on your PATH here`;
   const head = readFileSync(file, { encoding: "latin1" }).slice(0, 4096);
-  const node = nodeOf(path, owner);
+  const node = nodeOf(path);
   const script = !head.startsWith("#!") ? undefined : /\bnode\b/.test(head.split("\n")[0]!) ? file : /\bnode["']?\s+["']?(\/[^"'\s]+\.[mc]?js)["']?/.exec(head)?.[1];
   if (head.startsWith("#!") && (!script || !existsSync(script))) return `${file} is a script this CLI can't read the program of`;
   if (script && !node) return `node isn't on your PATH here`;
@@ -132,9 +123,9 @@ function programOf(name: string, file: string | undefined, path: string | undefi
   return program;
 }
 /** `program`, if only root can change each of its files; else why not. */
-function rootOnly(program: string[] | string, owner: number): string[] | string {
+function rootOnly(program: string[] | string): string[] | string {
   if (typeof program === "string") return program;
-  const why = program.map((file) => notRootOnly(file, owner)).find(Boolean);
+  const why = program.map((file) => notRootOnly(file)).find(Boolean);
   return why ? `${why}, so what you or your agents put there would run as root` : program;
 }
 /**
@@ -147,10 +138,10 @@ const rootInstall = (name: string) =>
     ? ": on this Mac, Node.js's installer from nodejs.org (it puts node in /usr/local/bin), then sudo env -i PATH=/usr/bin:/bin HOME=/var/root /usr/local/bin/node /usr/local/bin/npm install -g --prefix /usr/local --userconfig /dev/null --registry https://registry.npmjs.org/ @harness-sdk/harness-launcher"
     : "";
 /** `name args…` as root, by absolute paths, or why it can't be said. */
-function asRoot(name: string, args: readonly string[], env: NodeJS.ProcessEnv, owner: number): RootCommand {
+function asRoot(name: string, args: readonly string[], env: NodeJS.ProcessEnv): RootCommand {
   // The first copy only root can change: the owner's own (a wrapper in ~/.local/bin) ahead on PATH is passed over for root's.
   const files = allOnPath(name, env.PATH);
-  const programs = (files.length ? files : [undefined]).map((file) => rootOnly(programOf(name, file, env.PATH, owner), owner));
+  const programs = (files.length ? files : [undefined]).map((file) => rootOnly(programOf(name, file, env.PATH)));
   const program = programs.find((p) => typeof p !== "string") ?? programs[0]!;
   // No command to paste instead: one by these paths would run as root what the check just refused.
   if (typeof program === "string") return { why: `This CLI prints no command that runs ${name} as root: ${program}. Install ${name}, and the node it runs on, owned by root in folders only root can write to (not under your home or Homebrew's)${rootInstall(name)}, then run this again and it prints the command.` };
@@ -160,22 +151,22 @@ function asRoot(name: string, args: readonly string[], env: NodeJS.ProcessEnv, o
 export const commandText = (c: RootCommand) => ("run" in c ? `  ${c.run}` : c.why);
 
 /** The command that pairs a device on this machine: harness-launcher's, with sudo. */
-export const pairCommand = (d: Pick<Found, "code" | "key" | "name">, env: NodeJS.ProcessEnv = process.env, owner = ownerHere) =>
-  asRoot("harness-launcher", ["run", "pair", d.code, "--key", d.key, "--name", d.name], env, owner);
+export const pairCommand = (d: Pick<Found, "code" | "key" | "name">, env: NodeJS.ProcessEnv = process.env) =>
+  asRoot("harness-launcher", ["run", "pair", d.code, "--key", d.key, "--name", d.name], env);
 /**
  * The command that unpairs one, from the list it is paired in (`file`, the one this machine trusts): harness-launcher's
  * own, or for harnessd's list, harnessd's own unpair where harnessd is installed, else root's node taking the key out of
  * that file (the file stays, so the check stays on).
  */
-export function unpairCommand(code: string, file = pairedFile(), env: NodeJS.ProcessEnv = process.env, owner = ownerHere): RootCommand {
-  if (file !== HARNESSD_PAIRED_KEYS) return asRoot("harness-launcher", ["run", "unpair", code], env, owner);
-  if (onPath("harnessd", env.PATH)) return asRoot("harnessd", ["unpair", code], env, owner);
-  return takeOutCommand(code, file, env, owner);
+export function unpairCommand(code: string, file = pairedFile(), env: NodeJS.ProcessEnv = process.env): RootCommand {
+  if (file !== HARNESSD_PAIRED_KEYS) return asRoot("harness-launcher", ["run", "unpair", code], env);
+  if (onPath("harnessd", env.PATH)) return asRoot("harnessd", ["unpair", code], env);
+  return takeOutCommand(code, file, env);
 }
 /** Root's node taking the key with `code` out of the list in `file`, harnessd's format (and harness-launcher's). */
-export function takeOutCommand(code: string, file: string, env: NodeJS.ProcessEnv = process.env, owner = ownerHere): RootCommand {
-  const found = nodeOf(env.PATH, owner);
-  const node = rootOnly(found ? [found] : "node isn't on your PATH here", owner);
+function takeOutCommand(code: string, file: string, env: NodeJS.ProcessEnv = process.env): RootCommand {
+  const found = nodeOf(env.PATH);
+  const node = rootOnly(found ? [found] : "node isn't on your PATH here");
   if (typeof node === "string") return { why: `This CLI prints no command that unpairs ${code} (kid ${code.replace(/-/g, "")}, in ${file}): ${node}. Install node owned by root in folders only root can write to (not under your home or Homebrew's), then run this again and it prints the command.` };
   const script = `const fs=require("fs"),f=${JSON.stringify(file)},l=JSON.parse(fs.readFileSync(f,"utf8"));l.keys=l.keys.filter((k)=>k.kid!==${JSON.stringify(code.replace(/-/g, ""))});fs.writeFileSync(f,JSON.stringify(l,null,2)+"\\n")`;
   return { run: ["sudo", node[0]!, "-e", script].map(shellWord).join(" ") };

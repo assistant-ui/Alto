@@ -209,11 +209,6 @@ export type SessionLaneOptions = {
   /** Tells the agent that a lane goes another way than set, and back. */
   say: (board: string, text: string) => void;
   signal: AbortSignal;
-  fetch?: typeof fetch;
-  headers?: (lane: SessionLane) => Promise<Record<string, string>>;
-  /** Tests: the waits above. */
-  graceMs?: number;
-  readyMs?: number;
 };
 
 const prefixOf = (client: BoardClient) => (client instanceof TriageClient ? TRIAGE_LANE : Object.entries(boards()).find(([, e]) => e.url === client.entry.url)?.[0]);
@@ -244,14 +239,13 @@ async function fromBoard(client: BoardClient, from: number | "now", open: boolea
 export function sessionLaneFollower(lanes: Record<string, SessionLane>, o: SessionLaneOptions, before?: LaneFollower): LaneFollower {
   const streams = new Map<string, SessionStream>();
   const comparisons = new Map<string, Comparison>();
-  const { graceMs = GRACE_MS, readyMs = READY_MS } = o;
   const off = new Set<string>();
   return async (client, from, handlers, signal, open) => {
     const prefix = prefixOf(client);
     const lane = prefix !== undefined && URL.canParse(client.entry.url) ? lanes[new URL(client.entry.url).origin] : undefined;
     if (!lane) return before ? before(client, from, handlers, signal, open) : "unserved";
     let stream = streams.get(lane.url);
-    if (!stream) streams.set(lane.url, (stream = new SessionStream(lane.url, () => (o.headers ?? ((l) => commandHeaders(l.headersCommand)))(lane), o.fetch ?? fetch, o.signal)));
+    if (!stream) streams.set(lane.url, (stream = new SessionStream(lane.url, () => commandHeaders(lane.headersCommand), fetch, o.signal)));
     const feed = stream.feed(fileAt(`${client.entry.url.replace(/\/+$/, "")}/mcp`));
     const listening = stream;
     const since = () => (listening.since === undefined ? undefined : Math.max(listening.since, feed.since));
@@ -286,14 +280,14 @@ export function sessionLaneFollower(lanes: Record<string, SessionLane>, o: Sessi
       }
       return client.follow(at, { onStart, onEvent: (row) => feed.drain(handlers, [row]) }, signal, undefined, { open: open && !started, direct: true });
     };
-    if (!(await stream.ready(readyMs))) return direct(from, "doesn't answer");
+    if (!(await stream.ready(READY_MS))) return direct(from, "doesn't answer");
     if (feed.out) return direct(from, "missed an event");
     const { start, rows } = await fromBoard(client, from, open, signal);
     if (signal.aborted) return;
     onStart(start);
     // Those from before the session was listening come from the board; the session is to bring the others.
     const due = () => rows.some((row) => !feed.has(row.seq) && expected(row, since()));
-    for (const until = Date.now() + graceMs; due() && Date.now() < until && !signal.aborted; ) await new Promise((r) => setTimeout(r, 50));
+    for (const until = Date.now() + GRACE_MS; due() && Date.now() < until && !signal.aborted; ) await new Promise((r) => setTimeout(r, 50));
     const missed = due();
     feed.drain(handlers, rows);
     if (signal.aborted) return;

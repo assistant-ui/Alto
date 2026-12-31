@@ -46,7 +46,7 @@ import { claimPluginStream, pluginStreamAlive, streamAlive } from "./listening.t
 import { alto, edition, cmd } from "./edition.ts";
 import { joinedOf, markJoined, pluginOf, saveNamed } from "./join.ts";
 import { OneBoard, printable, runAcross, runOnBoard, saidLine, type Effects } from "./remote.ts";
-import { CLI_VERSION, forgetHeard, isUpdateRequired, movedLine, nudgeLine, updateLine, waitForUpdate } from "./update.ts";
+import { CLI_VERSION, isUpdateRequired, movedLine, nudgeLine, updateLine, waitForUpdate } from "./update.ts";
 import { autoUpdate, cliName, newsLine, selfUpdate } from "./self-update.ts";
 import { INBOX, NEXT, UNVERIFIED_ASK, clip, inTriage, triageText, isTriage, memberName, stepText, threadText, type Check } from "./text.ts";
 import { CODE_USAGE, commandText, devicesText, findDevice, pairCommand, pairText, tellPaired, unpairCommand } from "./pairing.ts";
@@ -2229,7 +2229,6 @@ export async function main(given: string[], io: Out = std): Promise<number> {
   if (command !== "update") autoUpdate();
   // A board that answered said a newer CLI is out: one quiet line on stderr, at most once a day (update.ts). Or this
   // CLI updated itself: one line says so, once. And an npm install says, once a day, that the CLI moved to Alto.
-  forgetHeard();
   const nudge = () => {
     const line = nudgeLine();
     if (line) io.err(line);

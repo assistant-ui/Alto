@@ -44,10 +44,6 @@ export type PairedKey = StatewireSignature.PairedKey & { pairedAt?: string };
 /** What this machine checks against: the paired keys, or none, whether it checks at all, and the file they came from. */
 type Paired = { checking: boolean; keys: PairedKey[]; problem?: string; file?: string };
 
-let pairedHere: PairedKey[] | null | undefined;
-/** The tests' own paired list, in their process (null: no list); nothing outside a process can set it. */
-export const setPairedKeys = (keys: PairedKey[] | null | undefined) => void (pairedHere = keys);
-
 /** Throws unless `dir` and every folder above it, links followed, are folders only root can write to (harness-launcher's checkRootOnly). */
 function rootOnly(dir: string): void {
   for (let at = realpathSync(dir); ; at = dirname(at)) {
@@ -84,16 +80,12 @@ const pairedBefore = (): boolean => {
   const file = readJson<{ devices?: unknown; removed?: unknown }>(join(configDir(), "devices.json"), {});
   return (Array.isArray(file.devices) && file.devices.length > 0) || (Array.isArray(file.removed) && file.removed.length > 0);
 };
-/** The paired list as this machine has it. A list that isn't root's alone, or isn't a list, trusts no key (the check stays on). */
-function paired(): Paired {
-  if (pairedHere !== undefined) return pairedHere === null ? { checking: pairedBefore(), keys: [] } : { checking: true, keys: pairedHere };
-  return readPaired();
-}
 /**
  * The list in the first of `files` that is there (harness-launcher's, else harnessd's), read as harness-launcher reads
  * it: a later file counts only while every one before it is absent, never because one before it is broken.
+ * A list that isn't root's alone, or isn't a list, trusts no key (the check stays on).
  */
-export function readPaired(...files: string[]): Paired {
+function readPaired(...files: string[]): Paired {
   const [file, ...rest] = files.length ? files : [PAIRED_KEYS, HARNESSD_PAIRED_KEYS];
   let text: string | undefined;
   try {
@@ -111,13 +103,13 @@ export function readPaired(...files: string[]): Paired {
   }
 }
 /** The keys paired on this machine. */
-export const pairedKeys = (): PairedKey[] => paired().keys;
-/** The file the paired keys are read from (undefined: none is there, or the tests' own list). */
-export const pairedFile = (): string | undefined => paired().file;
+export const pairedKeys = (): PairedKey[] => readPaired().keys;
+/** The file the paired keys are read from (undefined: none is there). */
+export const pairedFile = (): string | undefined => readPaired().file;
 /** Whether this machine checks signatures (see above). */
-export const checking = (): boolean => paired().checking;
+export const checking = (): boolean => readPaired().checking;
 /** Why the paired list trusts nothing here, when it is there but unreadable. */
-export const pairedProblem = (): string | undefined => paired().problem;
+export const pairedProblem = (): string | undefined => readPaired().problem;
 
 /** How long a delivery is remembered: past a day (the oldest a live event's signature may be) a delivery again is old anyway. */
 const DELIVERED_KEPT_MS = 3 * 24 * 3600_000;
