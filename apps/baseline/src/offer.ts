@@ -1,6 +1,7 @@
 // What Alto's assistant may use in Baseline (alto.experimental.assistant): the file's notes, read, and for who can change
-// them added and changed through the page's own commands. It can't remove one: that is gone for everyone, so it stays the person's.
+// them added and changed through the page's own commands. Alto asks before a change takes words out of a note. It can't remove one: that is gone for everyone, so it stays the person's.
 import { alto } from "@alto-os/sdk";
+import { offering } from "alto-ui/gone";
 import { Readings, toolsOf, type Desk } from "./assistant";
 
 /** The most of the notes that one answer has, in characters: from the top of the wall. */
@@ -14,6 +15,7 @@ const WRITES: Readonly<Record<string, { name: string; description: string }>> = 
 /** Offers it what `desk` has, until the function it answers is called. */
 export function offerNotes(desk: () => Desk, canEdit: boolean): () => void {
   const readings = new Readings();
+  const offered = offering();
   return alto.experimental.assistant.offer({
     starters: canEdit ? ["What should I do first?", "Sum up my notes", "Write a packing list for a weekend"] : ["What should happen first?", "Sum up these notes"],
     tools: [
@@ -29,7 +31,7 @@ export function offerNotes(desk: () => Desk, canEdit: boolean): () => void {
           return { notes: shown.map(({ id, text, picture }) => ({ id, text, rev: readings.give(id, text), ...(picture !== undefined && { picture: true }) })), ...(shown.length < notes.length && { left: `${notes.length - shown.length} more didn't fit here.` }), ...(!canEdit && { note: "The person can read these and not change them." }) };
         },
       },
-      ...(canEdit ? toolsOf(desk, readings, () => {}).map(({ name, inputSchema, execute }) => ({ ...WRITES[name]!, writes: "words" as const, inputSchema: inputSchema as Record<string, unknown>, execute })) : []),
+      ...(canEdit ? toolsOf(desk, readings, () => {}).map((tool) => ({ ...WRITES[tool.name]!, writes: "words" as const, ...offered(tool) })) : []),
     ],
   });
 }

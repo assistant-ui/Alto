@@ -2,9 +2,9 @@
 // and for who can change the file it adds and changes components through the page's own commands. While
 // the person writes a component it writes there instead, in what they haven't saved. It can't remove one: that is gone
 // for everyone, so it stays the person's.
-import type { LanguageModelTool } from "@alto-os/sdk";
 import { notDone, revsOfParts, unreadParts } from "alto-ui/as-seen";
-import { Assistant, tagged, tooling, WHOLE, type Job, type Part, type Turn } from "alto-ui/assistant";
+import { Assistant, tagged, tooling, WHOLE, type Change as Said, type Job, type OwnTool, type Part, type Turn } from "alto-ui/assistant";
+import { losing } from "alto-ui/gone";
 import type { useStatewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { draftOf, EXAMPLE, packagesOf, svgOf, type Component, type Draft, type SandboxFile } from "../shared/item";
@@ -148,6 +148,16 @@ async function changed(was: Draft, { title = was.title, about = was.about, files
 }
 /** What there is of a draft to change, each by its key: a file's is its path after a stroke, which its title and its words have none of. */
 const partsOf = ({ title, about, files }: Draft): Record<string, string> => ({ title, about, ...Object.fromEntries(files.map(({ path, text }) => [`/${path}`, text])) });
+/** What a change writes, by those keys: null for a file it takes out. */
+const writtenBy = ({ files = {}, ...words }: Change): Record<string, string | null> => ({ ...words, ...Object.fromEntries(Object.entries(files).map(([path, text]) => [`/${path}`, text])) });
+const unreadIn = (draft: Draft, to: Record<string, string | null>, revs: unknown) => unreadParts(partsOf(draft), to, revs, (key) => (key.startsWith("/") ? `File ${key.slice(1)}` : `Its ${key}`));
+/** What it does to a draft, for the person to be asked where it takes away what is there. */
+function changeOf(title: string, draft: Draft, to: Record<string, string | null>): Said {
+  const was = partsOf(draft);
+  const parts = Object.keys(to).filter((key) => was[key] && to[key] !== was[key]);
+  const said = (key: string, text: string | null) => (text === null ? undefined : key.startsWith("/") ? `${key.slice(1)}\n${text}` : text);
+  return { title, lines: parts.map((key) => ({ was: said(key, was[key]!), now: said(key, to[key]!) })), loses: parts.some((key) => losing(was[key], to[key] ?? undefined)) };
+}
 /** What the preview can't load, so the model can say so. */
 const missing = (draft: Draft) => {
   const packages = packagesOf(draft.files).filter((name) => !name.startsWith("@hugeicons/") && !["@ui-sdk/react", "@paper-design/shaders-react", "diagrammatic"].includes(name));
@@ -155,7 +165,7 @@ const missing = (draft: Draft) => {
 };
 
 /** A write names the rev of what it changes, as the model got it (alto-ui/as-seen): nothing here keeps what it was shown. */
-export function toolsOf(desk: () => Desk, did: (part: Part) => void): LanguageModelTool[] {
+export function toolsOf(desk: () => Desk, did: (part: Part) => void): OwnTool[] {
   const tool = tooling(did, "Read one of the parts it needs by its name instead.");
   /** What a tool does, with a line in the chat when it can't. */
   const attempt = async <T>(what: string, act: () => Promise<T>): Promise<T> => {
@@ -205,6 +215,10 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void): LanguageMo
     name: "save",
     description: "Changes one of the team's components, for everyone. Read it first, and send the rev that gave. Send only what changes. Answers its new rev.",
     inputSchema: { type: "object", properties: { name: { type: "string", description: "Its name as listed. It stays, whatever the title becomes." }, rev: { type: "integer", description: "Its rev, as read, add or save answered it." }, ...WORDS, files: FILES }, required: ["name", "rev"], additionalProperties: false },
+    change: ({ name, rev, ...change }: Change & { name: string; rev: number }) => {
+      const was = desk().components.find((c) => c.name === name);
+      return was && was.version === rev ? changeOf(`Change ${was.title}`, was, writtenBy(change)) : undefined;
+    },
     act: ({ name, rev, ...change }: Change & { name: string; rev: number }) =>
       attempt("change the component", async () => {
         const { commands } = desk();
@@ -220,14 +234,17 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void): LanguageMo
     name: "write",
     description: "Changes the component the person is writing, in their editor. Send only what changes, with the rev of each part that is there already. Where they changed one since, nothing is written, and the refusal has what it says now. Answers the new revs of what it wrote. They save it themselves.",
     inputSchema: { type: "object", properties: { ...WORDS, files: FILES, revs: { type: "object", additionalProperties: { type: "string" }, description: 'The rev of each part it changes, by its key as revs has them: title, about, and a file by its path after a stroke, "/price-card.tsx". None for a new file.' } }, additionalProperties: false },
+    change: ({ revs, ...change }: Change & { revs?: unknown }) => {
+      const { open } = desk();
+      return open && !unreadIn(open.draft, writtenBy(change), revs).length ? changeOf("Change the component in the editor", open.draft, writtenBy(change)) : undefined;
+    },
     act: ({ revs, ...change }: Change & { revs?: unknown }) =>
       attempt("write in the editor", async () => {
         const { open } = desk();
         if (!open) throw new Error("They closed the editor.");
         // A file comes whole: what they typed in it since the model read it would go.
-        const { files = {}, ...words } = change;
-        const to: Record<string, string | null> = { ...words, ...Object.fromEntries(Object.entries(files).map(([path, text]) => [`/${path}`, text])) };
-        const unread = unreadParts(partsOf(open.draft), to, revs, (key) => (key.startsWith("/") ? `File ${key.slice(1)}` : `Its ${key}`));
+        const to = writtenBy(change);
+        const unread = unreadIn(open.draft, to, revs);
         if (unread.length) throw new Error(notDone(...unread));
         const draft = await changed({ ...open.draft, title: open.draft.title || "Component" }, change);
         // As it is by now: they may have typed on while the code was read.

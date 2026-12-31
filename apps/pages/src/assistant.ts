@@ -1,14 +1,14 @@
 // The assistant in the page: Ask Alto (alto-ui/assistant), with the page's two tools, read and edit, worded as the file's
 // MCP server words them (shared/tools.ts). It changes the page as the person it works for: through the editor, so
 // each change is drawn at once, marked as the assistant's until they accept it (flagged.tsx), and is theirs to undo.
-import type { LanguageModelTool, LiveWorkerProfile } from "@alto-os/sdk";
-import { Assistant, tagged, tooling, WHOLE, type Change, type Job, type May, type Part, type Turn } from "alto-ui/assistant";
+import type { LiveWorkerProfile } from "@alto-os/sdk";
+import { Assistant, tagged, tooling, WHOLE, type Change, type Job, type May, type OwnTool, type Part, type Turn } from "alto-ui/assistant";
 import { missingIn, strayField } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
+import { losing } from "alto-ui/gone";
 import { apply, fileRevs, metadataOf, readEdit, revOf, revsOf, same, SOLIDS, unreadIn, type Block, type Comment, type Edit, type Page, type PageLook } from "../shared/doc";
 import { toMarkdown } from "../shared/inline";
 import { EDIT, GUIDE, READ } from "../shared/tools";
-import { wordList } from "./words";
 import { cut } from "../../../packages/protocol/src/cut";
 import type { Editor } from "./editor";
 
@@ -138,27 +138,6 @@ function ownEdit(input: unknown, page: Page): Edit {
 type Asked = Required<Pick<Change, "lines" | "loses">> & Pick<Change, "partial">;
 /** A line about something beside the blocks, where it changes. What stands for none must read as no value can. */
 const line = ([was, now]: [string, string], loses: boolean): Asked => ({ lines: was === now ? [] : [{ was, now }], loses });
-/** A text's lines, or the words of one that is a single line. */
-const piecesOf = (text: string, single: boolean): string[] => (single ? wordList(text) : text.split("\n").filter((l) => l.trim()));
-/** How many words of what is there an edit takes away: what `lines` has before it, and not after. */
-export const goneIn = (lines: Change["lines"] = []): number =>
-  lines.reduce((sum, { was = "", now = "" }) => {
-    const left = new Map<string, number>();
-    for (const word of wordList(now)) left.set(word, (left.get(word) ?? 0) + 1);
-    return sum + wordList(was).filter((word) => !left.get(word) || !left.set(word, left.get(word)! - 1)).length;
-  }, 0);
-/** Whether words somebody wrote (a file, a block, the title, the skill) are lost, from what is there to what will be: all of it, more than half its length, or more than half of its lines. */
-function losing(was: string | undefined, now: string | undefined): boolean {
-  if (was === undefined || was === now) return false;
-  if (now === undefined || now.length < was.length / 2) return true;
-  const single = !was.trim().includes("\n");
-  const old = piecesOf(was, single);
-  const left = new Map<string, number>();
-  for (const one of piecesOf(now, single)) left.set(one, (left.get(one) ?? 0) + 1);
-  let gone = 0;
-  for (const one of old) left.get(one) ? left.set(one, left.get(one)! - 1) : gone++;
-  return gone > old.length / 2;
-}
 /** Each thing of a page's look in words, and what the plain one is called. */
 const LOOK: { [K in keyof Required<PageLook>]: [name: string, plain: string] } = { font: ["Font", "plain"], spacing: ["Spacing", "plain"], paper: ["Paper", "plain"], numbers: ["Numbered headings", "no"], center: ["Centered title", "no"] };
 const worn = (key: keyof PageLook, value: string | true | undefined) => `${LOOK[key][0]}: ${value === true ? "yes" : (value ?? LOOK[key][1])}`;
@@ -203,7 +182,7 @@ const ASKED: { [K in keyof Required<Edit>]: (to: Required<Edit>[K], before: Page
 const both = ([before, after]: [Page, Page], said: (page: Page) => string): [string, string] => [said(before), said(after)];
 
 /** What an edit it sent would do, for the person to be asked: nothing of one that will be refused. */
-export function changeIn(input: unknown, before: Page): Change | undefined {
+function changeIn(input: unknown, before: Page): Change | undefined {
   let edit: Edit;
   try {
     edit = ownEdit(input, before);
@@ -232,7 +211,7 @@ function changeOf(edit: Edit, before: Page): Change {
 }
 
 /** The page's tools for the model: who can't change the page gets none that does. `did` hears what each one did. `may`: the person's word on a change; without it Alto has that. */
-export function toolsOf(desk: () => Desk, did: (part: Part) => void, may?: (change: Change) => Promise<May>): LanguageModelTool[] {
+export function toolsOf(desk: () => Desk, did: (part: Part) => void, may?: (change: Change) => Promise<May>): OwnTool[] {
   const tool = tooling(did, "Ask for less: read takes the blocks (ids) and files (files) to give, and leaves the comments out with comments: false.", may);
   const read = tool({
     name: "read",

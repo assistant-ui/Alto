@@ -25,6 +25,7 @@
     "./agent-blocks": "./src/text/agent-blocks.ts",
     "./as-seen": "./src/storage/as-seen.ts",
     "./alto-eyes": "./src/assistant/alto-eyes.tsx",
+    "./gone": "./src/assistant/gone.ts",
     "./ask-alto": "./src/assistant/ask-alto.tsx",
     "./ask-field": "./src/assistant/ask-field.tsx",
     "./flag": "./src/assistant/flag.tsx",

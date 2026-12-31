@@ -117,7 +117,7 @@ import { addComment, apply, CODES, COMMENTS, diff, editComment, emptyPage, files
 import type { Commands, State } from "../backend/src/host";
 import { isSeen, type Named, type Seen } from "../shared/named";
 import { GLYPHS } from "../shared/glyphs";
-import { wordList } from "./words";
+import { wordList } from "alto-ui/gone";
 import { assistantOf } from "./assistant";
 import { offerPage } from "./offer";
 import { blockWords, filesOf, fromText, gridIn, mediaIn, rowsOf, skillIn, toDocument, toPlain, toText } from "./clip";

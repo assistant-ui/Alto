@@ -1,8 +1,7 @@
 // Ask Alto in Baseline (alto-ui/assistant): Alto's model, on the person's own account, over the file's notes. It gets them
 // with each message, and for who can change the file it adds and changes some through the page's own commands. It can't
 // remove one: that is gone for everyone, so it stays the person's.
-import type { LanguageModelTool } from "@alto-os/sdk";
-import { Assistant, tagged, tooling, type Job, type Part, type Turn } from "alto-ui/assistant";
+import { Assistant, tagged, tooling, type Job, type OwnTool, type Part, type Turn } from "alto-ui/assistant";
 import { markOf } from "alto-ui/as-seen";
 import { lay, standsAt } from "alto-ui/lay";
 import { rebase } from "alto-ui/rebase";
@@ -26,6 +25,7 @@ export class Readings {
     if (this.#said.size > READ_MAX) this.#said.delete(this.#said.keys().next().value!);
     return rev;
   }
+  has = (id: number, rev: string): boolean => this.#said.has(`${id} ${rev}`);
   /** What the note said at the rev a call names. A call has to bring one. */
   of(id: number, rev: string): string {
     const said = this.#said.get(`${id} ${rev}`);
@@ -85,7 +85,7 @@ export class NotesAssistant extends Assistant {
  * What changes the notes `desk` has, for its own assistant and for Alto's (offer.ts). `readings`: what each note said
  * as the model read it. Its change begins there, so what somebody else writes meanwhile stays.
  */
-export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) => void, may?: Assistant["may"], onChanged?: NotesAssistant["onChanged"]): LanguageModelTool[] {
+export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) => void, may?: Assistant["may"], onChanged?: NotesAssistant["onChanged"]): OwnTool[] {
   const tool = tooling(did, "Send less.", may);
   const commands = () => {
     const { commands } = desk();
@@ -112,7 +112,9 @@ export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) 
       description: "Changes what a note says, for everyone on the file. Answers its new rev.",
       inputSchema: { type: "object", properties: { id: { type: "integer" }, rev: { type: "string", description: "The note's rev, as you got it with what it says." }, text }, required: ["id", "rev", "text"], additionalProperties: false },
       // One that takes words out could lose them: the page's Undo is there only until it is closed.
-      change: ({ id, text }: { id: number; text: string }) => {
+      change: ({ id, rev, text }: { id: number; rev: string; text: string }) => {
+        // One that will be refused isn't asked about.
+        if (!readings.has(id, rev)) return undefined;
         const was = desk().notes.find((note) => note.id === id)?.text;
         return { title: "Change a note", lines: [{ was, now: text }], loses: !!was && !text.includes(was) };
       },

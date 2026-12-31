@@ -1,7 +1,8 @@
 // What Alto's assistant may use in Registry (alto.experimental.assistant): the components read, the team's and Alto's, and for
 // who can change the file added and changed, by the same tools as the app's own assistant has (assistant.ts). While the person writes a component it
-// works on that instead, in what they haven't saved. It can't remove one: that is gone for everyone, so it stays the person's.
+// works on that instead, in what they haven't saved. Alto asks before it takes away what is there. It can't remove one: that is gone for everyone, so it stays the person's.
 import { alto } from "@alto-os/sdk";
+import { offering } from "alto-ui/gone";
 import type { Offer, OfferedTool } from "../../../packages/sdk/src/experimental-assistant";
 import { AFTER_ADD, codeGuide, COMMANDS, listed, toolsOf, type Desk } from "./assistant";
 import { ALL } from "./kit";
@@ -22,13 +23,13 @@ const NOTHING = { type: "object", properties: {} };
  * is code, and only an Alto that says so asks the person about that (`writes`).
  */
 export function offerComponents(desk: () => Desk, mode: Mode): () => void {
+  const offered = offering();
   const guide = mode === "read" ? "" : codeGuide();
-  const own = toolsOf(desk, () => {}).map(({ name, description = "", inputSchema, execute }): OfferedTool => ({
+  const own = toolsOf(desk, () => {}).map(({ name, description = "", ...tool }): OfferedTool => ({
+    ...offered({ name, ...tool }),
     name: NAMES[name]!,
     ...(name.startsWith("read") && { writes: "nothing" as const }),
-    inputSchema: inputSchema as Record<string, unknown>,
     description: name === "add" ? `${description} They all have it at once, and there is no undo. ${AFTER_ADD} You can't see or run one.\n${guide}` : name === "save" ? `${description} They all have it at once, and there is no undo. Alto's own can't be changed: for one like that, add a new one. A component can't be removed here: the person does that, with Edit on it and then Remove.` : name === "write" ? `${description} Read it with read_draft first.\n${guide}` : description,
-    execute,
   }));
   const tools: OfferedTool[] = [
     {

@@ -2,11 +2,12 @@
 // the page's own assistant has (assistant.ts). What it writes is marked on the page until the person accepts it (flagged.tsx), and theirs to
 // undo. Before an edit takes away a block, or most of what is written in one, in a file or in the title, or once an answer has taken away many words bit by bit, Alto shows them that and asks (`loses`).
 import { alto } from "@alto-os/sdk";
+import { offering } from "alto-ui/gone";
 import type { Offer, OfferedTool } from "../../../packages/sdk/src/experimental-assistant";
 import { isAltoApp } from "../../../packages/app-bundle/src/app-roles";
 import { apply, appPage, gridRows, readEdit, same, sandboxFiles, type Block, type Edit, type Page } from "../shared/doc";
 import { GUIDE } from "../shared/tools";
-import { changeIn, goneIn, pageOf, tagOf, toolsOf, WRITING, type Desk } from "./assistant";
+import { pageOf, tagOf, toolsOf, WRITING, type Desk } from "./assistant";
 import { SUGGESTED } from "./suggested";
 
 /** What stands for something shown on the page, or loaded for it, and names it on another site: an address that isn't a link's (href), as HTML, CSS and JSX write one. */
@@ -60,51 +61,42 @@ function elsewhereIn(input: unknown, before: Page): string | undefined {
   return there && `Nothing of the edit was done: it shows ${there} from another site, and you can't put pictures or anything else from other sites on a page. Draw it as SVG in the page, or leave its place empty and tell the person they can add a file with "/". A link to it, in words, is fine.`;
 }
 
-/** How many words one answer may take away in edits that each lose little, before the person is asked. */
-const GONE_MAX = 100;
-
 /** Offers it what `desk` has, until the function it answers is called. Only once Alto said that the assistant works here (onReady): an edit can write code, and only an Alto that says so asks the person about that. */
 export function offerPage(desk: () => Desk, canEdit: boolean): () => void {
-  /** The words an answer (`turn`) took away since the person was asked, and with the edit that is being made. */
-  let gone = { turn: "", words: 0, after: 0 };
-  const tools = toolsOf(desk, () => {}).map(({ name, description = "", inputSchema, execute }): OfferedTool => {
-    const schema = inputSchema as Record<string, unknown>;
+  const offered = offering();
+  const tools = toolsOf(desk, () => {}).map((tool): OfferedTool => {
+    const { name, description = "" } = tool;
+    const own = offered(tool);
     if (name === "read")
       return {
         name: "read_page",
         writes: "nothing",
-        inputSchema: schema,
+        ...own,
         description: `${GUIDE}\n${description} selected: the ids of the blocks the person has selected, or parts of them, which "this" is; caret: the block they are writing in. Pictures come by name alone: you can't see them.${canEdit ? "" : " The person can look at this page and not change it: only its owner and editors can."}`,
-        execute: async (input) => {
-          const answer = (await execute(input)) as object;
+        execute: async (input, how) => {
+          const answer = (await own.execute(input, how)) as object;
           const { at, caret } = desk();
           return { ...answer, ...(at.length > 0 && (caret ? { caret: at[0] } : { selected: at })) };
         },
       };
+    const whyNot = (input: unknown) => {
+      try {
+        return elsewhereIn(input, pageOf(desk()));
+      } catch {
+        // The edit itself says what is wrong with it.
+        return undefined;
+      }
+    };
     return {
       name: "edit_page",
-      inputSchema: schema,
+      ...own,
       description: `${description} Read what you change with read_page first. The person sees each edit at once, marked, and can undo it; everyone on the page has it too. Nothing from other sites can be put on the page, pictures neither, nor another app's page unless the app is Alto's own: draw a picture as SVG, or leave a place for the person's own file.\n${WRITING}`,
-      loses: (input, { turn }) => {
-        if (gone.turn !== turn) gone = { turn, words: 0, after: 0 };
-        gone.after = gone.words;
-        const before = pageOf(desk());
-        const change = changeIn(input, before);
-        // One that is refused below isn't asked about.
-        if (!change || elsewhereIn(input, before)) return undefined;
-        const words = gone.words + goneIn(change.lines);
-        const many = words > GONE_MAX;
-        // Asked, it counts from there again.
-        gone.after = change.loses || many ? 0 : words;
-        if (!change.loses && !many) return undefined;
-        return { title: change.loses ? change.title : `${change.title}. That makes ${words} words taken away bit by bit`, lines: change.lines };
-      },
-      execute: async (input) => {
-        const why = elsewhereIn(input, pageOf(desk()));
+      // One that brings something in from elsewhere is refused, and not asked about.
+      loses: (input, how) => (whyNot(input) ? undefined : own.loses?.(input, how)),
+      execute: (input, how) => {
+        const why = whyNot(input);
         if (why) throw new Error(why);
-        const answer = await execute(input as never);
-        gone.words = gone.after;
-        return answer;
+        return own.execute(input, how);
       },
     };
   });
