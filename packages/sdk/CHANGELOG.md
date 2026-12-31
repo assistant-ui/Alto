@@ -6,13 +6,25 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
-## Unreleased
+## 0.0.18
+
+What changes:
+
+1. Experimental: list an app's screens in the Vite config, `alto({ screens })`, each with the type of data it shows or a
+   schema of its own. Alto doesn't open screens from other apps yet; a site can hand your app data today.
+2. Experimental: `alto.onData(fn)` gives the app the JSON that the page embedding it supplies, and `alto.answer(data)`
+   sends JSON back. A site needs `@alto-os/shell` 0.0.15 for this.
+3. In Safari, a closed page no longer stays in memory because of a call it made through the SDK. Build your app again.
+4. In Firefox, companion pages open every time. This needs no new build.
+5. If your app uses `@alto-os/sdk/statewire`, update `statewire` to 0.38.11 together with the SDK.
+
+Everything that changed:
 
 - Experimental. `alto({ screens })` in the Vite config builds pages for `candidate`, `calendar-invite` and `mail`.
   A screen can `view` (the default), `edit` or, for types with an answer, `respond`. Use `alto.onData<"mail">` to
   type the page’s input. For custom data, the plugin bundles input and optional output as JSON Schema.
-  `alto.embedData` asks for a type and action. Answers include the installed screen’s type, action and app.
-  The registry takes the ID from the entry and words the response. The host validates edits against the data schema.
+- Experimental, not available yet. `alto.embedData` shows JSON in the app a person chooses for its type and action. Alto
+  doesn't open such screens for anybody today, so a call shows nothing.
 - Experimental. `alto.answer(data)` sends up to 64 KB of JSON to the page embedding the app after a click, tap or key.
   Each answer replaces the last.
 - Experimental. `alto.onData(fn)` gives the app the JSON the page embedding it supplies, now and each time it changes.
@@ -38,12 +50,14 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   element in it. Before, a page that ends in a paragraph, a heading or a list got a frame too short by that margin, and
   scrolled in it. A page reports its initial height even when its only element is as tall as the frame. It skips
   changes that just follow the frame's height, so a header above a section with `min-height: 100vh` no longer makes
-  the frame grow without end. When contents grow just as the frame does, their height follows once it's quiet for 0.1
-  seconds. This takes a new build of the app.
+  the frame grow by itself without end. Such a page still makes its frame taller each time its contents change: let the
+  body fit its contents instead. When contents grow just as the frame does, their height follows once it's quiet for
+  0.1 seconds. This takes a new build of the app.
 - In Safari, a page no longer stays in memory after its frame is gone because of a call it made through the SDK. Before,
   one that gave a backend call some kinds of `AbortSignal` (`AbortSignal.any`, a `Request`'s), or used
   `LanguageModel`, could stay there whole after it was closed, reloaded or replaced by a newer build. For this,
-  build your app again. Safari still keeps a page that gives such a signal to `fetch` itself.
+  build your app again. Calls your app makes with the browser's own `fetch` are not covered: Safari still keeps a page
+  that gives such a signal to one.
 - `alto.delayShow()`, called as the app's script starts, also holds back an app with words in its HTML. In Chrome and
   Firefox such an app was often shown while it still said "Loading…". There, an app is now shown once all its module and
   `defer` scripts have run, or a second after its first paint if they take longer, whether it calls this or not. A call

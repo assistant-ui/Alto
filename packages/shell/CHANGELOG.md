@@ -5,7 +5,16 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 `/__appos/` paths. Their entries below use Alto's names for the same things. 0.0.1 still had `<AppOSApp>`
 (`AppOSAppProps`) and the `appos:` messages, `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
-## Unreleased
+## 0.0.15
+
+What changes:
+
+1. Experimental: hand an app JSON with `data`, follow the height of its content with `onHeight`, and hear its answers with
+   `onAnswer`, in `<AltoApp>` and `embedApp`. The app needs `@alto-os/sdk` 0.0.18.
+2. `<AltoApp>` shows an app at its first paint. In Chrome and Firefox it came 1.5 s after the app's page had loaded.
+3. An app's AI calls end when its page goes away, instead of running on at your site's cost.
+
+Everything that changed:
 
 - Experimental. `<AltoApp>` and `embedApp` take `onAnswer(data)` for JSON the app sends with `alto.answer` after
   a click, tap or key in its frame. Changing the callback keeps the app running.
