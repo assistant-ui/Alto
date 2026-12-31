@@ -179,11 +179,11 @@
   }
   .mail-folders {
     display: flex;
-    flex-wrap: wrap;
     gap: 2px;
+    overflow-x: auto;
   }
   .mail-folders .tb {
-    max-width: 100%;
+    flex: none;
   }
   .mail-folders [aria-current="true"] {
     background: var(--pick);
