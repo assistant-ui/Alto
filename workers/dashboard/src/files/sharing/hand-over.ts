@@ -77,24 +77,25 @@ export async function lookHandOver(f: Pick<OwnedFile, "app" | "file">): Promise<
   return look;
 }
 
-/** Whatever was heard of it and however late, what this person is asked is read again. */
-const press = <T,>(f: Pick<OwnedFile, "app" | "file">, body: object): Promise<T> =>
+const press = <T,>(f: Pick<OwnedFile, "app" | "file">, body: object, ended = () => {}): Promise<T> =>
   soon<T>("change", "/hand-overs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, app: f.app, file: f.file }) }, () => {
     // Whose it is may have changed: the next listing says.
     dropCloudTreeCache();
-    tellAnswered();
+    ended();
   });
+/** This person answers what they are asked. Whatever was heard of it and however late, that is read again. */
+const answer = <T,>(a: HandOverAsk, body: object) => press<T>(a, { ...body, id: a.id }, tellAnswered);
 export const askHandOver = (f: OwnedFile, to: string) => press<{ id: string; expiresAt: number }>(f, { op: "ask", to });
 export const takeBackHandOver = (f: OwnedFile, id: string) => press<{ ok: true }>(f, { op: "back", id });
-export const declineHandOver = (a: HandOverAsk) => press<{ ok: true }>(a, { op: "decline", id: a.id });
+export const declineHandOver = (a: HandOverAsk) => answer<{ ok: true }>(a, { op: "decline" });
 /** They would take it after all: the owner hears so, and can ask them again. */
 export const wouldTakeOver = (f: Pick<OwnedFile, "app" | "file">) => press<{ ok: true }>(f, { op: "willing" });
 /** `due`: when it is theirs. */
-export const acceptHandOver = (a: HandOverAsk, keepOpen: boolean) => press<{ ok: true; due?: number }>(a, { op: "accept", id: a.id, ...(keepOpen ? { keepOpen } : {}) });
+export const acceptHandOver = (a: HandOverAsk, keepOpen: boolean) => answer<{ ok: true; due?: number }>(a, { op: "accept", ...(keepOpen ? { keepOpen } : {}) });
 /** The owner says what becomes of the file when their account closes and nobody took it over: deleted, or to an editor of it. */
 export const whenGoneHandOver = (f: OwnedFile, deleted: boolean) => press<{ ok: true }>(f, { op: "when-gone", deleted });
 /** Who got a file as its owner's account closed keeps it, or passes it on to the next editor. */
-export const answerLeft = (a: HandOverAsk, how: "keep" | "pass-on") => press<{ ok: true }>(a, { op: how, id: a.id });
+export const answerLeft = (a: HandOverAsk, how: "keep" | "pass-on") => answer<{ ok: true }>(a, { op: how });
 
 /** Who is on the file, its owner first. */
 export const filePeople = (f: Pick<OwnedFile, "app" | "file">): Promise<FilePerson[]> => shareCall<{ people: FilePerson[] }>({ did: f.app }, f.file, "_people").then((r) => r.people);
