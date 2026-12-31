@@ -6,7 +6,7 @@ import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AskAlto } from "alto-ui/ask-alto";
-import { mayRestart } from "alto-ui/restart";
+import { mayRestart, onRestart } from "alto-ui/restart";
 import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
 import { shownInside, useHere, useProfiles } from "alto-ui/here";
@@ -60,9 +60,12 @@ function Images({ worker }: { worker: LiveWorker }) {
     const id = Date.now() + Math.random();
     const close = () => setToasts((all) => all.filter((one) => one.id !== id));
     setToasts((all) => [...all.filter((one) => one.text !== toast.text), { id, ...toast }]);
-    setTimeout(close, toast.problem ? 8000 : 5000);
+    if (!toast.action?.stays) setTimeout(close, toast.problem ? 8000 : 5000);
     return close;
   };
+  // What such a toast holds is only on this page.
+  const held = toasts.some((one) => one.action?.stays);
+  useEffect(() => (held ? onRestart(() => false) : undefined), [held]);
   // Their no to a question of Alto's is no problem.
   const problem = (e: unknown) => void (e instanceof CloudError && e.code === "cancelled" ? 0 : say({ text: errorText(e), problem: true }));
   /** Whether it worked. If not, the page says why. */
