@@ -300,7 +300,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
           <p role="alert" className="px-1 pt-3 text-meta text-destructive">{stays}</p>
         )}
         {problem && (
-          <p className="px-1 pt-3 text-meta text-destructive">{problem}</p>
+          <p role="alert" className="px-1 pt-3 text-meta text-destructive">{problem}</p>
         )}
       </div>
       <div className="result-side">

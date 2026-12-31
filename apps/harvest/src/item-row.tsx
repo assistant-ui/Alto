@@ -230,7 +230,7 @@ export function ItemRow({
               Back to New
             </Button>
           )}
-          {error !== undefined && <span className="ml-2 text-meta text-destructive">{error}</span>}
+          {error !== undefined && <span role="alert" className="ml-2 text-meta text-destructive">{error}</span>}
         </div>
       )}
       {asking && (

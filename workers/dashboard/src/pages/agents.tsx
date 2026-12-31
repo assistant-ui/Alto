@@ -2078,7 +2078,7 @@ function OpenConnection({ where, toolAccess, onOpen, onCancel }: { where: Where;
             Its {probe.oauth ? "sign-in" : "key"} stays {where ? `on ${where}` : "in Alto"}: agents only call its tools through this session.
           </span>
         )}
-        {error && <span className={agentsError}>{error}</span>}
+        {error && <span className={agentsError} role="alert">{error}</span>}
       </form>
     );
   }

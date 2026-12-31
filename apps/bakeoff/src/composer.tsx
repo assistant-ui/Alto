@@ -253,7 +253,7 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
           </button>
         </div>
       </div>
-      {problem && <p className="px-1 text-meta text-destructive">{problem}</p>}
+      {problem && <p role="alert" className="px-1 text-meta text-destructive">{problem}</p>}
       {gone && <p className="px-1 text-meta text-muted-foreground">{`No runner runs ${AGENTS[agent] ?? agent} now: pick an agent.`}</p>}
       {!prompt && job === "build" && (
         <ul aria-label="Tests" className="flex flex-wrap gap-2">

@@ -86,7 +86,7 @@ function RuleForm({ s }: { s: BlueprintShown }) {
         }}
       />
       <TooLong text={rule.text} most={MAX_RULE} />
-      {s.failed && <p className="text-sm text-destructive">{s.failed}</p>}
+      {s.failed && <p role="alert" className="text-sm text-destructive">{s.failed}</p>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={!ready} className="max-sm:flex-1">
           {s.busy ? "Saving" : rule.id === undefined ? "Add" : "Save"}

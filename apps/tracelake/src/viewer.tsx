@@ -118,7 +118,7 @@ export function SessionPage({ worker, session, onDeleted }: { worker: LiveWorker
         {session.cwd && <p className="truncate font-mono text-meta text-muted-foreground">{session.cwd}</p>}
         {redacted && <p className="text-meta text-muted-foreground">You're a viewer of this file: secrets and personal details it finds are hidden, shown as [secret:…].</p>}
       </div>
-      {problem && <p className="py-5 text-center text-destructive">{problem}</p>}
+      {problem && <p role="alert" className="py-5 text-center text-destructive">{problem}</p>}
       {!shown ? (
         !problem && <p className="py-10 text-center text-muted-foreground">Reading the session…</p>
       ) : (

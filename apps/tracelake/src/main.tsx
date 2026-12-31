@@ -88,7 +88,7 @@ function MakeRoom({ room, used, onMost, onGrant }: { room: Room; used: number; o
       <button type="button" className="rounded-control border px-2 py-0.5 text-meta hover:bg-foreground/[0.05]" onClick={ask}>
         {`Make room: ${size(want)}`}
       </button>
-      {problem && <span className="text-destructive">{problem}</span>}
+      {problem && <span role="alert" className="text-destructive">{problem}</span>}
     </>
   );
 }

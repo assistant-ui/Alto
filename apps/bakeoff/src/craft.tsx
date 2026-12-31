@@ -180,7 +180,7 @@ function CardBox({ card, answer }: { card: Card; answer?: (answer: Answer) => Pr
           )}
         </>
       )}
-      {problem && !said && <p className="text-meta text-destructive">{problem}</p>}
+      {problem && !said && <p role="alert" className="text-meta text-destructive">{problem}</p>}
     </div>
   );
 }

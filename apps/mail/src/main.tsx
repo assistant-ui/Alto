@@ -153,7 +153,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
               </Button>
             ))}
           </div>
-          {(problem || shown?.stale) && <p className="px-gutter py-2 text-meta text-destructive [overflow-wrap:anywhere]">{shown ? `Last updated ${ago(shown.at)}. ` : ""}{problem?.text ?? shown?.stale}</p>}
+          {(problem || shown?.stale) && <p role={problem ? "alert" : undefined} className="px-gutter py-2 text-meta text-destructive [overflow-wrap:anywhere]">{shown ? `Last updated ${ago(shown.at)}. ` : ""}{problem?.text ?? shown?.stale}</p>}
           {problem && (
             <div className="px-gutter pb-2">
               <Button variant={problem.signIn ? "default" : "ghost"} size="sm" disabled={loading} onClick={() => setAgain((n) => n + 1)}>
