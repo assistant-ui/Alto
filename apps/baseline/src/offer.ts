@@ -46,7 +46,9 @@ export function offerNotes(desk: () => Desk, canEdit: boolean): () => void {
               ...tool({
                 name: "add_note",
                 inputSchema: { type: "object", properties: { text: TEXT }, required: ["text"], additionalProperties: false },
-                act: async ({ text }: { text: string }) => {
+                // Known as the file keeps it, trimmed: a space more would pass for one somebody else took out.
+                act: async (sent: { text: string }) => {
+                  const text = sent.text.trim();
                   const { id } = await commands().add(text, null, null, true);
                   seen.set(id, text);
                   return { said: "Added a note", answer: { id } };
@@ -59,7 +61,8 @@ export function offerNotes(desk: () => Desk, canEdit: boolean): () => void {
               ...tool({
                 name: "change_note",
                 inputSchema: { type: "object", properties: { id: { type: "integer" }, text: TEXT }, required: ["id", "text"], additionalProperties: false },
-                act: async ({ id, text }: { id: number; text: string }) => {
+                act: async ({ id, text: sent }: { id: number; text: string }) => {
+                  const text = sent.trim();
                   if (!seen.has(id)) throw new Error("Read the notes with list_notes first.");
                   await commands().change(id, text, seen.get(id));
                   seen.set(id, text);
