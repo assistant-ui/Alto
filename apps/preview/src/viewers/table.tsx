@@ -127,11 +127,16 @@ export default function Table(props: ViewerProps) {
   const columns = useMemo(() => {
     if (!rows) return [];
     const sample = rows.slice(1, 201);
-    // A row further down may have more cells than those before it, and each has a column.
-    const longest = rows.reduce((most, r) => (r.length > most.length ? r : most));
-    if (longest !== rows[0] && !sample.includes(longest)) sample.push(longest);
-    return Array.from({ length: longest.length }, (_, i) => {
-      const cells = columnOf(sample, i);
+    const wide = Math.max(rows[0]!.length, ...sample.map((r) => r.length));
+    // A row further down may have more cells than those: each such column goes by the first 200 of its cells that aren't empty.
+    const late: string[][] = [];
+    for (const r of rows)
+      for (let i = wide; i < r.length; i++) {
+        const cells = (late[i - wide] ??= []);
+        if (r[i] && cells.length < 200) cells.push(r[i]!);
+      }
+    return Array.from({ length: wide + late.length }, (_, i) => {
+      const cells = late[i - wide] ?? columnOf(sample, i);
       const read = readerOf(cells, settled);
       const letters = Math.max(lettersOf(rows[0]![i] ?? "") + 3, ...cells.map(lettersOf));
       return { name: rows[0]![i] ?? "", width: Math.min(320, Math.max(72, Math.round(letters * 7.2) + 24)), number: cells.some(Boolean) && cells.every((c) => !c || read(c) !== undefined) };
