@@ -76,10 +76,10 @@ export function SessionPage({ worker, session, onDeleted }: { worker: LiveWorker
   const [redacted, setRedacted] = useState(false);
   const [deleting, setDeleting] = useState(false);
   async function remove() {
+    // An answer that comes late moves no page opened since, and another may open under the question.
+    const at = location.pathname;
     if (!(await confirm({ title: "Delete this session?", text: "Its files leave this file for everyone, and imports won't bring it back.", action: "Delete" }))) return;
     setDeleting(true);
-    // An answer that comes late moves no page opened since.
-    const at = location.pathname;
     const q = new URLSearchParams({ machine: session.machine, agent: session.agent, session: session.session });
     try {
       const res = await worker.fetch(`/api/session?${q}`, { method: "DELETE" });

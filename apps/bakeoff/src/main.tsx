@@ -81,15 +81,16 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
   const canEdit = useCanWrite(worker);
   const [again, setAgain] = useState(false);
   const turn = useTurn();
-  // What went wrong with the bar's Play, Open, Cancel, Stop or Remove, shown on the run's own page.
-  const [problem, setProblem] = useState<string>();
+  // What went wrong with the bar's Play, Open, Cancel, Stop or Remove, shown on the page of the run it is about.
+  const [problem, setProblem] = useState<{ run: number; text: string }>();
   // Open again on its run when words typed into it were kept (the tab slept).
   useEffect(() => {
     setAgain(place.run !== undefined && hasDraft(place.run));
-    setProblem(undefined);
+    setProblem((p) => (p?.run === place.run ? p : undefined));
   }, [place.run, turn]);
   const runs = client.state?.runs;
   const run = place.run === undefined ? undefined : runs?.find((r) => r.id === place.run);
+  const onProblem = (text?: string) => setProblem(run && text !== undefined ? { run: run.id, text } : undefined);
   return (
     <>
       {place.run === undefined ? (
@@ -104,7 +105,7 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
             </a>
           </Button>
           <h1 className="min-w-0 flex-1 truncate text-title">{`Run ${place.run}`}</h1>
-          {run && runs && <Play client={client} worker={worker} run={run} runs={runs} canEdit={canEdit} onProblem={setProblem} />}
+          {run && runs && <Play key={run.id} client={client} worker={worker} run={run} runs={runs} canEdit={canEdit} onProblem={onProblem} />}
           {run && run.from === undefined && canEdit && (
             <Button
               variant="outline"
@@ -122,7 +123,7 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
               <span className="max-sm:hidden">Run again</span>
             </Button>
           )}
-          {run && runs && canEdit && <Manage client={client} run={run} runs={runs} onProblem={setProblem} />}
+          {run && runs && canEdit && <Manage client={client} run={run} runs={runs} onProblem={onProblem} />}
         </Bar>
       )}
       <main className="mx-auto max-w-6xl px-gutter pb-10">
@@ -132,7 +133,7 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
         ) : place.run === undefined ? (
           <Runs client={client} runs={runs} canEdit={canEdit} />
         ) : run ? (
-          <RunPage client={client} worker={worker} run={run} runs={runs} output={!!place.output} picked={place.base} again={again && canEdit} canEdit={canEdit} problem={problem} />
+          <RunPage client={client} worker={worker} run={run} runs={runs} output={!!place.output} picked={place.base} again={again && canEdit} canEdit={canEdit} problem={problem?.run === run.id ? problem.text : undefined} />
         ) : (
           <Gone key={`${turn} ${place.run}`} client={client} id={place.run} canEdit={canEdit} />
         )}
