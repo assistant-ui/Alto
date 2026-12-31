@@ -48,15 +48,22 @@ function optionFrom(from: HTMLElement, key: string): HTMLElement | undefined {
 }
 
 /**
- * Where the selected thing with the keyboard goes from the list (deleted, moved, put back), the one that takes its place
- * has it, and is selected: the next one, or the last.
+ * Where the selected thing with the keyboard goes from the list (deleted, moved, put back), the one nearest its place has
+ * it: of what is still selected, or else of all, which is selected then. The next one, or with none after it the last.
  */
 function useKeptPlace() {
   const b = useBrowse();
   /** What had the keyboard last on this page, where that is a thing in the list. */
   const on = useRef<HTMLElement>(null);
-  const list = JSON.stringify([b.place, b.query, b.view, b.page.at]);
-  const draw = () => ({ list, all: new Map([...document.querySelectorAll<HTMLElement>(".pane [role=option]")].map((one) => [one.dataset.id!, one])) });
+  const list = JSON.stringify([b.place, b.query, b.view]);
+  /** The things drawn, and the order of all in the list: as they are drawn, between those on the pages before and after. */
+  const draw = () => {
+    const all = new Map([...document.querySelectorAll<HTMLElement>(".pane [role=option]")].map((one) => [one.dataset.id!, one]));
+    const listed = b.entries.map((e) => e.id);
+    const from = listed.findIndex((id) => all.has(id));
+    const rest = (ids: string[]) => ids.filter((id) => !all.has(id));
+    return { list, all, order: [...rest(listed.slice(0, from)), ...all.keys(), ...rest(listed.slice(from))] };
+  };
   /** The list it was last in. */
   const drawn = useRef<ReturnType<typeof draw>>(undefined);
   useLayoutEffect(() => {
@@ -65,15 +72,17 @@ function useKeptPlace() {
     const now = (drawn.current = draw());
     if (thing.isConnected) return;
     on.current = null;
-    if (thing.ariaSelected !== "true" || now.all.has(thing.dataset.id!) || was?.list !== list || document.activeElement !== document.body) return;
-    const ids = [...was.all.keys()];
-    const at = ids.indexOf(thing.dataset.id!);
-    const next = ids.slice(at).find((id) => now.all.has(id)) ?? ids.slice(0, at).findLast((id) => now.all.has(id));
+    const id = thing.dataset.id!;
+    if (thing.ariaSelected !== "true" || now.order.includes(id) || was?.list !== list || document.activeElement !== document.body) return;
+    const left = b.entries.some((e) => b.markedIds.has(e.id));
+    const at = was.order.indexOf(id);
+    const can = (id: string) => now.all.has(id) && (!left || b.markedIds.has(id));
+    const next = was.order.slice(at).find(can) ?? was.order.slice(0, at).findLast(can);
     if (next === undefined) return;
     on.current = now.all.get(next)!;
     // While Alto asks, over the page, the keyboard isn't the page's to give.
     if (document.hasFocus()) on.current.focus();
-    b.select(next);
+    if (!left) b.select(next);
   });
   const latest = useRef(draw);
   latest.current = draw;
