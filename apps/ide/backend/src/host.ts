@@ -25,6 +25,8 @@ import { GivenTexts } from "alto-ui/given-texts";
 import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { PieceEdits, PIECES } from "../../../shared/piece-edits";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 /** `version`: names this text of the file, and no other text of any file. */
 type File = { id: string; path: string; text: string; version: string };
@@ -92,6 +94,7 @@ interface Project {
   files: Store;
   /** The file's events (@alto-os/sdk/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
+  atomic: Atomic;
 }
 
 /** A path as it is kept: names with a slash between them, no name empty, `.` or `..`. */
@@ -115,7 +118,7 @@ const CHANGED = {
 } as const;
 
 const IdeHost = resource((project: Project) => {
-  const [state] = useStatewireState<State>(() => ({ files: project.files.all() }));
+  const [state, ctl] = useStatewireState<State>(() => ({ files: project.files.all() }));
   const changed = useMcpEvent({ description: "A file written, renamed or removed, on the page or by an agent.", payload: CHANGED });
   const { emit } = changed;
   useEffect(() => project.events.attach({ changed: emit }), [project, emit]);
@@ -129,7 +132,7 @@ const IdeHost = resource((project: Project) => {
       throw new StatewireReject(`A project keeps at most ${MAX_TOTAL} characters in all. Remove some files first.`, { code: "full" });
   }
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(project, ctl, {
     create(id: string, path: string, text = "") {
       if (!canWrite(this)) throw new StatewireReject("Only the project's owner and editors add files.", { code: "forbidden" });
       if (typeof id !== "string" || !ID.test(id)) throw new StatewireReject("A file's id is 1 to 64 letters, digits, - or _.", { code: "bad-id" });
@@ -188,7 +191,7 @@ const IdeHost = resource((project: Project) => {
       project.events.emit("changed", { path, change: "removed" }, this.caller);
       return { removed };
     },
-  });
+  }));
 
   const at = (path: unknown) => {
     const clean = pathOf(path);

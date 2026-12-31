@@ -24,6 +24,8 @@ import { StatewireReject, useStatewireCommands, useStatewireState, type Statewir
 import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { again, drawn, fresh, play, type Mark, type State } from "../../shared/game";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 export type { State };
 export type Commands = {
@@ -60,6 +62,7 @@ interface GameFile {
   game: Store;
   /** The file's events (@alto-os/sdk/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
+  atomic: Atomic;
 }
 
 const MOVED = {
@@ -82,7 +85,7 @@ function seen(state: State) {
 }
 
 const GameHost = resource((file: GameFile) => {
-  const [state] = useStatewireState<State>(() => file.game.get());
+  const [state, ctl] = useStatewireState<State>(() => file.game.get());
   const moved = useMcpEvent({ description: "A move, the person's (X) or an agent's (O), with the board after it.", payload: MOVED });
   const newGame = useMcpEvent({ description: "A new game started: X, the person, moves first.", payload: { type: "object", properties: {} } });
   const { emit: emitMoved } = moved;
@@ -104,7 +107,7 @@ const GameHost = resource((file: GameFile) => {
     return next;
   };
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     play(cell: number, seen?: (Mark | null)[]) {
       return take(this, "X", cell, seen);
     },
@@ -119,7 +122,7 @@ const GameHost = resource((file: GameFile) => {
       file.events.emit("new_game", {}, this.caller);
       return state;
     },
-  });
+  }));
 
   const mcp = useMcpServer({
     name: "tictactoe",
