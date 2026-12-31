@@ -160,7 +160,6 @@ export async function purgeFiles(list: TrashFile[]): Promise<void> {
   let refused: unknown;
   try {
     for (const t of list) {
-      const online = navigator.onLine;
       try {
         await purge(t);
       } catch (e) {
@@ -169,8 +168,7 @@ export async function purgeFiles(list: TrashFile[]): Promise<void> {
         else if (code === "signed-out") throw e;
         else if (code !== "no-actor" && code !== "no-session") {
           if (list.length === 1) throw e;
-          // "try-again": a session's, of no answer.
-          if (lostAnswer(e) || (online && (code === "unreachable" || code === "try-again"))) left.unsure.push(t);
+          if (lostAnswer(e)) left.unsure.push(t);
           else left.still.push(t), (refused ??= e);
         }
       }
