@@ -117,9 +117,13 @@ function Events({ worker }: { worker: LiveWorker }) {
   /** Google has events past the ones listed (the read stopped at its most, 250). */
   const [more, setMore] = useState(false);
   const [problem, setProblem] = useState<Problem>();
+  /** Why the list shown couldn't be read again on coming back. */
+  const [stale, setStale] = useState<string>();
   /** The days the latest read was for, as instants: past midnight, or in another time zone (either end), it's read
    * again, so Today is today's here. */
   const loadedFor = useRef<string>(undefined);
+  /** When the latest read began. */
+  const readAt = useRef(0);
   /** The latest read of the list, and the one shown: an earlier read answering late (Try again twice) is dropped. */
   const reads = useRef(0);
   const shown = useRef(0);
@@ -131,10 +135,12 @@ function Events({ worker }: { worker: LiveWorker }) {
   /** Each event's latest read again, by id: one that answers after a later one began is dropped. */
   const latest = useRef(new Map<string, number>());
   const opened = useRef(0);
-  const load = useCallback(async () => {
+  /** `quiet`: nobody asked, so a failure leaves today's list, saying why, unless it takes a sign-in to Alto. */
+  const load = useCallback(async (quiet?: boolean) => {
     const from = startOfToday();
     const to = daysAfter(from, DAYS);
     loadedFor.current = daysKey();
+    readAt.current = Date.now();
     const mine = ++reads.current;
     try {
       const body = await callDirect<{ events: CalendarEvent[]; more: boolean }>(worker, "events", from.toISOString(), to.toISOString());
@@ -153,9 +159,16 @@ function Events({ worker }: { worker: LiveWorker }) {
       setEvents(tidy(list, range.current));
       setMore(body.more);
       setProblem(undefined);
+      setStale(undefined);
     } catch (e) {
       if (mine !== reads.current) return;
-      setProblem(problemOf(e));
+      const failed = problemOf(e);
+      if (quiet && !failed.signIn && range.current?.first === dayKey(from)) {
+        setStale(failed.text);
+        // An error screen already up stands in place of the list, so it says the new failure.
+        return setProblem((was) => was && failed);
+      }
+      setProblem(failed);
     }
   }, [worker]);
   useEffect(() => void load(), [load]);
@@ -165,7 +178,11 @@ function Events({ worker }: { worker: LiveWorker }) {
       if (document.visibilityState === "visible" && loadedFor.current !== daysKey()) void load();
     };
     const timer = setInterval(back, 60_000);
-    const stop = onPageBack(back);
+    // Events are made, moved and cancelled elsewhere: coming back reads them again, at most every 10 seconds.
+    const stop = onPageBack(() => {
+      if (loadedFor.current !== daysKey()) back();
+      else if (Date.now() - readAt.current >= 10_000) void load(true);
+    });
     return () => {
       clearInterval(timer);
       stop();
@@ -204,6 +221,7 @@ function Events({ worker }: { worker: LiveWorker }) {
   }
   return (
     <>
+      {stale && <ErrorLine>Couldn’t update this list. {stale}</ErrorLine>}
       {[...byDay].map(([key, list]) => (
         <section key={key} data-day={key}>
           <h2>{dayTitle(key)}</h2>
