@@ -36,7 +36,7 @@ const check = (actions: Action[]) => {
 type Place = { in: string | null; after: string | null };
 /** A layer's rev, in two halves, both of the page it is on, as a copied page has the same ids: of its own fields, which set, style and convert write over, and of its place, which move does. */
 const revOf = (page: string, layer: Layer, place: Place) => [markOf([page, saysOf(layer)]), markOf([page, place.in, place.after])];
-/** The half an action's layer must have as it was read. None for an action that writes over nothing: artboard, append and duplicate only add. */
+/** For an action that writes over one half of its layer: that half must be as it was read. One without an entry writes over nothing, or has a check of its own. */
 const HALF: Record<string, 0 | 1> = { set: 0, style: 0, convert: 0, move: 1 };
 /** Layers as the model reads them, each with its rev. That comes after the fields it is for: where the text is cut short before it, there is none. */
 const read = (page: string, layers: Layer[], parent: string | null = null): object[] => layers.map((layer, i) => {
