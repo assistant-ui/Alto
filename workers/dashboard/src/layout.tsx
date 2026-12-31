@@ -902,6 +902,8 @@ function AppTab({ id, active, reorder, onPick, peeked, onPeek, onMenu }: { id: s
     e.stopPropagation();
     void closeIt([id]);
   };
+  /** Whether the last press on the tab, its buttons included, asked for its menu: the click that ends such a press isn't one. Safari sends it after a Mac's Control-click, and the tab takes it though the menu is open. */
+  const asked = useRef(false);
   return (
     // A tab as the kit's WebPreview has one (.doctab): 28px high and 238px wide, narrower as
     // there are more, down to 88px, and then the strip scrolls. What is at its end is always there, each in its own
@@ -922,6 +924,7 @@ function AppTab({ id, active, reorder, onPick, peeked, onPeek, onMenu }: { id: s
         onPeek();
         if (e.pointerType === "mouse" && e.buttons === 0) unhover(id);
       }}
+      onPointerDownCapture={() => (asked.current = false)}
       onPointerDown={(e) => {
         onPeek(undefined, true);
         if (e.button === 0 && !active) preload(id);
@@ -931,10 +934,17 @@ function AppTab({ id, active, reorder, onPick, peeked, onPeek, onMenu }: { id: s
         unhover(id);
         cancelPreload(id);
       }}
+      onClickCapture={(e) => {
+        // A keyboard click (`detail` 0) ends no press.
+        if (!asked.current || !e.detail) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         // A touch hold lifts the tab for dragging, which opens its menu (AppTabs' onLift).
         if (reorder.touchActive()) return;
+        asked.current = true;
         // From the keyboard's menu key there is no point: under the tab.
         const r = e.currentTarget.getBoundingClientRect();
         onMenu(e.clientX || r.left, e.clientY || r.bottom);

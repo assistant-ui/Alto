@@ -78,6 +78,11 @@ export function pressDrag<P extends Press>(steps: Steps<P>, make: (press: Press)
     if (press && e.pointerId === press.pointerId) finish(true);
   }
 
+  /** A mouse press that asks for a menu drags nothing: a Mac's Control-click, which is button 0 as a plain one is. */
+  function onMenu() {
+    finish(false);
+  }
+
   /** Once an item is up, a moving finger drags it instead of scrolling. */
   function onTouchMove(e: Event) {
     if (press && press.phase !== "pending") e.preventDefault();
@@ -89,6 +94,7 @@ export function pressDrag<P extends Press>(steps: Steps<P>, make: (press: Press)
     window[set]("pointerup", onUp as EventListener);
     window[set]("pointercancel", onUp as EventListener);
     if (p.touch) p.target?.[set]("touchmove", onTouchMove, { passive: false });
+    else window[set]("contextmenu", onMenu);
   }
 
   function finish(drop: boolean) {
