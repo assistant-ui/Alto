@@ -54,7 +54,7 @@ function cloudFetch(path: string, init: RequestInit): Promise<Response> {
 }
 
 export async function cloudJson<T>(path: string, init: RequestInit = {}): Promise<T> {
-  return cloudAnswer<T>(await cloudFetch(path, init));
+  return cloudAnswer<T>(await cloudFetch(path, init), (init.method ?? "GET") !== "GET");
 }
 
 /** The same, limited: who has a way in to the person's files, and who a handle is. */
@@ -65,14 +65,15 @@ export const readSoon = <T>(path: string, then = "Reload the page to try again."
     return cloudAnswer<T>(res);
   });
 
-export async function cloudAnswer<T>(res: Response): Promise<T> {
+/** The JSON of `res`, or its refusal, thrown. `changes`: whether the call changes anything, so that no word of what became of it is a lost answer. */
+export async function cloudAnswer<T>(res: Response, changes = false): Promise<T> {
   const type = res.headers.get("content-type") ?? "";
   // A page where JSON should be: no cloud on this shell ("unavailable"), or with a server error, one that is down.
-  if (!type.includes("json")) throw new CloudError(res.status >= 500 ? "unreachable" : "unavailable", `The Alto cloud didn't answer as expected (${res.status}). Try again.`, {}, false, brokeOff(res.status, null));
+  if (!type.includes("json")) throw new CloudError(res.status >= 500 ? "unreachable" : "unavailable", `The Alto cloud didn't answer as expected (${res.status}). Try again.`, {}, false, changes && brokeOff(res.status, null));
   const body = (await res.json()) as T;
   if (!res.ok) {
     const { code, message, answered } = readRefusal(res.status, body, "unreachable");
-    throw new CloudError(code, message, {}, answered && ![401, 403, 507].includes(res.status), brokeOff(res.status, body as { error?: unknown } | null));
+    throw new CloudError(code, message, {}, answered && ![401, 403, 507].includes(res.status), changes && brokeOff(res.status, body as { error?: unknown } | null));
   }
   return body;
 }
