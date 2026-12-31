@@ -3,7 +3,7 @@
 // composer. The look is alto-ui's, as nomOS's and the Board's.
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { Button, cn } from "alto-ui";
-import { otherYear } from "alto-ui/by-day";
+import { shortDay } from "alto-ui/by-day";
 import { ChevronLeft } from "lucide-react";
 import { createContext, use, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -72,7 +72,7 @@ function when(at: number): string {
   if (s < 60) return "just now";
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", ...otherYear(at) });
+  return shortDay(at);
 }
 export const Time = ({ at }: { at: number }) => (
   <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}>

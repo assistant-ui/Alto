@@ -1,7 +1,7 @@
 import type { LiveWorker } from "@alto-os/sdk";
 import { Button } from "alto-ui";
 import { ago } from "alto-ui/ago";
-import { otherYear } from "alto-ui/by-day";
+import { shortDay } from "alto-ui/by-day";
 import { Boundary } from "alto-ui/boundary";
 import { errorText } from "alto-ui/error-text";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -17,7 +17,7 @@ export const shortDate = (iso?: string) => {
   const today = new Date();
   return d.toDateString() === today.toDateString()
     ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-    : d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...otherYear(d.getTime()) });
+    : shortDay(d.getTime());
 };
 const fullDate = (iso?: string) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
 /** "Ann Lee <ann@x.com>" → "Ann Lee". */
