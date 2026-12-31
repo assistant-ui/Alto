@@ -123,6 +123,7 @@
     "./move-in": "./src/storage/move-in.ts",
     "./move-notes": "./src/storage/move-notes.tsx",
     "./move-question": "./src/storage/move-question.tsx",
+    "./back-online": "./src/files/back-online.ts",
     "./original": "./src/files/original.ts",
     "./original-host": "./src/files/original-host.ts",
     "./original-parts": "./src/files/original-parts.ts",
