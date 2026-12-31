@@ -151,9 +151,8 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
     }
     setCleared((before) => [...before, ...saw]);
     setUnkept(undefined);
-    voice.stop();
+    voice.drop();
     sync.fill("forget", "");
-    voice.clearPartial();
     setNote(undefined);
     // Its place among the presses is this one, also when the text's save takes long: a Format pressed since comes after it.
     await once("result", async (id, n) => (await sync.save(), commands.clear(id, n, saw)), { lastWins: true }).catch((e: unknown) => {
