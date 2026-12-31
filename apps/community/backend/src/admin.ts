@@ -84,7 +84,8 @@ export function adminCommands({
           file.store.addPart(copy, -1, "");
         });
       } catch (e) {
-        file.store.dropParts();
+        // Once the command is over: what a refused one deletes comes back with the rest (wholeCommands).
+        void Promise.resolve().then(() => file.store.dropParts());
         if (e instanceof BadCopy) reject(e.message, "bad-copy");
         throw e;
       }

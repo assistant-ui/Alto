@@ -40,9 +40,22 @@ export class Docs extends DurableObject {
       }, wait);
   }
 
+  /** `work`'s rows, all or none. Where none, nobody is told later of a change that isn't there. */
+  #whole<T>(work: () => T): T {
+    const [told, later] = [this.#told, this.#later];
+    try {
+      return this.ctx.storage.transactionSync(work);
+    } catch (e) {
+      if (this.#later !== later) clearTimeout(this.#later);
+      this.#told = told;
+      this.#later = later;
+      throw e;
+    }
+  }
+
   /** The file's Statewire host, built on its first request (env.alto is ready then). */
   #serve(request: Request): Promise<Response> {
-    this.#host ??= docsHost({ doc: this.#doc, events: this.#events, changed: (doc, by) => this.#changed(doc, by), atomic: (work) => this.ctx.storage.transactionSync(work) }, this.env, this.ctx.storage.sql);
+    this.#host ??= docsHost({ doc: this.#doc, events: this.#events, changed: (doc, by) => this.#changed(doc, by), atomic: (work) => this.#whole(work) }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 
