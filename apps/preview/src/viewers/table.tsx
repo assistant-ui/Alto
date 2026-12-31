@@ -164,6 +164,8 @@ export default function Table(props: ViewerProps) {
   useKeys((e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !body.length) return;
     if (e.key === "Escape" && picked) return close(), true;
+    // The chosen cell's text scrolls by them where it is cut short.
+    if ((e.target as Element).matches(".cell > p[tabindex='0']")) return;
     const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
     // With no cell chosen the arrows scroll.
     if (picked ? !step : e.key !== "Enter" || e.target !== scroller.current) return;
@@ -213,7 +215,7 @@ export default function Table(props: ViewerProps) {
       {value ? (
         // The tip of the button in focus keeps the first Escape from useKeys.
         <div className="cell card" onKeyDown={(e) => e.key === "Escape" && close()}>
-          <p>{value}</p>
+          <p ref={(p) => void (p && (p.tabIndex = p.scrollHeight > p.clientHeight ? 0 : -1))}>{value}</p>
           <CopyButton text={value} />
           <IconButton icon="close" label="Close" onClick={close} />
         </div>
