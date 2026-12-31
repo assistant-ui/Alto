@@ -329,7 +329,7 @@ export async function markMoved(from: MoveClient, to: string | undefined, say: (
 
 /** A workspace by its URL, signed in as a board at that URL would be (a dev server's: as `dev`). */
 export function moveClient(url: string, identity: Identity, dev: string | undefined): MoveClient {
-  const clean = url.replace(/\/(api\/(workspace|inbox)\/?)?$/, "").replace(/\/+$/, "");
+  const clean = url.replace(/\/(api\/(workspace|triage|inbox)\/?)?$/, "").replace(/\/+$/, "");
   const entry: BoardEntry = { url: clean, name: "Workspace", ...(dev !== undefined && { dev }) };
   return new MoveClient(entry, identity);
 }

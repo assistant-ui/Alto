@@ -752,7 +752,7 @@ async function triageCommand(io: Out, args: Args): Promise<number> {
     throw new Usage(`"${raw}" is not a URL.`);
   }
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback(raw))) throw new Usage("A Triage's URL is https (http only on this machine).");
-  const url = raw.replace(/\/(api\/inbox\/?)?$/, "");
+  const url = raw.replace(/\/(api\/(triage|inbox)\/?)?$/, "");
   const local = isLoopback(url) && !parsed.pathname.startsWith("/api/cloud/cli/");
   const dev = flag(args, "dev-user") ?? (local ? devUser() : undefined);
   const entry = { url, name: "Inbox", ...(dev !== undefined && { dev }) };
@@ -788,7 +788,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
       throw new Usage(`"${raw}" is not a URL.`);
     }
     if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback(raw))) throw new Usage("A workspace's URL is https (http only on this machine).");
-    const url = raw.replace(/\/(api\/(workspace|inbox)\/?)?$/, "");
+    const url = raw.replace(/\/(api\/(workspace|triage|inbox)\/?)?$/, "");
     const local = isLoopback(url) && !parsed.pathname.startsWith("/api/cloud/cli/");
     const dev = flag(args, "dev-user") ?? kept?.dev ?? (local ? devUser() : undefined);
     const entry = { url, name: "Workspace", ...(dev !== undefined && { dev }) };

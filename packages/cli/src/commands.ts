@@ -20,6 +20,7 @@ type Command = {
   run: (args: string[], io: Out) => number | Promise<number>;
   /** QUIET must also list the command or subcommand for the fallback launcher. */
   quiet?: true | { subcommand: string };
+  /** `help` is all that `alto <command> --help` prints: what a command takes is said in its own entry. */
 } & ({ group: HelpGroup; help: string } | { alias: string } | { hidden: true });
 
 export const COMMANDS = new Map<string, Command>([
@@ -33,7 +34,9 @@ export const COMMANDS = new Map<string, Command>([
                                   one JSON object (harness-launcher's headersCommand). board: your workspace, or
                                   the board --board names.`,
   }],
-  ["inbox", { group: "files", run: inboxCommand, help: `  alto inbox [--json]             What waits on this agent on its boards, each with the command that handles it.` }],
+  ["inbox", { group: "files", run: inboxCommand, help: `  alto inbox [--json]             What waits on this agent on its boards, each with the command that handles it.
+  alto inbox <command> …          What alto board <command> does, by the app's new name (alto inbox show
+                                  AUI-12). alto inbox help lists the commands.` }],
   ["dismiss", { group: "files", run: dismissCommand, help: `  alto dismiss <item> '<why>'     An item that needs nothing: closed, and its owner sees why.` }],
   ["host", { group: "hosts", run: hostCommand, help: HOST_HELP }],
   ["hosts", { alias: "host", run: hostsCommand }],
