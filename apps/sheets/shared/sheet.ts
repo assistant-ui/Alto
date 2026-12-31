@@ -151,10 +151,10 @@ export const asChange = (cell: Cell | undefined | null): Change => ({ input: cel
 /**
  * `raw` as changes, or every problem with it. A change is { input?, bold?, format? }; agents may write a cell as its
  * input alone: a string, a number, true or false, or null for none. Checked against `cells`, the sheet it goes on, for
- * the limit on all the inputs together. Undo and redo also name the values they saw. A change in flight
+ * the limit on all the inputs together, unless not `counted`. Undo and redo also name the values they saw. A change in flight
  * must not replace somebody else's work that the page hasn't seen yet.
  */
-export function checkChanges(cells: Cells, raw: unknown, expected?: Snapshot): { changes: Changes; problems: string[] } {
+export function checkChanges(cells: Cells, raw: unknown, expected?: Snapshot, counted = true): { changes: Changes; problems: string[] } {
   const changes: Changes = {};
   const problems: string[] = [];
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -220,6 +220,7 @@ export function checkChanges(cells: Cells, raw: unknown, expected?: Snapshot): {
     }
     changes[at] = { ...changes[at], ...change };
   }
+  if (!counted) return { changes, problems };
   // Each code point takes at least one UTF-16 unit. Most writes needn't scan the text already on the sheet.
   const kept = Object.keys(cells).filter((key) => changes[key]?.input === undefined);
   if (kept.reduce((size, key) => size + cells[key]!.input.length, total) > MAX_CHARS) {
@@ -2171,8 +2172,8 @@ function rowsOf(row: unknown, count: unknown, del: boolean): [number, number] {
 }
 
 /** The plan's changes, checked as any write's (each cell, and the sheet's size with them). */
-function checked(sheet: Sheet, raw: unknown, expected?: Snapshot): Changes {
-  const { changes, problems } = checkChanges(sheet.cells, raw, expected);
+function checked(sheet: Sheet, raw: unknown, expected?: Snapshot, counted?: boolean): Changes {
+  const { changes, problems } = checkChanges(sheet.cells, raw, expected, counted);
   if (problems.length) refuse(problems.length === 1 ? problems[0]! : `${problems.length} problems: ${problems.slice(0, 5).join(" ")}${problems.length > 5 ? " …" : ""}`);
   return changes;
 }
@@ -2196,14 +2197,14 @@ function sameRows(cells: Cells, g: Range, expected: Record<string, unknown>): bo
 /** A cell as a write takes it whole, from one a page sent back (a deleted row's, a sort's): checkChanges says what's wrong with it. */
 const whole = (cell: unknown): unknown => (isRecord(cell) ? { input: cell.input ?? "", bold: cell.bold ?? false, format: cell.format ?? null } : cell === null ? asChange(null) : cell);
 
-/** Changes cells by address; with `expected`, only while each is still as it says. */
-export function writing(sheet: Sheet, raw: unknown, expected: Snapshot | null | undefined, seen: unknown): Plan {
+/** Changes cells by address; with `expected`, only while each is still as it says. `counted` as in checkChanges. */
+export function writing(sheet: Sheet, raw: unknown, expected: Snapshot | null | undefined, seen: unknown, counted?: boolean): Plan {
   const since = sinceSeen(sheet, seen);
   const now = isRecord(raw) ? cellsAfter(raw, since) : raw;
   // A page that checks nothing leaves `expected` out, and the wire carries that as null between two arguments.
   const expectedNow = expected ? cellsAfter(expected, since) : undefined;
   if (now === undefined || (expected && !expectedNow)) return refuse(MOVED, "moved");
-  return { changes: checked(sheet, now, expectedNow) };
+  return { changes: checked(sheet, now, expectedNow, counted) };
 }
 
 /** Empties the cells in `range`. */

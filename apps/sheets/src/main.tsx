@@ -201,8 +201,11 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
   // first. (A count that included the page's own unanswered move meant somebody else's move to the file.)
   let plan: Plan;
   try {
-    if (command.method === "write") plan = writing(draft, ...command.params);
-    else if (command.method === "clear") plan = clearingRange(draft, ...command.params);
+    if (command.method === "write") {
+      const [changes, expected, seen] = command.params;
+      // Not counted: reading every cell of a draft makes a draft of each. The file counts.
+      plan = writing(draft, changes, expected, seen, false);
+    } else if (command.method === "clear") plan = clearingRange(draft, ...command.params);
     else return;
   } catch (e) {
     // The file will refuse it with the same sentence.
@@ -1238,7 +1241,6 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const activeValue = trial.values(activeKey);
   const activeError = activeValue instanceof SheetError ? activeValue : undefined;
   const activeFormat: Format | "auto" = activeCell?.format ?? "auto";
-  const toSort = sortArea(cells, sel, active.c, header);
   /** The rows selected, which the rows menu inserts as many of. */
   const picked = sel.r2 - sel.r1 + 1;
   /** The cells with something in them, all of which go with every row: also those outside a column that is selected. */
@@ -1340,13 +1342,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                   </button>
                 }
               >
-                <div className="menu-label">{toSort ? sortLabel(toSort.g, toSort.totals, active.c) : header ? "Nothing to sort under row 1 yet" : "Nothing to sort yet"}</div>
-                <Item disabled={!toSort} onSelect={() => sort(false)}>
-                  A to Z, smallest first
-                </Item>
-                <Item disabled={!toSort} onSelect={() => sort(true)}>
-                  Z to A, largest first
-                </Item>
+                <SortItems cells={cells} sel={sel} col={active.c} header={header} onSort={sort} />
                 {!picksRows(sel) && (
                   <Item checked={header} keepOpen onSelect={() => setHeader(!header)}>
                     Row 1 is a header
@@ -1519,6 +1515,22 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
 /** The rows the rows menu acts on: "Row 3", "Rows 3–5". */
 const rowsText = (g: Range) => (g.r1 === g.r2 ? `Row ${g.r1 + 1}` : `Rows ${g.r1 + 1}–${g.r2 + 1}`);
+
+/** What the sort menu would move, and the two ways: worked out from every cell, so only here, which is drawn while the menu is open. */
+function SortItems({ cells, sel, col, header, onSort }: { cells: Cells; sel: Range; col: number; header: boolean; onSort: (descending: boolean) => void }) {
+  const area = sortArea(cells, sel, col, header);
+  return (
+    <>
+      <div className="menu-label">{area ? sortLabel(area.g, area.totals, col) : header ? "Nothing to sort under row 1 yet" : "Nothing to sort yet"}</div>
+      <Item disabled={!area} onSelect={() => onSort(false)}>
+        A to Z, smallest first
+      </Item>
+      <Item disabled={!area} onSelect={() => onSort(true)}>
+        Z to A, largest first
+      </Item>
+    </>
+  );
+}
 
 /** What the sort menu says it moves: "A2:C5, by column B", and the totals it leaves ("; the total in row 6 stays"). */
 function sortLabel(g: Range, totals: number, col: number): string {
