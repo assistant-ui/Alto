@@ -47,6 +47,7 @@ import {
   COMMAND_PRIORITY_HIGH,
   createEditor,
   DecoratorNode,
+  DROP_COMMAND,
   ElementNode,
   FORMAT_TEXT_COMMAND,
   INDENT_CONTENT_COMMAND,
@@ -557,7 +558,7 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
   return out;
 }
 
-/** How many pictures a paste's HTML shows. Lexical reads none of them. An icon is none: a checkbox of Google Docs, an emoji. */
+/** How many pictures the HTML of a paste or a drop shows. Lexical reads none of them. An icon is none: a checkbox of Google Docs, an emoji. */
 const picturesIn = (html: string) =>
   [...new DOMParser().parseFromString(html, "text/html").images].filter((img) => img.getAttribute("role") !== "presentation" && !(parseFloat(img.getAttribute("width") ?? "") <= 32)).length;
 
@@ -739,6 +740,7 @@ export class Editor {
       editor.registerNodeTransform(RootNode, () => this.#check()),
       registerList(editor),
       editor.registerCommand(PASTE_COMMAND, (e) => this.#paste(e), COMMAND_PRIORITY_HIGH),
+      editor.registerCommand(DROP_COMMAND, (e) => (this.#sayLost(e.dataTransfer), false), COMMAND_PRIORITY_HIGH),
       // What Lexical read from a paste or a drop, before it places it, with the place it would put it.
       editor.registerCommand(SELECTION_INSERT_CLIPBOARD_NODES_COMMAND, ({ nodes, selection }) => this.#pasted(nodes, selection), COMMAND_PRIORITY_HIGH),
       // Undo asked for some other way than its keys (a menu, a shake): the page's own, as the keys'.
@@ -1819,8 +1821,7 @@ export class Editor {
     // A picture copied from a page is a line of Markdown, whatever comes with it.
     if (!MEDIA_LINE.test(text)) {
       if (data.types.some((type) => type !== "text/plain")) {
-        const lost = copy ? 0 : picturesIn(data.getData("text/html"));
-        if (lost) this.#opts.onProblem(new Error(`${lost > 1 ? `${lost} pictures weren't pasted. Save each` : "A picture wasn't pasted. Save it"} as a file and drop it on the page.`));
+        this.#sayLost(data);
         return false;
       }
       if (!isMarkdownPaste(text)) {
@@ -1881,6 +1882,12 @@ export class Editor {
     e.clipboardData.setData("text/html", toHtml(rows));
     e.clipboardData.setData(COPIED, JSON.stringify(rows));
     if (cutting) this.remove(this.picks, true);
+  }
+
+  /** Says how many pictures of rich text Lexical leaves out, pasted or dropped. */
+  #sayLost(data: DataTransfer | null) {
+    const lost = picturesIn(data?.getData("text/html") ?? "");
+    if (lost) this.#opts.onProblem(new Error(`${lost > 1 ? `${lost} pictures were left out. Save each` : "A picture was left out. Save it"} as a file and drop it on the page.`));
   }
 
   /** Blocks picked whole leave no caret, and Chromium would paste at the page's start: a paste goes in a new line under them. */
