@@ -357,7 +357,7 @@ function trimParagraph(text: string) {
 /** A SKILL.md, as a skill's page downloads: its name, what it is for, and the Markdown under them. Undefined where its top says more, so it stays as words. */
 export function skillIn(text: string): { name: string; skill: string; under: string } | undefined {
   const all = lineBreaks(text);
-  const [top, name, said] = /^---\nname: (.+)\ndescription: ("(?:[^"\\]|\\["\\t])*"|[\p{L}\p{N}].*)\n---\n\s*(?=\S)/u.exec(all) ?? [];
+  const [top, name, said] = /^---\nname: (.+)\ndescription: ("(?:[^"\\\x00-\x1f]|\\["\\t])*"|[\p{L}\p{N}].*)\n---\n\s*(?=\S)/u.exec(all) ?? [];
   if (!top) return undefined;
   const skill: string = said!.startsWith('"') ? JSON.parse(said!) : said!.trim();
   return skill.length > MAX.skill || !isOneLine(skill) ? undefined : { name: name!.trim(), skill, under: all.slice(top.length) };
