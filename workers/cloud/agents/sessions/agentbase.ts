@@ -310,6 +310,7 @@ const newestOf = (all: SessionCommand[]): SessionCommand[] => {
   const gone = new Set(over > 0 ? all.filter((c) => c.event !== PLACE || c.answer?.state === "received" || c.answer?.state === "refused").slice(0, over) : []);
   return gone.size ? all.filter((c) => !gone.has(c)) : all;
 };
+/** "received" isn't the last word on a message: the computer refuses it later when its agent didn't get it. */
 export type CommandAnswer = { state: "received" } | { state: "waits"; missing: number[] } | { state: "refused"; why: { code: string; text: string }; value?: string };
 /** An approval key, as the app that has it said it, and how many are kept. */
 export interface ApproverKey {

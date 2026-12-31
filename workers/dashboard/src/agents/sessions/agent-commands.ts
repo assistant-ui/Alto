@@ -221,8 +221,14 @@ export const nameRefused = (s: Sent & { own: { event: "open"; file: CommandFile 
   return `${no?.by === "alto" ? "Alto" : `Alto says ${computer}`} didn't take the name of ${s.own.file.name}${no?.why ? `: ${no.why}` : ""}.`;
 };
 
-/** Answered for good. */
+/** Answered, so nobody waits for it any more. Words that were "received" may still be refused after that (mayTurn). */
 export const isOver = ({ answer }: Sent) => answer !== undefined && answer.state !== "waits";
+
+/** The newest words that are only received: the computer refuses them after all when the agent didn't get them, such as after a /clear. */
+const mayTurn = (sent: readonly Sent[]): Sent[] => sent.filter((s) => s.own.event === "message" && !s.hidden).slice(-5).filter((s) => s.answer?.state === "received");
+/** When that was last read, by session, and how often it is while nothing else waits. */
+const turnsRead = new Map<string, number>();
+const TURNS_MS = 15_000;
 
 /** This browser's commands with what became of them; sends again what Alto doesn't have, and what waits. */
 export const lookAtCommands = async (session: string, host: string): Promise<Sent[]> => (await commandsNow(session, host)).sent;
@@ -231,13 +237,15 @@ export const lookAtCommands = async (session: string, host: string): Promise<Sen
 export const commandsNow = (session: string, host: string): Promise<{ sent: Sent[]; ended?: true }> =>
   locked(session, async (at) => {
     const chain = await read(at);
-    if (chain.sent.every(isOver)) return { sent: chain.sent };
+    const turning = mayTurn(chain.sent);
+    if (chain.sent.every(isOver) && (!turning.length || Date.now() - (turnsRead.get(session) ?? 0) < TURNS_MS)) return { sent: chain.sent };
+    turnsRead.set(session, Date.now());
     const { res, body } = (await ask("read", session, { cache: "no-store" }).catch(() => undefined)) ?? {};
     if (res?.status === 404 && readRefusal(404, body, "").code === "no-session") return { sent: chain.sent, ended: true };
     if (!res?.ok || !body) return { sent: chain.sent };
     const { commands } = body as { commands: { command: string; answer?: CommandAnswer }[] };
     const known = new Map(commands.map((c) => [c.command, c.answer]));
-    const sent = chain.sent.map((s) => (isOver(s) || !known.get(s.command) ? s : { ...s, answer: known.get(s.command)! }));
+    const sent = chain.sent.map((s) => ((isOver(s) && !(turning.includes(s) && known.get(s.command)?.state === "refused")) || !known.get(s.command) ? s : { ...s, answer: known.get(s.command)! }));
     await write(at, { ...chain, sent });
     const now: Sent[] = [];
     for (const s of sent) now.push(!isOver(s) && (!known.has(s.command) || s.answer) ? await post(session, s) : s);
