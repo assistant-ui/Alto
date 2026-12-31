@@ -33,6 +33,8 @@ export const cjkBold: MarkedExtension = {
       // With the few characters before, as marks that touch these count.
       return Tokenizer.prototype.emStrong.call(this as Tokenizer, whole ?? src, whole ? masked.slice(Math.max(0, at - 8), at + whole.length) : masked, starts && (cjk.test(prev) || opens.test(src)) ? "" : prev);
     },
+    // A single ~ after a letter or a digit is a range's, as in 9~10시, and strikes nothing (alto-ui's ranges). False: as marked reads it.
+    del: (src, _, prev = "") => (src[1] !== "~" && /[\p{L}\p{N}]/u.test(prev) ? undefined : false),
   },
 };
 
