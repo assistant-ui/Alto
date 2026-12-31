@@ -95,8 +95,7 @@ export async function findPlace<P extends { prefix: string }, T>(
       if (!r.failed.some((f) => f.place === own)) r.failed.push({ place: own, error: new Error(`it couldn't list its inboxes: ${said(error)}`) });
       return [];
     });
-    // One under a prefix attached here is left out: that prefix names the attached one.
-    const others = links.filter((b) => !boards.some((here) => here.prefix === b.prefix || sameBoardUrl(here.entry.url, b.entry.url)));
+    const others = links.filter((b) => !boards.some((here) => sameBoardUrl(here.entry.url, b.entry.url)));
     const more = await firstPlace(others.map(asBoard), ask, notThere, () => true);
     if (more.found) return more;
     r.missing.push(...more.missing);
