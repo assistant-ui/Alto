@@ -1,6 +1,5 @@
 import { asSeen, markOf } from "alto-ui/as-seen";
 import { lay, layAgain } from "alto-ui/lay";
-import { positionForCorner } from "./geometry";
 import { MAX_TEXT } from "./serialize";
 import { estimateTextWidth, textHeight } from "./text";
 import type { Doc, NodeProps, Op, SceneNode } from "./types";
@@ -14,9 +13,6 @@ interface ApplyResult {
   /** The texts new words were for that aren't there any more. */
   gone: string[];
 }
-
-/** What a text's size follows from. */
-const SIZING = ["content", "fontFamily", "fontSize", "fontWeight"];
 
 /** What a person sees in a layer that goes, for its delete's `saw`: a text's words, as a short mark. */
 export const sawIn = (node: SceneNode): string => ("content" in node ? markOf(node.content) : "");
@@ -102,9 +98,6 @@ export function apply(doc: Doc, ops: readonly Op[]): ApplyResult {
       else next[key] = value;
     }
     if (!Object.keys(old).length) continue;
-    // A text as large as its words or font now make it keeps its corner, where that is by now. Undone, it does too: the
-    // step says no place, which would undo someone else's move.
-    if ("content" in prev && (old.width ?? old.height) !== undefined && old.x === undefined && old.y === undefined && SIZING.some((key) => key in old)) Object.assign(next, positionForCorner(prev, next as unknown as SceneNode));
     nodes[op.id] = next as unknown as SceneNode;
     inverse.push({ type: "set", id: op.id, props: old as NodeProps, ...(typeof old.content === "string" && { was: props.content as string }) });
   }

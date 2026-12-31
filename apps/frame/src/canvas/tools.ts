@@ -1,6 +1,6 @@
 import { cut } from "../../../../packages/protocol/src/cut";
 import { lay } from "alto-ui/lay";
-import { boundsOfPoints, IDENTITY, invert, positionForCorner, samplePath, transformPoint, worldMatrix, type Matrix } from "../../shared/model/geometry";
+import { boundsOfPoints, IDENTITY, invert, samplePath, transformPoint, worldMatrix, type Matrix } from "../../shared/model/geometry";
 import { newId } from "../../shared/model/id";
 import { makeNode, nextName } from "../../shared/model/nodes";
 import { MAX_TEXT } from "../../shared/model/serialize";
@@ -177,11 +177,8 @@ function housed<T extends SceneNode>(doc: Doc, { node: was, place }: { node: T; 
   return { ...was, ...at, parentId, index: topIndex(doc, parentId) };
 }
 
-/** `node` with `text` and the box that takes: it is put in place (housed) at that size. */
-const sized = (node: TextNode, text: string): TextNode => {
-  const size = measureText({ ...node, content: text });
-  return { ...node, content: text, ...size, ...positionForCorner(node, size) };
-};
+/** `node` with `text` and the size that takes: a turned layer turns about its middle, so it is put in place (housed) at that size. */
+const sized = (node: TextNode, text: string): TextNode => ({ ...node, content: text, ...measureText({ ...node, content: text }) });
 
 /** A layer someone else deleted while this person wrote in it, as a new one with `text`. */
 function keepAsNew(editor: Editor, edit: Written, text: string) {
