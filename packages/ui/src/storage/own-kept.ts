@@ -8,7 +8,8 @@
 // onSignIn):
 //   alto:signing-out  theirs goes, from the device and the page. What is written until the next word is only in the page.
 //   alto:signed-in    somebody is there: they are asked for again, and get what the page has. Also after a sign-out that led
-//                     nowhere. For another person than before, Alto starts the page again.
+//                     nowhere. Until the answer, a signed-out page keeps its drafts under nobody. Ask Alto treats the
+//                     person as unknown until it hears either way. For another person than before, Alto starts the page again.
 //   alto:signed-out   it is nobody's from now on. Where nobody signed out, and only the sign-in ended, it stays theirs.
 // An app that isn't open as they sign out has Alto erase it, by the names below (workers/sandbox/src/erase-page.ts eraseOwn).
 // The time that Alto notes there is asked at each write, whatever the page has heard (signed-out.ts).
@@ -21,6 +22,7 @@
 import { backend, CloudError } from "@alto-os/sdk";
 import { change, forget, keep, keysOf, kept } from "./kept";
 import { NOBODY, OWN } from "./kept-names";
+import { signIn } from "./sign-in";
 import { followSignOut } from "./signed-out";
 
 export type Own = {
@@ -129,7 +131,12 @@ function open() {
 
   /** It is kept at `place` from now on, with what the page has from where it was before. */
   const settle = (place: string) => {
-    if (place === at) return;
+    const pending = signIn.pending;
+    signIn.pending = false;
+    if (place === at) {
+      if (pending) signIn.changed?.();
+      return;
+    }
     const has = [...(at ? [...touched].map((key) => [key, kept<unknown>(at + key)] as const) : []), ...here];
     const now = new Map(has.filter(([key, value]) => value !== undefined && (place === heldAt || !held.has(key))));
     for (const key of now.keys()) held.delete(key);
@@ -168,6 +175,7 @@ function open() {
     if (said !== "alto:signing-out" && said !== "alto:signed-in" && said !== "alto:signed-out") return;
     if (said === "alto:signing-out") {
       turn++;
+      signIn.pending = false;
       for (const key of touched) if ((at ? kept(at + key) : here.get(key)) !== undefined) held.add(key);
       heldAt = at;
       at = undefined;
@@ -176,9 +184,12 @@ function open() {
       for (const app of following) app.left();
     } else if (!at || at === NOBODY) {
       turn++;
-      if (said === "alto:signed-in") void ask();
-      else settle(NOBODY);
+      if (said === "alto:signed-in") {
+        signIn.pending = at === NOBODY;
+        void ask();
+      } else settle(NOBODY);
     }
+    if (said === "alto:signed-in") signIn.changed?.();
   });
   void ask();
   return { own, following };

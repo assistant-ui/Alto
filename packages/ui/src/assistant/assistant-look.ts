@@ -7,6 +7,7 @@ import { CLAUDE, GPT, modelNow } from "./models";
 import { change, kept } from "../storage/kept";
 import { KEPT } from "../storage/kept-names";
 import { ownKept } from "../storage/own-kept";
+import { signIn } from "../storage/sign-in";
 import { markOf } from "../storage/as-seen";
 
 /**
@@ -65,7 +66,6 @@ type Look = Partial<AssistantLook> & { approvals?: Record<string, AssistantLook[
 const own = ownKept({
   left: () => over(),
   known() {
-    coming = false;
     const chosen = early;
     over();
     if (chosen) setAssistantLook({ permission: chosen });
@@ -73,10 +73,12 @@ const own = ownKept({
 });
 /** What was chosen here before it was known who it is: it is theirs once it is. */
 let early: AssistantLook["permission"] | undefined;
-/** Somebody signed in to a page that was nobody's, and it isn't known yet who. */
-let coming = false;
 /** Who is signed in, as a mark; null for nobody, undefined until it is known. */
-const chooser = (who = own.who()): string | null | undefined => (coming || who === undefined ? undefined : who === "nobody" ? null : markOf(who));
+function chooser(): string | null | undefined {
+  const who = own.who();
+  if (signIn.pending || who === undefined) return undefined;
+  return who === "nobody" ? null : markOf(who);
+}
 function lookKept(): AssistantLook {
   const { asks, approvals, permission = asks ? "ask" : "safe", ...was } = kept<Look>(KEY) ?? {};
   const mark = chooser();
@@ -102,12 +104,7 @@ function again() {
 }
 const over = () => ((early = undefined), again());
 addEventListener("storage", (e: StorageEvent) => void (e.key === KEPT + KEY && e.newValue !== null && again()));
-// What was chosen signed out ends as somebody signs in, before it is known who.
-addEventListener("message", (e: MessageEvent) => {
-  if (e.data?.type !== "alto:signed-in") return;
-  coming = own.who() === "nobody";
-  over();
-});
+signIn.changed = over;
 
 export const assistantLook = (): AssistantLook => look;
 export function setAssistantLook(to: Partial<AssistantLook>) {
