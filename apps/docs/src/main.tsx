@@ -7,10 +7,10 @@ import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
-import { shortcutKey } from "alto-ui/keys";
+import { composing, shortcutKey } from "alto-ui/keys";
 import { Toasts } from "alto-ui/kit/toasts";
 import { Waiting } from "alto-ui/kit/waiting";
-import { carryCaret } from "alto-ui/lay-blocks";
+import { carryCaret, gapOf } from "alto-ui/lay-blocks";
 import { useCanWrite } from "alto-ui/live";
 import { MovedCaret } from "alto-ui/moved-caret";
 import { Sending } from "alto-ui/on-page-away";
@@ -18,6 +18,7 @@ import { oneLine } from "alto-ui/one-line";
 import { keepScroll } from "alto-ui/places";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import { cut } from "../../../packages/protocol/src/cut";
@@ -89,8 +90,24 @@ function Doc({ worker }: { worker: LiveWorker }) {
   // Someone else cut the block the caret is in, or their version stands in its place: it goes with the words it was in.
   // Looked at before this draw, with the words on the screen then: after a key of this person's they are the new ones already.
   const caret = state && caretNow();
+  const order = useRef<string[]>([]);
+  /** Where the block was that somebody took from under the caret: after this one, null at the top. While the caret is where that left it, what is typed goes in a new block there. */
+  const gap = useRef<{ after: string | null; id: string; at: number }>(undefined);
   useLayoutEffect(() => {
+    const was = order.current;
+    order.current = blocks.map((b) => b.id);
     const to = caret && carryCaret(caret, { id: caret.id, type: "paragraph", text: caret.words }, blocks, BLOCKS);
+    // Its words went nowhere: near where it was, as with no caret what is typed would be lost.
+    if (caret && !to && !order.current.includes(caret.id) && !caretNow()) {
+      const i = gapOf(was, caret.id, order.current);
+      const next = blocks.slice(i).find((b) => b.text !== undefined);
+      const near = next ?? blocks.slice(0, i).findLast((b) => b.text !== undefined);
+      if (!near) return;
+      const at = { id: near.id, at: next ? 0 : (near.text ?? "").length };
+      putCaret(at);
+      gap.current = { after: order.current[i - 1] ?? null, ...at };
+      return;
+    }
     // Not where an edit made here in the same draw has already put it in another block.
     if (to && to.id !== caret.id && (caretNow() ?? caret).id === caret.id) putCaret(to);
   });
@@ -162,6 +179,26 @@ function Doc({ worker }: { worker: LiveWorker }) {
     send({ remove: from.map((b) => b.id), from });
   }
 
+  /** The first key after somebody took the block away: a block of this person's own, where it was, takes it. Nothing is theirs to delete there. */
+  function fillGap(event: React.KeyboardEvent) {
+    const { nativeEvent: e } = event;
+    if (!gap.current || !canEdit || e.metaKey || e.ctrlKey || e.key === "Shift") return;
+    const [{ after, id, at }, now] = [gap.current, caretNow()];
+    gap.current = undefined;
+    if (now?.id !== id || now.at !== at) return;
+    const deletes = e.key === "Backspace" || e.key === "Delete";
+    if (deletes) {
+      gap.current = { after, id, at };
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    if (deletes || (e.key.length !== 1 && !composing(e))) return;
+    const own: Block = { id: crypto.randomUUID(), type: "paragraph", text: "" };
+    const i = after === null ? 0 : blocks.findIndex((b) => b.id === after) + 1;
+    flushSync(() => send(diff(blocks, [...blocks.slice(0, i), own, ...blocks.slice(i)])));
+    putCaret({ id: own.id, at: 0 });
+  }
+
   const editor = (
     <DocEditor
       key={refused.times}
@@ -194,7 +231,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
     />
   );
   return (
-    <div className="os-root docs" onPaste={paste} onKeyDown={undoPaste}>
+    <div className="os-root docs" onPaste={paste} onKeyDownCapture={fillGap} onKeyDown={undoPaste}>
       <Toasts connection={connection} canEdit={canEdit} toasts={[]} onClose={() => {}} />
       <MovedCaret />
       {editor}

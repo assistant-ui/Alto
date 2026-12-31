@@ -23,7 +23,7 @@ import { BOLD_ITALIC_STAR, BOLD_STAR, CHECK_LIST, CODE, HEADING, HIGHLIGHT, INLI
 import { $createHeadingNode, $createQuoteNode, $isHeadingNode, $isQuoteNode, HeadingNode, QuoteNode, registerRichText } from "@lexical/rich-text";
 import { $patchStyleText } from "@lexical/selection";
 import { composing, escapes, shortcutKey } from "alto-ui/keys";
-import { carryCaret } from "alto-ui/lay-blocks";
+import { carryCaret, gapOf } from "alto-ui/lay-blocks";
 import {
   $addUpdateTag,
   $createLineBreakNode,
@@ -735,6 +735,8 @@ export class Editor {
   #redo: Step[] = [];
   /** The rows as #check read them, for the draw that follows. */
   #ready: { blocks: Block[]; ids: Map<NodeKey, string> } | undefined;
+  /** Where the block was that somebody took from under the caret, or the ones picked: after this one, null at the top. While the caret is still where that left it (`sel`), what is typed goes in a line of its own there. */
+  #gap?: { after: string | null; sel?: Sel };
   /** The line made under the blocks picked for what is being pasted (#under). */
   #line?: string;
   readonly #off: () => void;
@@ -756,7 +758,7 @@ export class Editor {
     root.addEventListener("keydown", (e) => this.#key(e), { ...on, capture: true });
     root.addEventListener("copy", (e) => this.#copy(e, false), { ...on, capture: true });
     root.addEventListener("cut", (e) => this.#copy(e, true), { ...on, capture: true });
-    root.addEventListener("paste", (e) => this.#under(e), { ...on, capture: true });
+    root.addEventListener("paste", (e) => (this.#gap && this.#editable && this.#fillGap(), this.#under(e)), { ...on, capture: true });
     const copies = ["copy", "cut", "dragstart"];
     for (const type of copies) root.addEventListener(type, () => (copying = true), { ...on, capture: true });
     root.addEventListener("mousedown", (e) => this.#press(e), on);
@@ -840,7 +842,7 @@ export class Editor {
     // What the editor has is what the file says, or was drawn from it and not changed since.
     const drawn = (b: Block, mine: Block | undefined) => !!mine && b.id === mine.id && (same(b, mine) || same(b, this.#from.get(mine.id)));
     if (!force && next.length === this.blocks.length && next.every((b, i) => drawn(b, this.blocks[i]))) return;
-    const carried = this.#carried(next);
+    const stays = phantom ? this.#carried(next) : this.#stays(next);
     // Only words changed, each block where and what it was: those rows alone are drawn again.
     const inPlace = !force && next.length === this.blocks.length && next.every((b, i) => b.id === this.blocks[i]!.id && b.kind === this.blocks[i]!.kind && b.indent === this.blocks[i]!.indent && b.kind !== "divider");
     this.#phantom = phantom;
@@ -861,7 +863,7 @@ export class Editor {
             if ($isCalloutNode(row) && !sameLook(row.getLook(), b)) row.setLook(b);
             this.#from.set(b.id, b);
           });
-        if (carried) this.#select(carried);
+        if (stays) this.#select(stays);
         else if (!inPlace) $setSelection(null);
       },
       { tag: [REMOTE, SKIP_SCROLL_INTO_VIEW_TAG, ...this.#elsewhere()], discrete: true },
@@ -888,10 +890,44 @@ export class Editor {
     return sel && { anchor: this.#carry(sel.anchor, next), focus: this.#carry(sel.focus, next) };
   }
 
-  /** A place after somebody else changed the page: with the words it is in, whichever block has them now. */
+  /** A place after the page changed: with the words it is in, whichever block has them now. Undefined where they are gone. */
+  #follow = (pos: Pos, next: Block[]): Pos | undefined => carryCaret(pos, this.#block(pos.id), next, BLOCKS, (b) => plain(runsOf(b)));
+
   #carry(pos: Pos, next: Block[]): Pos {
     const near = next[Math.min(Math.max(this.#index(pos.id), 0), next.length - 1)] ?? next[0]!;
-    return carryCaret(pos, this.#block(pos.id), next, BLOCKS, (b) => plain(runsOf(b))) ?? { id: near.id, at: 0 };
+    return this.#follow(pos, next) ?? { id: near.id, at: 0 };
+  }
+
+  /**
+   * What drawing somebody else's `next` blocks selects while the keyboard is in the words. The caret stays with its words,
+   * and blocks picked whole stay picked (undefined). Where all of that is gone, the caret goes near, and the place is kept
+   * (#gap): with none the browser would type at the page's start.
+   */
+  #stays(next: Block[]): Sel | undefined {
+    const was = this.#gap;
+    this.#gap = undefined;
+    if (document.activeElement !== this.#root) return undefined;
+    const now = this.picks.length ? undefined : this.#now();
+    const lost = this.picks[0] ?? now?.focus.id;
+    if (!lost || this.picks.some((id) => next.some((b) => b.id === id))) return undefined;
+    const [anchor, focus] = now ? [this.#follow(now.anchor, next), this.#follow(now.focus, next)] : [];
+    if (anchor && focus) {
+      if (was && (was.after === null || next.some((b) => b.id === was.after))) this.#gap = { after: was.after, sel: { anchor, focus } };
+      return { anchor, focus };
+    }
+    const i = gapOf(this.blocks.map((b) => b.id), lost, next.map((b) => b.id));
+    const sel = this.#near(next, i);
+    this.#gap = { after: next[i - 1]?.id ?? null, sel };
+    return sel;
+  }
+
+  /** A line of this person's own where the block was that somebody took away, with the caret in it. */
+  #fillGap() {
+    const { after } = this.#gap!;
+    this.#gap = undefined;
+    const line = made(this.#opts.id(), "text", []);
+    const i = after === null ? 0 : this.#index(after) + 1;
+    this.#rebuild([...this.blocks.slice(0, i), line, ...this.blocks.slice(i)], caret(line.id, 0));
   }
 
   // The tree back into blocks
@@ -971,6 +1007,7 @@ export class Editor {
     });
     const was = this.#last;
     if (this.#at) this.#last = this.#at;
+    if (this.#gap && JSON.stringify(this.#gap.sel) !== JSON.stringify(this.#at)) this.#gap = undefined;
     if (changed) this.mine = !tags.has(REMOTE);
     if (changed) this.#dress();
     // What was typed over a block (write) says nothing of where the caret in the words is.
@@ -1488,7 +1525,7 @@ export class Editor {
     const drawn = next.length !== this.held.length || next.some((b, i) => !same(b, this.held[i]));
     const picked = drawn && document.activeElement === this.#root ? this.picks : [];
     const kept = picked.filter((id) => next.some((b) => b.id === id));
-    const sel = !drawn || kept.length ? undefined : picked.length ? this.#near(next, this.#index(picked[0]!)) : this.#carried(next);
+    const sel = drawn ? this.#stays(next) : undefined;
     this.#both(page, was, drawn ? () => this.#rebuild(next, sel, SKIP_SCROLL_INTO_VIEW_TAG) : undefined, over);
     if (kept.length) this.choose(kept);
     const step = this.#undo.at(-1);
@@ -1726,12 +1763,17 @@ export class Editor {
   // What the browser tells
 
   #key(e: KeyboardEvent) {
-    if (composing(e)) return;
     const take = (act?: () => unknown) => {
       e.preventDefault();
       e.stopImmediatePropagation();
       act?.();
     };
+    if (this.#gap && this.#editable && !e.metaKey && !e.ctrlKey) {
+      // What they would take back is gone with the block: the words beside it aren't theirs.
+      if (e.key === "Backspace" || e.key === "Delete") return take();
+      if (e.key.length === 1 || composing(e)) this.#fillGap();
+    }
+    if (composing(e)) return;
     if (this.#opts.onKey(e)) return take();
     // Esc ends a hidden "/" or "@" too, and is still the page's.
     if (this.slash && escapes(e)) this.dismiss();
