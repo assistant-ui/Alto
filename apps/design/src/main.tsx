@@ -4,6 +4,7 @@ import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AskAlto } from "alto-ui/ask-alto";
 import { mayRestart, onRestart } from "alto-ui/restart";
 import { isBusy, useAssistant } from "alto-ui/assistant";
+import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
 import { useHere } from "alto-ui/here";
 import { ShimmerText, Skeleton, SkeletonReveal, Toasts, Waiting, type Toast } from "alto-ui/kit";
