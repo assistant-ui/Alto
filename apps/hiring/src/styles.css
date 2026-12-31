@@ -1,0 +1,139 @@
+/* The look is the kit's (alto-ui/kit.css, .claude/skills/alto-app/design.md). Below is only Hiring's own. */
+@import "alto-ui/kit.css";
+
+/* One column on the ground, clear of the bar. It makes room for the application that is open. */
+.page {
+  height: 100dvh;
+  padding: 72px 16px 32px;
+  overflow-y: auto;
+  -webkit-mask-image: linear-gradient(transparent 16px, #000 60px);
+  mask-image: linear-gradient(transparent 16px, #000 60px);
+  transition: padding-right 300ms var(--ease);
+}
+.column {
+  display: grid;
+  gap: 24px;
+  max-width: 640px;
+  margin: 0 auto;
+}
+@media (min-width: 721px) {
+  .page[data-beside] {
+    padding-right: 464px;
+  }
+}
+
+/* A name, and under it what it waits for; at the end, for how long. */
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 16px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  transition: background-color 80ms var(--ease);
+}
+.row:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.row[aria-current] {
+  background: var(--pick);
+}
+.row > strong {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row > span:not(.badge) {
+  grid-row: 2;
+  overflow: hidden;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row[data-mine] > span {
+  color: var(--ink);
+}
+.row > time {
+  grid-area: 1 / 2 / span 2;
+  display: grid;
+  align-content: center;
+  justify-items: end;
+  gap: 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+/* The time to a due day, gone so far. */
+.due {
+  width: 56px;
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(color-mix(in oklch, var(--danger) var(--gone), #16a34a) 0 0) 0 / var(--gone) no-repeat var(--track);
+}
+
+.none {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  padding-top: 20vh;
+  color: var(--ink-2);
+  text-align: center;
+}
+
+/* The one that is open: two lines in its head, and its buttons of one height. */
+.panel > .panel-head {
+  height: 60px;
+}
+.panel-foot > .outline-btn {
+  height: 32px;
+}
+.reading,
+.add {
+  display: grid;
+  gap: 12px;
+}
+.now {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.now > span {
+  display: block;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+}
+.panel h3 {
+  margin-bottom: 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+}
+.words {
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.history {
+  display: grid;
+  gap: 8px;
+}
+.history > li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.history time {
+  flex: none;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}

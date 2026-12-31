@@ -1,0 +1,17 @@
+{
+  "name": "Hiring",
+  "short_name": "Hiring",
+  "description": "The applications for a job in one file: what each waits for, and on whom. Your agent screens them, and you decide.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "alto": {
+    "apis": ["files"],
+    "did": "did:web:alto-os.com:apps:hiring",
+    "extension": "hiring",
+    "update": "https://alto-os.com/apps/hiring/feed.json",
+    "actors": { "Hiring": { "main": "backend.js" } },
+    "mcp": true,
+    "mcpListing": "mcp.json"
+  }
+}
