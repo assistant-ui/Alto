@@ -225,7 +225,7 @@ Agents reach a file through its MCP server, at the file's address + `/mcp`
 (`backend/src/host.ts`, `shared/tools.ts`): `read` answers the page and
 its comments, `edit` changes it by block id, `comment` adds a comment or an
 answer, and `resolve_comment` settles a thread. `changed` is raised when the
-page or its comments change, once a second at most.
+page or its comments change, once a second at most while people type.
 
 Run it with `pnpm app:stub pages`. Release: `pnpm app publish pages` has Mint
 sign the next build and uploads it to the App Store.
