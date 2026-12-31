@@ -1,10 +1,12 @@
 // Tables (CSV, TSV): the first row names the columns, and a press on a name sorts by it. Only the rows in sight are
-// drawn, so a long table scrolls as a short one does. A cell that is cut short is whole at the foot once it is pressed.
+// drawn, so a long table scrolls as a short one does. A cell that is cut short is whole at the foot once it is pressed,
+// or chosen from the keyboard: Enter chooses one, and the arrows go on from it.
 import "./table.css";
 import { ArrowDown01Icon, ArrowUp01Icon } from "@hugeicons/core-free-icons";
 import { Icon, IconButton } from "alto-ui/kit";
 import { CopyButton } from "alto-ui/kit/copy-button";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { extensionOf } from "alto-ui/file-kinds";
 import { encodingOf } from "alto-ui/file-text";
 import { typedNumber } from "alto-ui/typed-number";
@@ -148,9 +150,24 @@ export default function Table(props: ViewerProps) {
   const to = Math.min(body.length, Math.ceil((view.top + view.height) / ROW) + 10);
   const grid = { gridTemplateColumns: columns.map((c) => `${c.width}px`).join(" ") };
   const value = picked && (picked.row[picked.column] ?? "");
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !body.length) return;
+    if (e.key === "Escape" && picked) return e.preventDefault(), setPicked(undefined);
+    const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+    // With no cell chosen the arrows scroll.
+    if (picked ? !step : e.key !== "Enter") return;
+    e.preventDefault();
+    const [down, right] = step ?? [0, 0];
+    const at = picked ? body.indexOf(picked.row, from) : -1;
+    // From the first row in sight, where none is chosen or the table was scrolled away from it.
+    const row = at < 0 || at >= to ? Math.ceil(view.top / ROW) : at + down!;
+    const last = (n: number, count: number) => Math.min(count - 1, Math.max(0, n));
+    flushSync(() => setPicked({ row: body[last(row, body.length)]!, column: last((picked?.column ?? 0) + right!, columns.length) }));
+    scroller.current!.querySelector("[data-picked]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
   return (
     <div className="table">
-      <div ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length}>
+      <div ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length} aria-keyshortcuts="Enter" onKeyDown={onKeyDown}>
         <div className="table-head" role="row" style={grid}>
           {columns.map((c, i) => {
             const on = sort?.column === i ? sort : undefined;
