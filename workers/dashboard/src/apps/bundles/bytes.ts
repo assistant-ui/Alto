@@ -51,17 +51,28 @@ export function appBytes(app: Pick<InstalledApp, "bundleId" | "bundleUrl" | "bun
 
 /** The whole bundle at `url`. `credentials`: a members-only folder needs the person's, which is the default. */
 export async function fetchBundle(url: string, credentials?: RequestCredentials): Promise<ArrayBuffer> {
-  const { host } = new URL(url, location.href);
-  // As long as it comes: a large one takes its time on a slow line, a host that says nothing doesn't get it.
-  return limited("log", hostSilent, async (signal, heard) => {
+  const res = await askHost(url, { credentials });
+  if (!res.ok) throw new Error(`Couldn't get the app from ${new URL(url, location.href).host} (${res.status}).`);
+  return res.arrayBuffer();
+}
+
+/**
+ * What an app's host answers, once all of it is here: every request for a bundle's bytes is made with this. It may take
+ * as long as it comes: a large one takes its time on a slow line, a host that says nothing doesn't get it. One asked for
+ * a range that starts on the whole bundle is stopped.
+ */
+export const askHost = (url: string, init?: RequestInit): Promise<Response> =>
+  limited("log", hostSilent, async (signal, heard) => {
     // Out of reach is an outage too, as hostSilent is; fetch's own words differ by browser.
     const lost = (e: unknown): never => {
-      throw e instanceof TypeError ? new BundleRangeError(noAnswer("repeatable", host), "fetch", { cause: e }) : e;
+      throw e instanceof TypeError ? new BundleRangeError(noAnswer("repeatable", new URL(url, location.href).host), "fetch", { cause: e }) : e;
     };
-    const res = await fetch(url, { signal, credentials }).catch(lost);
-    if (!res.ok) throw new Error(`Couldn't get the app from ${host} (${res.status}).`);
+    const res = await fetch(url, { ...init, signal }).catch(lost);
+    if (res.status === 200 && new Headers(init?.headers).has("range")) {
+      void res.body?.cancel().catch(() => {});
+      throw new BundleRangeError(`${url} isn't served by range.`);
+    }
     heard();
     const counted = res.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform: (part, to) => (heard(), to.enqueue(part)) }));
-    return new Response(counted).arrayBuffer().catch(lost);
+    return new Response(await new Response(counted).arrayBuffer().catch(lost), res);
   });
-}
