@@ -31,6 +31,12 @@ export function escapes(e: ImeKey): boolean {
 }
 
 /**
+ * Whether an input event (React's onChange) comes from a word still being composed, by an input method or as macOS
+ * finishes it. A new value for the field would break that word, or double it.
+ */
+export const midWord = (e: { nativeEvent: Event }): boolean => (e.nativeEvent as InputEvent).isComposing;
+
+/**
  * The key a shortcut goes by, in lowercase: `key`, or, for one letter of another script (Korean, Russian, Greek…), the
  * letter in its place on a US keyboard. Latin letters (AZERTY, Dvorak), what Alt types (⌥P is π) and a key an input
  * method takes (composing) stay as they are. "" for a keydown with no key, such as the ones a browser sends as it fills
