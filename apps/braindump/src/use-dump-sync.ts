@@ -4,6 +4,7 @@ import { forget } from "alto-ui/kept";
 import { lay } from "alto-ui/lay";
 import { behind, onPageAway } from "alto-ui/on-page-away";
 import { ownKept } from "alto-ui/own-kept";
+import { BOX, ownUndo } from "alto-ui/own-undo";
 import { useCallback, useEffect, useRef, useState, type CompositionEvent } from "react";
 import type { State, Wrote } from "../backend/src/host";
 import { MAX_CHARS, type Source } from "./local";
@@ -68,6 +69,9 @@ export function useDumpSync({
   newest.current = state;
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const box = useRef<HTMLTextAreaElement>(null);
+  /** Undo in the box is the page's (alto-ui/own-undo): it takes back this person's words alone. */
+  const undo = useRef<ReturnType<typeof ownUndo<HTMLTextAreaElement>>>(undefined);
+  const onFocus = useCallback(() => void (undo.current = ownUndo(box.current!, BOX)), []);
   /** How many times a change from the file (another person's, or this one's other window's) changed the box. */
   const heard = useRef(0);
   /**
@@ -93,6 +97,7 @@ export function useDumpSync({
       const { selectionStart: start, selectionEnd: end, value } = el;
       const [from, to] = [move(start), move(end)];
       el.value = next;
+      undo.current?.heard();
       // Words picked that changed are picked no more: typing would take out what isn't seen yet.
       if (document.activeElement === el) el.setSelectionRange(next.slice(from, to) === value.slice(start, end) ? from : to, to);
     }
@@ -290,5 +295,5 @@ export function useDumpSync({
     if (!pressed.current) rest();
   }, [change, rest]);
 
-  return { box, text, typed, said, latest, heard, fill, change, changed, appendPhrase, save, onCompositionStart, onCompositionEnd };
+  return { box, text, typed, said, latest, heard, fill, change, changed, appendPhrase, save, onFocus, onCompositionStart, onCompositionEnd };
 }
