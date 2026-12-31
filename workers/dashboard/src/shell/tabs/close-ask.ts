@@ -44,8 +44,9 @@ function question(unsent: string[], notNow: string[]): Parameters<typeof askSure
 /** What the pages of tab `id` hold, each app with CLOSE_MS to save and answer. */
 const workOfTab = (id: string) => Promise.all((framesOf.get(id)?.() ?? []).map((f) => workOfPage(f, CLOSE_MS)));
 
-// Sleep takes the page as a close does, with nobody there to ask: a tab a close would ask about stays awake.
-askBeforeSleep(async (id) => (await workOfTab(id).catch(() => [])).some((w) => w.unsent || w.notNow || w.busy));
+// Sleep takes the page as a close does, with nobody there to ask: a tab a close would ask about stays awake. So does one
+// that plays, records or has a call running: a person who closes that tab means to end it.
+askBeforeSleep(async (id) => (await workOfTab(id).catch(() => [])).some((w) => w.unsent || w.notNow || w.busy || w.inUse));
 
 /** Which of the tabs `ids` may close: all at once where nothing in them is held, else as the person says. An app with a say that hasn't answered in CLOSE_MS holds its tab for the question; a page that doesn't answer at all holds none. */
 export async function mayClose(ids: readonly string[]): Promise<string[]> {

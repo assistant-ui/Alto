@@ -763,8 +763,9 @@ export const alto = {
    * meanwhile. Whatever it answers, Alto also asks them when its own look finds something unsent.
    *
    * Alto calls `fn` before a background tab sleeps. The app has about a second to answer. If it returns `false` or is
-   * still saving then, the tab stays awake without a prompt. Unsent changes also keep it awake. Alto may ask again
-   * after about a minute.
+   * still saving then, the tab stays awake without a prompt. Unsent changes also keep it awake. So do an `<audio>` or
+   * `<video>` playing with sound (not Web Audio, nor a player in an iframe), a recording, and, for up to ten minutes, a
+   * running `fetch` other than GET or HEAD. Alto may ask again after about a minute.
    */
   onRestart(fn: () => boolean | void | Promise<boolean | void>): () => void {
     const listener = () => fn();

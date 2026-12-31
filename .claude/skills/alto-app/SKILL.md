@@ -139,8 +139,9 @@ Put it under the category Explore lists it in for the team, by what it is for: `
   `onRestart` in `packages/sdk/src/index.ts`), it asks them whether to close anyway. Whatever the app answers, Alto also
   asks when it finds something the page hasn't sent.
   Alto calls `fn` before a background tab sleeps. The app has about a second to answer. If it returns `false` or is
-  still saving then, the tab stays awake without a prompt. Unsent changes also keep it awake. Alto may ask again
-  after about a minute.
+  still saving then, the tab stays awake without a prompt. Unsent changes also keep it awake. So do an `<audio>` or
+  `<video>` playing with sound (not Web Audio, nor a player in an iframe), a recording, and, for up to ten minutes, a
+  running `fetch` other than GET or HEAD. Alto may ask again after about a minute.
 - A viewer: no controls that change the file, and the bar says "View only" (`useCanWrite`).
 - An empty file, the first thing New shows: one line on what goes here, beside the control that adds it. Opening it
   writes nothing (no seeded rows, no command sent), so Alto can hand a draft left blank out again.

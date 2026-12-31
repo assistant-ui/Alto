@@ -62,6 +62,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   goes for an app that sets `window.name`. It takes Firefox 162 or newer, and an app that clears only in a `pagehide`
   listener still ends on its start page. This holds for every app, whatever version it is built with, and needs no new
   build.
+- A background tab now stays awake while its app plays an `<audio>` or `<video>` with sound, records, or has a `fetch`
+  other than GET or HEAD running, which sleep used to cut off. Sound outside the document (`new Audio()`) counts too, and
+  an update of the app or of Alto waits for it as well; no app needs a new build for this.
 
 ## 0.0.19
 

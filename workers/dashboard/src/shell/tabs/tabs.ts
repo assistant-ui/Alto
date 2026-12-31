@@ -18,7 +18,7 @@ const MAX_TABS = 16;
 const MAX_AWAKE_APPS = 3;
 /** Background idle time after which an unpinned, unheld app frame hibernates. */
 const IDLE_HIBERNATE_MS = 10 * 60 * 1000;
-/** How long a tab stays awake for work that isn't saved before it may be picked to sleep, and so asked, again. */
+/** How long a tab stays awake for what its page holds before it may be picked to sleep, and so asked, again. */
 const ASK_AGAIN_MS = 60 * 1000;
 
 const KEY = "alto:tabs";
@@ -197,14 +197,14 @@ export function isAwake(id: string): boolean {
 
 /** Tabs asked whether they may sleep, and those that answered no. */
 const asking = new Set<string>();
-const unsaved = new Set<string>();
+const staying = new Set<string>();
 let holdsWork = async (_id: string): Promise<boolean> => false;
-/** Whether a tab's page holds work that sleep would lose (close-ask.ts, which reads this file). */
+/** Whether a tab's page holds work that sleep would lose or cut off (close-ask.ts, which reads this file). */
 export const askBeforeSleep = (fn: typeof holdsWork) => void (holdsWork = fn);
 
-const isProtected = (id: string) => visiblePinned.has(id) || openingPinned.has(id) || isHeld(id) || asking.has(id) || unsaved.has(id);
+const isProtected = (id: string) => visiblePinned.has(id) || openingPinned.has(id) || isHeld(id) || asking.has(id) || staying.has(id);
 
-/** Puts `id` to sleep, unless its page says that would lose something. */
+/** Puts `id` to sleep, unless its page says that would lose or cut off something. */
 async function sleep(id: string) {
   asking.add(id);
   const used = state.used[id];
@@ -213,8 +213,8 @@ async function sleep(id: string) {
   // Used, or closed and opened, since: the answer is from before that.
   if (awake.has(id) && state.used[id] === used) {
     if (holds) {
-      unsaved.add(id);
-      setTimeout(() => unsaved.delete(id) && trimAwake(), ASK_AGAIN_MS);
+      staying.add(id);
+      setTimeout(() => staying.delete(id) && trimAwake(), ASK_AGAIN_MS);
     } else if (!isProtected(id)) awake.delete(id);
   }
   trimAwake();

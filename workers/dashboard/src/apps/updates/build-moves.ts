@@ -99,8 +99,8 @@ export async function lastWord(frames: HTMLIFrameElement[]): Promise<void> {
   await Promise.all(frames.map(async (f) => (await askUse(f))?.asks && askApp(f, LAST_WORD_MS)));
 }
 
-/** What holds a page whatever its app says, and though it owes text besides: a drag, a call, a recording. */
-const busy = ({ waiting }: Use): Waits | undefined => (waiting === "text" || waiting === "unsent" ? undefined : waiting);
+/** What holds a page whatever its app says, and though it owes text besides: a drag, a call, a recording, a sound. It keeps a tab behind awake too (saved-work.ts). */
+export const busy = ({ waiting }: Use): Waits | undefined => (waiting === "text" || waiting === "unsent" ? undefined : waiting);
 /** What Alto takes for unsaved, which an app that says "all is saved" knows better. */
 const guess = ({ waiting, owes }: Use): Waits | undefined => waiting ?? owes;
 

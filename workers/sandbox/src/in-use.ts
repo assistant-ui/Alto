@@ -1,7 +1,8 @@
 /**
  * What the app's page holds that a newer build's page wouldn't have: the shell asks before it moves the frame to an
- * update (workers/dashboard/src/apps/updates/build-moves.ts) and moves it at a quiet moment. The answer is how long ago the
- * person last touched the page, and one fixed word for what still waits, never what it is:
+ * update (workers/dashboard/src/apps/updates/build-moves.ts) and moves it at a quiet moment. It asks too before the page
+ * goes: as its tab sleeps or is closed, at a sign-out (saved-work.ts beside it), and for a new version of Alto (pwa.ts).
+ * The answer is how long ago the person last touched the page, and one fixed word for what still waits, never what it is:
  *
  *   typing     a key's composition, or a frame of the app's own has the keyboard (nothing in it is seen from here)
  *   drag       a pointer is down, or something is dragged
@@ -11,7 +12,7 @@
  *              hasn't sent all it has
  *   recording  a microphone, camera or screen track is live
  *   picking    the browser's file picker is open
- *   playing    sound or video with sound is playing
+ *   playing    sound or video with sound is playing, in the document or not (new Audio())
  *
  * `owes`: the page keeps text of theirs that no host took yet, though no field may show it any more: the page alone has
  * it, and sends it again. For CALL_MAX_MS after it was last sent; one its host refused for good too, as long. Also while
@@ -29,7 +30,7 @@
  * anything outside it: it is stringified into the page (inject.ts), before the app's own scripts.
  */
 export function watchUse(painted: () => boolean): () => { idle: number; waiting?: string; owes: boolean; dropped?: true; text?: true; placed?: true; untouched?: true; loading: boolean } {
-  /** A call not seen to end counts as running this long at most. */
+  /** A call or a press not seen to end counts as going on this long at most. */
   const CALL_MAX_MS = 10 * 60_000;
   /** An answer that started and has no record of its end after this long counts as over: not every load gets one. */
   const RECORD_MAX_MS = 30_000;
@@ -614,6 +615,34 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
     };
   }
 
+  // Sound. What plays in the document is found there (waiting). What script starts may be outside it (new Audio()) or in a
+  // shadow root: it is kept here, only for as long as it plays, as a game may make one for each effect.
+  const started = new Set<HTMLMediaElement>();
+  /** Plays, or waits for more to play. One without a source, whose file failed or (in Chrome) whose stream is over isn't `paused` either. */
+  const plays = (m: HTMLMediaElement) => !m.paused && !m.ended && !m.error && (m.networkState === 1 || m.networkState === 2) && (m.srcObject as MediaStream | null)?.active !== false;
+  const changed = ({ currentTarget }: Event) => {
+    started.add(currentTarget as HTMLMediaElement);
+    for (const m of started) if (!plays(m)) started.delete(m);
+  };
+  // The browser's own: an app's subclass may have another.
+  const listen = EventTarget.prototype.addEventListener;
+  const follow = (m: unknown) => {
+    if (m instanceof HTMLMediaElement) for (const type of ["play", "playing", "pause", "ended", "emptied", "error"]) listen.call(m, type, changed, true);
+  };
+  const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function (...args) {
+    follow(this);
+    return play.apply(this, args);
+  };
+  const autoplay = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "autoplay")!;
+  Object.defineProperty(HTMLMediaElement.prototype, "autoplay", {
+    ...autoplay,
+    set(on: boolean) {
+      follow(this);
+      autoplay.set!.call(this, on);
+    },
+  });
+
   // The browser's file picker, which takes the keyboard from the page: from the press that opens it to its answer.
   let picking = -Infinity;
   const picks = (input: HTMLInputElement) => {
@@ -640,7 +669,8 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
   const waiting = (now: number): string | undefined => {
     if (composing) return "typing";
     if (now - picking < CALL_MAX_MS) return "picking";
-    if (down || dragging) return "drag";
+    // A press may end where the page doesn't see it: over a tab that came in front meanwhile, in the browser's own menu.
+    if ((down || dragging) && now - touched < CALL_MAX_MS) return "drag";
     if (document.hasFocus() && document.activeElement instanceof HTMLIFrameElement) return "typing";
     for (const track of tracks) {
       if (track.readyState === "live") return "recording";
@@ -650,7 +680,7 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
       if (now - call.at < CALL_MAX_MS) return "call";
       ended(call);
     }
-    for (const m of document.querySelectorAll<HTMLMediaElement>("audio, video")) if (!m.paused && !m.ended && !m.muted && m.volume > 0) return "playing";
+    for (const m of [...started, ...document.querySelectorAll<HTMLMediaElement>("audio, video")]) if (plays(m) && !m.muted && m.volume > 0) return "playing";
     // Last, what the app itself may know better (alto.onRestart): none of the above hides behind it.
     if (drafts().length) return "text";
     if (cutOff()) return "unsent";
