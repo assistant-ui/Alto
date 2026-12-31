@@ -6,6 +6,7 @@ import { Icon, IconButton } from "alto-ui/kit";
 import { CopyButton } from "alto-ui/kit/copy-button";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { extensionOf } from "alto-ui/file-kinds";
+import { encodingOf } from "alto-ui/file-text";
 import { typedNumber } from "alto-ui/typed-number";
 import { Tools, useWhole, type ViewerProps } from "../viewer";
 
@@ -96,8 +97,10 @@ export default function Table(props: ViewerProps) {
   useEffect(() => {
     if (!blob) return;
     let here = true;
-    void blob.text().then((text) => {
+    void blob.arrayBuffer().then((buffer) => {
       if (!here) return;
+      const bytes = new Uint8Array(buffer);
+      const text = new TextDecoder(encodingOf(bytes)).decode(bytes);
       const by = tsv ? "\t" : separatorOf(text);
       const all = parse(text, by);
       if (!all.length) return tell.current.onFail("This table is empty.");

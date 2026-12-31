@@ -3,7 +3,7 @@
 // puts "\uFFFD" where the bytes don't fit, and a wrong guess gives other words without a sign.
 
 /** The encoding a byte order mark says. */
-function marked([a, b, c]: Uint8Array): string | undefined {
+export function encodingOf([a, b, c]: Uint8Array): string | undefined {
   if (a === 0xef && b === 0xbb && c === 0xbf) return "utf-8";
   if (a === 0xff && b === 0xfe) return "utf-16le";
   if (a === 0xfe && b === 0xff) return "utf-16be";
@@ -28,7 +28,7 @@ function charset(bytes: Uint8Array): string | undefined {
 export async function textOf(file: File): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const page = file.type === "text/html" || /\.html?$/i.test(file.name);
-  const mark = marked(bytes);
+  const mark = encodingOf(bytes);
   const encoding = mark ?? (page ? charset(bytes) : undefined) ?? "utf-8";
   const save = `save it ${/\.csv$/i.test(file.name) ? 'as "CSV UTF-8"' : page ? "as UTF-8, with that as its charset" : "with UTF-8 as its encoding"}, then try again.`;
   let text: string | undefined;
