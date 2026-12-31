@@ -1526,10 +1526,10 @@ export class Editor {
     return true;
   }
 
-  /** A key while blocks are picked. True: it was about them. */
+  /** A key while blocks are picked. True: it was about them. A key held down since before they were picked deletes nothing: that takes a new press. */
   #pickedKey(e: KeyboardEvent): boolean {
     const ids = this.picks;
-    if (e.key === "Backspace" || e.key === "Delete") return this.remove(ids), true;
+    if (e.key === "Backspace" || e.key === "Delete") return e.repeat || this.remove(ids), true;
     if (e.key === "Escape" || e.key === "Enter" || e.key === "ArrowUp" || e.key === "ArrowDown") return this.#letGo(e.key), true;
     if ((e.metaKey || e.ctrlKey) && shortcutKey(e) === "a") return this.choose(this.blocks.map((b) => b.id)), true;
     // Nothing is typed over them; the keys that copy and cut go on to their own events.
