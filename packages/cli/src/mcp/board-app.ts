@@ -13,7 +13,7 @@
  * `--until` (the workspace's), an agent's ending that names another board's task, and a
  * task the board filed into its person's session (the tool's `_meta["board/session"]`, as the module's session line).
  */
-import { BOOLEANS, flag, parseArgs } from "../args.ts";
+import { BOOLEANS, Usage, flag, parseArgs } from "../args.ts";
 import { boards, sessionState } from "../config.ts";
 import { BoardClient } from "../client.ts";
 import { main as boardModule, LOCAL } from "../cli.ts";
@@ -27,7 +27,6 @@ import { textFromStdin } from "../stdin-text.ts";
 import { NO_WORKSPACE } from "../places.ts";
 import { INBOX, isTriage, NEXT } from "../text.ts";
 import { shellFlag, shellWord } from "../shell.ts";
-import type { Message } from "../protocol.ts";
 import { notePosted, signedFileHash } from "../trust.ts";
 import { CLI_VERSION } from "../update.ts";
 import { WorkspaceClient } from "../workspace.ts";
@@ -76,31 +75,18 @@ function sendTo(file: McpFile): typeof fetch {
 
 const upload: NonNullable<SpanOptions["upload"]> = async (file, files) => clientFor(file).withUploads(files, async (ids) => ids);
 
-/** Only files sent inline need ids from the inbox, so we can note those only when the counts agree. */
-function noteReply(prefix: string, message: Message, args: Record<string, unknown>, io: Out): void {
-  const named = message.attachments?.map((a) => a.id) ?? [];
-  const warning = "The inbox's answer names other files than the ones sent, so agents here will see this reply as unverified.";
-  let files: string[] = [];
-  if (Array.isArray(args.uploaded)) {
-    files = args.uploaded;
-    if (named.length !== files.length || named.some((id, i) => id !== files[i])) io.err(warning);
-  } else if (Array.isArray(args.attach)) {
-    if (named.length !== args.attach.length) {
-      io.err(warning);
-      return;
-    }
-    files = named;
-  } else if (named.length) io.err(warning);
+/** Only a message id leaves the task for the inbox to tell us. */
+function noteReply(prefix: string, id: string, args: Record<string, unknown>, found?: string): void {
   const key = String(args.key);
   const target = key.startsWith("m_") ? key : undefined;
-  const task = target ? message.task : isTriage(key) ? INBOX : /^\d+$/.test(key) ? `${prefix}-${Number(key)}` : key.toUpperCase();
-  notePosted(prefix, message.id, { task, text: typeof args.text === "string" ? args.text : "", replyTo: typeof args.replyTo === "string" ? args.replyTo : target, files });
+  const task = target ? found : isTriage(key) ? INBOX : /^\d+$/.test(key) ? `${prefix}-${Number(key)}` : key.toUpperCase();
+  if (!task) throw new Usage(`The inbox gave no task for ${key}. Nothing was sent.`);
+  const files = Array.isArray(args.uploaded) ? args.uploaded : [];
+  notePosted(prefix, id, { task, text: typeof args.text === "string" ? args.text : "", replyTo: typeof args.replyTo === "string" ? args.replyTo : target, files });
 }
 
-/** After a tool answered: a reply is noted, and a task the board filed goes into its person's session (its own task only). */
-const after: NonNullable<SpanOptions["after"]> = async (file, result, io, { tool, args }) => {
-  const message = result.structuredContent as Message | undefined;
-  if (tool === "reply" && file.name && typeof message?.id === "string") noteReply(file.name, message, args, io);
+/** A task the board filed goes into its person's session only if it belongs to that board. */
+const after: NonNullable<SpanOptions["after"]> = async (file, result, io) => {
   const asked = result._meta?.["board/session"];
   const workspace = personalTriage();
   if (!Array.isArray(asked) || !workspace) return;
@@ -201,6 +187,7 @@ export async function boardCommand(argv: string[], io: Out): Promise<number> {
   const name = toolNamed(argv, [...tools].map((name) => ({ name })));
   if (!name) return boardModule(argv, io);
   let given = argv;
+  let task: string | undefined;
   if (!argv.includes("--help") && !argv.includes("-h")) {
     const workspace = personalTriage();
     // A lone `-` is the text on stdin, as in the module's commands.
@@ -209,7 +196,13 @@ export async function boardCommand(argv: string[], io: Out): Promise<number> {
     const parsed = parseArgs(rest, BOOLEANS);
     // A message's id names no inbox: the one that has it is asked for first, and the words go to that one alone.
     const message = command === "reply" ? (flag(parsed, "key") ?? parsed._[0]) : undefined;
-    if (message?.startsWith("m_") && flag(parsed, "board") === undefined) given = ["reply", "--board", await fileThatHas(span, "find", { message }, OPTIONS), ...rest];
+    if (message?.startsWith("m_")) {
+      const board = flag(parsed, "board");
+      const found = await fileThatHas(span, "find", { message }, OPTIONS, board);
+      const foundTask = (found.structuredContent as { task?: unknown } | undefined)?.task;
+      if (typeof foundTask === "string") task = isTriage(foundTask) ? INBOX : foundTask;
+      if (board === undefined) given = ["reply", "--board", found.name, ...rest];
+    }
     if (identityOf().agent) {
       const prefixes = span.root ? Object.keys(boards()) : span.parts.map((p) => p.name);
       const moved = movedEndingRefusal(command!, parsed, prefixes);
@@ -219,7 +212,20 @@ export async function boardCommand(argv: string[], io: Out): Promise<number> {
       }
     }
   }
-  const code = await runSpan(COMMAND, span, given, io, OPTIONS);
+  let reply: string | undefined;
+  const code = await runSpan(COMMAND, span, given, io, {
+    ...OPTIONS,
+    before(file, { tool, args, once }) {
+      if (tool !== "reply" || !file.name) return;
+      reply = `m_${once}`;
+      noteReply(file.name, reply, args, task);
+    },
+    async after(file, result, io) {
+      const id = (result.structuredContent as { id?: unknown } | undefined)?.id;
+      if (reply && typeof id === "string" && id !== reply) io.err("The inbox gave this reply another id than the one sent, so agents here will see it as unverified.");
+      await after(file, result, io);
+    },
+  });
   const note = code === 0 ? unbeaten(given) : undefined;
   if (note) io.err(note);
   return code;

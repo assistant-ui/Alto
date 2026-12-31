@@ -29,6 +29,7 @@ import { runCli, type CliIo } from "toolport/cli";
 import { ToolError, tool, toolResult, type McpToolResult } from "toolport";
 import { Usage } from "../args.ts";
 import { SignedOut, bearer, forgetToken, isLoopback } from "../auth.ts";
+import { WRITE_RETRY_MS } from "../client.ts";
 import { configDir, readJson, writeJson, type BoardEntry } from "../config.ts";
 import { savedName, sentAs } from "../file-name.ts";
 import { callersMistake } from "../exit.ts";
@@ -103,8 +104,7 @@ async function connecting(file: McpFile, caller: McpCaller, headers: Record<stri
     // The MCP client wraps what `send` threw: a refusal or a sign-in says itself.
     const own = [error, (error as { cause?: unknown } | undefined)?.cause].find((e) => e instanceof SignedOut || refusalIn(e));
     if (own) throw own;
-    if (send) throw new Error(`${file.command}'s MCP server didn't answer (${error instanceof Error ? error.message : String(error)}).`);
-    if (!tokenRefused(error)) throw new Error(`${file.command}'s MCP server didn't answer (${error instanceof Error ? error.message : String(error)}).`);
+    if (send || !tokenRefused(error)) throw new Error(`${file.command}'s MCP server didn't answer (${error instanceof Error ? error.message : String(error)}).`, { cause: error });
     forgetToken(entryOf(file));
     try {
       return await connectOnce(file, caller, headers);
@@ -118,7 +118,7 @@ async function connecting(file: McpFile, caller: McpCaller, headers: Record<stri
 /** A command's files: the root that lists the others (none: only `parts`), and the files it lists, by name. */
 export type Span = { root?: McpFile; parts: (McpFile & { name: string })[]; flag?: string };
 
-/** What the command's caller adds: who calls on each file, and what it does after a call (an app's own effects). */
+/** What the command's caller adds: who calls on each file, and what it does around a call (an app's own effects). */
 export type SpanOptions = {
   caller: McpCaller;
   headers?: (file: McpFile) => Record<string, string>;
@@ -128,10 +128,12 @@ export type SpanOptions = {
   checkFile?: (meta: Record<string, unknown> | undefined, sha256: string) => Promise<string | undefined>;
   /** What to do about a refusal of this code, for one that doesn't say (`next`). */
   hint?: (code: string) => string | undefined;
-  /** Files too many or too large to go in a call: uploaded first, their ids sent in its `uploaded`. */
+  /** Files are uploaded to the one file before the call so it takes their ids in `uploaded`. */
   upload?: (file: McpFile & { name?: string }, files: { name: string; bytes: Buffer }[]) => Promise<string[]>;
-  /** After a call on one file answered; `sent`: what this CLI sent, whatever the answer says. */
-  after?: (file: McpFile & { name?: string }, result: Result, io: Out, sent: { tool: string; args: Record<string, unknown> }) => Promise<void>;
+  /** Right before a call that carries a key (`once`), with what it sends: noted here before any server knows of it. */
+  before?: (file: McpFile & { name?: string }, sent: { tool: string; args: Record<string, unknown>; once: string }) => void;
+  /** After a call on one file answered. */
+  after?: (file: McpFile & { name?: string }, result: Result, io: Out) => Promise<void>;
 };
 
 /** How long a server's tools/list (and a root's list of files) is kept here before it is read again. */
@@ -168,18 +170,35 @@ async function toolsOf(file: McpFile, o: SpanOptions): Promise<Listed> {
   }
 }
 
-/** One call on one file. */
-async function callOn(file: McpFile, { name, annotations }: Pick<Tool, "name" | "annotations">, args: Record<string, unknown>, meta: Record<string, unknown> | undefined, o: SpanOptions): Promise<Result> {
-  const client = await connect(file, o.caller, o.headers?.(file) ?? {}, o.send?.(file));
-  try {
-    return (await client.callTool({ name, arguments: args, ...(meta && { _meta: meta }) })) as Result;
-  } catch (error) {
-    // The server's own error (its code a number), a refusal and a sign-in say themselves; a write whose answer was lost says it may have run.
-    if (annotations?.readOnlyHint === true || error instanceof SignedOut || refusalIn(error) || (typeof (error as { code?: unknown }).code === "number" && Number((error as { code: number }).code) < 0)) throw error;
-    throw new Error(`${file.command} didn't answer (${error instanceof Error ? error.message : String(error)}), so this may or may not have happened. Check before doing it again.`);
-  } finally {
-    await client.close().catch(() => {});
+const onceKey = () => crypto.randomUUID().replaceAll("-", "").slice(0, 24);
+
+/** Only a tool that remembers the key can safely be asked again after a lost answer. */
+async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "name" | "annotations" | "_meta">, args: Record<string, unknown>, meta: Record<string, unknown> | undefined, o: SpanOptions, once?: string): Promise<Result> {
+  const marked = _meta?.["alto/once"] === true;
+  if (marked) meta = { ...meta, "alto/once": once ?? onceKey() };
+  const end = Date.now() + WRITE_RETRY_MS;
+  let lost: Error | undefined;
+  for (let wait = 500; ; wait = Math.min(wait * 2, 8_000)) {
+    let client: Client | undefined;
+    try {
+      // Before anything was sent, a file that restarts is waited for as ever; after, this loop waits.
+      client = await (lost ? connecting : connect)(file, o.caller, o.headers?.(file) ?? {}, o.send?.(file));
+      return (await client.callTool({ name, arguments: args, ...(meta && { _meta: meta }) })) as Result;
+    } catch (error) {
+      if (!client && !lost) throw error;
+      if (annotations?.readOnlyHint === true) throw error;
+      for (const e of marked ? [error, (error as Error)?.cause] : [error]) {
+        const code = (e as { code?: unknown })?.code;
+        if (e instanceof SignedOut || refusalIn(e) || (typeof code === "number" && code < 0)) throw e;
+      }
+      if (client) lost = new Error(`${file.command} didn't answer (${error instanceof Error ? error.message : String(error)}), so this may or may not have happened. Check before doing it again.`);
+    } finally {
+      await client?.close().catch(() => {});
+    }
+    if (!marked || Date.now() + wait > end) break;
+    await new Promise((r) => setTimeout(r, wait));
   }
+  throw lost;
 }
 
 /** The files the root lists (its `alto/files` tool), kept as its tools are; with the flag that names one. */
@@ -452,15 +471,16 @@ export async function spanToolNames(span: Span, o: SpanOptions): Promise<Set<str
 }
 
 /** With several files, only one may say it has what `args` names and every other file must say `not_found`. */
-export async function fileThatHas(span: Span, tool: string, args: Record<string, unknown>, o: SpanOptions): Promise<string> {
+export async function fileThatHas(span: Span, tool: string, args: Record<string, unknown>, o: SpanOptions, named?: string): Promise<{ name: string; structuredContent?: unknown }> {
   const { parts, flag = "file" } = await spanTools(span, o);
-  if (parts.length === 1) return parts[0]!.name;
+  const places = named === undefined ? parts : parts.filter((p) => p.name.toUpperCase() === named.toUpperCase());
+  if (named !== undefined && !places.length) throw new Usage(`No ${flag} ${named} here: ${parts.map((p) => p.name).join(", ") || "none"}.`);
   const asked = await Promise.all(
-    parts.map(async (part): Promise<{ name: string; has?: true; failed?: string }> => {
+    places.map(async (part): Promise<{ name: string; has?: true; structuredContent?: unknown; failed?: string }> => {
       const { name } = part;
       try {
         const result = await callOn(part, { name: tool, annotations: { readOnlyHint: true } }, args, undefined, o);
-        if (!result.isError) return { name, has: true };
+        if (!result.isError) return { name, has: true, structuredContent: result.structuredContent };
         const refused = refusalIn(objectOf(textOf(result)));
         return refused?.code === "not_found" ? { name } : { name, failed: refused?.message ?? textOf(result) };
       } catch (error) {
@@ -469,13 +489,13 @@ export async function fileThatHas(span: Span, tool: string, args: Record<string,
     }),
   );
   const what = Object.values(args).join(" ");
-  const have = asked.filter((a) => a.has).map((a) => a.name);
-  if (have.length > 1) throw new Usage(`${have.join(" and ")} both say they have ${what}: name the one you mean with --${flag}. Nothing was sent.`);
+  const have = asked.filter((a) => a.has);
+  if (have.length > 1) throw new Usage(`${have.map((a) => a.name).join(" and ")} both say they have ${what}: name the one you mean with --${flag}. Nothing was sent.`);
   const failed = asked.flatMap((a) => a.failed === undefined ? [] : [`${a.name} couldn't be asked (${a.failed || "no reason given"})`]);
-  if (have.length && !failed.length) return have[0]!;
+  if (have.length && !failed.length) return { name: have[0]!.name, structuredContent: have[0]!.structuredContent };
   const without = asked.filter((a) => !a.has && a.failed === undefined).map((a) => a.name);
   const reasons = [];
-  if (have.length) reasons.push(`${have[0]} says it has ${what}`);
+  if (have.length) reasons.push(`${have[0]!.name} says it has ${what}`);
   else if (without.length) reasons.push(`${what} isn't in ${without.join(" or ")}`);
   if (failed.length) reasons.push(...failed, `Name the one you mean with --${flag}`);
   throw new Usage(`${reasons.join(". ")}. Nothing was sent.`);
@@ -567,30 +587,28 @@ async function runTools(command: string, span: Span, given: readonly string[], i
             const to = await route(t, args);
             const across = "across" in to ? to.across : undefined;
             const places = "one" in to ? [to.one] : across === "first" && span.root && rootTools.has(t.name) ? [{ ...span.root, name: "INBOX" }, ...parts] : parts;
-            const limits = t._meta?.["board/attach"] as { files: number; bytes: number } | undefined;
             const uploads = [];
             for (const [key, value] of Object.entries(args)) {
               if (typeof value !== "string" || !takesFiles(t, key)) continue;
-              const files = readFiles(value);
-              if (limits && (files.length > limits.files || files.reduce((n, f) => n + f.bytes.length, 0) > limits.bytes)) {
-                uploads.push(...files);
-                delete args[key];
-              } else args[key] = files.map(({ name, bytes }) => ({ name, data: bytes.toString("base64") }));
+              uploads.push(...readFiles(value));
+              delete args[key];
             }
             if (uploads.length) {
-              if (!o.upload) throw new ToolError("Too many files or bytes to send inline.", "invalid_args");
+              if (!o.upload) throw new ToolError("This command can't upload files.", "invalid_args");
               if (places.length !== 1) throw new ToolError(`Name one ${flag ?? "file"} with --${flag ?? "file"} to upload files${args.key ? ` for ${args.key}` : ""}.`, "invalid_args");
               args.uploaded = await o.upload(places[0]!, uploads);
             }
             const once = async (file: McpFile & { name?: string }): Promise<Result> => {
-              const answer = await callOn(file, t, args, ctx.meta, o).catch((error: unknown): Result => {
+              const key = t._meta?.["alto/once"] === true ? onceKey() : undefined;
+              if (key) o.before?.(file, { tool: t.name, args, once: key });
+              const answer = await callOn(file, t, args, ctx.meta, o, key).catch((error: unknown): Result => {
                 const r = refusalIn(error);
                 if (!r || across === "merge" || across === "lines") throw error;
                 refused = r;
                 return { content: [{ type: "text", text: refused.message }], isError: true };
               });
               const result = FILE_TOOLS.has(t.name) ? answer : withoutFiles(answer, t.name);
-              if (!result.isError) await o.after?.(file, result, io, { tool: t.name, args });
+              if (!result.isError) await o.after?.(file, result, io);
               return result;
             };
             if ("one" in to) {

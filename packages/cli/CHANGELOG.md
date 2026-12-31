@@ -5,6 +5,7 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 
 ## 0.1.6, built from Dec 27, 2026
 
+- A write whose answer was lost, because an inbox restarted or the line broke, is sent again and done once.
 - `alto inbox reply` is the inboxes' own command now. A message's id is found in every inbox, however old it is, and the
   reply goes to that one alone. `--reply-to` names the message a reply on a task answers.
 - `alto inbox find <message id>` says where a message is.
