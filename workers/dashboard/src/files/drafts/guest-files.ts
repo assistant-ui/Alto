@@ -1,7 +1,7 @@
 import { signIn } from "../../account/sign-in/sign-in";
 import { starterKey } from "../../apps/catalog/public-apps";
 import { listApps } from "../../apps/records/store";
-import type { InstalledApp } from "../../apps/records/model";
+import type { AppSummary, InstalledApp } from "../../apps/records/model";
 import { guestDraftsOn, isGuestApp } from "../../lib/guest";
 import { accountNow, guestOf, loadAccount, makeGuestDraft } from "../../account/session";
 import { CloudError } from "../../platform/cloud/request";
@@ -66,7 +66,7 @@ export async function readGuestDrafts(): Promise<void> {
   await keepGuestDrafts(new Set(there.map((d) => d.id)), getTabs());
   const { hidden = [] } = there.length ? await getHomeLayout() : {};
   for (const { app: did, id } of there) {
-    let app: InstalledApp | undefined = (await listApps()).find((a) => a.bundleId === did);
+    let app: AppSummary | undefined = (await listApps()).find((a) => a.bundleId === did);
     // This browser forgot the app with its drafts, as Safari does what pages keep: its cookie stays. One the person removed is noted, and stays away.
     if (!app && !hidden.includes(starterKey(did))) {
       const { addForGuest } = await import("../../apps/catalog/catalog");
