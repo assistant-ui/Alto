@@ -214,23 +214,32 @@ let decided = -1;
 /** How long an app's page in a hidden window has for an answer: the browser runs those last, so on a busy computer one that is well may need most of it. */
 const HIDDEN_ANSWER_MS = 60_000;
 
+/** How often in a row each app's page gave no answer. One that last said it holds something is at -Infinity: its silence is no reason to reload over that. */
+const missed = new WeakMap<HTMLIFrameElement, number>();
+
 /**
  * Agrees once no work runs and the open apps' pages hold nothing a reload would lose, by the rules of an app's own update
  * (blockedBy): an app that has a say (alto.onRestart) may save first, or say "not now". Hidden, the page looks again until
- * then, without those that gave no answer twice (`silent` names one for each time): they went wrong, and one that was only
+ * then (`again`), without those that gave no answer twice in a row: they went wrong, and one that was only
  * still loading hears the second question. In front it looks once: no app's tab is awake there (inUse), but an app's own
  * start page, say, runs all the same.
  */
-async function whenIdle(silent: HTMLIFrameElement[] = []) {
+async function whenIdle(again = false) {
   withdraw();
   const look = looks;
   if (!waiting) return;
   const hidden = document.visibilityState === "hidden";
-  const frames = () => appPages().filter((f) => silent.filter((s) => s === f).length < 2);
+  // It was in front since: one that went wrong before may be well.
+  if (!again) for (const f of appPages()) if (missed.get(f)! > 0) missed.delete(f);
+  const frames = () => appPages().filter((f) => (missed.get(f) ?? 0) < 2);
   const held = await blockedBy({ frames, working, answerMs: hidden ? HIDDEN_ANSWER_MS : undefined }, hidden ? AWAY_MS : INPUT_QUIET_MS);
+  for (const [f, holds] of held.said) {
+    if (holds !== undefined) missed.set(f, holds ? -Infinity : 0);
+    else if (look === looks) missed.set(f, (missed.get(f) ?? 0) + 1);
+  }
   if (look !== looks) return;
   if (!held.why) return agree();
-  if (hidden) setTimeout(() => look === looks && void whenIdle([...silent, ...held.silent]), held.why === "app" ? APP_ASK_MS : 1000);
+  if (hidden) setTimeout(() => look === looks && void whenIdle(true), held.why === "app" ? APP_ASK_MS : 1000);
 }
 
 // The new version's worker deletes the old version's caches as it activates, and a tab still running the old version

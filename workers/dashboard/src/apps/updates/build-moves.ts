@@ -114,20 +114,20 @@ interface Held {
 /** What goes on however long, and says nothing of what else a page holds. */
 const STEADY: ReadonlySet<Waits | undefined> = new Set<Waits | undefined>([undefined, "dropped", "playing", "recording"]);
 
-/** One frame: what holds it, whether nothing it holds is unsaved, for sure, and its answer. */
-type Frame = { use?: Use; why?: Waits; saved: boolean };
+/** One frame: what holds it, whether nothing it holds is unsaved, for sure, and its answer. `holds`: whether its last answer now was that it has something a reload would lose; undefined for none. */
+type Frame = { use?: Use; why?: Waits; saved: boolean; holds?: boolean };
 
 /** What holds the frames, each and together, and how long ago the person last touched one. `each`: only what is saved is asked, so a frame that goes on however long keeps no other's app from being asked, and a caret holds nothing. */
 async function heldBy(o: Held, quiet: number, each = false): Promise<{ why?: Waits; idle: number; all: Frame[]; saved: boolean }> {
   if (!navigator.onLine) return { why: "offline", idle: 0, all: [], saved: false };
   if (o.working()) return { why: "call", idle: 0, all: [], saved: false };
   const frames = o.frames();
-  const look = async (said?: (boolean | undefined)[]) => {
+  const look = async (said?: (boolean | undefined)[]): Promise<{ all: Frame[]; why?: Waits; idle: number }> => {
     const all = (await Promise.all(frames.map((f) => askUse(f, o.answerMs)))).map((use, i): Frame => {
-      if (!use) return { why: "unknown", saved: false };
       const word = said?.[i];
+      if (!use) return { why: "unknown", saved: false, holds: said && word !== true ? word === false || now.all[i]!.holds : undefined };
       const why = busy(use) ?? (word === false ? "app" : word || (use.asks && !said) ? undefined : guess(use)) ?? (use.idle >= (use.placed && !each ? Math.max(quiet, PLACED_MS) : quiet) ? undefined : "touched");
-      return { use, why, saved: STEADY.has(why) && (word === true || !(use.text || use.owes === "unsent" || isUnsaved(use.waiting))) };
+      return { use, why, holds: !!busy(use) || word === false || (word !== true && !!guess(use)), saved: STEADY.has(why) && (word === true || !(use.text || use.owes === "unsent" || isUnsaved(use.waiting))) };
     });
     return { all, why: all.find((f) => f.why)?.why, idle: Math.min(...all.map((f) => f.use?.idle ?? 0)) };
   };
@@ -144,11 +144,11 @@ async function heldBy(o: Held, quiet: number, each = false): Promise<{ why?: Wai
 /** Whether the person had a place in one, which goes with its page: one the app put there itself, its new page does again. */
 const placedIn = (all: Frame[]) => all.some((f) => f.use?.placed && !f.use.untouched);
 
-/** What holds `frames` on what they run: no `why` once none waits and none was touched for `quiet` ms. `placed`: placedIn. `silent`: those whose page gave no answer. */
-export async function blockedBy(o: Held, quiet: number): Promise<{ why?: Waits; placed: boolean; silent: HTMLIFrameElement[] }> {
+/** What holds `frames` on what they run: no `why` once none waits and none was touched for `quiet` ms. `placed`: placedIn. `said`: whether each page that was asked holds something; undefined for one that gave no answer. */
+export async function blockedBy(o: Held, quiet: number): Promise<{ why?: Waits; placed: boolean; said: [HTMLIFrameElement, boolean | undefined][] }> {
   const frames = o.frames();
   const { why, all } = await heldBy({ ...o, frames: () => frames }, quiet);
-  return { why, placed: placedIn(all), silent: frames.filter((_, i) => all[i] && !all[i].use) };
+  return { why, placed: placedIn(all), said: all.map((f, i) => [frames[i]!, f.holds]) };
 }
 
 /**

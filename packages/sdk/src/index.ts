@@ -751,7 +751,7 @@ export const alto = {
    *
    * true: everything is saved, go ahead. false: not now; Alto keeps the page, says there is an update, and asks again.
    * Nothing (undefined): the app can't tell, and Alto goes by its own look at the page, as it does for an app that never
-   * calls this; so it does when `fn` throws or takes over 10 seconds. With true, that look no longer counts: say it only
+   * calls this; so it does when `fn` throws or takes over 10 seconds (60 for a new version of Alto while its window is hidden). With true, that look no longer counts: say it only
    * when it covers all the person wrote, in an open dialog too. Alto asks only when nobody is using the page: while they
    * type, drag or record, or a call runs, it waits whatever the app says. It may ask several times, so `fn` can run
    * again. The person can always press Update: `fn` then gets a moment to save, and the page goes whatever it answers.
