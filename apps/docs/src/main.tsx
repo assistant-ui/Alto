@@ -98,6 +98,14 @@ function Doc({ worker }: { worker: LiveWorker }) {
   const gap = useRef<Gap & { id?: string; at?: number }>(undefined);
   const isAtGap = (at: ReturnType<typeof caretNow>) => !!gap.current && at?.id === gap.current.id && at?.at === gap.current.at && (!!at || document.activeElement === page.current);
   const wasAtGap = isAtGap(caret || undefined);
+  // Forget the gap as soon as the caret leaves it.
+  useEffect(() => {
+    function moved() {
+      if (gap.current && !isAtGap(caretNow())) gap.current = undefined;
+    }
+    document.addEventListener("selectionchange", moved);
+    return () => document.removeEventListener("selectionchange", moved);
+  }, []);
   useLayoutEffect(() => {
     const was = order.current;
     const now = (order.current = blocks.map((b) => b.id));
