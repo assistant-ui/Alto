@@ -69,6 +69,6 @@ export function unreadBlock(sheet: Sheet, what: string, keys: string[], revs: un
     return !!p && shown.some((g) => inRange(g, p.r, p.c));
   };
   if (filled.every(isShown)) return [];
-  const why = revs === undefined ? undefined : `Some of ${what} isn't as you read it, or no \`rev\` you named stands for it.`;
+  const why = revs === undefined ? undefined : `No \`rev\` you named stands for all of ${what} any more: a cell of that read has changed since, or it didn't show them all.`;
   return [{ what, named: revs, now: revOf(sheet, bounds(filled)!), ...(why && { why }), text: filled.map((key) => `${key}: ${sheet.cells[key]!.input}`).join("\n") }];
 }
