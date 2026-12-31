@@ -2,11 +2,19 @@
 import { ShellError } from "../telemetry/shell-error";
 
 /**
- * Whether the cloud said no on purpose, or gave no answer: accounts or the cloud out of reach, cut off by a deploy, too
- * busy (429). The status says it, never a list of codes. 501 (this Alto doesn't have that) and 507 (full) are a no, and
+ * Whether the cloud said no on purpose, or gave no answer: accounts or the cloud out of reach, cut off by a deploy,
+ * timed out (408) or too busy (429). The status says it, never a list of codes. 501 (this Alto doesn't have that) and 507 (full) are a no, and
  * whatever else means one in the cloud answers with a 4xx.
  */
-const saidNo = (status: number): boolean => (status < 500 ? status !== 429 : status === 501 || status === 507);
+export const saidNo = (status: number): boolean => (status < 500 ? status !== 408 && status !== 429 : status === 501 || status === 507);
+
+/**
+ * Whether an answer that isn't the JSON asked for says this Alto has no cloud (or sign-in) at all.
+ * It has a page of its own at that address, nothing there, or the server says so.
+ * Any other error is a moment's (a deploy, too many requests).
+ */
+export const noneHere = (status: number, error?: unknown): boolean =>
+  (status >= 200 && status < 300) || status === 404 || error === "sign-in-not-configured";
 
 /**
  * Whether an answer says nothing of what became of a call: its server broke off under it (a deploy: cutAnswer; an error

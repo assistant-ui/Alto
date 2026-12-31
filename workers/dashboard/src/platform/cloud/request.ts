@@ -1,5 +1,5 @@
 import { limited } from "./answer-limit";
-import { brokeOff, noAnswer, readRefusal } from "./refusal";
+import { brokeOff, noAnswer, noneHere, readRefusal } from "./refusal";
 import { ShellError } from "../telemetry/shell-error";
 
 /** How long a signed-in request waits for its answer to start before it is sent again. */
@@ -79,8 +79,8 @@ export const readSoon = <T>(path: string, then = "Reload the page to try again."
 /** The JSON of `res`, or a thrown refusal. A body cut off partway is no answer. `changes`: whether the call changes anything, so that no word of what became of it is a lost answer. */
 export async function cloudAnswer<T>(res: Response, changes: boolean): Promise<T> {
   const type = res.headers.get("content-type") ?? "";
-  // A page where JSON should be: no cloud on this shell ("unavailable"), or with a server error, one that is down.
-  if (!type.includes("json")) throw new CloudError(res.status >= 500 ? "unreachable" : "unavailable", `The Alto cloud didn't answer as expected (${res.status}). Try again.`, {}, false, changes && brokeOff(res.status, null));
+  // Without JSON, the status tells us whether there's no cloud here or we can't reach it just now.
+  if (!type.includes("json")) throw new CloudError(noneHere(res.status) ? "unavailable" : "unreachable", `The Alto cloud didn't answer as expected (${res.status}). Try again.`, {}, false, changes && brokeOff(res.status, null));
   const body = (await res.json().catch(unanswered(changes))) as T;
   if (!res.ok) {
     const { code, message, answered } = readRefusal(res.status, body, "unreachable");

@@ -6,6 +6,7 @@ import { backendApp } from "../../runtime/backend/app";
 import { listingCurrent } from "../../runtime/live-workers/cache";
 import { workersOnHost, listTrash, type TrashEntry } from "../../runtime/live-workers/listing";
 import { loadAccount } from "../../account/session";
+import { saidNo } from "../../platform/cloud/refusal";
 import { claimFiles, noteListed } from "../livefile/records";
 import { noteHostApps, rememberHomes } from "../livefile/hosts";
 import { withoutTryFiles } from "../trying/try-list";
@@ -213,7 +214,7 @@ export async function listHost(host: LiveWorkerHost, apps: AppSummary[]): Promis
     const list = await host.list({ did: a.bundleId }, stop.signal).catch((e: unknown) => {
       complete = false;
       const status = (e as { status?: number } | null)?.status;
-      unread ||= !status || status >= 500 || status === 408 || status === 429;
+      unread ||= !status || !saidNo(status);
     });
     if (list) known.set(a.bundleId, list.length > 0);
     actors.push([a.id, list ?? []]);
