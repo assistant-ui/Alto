@@ -3051,6 +3051,15 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
+   * Whether the facet whose word brought us here still runs, for a call back into it a moment later. Not only when it is
+   * attached: Cloudflare may have made this object anew under a facet that runs on, and the call attaches it. One this
+   * object ended itself may have had a word on its way, and isn't started for that.
+   */
+  #spoke(): boolean {
+    return this.#attached || !this.#ended;
+  }
+
+  /**
    * The facet's word that its sockets had many messages since the last (facet/platform.ts BUSY_MESSAGES). Cloudflare books
    * what an app puts off to a later turn, as Statewire does each change and cursor it sends on, on the last call that came
    * into the facet, and counts its computing limit (LIMITS.cpuMs) with it. The messages of a socket the app accepted
@@ -3065,9 +3074,7 @@ export class AppRunner extends DurableObject<Env> {
     if (this.#anewTimer !== undefined || this.#anewWaits) return;
     this.#anewTimer = setTimeout(() => {
       this.#anewTimer = undefined;
-      // Cloudflare may have made this object anew under a facet that runs on, as its word shows: the call attaches it. One
-      // this object ended itself may have had a word on its way, and isn't started for that.
-      if ((!this.#attached && this.#ended) || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
+      if (!this.#spoke() || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
       this.#anewWaits = true;
       const done = () => void (this.#anewWaits = false);
       this.#withFacetNow((facet) => facet.__altoWrites()).then(done, done);
@@ -3093,7 +3100,7 @@ export class AppRunner extends DurableObject<Env> {
     this.#limitsTimer = setTimeout(() => {
       this.#limitsTimer = undefined;
       // Ended meanwhile: its next attach says them.
-      if (!this.#attached) return;
+      if (!this.#spoke()) return;
       const [limits, full, most] = [this.#limits(), this.#kv.get<string>("stored-full"), this.#kv.get<number>("guest-most")];
       this.#withFacet(async (facet) => {
         await facet.__altoFull(full);
