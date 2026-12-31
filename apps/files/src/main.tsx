@@ -16,7 +16,7 @@ import { Crumbs, Search, Tools } from "./bar";
 import { AskDialog, Menu } from "./dialogs";
 import { AppIcon, dragProps, DROP, dropProps, Entry, FolderIcon, HostIcon, lead, SharedMark } from "./entry";
 import { fileMeta, fileSearch, hostMeta, hostTiles, itemsIn } from "./group";
-import { confirmIt, fileItems, find, focusSearch, folderItems, getShown, go, hasTrashStatus, hostOf, load, loadTrash, newFolder, openFile, openMenu, pickIn, reveal, run, say, subscribe, up, type Found, type Snapshot, type View } from "./state";
+import { confirmIt, fileItems, find, focusSearch, folderItems, getShown, go, hasTrashStatus, hostOf, load, loadTrash, newFolder, openFile, openMenu, pickIn, putBack, reveal, run, say, subscribe, up, type Found, type Snapshot, type View } from "./state";
 
 /** Search's results: each file with where it is, under its name on a tile or a phone, in Where in the list. */
 function Results({ v, found }: { v: Snapshot; found: Found }) {
@@ -141,7 +141,7 @@ function Trash({ v }: { v: Snapshot }) {
           {again && <span className="text-meta text-pretty text-muted-foreground">{again}</span>}
         </span>
         <span className="flex gap-1.5 max-sm:col-start-2">
-          <Button variant="outline" size="sm" onClick={() => void run(() => alto.files.restore(t.key), `Couldn't put ${t.title} back`).then(loadTrash)}>
+          <Button variant="outline" size="sm" onClick={() => void putBack(t)}>
             Put back
           </Button>
           <Button
