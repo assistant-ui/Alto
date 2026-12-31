@@ -455,8 +455,8 @@ export class Store {
     return runOf(r!);
   }
 
-  /** Fails the runs still running, in a duplicate of the file their runner reports to. */
-  leave(): void {
-    for (const { id } of this.#sql(`SELECT id FROM runs WHERE status = 'running'`)) this.finish(Number(id), "failed", [], "This file was duplicated during this run. The original file has the rest of it.");
+  /** Fails the runs still running, in a duplicate of the file their runner reports to, and answers them. */
+  leave(): Run[] {
+    return this.#sql(`SELECT id FROM runs WHERE status = 'running'`).map(({ id }) => this.finish(Number(id), "failed", [], "This file was duplicated during this run. The original file has the rest of it."));
   }
 }
