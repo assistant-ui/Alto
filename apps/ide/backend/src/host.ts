@@ -22,7 +22,8 @@ import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
 import { asSeen, markOf, notDone } from "alto-ui/as-seen";
 import { GivenTexts } from "alto-ui/given-texts";
-import { useEffect } from "react";
+import { LastWrites } from "alto-ui/last-words-host";
+import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { PieceEdits, PIECES } from "../../../shared/piece-edits";
 import type { Atomic } from "../../../shared/statewire-app";
@@ -33,8 +34,12 @@ type File = { id: string; path: string; text: string; version: string };
 export type State = { files: File[] };
 export type Commands = {
   create(id: string, path: string, text?: string): { id: string; path: string; version: string };
-  /** `version`: the one `text` was changed from. Refused as `stale`, with a Stale, when the file has another. */
-  write(id: string, text: string, version: string): { id: string; path: string; version: string };
+  /**
+   * `version`: the one `text` was changed from. Refused as `stale`, with a Stale, when the file has another. `page`, `n` and
+   * `after`: the page, which of its writes this is, and the one on its way that it goes right behind as the page leaves
+   * (alto-ui/last-words-host): it is over what that one left.
+   */
+  write(id: string, text: string, version: string, page?: string, n?: number, after?: number): { id: string; path: string; version: string };
   /** `saw`: the path it had on the page; a file somebody else has renamed since keeps its name. */
   rename(id: string, path: string, saw?: string): { id: string; path: string };
   /** `saw`: a mark (alto-ui/as-seen) of the text it had on the page; one with another text by then stays. */
@@ -132,6 +137,8 @@ const IdeHost = resource((project: Project) => {
       throw new StatewireReject(`A project keeps at most ${MAX_TOTAL} characters in all. Remove some files first.`, { code: "full" });
   }
 
+  const [writes] = useState(() => new LastWrites<string>());
+
   const commands = useStatewireCommands(wholeCommands(project, ctl, {
     create(id: string, path: string, text = "") {
       if (!canWrite(this)) throw new StatewireReject("Only the project's owner and editors add files.", { code: "forbidden" });
@@ -149,19 +156,23 @@ const IdeHost = resource((project: Project) => {
       project.events.emit("changed", { path: at, change: "written" }, this.caller);
       return { id, path: at, version: file.version };
     },
-    write(id: string, text: string, version: string) {
+    write(id: string, text: string, version: string, page?: string, n?: number, after?: number) {
       if (!canWrite(this)) throw new StatewireReject("Only the project's owner and editors write files.", { code: "forbidden" });
       const file = byId(id);
       if (!file) throw new StatewireReject("No such file.", { code: "not-found" });
       // Before the version is looked at: a write sent again after its answer was lost is done already.
-      if (file.text === text) return { id, path: file.path, version: file.version };
-      if (file.version !== version) throw new StatewireReject(`${file.path} has changed since.`, { code: "stale", payload: { text: file.text, version: file.version } satisfies Stale });
+      if (file.text === text) {
+        writes.left(page, n, file.version);
+        return { id, path: file.path, version: file.version };
+      }
+      if (file.version !== version && !writes.isBehind(page, after, file.version)) throw new StatewireReject(`${file.path} has changed since.`, { code: "stale", payload: { text: file.text, version: file.version } satisfies Stale });
       fits(text, file.text.length);
       const next = crypto.randomUUID();
       // Kept, then shown: one refused for want of room would else answer as done when it is sent again.
       project.files.write(id, text, next);
       file.version = next;
       file.text = text;
+      writes.left(page, n, next);
       project.events.emit("changed", { path: file.path, change: "written" }, this.caller);
       return { id, path: file.path, version: file.version };
     },

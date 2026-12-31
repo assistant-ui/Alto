@@ -1,7 +1,7 @@
 // Live deck editing state: rebase over remote edits, SentSaves tracking, caret preservation, and conflict/agent restore.
 import { errorText } from "alto-ui/error-text";
 import { heardWaiting, lay, typedWaiting, type Waiting } from "alto-ui/lay";
-import { onPageAway, restartIfBack } from "alto-ui/on-page-away";
+import { behind as sendBehind, onPageAway } from "alto-ui/on-page-away";
 import { BOX, ownUndo } from "alto-ui/own-undo";
 import { kept } from "alto-ui/rebase";
 import { SentSaves } from "alto-ui/saves";
@@ -221,13 +221,17 @@ export function useDeckEditor({
     if (timer.current) save();
   }
 
-  /** The page goes: no answer comes in time, so what was typed since the save on its way goes right behind it. */
+  /** The page goes: what was typed since the save on its way goes right behind it. */
   function leave() {
     const [value, on] = [mine.current, sending.current];
-    if (!on || value === undefined || value === on.text) return flush();
-    sending.current = { text: value, rev: on.rev, n: saves.send(value) };
-    commands.write(value, on.rev, undefined, saves.page, sending.current.n, on.n).catch(() => {});
-    restartIfBack();
+    const sent = sendBehind(on, value, (after) => {
+      const n = saves.send(value!);
+      sending.current = { text: value!, rev: on!.rev, n };
+      // For a page that is brought back: the deck may not have taken it.
+      again.current = true;
+      return commands.write(value!, on!.rev, undefined, saves.page, n, after);
+    });
+    if (!sent) flush();
   }
 
   function onInput(e: ChangeEvent<HTMLTextAreaElement>) {

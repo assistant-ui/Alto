@@ -15,11 +15,18 @@ export function onPageAway(save: () => void, leave = save, first = false): () =>
 }
 
 /**
- * For a page that sent its last words behind a save with no answer yet, as it left: brought back whole (the browser's Back),
- * it can't tell which of the two the file has. It starts again, from the file.
+ * As the page goes: `text`, what was typed since the write on its way (`on`), right behind that one, as no answer comes in
+ * time. The file takes it over what `on` leaves (alto-ui/last-words-host). `send` gets the number of `on`. Answers
+ * what the file says to it, undefined where there is no such write, or nothing new. Brought back whole (the browser's
+ * Back), the page hears that after the answer to `on` and before it writes again: else it takes its own words, which the
+ * file has by then, for somebody else's.
  */
-export function restartIfBack(): void {
-  window.addEventListener("pageshow", (e) => e.persisted && location.reload(), { once: true });
+export function behind<T>(on: { text: string; n: number } | undefined, text: string | undefined, send: (after: number) => Promise<T>): Promise<T> | undefined {
+  if (!on || text === undefined || text === on.text) return undefined;
+  // Refused or lost, the words are still in the page, which saves them again if it is ever back.
+  const answer = send(on.n);
+  answer.catch(() => {});
+  return answer;
 }
 
 /** How long an app waits for a save already on its way as Alto asks (alto.onRestart): a tab closing has a second for the whole answer. */

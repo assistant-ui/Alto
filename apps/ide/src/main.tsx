@@ -90,8 +90,9 @@ function Project({ worker }: { worker: LiveWorker }) {
     untell(toast);
   }
   const files = state?.files;
+  const [page] = useState(() => crypto.randomUUID());
   const { edits, typed } = useEdits({
-    write: (id, text, version) => commands.write(id, text, version),
+    write: (id, text, version, n, after) => commands.write(id, text, version, page, n, after),
     late: (yes) => (yes ? tell("It isn't clear yet whether your last changes are saved. Still trying.", { id: LATE }) : untell(LATE)),
     unmade: (id, path, text) => offer(id, text, `The new ${nameOf(path)} isn't in the project.`, "Name it", () => setNaming({ open: true, path, loose: id })),
     removed: (path, text) => {
@@ -104,7 +105,7 @@ function Project({ worker }: { worker: LiveWorker }) {
   }, [edits, files]);
   useEffect(() => {
     const offSave = onSaveKey(() => edits.waiting(), () => edits.flush());
-    const offAway = onPageAway(() => void edits.flush());
+    const offAway = onPageAway(() => void edits.flush(), () => edits.leave());
     const stop = alto.onRestart(async () => (await edits.flush()) && !edits.waiting() && !edits.coming() && !loose.size);
     return () => {
       offSave();

@@ -23,7 +23,8 @@ import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
 import { leftOf, thoseSeen } from "alto-ui/as-seen";
 import { ONCE_MS, type Once } from "alto-ui/once-host";
-import { useEffect } from "react";
+import { LastWrites } from "alto-ui/last-words-host";
+import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { elsewhere } from "../../../shared/mcp";
 
@@ -170,6 +171,8 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
     state.outputs = leftOf(state.outputs, seen);
   };
 
+  const [writes] = useState(() => new LastWrites<number>());
+
   const commands = useStatewireCommands(wholeCommands(file, ctl, {
     write(text: string, base?: number, page?: string, n?: number, after?: number) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors change the dump.", { code: "forbidden" });
@@ -179,13 +182,15 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
       const did = asked && file.store.saved(asked.page, asked.n);
       if (did !== undefined) return { rev: did };
       const rev = state.rev ?? 0;
-      const isBehind = !!asked && Number.isSafeInteger(after) && file.store.saved(asked.page, after!) === rev;
-      if (typeof base === "number" && base !== rev && !isBehind) return { rev, text: state.text };
+      if (typeof base === "number" && base !== rev && !writes.isBehind(page, after, rev)) return { rev, text: state.text };
       if (text !== state.text) {
         save(text);
         file.events.emit("changed", { what: "text" }, this.caller);
       }
-      if (asked) file.store.keepSaved(asked.page, asked.n, state.rev ?? 0);
+      if (asked) {
+        file.store.keepSaved(asked.page, asked.n, state.rev ?? 0);
+        writes.left(asked.page, asked.n, state.rev ?? 0);
+      }
       return { rev: state.rev ?? 0 };
     },
     takeIn(text: string, outputs: Pick<Output, "kind" | "title" | "items">[]) {
