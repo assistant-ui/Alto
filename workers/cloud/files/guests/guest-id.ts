@@ -49,7 +49,7 @@ export const GUEST = {
  * An app's computing has a price for each message and request (`messageMs` and the rest), and what a clock sees is added:
  * a socket's events where they run (platform.ts #ran), and a request from its call to its answer
  * (app-runner.ts #guestTimed), where waiting counts as computing. Afterwards Cloudflare says what it was (Tail), and if that is
- * more, we hear of it. One that ended with nothing said costs what it held, or all the time
+ * more, the rest is paid then, and we hear of it. One that ended with nothing said costs what it held, or all the time
  * since it last said anything, if that is more (account.ts guestUnsaidCpu).
  *
  * A draft spends only what it was given: GuestCount gives, and counts it at once; a draft (app-runner.ts #guestSpend) holds

@@ -294,10 +294,13 @@ export function changeItems(state: State, patches: Patch[], was: Record<string, 
   const below: string[] = [];
   const byId = new Map(state.items.map((item) => [item.id, item]));
   const made = new Map<Item, { next: Item; keys: Set<string> }>();
+  const worded = new Set<Item>();
   for (const patch of patches) {
     const item = byId.get(patch?.id);
     if (!item) continue;
     const before = made.get(item);
+    // A page sends an item twice only to move it (settle). Its words are compared letter by letter each time.
+    if ("text" in patch && worded.size === worded.add(item).size) return "Change an item's words once in a change.";
     const now = before?.next ?? item;
     const both = typeof patch.text === "string" && "text" in now && typeof was?.[item.id] === "string" ? (again ? { text: layAgain(was[item.id]!, patch.text, now.text) } : lay(was[item.id]!, patch.text, now.text)) : undefined;
     if (both && both.text.length > MAX_CHARS && (patch.text as string).length <= MAX_CHARS) continue;
