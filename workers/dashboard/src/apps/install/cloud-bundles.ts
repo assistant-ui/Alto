@@ -41,6 +41,8 @@ export interface LazyBundle {
  */
 async function uploadBig(base: string, url: string, hash: string): Promise<boolean> {
   const probe = await askHost(url, { headers: { range: "bytes=0-0" }, credentials: "omit" });
+  // A host that ignores Range is already sending the whole bundle.
+  void probe.body?.cancel().catch(() => {});
   const size = Number(/\/(\d+)$/.exec(probe.headers.get("content-range") ?? "")?.[1]);
   if (!(size > BUNDLE_MAX_BYTES)) return false;
   const source = hostSource(url);
