@@ -98,6 +98,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   or `location.replace()` to the address the app is on opens that page at its top, without a `popstate` either. An app
   that sets `history.scrollRestoration = "manual"` is no longer scrolled as it loads again. This holds for every app,
   whatever version it is built with, and needs no new build.
+- In Chrome, what an app sends to another server as its page goes arrives as it does from the app's own site: a `fetch`
+  with `keepalive`, and `navigator.sendBeacon()`. Before, most of it was lost when the app was reloaded or closed or went
+  to its own next page, and nearly all of it when the app had asked for nothing in the last half minute. So were the last
+  saves by `alto.backend.fetch` and `liveWorker.fetch`, with what somebody typed right before a reload. This holds for
+  every app, whatever version it is built with, and needs no new build.
 
 ## 0.0.19
 
