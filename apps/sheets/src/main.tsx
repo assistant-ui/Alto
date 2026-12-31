@@ -1418,7 +1418,12 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             onFocus={() => canEdit && !editingRef.current && (waits() ? focusGrid() : setEditing(activeEdit("bar")))}
             ref={barInput}
             onChange={(e) => setEditing({ ...(editingRef.current ?? activeEdit("bar")), text: e.target.value, pointing: undefined })}
-            onKeyDown={(e) => composes(e) || editKey(e)}
+            onKeyDown={(e) => {
+              if (composes(e)) return;
+              // Shift+Tab leaves the grid at column A and comes here: it goes on to the address box, unless it saves what was typed.
+              if (e.key === "Tab" && e.shiftKey && active.c === 0 && (!editing || (editing.from === "bar" && !writes(editing)))) return;
+              editKey(e);
+            }}
             onCompositionStart={() => (barComposing.current = true)}
             onCompositionEnd={(e) => ((barComposing.current = false), composedIn(e.currentTarget.value))}
             onBlur={() => editingRef.current?.from === "bar" && commit()}
