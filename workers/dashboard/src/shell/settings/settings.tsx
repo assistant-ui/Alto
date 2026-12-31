@@ -552,6 +552,9 @@ function roleQuestion({ role, app }: { role: Asked; app: AppSummary }): { title:
   return { title: `Make ${shownName(app.name, app.bundleId)} your ${word}?`, text: QUESTIONS[role], action: `Make ${word}` };
 }
 
+/** What the account holds and couldn't be read: nobody takes it for none. It is asked for again by itself. */
+const UNREAD = "Can't read this from your Alto account right now.";
+
 /**
  * A provider's connection: connected once, in the Alto account. Apps that declare it then
  * ask to use it; Alto makes their calls and they never see the sign-in. The provider sends the browser back to
@@ -561,7 +564,8 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
   const { name } = PROVIDERS[id];
   const account = useAccount();
   const signedIn = account.status === "signed-in";
-  const [p, setP] = useState<CloudProvider | null>(null);
+  /** Undefined until the account says; null when it couldn't. */
+  const [p, setP] = useState<CloudProvider | null>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [as, setAs] = useState("");
@@ -571,7 +575,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
   const navigate = useNavigate();
   const finishing = useRef(false);
   useEffect(() => {
-    if (!signedIn) return setP(null);
+    if (!signedIn) return setP(undefined);
     const load = () => void loadCloudProvider(id).then(setP);
     load();
     return onCloudConnectionsChanged(load);
@@ -601,7 +605,9 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
     <section aria-labelledby={id}>
       <h3 id={id} data-setting={title}>{title}</h3>
       <p className={settingsHint}>{hint}</p>
-      {!p ? null : !p.configured ? (
+      {p === null ? (
+        <p className={settingsHint}>{UNREAD}</p>
+      ) : !p ? null : !p.configured ? (
         <p className={settingsHint}>{title} isn't set up on this Alto yet.</p>
       ) : p.connected ? (
         <div className={settingsRow}>
@@ -757,10 +763,11 @@ const FROM_DEVICE = "Remove from this device";
  */
 function AiKeyField({ local }: { local: string | undefined }) {
   const account = useAccount();
-  const [cloud, setCloud] = useState<CloudAi | null>(null);
+  /** Undefined until the account says; null when it couldn't. */
+  const [cloud, setCloud] = useState<CloudAi | null>();
   const signedIn = account.status === "signed-in";
   useEffect(() => {
-    if (!signedIn) return setCloud(null);
+    if (!signedIn) return setCloud(undefined);
     // A copy of the account's key goes from this device first, so what is still here is another one.
     const load = () => void loadCloudAi().then(async (c) => (await dropKeyCopy().catch(() => {}), setCloud(c)));
     load();
@@ -774,7 +781,7 @@ function AiKeyField({ local }: { local: string | undefined }) {
     <>
       <KeyField
         label="Anthropic API key"
-        then={{ kind: "ai", field: "anthropicKey" }}
+        then={signedIn && !cloud ? undefined : { kind: "ai", field: "anthropicKey" }}
         value={signedIn ? undefined : local}
         display={saved ? `sk-ant-${cloud!.key.hint}` : undefined}
         remove={signedIn ? undefined : FROM_DEVICE}
@@ -786,9 +793,13 @@ function AiKeyField({ local }: { local: string | undefined }) {
         help={
           !signedIn
             ? "On this device. Used while you're signed out."
-            : saved
-              ? "Encrypted in your Alto account. Used on every device and in the cloud."
-              : "Saved encrypted to your Alto account, for every device and the cloud."
+            : !cloud
+              ? cloud === null
+                ? UNREAD
+                : "Checking…"
+              : saved
+                ? "Encrypted in your Alto account. Used on every device and in the cloud."
+                : "Saved encrypted to your Alto account, for every device and the cloud."
         }
       />
       {onDevice && (
