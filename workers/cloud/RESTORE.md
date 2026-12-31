@@ -46,7 +46,7 @@ In an up-to-date Alto checkout with packages installed, signed in to Cloudflare 
 | **The app's data and its schedules** | As they were then. Schedules due since run at once, so a reminder or an email can go out twice. |
 | **Sign-ins the app keeps in the file** | As they were then. One ended since may need doing again; one made since is gone from the file, and still valid at its provider. |
 | **Whose the file is, and who may open it:** people, links, invites, agents, open to the web, webhook URL, connections | **As now.** Someone removed since stays out. |
-| **Rights the app keeps in its own data** | As they were then: Alto can't tell them from other data. Example: a name an agent session had on the Board and its owner took back returns. Take it away again. |
+| **Rights the app keeps in its own data** | As they were then: Alto can't tell them from other data. Example: a name an agent session had in Inbox and its owner took back returns. Take it away again. |
 | **What a person has in the file for themselves alone** (`SKIPPED` in `fork-copy.ts` says what that is, and which apps have some today) | As it was then, for everybody the file knows now. Of somebody whose account was deleted since, nothing: their rows go before the restore is done (`restore-forgot`, with how many). In Forge each device then sends what it still has, so nothing newer is lost there; what somebody committed or discarded since that moment can be back among their uncommitted changes, once. |
 | **Name, folder, Trash** | As now. |
 | **The app's build** | The one of that moment, or the last one if that was pruned. It then updates as any file does, and `onUpgrade` runs again. |
