@@ -178,8 +178,11 @@ if (typeof window !== "undefined") {
   // Another window dropped it: it is gone here too. All of storage cleared (no key) isn't that.
   addEventListener("storage", (e) => {
     const { key, newValue } = e as StorageEvent;
-    if (!key?.startsWith(KEPT) || newValue !== null) return;
-    gone(key.slice(KEPT.length));
+    if (!key?.startsWith(KEPT)) return;
+    if (newValue === null) return gone(key.slice(KEPT.length));
+    // Another window wrote it: what this one's waiting changes made of it is from before that.
+    const own = here.get(key.slice(KEPT.length));
+    if (own?.changes && waits(own)) own.stale = true;
   });
   // Back from the browser's back cache, it wasn't told what others dropped.
   addEventListener("pageshow", (e) => {

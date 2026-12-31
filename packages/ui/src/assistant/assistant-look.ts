@@ -60,7 +60,13 @@ const KEY = "ask-alto";
 // `asks`: from when it could be set to change nothing. Whoever set that is asked about each change.
 function lookKept(): AssistantLook {
   const { asks, ...was } = kept<Partial<AssistantLook> & { asks?: boolean }>(KEY) ?? {};
-  return { ...was, model: MODELS.find((m) => m.id === modelNow(was.model ?? ""))?.id ?? "claude-sonnet-5-6", permission: was.permission ?? (asks ? "ask" : "safe") };
+  return {
+    ...was,
+    model: MODELS.find((m) => m.id === modelNow(was.model ?? ""))?.id ?? "claude-sonnet-5-6",
+    // A word this build doesn't know: it thinks as long as it does by itself, and asks.
+    thinking: THINKING.find((t) => t.value === was.thinking)?.value,
+    permission: was.permission === undefined ? (asks ? "ask" : "safe") : (PERMISSIONS.find((p) => p.value === was.permission)?.value ?? "ask"),
+  };
 }
 let look = lookKept();
 const hear = new Set<() => void>();

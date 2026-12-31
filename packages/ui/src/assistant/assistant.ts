@@ -4,7 +4,7 @@
 // about as that is then, so one that fails or is stopped leaves nothing but what it changed, and can be sent again.
 import { alto, CloudError, type LanguageModelMessage, type LanguageModelTool, type Linkable } from "@alto-os/sdk";
 import { useRef, useSyncExternalStore } from "react";
-import { assistantLook, setAssistantLook } from "./assistant-look";
+import { assistantLook, PERMISSIONS, setAssistantLook, type AssistantLook } from "./assistant-look";
 import type { Attached } from "./attach";
 import { todayIs } from "../text/by-day";
 import { ownKept, type Follow, type Own } from "../storage/own-kept";
@@ -98,6 +98,8 @@ const chatWith = (to: (was: Chat) => Partial<Chat>) => (was?: Partial<Chat>): Ch
   const next = { ...before, ...to(before) };
   return next.turns.length || next.words || next.files.length || next.open ? next : undefined;
 };
+/** How much a setting lets through unasked: they are listed from the strictest on. */
+const freedom = (permission: AssistantLook["permission"]): number => PERMISSIONS.findIndex((p) => p.value === permission);
 /** Now, for a message that is written in: always later than it was, also where the clock was set back. */
 const stamp = (was?: Turn): number => Math.max(Date.now(), (was?.at ?? 0) + 1);
 /** `turns`, each as the copy of it in `there` where that isn't older. */
@@ -148,8 +150,8 @@ export abstract class Assistant {
   #word?: (yes: boolean) => void;
   /** The changes before this one are made or refused: they are asked about one at a time. */
   #before: Promise<unknown> = Promise.resolve();
-  /** The answer whose changes the person approved all at once. */
-  #approved?: AbortSignal;
+  /** The answer whose changes the person approved all at once, and the setting then: a stricter one since ends that. */
+  #approved?: { signal: AbortSignal; under: AssistantLook["permission"] };
   // Its messages, its draft and how it is open, each put with what the others keep there (Own.change), as this window has it by then.
   readonly #among = (kept: Turn[]) => together(kept, latest(this.#state.turns, kept));
   readonly #keepTurns = chatWith(({ turns }) => ({ turns: this.#among(turns) }));
@@ -251,7 +253,7 @@ export abstract class Assistant {
   }
   /** The person's word on the change that waits. `all`: on the rest of this answer's too. */
   approve(yes: boolean, all = false) {
-    if (all) this.#approved = this.#stop.signal;
+    if (all) this.#approved = { signal: this.#stop.signal, under: assistantLook().permission };
     this.#word?.(yes);
   }
   /** Whether a change may be made (tooling), and "seen" where the person read it first: at once where the person permits that (assistant-look's PERMISSIONS), else by their word. */
@@ -260,7 +262,8 @@ export abstract class Assistant {
     const said = this.#before.then(() => {
       signal.throwIfAborted();
       const { permission } = assistantLook();
-      if (this.#approved === signal || permission === "full" || (permission === "safe" && !change.loses)) return true;
+      if (this.#approved && freedom(permission) < freedom(this.#approved.under)) this.#approved = undefined;
+      if (this.#approved?.signal === signal || permission === "full" || (permission === "safe" && !change.loses)) return true;
       return new Promise<May>((done, stopped) => {
         const over = () => {
           this.#word = undefined;
