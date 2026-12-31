@@ -76,6 +76,7 @@
     "./hover-preview": "./src/controls/hover-preview.tsx",
     "./keys": "./src/input/keys.ts",
     "./named": "./src/text/named.ts",
+    "./moved-caret": "./src/input/moved-caret.ts",
     "./refused-caret": "./src/input/refused-caret.ts",
     "./kit": "./src/kit/index.tsx",
     "./kit/*.css": "./src/kit/*.css",
