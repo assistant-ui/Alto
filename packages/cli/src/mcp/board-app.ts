@@ -14,14 +14,14 @@
  * task the board filed into its person's session (the tool's `_meta["board/session"]`, as the module's session line).
  */
 import { BOOLEANS, Usage, flag, parseArgs } from "../args.ts";
-import { NONE } from "../boards.ts";
+import { NONE, sameBoardUrl, type Attached } from "../boards.ts";
 import { boards, sessionState } from "../config.ts";
 import { BoardClient } from "../client.ts";
 import { main as boardModule, LOCAL } from "../cli.ts";
 import { withNamedDates } from "../dates.ts";
 import { envSession, identityOf } from "../identity.ts";
 import { personalTriage } from "../triage.ts";
-import { fileThatHas, runSpan, spanToolNames, toolNamed, type McpFile, type Span, type SpanOptions } from "./app.ts";
+import { fileThatHas, linkedFiles, runSpan, spanToolNames, toolNamed, type McpFile, type Span, type SpanOptions } from "./app.ts";
 import { cmd } from "../edition.ts";
 import { movedEndingRefusal } from "../moved-ending.ts";
 import { sessionName } from "../session.ts";
@@ -64,6 +64,25 @@ function clientFor(file: McpFile): BoardClient {
   const client = clients.get(file.url) ?? (workspace && file.url === workspace.url ? new WorkspaceClient(workspace, identityOf()) : new BoardClient(entryOf(file), identityOf()));
   clients.set(file.url, client);
   return client;
+}
+
+/** The workspace's inboxes for a module command, with the same sign-in as their tools. */
+export async function linkedInboxes(wanted?: string): Promise<Attached[]> {
+  const { root } = boardSpan();
+  if (!root) return [];
+  const inboxes: Attached[] = [];
+  for (const file of await linkedFiles(root, OPTIONS)) {
+    const prefix = file.name.toUpperCase();
+    if (wanted && prefix !== wanted) continue;
+    const url = new URL(file.url);
+    const secure = url.protocol === "https:" || (url.protocol === "http:" && isLoopback(file.url));
+    if (!secure || url.username || url.password || url.search || url.hash || sameBoardUrl(root.url, file.url)) throw new Error(`Your workspace gave an unsafe inbox URL for ${prefix}. Check its links.`);
+    if (inboxes.some((b) => sameBoardUrl(b.entry.url, file.url))) continue;
+    if (inboxes.some((b) => b.prefix === prefix)) throw new Usage(`Your workspace links two inboxes named ${prefix}. Check its links before trying again.`);
+    const client = clientFor(file);
+    inboxes.push({ prefix, entry: client.entry, client });
+  }
+  return inboxes;
 }
 
 function sendTo(file: McpFile): typeof fetch {

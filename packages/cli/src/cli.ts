@@ -14,7 +14,7 @@ import { shellFlag, shellWord } from "./shell.ts";
 import { envHarness, envSession, identityOf } from "./identity.ts";
 import { movedEndingRefusal } from "./moved-ending.ts";
 import { NotFound } from "./mcp/app.ts";
-import { messageAt } from "./mcp/board-app.ts";
+import { linkedInboxes, messageAt } from "./mcp/board-app.ts";
 import { serveMcp } from "./mcp.ts";
 import { serveChannel } from "./channel.ts";
 import { channelWatch } from "./channel-check.ts";
@@ -32,7 +32,7 @@ import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type Workspa
 import { datesText, startOf as dayStart, withNamedDates, type Moved } from "./dates.ts";
 import { STAYS_IN_SESSION, citeQuote, sessionName, sessionText, sessionsText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
 import { viewArgs } from "./view.ts";
-import { filePlaces, findAttachment } from "./attachment.ts";
+import { findAttachment } from "./attachment.ts";
 import { NO_WORKSPACE } from "./places.ts";
 import { readSecret, redact, redactPlaces, redactedText } from "./redact.ts";
 import { COMMAND_KEY, TASK_KEY_PATTERN, type Agent, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
@@ -138,8 +138,9 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    saved as "file", with its ending where it is one of those, a text's or a document's.
                                    Never overwrites without --force. --temp: into a new temporary folder, no name kept:
                                    "file" and that ending. Without --board it looks in your workspace (its session
-                                   thread's files) first, then on each attached board; --board TRIAGE: your
-                                   workspace alone.
+                                   thread's files) first, then on boards attached here, then on other boards your
+                                   workspace links. --board <PREFIX> asks one board. --board TRIAGE asks only
+                                   your workspace.
 
 Write (and the board's own commands below: file, claim, start and finish a task; its steps, phase, ending and fields)
   board redact <message id> --text-file <path>|- [--board <PREFIX> | --board TRIAGE]
@@ -1639,9 +1640,8 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (args._[0] !== "get") throw new Usage(`Usage: ${cmd("attachment")} get <id> [--out <path>] [--force] | [--temp] [--board <PREFIX> | --board TRIAGE]`);
       if (has(args, "temp") && (has(args, "out") || has(args, "force"))) throw new Usage("--temp makes its own folder: leave out --out and --force.");
       const id = need(args._[1], `the file's id (${cmd("thread")} <KEY> lists a conversation's files, ${cmd("session")} its thread's)`);
-      // A board's message's file, or one in your workspace (a session thread's): AUI-270.
-      const identity = identityOf();
-      const { prefix, file } = await findAttachment(id, filePlaces(flag(args, "board"), attached(identity), triageClient(identity)));
+      const board = has(args, "board") ? need(flag(args, "board"), "a prefix or TRIAGE after --board") : undefined;
+      const { prefix, file } = await findAttachment(id, board, linkedInboxes);
       // A file of a signed message (AUI-465) is checked against the hash its device signed: other bytes are refused, never
       // written. One no checked message vouches for (on a machine that checks) is written and said to be unverified.
       const hash = signedFileHash(id);

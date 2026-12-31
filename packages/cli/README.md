@@ -87,6 +87,10 @@ PDF, CSV or zip keeps its name and any other file is saved as `file`, with its e
 here (`src/mcp/board-app.ts`). A command that isn't a tool yet, and every command while the boards serve no MCP, runs in the
 Board module as before.
 
+`alto inbox attachment get <id>` looks in your workspace first, then in the inboxes attached on this machine, then in
+the other inboxes your workspace links. Use `--board <PREFIX>` to ask just one inbox, or `--board TRIAGE` to ask only
+your workspace. You don't need to attach a linked inbox to download its files.
+
 ## Your files
 
 `alto drive ls` lists your folders and the files you own in the Alto cloud, each by its path (an unsaved draft: its

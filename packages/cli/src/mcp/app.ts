@@ -220,7 +220,7 @@ async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "n
 }
 
 /** The files the root lists (its `alto/files` tool), kept as its tools are; with the flag that names one. */
-async function partsOf(root: McpFile, tools: Tool[], o: SpanOptions, fresh = false): Promise<{ parts: Span["parts"]; flag?: string } | undefined> {
+async function partsOf(root: McpFile, tools: Tool[], o: SpanOptions, fresh = false): Promise<{ parts: Span["parts"]; flag?: string; error?: string } | undefined> {
   const lister = tools.find((t) => typeof t._meta?.["alto/files"] === "string");
   if (!lister) return undefined;
   const flag = lister._meta!["alto/files"] as string;
@@ -228,17 +228,27 @@ async function partsOf(root: McpFile, tools: Tool[], o: SpanOptions, fresh = fal
   const kept: { at?: number; files?: { name: string; url: string }[] } = fresh ? {} : readJson(file, {});
   // Kept a while, but never an empty list: a root that lists none yet may list some any moment.
   let files = kept.files?.length && typeof kept.at === "number" && Date.now() - kept.at < TOOLS_KEPT_MS ? kept.files : undefined;
+  let error: string | undefined;
   if (!files) {
     const answer = await callOn(root, lister, {}, undefined, o);
     const listed = (answer.structuredContent as { files?: unknown } | undefined)?.files;
     files = Array.isArray(listed) ? listed.filter((f): f is { name: string; url: string } => typeof f?.name === "string" && typeof f?.url === "string" && URL.canParse(f.url)) : [];
+    if (answer.isError) error = toolRefusal(answer)?.message || textOf(answer) || "The file list was refused.";
+    else if (!Array.isArray(listed) || listed.length !== files.length) error = "The server returned an invalid list of files.";
     try {
       writeJson(file, { at: Date.now(), files });
     } catch {}
   }
   // A file on this machine (a dev server's) signs in as the root's member does.
   const local = (url: string) => root.dev !== undefined && isLoopback(url) && new URL(url).origin === new URL(root.url).origin;
-  return { flag, parts: files.map((f) => ({ name: f.name, url: f.url, command: root.command, endpoint: `${f.url.replace(/\/+$/, "")}/mcp`, ...(local(f.url) && { dev: root.dev }) })) };
+  return { flag, error, parts: files.map((f) => ({ name: f.name, url: f.url, command: root.command, endpoint: `${f.url.replace(/\/+$/, "")}/mcp`, ...(local(f.url) && { dev: root.dev }) })) };
+}
+
+/** Read the current links without asking any of the linked files for its tools. */
+export async function linkedFiles(root: McpFile, o: SpanOptions): Promise<Span["parts"]> {
+  const listed = await partsOf(root, (await toolsOf(root, o)).tools, o, true);
+  if (!listed || listed.error) throw new Error(listed?.error ?? `${root.command} has no tool that lists its files.`);
+  return listed.parts;
 }
 
 /** The flag that names a file (`--board AUI`, `--board=AUI`), taken out of argv: its value and the rest. */
