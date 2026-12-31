@@ -21,9 +21,21 @@ function copyWithCommand(text: string) {
   area.style.opacity = "0";
   document.body.append(area);
   area.select();
+  // Under a modal dialog the box can't be selected: the command would copy what is selected in the dialog, or nothing,
+  // and answer true. So the text is given to the copy itself.
+  let given = false;
+  const give = (e: ClipboardEvent) => {
+    e.clipboardData!.setData("text/plain", text);
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    given = true;
+  };
+  addEventListener("copy", give, true);
   try {
-    return document.execCommand("copy");
+    document.execCommand("copy");
+    return given;
   } finally {
+    removeEventListener("copy", give, true);
     area.remove();
   }
 }
