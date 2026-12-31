@@ -92,14 +92,18 @@ export const isUpdateRequired = (e: unknown): e is Refusal => e instanceof Error
 export function updateLine(e: Refusal, cliDir = CLI_DIR): string {
   const board = ((e.data ?? {}) as UpdateRequiredData).board;
   // The line ends in a command to run: of the board's words only what has a version's and a number's shape is in it.
-  const which = typeof board?.version === "string" && /^\d+\.\d+\.\d+[\w.+-]{0,30}$/.test(board.version) ? `Board ${board.version}` : "this board";
+  const which = typeof board?.version === "string" && /^\d+\.\d+\.\d+[\w.+-]{0,30}$/.test(board.version) ? `Inbox ${board.version}` : "this inbox";
   const needs = Number.isSafeInteger(board?.contract) ? ` (contract ${board!.contract}; this one, ${CLI_VERSION}, speaks ${CLI_CONTRACT})` : "";
   return `alto: update required: ${which} needs a newer Alto CLI${needs}. Update it: ${updateCommand(cliDir)}`;
 }
 
-/** Waits until the CLI on disk speaks contract `needed` (checks every `everyMs`); false if `signal` aborts first. */
+/**
+ * Waits until the CLI on disk speaks contract `needed` (checks every `everyMs`); false if `signal` aborts first, and at
+ * once for a number no contract above this CLI's has: it is the inbox's word, and the caller starts again on a yes.
+ */
 export async function waitForUpdate(needed: number | undefined, signal?: AbortSignal, everyMs = 15_000, read: () => number | undefined = contractOnDisk): Promise<boolean> {
   const want = needed ?? CLI_CONTRACT + 1;
+  if (!Number.isSafeInteger(want) || want <= CLI_CONTRACT) return false;
   while (!signal?.aborted) {
     const now = read();
     if (now !== undefined && now >= want) return true;

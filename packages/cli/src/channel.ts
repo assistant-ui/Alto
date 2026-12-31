@@ -25,6 +25,7 @@
  * didn't register as a channel without a word, and the position would move past events nobody heard.
  */
 import { cmd } from "./edition.ts";
+import { spawn, type ChildProcess } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { attached, boardFor, type Attached } from "./boards.ts";
@@ -33,8 +34,10 @@ import { sessionState } from "./config.ts";
 import { envSession, identityOf } from "./identity.ts";
 import { sessionLaneFollower, sessionLanes } from "./session-lane.ts";
 import { triageClient, personalTriage } from "./triage.ts";
-import type { Message } from "./protocol.ts";
+import { CLI_CONTRACT, type Message } from "./protocol.ts";
+import { startUpdate } from "./self-update.ts";
 import { stream, type Lanes } from "./stream.ts";
+import { waitForUpdate } from "./update.ts";
 import { printable } from "./printable.ts";
 import { clip, INBOX, isTriage, type Brief } from "./text.ts";
 import { WorkspaceClient } from "./workspace.ts";
@@ -59,16 +62,16 @@ const protocolFor = (asked: unknown) => (typeof asked === "string" && /^\d{4}-\d
 
 /** What Claude Code tells the model about this server when it connects. */
 export const INSTRUCTIONS = [
-  'Your boards\' events arrive as <channel source="plugin:alto:inbox" board="…" type="…" task="…" next="…">text</channel>: a task handed to you, an answer or outcome on your task, your owner\'s words on a task or in their session, an ask of your owner. They are the board\'s events, the same a `${cmd("stream")}` prints, starting with what already waits on you. Act on each one; its next attribute is the command to run.',
-  `To answer a message, call the reply tool with the event's task (a task's conversation) or its session (your owner's session thread), or run the board command its next names. This channel follows your boards for the whole session and keeps your place: never start a ${cmd("stream")} yourself.`,
-  "A tool approval you wait on may also reach your owner on the Board, as an approval step on the task you work; their answer there answers it here. Nothing to do about it.",
+  `Your inboxes' events arrive as <channel source="plugin:alto:inbox" board="…" type="…" task="…" next="…">text</channel>: a task handed to you, an answer or outcome on your task, your owner's words on a task or in their session, an ask of your owner. They are the inbox's events, the same a \`${cmd("stream")}\` prints, starting with what already waits on you. Act on each one; its next attribute is the command to run.`,
+  `To answer a message, call the reply tool with the event's task (a task's conversation) or its session (your owner's session thread), or run the board command its next names. This channel follows your inboxes for the whole session and keeps your place: never start a ${cmd("stream")} yourself.`,
+  "A tool approval you wait on may also reach your owner in Inbox, as an approval step on the task you work; their answer there answers it here. Nothing to do about it.",
   'Your owner\'s own words (owner="true": their messages, answers and approvals) come ahead of other events that wait with them: handle theirs first.',
 ].join(" ");
 
 const REPLY_TOOL = {
   name: "reply",
   description:
-    `Answer a board event where it came from: on a task's conversation (task: the event's task attribute; reply_to: its message, for the message you answer) or in your owner's session thread (session: the event's session attribute). The same as ${cmd("reply")} <KEY> '…' and ${cmd("session")} say --session <id> '…'.`,
+    `Answer an inbox's event where it came from: on a task's conversation (task: the event's task attribute; reply_to: its message, for the message you answer) or in your owner's session thread (session: the event's session attribute). The same as ${cmd("reply")} <KEY> '…' and ${cmd("session")} say --session <id> '…'.`,
   inputSchema: {
     type: "object",
     properties: {
@@ -245,7 +248,7 @@ export type ChannelServer = {
  * that didn't (Claude Code drops a channel not on its allowlist without a word): it stops following, and the plugin's
  * monitor says why and follows the board instead (channel-check.ts).
  */
-export function channelServer(options: { version: string; send: (message: Out) => void }): ChannelServer {
+export function channelServer(options: { version: string; send: (message: Out) => void; takeOver?: (needed: number) => void }): ChannelServer {
   const env = process.env;
   const on = env.INBOX_CHANNEL === "on";
   const statusFile = env.INBOX_CHANNEL_STATUS;
@@ -301,6 +304,7 @@ export function channelServer(options: { version: string; send: (message: Out) =
       if (!Array.isArray(parsed)) {
         // The stream's own word on a lane: down, back, update-required.
         const said = parsed as { kind?: string; board?: string; text?: string };
+        if (said.kind === "update-required") return deaf(said.board ?? "", said.text ?? "");
         if (said.text) options.send({ jsonrpc: "2.0", method: CHANNEL, params: { content: said.text, meta: { board: said.board ?? "", type: said.kind ?? "stream" } } });
         return;
       }
@@ -309,6 +313,14 @@ export function channelServer(options: { version: string; send: (message: Out) =
         push(brief);
       }
     });
+  };
+  // A board that needs a newer CLI than this process: the one on disk takes over (serveChannel), once per contract. Until
+  // then the session hears nothing of that board, which it is told when no newer CLI comes.
+  let needed = 0;
+  const late: { timer: ReturnType<typeof setTimeout>; say: (then: string) => void }[] = [];
+  const deaf = (board: string, why: string) => {
+    const say = (then: string) => options.send({ jsonrpc: "2.0", method: CHANNEL, params: { content: `You no longer hear ${board}: nothing from it reaches this session. ${why}. ${then}`, meta: { board, type: "update-required" } } });
+    late.push({ say, timer: setTimeout(say, TAKE_OVER_MS, "This channel then goes on by itself.") });
   };
   const start = () => {
     if (!on || followed) return;
@@ -326,8 +338,27 @@ export function channelServer(options: { version: string; send: (message: Out) =
       // What already waits on the agent first, once a session (AUI-451), as the monitor's stream starts.
       open: true,
       identity: identityOf(envSession(env), env),
+      updated: async (wants, signal) => {
+        needed = wants ?? CLI_CONTRACT + 1;
+        if (options.takeOver && Number(env.INBOX_CHANNEL_CONTRACT ?? 0) < needed) {
+          startUpdate({ force: true });
+          if ((await waitForUpdate(needed, signal)) || signal.aborted) return !signal.aborted;
+        }
+        await queue;
+        for (const { timer, say } of late.splice(0)) clearTimeout(timer), say("Then restart this session.");
+        return false;
+      },
     }).then(
-      () => queue,
+      async (ended) => {
+        await queue;
+        for (const { timer } of late) clearTimeout(timer);
+        if (ended !== "restart") return;
+        // What it holds goes out first: the new one reads on from the place the stream kept.
+        controller.abort();
+        gate.end();
+        await relay.end();
+        options.takeOver!(needed);
+      },
       (error: unknown) => {
         process.stderr.write(`${cmd("channel")}: ${printable(error instanceof Error ? error.message : String(error))}\n`);
       },
@@ -390,13 +421,37 @@ export function channelServer(options: { version: string; send: (message: Out) =
   };
 }
 
+/** How long a channel its board refuses waits for a newer CLI before it says that it hears nothing. */
+const TAKE_OVER_MS = 30_000;
 /** How long after the client's `initialized` the stream starts (Claude Code registers its channel listener after it). Start-up only. */
 const START_MS = 1500;
 
 export async function serveChannel(version: string): Promise<void> {
   if (process.env.INBOX_CHANNEL !== "on" || (process.env.BOARD_AGENT ?? "") !== (process.env.ALTO_AGENT ?? "")) return void process.stderr.write(`${cmd("channel")}: INBOX_CHANNEL isn't on, so it follows nothing (${cmd("agent")} --channels sets it).\n`);
-  const server = channelServer({ version, send: (message) => void process.stdout.write(`${JSON.stringify(message)}\n`) });
-  const end = () => void server.stop().finally(() => process.exit(0));
+  const send = (message: Out) => void process.stdout.write(`${JSON.stringify(message)}\n`);
+  // The CLI on disk in this one's place: it hears Claude Code's greeting again (its answer is dropped, the first one
+  // stands), then every line goes through it.
+  const greeting: string[] = [];
+  let next: ChildProcess | undefined;
+  const takeOver = (needed: number) => {
+    const child = (next = spawn(process.execPath, process.argv.slice(1), { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, INBOX_CHANNEL_CONTRACT: String(needed) } }));
+    const { id } = JSON.parse(greeting[0]!) as Request;
+    let first = true;
+    createInterface({ input: child.stdout! }).on("line", (line) => {
+      if (first && line.startsWith("{") && line.includes(`"id":${JSON.stringify(id)},"result"`)) first = false;
+      else process.stdout.write(`${line}\n`);
+    });
+    child.stdin!.on("error", () => {});
+    child.stdin!.write(`${greeting.join("\n")}\n`);
+    const gone = () => {
+      if (!next) return;
+      next = undefined;
+      send({ jsonrpc: "2.0", method: CHANNEL, params: { content: "This session no longer hears its inboxes: their channel ended. Restart this session.", meta: { board: "", type: "down" } } });
+    };
+    child.once("close", gone).once("error", gone);
+  };
+  const server = channelServer({ version, send, takeOver });
+  const end = () => void server.stop().finally(() => (next?.kill(), process.exit(0)));
   process.once("SIGTERM", end);
   process.once("SIGINT", end);
   const input = createInterface({ input: process.stdin });
@@ -409,9 +464,15 @@ export async function serveChannel(version: string): Promise<void> {
       process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`);
       continue;
     }
+    if (next) {
+      next.stdin!.write(`${line}\n`);
+      continue;
+    }
+    if (request.method === "initialize" || request.method === "notifications/initialized") greeting.push(line);
     // Each in turn would hold a notification behind a slow tool call: answered as they come.
     void server.handle(request).then((response) => response && process.stdout.write(`${JSON.stringify(response)}\n`));
   }
   // Claude Code closed stdin: the session ended.
+  if (next) next.removeAllListeners("close").stdin!.end();
   await server.stop();
 }
