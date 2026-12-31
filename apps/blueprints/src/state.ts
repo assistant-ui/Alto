@@ -85,7 +85,11 @@ let offered: Rule | undefined;
 export function sendRule(blueprint: string, sent: Rule | undefined) {
   const kept = () => own.kept<Rule>(ruleKey(blueprint));
   if (kept()?.text === sent?.text) keepRule(blueprint);
-  return () => void (kept() ?? keepRule(blueprint, sent));
+  return () => {
+    if (!kept()) keepRule(blueprint, sent);
+    // Its blueprint opened again meanwhile: it is back in its field there, unless another one is being written.
+    if (shown?.name === "blueprint" && shown.page.id === blueprint && !shown.rule?.text.trim() && kept()) setShown(withKept({ ...shown, rule: undefined }));
+  };
 }
 
 /** A note typed on a hunch and not saved, by its review and `at` (noteOf). Nobody typed one that is `carried`, from the answer before, or `replaced`, saved with this answer until the other one was given: a note saved with this answer since comes first. */
