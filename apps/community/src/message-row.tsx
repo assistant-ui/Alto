@@ -3,7 +3,7 @@ import { ago } from "alto-ui/ago";
 import { dayOf } from "alto-ui/by-day";
 import { Avatar, IconButton, Item, LearnMore, Menu, TextReveal } from "alto-ui/kit";
 import { Markdown } from "alto-ui/markdown";
-import { useState, type ReactNode } from "react";
+import { memo, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { quoted, type Message, type Thread } from "../shared/community";
 import { EVERYONE } from "../shared/mentions";
 import { AgentFace } from "./agents";
@@ -12,9 +12,11 @@ import { replies } from "./forum";
 import { markMentions } from "./mentions";
 import { ReactButton, Reactions, useReactions } from "./reactions";
 
+const timeOf = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
 /** "3:41 PM" today, "Yesterday 3:41 PM", or a date and time such as "Mar 3, 2025, 3:41 PM". */
 export function when(at: number): string {
-  const time = new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const time = timeOf(at);
   const day = dayOf(at);
   if (day === "Today") return time;
   if (day === "Yesterday") return `${day} ${time}`;
@@ -58,7 +60,12 @@ export function MessageRow({ m, run, apart, name, image, me, canWrite, canReply,
   children?: ReactNode;
 }) {
   const mine = m.author === me;
+  // Every row is drawn as a message comes, and a date is slow to write: once a day will do.
+  const today = new Date().toDateString();
+  const said = useMemo(() => (run ? timeOf : when)(m.at), [run, m.at, today]);
   const { shown, toggle } = useReactions(m.reactions, me, onReact);
+  const acts = useRef<Acts>(null!);
+  acts.current = { onReact: (emoji) => toggle(emoji, true), onReply, onThread, onEdit, onCopy, onPin, onDelete };
   // Kept from the row's first render: the page lets the welcome come in only once.
   const [revealing] = useState(reveal);
   const body = m.deleted ? <p className="message-gone">Message deleted</p> : <Markdown text={m.text} rehype={m.mentions && [markMentions(m.mentions)]} />;
@@ -72,13 +79,13 @@ export function MessageRow({ m, run, apart, name, image, me, canWrite, canReply,
           <span>{quoted(m.reply)}</span>
         </button>
       )}
-      <div className="message-side">{run ? <time className="message-time-short">{new Date(m.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</time> : m.authorKind === "agent" ? <AgentFace name={name} size={32} /> : <Avatar name={name} image={image} size={32} />}</div>
+      <div className="message-side">{run ? <time className="message-time-short">{said}</time> : m.authorKind === "agent" ? <AgentFace name={name} size={32} /> : <Avatar name={name} image={image} size={32} />}</div>
       <div className="message-main">
         {!run && (
           <div className="message-head">
             <b>{name}</b>
             {m.authorKind === "agent" && <span className="tag">Agent</span>}
-            <time>{when(m.at)}</time>
+            <time>{said}</time>
             {pinned && <small>Pinned</small>}
           </div>
         )}
@@ -99,38 +106,45 @@ export function MessageRow({ m, run, apart, name, image, me, canWrite, canReply,
         )}
         {children}
       </div>
-      {!m.deleted && !editing && (
-        <div className="message-tools pill">
-          {canWrite && <ReactButton onPick={(emoji) => toggle(emoji, true)} />}
-          {canReply && <IconButton icon={ArrowTurnBackwardIcon} label="Reply" onClick={onReply} />}
-          {onThread && <IconButton icon={BubbleChatIcon} label={thread ? "Open thread" : "Start a thread"} onClick={onThread} />}
-          <Menu label="Message" align="end" trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}>
-            {mine && (
-              <Item icon={PencilEdit02Icon} onSelect={onEdit}>
-                Edit
-              </Item>
-            )}
-            {m.text && (
-              <Item icon={Copy01Icon} onSelect={onCopy}>
-                Copy text
-              </Item>
-            )}
-            {isAdmin && onPin && (
-              <Item icon={pinned ? PinOffIcon : PinIcon} onSelect={() => onPin(!pinned)}>
-                {pinned ? "Unpin" : "Pin"}
-              </Item>
-            )}
-            {(mine || isAdmin) && (
-              <Item icon={Delete02Icon} danger onSelect={onDelete}>
-                Delete
-              </Item>
-            )}
-          </Menu>
-        </div>
-      )}
+      {!m.deleted && !editing && <Tools acts={acts} canReact={canWrite} canReply={canReply} canThread={!!onThread} hasThread={!!thread} canEdit={mine} canCopy={!!m.text} canPin={isAdmin && !!onPin} pinned={pinned} canDelete={mine || isAdmin} />}
     </li>
   );
 }
+
+type Acts = { onReact: (emoji: string) => void; onReply: () => void; onThread?: () => void; onEdit: () => void; onCopy: () => void; onPin?: (on: boolean) => void; onDelete: () => void };
+
+/** What a message's row offers to do. Its menu and tips are most of what a row costs to draw, so it isn't drawn again with every message that comes: `acts` holds what to call by then. */
+const Tools = memo(function Tools({ acts, canReact, canReply, canThread, hasThread, canEdit, canCopy, canPin, pinned, canDelete }: { acts: RefObject<Acts>; canReact: boolean; canReply: boolean; canThread: boolean; hasThread: boolean; canEdit: boolean; canCopy: boolean; canPin: boolean; pinned: boolean; canDelete: boolean }) {
+  return (
+    <div className="message-tools pill">
+      {canReact && <ReactButton onPick={(emoji) => acts.current.onReact(emoji)} />}
+      {canReply && <IconButton icon={ArrowTurnBackwardIcon} label="Reply" onClick={() => acts.current.onReply()} />}
+      {canThread && <IconButton icon={BubbleChatIcon} label={hasThread ? "Open thread" : "Start a thread"} onClick={() => acts.current.onThread?.()} />}
+      <Menu label="Message" align="end" trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}>
+        {canEdit && (
+          <Item icon={PencilEdit02Icon} onSelect={() => acts.current.onEdit()}>
+            Edit
+          </Item>
+        )}
+        {canCopy && (
+          <Item icon={Copy01Icon} onSelect={() => acts.current.onCopy()}>
+            Copy text
+          </Item>
+        )}
+        {canPin && (
+          <Item icon={pinned ? PinOffIcon : PinIcon} onSelect={() => acts.current.onPin?.(!pinned)}>
+            {pinned ? "Unpin" : "Pin"}
+          </Item>
+        )}
+        {canDelete && (
+          <Item icon={Delete02Icon} danger onSelect={() => acts.current.onDelete()}>
+            Delete
+          </Item>
+        )}
+      </Menu>
+    </div>
+  );
+});
 
 /** A message still on its way, or failed to send, shown under the stream's newest. */
 export function PendingRow({ p, name, image, files, onRetry }: { p: Pending; name: string; image?: string; files?: ReactNode; onRetry: (p: Pending) => void }) {
