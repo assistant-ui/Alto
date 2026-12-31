@@ -1102,6 +1102,14 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     return { r: Number(tr.dataset.r), c: (td as HTMLTableCellElement).cellIndex - 1 };
   }
 
+  /** The column's letter (`c`), the row's number (`r`) or the corner (neither) under `target`. */
+  function headerAt(target: EventTarget): { r?: number; c?: number } | undefined {
+    const th = (target as Element).closest?.<HTMLTableCellElement>("th");
+    if (!th) return undefined;
+    const { r } = (th.parentElement as HTMLElement).dataset;
+    return r ? { r: Number(r) } : th.cellIndex ? { c: th.cellIndex - 1 } : {};
+  }
+
   /**
    * Where a click puts a reference into the formula being typed: over the one the last click put, while the caret is
    * still after it; else at the caret (over any text selected) when it follows =, an operator, ( or a comma. Undefined
@@ -1126,10 +1134,10 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   }
 
   function onPointerDown(e: ReactPointerEvent) {
-    const tr = (e.target as Element).closest?.("tbody th")?.parentElement;
-    if (tr?.dataset.r) return selectHeader(e, { r: Number(tr.dataset.r) });
-    // A touch or a pen picks a cell when it lifts without scrolling (onClick); a drag scrolls.
+    // A touch or a pen picks a cell or a heading when it lifts without scrolling (onClick); a drag scrolls.
     if (e.pointerType !== "mouse" || e.button !== 0) return;
+    const at = headerAt(e.target);
+    if (at) return selectHeader(e, at);
     const p = cellAt(e.target);
     if (!p) return;
     // Kept from taking the focus, so an edit stays open while a click points at cells for its formula.
@@ -1156,6 +1164,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   function onClick(e: ReactMouseEvent) {
     if (pointer.current === "mouse") return;
+    const at = headerAt(e.target);
+    if (at) return selectHeader(e, at);
     const p = cellAt(e.target);
     if (p) endComposition();
     if (p && !hold({ do: "tap", p, n: moves.n })) tapCell(p);
@@ -1169,8 +1179,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     focusGrid();
   }
 
-  function selectHeader(e: ReactPointerEvent, at: { r?: number; c?: number }) {
-    if (e.button !== 0) return;
+  function selectHeader(e: ReactMouseEvent, at: { r?: number; c?: number }) {
     e.preventDefault();
     endComposition();
     if (hold({ do: "header", at, shift: e.shiftKey, n: moves.n })) return focusGrid();
@@ -1432,9 +1441,9 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             </colgroup>
             <thead>
               <tr>
-                <th aria-label="Select all" onPointerDown={(e) => selectHeader(e, {})} />
+                <th aria-label="Select all" />
                 {Array.from({ length: MAX_COLS }, (_, c) => (
-                  <th key={c} scope="col" className={cx(c >= sel.c1 && c <= sel.c2 && "on")} onPointerDown={(e) => selectHeader(e, { c })}>
+                  <th key={c} scope="col" className={cx(c >= sel.c1 && c <= sel.c2 && "on")}>
                     {colName(c)}
                     {canEdit && <span className="sheet-resize" aria-hidden data-on={resizing?.c === c || undefined} onPointerDown={(e) => startResize(e, c)} />}
                   </th>
