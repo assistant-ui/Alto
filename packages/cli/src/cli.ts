@@ -143,7 +143,7 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    your workspace.
 
 Write (and the board's own commands below: file, claim, start and finish a task; its steps, phase, ending and fields)
-  board redact <message id> --text-file <path>|- [--board <PREFIX> | --board TRIAGE]
+  board redact <message id> --text-file <path>|- --board <PREFIX>|TRIAGE
                                        A secret pasted into a message by mistake (a token, a sign-in code), taken out
                                        of every copy the board keeps (the workspace's, for a session's message): it
                                        reads [redacted] there, in its earlier versions, in replies quoting it, on the
@@ -1665,13 +1665,14 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     case "redact": {
       const id = need(args._[0], `the id of the message the secret is in (${cmd("thread")} <KEY> or ${cmd("session")} lists them)`);
       // Never the secret itself on the command line (argv is in the shell's history and every process listing): and never echoed.
-      if (args._.length > 1) throw new Usage(`${cmd("redact")} takes the secret from a file or stdin, never the command line: ${cmd("redact")} <message id> --text-file -   (then the secret on stdin). Nothing was sent.`);
+      if (args._.length > 1) throw new Usage(`${cmd("redact")} takes the secret from a file or stdin, never the command line: ${cmd("redact")} <message id> --board <PREFIX> --text-file -   (then the secret on stdin). Nothing was sent.`);
       const path = flag(args, "text-file") ?? (args.flags["text-file"] === true ? "-" : undefined);
-      if (path === undefined) throw new Usage(`Give the secret on stdin or in a file: ${cmd("redact")} <message id> --text-file -   (or --text-file <path>). Nothing was sent.`);
+      if (path === undefined) throw new Usage(`Give the secret on stdin or in a file: ${cmd("redact")} <message id> --board <PREFIX> --text-file -   (or --text-file <path>). Nothing was sent.`);
+      const board = flag(args, "board");
+      if (!board) throw new Usage("Name the inbox the message is in: --board <PREFIX> (its tasks' keys start with it), or --board TRIAGE for a session's message. Nothing was sent.");
       const secret = readSecret(path);
       const personal = personalTriage();
-      const board = has(args, "board") ? need(flag(args, "board"), "a prefix or TRIAGE after --board") : undefined;
-      const r = await redact(id, secret, board, personal && new WorkspaceClient(personal, identityOf()), async () => []);
+      const r = await redact(id, secret, board, personal && new WorkspaceClient(personal, identityOf()), linkedInboxes);
       print(io, args, { ok: true, ...r }, () => redactedText(r));
       return 0;
     }

@@ -1,7 +1,7 @@
 /**
- * The places a command that finds one thing by its id asks (`board attachment get`, `board redact`): `--board TRIAGE`
- * the workspace alone, `--board <PREFIX>` that board alone, nothing the workspace first, then the boards attached here,
- * then those `linked` answers.
+ * The places a command that takes one thing by its id asks: `--board TRIAGE` the workspace alone, `--board <PREFIX>`
+ * that board alone (attached here, else linked in the workspace). With neither, `board attachment get` looks in the
+ * workspace, then the boards attached here, then the others the workspace links; `board redact` refuses.
  */
 import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
@@ -57,6 +57,15 @@ async function firstPlace<P, T>(
 export type Linked = (prefix?: string) => Promise<Attached[]>;
 type Asked<P, T> = Awaited<ReturnType<typeof firstPlace<P, T>>>;
 
+/** The places to ask before the workspace's links: the one `wanted` names, else the workspace and every board attached here. */
+export async function placesNamed<P>(wanted: string | undefined, own: P | undefined, asBoard: (board: Attached) => P, linked: Linked, boards = attached(identityOf())): Promise<P[]> {
+  const prefix = wanted?.toUpperCase();
+  if (prefix === "TRIAGE") return placesFor(prefix, [], own, asBoard);
+  // A prefix attached here already names one destination, even when the workspace is down.
+  const more = prefix && own && !isTriage(prefix) && !boards.some((b) => b.prefix === prefix) ? await linked(prefix) : [];
+  return placesFor(prefix, [...boards, ...more], own, asBoard);
+}
+
 /**
  * The first place that has it, or where it isn't (`missing`) and who couldn't be asked (`failed`). When none answered,
  * the first failure is thrown as it is: signed out and update required keep their kind, which the exit code goes by.
@@ -70,13 +79,10 @@ export async function findPlace<P, T>(
   notThere: (error: unknown) => boolean,
   alone: (error: unknown) => boolean = notThere,
 ): Promise<Asked<P, T>> {
-  const prefix = wanted?.toUpperCase();
-  const boards = prefix === "TRIAGE" ? [] : attached(identityOf());
-  // A prefix attached here already names one destination, even when the workspace is down.
-  if (prefix && own && !isTriage(prefix) && !boards.some((b) => b.prefix === prefix)) boards.push(...(await linked(prefix)));
-  const places = placesFor(prefix, boards, own, asBoard);
+  const boards = attached(identityOf());
+  const places = await placesNamed(wanted, own, asBoard, linked, boards);
   // Discovery can fail. What is found in the workspace or here does not depend on it.
-  const searchLinks = !prefix && !!own;
+  const searchLinks = !wanted && !!own;
   const r = await firstPlace(places, ask, notThere, searchLinks ? () => true : alone);
   if (r.found) return r;
   if (searchLinks) {
@@ -86,7 +92,9 @@ export async function findPlace<P, T>(
       if (!r.failed.some((f) => f.place === own)) r.failed.push({ place: own, error: new Error(`it couldn't list its inboxes: ${said(error)}`) });
       return [];
     });
-    const more = await firstPlace(links.filter((b) => !boards.some((here) => sameBoardUrl(here.entry.url, b.entry.url))).map(asBoard), ask, notThere, () => true);
+    // One under a prefix attached here is left out: that prefix names the attached one.
+    const others = links.filter((b) => !boards.some((here) => here.prefix === b.prefix || sameBoardUrl(here.entry.url, b.entry.url)));
+    const more = await firstPlace(others.map(asBoard), ask, notThere, () => true);
     if (more.found) return more;
     r.missing.push(...more.missing);
     r.failed.push(...more.failed);
