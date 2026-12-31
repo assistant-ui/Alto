@@ -161,7 +161,7 @@ export function messageCommands({
       const had = file.store.message(id);
       if (had) {
         // Sent again after a lost answer, unless it says something else. Once edited or deleted, its first words are gone and can't tell.
-        const again = (had.thread ?? had.channel) === stream && had.author === me.id && (had.editedAt || had.deleted || had.text === words(raw, !!had.files));
+        const again = (had.thread ?? had.channel) === stream && had.author === me.id && had.replyTo === (replyTo ?? undefined) && (had.editedAt || had.deleted || had.text === words(raw, !!had.files));
         return again ? { id } : reject("That id is another message's. Send a new one.", "taken");
       }
       if (c.forum && !thread) reject(`#${c.name} is a forum: it takes posts, and messages in them (thread).`, "forum");
