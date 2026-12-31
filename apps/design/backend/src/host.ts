@@ -10,6 +10,7 @@ import { parseSource, prepare, syntax } from "../../shared/jsx";
 import { editable } from "../../shared/jsx-serialize";
 import { importedBoard } from "../../shared/paper-layout";
 import { exportJsx } from "../../shared/output";
+import { sent } from "../../shared/snapshot";
 import { Store, sheet, type Atomic, type Change, type PageEdit, type Receipt } from "./store";
 import { fromTable } from "alto-ui/from-table";
 
@@ -60,7 +61,7 @@ const host = resource((store: Store) => {
       mounted.delete(key);
     }
     for (const p of state.pages) if (visible.has(p.id) && mounted.get(p.id) !== p.slot) {
-      host.mount("default", { slot: p.slot, doc: store.snapshot(p) }, { key: [p.id] });
+      host.mount("default", { slot: p.slot, doc: sent(store.snapshot(p)) }, { key: [p.id] });
       mounted.set(p.id, p.slot);
     }
   }
