@@ -32,7 +32,7 @@ import { SignedOut, bearer, forgetToken, isLoopback } from "../auth.ts";
 import { RESTARTING, Refused, WRITE_RETRY_MS } from "../client.ts";
 import { configDir, readJson, writeJson, type BoardEntry } from "../config.ts";
 import { savedName, sentAs } from "../file-name.ts";
-import { callersMistake } from "../exit.ts";
+import { callersMistake, inconclusive } from "../exit.ts";
 import type { Out } from "../host.ts";
 import type { FileEntry } from "../surface.ts";
 import { isTriage } from "../text.ts";
@@ -206,7 +206,7 @@ async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "n
       const status = restart ? undefined : (error as { status?: unknown })?.status;
       const words = (error instanceof Error ? error.message : String(error)).replace(/^Error POSTing to endpoint: ?/, "").slice(0, 200);
       // A 4xx did nothing, but an earlier try whose answer was lost may have.
-      if (client && !lost && typeof status === "number" && status >= 400 && status < 500) throw new Error(`${file.command} refused the call (HTTP ${status}${words && `: ${words}`}), so nothing was done.`);
+      if (client && !lost && typeof status === "number" && status >= 400 && !inconclusive(status)) throw new Error(`${file.command} refused the call (HTTP ${status}${words && `: ${words}`}), so nothing was done.`);
       // Any other HTTP answer (a 500) comes again just the same: said at once.
       answered = typeof status === "number";
       if (client) lost = new Error(`${file.command} didn't answer (${restart ? `HTTP ${restart.status}` : status !== undefined ? `HTTP ${status}${words && `: ${words}`}` : words}), so this may or may not have happened. Check before doing it again.`);

@@ -27,6 +27,7 @@ import { dirname, join } from "node:path";
 import { cli, defaultCredentialsFile } from "aui-auth/cli";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import { edition } from "./edition.ts";
+import { inconclusive } from "./exit.ts";
 import { shellWord } from "./shell.ts";
 
 const REFRESH_BEFORE_MS = 5 * 60_000;
@@ -81,9 +82,9 @@ export function tokenRoute(url: string): string {
   return `${at >= 0 ? url.slice(0, at) : hostOf(url)}${CLI_PATH}token`;
 }
 
-/** Whether a server gave no answer: a rejected fetch, or a status that says nothing of what was asked (a 5xx, 408, 425 or 429). */
+/** Whether a server gave no answer: a rejected fetch, or a status that says nothing of what was asked (exit.ts inconclusive). */
 const noAnswer = (response: Error | Response): response is Error | (Response & { ok: false }) =>
-  response instanceof Error || response.status >= 500 || [408, 425, 429].includes(response.status);
+  response instanceof Error || inconclusive(response.status);
 
 /**
  * The issuer a host names (RFC 9728), or the host itself when it names none. Checked again at each sign-in, which stops
