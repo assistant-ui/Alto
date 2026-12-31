@@ -1,46 +1,63 @@
 <!doctype html>
 <title>Entries</title>
-<main style="max-width: 560px; margin: 72px auto; padding: 16px">
-  <p></p>
-  <div style="max-height: 280px"></div>
-  <button class="outline-btn">Next entry</button>
-  <p><output></output></p>
+<body style="overflow: auto">
+<main style="max-width: 720px; margin: 72px auto; padding: 16px">
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px">
+    <section><p></p><div style="height: 96px; max-height: 280px"></div><output></output></section>
+    <section><p></p><div style="height: 96px; max-height: 280px"></div><output></output></section>
+  </div>
+  <button class="outline-btn" style="margin-top: 16px">Next entries</button>
 </main>
 <script type="module">
   import "alto-ui/kit.css";
   import { alto } from "@alto-os/sdk";
 
-  const slot = document.querySelector("div");
-  const answer = document.querySelector("output");
   // Fixtures. In an inbox both identities come from trusted records outside the entry's JSON.
   const myAgent = "agent-1";
   const entries = [
-    { author: "agent-1", data: { id: "c_12", name: "Wrong name" } },
-    { author: "agent-1", data: { id: "c_25" } },
-    { author: "agent-1", data: { id: "missing" } },
-    { author: "agent-2", data: { id: "c_12" } },
+    { author: "agent-1", kind: "candidate", data: { id: "c_12", name: "Wrong name" } },
+    { author: "agent-1", kind: "candidate", data: { id: "c_25" } },
+    { author: "agent-1", kind: "candidate", data: { id: "missing" } },
+    { author: "agent-1", kind: "role", data: { id: "r_1" } },
+    { author: "agent-2", kind: "candidate", data: { id: "c_12" } },
   ];
+
+  const columns = Array.from(document.querySelectorAll("section"), section => {
+    const slot = section.querySelector("div");
+    const answer = section.querySelector("output");
+    let view, current;
+    return entry => {
+      const own = entry?.author === myAgent;
+      if (!own || entry.kind !== current?.kind) {
+        view?.remove();
+        view = undefined;
+      }
+      current = entry;
+      section.hidden = !entry;
+      answer.textContent = "";
+      if (!entry) return;
+      const { kind, data } = entry;
+      section.querySelector("p").textContent = "Review " + kind + " " + data.id + ".";
+      slot.hidden = !own;
+      if (!own) return;
+      if (view) return view.update(data);
+      view = alto.embedData(slot, { kind: "alto-os.com/" + kind, data }, {
+        onAnswer(result, { app, kind: reply, says }) {
+          if (!current || result?.id !== current.data.id) return;
+          const valid = kind === "candidate"
+            ? reply === "alto-os.com/hiring-step" && result.step === "interview"
+            : reply === "alto-os.com/role-state" && result.state === "paused";
+          if (valid) answer.textContent = app.name + " said “" + says + "”";
+        },
+      });
+    };
+  });
   let index = 0;
-  let view;
-  function show() {
-    const { author, data } = entries[index];
-    document.querySelector("p").textContent = "Review candidate " + data.id + " for an interview.";
-    answer.textContent = "";
-    slot.hidden = author !== myAgent;
-    if (author !== myAgent) {
-      view?.remove();
-      view = undefined;
-    } else if (view) view.update(data);
-    else view = alto.embedData(slot, { kind: "alto-os.com/candidate", data }, {
-      onAnswer(result, { app, kind, says }) {
-        if (kind === "alto-os.com/hiring-step" && result?.id === entries[index].data.id && result.step === "interview")
-          answer.textContent = app.name + " said “" + says + "”";
-      },
-    });
+  function next() {
+    columns.forEach((show, i) => show(entries[index + i]));
+    index += columns.length;
+    if (index >= entries.length) index = 0;
   }
-  document.querySelector("button").onclick = () => {
-    index = (index + 1) % entries.length;
-    show();
-  };
-  show();
+  document.querySelector("button").onclick = next;
+  next();
 </script>

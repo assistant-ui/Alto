@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "required": ["id", "state", "says"],
+  "properties": {
+    "id": { "type": "string" },
+    "state": { "const": "paused" },
+    "says": { "type": "string", "minLength": 1, "maxLength": 120 }
+  }
+}

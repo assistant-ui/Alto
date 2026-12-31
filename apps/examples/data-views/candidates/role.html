@@ -1,0 +1,22 @@
+<!doctype html>
+<title>Candidates</title>
+<main style="padding: 16px">
+  <div>Open a role from Entries.</div>
+  <button class="solid-btn">Pause role</button>
+</main>
+<script type="module">
+  import { onRecord } from "../view.js";
+
+  onRecord("role", (record, role) => {
+    record.textContent = role.title + " · " + role.state;
+    if (role.state === "paused") return;
+    const list = document.createElement("ul");
+    for (const name of role.people) {
+      const row = document.createElement("li");
+      row.textContent = name;
+      list.append(row);
+    }
+    record.append(list);
+    return { method: "pause", says: "Paused: " + role.title };
+  });
+</script>
