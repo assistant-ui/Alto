@@ -59,7 +59,7 @@ Connect the assistant you already use to a file. It works in there beside you, t
     text: `Pages is a page of writing per file. This page is the guide: everything the app does, in one place. It is a page like any other, so try things out right here.
 ## Writing
 Click anywhere and type. **Enter** starts a new block: a paragraph, a heading, a row of a list, a quote, a code block, a sandbox, a table or a divider.
-- Type \`/\` for commands: a menu of every kind of block in its sections, with Ask Pages, a new subpage, a link to another of your pages and Templates at its top.
+- Type \`/\` for commands: a menu of every kind of block in its sections, with Ask Alto, a new subpage, a link to another of your pages and Templates at its top.
 - Type \`@\` to tag someone the page is shared with, to add a date, or to link to a page, a file, an app or a chat by its name.
 - Markdown works as you type. At the start of a line, then a space: \`#\` for a heading, \`-\` for a bullet, \`1.\` for a number, \`[ ]\` for a to-do, \`>\` for a quote. Three backticks make a code block and \`---\` a divider.
 - Select some words and a bar appears: **bold**, *italic*, <u>underline</u>, ~~strikethrough~~, ==highlight==, \`code\` and [links](https://alto-os.com), and the letter **A** gives them <color blue>a color</color> or <bg green>a ground</bg>.
@@ -259,10 +259,10 @@ Drag from the empty space beside the page to draw a band over several blocks. Th
 An empty page offers **Templates** and **Import**. Each template is shown as the page it makes. On an empty page a template fills that page; on a page with writing it opens a new one. Typing \`/templates\` opens them too.
 ## App info
 The app's icon at the bottom left opens App info: what Pages is, who it is by, what it may use and where its updates come from.
-## Ask Pages
-Choose the **eyes at the bottom right** to ask about this page. If you can edit it, try “Turn this list into a table.” Everyone on the page sees the change. Viewers can ask questions.
+## Ask Alto
+Choose the **eyes at the bottom right** to ask Alto's assistant about this page. Alto asks once whether it may work here. If you can edit it, try “Turn this list into a table.” Everyone on the page sees the change. Viewers can ask questions.
 Select some words to show what you mean by “this”. Your AI provider can still receive the whole page, including code and comments, even resolved ones. The provider charges for use.
-Type \`@\` or press **+** to mention someone or include a file, page, app or chat.
+In its box, type \`@\` or press **+** to include a file, app or chat.
 ## Together
 You can see each other type. Pages combines edits to different parts of a paragraph. If you both rewrite the same words, you may see two versions, one below the other. Agree on the wording and delete the extra line. An agent can replace a whole block at once.
 ## Every command
