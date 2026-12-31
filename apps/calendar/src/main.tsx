@@ -1,16 +1,14 @@
 // Calendar's page: today's events and the next two weeks', from this app's LiveWorker, called straight from this page, which
 // reads your Google Calendar through its publisher's Google OAuth client or your own; this page never sees a token.
 // Sign in with Google is the host's (liveWorker.oauth(googleCalendar)), as Mail's is. Read-only.
-// Mount the kit only on the calendar. The shared Google sign-in form still needs its own styles.
-import kit from "alto-ui/kit.css?inline";
 import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { AppName } from "alto-ui/app-name";
 import { showMarks } from "alto-ui/hidden-marks";
-import { Bar, ErrorLine, Fold } from "alto-ui/kit";
+import { ErrorLine, Fold } from "alto-ui/kit";
 import { errorText } from "alto-ui/error-text";
 import { onPageBack } from "alto-ui/on-page-away";
-import { openGoogleApp } from "../../shared/google/sign-in";
+import { GoogleBar, openGoogleApp } from "../../shared/google/sign-in";
 import { googleCalendar } from "../../shared/google/clients";
 import { callDirect, problemOf, type Problem } from "../../shared/direct";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -207,7 +205,7 @@ function Events({ worker }: { worker: LiveWorker }) {
         </section>
       ))}
       {more ? (
-        <p>Calendar lists the first {events.length} events of the next {DAYS} days. Google Calendar has the rest.</p>
+        <p><AppName /> lists the first {events.length} events of the next {DAYS} days. Google Calendar has the rest.</p>
       ) : (
         byDay.size === 1 && <p>Nothing else in the next {DAYS} days.</p>
       )}
@@ -220,21 +218,17 @@ function Events({ worker }: { worker: LiveWorker }) {
 void openGoogleApp<Status>({
   client: googleCalendar,
   words: { app: "Calendar", service: "Google Calendar", api: "Google Calendar API", scope: "calendar.readonly", yours: "your calendar" },
-  description: "Calendar shows your primary Google Calendar's events, read-only. It never creates, edits or RSVPs to events.",
+  description: <><AppName /> shows your primary Google Calendar's events, read-only. It never creates, edits or RSVPs to events.</>,
   account: (status) => status.account || undefined,
   content: (worker, { account }, onSettings) => account ? (
     <>
-      <style>{kit}</style>
       <div className="calendar-scroll">
         <main className="calendar-list">
           <Events worker={worker} />
           <p>{account}, primary calendar, read-only.</p>
         </main>
       </div>
-      <Bar
-        left={<h1 className="pill is-words"><img src="/icon.svg" alt="" /><span><AppName /></span></h1>}
-        right={<button className="pill is-words" onClick={onSettings}><span>Account</span></button>}
-      />
+      <GoogleBar action={{ label: "Account", run: onSettings }} />
     </>
   ) : null,
 }).then((app) => createRoot(document.getElementById("root")!).render(app));

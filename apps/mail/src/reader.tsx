@@ -1,18 +1,18 @@
 import type { LiveWorker } from "@alto-os/sdk";
-import { Button } from "alto-ui";
+import { ArrowLeft01Icon, Attachment01Icon } from "@hugeicons/core-free-icons";
 import { ago } from "alto-ui/ago";
 import { shortDay } from "alto-ui/by-day";
 import { Boundary } from "alto-ui/boundary";
 import { errorText } from "alto-ui/error-text";
-import { ErrorLine } from "alto-ui/kit/error-line";
+import { ErrorLine, Icon } from "alto-ui/kit";
 import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { callDirect } from "../../shared/direct";
-import type { InnerMessage, Kept, Late, MailBody, MailMessage, MailPart } from "../backend/src/index";
+import type { InnerMessage, Kept, Late, MailBody, MailMessage, MailPart, MailSummary } from "../backend/src/index";
 import { keptGet, keptPut } from "./kept";
 import { safeMailHtml } from "./safe-html";
 
-export const shortDate = (iso?: string) => {
+const shortDate = (iso?: string) => {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
@@ -23,12 +23,33 @@ export const shortDate = (iso?: string) => {
 };
 const fullDate = (iso?: string) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
 /** "Ann Lee <ann@x.com>" → "Ann Lee". */
-export const nameOf = (from: string) => from.replace(/<[^>]*>/, "").replace(/"/g, "").trim() || from;
+const nameOf = (from: string) => from.replace(/<[^>]*>/, "").replace(/"/g, "").trim() || from;
+
+/** System labels worth a word; a user label's id (Label_123) says nothing, so it isn't shown. */
+const LABEL_NAMES: Record<string, string> = { IMPORTANT: "Important", STARRED: "Starred", CATEGORY_PROMOTIONS: "Promotions", CATEGORY_SOCIAL: "Social", CATEGORY_UPDATES: "Updates", CATEGORY_FORUMS: "Forums", SENT: "Sent", DRAFT: "Draft" };
+
+/** One message in the list, or in a thread where the subject is already above it. */
+export function Row({ m, open, onOpen, inThread }: { m: MailSummary; open: boolean; onOpen: (row: HTMLElement) => void; inThread?: boolean }) {
+  const labels = inThread ? [] : (m.labels ?? []).map((l) => LABEL_NAMES[l]).filter(Boolean);
+  return (
+    <button type="button" className="mail-row" aria-current={open} data-unread={!inThread && m.unread ? "" : undefined} onClick={(e) => onOpen(e.currentTarget)}>
+      <span className="mail-sender">
+        <span>{nameOf(m.from)}</span>
+        <span className="mail-meta">{shortDate(m.date)}</span>
+      </span>
+      {!inThread && <span>{m.subject || "(No subject)"}</span>}
+      <span className="mail-meta">
+        {labels.length > 0 && <span>{labels.join(" · ")}:</span>}
+        {m.snippet}
+      </span>
+    </button>
+  );
+}
 
 // ---- A message's body
 
 /** An email as the text that came with it. */
-const Words = ({ parts }: { parts: OwnWords[] }) => <pre className="whitespace-pre-wrap font-sans text-body">{parts.flatMap((p) => p.text ?? []).join("\n") || "(No text)"}</pre>;
+const Words = ({ parts }: { parts: OwnWords[] }) => <pre className="mail-words">{parts.flatMap((p) => p.text ?? []).join("\n") || "(No text)"}</pre>;
 
 /** Words of the message's own sender. */
 type OwnWords = Exclude<MailPart, { message: InnerMessage }>;
@@ -100,11 +121,11 @@ function MailHtml({ parts }: { parts: OwnWords[] }) {
   }, [parts]);
   return (
     <>
-      {blocked > 0 && <p className="px-1 pb-2 text-meta text-muted-foreground">{blocked === 1 ? "1 image or style wasn't loaded" : `${blocked} images or styles weren't loaded`}, so the sender can't see you opened it.</p>}
-      {tooMuch && <p className="px-1 pb-2 text-meta text-muted-foreground">{words ? "This email" : "A part of this email"} {tooMuch === "words" ? "is too much to draw here, so only its words are shown." : "can't be shown here. Open it in Gmail to see it."}</p>}
+      {blocked > 0 && <p className="mail-meta">{blocked === 1 ? "1 image or style wasn't loaded" : `${blocked} images or styles weren't loaded`}, so the sender can't see you opened it.</p>}
+      {tooMuch && <p className="mail-meta">{words ? "This email" : "A part of this email"} {tooMuch === "words" ? "is too much to draw here, so only its words are shown." : "can't be shown here. Open it in Gmail to see it."}</p>}
       {words && !(tooMuch && words.every((p) => !p.text)) && <Words parts={words} />}
       {/* So tall at most, and it scrolls: no part can push what comes after it out of reach. */}
-      <div ref={ref} hidden={!!words} className="max-h-[20000px] overflow-x-hidden overflow-y-auto rounded-lg border" />
+      <div ref={ref} hidden={!!words} className="mail-html" />
     </>
   );
 }
@@ -130,7 +151,7 @@ function Body({ body, asText, depth = 0 }: { body: MailBody; asText: boolean; de
     return runs.length ? runs : [[]];
   }, [body, asText]);
   return (
-    <div className="flex flex-col gap-3">
+    <div className="mail-body">
       {runs.map((run, i) =>
         !Array.isArray(run) ? (
           <Inside key={i} message={run} asText={asText} depth={depth + 1} />
@@ -145,11 +166,11 @@ function Body({ body, asText, depth = 0 }: { body: MailBody; asText: boolean; de
         ),
       )}
       {body.attachments.length > 0 && (
-        <ul className="text-meta text-muted-foreground">
+        <ul className="mail-meta">
           {body.attachments.map((a, i) => (
             <li key={i}>
-              {a.filename}
-              {a.size ? ` · ${Math.max(1, Math.round(a.size / 1024))} KB` : ""}
+              <Icon name={Attachment01Icon} />
+              <span>{a.filename}{a.size ? ` · ${Math.max(1, Math.round(a.size / 1024))} KB` : ""}</span>
             </li>
           ))}
         </ul>
@@ -167,10 +188,10 @@ const cut = (words = "") => (words.length > 300 ? `${words.slice(0, 300)}…` : 
  */
 function Inside({ message, asText, depth }: { message: InnerMessage; asText: boolean; depth: number }) {
   return (
-    <section aria-label="Message inside this one" className={`border bg-muted py-3 ${depth > 3 ? "border-x-0" : "rounded-lg px-3"}`}>
-      <div className="pb-3 text-meta text-muted-foreground">
+    <section aria-label="Message inside this one" className="mail-inside" data-deep={depth > 3 || undefined}>
+      <div className="mail-meta">
         <p>Message inside this one</p>
-        <p className="text-body text-foreground">{message.from ? `It says it is from ${cut(message.from)}` : "It doesn't say who it is from"}</p>
+        <p className="mail-from">{message.from ? `It says it is from ${cut(message.from)}` : "It doesn't say who it is from"}</p>
         <p>Subject: {cut(message.subject) || "(No subject)"}</p>
         {fullDate(message.date) && <p>{fullDate(message.date)}</p>}
       </div>
@@ -191,11 +212,9 @@ function MessageBody({ message }: { message: MailMessage }) {
   return (
     <div>
       {hasBoth(body.parts) && (
-        <div className="flex justify-end pb-1">
-          <Button variant="ghost" size="sm" onClick={() => setAsText(!asText)}>
-            {asText ? "Show formatted" : "Show plain text"}
-          </Button>
-        </div>
+        <button className="tb mail-format" onClick={() => setAsText(!asText)}>
+          {asText ? "Show formatted" : "Show plain text"}
+        </button>
       )}
       <Body body={body} asText={asText} />
     </div>
@@ -239,18 +258,19 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
   // Nothing at all came: what is shown is this browser's copy.
   const late = shown?.late ?? (problem ? { why: problem } : undefined);
   return (
-    <article ref={page} tabIndex={-1} aria-label="Message" className="min-w-0 flex-1 overflow-y-auto px-gutter pb-10 outline-none [overflow-wrap:anywhere]">
-      <div className="sticky top-0 z-[1] flex items-center gap-2 bg-background py-2 md:hidden">
-        <Button variant="ghost" size="sm" onClick={onBack}>
+    <article ref={page} tabIndex={-1} aria-label="Message" className="mail-reader">
+      <div className="mail-back">
+        <button className="tb" onClick={onBack}>
+          <Icon name={ArrowLeft01Icon} />
           Back
-        </Button>
+        </button>
       </div>
-      {!m && <p role={problem ? "alert" : undefined} className="py-6 text-center text-muted-foreground">{problem ?? "Opening…"}</p>}
+      {!m && <p role={problem ? "alert" : undefined} className="mail-status">{problem ?? "Opening…"}</p>}
       {m && (
         <>
-          <h2 className="pt-4 text-title">{m.subject || "(No subject)"}</h2>
-          <div className="py-3 text-meta text-muted-foreground">
-            <p className="text-body text-foreground">{m.from}</p>
+          <h2>{m.subject || "(No subject)"}</h2>
+          <div className="mail-meta">
+            <p className="mail-from">{m.from}</p>
             {m.to && <p>To {m.to}</p>}
             {m.cc && <p>Cc {m.cc}</p>}
             <p>
@@ -259,7 +279,7 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
               {m.url && (
                 <>
                   {" · "}
-                  <a className="underline underline-offset-2" href={m.url} target="_blank" rel="noopener noreferrer">
+                  <a href={m.url} target="_blank" rel="noopener noreferrer">
                     Open in {m.id.startsWith("microsoft") ? "Outlook" : "Gmail"}
                   </a>
                 </>
@@ -268,24 +288,14 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
           </div>
           <MessageBody key={m.id} message={m} />
           {(m.thread.length > 1 || late) && (
-            <section className="pt-6">
-              <h3 className="pb-1 text-meta font-medium text-muted-foreground">This thread{m.thread.length > 1 && ` (${m.thread.length})`}</h3>
-              {late && <ErrorLine className="text-meta">{late.at ? `Last updated ${ago(late.at)}. ` : "It may have more messages. "}{late.why}</ErrorLine>}
-              {m.thread.length > 1 && m.thread.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className={`block w-full border-b py-2 text-left ${t.id === m.id ? "font-medium" : "hover:bg-muted"}`}
-                  onClick={() => t.id !== m.id && onOpen(t.id)}
-                  aria-current={t.id === m.id}
-                >
-                  <span className="flex gap-2 text-meta">
-                    <span className="min-w-0 flex-1 truncate">{nameOf(t.from)}</span>
-                    <span className="text-muted-foreground">{shortDate(t.date)}</span>
-                  </span>
-                  <span className="block truncate text-meta text-muted-foreground">{t.snippet}</span>
-                </button>
-              ))}
+            <section className="mail-thread">
+              <h3>This thread{m.thread.length > 1 && ` (${m.thread.length})`}</h3>
+              {late && <ErrorLine>{late.at ? `Last updated ${ago(late.at)}. ` : "It may have more messages. "}{late.why}</ErrorLine>}
+              {m.thread.length > 1 && (
+                <div className="card">
+                  {m.thread.map((t) => <Row key={t.id} m={t} inThread open={t.id === m.id} onOpen={() => t.id !== m.id && onOpen(t.id)} />)}
+                </div>
+              )}
             </section>
           )}
         </>

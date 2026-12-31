@@ -3,12 +3,13 @@
 // token: Google sends the code to the host, which hands it to the app's file, which redeems it and keeps the tokens.
 import { CloudError, type LiveWorker, type OAuthClient, type OAuthState } from "@alto-os/sdk";
 import { AppName } from "alto-ui/app-name";
-import { Button, Input } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
-import { ErrorLine } from "alto-ui/kit/error-line";
-import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { Bar, ErrorLine, Icon, TextField } from "alto-ui/kit";
+import { GoogleLogo } from "alto-ui/kit/logos";
+import { useCallback, useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { callDirect, problemOf, type Problem } from "../direct";
 import { openAppFile } from "../open-file";
+import "./sign-in.css";
 
 /** How the app says what it reads. */
 interface GoogleWords {
@@ -36,7 +37,7 @@ const LAST_TRY: Record<OAuthError, (w: GoogleWords) => string> = {
 type GooglePage<Status> = {
   client: GoogleClient;
   words: GoogleWords;
-  description: string;
+  description: ReactElement;
   account: (status: Status) => string | undefined;
   kept?: {
     get(id: string): Promise<Status | undefined>;
@@ -53,31 +54,32 @@ export async function openGoogleApp<Status>(page: GooglePage<Status>) {
   return <App worker={worker} page={page} />;
 }
 
-function Header({ onDone }: { onDone?: () => void }) {
+type Action = { label: string; run: () => void };
+
+export function GoogleBar({ children, action }: { children?: ReactNode; action?: Action }) {
   return (
-    <header className="flex h-bar items-center border-b bg-background px-gutter">
-      <h1 className="text-title"><AppName /></h1>
-      {onDone && (
-        <Button className="ml-auto" variant="ghost" size="sm" onClick={onDone}>
-          Done
-        </Button>
-      )}
-    </header>
+    <Bar
+      left={
+        <>
+          <h1 className="pill is-words"><img src="/icon.svg" alt="" /><span><AppName /></span></h1>
+          {children}
+        </>
+      }
+      right={action && <button className="pill is-words" onClick={action.run}><span>{action.label}</span></button>}
+    />
   );
 }
 
 /** A page of words, with its way on when it's a problem (`action`). */
-function Message({ text, action }: { text: string; action?: { label: string; run: () => void } }) {
+function Message({ text, action }: { text: string; action?: Action }) {
   return (
-    <div className="text-body">
-      <Header />
-      <p className="px-gutter py-6 text-center text-muted-foreground">{text}</p>
-      {action && (
-        <div className="flex justify-center">
-          <Button onClick={action.run}>{action.label}</Button>
-        </div>
-      )}
-    </div>
+    <>
+      <GoogleBar />
+      <main className="alone">
+        <p>{text}</p>
+        {action && <button className="solid-btn" onClick={action.run}>{action.label}</button>}
+      </main>
+    </>
   );
 }
 
@@ -106,13 +108,15 @@ function App<Status>({ worker, page }: { worker: LiveWorker; page: GooglePage<St
   const content = status && page.content(worker, status, () => setSettings(true));
   if (content && !settings) return content;
   return (
-    <div className="text-body">
-      <Header onDone={content ? () => setSettings(false) : undefined} />
-      <main className="mx-auto max-w-2xl px-gutter py-4">
-        <p>{description}</p>
-        <GoogleSetup worker={worker} client={client} words={words} account={status && page.account(status)} problem={problem?.text} onChange={refresh} onSignedOut={kept && (() => kept.clear(worker))} />
+    <>
+      <GoogleBar action={content ? { label: "Done", run: () => setSettings(false) } : undefined} />
+      <main className="google-page">
+        <div className="google-setup">
+          <p>{description}</p>
+          <GoogleSetup worker={worker} client={client} words={words} account={status && page.account(status)} problem={problem?.text} onChange={refresh} onSignedOut={kept && (() => kept.clear(worker))} />
+        </div>
       </main>
-    </div>
+    </>
   );
 }
 
@@ -124,7 +128,7 @@ type SetupProps = { worker: LiveWorker; client: GoogleClient; account?: string; 
  * `onChange` after a step that changes it; `onSignedOut` forgets what the page kept.
  */
 function GoogleSetup({ worker, client, account, problem: backendProblem, words, onChange, onSignedOut }: SetupProps) {
-  const { app, service, api, scope, yours } = words;
+  const { service, api, scope, yours } = words;
   const [state, setState] = useState<OAuthState<GoogleClient>>();
   const [stepProblem, setProblem] = useState<string>();
   const problem = stepProblem ?? backendProblem;
@@ -141,12 +145,12 @@ function GoogleSetup({ worker, client, account, problem: backendProblem, words, 
     onChange();
   };
   const problemLine = problem && (
-    <ErrorLine className="text-meta">
+    <ErrorLine>
       {problem}
       {(!stepProblem || !state) && (
         <>
           {" "}
-          <button type="button" className="underline underline-offset-2" onClick={retry}>
+          <button type="button" className="tb" onClick={retry}>
             Try again
           </button>
         </>
@@ -164,63 +168,63 @@ function GoogleSetup({ worker, client, account, problem: backendProblem, words, 
       (e) => (e instanceof CloudError && e.code === "declined" ? undefined : setProblem(errorText(e))),
     );
 
-  if (!state) return problem ? <div className="py-3">{problemLine}</div> : <p className="py-3 text-muted-foreground">Opening…</p>;
+  if (!state) return problemLine || <p>Opening…</p>;
   if (state.status === "signed-in")
     return (
-      <div className="py-3">
-        <div className="flex items-center gap-2">
-          <p className="flex-1">
+      <div className="card">
+        <div className="google-account">
+          <p>
             Reading {account ?? "your account"} ({service}, read-only).
           </p>
-          <Button variant="ghost" size="sm" onClick={() => step(() => state.signOut(), onSignedOut)}>
+          <button className="tb is-danger" onClick={() => step(() => state.signOut(), onSignedOut)}>
             Disconnect
-          </Button>
+          </button>
         </div>
         {problemLine}
       </div>
     );
   if (state.status === "needs-client")
     return (
-      <section className="flex flex-col gap-2 py-3">
-        <h3 className="font-medium">Google OAuth client</h3>
-        <p className="text-meta text-muted-foreground">
-          In Google Cloud, enable the {api}. Set consent to External and Testing, then add yourself as a test user. Under Credentials, create a Web application OAuth client. {app} requests only {scope}.
+      <section className="card">
+        <h2>Google OAuth client</h2>
+        <p>
+          In Google Cloud, enable the {api}. Set consent to External and Testing, then add yourself as a test user. Under Credentials, create a Web application OAuth client. <AppName /> requests only {scope}.
         </p>
-        <p className="text-meta text-muted-foreground">
+        <p>
           Authorized redirect URI
-          <code className="block select-all [overflow-wrap:anywhere]">{state.redirectUri}</code>
+          <code>{state.redirectUri}</code>
         </p>
         <form
-          className="flex flex-col gap-2 pt-4"
           onSubmit={(e) => {
             e.preventDefault();
             step(() => state.setClient({ id: id.trim(), secret: secret.trim() }));
           }}
         >
-          <Input aria-label="Client ID" placeholder="Client ID" value={id} onChange={(e) => setId(e.target.value)} />
-          <Input aria-label="Client secret" placeholder="Client secret" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
-          <Button type="submit" variant="secondary" disabled={!id.trim() || !secret.trim()}>
+          <TextField label="Client ID" placeholder="Client ID" value={id} onChange={(e) => setId(e.target.value)} />
+          <TextField label="Client secret" placeholder="Client secret" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
+          <button type="submit" className="solid-btn" disabled={!id.trim() || !secret.trim()}>
             Save client
-          </Button>
+          </button>
         </form>
         {problemLine}
       </section>
     );
   const forget = state.forgetClient;
   return (
-    <section className="flex flex-col gap-2 py-3">
-      <h3 className="font-medium">Sign in to Google</h3>
-      <p className="text-meta text-muted-foreground">
-        {app} asks only to read {yours}. This tab goes to Google and comes back here.
+    <section className="card">
+      <h2>Sign in to Google</h2>
+      <p>
+        <AppName /> asks only to read {yours}. This tab goes to Google and comes back here.
       </p>
-      <Button variant="secondary" className="self-start" onClick={() => step(() => state.signIn())}>
+      <button className="solid-btn" onClick={() => step(() => state.signIn())}>
+        <Icon name={GoogleLogo} />
         Sign in with Google
-      </Button>
-      {state.error && <p className="text-meta text-muted-foreground">{(LAST_TRY[state.error] ?? LAST_TRY.failed)(words)}</p>}
+      </button>
+      {state.error && <ErrorLine>{(LAST_TRY[state.error] ?? LAST_TRY.failed)(words)}</ErrorLine>}
       {forget && (
-        <p className="text-meta">
+        <p>
           With your own OAuth client.{" "}
-          <button type="button" className="underline underline-offset-2" onClick={() => step(() => forget())}>
+          <button type="button" className="tb" onClick={() => step(() => forget())}>
             Use another
           </button>
         </p>

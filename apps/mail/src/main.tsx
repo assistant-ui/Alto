@@ -3,13 +3,12 @@
 // Google OAuth client or your own; this page never sees a token. Sign in with Google is the host's
 // (liveWorker.oauth(gmail)). Nothing here sends, archives, labels
 // or marks mail read. What was shown is kept on this device too, so it opens offline.
-// Drawn with alto-ui, as nomOS and the Board are.
 import "./styles.css";
 import type { LiveWorker } from "@alto-os/sdk";
+import { Search01Icon } from "@hugeicons/core-free-icons";
 import { AppName } from "alto-ui/app-name";
-import { Button, Input } from "alto-ui";
-import { ErrorLine } from "alto-ui/kit/error-line";
-import { openGoogleApp } from "../../shared/google/sign-in";
+import { ErrorLine, Sidebar, SidebarItem, TextField } from "alto-ui/kit";
+import { GoogleBar, openGoogleApp } from "../../shared/google/sign-in";
 import { gmail } from "../../shared/google/clients";
 import { callDirect, problemOf, type Problem } from "../../shared/direct";
 import { ago } from "alto-ui/ago";
@@ -17,35 +16,13 @@ import { useMinute } from "alto-ui/use-minute";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import type { Kept, MailFolder, MailList, MailSummary, Status } from "../backend/src/index";
+import type { Kept, MailFolder, MailList, Status } from "../backend/src/index";
 import { keptClear, keptGet, keptPut } from "./kept";
-import { nameOf, Reader, shortDate } from "./reader";
+import { Reader, Row } from "./reader";
 
 /** A list's first page, and each Show more's (at most the backend's 50: each message is a Gmail read). */
 const PAGE = 25;
 const MORE = 50;
-
-/** System labels worth a word; a user label's id (Label_123) says nothing, so it isn't shown. */
-const LABEL_NAMES: Record<string, string> = { IMPORTANT: "Important", STARRED: "Starred", CATEGORY_PROMOTIONS: "Promotions", CATEGORY_SOCIAL: "Social", CATEGORY_UPDATES: "Updates", CATEGORY_FORUMS: "Forums", SENT: "Sent", DRAFT: "Draft" };
-
-// ---- The list
-
-function Row({ m, open, onOpen }: { m: MailSummary; open: boolean; onOpen: (row: HTMLElement) => void }) {
-  const labels = (m.labels ?? []).map((l) => LABEL_NAMES[l]).filter(Boolean);
-  return (
-    <button type="button" onClick={(e) => onOpen(e.currentTarget)} aria-current={open} className={`block w-full border-b px-gutter py-2.5 text-left ${open ? "bg-muted" : "hover:bg-muted/60"}`}>
-      <span className="flex items-baseline gap-2">
-        <span className={`min-w-0 flex-1 truncate ${m.unread ? "font-semibold" : ""}`}>{nameOf(m.from)}</span>
-        <span className="shrink-0 text-meta text-muted-foreground">{shortDate(m.date)}</span>
-      </span>
-      <span className={`block truncate ${m.unread ? "font-medium" : ""}`}>{m.subject || "(No subject)"}</span>
-      <span className="block truncate text-meta text-muted-foreground">
-        {labels.length > 0 && <span className="pr-1">{labels.join(" · ")}:</span>}
-        {m.snippet}
-      </span>
-    </button>
-  );
-}
 
 function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: Status; onSettings: () => void }) {
   useMinute();
@@ -121,77 +98,67 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
     setOpen(undefined);
   }
 
+  function selectFolder(folder: MailFolder) {
+    setQuery(folder.query);
+    setTyped("");
+    setOpen(undefined);
+  }
+
   const shown = list?.query === query ? list : undefined;
   const after = shown?.after;
   const count = shown?.messages.length;
   return (
-    <div className="flex h-dvh flex-col text-body">
-      <header className="flex h-bar shrink-0 items-center gap-2 border-b bg-background px-gutter">
-        <h1 className="text-title"><AppName /></h1>
-        <form className="ml-auto flex max-w-md flex-1 items-center gap-1" onSubmit={search} role="search">
-          <Input aria-label="Search mail" placeholder="Search mail" value={typed} className="h-control flex-1" onChange={(e) => setTyped(e.target.value)} />
+    <>
+      <GoogleBar action={{ label: "Account", run: onSettings }}>
+        <form className="mail-search" onSubmit={search} role="search">
+          <TextField icon={Search01Icon} label="Search mail" placeholder="Search mail" value={typed} onChange={(e) => setTyped(e.target.value)} />
         </form>
-        <Button variant="ghost" size="sm" onClick={onSettings}>
-          Account
-        </Button>
-      </header>
-      <div className="flex min-h-0 flex-1">
-        <nav aria-label="Folders and labels" className="hidden w-44 shrink-0 overflow-y-auto border-r py-2 lg:block">
+      </GoogleBar>
+      <main className="mail-columns">
+        <Sidebar label="Folders and labels">
           {folders.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              aria-current={f.query === query}
-              className={`block w-full truncate px-gutter py-1.5 text-left ${f.query === query ? "bg-muted font-medium" : "hover:bg-muted/60"}`}
-              onClick={() => {
-                setQuery(f.query);
-                setTyped("");
-                setOpen(undefined);
-              }}
-            >
+            <SidebarItem key={f.id} selected={f.query === query} onClick={() => selectFolder(f)}>
               {f.name}
-            </button>
+            </SidebarItem>
           ))}
-        </nav>
-        <section aria-label="Messages" className={`relative min-w-0 overflow-y-auto border-r md:w-96 md:shrink-0 ${open ? "hidden md:block" : "flex-1 md:flex-none"}`}>
-          <div className="flex gap-1 overflow-x-auto border-b px-gutter py-1.5 lg:hidden">
+        </Sidebar>
+        <section aria-label="Messages" className="mail-list">
+          <div className="mail-folders">
             {folders.map((f) => (
-              <Button key={f.id} variant={f.query === query ? "secondary" : "ghost"} size="sm" onClick={() => (setQuery(f.query), setTyped(""), setOpen(undefined))}>
+              <button key={f.id} className="tb" aria-current={f.query === query} onClick={() => selectFolder(f)}>
                 {f.name}
-              </Button>
+              </button>
             ))}
           </div>
-          {(problem || shown?.stale) && <ErrorLine className="px-gutter py-2 text-meta [overflow-wrap:anywhere]">{shown ? `Last updated ${ago(shown.at)}. ` : ""}{problem?.text ?? shown?.stale}</ErrorLine>}
+          {(problem || shown?.stale) && <ErrorLine>{shown ? `Last updated ${ago(shown.at)}. ` : ""}{problem?.text ?? shown?.stale}</ErrorLine>}
           {problem && (
-            <div className="px-gutter pb-2">
-              <Button variant={problem.signIn ? "default" : "ghost"} size="sm" disabled={loading} onClick={() => setAgain((n) => n + 1)}>
-                {problem.signIn ? "Sign in" : "Try again"}
-              </Button>
-            </div>
+            <button className={problem.signIn ? "solid-btn" : "muted-btn"} disabled={loading} onClick={() => setAgain((n) => n + 1)}>
+              {problem.signIn ? "Sign in" : "Try again"}
+            </button>
           )}
           {shown?.skipped?.map((s) => (
-            <p key={s.account} className="px-gutter py-1 text-meta text-muted-foreground">
+            <p key={s.account} className="mail-meta">
               {s.account}: {s.error}
             </p>
           ))}
-          {shown?.messages.map((m) => <Row key={m.id} m={m} open={m.id === open} onOpen={(pressed) => ((row.current = pressed), setOpen(m.id))} />)}
-          <p role="status" className={count || (!shown && problem) ? "sr-only" : "py-6 text-center text-muted-foreground"}>
+          {!!count && (
+            <div className="card">
+              {shown.messages.map((m) => <Row key={m.id} m={m} open={m.id === open} onOpen={(pressed) => ((row.current = pressed), setOpen(m.id))} />)}
+            </div>
+          )}
+          <p role="status" className={count || (!shown && problem) ? "sr-only" : "mail-status"}>
             {shown ? (count ? `${count}${after ? " or more" : ""} ${count === 1 ? "message" : "messages"}` : "Nothing here.") : !problem && "Loading…"}
           </p>
           {after && (
-            <div className="p-3 text-center">
-              <Button variant="ghost" size="sm" disabled={loading || moreLoading} onClick={() => showMore(query, after)}>
-                Show more
-              </Button>
-            </div>
+            <button className="tb" disabled={loading || moreLoading} onClick={() => showMore(query, after)}>
+              Show more
+            </button>
           )}
-          <p className="px-gutter py-3 text-meta text-muted-foreground">
-            {`${status.accounts?.[0]?.account ?? "Gmail"}, read-only.`}
-          </p>
+          <p className="mail-meta">{`${status.accounts?.[0]?.account ?? "Gmail"}, read-only.`}</p>
         </section>
-        {open ? <Reader worker={worker} id={open} onOpen={setOpen} onBack={() => (flushSync(() => setOpen(undefined)), row.current?.focus())} /> : <div className="hidden flex-1 items-center justify-center text-muted-foreground md:flex">Pick a message.</div>}
-      </div>
-    </div>
+        {open ? <Reader worker={worker} id={open} onOpen={setOpen} onBack={() => (flushSync(() => setOpen(undefined)), row.current?.focus())} /> : <div className="alone">Pick a message.</div>}
+      </main>
+    </>
   );
 }
 
@@ -200,7 +167,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
 void openGoogleApp<Status>({
   client: gmail,
   words: { app: "Mail", service: "Gmail", api: "Gmail API", scope: "gmail.readonly", yours: "your mail" },
-  description: "Mail has read-only access to Gmail.",
+  description: <><AppName /> has read-only access to Gmail.</>,
   account: (status) => status.accounts?.[0]?.account,
   kept: {
     get: (id) => keptGet<Status>(id, "status"),

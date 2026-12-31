@@ -1,6 +1,4 @@
-/* The shared Google settings page still uses these utilities. */
-@import "alto-ui/styles.css";
-@source "../../shared/google/sign-in.tsx";
+@import "alto-ui/kit.css";
 
 .calendar-scroll {
   height: 100%;

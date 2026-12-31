@@ -1,3 +1,213 @@
-/* The look is Alto's (alto-ui): nomOS's and the Board's tokens, type and components. */
-@import "alto-ui/styles.css";
-@source "../../shared/google/sign-in.tsx";
+@import "alto-ui/kit.css";
+
+.bar-side > .pill:has(+ .mail-search) {
+  flex-shrink: 0;
+  max-width: 32vw;
+}
+.mail-search {
+  width: 320px;
+  min-width: 0;
+}
+.mail-search .field {
+  box-shadow: var(--shadow-pill);
+}
+.mail-columns {
+  display: flex;
+  height: 100%;
+}
+.mail-columns > .sidebar {
+  flex: 0 0 176px;
+  min-width: 0;
+  padding-top: 72px;
+}
+.mail-list,
+.mail-reader {
+  min-width: 0;
+  padding: 72px 16px 32px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scroll-padding-top: 72px;
+  mask-image: linear-gradient(transparent 16px, var(--ink) 60px);
+}
+.mail-list {
+  position: relative;
+  flex: 0 0 400px;
+}
+.mail-columns > .alone,
+.mail-reader {
+  flex: 1;
+}
+.mail-list > :not(.sr-only, .mail-meta) {
+  margin-bottom: 12px;
+}
+.mail-list > .tb {
+  margin-inline: auto;
+}
+.mail-list > .mail-meta {
+  margin: 12px 6px;
+}
+.mail-status {
+  padding: 24px 0;
+  text-align: center;
+  color: var(--ink-2);
+}
+
+/* The same row in the list and the thread. */
+.mail-row {
+  display: block;
+  width: 100%;
+  padding: 10px;
+  border-radius: 10px;
+  transition: background-color 80ms var(--ease);
+}
+.mail-row:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.mail-row[aria-current="true"] {
+  background: var(--pick);
+}
+.mail-row[data-unread],
+.mail-thread [aria-current="true"] {
+  font-weight: 500;
+}
+.mail-sender {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mail-sender > .mail-meta {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.mail-row > span:not(.mail-sender),
+.mail-sender > span:first-child,
+.mail-folders .tb {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mail-meta {
+  color: var(--ink-2);
+  font: 400 12px/16px var(--font);
+}
+.mail-row > .mail-meta > span {
+  margin-right: 4px;
+}
+
+/* The reader. A formatted email keeps its own sheet inside its shadow root. */
+.mail-reader > * {
+  max-width: 680px;
+  margin-inline: auto;
+}
+.mail-reader h2 {
+  font: 500 15px/20px var(--font);
+}
+.mail-reader > .mail-meta {
+  margin-block: 12px 24px;
+}
+.mail-from,
+.mail-words {
+  color: var(--ink);
+  font: 400 14px/20px var(--font);
+}
+.mail-reader a {
+  color: inherit;
+  text-underline-offset: 2px;
+}
+.mail-reader a:is(:hover, :focus-visible) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.mail-format {
+  margin: 0 0 4px auto;
+}
+.mail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mail-words {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.mail-body p.mail-meta {
+  margin-bottom: 8px;
+}
+.mail-body li {
+  display: flex;
+  gap: 6px;
+  padding-block: 2px;
+}
+.mail-body li > svg {
+  flex: none;
+}
+.mail-html {
+  max-height: 20000px;
+  overflow: hidden auto;
+  border-radius: 16px;
+}
+.mail-inside {
+  border-block: 1px solid var(--line);
+  padding-block: 12px;
+  background: var(--hover);
+}
+.mail-inside:not([data-deep]) {
+  border-inline: 1px solid var(--line);
+  border-radius: 16px;
+  padding-inline: 12px;
+}
+.mail-inside > .mail-meta {
+  margin-bottom: 12px;
+}
+.mail-thread {
+  margin-top: 32px;
+}
+.mail-thread h3 {
+  margin: 0 6px 8px;
+  font: 500 14px/20px var(--font);
+}
+
+.mail-folders,
+.mail-back {
+  display: none;
+}
+@media (width < 1024px) {
+  .mail-columns > .sidebar {
+    display: none;
+  }
+  .mail-folders {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+  .mail-folders .tb {
+    max-width: 100%;
+  }
+  .mail-folders [aria-current="true"] {
+    background: var(--pick);
+    font-weight: 500;
+  }
+}
+@media (width < 768px) {
+  .mail-list {
+    flex: 1;
+  }
+  .mail-list:has(+ .mail-reader),
+  .mail-columns > .alone {
+    display: none;
+  }
+  .mail-reader {
+    padding-top: 52px;
+    scroll-padding-top: 96px;
+  }
+  .mail-back {
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 8px 0;
+    background: var(--ground);
+  }
+}
