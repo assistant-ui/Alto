@@ -30,7 +30,7 @@ export function offerDesign(desk: () => Desk, canEdit: boolean): () => void {
     return {
       name,
       ...own,
-      description: `${RULES} Read what you change with read_design first. Everyone on the file sees a change at once, and Undo in the page brings the design back.\n${description}`,
+      description: `A screen, a page or anything else they ask you to make or draw goes in this design: a new screen is a new artboard. ${RULES} Read what you change with read_design first. Everyone on the file sees a change at once, and Undo in the page brings the design back.\n${description}`,
     };
   });
   return alto.experimental.assistant.offer({ starters: STARTERS[canEdit ? "edit" : "read"], tools } satisfies Offer);

@@ -8,7 +8,7 @@ import { Readings, toolsOf, type Desk } from "./assistant";
 const ROOM = 200_000;
 /** What each tool that changes them is called there, where it stands among others' tools, and what it is said to do. */
 const WRITES: Readonly<Record<string, { name: string; description: string }>> = {
-  add: { name: "add_note", description: "Adds a note at the top of the wall, one for each thing. Everyone on the file has it at once, and there is no undo. Answers its id and rev." },
+  add: { name: "add_note", description: "Adds a note at the top of the wall, one for each thing. A list, or anything else they ask you to write, goes on the wall by this. Everyone on the file has it at once, and there is no undo. Answers its id and rev." },
   change: { name: "change_note", description: "Changes what a note says, by the id and rev list_notes gave. Everyone on the file has it at once, and there is no undo. A note can't be removed here: the person does that, with the button on it." },
 };
 
