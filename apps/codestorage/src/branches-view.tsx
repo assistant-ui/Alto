@@ -9,11 +9,11 @@ import { madeBy, madeThere } from "../shared/history";
 import { showMarks } from "alto-ui/hidden-marks";
 import { Avatar, When, whoOf } from "./ui";
 import { going, head, showAt } from "./committed";
-import { go, goTo } from "./navigation";
+import { go, goTo, inCode } from "./navigation";
 import { render } from "./render";
 import { local, repo, server } from "./repository";
 import { fail, say, waitFor } from "./say";
-import { branch, canWrite, setIsFile, setPath, setView } from "./state";
+import { branch, canWrite } from "./state";
 import { BADGE, Box, Dot, Empty, Grow, ITEM, LIST, META, PAGE, PAGE_TITLE, summary, TOOLBAR } from "./ui";
 
 // --- Branches
@@ -39,7 +39,7 @@ export async function branchesView(): Promise<ReactNode> {
               className="max-w-full truncate rounded-md bg-brand/10 px-1.5 py-0.5 font-mono text-meta text-brand outline-none hover:bg-brand/15 focus-visible:ring-2 focus-visible:ring-ring/50"
               onClick={async () => {
                 await goTo(b);
-                await go(() => (setView("code"), setPath(""), setIsFile(false)));
+                await go(inCode);
               }}
             >
               {showMarks(b)}
