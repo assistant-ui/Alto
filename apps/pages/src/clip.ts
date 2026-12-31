@@ -72,7 +72,16 @@ function fenceAt(lines: string[], i: number): { block: Loose; end: number } | un
   };
   let close = shut(i);
   if (close < 0) return undefined;
-  const held = (from: number, to: number) => lines.slice(from + 1, to).join("\n");
+  /** Its lines, each without as much of its indentation as the opening line has: in a list's item, that is the list's. */
+  const held = (from: number, to: number) => {
+    const most = columns(FENCE.exec(lines[from]!)![1]!);
+    const words = (line: string) => {
+      let at = 0;
+      while (/[ \t]/.test(line.charAt(at)) && columns(line.slice(0, at + 1)) <= most) at++;
+      return line.slice(at);
+    };
+    return lines.slice(from + 1, to).map(words).join("\n");
+  };
   const path = SANDBOX.exec(lines[i]!)?.[1];
   // Adjacent fences share a row. One blank line starts a new row and two start a new grid.
   if (CELL.test(lines[i]!)) {
