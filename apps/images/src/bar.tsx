@@ -6,6 +6,7 @@ import { FileBar } from "alto-ui/file-bar";
 import type { HerePerson } from "alto-ui/here";
 import { Confirm, Icon, IconButton, Item, Line, Menu, Sub, type Toast } from "alto-ui/kit";
 import { saveName } from "alto-ui/save-name";
+import { useMinute } from "alto-ui/use-minute";
 import { useState } from "react";
 import type { State } from "../backend/src/host";
 import type { Look, Mark, Size } from "../shared/picture";
@@ -52,6 +53,7 @@ type ImageBarProps = {
 };
 
 export function ImageBar({ worker, state, picture, shown, look, size, marks, clear, canEdit, busy, touched, cropping, people, history, zoom, pins, onPins, onReplace, onOriginal, onVersion, onForget, run, say }: ImageBarProps) {
+  useMinute();
   const [forgetting, setForgetting] = useState<string[]>();
 
   const out = (wish: Wish) => fileOf(shown!.painted, look, shown!.full, wish.marks ? marks : [], wish);

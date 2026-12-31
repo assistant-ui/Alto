@@ -1,4 +1,5 @@
 import { ScrollFade } from "alto-ui/kit";
+import { useMinute } from "alto-ui/use-minute";
 import { useRef } from "react";
 import { placeName, type Entry } from "./files";
 import { useBrowse } from "./browse-context";
@@ -7,6 +8,7 @@ import { useOption, leadOf } from "./use-option";
 import { Grouped } from "./grouped";
 
 export function ListItem({ entry, lead }: { entry: Entry; lead: boolean }) {
+  useMinute();
   const b = useBrowse();
   const option = useRef<HTMLDivElement>(null);
   return (

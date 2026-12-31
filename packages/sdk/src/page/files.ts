@@ -62,7 +62,8 @@ export interface AppFile {
   shared: boolean;
   /**
    * Its address (https://<host>/<owner's handle>/<folders>/<name>.<ext>), which changes when it is renamed or moved;
-   * or, for a file without one yet (on another host, or on this device), a stand-in only alto.files.open() takes.
+   * or a stand-in, which is no link and works only in this app's alto.files calls: for a file without an address yet (on
+   * another host, or on this device), and for one whose address this page already got as another file's.
    */
   address: string;
   /**

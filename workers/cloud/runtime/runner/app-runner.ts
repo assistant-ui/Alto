@@ -1,9 +1,10 @@
 // AppRunner: the Durable Object that runs one LiveWorker (a file of an app): its version gate, facet, sharing,
 // no-sign-in paths, connections, agents, blobs and storage. Moved out of worker.ts as it was.
 import { cut } from "../../../../packages/protocol/src/cut";
-import { GUEST_READ_MOST, GUEST_READING_ROWS, guestBudget, guestExit, guestFacet, guestRows, guestRequest, guestTaken, guestUnheard, guestUnsaidCpu, type GuestAccount, type GuestEnded } from "../../files/guests/account";
+import { GUEST_READ_MOST, GUEST_READING_ROWS, GUEST_CPU_SLACK_MS, GUEST_LOST_SLACK_MS, guestBudget, guestMessagesMs, guestExit, guestFacet, guestRows, guestRequest, guestTaken, guestUnheard, guestUnsaidCpu, type GuestAccount, type GuestEnded } from "../../files/guests/account";
 import { pendingIndex, type Entry } from "../../files/drive/pending-index";
 import { appRunner, appStore, keptDid, publicDid, storageDid, type StorageDid } from "../../identity/did/did-alias";
+import { named } from "../../agents/sessions/agentbase";
 import { SESSION_ID } from "../../agents/sessions/protocol";
 import { randomId } from "../../b64";
 import { firstSecret } from "../../ai-keys";
@@ -157,6 +158,8 @@ class FacetUnattached extends Error {}
 const RESET_EVERY_MS = 60_000;
 /** How long an object that starts anew waits for its answers to go out. */
 const LEAVE_MS = 100;
+/** How long an update of the app waits for the webhook deliveries its old build has. GitHub gives one up after 10 s. */
+const DELIVERIES_MS = 5_000;
 
 /** How often in a row the app didn't start for its schedules, and when it is tried for them again: the supervisor's "not-started". */
 type NotStarted = { tries: number; until: number };
@@ -259,7 +262,7 @@ const GUEST_PAY_ROWS = 3;
 /** How long a draft's facet has for saying what it counted, or whether it is open, before it is ended. */
 const GUEST_ANSWER_MS = 5_000;
 const today = () => Math.floor(Date.now() / 86_400_000);
-/** What a draft's facet answers as it is attached: what it counted (nth, rows changed, messages, rows billed, ms its sockets' events ran, since when one runs that isn't in them), and what the one before left, whoever ended it (`overran`: the rows it was billed as it ended itself). */
+/** What a draft's facet answers as it is attached: what it counted (nth, rows changed, messages, rows billed, `busy` (GuestFacet), since when an event runs that isn't in it), and what the one before left, whoever ended it (`overran`: the rows it was billed as it ended itself). */
 type GuestAttached = { counts: [number, number, number, number, number?, number?]; overran?: number; ended?: { busy?: unknown; since?: unknown; nth?: unknown; rows?: unknown; writes?: unknown; heard?: unknown } };
 /** A guest's use of their draft is written down this often at most. */
 const GUEST_SEEN_MS = 10 * 60_000;
@@ -311,7 +314,7 @@ export class AppRunner extends DurableObject<Env> {
     running: () => this.#running(),
     store: (app) => this.#store(app),
     endWait: () => this.#endWait(),
-    trustedFeeds: (running, strict) => trustedFeeds(this.env, this.ctx.exports, running, strict),
+    trustedFeeds: (running, strict) => trustedFeeds(this.ctx.exports, running, strict),
     readFeeds: (feeds) => readFeeds(this.env, this.ctx.exports, feeds),
     getPublic: (src, max, timeoutMs) => getPublic(this.env, src, max, timeoutMs),
     didFetcher: () => didFetcher(this.ctx.exports),
@@ -330,6 +333,10 @@ export class AppRunner extends DurableObject<Env> {
    * flight here (the app's code can read the ticket: it can replace the wrapper's methods). `role` is the request's: an agent's is the capped one #handle sends as x-alto-roles.
    */
   #callerTickets = new Map<string, CallerTicket>();
+  /** The webhook deliveries the running facet has. Their sender may not send one again (GitHub doesn't by itself). */
+  readonly #deliveries = new Set<Promise<unknown>>();
+  /** Until when an update waits for them, and the build it is to. */
+  #deliveriesUntil?: { bundleHash: string; at: number };
   /** Calls into the facet now running (#withFacet). */
   #busy = 0;
   readonly #pendingIndex = pendingIndex(() => this.#kv);
@@ -865,7 +872,7 @@ export class AppRunner extends DurableObject<Env> {
         const ticket = this.#callerTicket(user, roles[0]!, call);
         const result = await this.#asked((facet) => {
           stillAllowed();
-          return this.#guestTimed(() => facet.__altoRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user: me, roles, ...(via ? { via } : {}), ...(ticket ? { ticket } : {}) }));
+          return this.#guestTimed(() => facet.__altoRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user: me, roles, ...(via ? { via } : {}), ...(ticket ? { ticket } : {}) }), isGuest(user) ? JSON.stringify(body.args ?? null).length : 0);
         }).finally(() => ticket && this.#callerTickets.delete(ticket));
         // A method the class doesn't have: the caller's miss, not the app's error (runtime.ts FACET_NO_METHOD).
         const refused = noMethod(result);
@@ -982,7 +989,7 @@ export class AppRunner extends DurableObject<Env> {
   #fetchIn(url: URL, method: string, headers: Headers, body: BodyInit | ReturnType<typeof cappedStream> | null, before?: () => void): Promise<Response | "over"> {
     return fetchWithBody(body, (init) => this.#asked((facet) => {
       before?.();
-      return this.#guestTimed(() => facet.fetch(new Request(url, { method, headers, body: init, redirect: "manual" })));
+      return this.#guestTimed(() => facet.fetch(new Request(url, { method, headers, body: init, redirect: "manual" })), body instanceof Uint8Array ? body.byteLength : 0);
     }));
   }
 
@@ -1074,7 +1081,7 @@ export class AppRunner extends DurableObject<Env> {
     }
     let paid = false;
     if (this.#guestAccount()?.state !== "closed") {
-      this.#guestSpend(GUEST_COST.request);
+      this.#guestSpend(GUEST_COST.request, GUEST_COST.requestMs);
       paid = await this.#guestPays(Date.now() + GUEST_CALL_MS);
       const now = others();
       if (now) return now;
@@ -1107,10 +1114,11 @@ export class AppRunner extends DurableObject<Env> {
     this.#kv.put("guest-account", a);
     if (a.facet) void this.#withFacet((facet) => facet.__altoMay(...guestRows(a))).catch(() => {});
   }
-  /** The draft costs `cost`. Before what it was given runs out it asks for more; with none to have, it is only read, and then closed. */
-  #guestSpend(cost: number) {
+  /** The draft costs `cost`. Before what it was given runs out it asks for more; with none to have, it is only read, and then closed. `ms`: the computing that is in it. */
+  #guestSpend(cost: number, ms = 0) {
     const a = this.#guestAccount();
     if (!a || !isGuest(this.#meta()?.owner ?? "")) return;
+    if (ms) a.cpu = (a.cpu ?? 0) + ms;
     a.spent += cost;
     a.left -= cost;
     this.#kv.put("guest-account", a);
@@ -1142,7 +1150,8 @@ export class AppRunner extends DurableObject<Env> {
       const was = this.#guestAccount();
       const day = today();
       // A new day begins with nothing spent; what is awake, and until when it is paid for, goes on.
-      const fresh = (of: GuestAccount | undefined): GuestAccount => (of?.day === day ? of : { day, state: "open", spent: 0, left: 0, asked: 0, items: of?.items ?? 0, paid: of?.paid, facet: of?.facet });
+      const fresh = (of: GuestAccount | undefined): GuestAccount => (of?.day === day ? of : { day, state: "open", spent: 0, left: 0, asked: 0, items: of?.items ?? 0, full: of?.full, paid: of?.paid, facet: of?.facet,
+        ...(of?.facet && of.build !== undefined && { build: of.build, builds: 1 }) });
       const a = fresh(was);
       const start = was?.day === day ? 0 : GUEST_COST.start;
       const { want, least } = guestRequest(a, start, extra);
@@ -1218,9 +1227,10 @@ export class AppRunner extends DurableObject<Env> {
   #guestBegun = 0;
   /**
    * `run`, a call into the app, in a guest's draft: the time from the call to the answer counts, each moment once however
-   * many run (GUEST_COST.cpu). One that ran alone has what a request's price holds already.
+   * many run (GUEST_COST.cpu). One that ran alone has what a request's price holds already. The clock sees waiting, not
+   * computing: that has a price by the `bytes` that go in.
    */
-  async #guestTimed<T>(run: () => Promise<T>): Promise<T> {
+  async #guestTimed<T>(run: () => Promise<T>, bytes = 0): Promise<T> {
     if (!isGuest(this.#meta()?.owner ?? "")) return run();
     const others = this.#guestCalls.begin();
     const nth = ++this.#guestBegun;
@@ -1228,9 +1238,9 @@ export class AppRunner extends DurableObject<Env> {
       return await run();
     } finally {
       const alone = !others && nth === this.#guestBegun;
-      const ms = this.#guestCalls.end() - (alone ? GUEST_COST.requestMs : 0);
+      const ms = Math.max(0, this.#guestCalls.end() - (alone ? GUEST_COST.requestMs : 0)) + (bytes / 1024) * GUEST_COST.writesKbMs;
       if (ms > 0) {
-        this.#guestSpend(ms * GUEST_COST.cpu);
+        this.#guestSpend(ms * GUEST_COST.cpu, ms);
         this.#guestOver();
       }
     }
@@ -1244,8 +1254,8 @@ export class AppRunner extends DurableObject<Env> {
     if (a?.state === "open" && a.left < -GUEST_COST.hold && isGuest(this.#meta()?.owner ?? "")) this.#endFacet(FACET_RESTARTED);
   }
   /**
-   * A draft has all its pages connected, and one more comes: the newest wins. The socket that has been silent the longest
-   * goes (the facet's __altoDisplace). Only a socket gives its place: its page is told, and doesn't come back by itself; a
+   * A draft has all its pages connected, and one more comes: the newest wins. A page that is gone gives its place, else the
+   * one that was last used the longest ago (the facet's __altoDisplace). Only a socket gives its place: its page is told, and doesn't come back by itself; a
    * stream's would. False: no socket could be taken, and the one that comes waits.
    */
   async #guestDisplace(): Promise<boolean> {
@@ -1327,7 +1337,7 @@ export class AppRunner extends DurableObject<Env> {
     a.left -= back;
     this.#kv.put("guest-account", a);
     if (!back) return;
-    log("guest-rest", { app: meta.app, object: this.ctx.id.toString(), dollars: a.spent / 1e6, rows: a.rows ?? 0 });
+    log("guest-rest", { app: meta.app, object: this.ctx.id.toString(), dollars: a.spent / 1e6, rows: a.rows ?? 0, ms: Math.round(a.real ?? 0), paid: Math.round(a.cpu ?? 0) });
     await this.ctx.exports.GuestCount.getByName("all").back(this.#id(meta), back, a.day).catch(() => {});
   }
 
@@ -1388,6 +1398,52 @@ export class AppRunner extends DurableObject<Env> {
     } else this.#guestWrote(nth, writes, heard, billed, busy, since);
     this.#kv.put("guest-account", this.#guestAccount()!);
   }
+  /** The draft's account, if its code was loaded today and `build` is another than it was loaded under: one more Dynamic Worker. */
+  #guestOtherBuild(build: string): GuestAccount | undefined {
+    const a = isGuest(this.#meta()?.owner ?? "") ? this.#guestAccount() : undefined;
+    return a?.day === today() && a.build !== undefined && a.build !== build ? a : undefined;
+  }
+  /** Asks for what another build costs, if the draft holds too little to pay it and go on. */
+  async #guestAsksToLoad(build: string): Promise<void> {
+    const short = () => {
+      const a = this.#guestOtherBuild(build);
+      return a?.state === "open" && a.left - GUEST_COST.start < guestBudget(a).hold;
+    };
+    if (!short()) return;
+    // One it asked before this was for less.
+    await this.#guestAsking;
+    if (short()) await this.#guestAsk(GUEST_COST.start);
+  }
+  /**
+   * Whether the draft's code may be loaded under `build` now. Another than it had is paid here, before it is loaded: one
+   * that is ended while it starts is billed, too, and says nothing. One that is only read, or had GUEST_COST.starts
+   * of them today, is closed. Nothing awaits between this and the load.
+   */
+  #guestLoads(build: string): boolean {
+    const now = isGuest(this.#meta()?.owner ?? "") ? this.#guestAccount() : undefined;
+    if (now?.day !== today()) return true;
+    if (now.state === "closed") return false;
+    const a = this.#guestOtherBuild(build);
+    if (!a) {
+      // The day's first is in what the draft asked for that day (#guestAsk).
+      if (now.build === undefined) this.#kv.put("guest-account", Object.assign(now, { build, builds: 1 }));
+      return true;
+    }
+    const builds = (a.builds ?? 1) + 1;
+    if (a.state === "reading" || builds > GUEST_COST.starts) {
+      const back = a.state === "open" ? Math.max(0, a.left) : 0;
+      this.#endFacet(FACET_RESTARTED);
+      this.#guestKeep({ ...this.#guestAccount()!, state: "closed", ...(builds > GUEST_COST.starts && { builds }), paid: undefined, left: a.left - back, no: Date.now() });
+      if (back) this.ctx.waitUntil(this.ctx.exports.GuestCount.getByName("all").back(this.#id(this.#meta()!), back, a.day).catch(() => {}));
+      return false;
+    }
+    // The count didn't answer: the call is made again.
+    if (a.left < GUEST_COST.start) return false;
+    // `asked`, too: it says nothing of how fast the draft uses what it is given.
+    Object.assign(a, { build, builds, asked: a.asked + GUEST_COST.start });
+    this.#guestSpend(GUEST_COST.start);
+    return true;
+  }
   /** A call into the facet failed: "cut", with the error it ends itself with. Another may be the app's own: whether it is still there is asked at once. */
   #guestFailed(gone: "cut" | "failed") {
     const a = this.#guestAccount();
@@ -1444,7 +1500,12 @@ export class AppRunner extends DurableObject<Env> {
     this.ctx.waitUntil(this.ctx.exports.Guest.getByName(meta.owner).seen(this.#id(meta), now).catch(() => {}));
   }
 
-  /** What the facet `nth` counted since it started: the rows it changed, the messages it heard, the rows Cloudflare bills, and the ms its sockets' events ran. It says so on more than one way: one that comes late adds nothing, nor does one of a facet before. Whether it is the one that is counted. */
+  /**
+   * The facet `nth` reports cumulative counts of rows changed, messages heard and rows billed by Cloudflare.
+   * `busy` is GuestFacet's; the runner adds the per-message estimate separately with `guestMessagesMs`.
+   * Reports can arrive by several routes. Late reports and reports from earlier facets add nothing.
+   * Returns whether `nth` is the facet being counted.
+   */
   #guestWrote(nth: unknown, writes = 0, heard = 0, billed = 0, busy?: number, running?: number): boolean {
     const meta = this.#meta();
     const a = this.#guestAccount();
@@ -1455,7 +1516,9 @@ export class AppRunner extends DurableObject<Env> {
     const more = since(billed, f.billed);
     const messages = since(heard, f.heard);
     const ran = since(busy ?? 0, f.busy ?? 0);
-    const computed = Math.max(0, ran - messages * GUEST_COST.messageMs) * GUEST_COST.cpu;
+    // Before the rows below are counted among its things.
+    const ms = ran + guestMessagesMs(a, messages) + more * GUEST_COST.rowMs;
+    const computed = ms * GUEST_COST.cpu;
     const cost = more * GUEST_COST.row + messages * GUEST_COST.message;
     f.writes += rows;
     f.heard += messages;
@@ -1469,9 +1532,34 @@ export class AppRunner extends DurableObject<Env> {
     a.items += rows;
     a.rows = (a.rows ?? 0) + more;
     // And the row that keeps this.
-    if (cost || computed) this.#guestSpend(cost + computed + GUEST_COST.row);
+    if (cost || computed) this.#guestSpend(cost + computed + GUEST_COST.row, ms);
     if (computed) this.#guestOver();
     return true;
+  }
+  /**
+   * Cloudflare's word of what the draft's app computed (Tail), some seconds or minutes after: `ms` more. The prices are
+   * higher than what was measured, so mostly nothing comes of it. Where one was too low, the difference is paid now, once,
+   * so the limit holds for what nobody measured, too; we hear of it, and again each time it is five times as much. A draft
+   * at rest (#guestDue) asks for nothing: what comes then counts as it is open again that day.
+   * `full`: it logged that the draft is full, which is worth one note, not an error for each try.
+   */
+  platformGuestSeen(ms: unknown, full: unknown): void {
+    const a = this.#guestAccount();
+    if (!a || !isGuest(this.#meta()?.owner ?? "")) return;
+    if (full === true && !a.full) {
+      a.full = true;
+      log("guest-full", { app: this.#meta()?.app });
+    }
+    if (typeof ms === "number" && ms > 0) a.real = (a.real ?? 0) + ms;
+    const short = (a.real ?? 0) - (a.cpu ?? 0);
+    if (!a.facet || short <= (a.lost || a.more ? GUEST_LOST_SLACK_MS : GUEST_CPU_SLACK_MS)) return this.#kv.put("guest-account", a);
+    a.over = (a.over ?? 0) + short;
+    if (a.over > 5 * (a.dear ?? 0)) {
+      a.dear = a.over;
+      log("guest-price-error", { message: "A draft of somebody without an account computed more than it paid for: a price of GUEST_COST is too low. The rest is paid now", app: this.#meta()?.app, ms: Math.round(a.real ?? 0), paid: Math.round(a.cpu ?? 0) });
+    }
+    this.#guestSpend(short * GUEST_COST.cpu, short);
+    this.#guestOver();
   }
   /** Counts what requests wrote, which no message tells of: after each, since a facet that ends takes its count with it. How many rows the facet changed. */
   async #guestCounted(ms?: number): Promise<number> {
@@ -1492,15 +1580,16 @@ export class AppRunner extends DurableObject<Env> {
     if (isGuest(this.#meta()?.owner ?? "")) await this.#tellStored({ again: true });
   }
 
-  /** When its guest last opened it, and whether a page has it open now, not forgotten; null when it is gone or isn't a guest's. Starts nothing: with no facet running, nothing is open. */
-  async platformGuestUse(): Promise<{ opened: number; open: boolean } | null> {
+  /** When its guest last opened it, when it was last changed, if it was used at all, and whether a page has it open now, not forgotten; null when it is gone or isn't a guest's. Starts nothing: with no facet running, nothing is open. */
+  async platformGuestUse(): Promise<{ opened: number; open: boolean; changed?: number } | null> {
     await this.#notRestoring();
     const meta = this.#meta();
     if (!meta || meta.purging || !isGuest(meta.owner)) return null;
-    const forgotten = Date.now() - (this.#kv.get<number>("guest-anew") ?? 0) > GUEST.tabMs;
+    const changed = this.#kv.get<number>("guest-anew");
+    const forgotten = Date.now() - (changed ?? 0) > GUEST.tabMs;
     const a = this.#guestAccount();
     const open = !forgotten && (this.#open.size > 0 || (!!a?.facet?.sockets && (a.paid ?? 0) > Date.now()));
-    return { opened: this.#kv.get<number>("guest-opened") ?? 0, open };
+    return { opened: this.#kv.get<number>("guest-opened") ?? 0, open, changed };
   }
 
   /**
@@ -1996,9 +2085,25 @@ export class AppRunner extends DurableObject<Env> {
     this.#secretsRev = undefined;
   }
 
+  /** How long an update to `running` still waits for the deliveries the build before it has: every call waits with it. */
+  #deliveriesLeft(running: Deployed): number {
+    if (!this.#deliveries.size || !this.#facetBuild || this.#facetBuild.endsWith(`:${running.bundleHash}`)) return 0;
+    if (this.#deliveriesUntil?.bundleHash !== running.bundleHash) this.#deliveriesUntil = { bundleHash: running.bundleHash, at: Date.now() + DELIVERIES_MS };
+    return this.#deliveriesUntil.at - Date.now();
+  }
+
+  /** A delivery the facet has, until it answers. */
+  #delivered<T>(delivery: Promise<T>): Promise<T> {
+    this.#deliveries.add(delivery);
+    const over = () => void this.#deliveries.delete(delivery);
+    delivery.then(over, over);
+    return delivery;
+  }
+
   /** Ends the running facet, and the streams it answered (#cutStreams). */
   #endFacet(reason: string) {
     this.#ended++;
+    this.#stopped = true;
     try {
       this.ctx.facets.abort("app", new Error(reason));
     } catch {
@@ -2018,6 +2123,8 @@ export class AppRunner extends DurableObject<Env> {
 
   /** How often this runner ended its facet: a call sees whether another one did meanwhile (#withFacet). */
   #ended = 0;
+  /** It ended its facet, and none was attached since. */
+  #stopped = false;
 
   /**
    * The last resort for a facet that never stays attached (#withFacet): this whole object starts anew, as a deploy makes
@@ -2440,6 +2547,11 @@ export class AppRunner extends DurableObject<Env> {
     const [shut] = await Promise.all([this.#shut(), this.#keysHold(this.#mayRun().running)]);
     if (shut) throw new FileRestoring();
     const { meta, running } = this.#mayRun();
+    const left = this.#deliveriesLeft(running);
+    if (left > 0) {
+      await within(left, Promise.allSettled(this.#deliveries)).catch(() => {});
+      return this.#facet();
+    }
     if (this.#updateUnmeasured(running)) {
       if (!this.#copying) await this.#measureForUpdate(running);
       return this.#facet();
@@ -2456,16 +2568,19 @@ export class AppRunner extends DurableObject<Env> {
     // too: the whole config is in it (the app's code as its bundle's hash), so a warm isolate loaded from any other one,
     // another wrapper, quota or cap, is not reused.
     const build = `${configVersion(config(""))}:${running.bundleHash}`;
+    await this.#guestAsksToLoad(build);
     if (this.#facetBuild && this.#facetBuild !== build) {
       this.#endFacet(FACET_UPGRADED);
     } else await this.#restartDue(early);
     // Again after the waits above: the file may have gone to Trash meanwhile, or the copier may have started.
     this.#mayRun();
     if (this.#copying) return this.#facet();
+    // Its call goes once more, and is told by then that the day is over.
+    if (!this.#guestLoads(build)) throw new CallUnrun();
     this.#facetBuild = build;
     const facet = this.ctx.facets.get("app", async () => {
-      // The runtime starts the facet: on its own too, under a supervisor that attached the one before. This one has
-      // nothing attached yet. (It can also start again without asking here: runtime.ts FACET_UNATTACHED.)
+      // Cloudflare can ask for a new facet or ask again for one still running (#spoke). Attach on the next call either way.
+      // It can also restart a facet without asking here (runtime.ts FACET_UNATTACHED).
       this.#attached = false;
       const ended = this.#ended;
       this.#loadOpen = true;
@@ -2512,7 +2627,7 @@ export class AppRunner extends DurableObject<Env> {
             // The facet's link to its own attach (runtime.ts FACET_ATTACHER): for what reaches it without this supervisor.
             env: { ...secrets.values, [FACET_ATTACHER]: this.ctx.exports.FacetAttach({ props: { name: this.#name() } }) },
             globalOutbound: this.ctx.exports.Gateway({ props: { allow: running.network, app: running.did } }),
-            tails: [this.ctx.exports.Tail({ props: { app: running.did } })],
+            tails: [this.ctx.exports.Tail({ props: { app: running.did, ...(isGuest(meta.owner) ? { draft: this.#name() } : {}) } })],
           };
         } catch (e) {
           loadFailed(name, load);
@@ -2591,6 +2706,8 @@ export class AppRunner extends DurableObject<Env> {
           origins: shellOrigins(this.env),
           // env.alto.host: the cloud's one host service, Mint's, for the Mint app (platformHostCall).
           ...(this.#isMint(meta.app) ? { hostCalls: "answers" } : {}),
+          // env.alto.acceptWebSocket. Without it the app accepts its WebSockets itself.
+          ...(named(this.env.ALTO_SOCKETS, meta.owner) ? { sockets: true } : {}),
           // Its owner's storage is full: the runtime keeps its database from growing.
           full: this.#kv.get<string>("stored-full"),
           ...(isGuest(meta.owner) ? this.#guestInfo() : {}),
@@ -2633,6 +2750,7 @@ export class AppRunner extends DurableObject<Env> {
           if (this.#ended !== ended) return;
         }
         this.#attached = true;
+        this.#stopped = false;
         if (this.#kv.get("sockets-until") === undefined) this.#lookLater();
         this.#limitsHeard(this.#limits(info));
         this.#sayLimits();
@@ -2886,7 +3004,7 @@ export class AppRunner extends DurableObject<Env> {
    */
   #noteChange() {
     // Only the facet running now, never one this would start or restart (#facet): the answer may still be streaming.
-    if (!this.#attached || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
+    if (!this.#spoke() || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
     void (async () => {
       const guest = isGuest(this.#meta()?.owner ?? "");
       const n: unknown = guest ? await this.#guestCounted() : await this.#withFacet((facet) => facet.__altoWrites());
@@ -2935,6 +3053,40 @@ export class AppRunner extends DurableObject<Env> {
     this.#sayLimits();
   }
 
+  /**
+   * Whether the facet whose word brought us here still runs, for a call back into it a moment later. Not only when it is
+   * attached: Cloudflare may have made this object anew under a facet that runs on, and asks for a running one's start
+   * again (#facetWith), which takes it for a new one. The call attaches it. One this object ended may have had a word on
+   * its way, and isn't started for that.
+   */
+  #spoke(): boolean {
+    return this.#attached || !this.#stopped;
+  }
+
+  /**
+   * The facet's word that its sockets had many messages since the last (facet/platform.ts BUSY_MESSAGES). Cloudflare books
+   * what an app puts off to a later turn, as Statewire does each change and cursor it sends on, on the last call that came
+   * into the facet, and counts its computing limit (LIMITS.cpuMs) with it. The messages of a socket the app accepted
+   * itself are no such call: a few minutes' work on a large file used the limit up, and everybody's connection was cut.
+   * So one call goes in, once this is answered (#sayLimits says why), and the limit counts anew. No messages, no word, no
+   * call. One at a time: in an app that is stuck they would pile up, and it could never be restarted (#budget). It isn't
+   * counted in #calls, as the app can bring it about: that would keep an app nobody uses in memory (#closeExpired). Only a
+   * facet that runs is called; one that ends just then may be started again by it, as by #noteChange.
+   */
+  platformBusy(): void {
+    this.#budget.charge();
+    if (this.#anewTimer !== undefined || this.#anewWaits) return;
+    this.#anewTimer = setTimeout(() => {
+      this.#anewTimer = undefined;
+      if (!this.#spoke() || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
+      this.#anewWaits = true;
+      const done = () => void (this.#anewWaits = false);
+      this.#withFacetNow((facet) => facet.__altoWrites()).then(done, done);
+    }, 0);
+  }
+  #anewTimer?: ReturnType<typeof setTimeout>;
+  #anewWaits = false;
+
   /** Reports of the facet being answered (platformChanged). */
   #reports = 0;
   #limitsTimer?: ReturnType<typeof setTimeout>;
@@ -2952,7 +3104,7 @@ export class AppRunner extends DurableObject<Env> {
     this.#limitsTimer = setTimeout(() => {
       this.#limitsTimer = undefined;
       // Ended meanwhile: its next attach says them.
-      if (!this.#attached) return;
+      if (!this.#spoke()) return;
       const [limits, full, most] = [this.#limits(), this.#kv.get<string>("stored-full"), this.#kv.get<number>("guest-most")];
       this.#withFacet(async (facet) => {
         await facet.__altoFull(full);
@@ -3143,7 +3295,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /** The links. Each key is derived (#linkKeyOf), read only by the Share sheet (GET _links, the shell's alone). */
   async #links(): Promise<Record<string, Link>> {
-    return { ...(this.#kv.get<Record<string, Link>>("links") ?? {}) };
+    return byPerson(this.#kv.get<Record<string, Link>>("links"));
   }
 
   /** Keeps the links, and tells the app's index until when one works: its owner's file list shows that. */
@@ -5140,6 +5292,7 @@ export class AppRunner extends DurableObject<Env> {
     deliverAccess: () => this.#deliverAccess(),
     deliverSessionEvents: () => this.#events.deliver(),
     fetch: (request) => this.#asked((facet) => facet.fetch(request())),
+    deliver: (request) => this.#asked((facet) => this.#delivered(facet.fetch(request()))),
     webAnswer: (res, at, until) => this.#webAnswer(res, at, until),
     measure: () => this.#fileStorage.measure(),
     streamIn: (request, limit) => this.#streamIn(request, limit),

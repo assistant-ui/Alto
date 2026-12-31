@@ -1,6 +1,7 @@
 // The person's notifications, as their button has them: what apps sent them
 // (alto.notify()), and Alto's own. The cloud keeps them, which are put away and until when they were looked at, so each
-// device shows the same. Read as Alto starts, each time it comes back into view, every few minutes, and as they open.
+// device shows the same. Read as Alto starts, each time it comes back into view, every few minutes, as they open, and
+// as another window of this browser changed them.
 import { useSyncExternalStore } from "react";
 import { accountNow, onAccount } from "../../account/session";
 import { appWithBundleId } from "../../apps/records/store";
@@ -8,7 +9,7 @@ import type { InstalledApp } from "../../apps/records/model";
 import { grantsOf } from "../../runtime/permissions/permissions";
 import { failed } from "../panels/say";
 import { dropNotice, noticesNow, readNotices, type CloudNotice } from "./cloud-notices";
-import { INVITE_ANSWERED } from "../../files/sharing/invitations";
+import { onAnswered } from "../../files/sharing/answered";
 
 /** `from`: the app it is from, if this device has it. `ask`: that app, when it was never asked whether it may send notifications. */
 export type Note = CloudNotice & { id: string; from?: InstalledApp; ask?: InstalledApp };
@@ -19,6 +20,8 @@ const NOTHING: Now = { read: 0 };
 let now = NOTHING;
 let who: string | undefined;
 let reading = 0;
+/** What was put away here: a read asked for before the cloud heard still has it. */
+const away = new Set<string>();
 const listeners = new Set<() => void>();
 const set = (next: Now) => {
   now = next;
@@ -67,7 +70,7 @@ export async function loadNotices(): Promise<void> {
   try {
     const { notifications, read = 0 } = await noticesNow();
     const notes = await shown(notifications);
-    if (mine === reading && who === user) set({ notes, read: Math.max(read, now.read) });
+    if (mine === reading && who === user) set({ notes: notes.filter((n) => !away.has(n.id)), read: Math.max(read, now.read) });
   } catch {
     // What was read stays, and the next look reads again.
   }
@@ -75,15 +78,20 @@ export async function loadNotices(): Promise<void> {
 
 const load = () => void loadNotices();
 const inView = () => document.visibilityState === "visible" && load();
+/** Told once the cloud has what was done here: a window in view reads again, a hidden one as it is looked at. */
+const windows = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel("alto-notices");
+const tellWindows = () => windows?.postMessage(null);
 let timer: ReturnType<typeof setInterval> | undefined;
 let offAccount: (() => void) | undefined;
+let offAnswered: (() => void) | undefined;
 function subscribe(fn: () => void) {
   if (listeners.size === 0) {
     offAccount = onAccount(load);
     load();
     timer = setInterval(inView, EVERY_MS);
     document.addEventListener("visibilitychange", inView);
-    window.addEventListener(INVITE_ANSWERED, load);
+    offAnswered = onAnswered(load);
+    windows?.addEventListener("message", inView);
   }
   listeners.add(fn);
   return () => {
@@ -92,7 +100,8 @@ function subscribe(fn: () => void) {
     offAccount?.();
     clearInterval(timer);
     document.removeEventListener("visibilitychange", inView);
-    window.removeEventListener(INVITE_ANSWERED, load);
+    offAnswered?.();
+    windows?.removeEventListener("message", inView);
   };
 }
 
@@ -107,14 +116,15 @@ export function lookedAtNotices(): void {
   const at = Math.max(0, ...(now.notes ?? []).map((n) => n.at));
   if (at <= now.read) return;
   set({ ...now, read: at });
-  void readNotices(at).catch(() => {});
+  void readNotices(at).then(tellWindows, () => {});
 }
 
 /** Puts one away. It comes back if the cloud didn't hear. */
 export function dismissNotice(n: Note): void {
-  reading++;
+  away.add(n.id);
   set({ ...now, notes: now.notes?.filter((x) => x.id !== n.id) });
-  void dropNotice(n).catch((e: unknown) => {
+  void dropNotice(n).then(tellWindows, (e: unknown) => {
+    away.delete(n.id);
     failed(e);
     load();
   });

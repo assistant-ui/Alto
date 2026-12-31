@@ -7,7 +7,8 @@
 //                   tailer sent it, kept as raw chunks for the Agents page to fold (never folded here).
 //
 // The host's routes (ShellEntry, before any sign-in; the dashboard passes them on from programs only, never a page):
-//   GET    /agentbase/hosts/<id>/connect                    the daemon's WebSocket, the host's token as the bearer
+//   GET    /agentbase/hosts/<id>/connect                    the daemon's WebSocket, the host's token as the bearer. One
+//                                                           whose hello doesn't say `signs` is closed (UPDATE)
 //   DELETE /agentbase/hosts/<id>                            agentbase logout: the host removes itself
 //   POST   /agentbase/hosts/<id>/token                      { token }: a new host token; the one shown stays good until
 //                                                           the next rotation. A token lasts TOKEN_LIFE_MS from the
@@ -39,11 +40,11 @@
 // it, or nobody is to: until then the host says it again on each connect. To the host: session.start { id, provider, folder?, prompt?,
 // model?, effort?, signature?, confirmation? }, session.stop { id } and device { key, passkey? }, a browser its person may add there. The signature is the person's device's, over the rest of the start (the
 // dashboard's device-key.ts): it goes on as it came, and the host alone checks it, against the devices trusted there
-// (hello's `devices`, their codes; none from a host that takes unsigned starts). A start or stop waits in `pending`
+// (hello's `devices`, their codes). A start or stop waits in `pending`
 // until the host says the session's state, and goes again on its next hello: a socket can die without either side
 // noticing for a while.
 //
-// What a person sends an agent that runs on a host that `signs` (a message, a stop, a file they open) is a command,
+// What a person sends an agent that runs on a host (a message, a stop, a file they open) is a command,
 // signed by their browser (the dashboard's agent-commands.ts) and checked by the computer alone (harness-launcher's
 // commands.ts): session.command { id, command, event, data, signature }, where `command` is the page's name for it.
 // This object keeps each until the computer answered for good, sends it again on each hello until then, and shows its
@@ -90,7 +91,7 @@ import { platformKeys } from "../../identity/keys";
 import type { Env } from "../../platform/config";
 import { FILE_TOKEN_TYPE, signPlatformJwt } from "../../identity/auth/token";
 import { OAUTH } from "../../identity/oauth/oauth";
-import { HOST_ID, HOSTS_CLOSED, LINE_CLOSED, PROVIDER_NAMES, SESSION_APP, appOn, appsOn, cantStart, WORDS_ID, isChoice, isProvider, resumeAsSent, startAsSent, ENDED_AT, type EndedWhy, type HostResume, type HostStart } from "./protocol";
+import { HOST_ID, HOSTS_CLOSED, LINE_CLOSED, PROVIDER_NAMES, SESSION_APP, appOn, appsOn, cantStart, tooOld, WORDS_ID, isChoice, isProvider, resumeAsSent, startAsSent, ENDED_AT, type EndedWhy, type HostResume, type HostStart } from "./protocol";
 import { DISCORD_REQUIRED } from "../../integrations/discord";
 import { AGENTBASE_CLIENT, type SessionView, type Turn } from "./session-core";
 import type { Role } from "../../../../packages/protocol/src/live-workers";
@@ -159,6 +160,8 @@ const ONLINE_MS = 60_000;
 const AWAY_MS = 30_000;
 /** The socket close code that tells the daemon the host is gone: it stops dialing. */
 const REVOKED = 4401;
+/** The one for a program that doesn't check who signed what it is sent: nothing goes to it. It logs the reason, and dials again. */
+const UPDATE = { code: 4426, reason: "Update Alto's program on this host: this version doesn't check what you sign." } as const;
 /** Sessions a host keeps; the oldest ended ones go first. */
 const MAX_SESSIONS = 200;
 /** A trace's chunks, at most: past it the oldest tool outputs go, then chunks are refused. */
@@ -186,6 +189,8 @@ export interface HostSession {
   effort?: string;
   state: HostState;
   conversation?: string;
+  /** A person's words for it, and a stop, may name the conversation they saw: the host refuses them once it is in another, such as after a /clear typed there. */
+  ofConversations?: true;
   error?: string;
   /** Its agent's usage limit stopped it: until when its messages wait there (ms). */
   waitsUntil?: number;
@@ -242,9 +247,9 @@ export interface Hello {
   folders?: string[];
   /** Each start waits there until the person says yes in Alto's app on it (harness-sdk's apps/alto-desktop, daemon/gate.ts). */
   confirms?: true;
-  /** Where it asks, when not in Alto's app: in Agentbase's, or in a terminal (`alto-agent-host starts`). */
-  asks?: "terminal" | "agentbase";
-  /** The codes of the devices it starts agents for; none: it takes unsigned starts. */
+  /** Where it asks, when not in Alto's app: in a terminal (`alto-agent-host starts`). */
+  asks?: "terminal";
+  /** The codes of the devices it starts agents for. */
   devices?: string[];
   /** What a start of each of `devices` needs; a host that says it knows confirmations (session.start's `confirmation`). */
   added?: AddedDevice[];
@@ -252,8 +257,8 @@ export interface Hello {
   asksNew?: true;
   /** The codes of the approval keys on a server's list: those apps may answer a start that waits there. */
   approvers?: string[];
-  /** What a person sends an agent goes there signed, and it takes nothing else in their name. */
-  signs?: true;
+  /** What a person sends an agent goes there signed, and it takes nothing else in their name: a host that doesn't say so is none here (UPDATE). Only Alto windows open since before this read it: it goes in the next change here. */
+  signs: true;
   /** It answers a chat app's connections (assistant.open). */
   assistant?: true;
   /** A person's words may bring an id of their own (HostStart's `promptId`, a message's `id`). */
@@ -276,6 +281,8 @@ export interface HostView {
   name: string;
   platform: string;
   online: boolean;
+  /** Its program is too old to be used here (UPDATE): it dialed, and was closed. */
+  refused?: true;
   lastSeen?: number;
   hello?: Hello;
   sessions: HostSessionView[];
@@ -303,6 +310,7 @@ const newestOf = (all: SessionCommand[]): SessionCommand[] => {
   const gone = new Set(over > 0 ? all.filter((c) => c.event !== PLACE || c.answer?.state === "received" || c.answer?.state === "refused").slice(0, over) : []);
   return gone.size ? all.filter((c) => !gone.has(c)) : all;
 };
+/** "received" isn't the last word on a message: the computer refuses it later when its agent didn't get it. */
 export type CommandAnswer = { state: "received" } | { state: "waits"; missing: number[] } | { state: "refused"; why: { code: string; text: string }; value?: string };
 /** An approval key, as the app that has it said it, and how many are kept. */
 export interface ApproverKey {
@@ -375,10 +383,11 @@ export class AgentbaseHost extends DurableObject<Env> {
   #pending() {
     return this.#kv.get<Pending[]>("pending") ?? [];
   }
-  /** The daemon's socket: the newest that isn't a page's. */
+  /** The daemon's socket: the newest that isn't a page's, once it said a hello that was taken. Before that nothing is sent to it, and it isn't online. */
   #socket(): WebSocket | undefined {
-    return this.#daemons().at(-1);
+    return this.#daemons().findLast((ws) => this.#saidHello(ws));
   }
+  #saidHello = (ws: WebSocket): boolean => (ws.deserializeAttachment() as { hello?: true } | null)?.hello === true;
   #daemons(): WebSocket[] {
     return this.ctx.getWebSockets().filter((ws) => !this.ctx.getTags(ws).length);
   }
@@ -461,6 +470,8 @@ export class AgentbaseHost extends DurableObject<Env> {
   register(input: { id: string; owner: string; name: string; platform: string; tokenHash: string }): boolean {
     if (this.#host()) return false;
     this.#kv.put("host", { ...input, at: Date.now() });
+    // Offline until its first hello, which clears this: a connection that drops before one says nothing of the computer.
+    this.#kv.put("away", 0);
     return true;
   }
 
@@ -508,12 +519,12 @@ export class AgentbaseHost extends DurableObject<Env> {
   #hides = new Map<string, Set<(why: string | undefined) => void>>();
   /** Those asked about once more since the last hello: a computer that keeps saying the same isn't asked for ever. */
   #hideAgain = new Set<string>();
-  /** Passes the person's word on, to a computer that knows it and said hello on this very connection: only then it knows its agents. Whether it was. */
+  /** Passes the person's word on, to a computer that knows it. Whether it was. */
   #hide(conversation: string): boolean {
     const all = this.#hidden();
     const had = all[conversation];
     const ws = this.#socket();
-    if (had?.signature === undefined || !ws || !(ws.deserializeAttachment() as { hello?: true } | null)?.hello || !this.#kv.get<Hello>("hello")?.hides) return false;
+    if (had?.signature === undefined || !ws || !this.#kv.get<Hello>("hello")?.hides) return false;
     if (!had.sent) this.#kv.put("hidden", { ...all, [conversation]: { ...had, sent: true } });
     this.#send(ws, { t: "conversation.hide", id: conversation, conversation, signature: had.signature });
     return true;
@@ -610,6 +621,7 @@ export class AgentbaseHost extends DurableObject<Env> {
       name: h.name,
       platform: h.platform,
       online: this.#online(),
+      ...(this.#kv.get("refused") ? { refused: true as const } : {}),
       ...(seen ? { lastSeen: seen } : {}),
       ...(hello ? { hello } : {}),
       sessions: Object.values(this.#sessions())
@@ -620,11 +632,13 @@ export class AgentbaseHost extends DurableObject<Env> {
     };
   }
 
+  #notConnected = (h: HostRecord): string => (this.#kv.get("refused") ? tooOld(h) : `${h.name} isn't connected right now. Try again in a moment, or open ${appsOn({ hello: this.#kv.get<Hello>("hello") })} on it.`);
+
   /** Starts a session's agent on this host: only its owner's, only while it is online. */
   start(owner: string, s: { id: string } & Proof & HostStart): { ok: true } | { error: string; message: string; status: number } {
     const h = this.#host();
     if (!h || h.owner !== owner) return { error: "no-host", message: "No such host.", status: 404 };
-    if (!this.#connected()) return { error: "host-offline", message: `${h.name} isn't connected right now. Try again in a moment, or open ${appsOn({ hello: this.#kv.get<Hello>("hello") })} on it.`, status: 409 };
+    if (!this.#connected()) return { error: "host-offline", message: this.#notConnected(h), status: 409 };
     const why = cantStart({ name: h.name, hello: this.#kv.get<Hello>("hello") }, s);
     if (why) return { error: "cant-start", message: why, status: 409 };
     const sessions = this.#sessions();
@@ -673,7 +687,7 @@ export class AgentbaseHost extends DurableObject<Env> {
     const h = this.#host();
     if (!h || h.owner !== owner) return { error: "no-host", message: "No such host.", status: 404 };
     const hello = this.#kv.get<Hello>("hello");
-    if (!this.#connected()) return { error: "host-offline", message: `${h.name} isn't connected right now. Try again in a moment, or open ${appsOn({ hello })} on it.`, status: 409 };
+    if (!this.#connected()) return { error: "host-offline", message: this.#notConnected(h), status: 409 };
     if (!hello?.resumes) return { error: "cant-start", message: cantResume(h.name, hello), status: 409 };
     // Asked again here: another call may have come since the caller read it.
     if (this.endedIn(owner, s.conversation) !== s.from) return { error: "no-conversation", message: NO_CONVERSATION, status: 409 };
@@ -919,6 +933,7 @@ export class AgentbaseHost extends DurableObject<Env> {
     }
     if (!token || !h || h.id !== token.host || (await this.ownerOf(token.secret)) === null) return fail("signed-out", "This computer's sign-in isn't good any more: sign in there again.", 401);
     for (const old of this.#daemons()) {
+      old.serializeAttachment(null);
       try {
         old.close(4000, "replaced");
       } catch {
@@ -932,7 +947,6 @@ export class AgentbaseHost extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server);
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
     this.#kv.put("seen", Date.now());
-    this.#kv.delete("away");
     return new Response(null, { status: 101, webSocket: client } as ResponseInit);
   }
 
@@ -955,7 +969,7 @@ export class AgentbaseHost extends DurableObject<Env> {
     }
     // A page's watch only listens.
     if (typeof raw !== "string" || this.ctx.getTags(ws).includes(WATCH)) return;
-    if (raw.startsWith('{"t":"assistant.')) return this.#fromLine(raw);
+    if (raw.startsWith('{"t":"assistant.')) return this.#saidHello(ws) ? this.#fromLine(raw) : undefined;
     if (raw.length > 256 * 1024) return;
     let m: Record<string, unknown>;
     try {
@@ -964,14 +978,26 @@ export class AgentbaseHost extends DurableObject<Env> {
       return;
     }
     this.#kv.put("seen", Date.now());
+    if (m.t === "hello" && m.signs !== true) {
+      ws.serializeAttachment(null);
+      this.#kv.put("away", 0);
+      const isNews = !this.#kv.get("refused");
+      this.#kv.put("refused", true);
+      log("agentbase-host-too-old", {});
+      ws.close(UPDATE.code, UPDATE.reason);
+      // It dials again and again: its pages hear so once.
+      return isNews ? this.#changed() : undefined;
+    }
     if (m.t === "hello") {
+      this.#kv.delete("away");
+      this.#kv.delete("refused");
       const providers = Array.isArray(m.providers) ? m.providers.slice(0, 8).map((p: Record<string, unknown>) => ({ kind: str(p?.kind, 32) ?? "?", installed: p?.installed === true, ...(str(p?.version, 32) ? { version: str(p.version, 32) } : {}) })) : [];
       const folders = Array.isArray(m.folders) ? m.folders.slice(0, 16).flatMap((f) => (typeof f === "string" ? [f.slice(0, 512)] : [])) : [];
       const devices = Array.isArray(m.devices) ? m.devices.slice(0, 256).flatMap((d) => (typeof d === "string" ? [d.slice(0, 32)] : [])) : undefined;
       const added = addedOf(m.added);
       const approvers = Array.isArray(m.approvers) ? m.approvers.slice(0, APPROVERS_KEPT).flatMap((a) => (typeof a === "string" ? [a.slice(0, 32)] : [])) : undefined;
       const runs = Array.isArray(m.runs) ? m.runs.slice(0, 8).filter(isProvider) : undefined;
-      const hello = { version: str(m.version, 32), platform: str(m.platform, 32), providers, folders, ...(m.confirms === true ? { confirms: true as const } : {}), ...(devices ? { devices } : {}), ...(added ? { added } : {}), ...(approvers ? { approvers } : {}), ...(m.asksNew === true ? { asksNew: true as const } : {}), ...(m.signs === true ? { signs: true as const } : {}), ...(m.assistant === true ? { assistant: true as const } : {}), ...(m.ids === true ? { ids: true as const } : {}), ...(m.hides === true ? { hides: true as const } : {}), ...(m.resumes === true ? { resumes: true as const } : {}), ...(m.places === true ? { places: true as const } : {}), ...(m.choices === true ? { choices: true as const } : {}), ...(runs ? { runs } : {}), ...(m.asks === "terminal" || m.asks === "agentbase" ? { asks: m.asks } : {}) } satisfies Hello;
+      const hello = { version: str(m.version, 32), platform: str(m.platform, 32), providers, folders, ...(m.confirms === true ? { confirms: true as const } : {}), ...(devices ? { devices } : {}), ...(added ? { added } : {}), ...(approvers ? { approvers } : {}), ...(m.asksNew === true ? { asksNew: true as const } : {}), signs: true as const, ...(m.assistant === true ? { assistant: true as const } : {}), ...(m.ids === true ? { ids: true as const } : {}), ...(m.hides === true ? { hides: true as const } : {}), ...(m.resumes === true ? { resumes: true as const } : {}), ...(m.places === true ? { places: true as const } : {}), ...(m.choices === true ? { choices: true as const } : {}), ...(runs ? { runs } : {}), ...(m.asks === "terminal" ? { asks: m.asks } : {}) } satisfies Hello;
       const before = this.#kv.get<Hello>("hello");
       this.#kv.put("hello", hello);
       // One that lets no chat app read it any more offers it nothing either. One that just started doesn't know yet and says
@@ -1004,6 +1030,8 @@ export class AgentbaseHost extends DurableObject<Env> {
       this.#changed();
       return;
     }
+    // Before its hello was taken a host is heard on the turns alone that ended while it was away: it says those first (#turn).
+    if (m.t !== "session.turn" && !this.#saidHello(ws)) return;
     if (m.t === "conversation.hidden" && isConversation(m.id)) this.#hiddenThere(m.id, m.why === undefined ? undefined : (str(m.why, 32) ?? "refused"));
     if (m.t === "offers" && this.#kv.get<Hello>("hello")?.assistant && this.#offer(m.agents)) this.#changed();
     if (m.t === "session.state") {
@@ -1091,6 +1119,8 @@ export class AgentbaseHost extends DurableObject<Env> {
     }
     // A removed host's: nothing is kept of it.
     if (!this.#host() || this.ctx.getTags(ws).includes(WATCH) || this.#daemons().some((d) => d !== ws)) return;
+    // One whose hello never came, or wasn't taken, wasn't here: it is away since it was before that (register), or from now on.
+    if (!this.#saidHello(ws)) return void (this.#kv.get("away") === undefined && this.#left(Date.now()));
     this.#linesOffline();
     // Away from now on, or since it was last heard when that is long ago: a sleeping computer's connection closes late.
     const heard = Math.max(this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0, this.#kv.get<number>("seen") ?? 0);
@@ -1170,7 +1200,7 @@ export class AgentbaseHost extends DurableObject<Env> {
       const error = str(m.error, 300);
       const waitsUntil = Date.parse(str(m.waitsUntil, 32) ?? "");
       const writer = str(m.writer, 200);
-      sessions[id] = { id, provider: s.provider, ...(s.folder ? { folder: s.folder } : {}), ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), state, ...(conversation ? { conversation } : {}), ...(error ? { error } : {}), ...(waitsUntil > Date.now() ? { waitsUntil } : {}), ...(writer ? { writer } : {}), ...(s.placed ? { placed: true as const } : {}), ...(s.private ? { private: true as const } : {}), at: s.at };
+      sessions[id] = { id, provider: s.provider, ...(s.folder ? { folder: s.folder } : {}), ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), state, ...(conversation ? { conversation, ...(m.ofConversations === true && conversation === m.conversation ? { ofConversations: true as const } : {}) } : {}), ...(error ? { error } : {}), ...(waitsUntil > Date.now() ? { waitsUntil } : {}), ...(writer ? { writer } : {}), ...(s.placed ? { placed: true as const } : {}), ...(s.private ? { private: true as const } : {}), at: s.at };
     }
     this.#keepSessions(sessions);
     this.#keepApart(id);
@@ -1460,8 +1490,8 @@ async function sessionToken(exports: CloudExports, owner: string, host: string, 
 
 /**
  * Whether `user` may connect a computer: ALTO_HOST_OWNERS (wrangler.jsonc), accounts' ids with spaces between, or "*" for
- * everyone; nobody without it. What a person writes to an agent that runs reaches its computer unsigned (harness-sdk's
- * agentbase devices.ts), so until it is signed only these connect one (Simon, AUI-1156). One connected before stays.
+ * everyone; nobody without it. A host checks who signed each start and each word to an agent (UPDATE), but an agent there
+ * can do all that its user on that computer can, so each account is let in by name (Simon). One connected before stays.
  */
 export const mayAddHost = (env: { ALTO_HOST_OWNERS?: string }, user: string): boolean => {
   const owners = (env.ALTO_HOST_OWNERS ?? "").split(/\s+/);

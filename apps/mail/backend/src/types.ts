@@ -28,7 +28,8 @@ export interface MailBody {
 
 /**
  * Words of the message's sender, plain, as HTML or both (`html` is as the source has it: the page sanitizes it before
- * showing it), or a whole message inside, which can be anybody's.
+ * showing it), or a whole message inside, which can be anybody's. One plain version can cover several HTML parts.
+ * The first part carries the full text and the rest have `text: ""`. An HTML part without `text` has no plain version.
  */
 export type MailPart = { text?: string; html?: string; message?: undefined } | { message: InnerMessage };
 
@@ -76,7 +77,9 @@ export interface MailSource {
   folders(): Promise<MailFolder[]>;
   /** Newest first. `query` is in the provider's search syntax ("in:inbox", "from:x", words); `after`: an answer's own. */
   list(query: string, limit: number, after?: string): Promise<MailList>;
-  message(id: string): Promise<MailMessage>;
+  message(id: string): Promise<Omit<MailMessage, "thread">>;
+  /** The messages of a message's `threadId`, as MailMessage has them. */
+  thread(id: string): Promise<MailSummary[]>;
 }
 
 /** An error whose message is fine to show the person (no mail in it). */

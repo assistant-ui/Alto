@@ -1001,6 +1001,8 @@ export interface KeptSignIns {
   start(def: unknown, input: { state: string; redirectUri: string }): Promise<{ url: string } | { error: "needs-client" }>;
   /** The flow kept the definition it started with. */
   finish(input: { state: string; code?: string; error?: string }): Promise<{ ok: true } | { error: string }>;
+  /** Kit 79: whether a sign-in at this token URL was kept, with any client. It may have run out since: state() tells. */
+  keptAt(token: string): boolean;
   signOut(def: unknown): Promise<void>;
   /** As the file is deleted: each sign-in ended where its row says; a row goes only once its provider said so. */
   signOutAll(): Promise<{ ended: number; failed: number }>;

@@ -14,7 +14,7 @@ import { publicHeritage } from "../apps/install/heritage";
 import { withFields } from "../../../../packages/app-bundle/src/swbn/integrity";
 import { useCopy } from "alto-ui/use-copy";
 import { ghostButton } from "../components/button";
-import { Dialog, dialogActions, STILL_ON, useHeld } from "../components/dialog";
+import { Dialog, dialogActions, useHeld } from "../components/dialog";
 import { Skeleton } from "../components/skeleton-reveal";
 import { appFieldError, sheetLook } from "../components/looks";
 import { useCloudSignIn } from "../account/identity/host-accounts";
@@ -132,16 +132,10 @@ export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, 
       mine?.page || page ? "The update is out. People who have the app get it when their Alto next checks." : "Anyone can open it from its page now.",
     );
   };
-  const problem = error ? (
+  const problem = error && (
     <p id="publish-error" className={appFieldError} role="alert">
       {error}
     </p>
-  ) : (
-    doing && !held && (
-      <p className={hint} role="status">
-        {STILL_ON}
-      </p>
-    )
   );
   const close = (label: string) => (
     <button type="button" className="ghost" disabled={held} onClick={() => dialog.current?.close()}>
@@ -352,7 +346,7 @@ export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, 
     );
   }
   return (
-    <Dialog ref={dialog} className={sheetLook} dismissOnBackdrop busy={held} onClose={() => ((closed.current = true), onClose())} heading={heading}>
+    <Dialog ref={dialog} className={sheetLook} dismissOnBackdrop busy={held} running={!!doing} onClose={() => ((closed.current = true), onClose())} heading={heading}>
       {body}
     </Dialog>
   );

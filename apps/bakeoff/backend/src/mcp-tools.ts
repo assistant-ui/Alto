@@ -81,7 +81,10 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
     execute: ({ id, include = PARTS.filter((p) => p !== "trace"), path }) => {
       const run = runOf(id);
       const detail = file.runs.detail(id, path === undefined ? include : [...include, "files"], path);
-      if (path !== undefined && !detail.files?.length) reject(`Run ${id} has no file at ${path}. get with include files, and no path, answers the ones it has.`, "not-found");
+      if (path !== undefined && !detail.files?.length) {
+        const { paths, of } = file.runs.paths(id, path.split("/").at(-1)!, 50);
+        reject(`Run ${id} has no file at ${path}. ${of ? `It has ${paths.join(", ")}${of > paths.length ? `, and ${of - paths.length} more` : ""}.` : "It has no files."}`, "not-found");
+      }
       return { run, ...detail };
     },
   }),

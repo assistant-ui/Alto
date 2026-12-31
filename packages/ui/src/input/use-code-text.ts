@@ -1,46 +1,9 @@
 // The text of a code editor's textarea, which someone else, or an agent, may change while its person types.
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
-import { carried, heardWaiting, typedWaiting, type Waiting } from "../text/lay";
-import { lineHunks } from "../text/line-hunks";
-import { stretch } from "../text/rebase";
+import { carriedSelection, heardWaiting, typedWaiting, type Waiting } from "../text/lay";
 import { commitFirst, composing } from "./keys";
 import { BOX, ownUndo } from "./own-undo";
-
-/** The word `at` is in or beside, where `text` has it once. */
-function onlyWord(text: string, at: number): string | undefined {
-  const words = [...text.matchAll(/[\p{L}\p{M}\p{N}_$]+/gu)];
-  const word = words.find((w) => w.index <= at && at <= w.index + w[0].length)?.[0];
-  return words.filter((w) => w[0] === word).length === 1 ? word : undefined;
-}
-
-/**
- * Where a selection's two ends in `before` are in `after`: at the same place in their lines, however many lines came or
- * went above. Where the lines an end is in read as if one piece was put in or taken out before it, it goes with its word,
- * if they had that word once and have it once. Both ends go so, or neither. That is a guess from the two texts: several
- * changes that came at once can read as one piece, and the word be another.
- */
-function moved(before: string, after: string, ends: number[]): number[] {
-  const hunks = lineHunks(before, after);
-  const places = ends.map((offset): [inLine: number, withWord?: number] => {
-    let by = 0;
-    for (const { from, to, fromB, toB } of hunks) {
-      if (from > offset) break;
-      // Within the changed lines, the end of a last line with no break after it too.
-      if (offset < to || (offset === to && from < to && before[to - 1] !== "\n")) {
-        const [was, now, at] = [before.slice(from, to), after.slice(fromB, toB), offset - from];
-        const piece = stretch(was, now);
-        const there = at - piece.to + piece.toB;
-        const one = (piece.from === piece.to || piece.from === piece.toB) && at > piece.from && at >= piece.to;
-        const word = one ? onlyWord(was, at) : undefined;
-        return [Math.min(fromB + at, toB), word && word === onlyWord(now, there) ? fromB + there : undefined];
-      }
-      by = toB - to;
-    }
-    return [offset + by, offset + by];
-  });
-  return places.map(([inLine, withWord]) => (places.every((p) => p[1] !== undefined) ? withWord! : inLine));
-}
 
 /** Types `more` at the caret of a textarea: by the browser's own editing where it has it, which keeps the caret in view, and always by an input event, so it is typed for all who listen. */
 function insert(el: HTMLTextAreaElement, more: string) {
@@ -85,10 +48,10 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
   const [, redraw] = useState(0);
   const text = composes.current && !readOnly && area.current ? area.current.value : file;
 
-  // A change from someone else, or an agent, leaves the caret in its line, where it was: the browser would send it to the end.
+  // A change from someone else, or an agent, leaves the caret by the words it was at: the browser would send it to the end.
   const typed = useRef(file);
   // Where it was is read here, before the new text is in the field.
-  const caret = area.current && !composes.current && text !== typed.current ? [area.current.selectionStart, area.current.selectionEnd] : undefined;
+  const caret: [number, number] | undefined = area.current && !composes.current && text !== typed.current ? [area.current.selectionStart, area.current.selectionEnd] : undefined;
   useLayoutEffect(() => {
     if (composes.current && !readOnly) {
       if (file !== typed.current) behind.current = file === text ? undefined : heardWaiting(behind.current, text, typed.current, file);
@@ -97,8 +60,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
       behind.current = undefined;
     }
     if (caret) {
-      const [start, end] = moved(typed.current, text, caret);
-      area.current!.setSelectionRange(start!, end!);
+      area.current!.setSelectionRange(...carriedSelection(typed.current, text, ...caret));
     }
     typed.current = file;
   }, [file, readOnly]);
@@ -121,7 +83,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
         // The saved text is drawn again: it may have refused what was composed.
         const [box, start, end] = [el.value, el.selectionStart, el.selectionEnd];
         flushSync(() => redraw((n) => n + 1));
-        if (el.value !== box) el.setSelectionRange(carried(box, (typed.current = el.value), start), carried(box, el.value, end));
+        if (el.value !== box) el.setSelectionRange(...carriedSelection(box, (typed.current = el.value), start, end));
         return;
       }
       let at = [0, 0];

@@ -41,13 +41,13 @@ const Approval = ({ assistant, change: { title, lines = [] } }: { assistant: Ass
       </div>
     )}
     <div className="chat-ask-foot">
-      <button type="button" className="outline-btn" onClick={() => assistant.approve(false)}>
+      {/* The second press of two may be on the next change, which nobody read. */}
+      <button type="button" className="outline-btn" onClick={firstPress(() => assistant.approve(false))}>
         Deny
       </button>
       <button type="button" className="outline-btn" onClick={() => assistant.approve(true, true)}>
         Approve all
       </button>
-      {/* The second press of two may be on the next change, which nobody read. */}
       <button type="button" className="solid-btn" onClick={firstPress(() => assistant.approve(true))}>
         Approve
       </button>
@@ -104,7 +104,7 @@ function saidIn(assistant: Assistant, { id, words, files, parts, state, error }:
             ["not-configured", "denied", "over-limit"].includes(error.code)
               ? { label: "Open Settings", run: () => void alto.openSettings().catch(() => {}) }
               : last && error.code !== "no-shell"
-                ? { label: "Try again", run: () => assistant.again(id) }
+                ? [...(parts.some((p) => "did" in p && !p.failed) ? [{ label: "Go on", run: () => assistant.send("Go on") }] : []), { label: "Try again", run: () => assistant.again(id) }]
                 : undefined
           }
         />

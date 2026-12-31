@@ -3,7 +3,8 @@
 import { movedCell } from "alto-ui/lay-blocks";
 
 /** An id for each row and each column, in their order. */
-export type Ids = { rows: number[]; columns: number[] };
+type Ids = { rows: number[]; columns: number[] };
+export type TableIds = { of: string[][]; now: Ids; next: { of: string; now: Ids } | null };
 
 let made = 0;
 const id = () => ++made;
@@ -13,10 +14,37 @@ const lines = (rows: string[][]) => rows.map((row) => JSON.stringify(row));
 export const freshIds = (rows: string[][]): Ids => ({ rows: rows.map(id), columns: rows[0]!.map(id) });
 
 /** The ids after a change of the table's shape made here. `act` makes that change to any table of the same shape. */
-export function actedIds(ids: Ids, act: (rows: string[][]) => string[][]): Ids {
+function actedIds(ids: Ids, act: (rows: string[][]) => string[][]): Ids {
   const now = act(ids.rows.map((r) => ids.columns.map((c) => `${r} ${c}`)));
   const from = (cells: string[], i: 0 | 1) => Number(cells.find(Boolean)?.split(" ")[i]) || id();
   return { rows: now.map((row) => from(row, 0)), columns: columnsOf(now).map((column) => from(column, 1)) };
+}
+
+export type Restore = (rows: string[][]) => string[][] | undefined;
+
+/** The editor hands the page this same grid. Only the menu knows which of two identical rows or columns went. */
+export const deletedLines = new WeakMap<string[][], Restore>();
+
+/** Keep the cell keys through a menu action and its Undo. */
+export function actedRows(table: TableIds, index: number, act: (rows: string[][]) => string[][]): string[][] {
+  const { of: rows, now: before } = table;
+  const next = act(rows);
+  const after = actedIds(before, act);
+  table.next = { of: JSON.stringify(next), now: after };
+  const row = next.length < rows.length;
+  if (row || next[0].length < rows[0].length) {
+    const cells = row ? rows[index] : rows.map((line) => line[index]);
+    deletedLines.set(next, (current) => {
+      // Typing keeps the ids. A change of shape or an uncertain match gives the table other ones.
+      // If the whole block was deleted and restored, its old component no longer draws the next grid.
+      const shown = table.next ?? { of: JSON.stringify(table.of), now: table.now };
+      if (shown.now !== after || shown.of !== JSON.stringify(current)) return;
+      const back = row ? current.toSpliced(index, 0, cells) : current.map((line, r) => line.toSpliced(index, 0, cells[r]));
+      table.next = { of: JSON.stringify(back), now: before };
+      return back;
+    });
+  }
+  return next;
 }
 
 /** Each of `now` with the id it had, where it can be no other: it reads as before, and nothing else does. */

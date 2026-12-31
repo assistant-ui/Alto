@@ -6,6 +6,8 @@ Use `embedApp(iframe, options)` to run an Alto app in an iframe your own page cr
 
 The site passes a candidate’s name and hours as JSON in `data`. [The app](app/main.ts) uses `alto.onData` to draw each week. The site fits the frame to the list with `onHeight`. These calls are experimental.
 
+To let the person pick a week, you can call [`alto.answer({ week: 2 })`](#/app-sdk/send-an-answer) from a button in the app and receive it in the site’s `onAnswer` callback (experimental).
+
 ## Try it
 
 1. Wait for **No framework**. The app prints its own address inside the frame. Compare it with the address in the browser bar.

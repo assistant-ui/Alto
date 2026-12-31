@@ -8,14 +8,14 @@
   scrollbar-width: none;
   mask-image: linear-gradient(transparent, #000 8px, #000 calc(100% - 16px), transparent);
 }
-.chat-messages > .bubbles > li {
+.chat-messages .bubbles > li {
   max-width: 86%;
 }
-.chat-messages > .bubbles > .is-plain {
+.chat-messages .bubbles > .is-plain {
   max-width: 100%;
 }
 /* What the person said is in ink, as the button that sends it. */
-.chat-messages > .bubbles > .is-mine:not(.is-plain) {
+.chat-messages .bubbles > .is-mine:not(.is-plain) {
   background: var(--solid);
   color: var(--on-solid);
 }

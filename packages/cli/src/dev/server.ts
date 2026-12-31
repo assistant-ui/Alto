@@ -1,10 +1,10 @@
 /**
- * `board dev-server`: a board on this machine. It is the board app's own engine and HTTP handler (apps/board, loaded
+ * `board dev-server`: a board on this machine. It is the board app's own engine and HTTP handler (apps/inbox, loaded
  * as `board-app/node`), served on loopback, in memory or in a SQLite file. Only the caller differs from the cloud:
  * `Authorization: Bearer dev:<member id>` names the person, where the cloud verifies a sign-in. The first caller is
  * the board's owner; every later one is an editor at once (who is on a board is Alto's, and a dev board has no Alto).
  *
- * Beside the board, its owner's workspace with their Inbox (apps/board/src/actor/workspace.ts, inbox.ts) at
+ * Beside the board, its owner's workspace with their Triage (apps/inbox/src/actor/workspace.ts, triage.ts) at
  * `<url>/inbox`: in the cloud each person's workspace is an actor of its own; here the board's owner has one, and anyone
  * else is refused, as the cloud's.
  */
@@ -28,7 +28,7 @@ type BoardApp = {
   serveCliInstall: (request: Request, signUrl: ((path: string) => Promise<string | undefined>) | undefined, bytes: Uint8Array | undefined, built: Floor, release: { build: number; signature: string } | undefined) => Promise<Response>;
 };
 
-/** The host's blob storage, as the board uses it for messages' files (apps/board/src/actor/attachments.ts HostBlobs). */
+/** The host's blob storage, as the board uses it for messages' files (apps/inbox/src/actor/attachments.ts HostBlobs). */
 type Blobs = {
   put(key: string, bytes: ArrayBuffer | Uint8Array, options?: { type?: string; append?: boolean }): Promise<{ key: string; size: number; type: string; parts: number }>;
   get(key: string): Promise<{ size: number; type: string; body: ReadableStream<Uint8Array> } | null>;
@@ -62,12 +62,12 @@ function memoryBlobs(): Blobs {
   };
 }
 
-/** What a board says of itself (apps/board/src/actor/client-gate.ts ClientFloor): its build, the CLI contract below which it refuses a CLI, and the CLI built beside it. */
+/** What a board says of itself (apps/inbox/src/actor/client-gate.ts ClientFloor): its build, the CLI contract below which it refuses a CLI, and the CLI built beside it. */
 type Floor = { build?: number; contract?: number; latest?: { version?: string; stamp?: number } };
 /**
  * `floor`: what this board says of itself (tests: a board of a later contract, or built beside a newer CLI). Absent:
  * this checkout's contract. `cli`: a board CLI package (.tgz) it serves at /cli.tgz, with GET api/board/cli-install
- * saying which CLI it is, as a Board build serves its own (apps/board/src/actor/board.ts); its signed URL here is the
+ * saying which CLI it is, as a Board build serves its own (apps/inbox/src/actor/board.ts); its signed URL here is the
  * plain one (a board on this machine has no sign-in to skip). Absent: none, as before. `cliRelease`: that package's
  * release build and signature (src/release.ts), said beside it; absent: unsigned, which an installed CLI doesn't update
  * itself to.
@@ -130,8 +130,8 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
     ...(options.now && { now: options.now }),
   }, options.floor ? { floor: options.floor } : {});
   let handler = make();
-  // The owner's workspace and Inbox: its own storage (a file beside the board's when the board has one).
-  const inbox = new app.WorkspaceHandler(await sqlite(options.file && `${options.file}.inbox`), { blobs: memoryBlobs(), ...(options.now && { now: options.now }) });
+  // The owner's workspace and Triage: its own storage (a file beside the board's when the board has one).
+  const triage = new app.WorkspaceHandler(await sqlite(options.file && `${options.file}.inbox`), { blobs: memoryBlobs(), ...(options.now && { now: options.now }) });
 
   const toRequest = (request: IncomingMessage, abort: AbortSignal): Request => {
     const headers = new Headers();
@@ -171,10 +171,10 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
     const abort = new AbortController();
     response.on("close", () => abort.abort());
     (async () => {
-      const toInbox = /^\/inbox(\/|$)/.test(request.url ?? "");
-      if (toInbox) request.url = (request.url ?? "/").slice("/inbox".length) || "/";
+      const toTriage = /^\/inbox(\/|$)/.test(request.url ?? "");
+      if (toTriage) request.url = (request.url ?? "/").slice("/inbox".length) || "/";
       const asked = toRequest(request, abort.signal);
-      const answer = await ((!toInbox && cliRoutes(asked)) || (toInbox ? inbox : handler).fetch(asked));
+      const answer = await ((!toTriage && cliRoutes(asked)) || (toTriage ? triage : handler).fetch(asked));
       response.writeHead(answer.status, Object.fromEntries(answer.headers));
       if (answer.body) for await (const chunk of answer.body as unknown as AsyncIterable<Uint8Array>) response.write(chunk);
       response.end();

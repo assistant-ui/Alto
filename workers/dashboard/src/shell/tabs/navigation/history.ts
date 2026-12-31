@@ -19,9 +19,9 @@ const MANY = 70;
 
 const recent: number[] = [];
 /**
- * What waits for a step, by its index. A replace gives the same step a new key (Layout's, as the side window opens or
- * closes), so while the step shows its index is enough. Once Back or Forward has `left` it, a new push may take that
- * index: from then on only the step with this key is still the same one.
+ * What waits for a step, by its index. A replace gives the same step a new key (goAsLink's), so while the step shows its
+ * index is enough. Once Back or Forward has `left` it, a new push may take that index: from then on only the step with
+ * this key is still the same one.
  */
 type Waiting = { key: string | undefined; write: PageWrite; put: (write: PageWrite) => void; left?: boolean };
 const pending = new Map<number | undefined, Waiting>();
@@ -73,7 +73,7 @@ function next(ms: number) {
   timer = setTimeout(writeNow, ms);
 }
 
-/** Puts in what waits: before a step is added, and as Alto goes away. Refused, it waits on. */
+/** Puts in what waits: before a step is added, as the side window opens or closes, and as Alto goes away. Refused, it waits on. */
 function writeNow(): void {
   clearTimeout(timer);
   timer = undefined;
@@ -138,8 +138,7 @@ export function showInUrl(id: string, at: AppPlace, navigate: NavigateFunction, 
     const { pathname, search, hash } = window.location;
     const to = new URL(write.url, window.location.origin);
     if (activeAppId(pathname) !== activeAppId(to.pathname)) return;
-    // The side window may have changed meanwhile.
-    const url = to.pathname + withParam(to.search, "side", new URLSearchParams(search).get("side") ?? undefined) + to.hash;
+    const url = to.pathname + to.search + to.hash;
     const { usr } = write;
     // Only the page is new (the app's root, or its own state): no render, React Router reads it on Back and Forward.
     if (url === pathname + search + hash) window.history.replaceState({ ...(window.history.state as object | null), usr }, "");
@@ -148,11 +147,33 @@ export function showInUrl(id: string, at: AppPlace, navigate: NavigateFunction, 
   return false;
 }
 
+/**
+ * Puts file `id`, the side window's, in the URL (`side`; undefined: it closed), in place of what's there. The step keeps
+ * what it says, and takes what waits for it. But the page of a file that isn't beside any more goes: opened there again,
+ * the file shows the page it is on by then.
+ */
+export function showSideInUrl(id: string | undefined, navigate: NavigateFunction): void {
+  const { pathname, search, hash, state } = stepNow();
+  const usr = { ...state, sidePage: id && pageStep(state, id) };
+  writeSoon({ url: pathname + withParam(search, "side", id) + hash, usr }, (write) => void navigate(write.url, { replace: true, state: write.usr }));
+  writeNow();
+}
+
 /** The step that shows, with what is still to be written to it. */
 export function stepNow(): { pathname: string; search: string; hash: string; state: Record<string, unknown> | undefined } {
   const to = waiting();
   const { pathname, search, hash } = to ? new URL(to.url, window.location.origin) : window.location;
   return { pathname, search, hash, state: to?.usr ?? (window.history.state as { usr?: Record<string, unknown> } | null)?.usr };
+}
+
+/**
+ * Goes to `to` as a link does: to the page that shows, its step is replaced by itself, so Forward stays. The address's
+ * `side` is the side window's, and no part of the page.
+ */
+export function goAsLink(to: string, navigate: (to: string, how?: { replace: true; state: unknown }) => void) {
+  const { pathname, search, hash, state } = stepNow();
+  if (pathname + withParam(search, "side", undefined) + hash === to) navigate(pathname + search + hash, { replace: true, state });
+  else navigate(to);
 }
 
 /** File `id` is the one the address bar names, or the side window's. */

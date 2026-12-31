@@ -10,7 +10,7 @@ import "./find.css";
 
 /** Where one is: a stretch of the page's text, or the field that has it, which can't be marked in part. */
 type Place = Range | HTMLInputElement | HTMLTextAreaElement;
-/** `caret`: how far into the text this person's own change left their caret. */
+/** `caret`: how far into the text this person's own change left their caret, or the end of what it left selected. */
 type Occurrence = { block: string; text: string; start: number; end: number; caret?: number };
 const MARK = "pages-found";
 const MARK_ON = "pages-found-on";
@@ -61,7 +61,10 @@ function inBlock(row: HTMLElement, words: RegExp, fields = row) {
   // A button's words are the app's, not the page's.
   const { text, parts } = wordsOf(row, (node) => !!node.parentElement?.closest("button, textarea, [aria-hidden='true']"));
   const at = getSelection();
-  const caret = at?.focusNode && row.contains(at.focusNode) ? text.slice(0, offsetOf(row, at.focusNode, at.focusOffset)).normalize().length : undefined;
+  const range = at?.rangeCount ? at.getRangeAt(0) : undefined;
+  // Undo of a cut selects the words again, from right to left if they were picked so: the later end is theirs either way.
+  const [node, inNode] = !range ? [] : row.contains(range.endContainer) ? [range.endContainer, range.endOffset] : [range.startContainer, range.startOffset];
+  const caret = node && row.contains(node) ? text.slice(0, offsetOf(row, node, inNode!)).normalize().length : undefined;
   // Line by line: nothing is found across a hard line break.
   let begins = 0;
   for (const ends of [...parts.filter((p) => p.node.nodeName === "BR").map((p) => p.from), text.length]) {
@@ -115,13 +118,14 @@ function findOccurrence(was: Occurrence | undefined, next: Occurrence[]) {
   const { text, caret } = next.find((hit) => hit.block === was.block) ?? {};
   if (!text) return -1;
   const by = text.length - was.text.length;
-  // Which of two copies was cut or put in, the texts alone can't say. A person's own change ends at their caret.
-  const to = by && caret !== undefined ? caret - by : -1;
-  const from = Math.min(to, to + by);
+  // Which of two copies was cut or put in, the texts alone can't say. A person's own change ends at their caret,
+  // or begins there: the undo of a forward delete leaves it before the words put back.
+  const ends = by && caret !== undefined ? [caret - by, ...(by > 0 ? [caret] : [])] : [];
+  const to = ends.find((to) => to >= 0 && was.text.startsWith(text.slice(0, Math.min(to, to + by))) && was.text.endsWith(text.slice(to + by)));
   // Appending or cutting at the end leaves earlier matches in place, even when the block ends in another copy.
   let start: number | undefined = was.start;
-  if (to >= 0 && was.text.startsWith(text.slice(0, from)) && was.text.endsWith(text.slice(to + by))) {
-    if (was.end > from) start = was.start < to ? undefined : was.start + by;
+  if (to !== undefined) {
+    if (was.end > Math.min(to, to + by)) start = was.start < to ? undefined : was.start + by;
   } else if (!text.startsWith(was.text) && !was.text.startsWith(text)) {
     // An earlier copy can share the match's opening words, hiding where the edit began.
     start = text.endsWith(was.text.slice(was.start)) ? was.start + by : kept(was.text, text, was.start, was.end)?.[0];

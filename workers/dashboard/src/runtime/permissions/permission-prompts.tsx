@@ -13,7 +13,7 @@ import { KeyDialog } from "../../agents/assistant/ai-key-dialog";
 import { FileQuestionDialog } from "../../agents/assistant/file-question";
 import { StartSheetDialog } from "../../agents/assistant/start-sheet";
 import { NotConfirmed } from "../../account/identity/device-key";
-import { useSetUpWords } from "../../platform/desktop/mac-app";
+import { setUpWords } from "../../platform/desktop/mac-app";
 import { appOn, appsOn, cantStart, PROVIDER_NAMES } from "../../../../cloud/agents/sessions/protocol";
 import { newFolderIn, readHosts, type AgentbaseHostView } from "../../agents/sessions/session-client";
 import { Name, QuotedName } from "../../components/file-name";
@@ -116,7 +116,7 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
       (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
     );
   }, []);
-  const setUp = useSetUpWords(mayAdd);
+  const setUp = setUpWords(mayAdd);
   const online = hosts?.filter((h) => h.online) ?? [];
   const picked = online.find((h) => h.id === host);
   /** An older one would start the agent on another model than this sheet says: it gets none, and the sheet says so. */
@@ -146,9 +146,7 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
       description={<p>{prompt.publisher}</p>}
     >
       <p className={noticeLine}>
-        <span>
-          {PROVIDER_NAMES[provider] ?? provider} starts on the host you pick, in a session named <QuotedName max={80}>{prompt.name}</QuotedName> with {prompt.appName}’s file open. {prompt.appName} sees only that session and when the agent ends a turn, never your files or what the agent does on that host.
-        </span>
+        {PROVIDER_NAMES[provider] ?? provider} starts on the host you pick, in a session named <QuotedName max={80}>{prompt.name}</QuotedName> with {prompt.appName}’s file open. {prompt.appName} sees only that session and when the agent ends a turn, never your files or what the agent does on that host.
       </p>
       {prompt.brief && (
         <>

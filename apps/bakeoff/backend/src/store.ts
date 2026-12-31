@@ -313,6 +313,13 @@ export class Store {
     };
   }
 
+  /** The first `limit` paths of the run's files, those of files called `name` before the others, and how many files it has. */
+  paths(id: number, name: string, limit: number): { paths: string[]; of: number } {
+    const [r] = this.#sql(`SELECT count(*) AS n FROM files WHERE run = ?`, id);
+    const end = `/${name}`;
+    return { paths: this.#sql(`SELECT path FROM files WHERE run = ? ORDER BY substr('/' || path, -length(?)) = ? DESC, path LIMIT ?`, id, end, end, limit).map((f) => String(f.path)), of: Number(r!.n) };
+  }
+
   /** The run's trace, its pieces in order. */
   trace(id: number): TraceChunk[] {
     return this.#sql(`SELECT path, text FROM trace WHERE run = ? ORDER BY seq`, id).map((c) => ({ path: String(c.path), text: String(c.text) }));
@@ -453,5 +460,10 @@ export class Store {
       id,
     );
     return runOf(r!);
+  }
+
+  /** Fails the runs still running, in a duplicate of the file their runner reports to, and answers them. */
+  leave(): Run[] {
+    return this.#sql(`SELECT id FROM runs WHERE status = 'running'`).map(({ id }) => this.finish(Number(id), "failed", [], "This file was duplicated during this run. The original file has the rest of it."));
   }
 }

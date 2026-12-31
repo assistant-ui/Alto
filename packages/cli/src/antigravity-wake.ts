@@ -32,7 +32,7 @@ import { sessionState } from "./config.ts";
 import { connectStart } from "./connect.ts";
 import { AntigravityError, LAUNCH_PROMPT, LISTEN_COMMAND, QUOTE_TEXT, antigravityHearing, findAgy } from "./antigravity.ts";
 import { hook } from "./hooks.ts";
-import { inboxClient } from "./inbox.ts";
+import { triageClient } from "./triage.ts";
 import { joinedOf } from "./join.ts";
 import { streamAlive } from "./listening.ts";
 import { goodbyeLaunch } from "./presence.ts";
@@ -46,22 +46,22 @@ const TASK_COMMANDS =
   "help|skill|events|tasks|show|log|thread|boards|bosun|feedback|presence|add|start|note|reply|place|step|run|claim|release|takeover|finish|move|ending|snooze|rank|edit|ack|watch|unwatch|session (?:show|list|say)|agent (?:adopt|inbox|list|beat|idle)";
 /** The flags they take there: none names a file, a folder, a program or a sign-in. */
 const FLAGS =
-  "accept|after|agent|all|alone|at|back|backlog|before|board|burn|checklist|description|detail|due|end|event-id|everyone|expect|expires|follow-up|help|into|json|kind|link|merger|message|mine|multi|new|no-session|not-urgent|note|of|options|party|project|re|read|reason|recommended|ref|reply-to|required|result|review|reviewer|run|running|save|session|since|start|summary|target|text|title|top|type|until|urgent|user-text|wait|when-done|who|why|with";
+  "accept|after|agent|all|alone|at|back|backlog|before|board|burn|category|checklist|description|detail|due|end|event-id|everyone|expect|expires|follow-up|help|into|json|kind|link|merger|message|mine|multi|new|no-session|not-urgent|note|of|options|party|project|re|read|reason|recommended|ref|reply-to|required|result|review|reviewer|run|running|save|session|since|start|summary|target|text|title|top|type|until|urgent|user-text|wait|when-done|who|why|with";
 /** What a shell takes as plain text, inside a word: quoted text it changes nothing in, or plain characters. */
 const PLAIN = String.raw`(?:'[^']*'|"(?:[^"\\$\x60]|\\["\\$\x60])*"|[\w.,:/@%+=#-]|\\['"])`;
 /** The start of a word that is no flag and no `-` (stdin). */
 const FIRST = String.raw`(?:'(?:[^'-]|- )[^']*'|"(?:[^"\\$\x60-]|- |\\["\\$\x60])(?:[^"\\$\x60]|\\["\\$\x60])*"|[\w.,:/@%+]|\\['"])`;
 const TEXT = `${FIRST}${PLAIN}*`;
 const WORDS = `(?: --(?:${FLAGS})(?:=${PLAIN}*)?| ${TEXT})*`;
-/** The flags of a command whose words could name another one (`inbox attach`): each with its own value alone. */
+/** The flags of a command whose words could name another one (`triage attach`): each with its own value alone. */
 const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
 
 /**
  * agy's settings for a headless run (`--settings`, this run only): what its agent runs without asking, the commands a
- * task is worked with, as the guide and each event's `next` name them (`board …`; in the Alto CLI `alto board …`, and
+ * task is worked with, as the guide and each event's `next` name them (`board …`; in the Alto CLI `alto board …` or `alto inbox …`, and
  * `alto …` for the ones it has at its top level). Everything else asks, so headless it is denied: a new command or flag
  * too, until it is added here. What a command takes only from stdin or a file has a form that takes it as text, which
- * BOARD_PLAIN_COMMANDS has the events name (text.ts plainCommands): a session's notes (`--set`). A file comes only with
+ * BOARD_PLAIN_COMMANDS has the events name (text.ts plainCommands): a session's notes (`--text`). A file comes only with
  * --temp, never into the agent's folder under its sender's name.
  *
  * The rule is the whole command line, not its first words (agy matches a `regex:` rule against all of it): one of these
@@ -69,11 +69,13 @@ const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
  * the name and the shell has nothing to expand. Checked with Antigravity CLI 1.6.6.
  */
 const headlessSettings = () => {
-  const board = alto() ? "(?:alto )?board" : "board";
+  const board = alto() ? "(?:(?:alto )?board|alto inbox)" : "board";
   const commands = [
     `${board} (?:${TASK_COMMANDS})${WORDS}`,
-    `${board} (?:--help|(?:inbox|session)${LISTING})`,
-    `${board} session doc(?: s_\\w+)?(?: --json| --(?:session|base|rev)[ =]\\w+| --set[ =]${TEXT})*`,
+    `${board} (?:--help|(?:triage|inbox|session)${LISTING})`,
+    // The categories, read alone: its other words (set, rename, assign, clear) change the board's settings.
+    `${board} lanes(?: show)?(?: --json| --board[ =]\\w+)*`,
+    `${board} session doc(?: s_\\w+)?(?: --json| --(?:session|base|rev)[ =]\\w+| --text[ =]${TEXT})*`,
     `${board} session end --session \\w+ --digest ${TEXT}`,
     `${board} attachment get \\w+ --temp(?: --board \\w+)?`,
     `${board} antigravity listen`,
@@ -189,9 +191,9 @@ export async function runListen(options: ListenOptions): Promise<number> {
     });
   });
   const identity = { agent: state.agent, session };
-  const inbox = inboxClient(identity);
+  const triage = triageClient(identity);
   // What waits on the agent was in its start (wake "mcp" lists it), so the stream brings only what comes next.
-  const running = stream(attached(identity), { signal: stop.signal, identity, joined, ...(inbox && { inbox }), write: eventsInto(EVENTS_LEAD, send) }).catch((error: unknown) => {
+  const running = stream(attached(identity), { signal: stop.signal, identity, joined, ...(triage && { triage }), write: eventsInto(EVENTS_LEAD, send) }).catch((error: unknown) => {
     say(`the board's events stopped: ${error instanceof Error ? error.message : String(error)}`);
   });
   options.out(`${LISTEN_COMMAND}: ${state.name} (${state.agent}) hears ${attached(identity).map((b) => b.prefix).join(", ")}; its events go into conversation ${session}.`);

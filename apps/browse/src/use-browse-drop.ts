@@ -3,16 +3,16 @@ import { alto, type FileIndex } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
 import { canMove, fileAt, folderAt } from "alto-ui/files";
 import { type Toast } from "alto-ui/kit";
-import { named } from "alto-ui/named";
+import { cancelled, each, named } from "alto-ui/named";
 import { useEffect, useRef, useState, type Dispatch, type DragEvent, type RefObject, type SetStateAction } from "react";
 import { folderId, going, hostLabel, stopUpload, takesUploads, upload as uploadTo, uploadShare, whereIs, type Entry, type Host, type Made } from "./files";
 import { DRAG, dragged, type Dragged } from "./pane";
-import { cancelled, each, leaving, type Say } from "./use-browse-index";
+import { leaving, type Say } from "./use-browse-index";
 
-/** A drag that began on this page. */
-let dragsOwn = false;
+/** What a drag that began on this page drags. Gone from the page meanwhile, its dragend never comes here. */
+let dragsOwn: Node | undefined;
 
-const fromOutside = (data: DataTransfer | null) => !dragsOwn && !!data?.types.includes("Files");
+const fromOutside = (data: DataTransfer | null) => !dragsOwn?.isConnected && !!data?.types.includes("Files");
 
 export function useBrowseDrop({
   index,
@@ -58,6 +58,8 @@ export function useBrowseDrop({
   async function upload(files: File[], host: string, folder: string) {
     const toast = nextToast();
     const id = crypto.randomUUID();
+    // The files after the one going up are in this page alone: Alto asks before its tab closes.
+    const goesOn = alto.onRestart(() => false);
     let stopped = false;
     let i = 0;
     let share = 0;
@@ -85,6 +87,7 @@ export function useBrowseDrop({
       }
     }
     clearInterval(asking);
+    goesOn();
     // Why each failed may be long gone, and didn't always name it: which files failed stays until it is closed.
     const left = failed.length && files.length > 1 ? [{ id: nextToast(), text: `Not uploaded: ${named(failed)}`, problem: true }] : [];
     setToasts((all) => [...all.filter((t) => t.id !== toast && t.text !== left[0]?.text), ...left]);
@@ -124,8 +127,8 @@ export function useBrowseDrop({
   };
   useEffect(() => {
     // An image or a link dragged from the page itself is no file of theirs.
-    const from = () => (dragsOwn = true);
-    const ended = () => (dragsOwn = false);
+    const from = (e: globalThis.DragEvent) => void (dragsOwn = e.target as Node);
+    const ended = () => void (dragsOwn = undefined);
     const hover = (e: globalThis.DragEvent) => {
       if (!fromOutside(e.dataTransfer)) return;
       e.preventDefault();
@@ -162,9 +165,9 @@ export function useBrowseDrop({
     },
     dragOf(entry: Entry) {
       if (!carriedOf(entry).length) return {};
-      // One of several that are selected takes them all with it.
-      const carried = (several.includes(entry) ? several : [entry]).flatMap(carriedOf);
-      return { draggable: true, onDragStart: (e: DragEvent) => (e.dataTransfer.setData(DRAG, JSON.stringify(carried)), void (e.dataTransfer.effectAllowed = "move")) };
+      // One of several that are selected takes them all with it. Asked as it starts: for each of many as they are drawn, it is slow.
+      const carried = () => (several.includes(entry) ? several : [entry]).flatMap(carriedOf);
+      return { draggable: true, onDragStart: (e: DragEvent) => (e.dataTransfer.setData(DRAG, JSON.stringify(carried())), void (e.dataTransfer.effectAllowed = "move")) };
     },
     dropOn: (id: string, at: string, into: string) => ({
       onDragOver: (e: DragEvent) => {

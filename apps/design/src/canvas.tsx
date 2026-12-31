@@ -10,11 +10,12 @@ import { resolveBoards } from "../shared/output";
 import { Content } from "./render";
 
 type Point = { x: number; y: number };
-type Drag = Point & { view: Viewport; revision: number; id?: string; resize?: boolean; free?: { x: number; y: number; width: number; height: number }; frame?: Frame; distance?: number };
+type Drag = Point & { view: Viewport; revision: number; id?: string; resize?: boolean; free?: { x: number; y: number; width: number; height: number }; frame?: Frame; distance?: number; undo?: () => void };
 type Drop = { op: Op; box: DOMRect };
 type Props = {
   views: Map<string, Viewport>; state: State; selected?: Layer; people: HerePerson[]; canEdit: boolean; focus?: { id: string };
-  select: (id?: string, multi?: boolean) => void; extra: string[]; hand: boolean; edit: (ops: Op[], revision?: number) => Promise<boolean>;
+  /** Answers with a way back. */
+  select: (id?: string, multi?: boolean) => () => void; extra: string[]; hand: boolean; edit: (ops: Op[], revision?: number) => Promise<boolean>;
   inspect: () => void; left: number; right: number;
 };
 
@@ -147,6 +148,8 @@ export function Canvas({ views, state, selected, edit, select, canEdit, people, 
     pointers.set(e.pointerId, point);
     if (pointers.size > 1) {
       previewOp(undefined);
+      // The first finger was half of a pinch: what it picked goes back.
+      drag.current?.undo?.();
       drag.current = { ...pinch([...pointers.values()]), view, revision };
       setFrame(undefined);
       setDrop(undefined);
@@ -156,7 +159,7 @@ export function Canvas({ views, state, selected, edit, select, canEdit, people, 
     const resize = (e.target as HTMLElement).hasAttribute("data-resize");
     const id = hand || e.button === 1 ? undefined : resize ? selected?.id : target?.dataset.layer ?? target?.dataset.board;
     const multi = e.shiftKey || e.metaKey || e.ctrlKey;
-    if (id) select(id, multi);
+    const undo = id ? select(id, multi) : undefined;
     const layer = id && canEdit && !multi ? locate(doc, id) : undefined;
     const n = layer?.lock ? undefined : layer?.node;
     const el = n && !n.frame && (n.style.position === "absolute" || resize) ? elementOf(n.id) : null;
@@ -165,7 +168,7 @@ export function Canvas({ views, state, selected, edit, select, canEdit, people, 
       y: el.offsetTop ?? (el.getBoundingClientRect().top - el.parentElement!.getBoundingClientRect().top) / view.zoom,
       width: el.offsetWidth ?? el.clientWidth, height: el.offsetHeight ?? el.clientHeight,
     } : undefined;
-    drag.current = { ...point, id: n?.id, frame: n?.frame, free, view, revision, resize };
+    drag.current = { ...point, id: n?.id, frame: n?.frame, free, view, revision, resize, undo };
   }
 
   const latest = useRef(down);

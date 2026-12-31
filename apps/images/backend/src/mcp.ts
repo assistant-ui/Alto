@@ -94,6 +94,7 @@ export const imagesMcpTools = ({
     description: `Writes a comment on a place of the picture (x and y), or with \`thread\` answers one. ${WHERE} Answers its thread.`,
     parameters: { type: "object", properties: { text: { type: "string" }, thread: { type: "string" }, ...PLACE }, required: ["text"], additionalProperties: false },
     execute: ({ text, thread, x, y, width, height }, { caller }) => {
+      if (thread && [x, y, width, height].some((n) => n !== undefined)) return reject("Nothing was written. An answer has no place of its own: send the thread it answers, or the place of a new comment.", "invalid");
       const id = crypto.randomUUID();
       if (thread) return commands.as(caller).reply(thread, id, text, true);
       if (x === undefined || y === undefined) return reject("Say where: x and y, or the thread this answers.", "invalid");

@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { attached, type Attached } from "./boards.ts";
 import { Refused, type Identity } from "./client.ts";
 import { configDir, dropSessionState, sessionState, updateSessionState, type SessionState } from "./config.ts";
-import { inboxClient, type InboxClient } from "./inbox.ts";
+import { triageClient, type TriageClient } from "./triage.ts";
 import { dropJoined, renameNamed } from "./join.ts";
 
 type GoodbyeReason = "exit" | "leave";
@@ -33,7 +33,7 @@ const SETTLE_MS = 300;
  * Says goodbye as the identity's agent on the given boards (each attached one) and in its owner's workspace. Refusals and
  * boards that don't answer are let be (the stream's close says it anyway). Answers how many took it.
  */
-export async function goodbye(identity: Identity, reason: GoodbyeReason, boards: Attached[] = attached(identity), inbox: InboxClient | null | undefined = inboxClient(identity)): Promise<number> {
+export async function goodbye(identity: Identity, reason: GoodbyeReason, boards: Attached[] = attached(identity), triage: TriageClient | null | undefined = triageClient(identity)): Promise<number> {
   const agent = identity.agent;
   if (!agent) return 0;
   const quick = <T extends { retry: { budgetMs: number; sleep: (ms: number) => Promise<void> } }>(client: T) => ((client.retry = { ...client.retry, budgetMs: GOODBYE_MS }), client);
@@ -42,7 +42,7 @@ export async function goodbye(identity: Identity, reason: GoodbyeReason, boards:
       quick(client);
       return client.command("agent.gone", { agent, reason });
     }),
-    ...(inbox ? [quick(inbox).inboxCommand("agent.gone", { reason })] : []),
+    ...(triage ? [quick(triage).triageCommand("agent.gone", { reason })] : []),
   ]);
   return results.filter((r) => r.status === "fulfilled").length;
 }

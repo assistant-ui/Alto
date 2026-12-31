@@ -45,7 +45,7 @@
 // and the page reports why to Alto (stream-stopped: the reason and status only), unless the file was deleted.
 import { credential, serveHost, type StatewireHost } from "statewire/host";
 import type { StatewireMcp } from "statewire/mcp";
-import { DAY_MS, fileClients, withSocket, type Sql } from "./statewire/statewire-serve.ts";
+import { DAY_MS, fileClients, frameParts, withSocket, type AcceptSocket, type Sql } from "./statewire/statewire-serve.ts";
 
 export { cloudTransport } from "./statewire/cloud-transport.ts";
 export type { Sql };
@@ -96,6 +96,20 @@ interface AltoEnv {
 
 const refused = () => new Response(null, { status: 403 });
 
+const platformOf = (env: unknown) => (env as AltoEnv | undefined)?.alto ?? (env as AltoEnv | undefined)?.appos;
+
+/** Who a request comes from, by the platform's check alone (env.alto.passport), never by headers read here. Throws a 403 where it names nobody. */
+async function principalOf(env: unknown, headers: HeadersInit): Promise<Principal> {
+  let principal: Principal | null | undefined;
+  try {
+    principal = await platformOf(env)?.passport?.validate(new Request("https://alto.invalid/", { headers }));
+  } catch {
+    throw refused();
+  }
+  if (!principal) throw refused();
+  return principal;
+}
+
 /**
  * Statewire's two checks for an Alto LiveWorker, read from env.alto at each attach:
  *   - authorize: the user the platform verified (env.alto.passport): their id is the identity, their roles (and the
@@ -109,23 +123,13 @@ const refused = () => new Response(null, { status: 403 });
  *     list, none is let in (a CLI or an agent sends no Origin, so it isn't asked).
  */
 function altoStatewireOptions(env: unknown): Pick<StatewireHost.ServeOptions, "authorize" | "allowedOrigins"> {
-  const platform = () => (env as AltoEnv | undefined)?.alto ?? (env as AltoEnv | undefined)?.appos;
   return {
     authorize: async ({ httpHeaders }) => {
-      // No passport, no attach: identity comes only from the platform's check, never from headers read here.
-      const passport = platform()?.passport;
-      if (!passport) throw refused();
-      let principal: Principal | null;
-      try {
-        principal = await passport.validate(new Request("https://alto.invalid/", { headers: httpHeaders }));
-      } catch {
-        throw refused();
-      }
-      if (!principal) throw refused();
+      const principal = await principalOf(env, httpHeaders);
       const { session, client } = principal.claims ?? {};
       return credential(principal.sub, { expiresAt: Number(httpHeaders["x-alto-expires"]) || null, claims: { roles: principal.scopes as AltoClaims["roles"], ...(session ? { session: { id: session.id } } : {}), ...(client ? { client: { name: client.name, unverified: client.unverified } } : {}) } satisfies AltoClaims });
     },
-    allowedOrigins: (origin) => platform()?.origins?.includes(origin) ?? false,
+    allowedOrigins: (origin) => platformOf(env)?.origins?.includes(origin) ?? false,
   };
 }
 
@@ -134,21 +138,38 @@ function altoStatewireOptions(env: unknown): Pick<StatewireHost.ServeOptions, "a
  * and /sw/frames (Statewire over HTTP: hosts without sockets, and pages built before them), and its MCP server
  * (useMcpServer) at /mcp, which is onMcp's request; any other path is 404.
  * Who calls is the person the platform verified (altoStatewireOptions: `this.caller.auth` is their id, `this.caller.claims` AltoClaims), and a page's
- * attach comes only from env.alto.origins. A command a page sends again after a restart never runs twice (fileClients,
+ * attach comes only from env.alto.origins. Over HTTP, frames over 1 MB and up to 8 MB come in parts from those who
+ * may write (/sw/part, frameParts). A command a page sends again after a restart never runs twice (fileClients,
  * in `sql`, the LiveWorker's SQLite). Build it once per LiveWorker, on its first request (env.alto is ready then).
  * The LiveWorker is the one instance, so the host is served alone (statewire's serveHost), with no router.
  */
 export function statewireFile(host: () => Parameters<typeof serveHost>[0], env: unknown, sql: Sql): (request: Request) => Promise<Response> {
   // waitForEvents: every app's MCP server with events lists statewire's wait_for_events.
   const handler = serveHost(host(), { clients: fileClients(sql), clientIdleMs: CLIENT_IDLE_MS, mcp: { waitForEvents: true }, ...altoStatewireOptions(env) });
+  const parts = frameParts();
   return async (request) => {
     const url = new URL(request.url);
     const sub = url.pathname === "/mcp" ? "/mcp" : url.pathname.startsWith("/sw/") ? url.pathname.slice("/sw".length) : undefined;
     if (sub === undefined) return Response.json({ error: "not-found", message: "Not found." }, { status: 404 });
     // Its path alone changes: resolved as an address, one that begins with "//" would name another host.
     url.pathname = sub;
-    const res = await handler(new Request(url, request));
-    return withSocket(res, request);
+    let asked = new Request(url, request);
+    parts.sweep();
+    if (request.method === "POST" && url.searchParams.has("page") && sub !== "/mcp") {
+      let from: Principal;
+      try {
+        from = await principalOf(env, request.headers);
+      } catch (no) {
+        return no as Response;
+      }
+      if (!canWrite(from.scopes)) return Response.json({ error: "too-big", message: "Request bodies are capped at 1 MB." }, { status: 413 });
+      if (sub === "/part") return parts.keep(from.sub, url, asked);
+      if (sub !== "/frames" && sub !== "/stream") return Response.json({ error: "not-found", message: "Not found." }, { status: 404 });
+      const whole = await parts.whole(from.sub, url, asked);
+      if (whole instanceof Response) return whole;
+      asked = whole;
+    }
+    return withSocket(await handler(asked), request, (env as { alto?: { acceptWebSocket?: AcceptSocket } } | null | undefined)?.alto?.acceptWebSocket);
   };
 }
 

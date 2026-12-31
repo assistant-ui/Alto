@@ -151,10 +151,10 @@ export const asChange = (cell: Cell | undefined | null): Change => ({ input: cel
 /**
  * `raw` as changes, or every problem with it. A change is { input?, bold?, format? }; agents may write a cell as its
  * input alone: a string, a number, true or false, or null for none. Checked against `cells`, the sheet it goes on, for
- * the limit on all the inputs together. Undo and redo also name the values they saw. A change in flight
+ * the limit on all the inputs together, unless not `counted`. Undo and redo also name the values they saw. A change in flight
  * must not replace somebody else's work that the page hasn't seen yet.
  */
-export function checkChanges(cells: Cells, raw: unknown, expected?: Snapshot): { changes: Changes; problems: string[] } {
+export function checkChanges(cells: Cells, raw: unknown, expected?: Snapshot, counted = true): { changes: Changes; problems: string[] } {
   const changes: Changes = {};
   const problems: string[] = [];
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -220,6 +220,7 @@ export function checkChanges(cells: Cells, raw: unknown, expected?: Snapshot): {
     }
     changes[at] = { ...changes[at], ...change };
   }
+  if (!counted) return { changes, problems };
   // Each code point takes at least one UTF-16 unit. Most writes needn't scan the text already on the sheet.
   const kept = Object.keys(cells).filter((key) => changes[key]?.input === undefined);
   if (kept.reduce((size, key) => size + cells[key]!.input.length, total) > MAX_CHARS) {
@@ -290,12 +291,21 @@ function percentage(mantissa: string, exponent?: string): number {
   return Number(`${mantissa}e${BigInt(exponent?.slice(1) ?? 0) - 2n}`);
 }
 
-/** How a number is spelled, typed or shown: its sign, $, digits, power of ten and %. */
-export const NUMBER = /^([+-]?)(\$?)(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?(%?)$/;
+/** The currency signs an amount can have before it. */
+export const CURRENCIES = "$₩€£¥";
 
-/** A number as people type it: 12, -1.5, 1,234.5, 1e3, 12%, $5. Undefined for text that isn't one. */
+/** How a number is spelled, typed or shown: its sign, currency, digits, power of ten and %. */
+export const NUMBER = new RegExp(String.raw`^([+-]?)([${CURRENCIES}]?)(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?(%?)$`);
+
+/** Trim spaces and turn wide digits, signs and brackets from Japanese or Chinese keyboards plain (１２％ as 12% and ￥（800） as ¥(800)). */
+export const narrow = (input: string) => input.trim().replace(/[０-９．，％＋－＄￡￥￦（）]/g, (wide) => wide.normalize("NFKC"));
+
+/** The currency sign a number is typed with, or "". */
+export const currencyOf = (input: string) => NUMBER.exec(narrow(input))?.[2] ?? "";
+
+/** A number as people type it: 12, -1.5, 1,234.5, 1e3, 12%, $5, €5, １２. Undefined for text that isn't one. */
 export function parseNumber(text: string): number | undefined {
-  const m = NUMBER.exec(text.trim());
+  const m = NUMBER.exec(narrow(text));
   if (!m) return undefined;
   const mantissa = m[3]!.replaceAll(",", "");
   const n = m[5] ? percentage(mantissa, m[4]) : Number(mantissa + (m[4] ?? ""));
@@ -342,19 +352,15 @@ function grouped(n: number, digits: number, shift = 0): string {
   return n < 0 && /[1-9]/.test(text) ? `-${text}` : text;
 }
 
-/** A number in a format: 1,234.50 (number), 12.50% (percent), $1,234.50 (currency). */
-export function formatNumber(n: number, format: Format): string {
+/** A number in a format: 1,234.50 (number), 12.50% (percent), $1,234.50 (currency, in `sign`). */
+export function formatNumber(n: number, format: Format, sign = "$"): string {
   if (format === "percent") {
     if (!Number.isFinite(n)) return `${n}%`;
-    if (Math.abs(n) > Number.MAX_VALUE / 100) {
-      const [mantissa, exponent] = general(n).split("e");
-      return `${mantissa}e+${Number(exponent) + 2}%`;
-    }
     return `${grouped(n, 2, 2)}%`;
   }
   if (format === "currency") {
     const text = grouped(n, 2);
-    return text.startsWith("-") ? `-$${text.slice(1)}` : `$${text}`;
+    return text.startsWith("-") ? `-${sign}${text.slice(1)}` : `${sign}${text}`;
   }
   return grouped(n, 2);
 }
@@ -364,12 +370,12 @@ export function textOf(v: Exclude<Value, SheetError>): string {
   return v === null ? "" : typeof v === "number" ? general(v) : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : v;
 }
 
-/** The full text before fitting it to the column. An unformatted number keeps its spelling as typed. */
-export function display(cell: Cell | undefined, value: Value): string {
+/** The full text before fitting it to the column. An unformatted number keeps its spelling as typed, in plain digits. `sign`: what the Currency format shows (currencies), dollars when left out. */
+export function display(cell: Cell | undefined, value: Value, sign?: string): string {
   if (value instanceof SheetError) return value.code;
   if (typeof value === "number") {
-    if (cell?.format) return formatNumber(value, cell.format);
-    return cell && !isFormula(cell.input) ? cell.input.trim() : general(value);
+    if (cell?.format) return formatNumber(value, cell.format, currencyOf(cell.input) || sign);
+    return cell && !isFormula(cell.input) ? narrow(cell.input) : general(value);
   }
   return textOf(value);
 }
@@ -398,8 +404,8 @@ function end(m: RegExpExecArray, withRow: boolean): End {
   return { c: colIndex(m[2]!), ac: m[1] === "$", ...(withRow ? { r: Number(m[4]) - 1, ar: m[3] === "$" } : { ar: false }) };
 }
 
-/** A formula's tokens, from after its =. Each knows where it is in the text (s to e), for shift() to rewrite it. */
-function tokenize(src: string): Token[] {
+/** A formula's tokens, from after its =. Each knows where it is in the text (s to e), for shift() to rewrite it. `typing`: a text in quotes may still be open, and goes to the end. */
+function tokenize(src: string, typing = false): Token[] {
   const out: Token[] = [];
   let i = 0;
   while (i < src.length) {
@@ -428,6 +434,7 @@ function tokenize(src: string): Token[] {
       let j = i + 1;
       let v = "";
       for (;;) {
+        if (j >= src.length && typing) break;
         if (j >= src.length) throw new ReadError("A text in quotes isn't closed: add its closing \".");
         if (src[j] === '"') {
           if (src[j + 1] === '"') {
@@ -674,23 +681,44 @@ export function shift(input: string, dr: number, dc: number): string {
 /** The top or the bottom end of a range. */
 type Edge = "lo" | "hi";
 
+/** How many consecutive rows from `at` total any range ending just above the insert. */
+function totalsBelow(cells: Cells, at: number): number {
+  let r = at;
+  for (; r < MAX_ROWS; r++) {
+    let found = false;
+    for (let c = 0; c < MAX_COLS; c++) {
+      const cell = cells[addr(r, c)];
+      if (cell && addedUp(cell.input, r).some((g) => g.r2 === at - 1 && g.r1 >= 0 && g.c2 < MAX_COLS)) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) break;
+  }
+  // A total in the first row may still be on its way to the file.
+  return Math.max(1, r - at);
+}
+
 /**
  * The formula `input` after `count` rows are inserted before row `at` (from 0), or with a negative `count`, the
  * -count rows from `at` deleted: each reference follows the cells it names, $ or not, as in other spreadsheets. A
  * range takes in rows inserted inside it and loses the deleted ones; a reference to a cell deleted, or a range
  * deleted whole, becomes #REF!, and so does a cell pushed off the sheet (a range's end stops at its last row).
+ * One whose last text in quotes isn't closed yet, as while it is typed, is followed too.
+ * `r`: the formula's row before an insert. `grow` says how many rows of totals take it in.
  * `only`: just these rows follow (fixedRows), each as the end of its range that it was, and the others stay as written.
  */
-function rowsMoved(input: string, at: number, count: number, only?: Map<number, Edge>): string {
+function rowsMoved(input: string, at: number, count: number, r?: number, grow = 0, only?: Map<number, Edge>): string {
   if (!isFormula(input) || !count) return input;
   let toks: Token[];
   try {
-    toks = tokenize(input.slice(1));
+    toks = tokenize(input.slice(1), true);
   } catch {
     return input;
   }
   const src = input.slice(1);
   const last = at - count - 1;
+  const under = r !== undefined && r >= at && r < at + grow ? addedUp(input, r).filter((g) => g.r2 === at - 1) : [];
   /** Where row `r` goes, or undefined for a deleted one; `edge` says which end of a range it is, which stays inside. */
   const row = (r: number, edge?: Edge): number | undefined => {
     if (r < at) return r;
@@ -717,7 +745,10 @@ function rowsMoved(input: string, at: number, count: number, only?: Map<number, 
       // A range's ends as written may run either way (B5:B2); the top one is lo, an end with no row (A2:A) the sheet's.
       const [ra, rb] = [t.a.r ?? MAX_ROWS - 1, t.b.r ?? MAX_ROWS - 1];
       const [lo, hi] = [Math.min(ra, rb), Math.max(ra, rb)];
-      const to = (e: End, r: number) => (e.r === undefined || stays(e) ? e.r : row(r, only?.get(place(e)) ?? (r === lo ? "lo" : "hi")));
+      const { g } = refNode(t) as Extract<Node, { k: "range" }>;
+      const grows = under.some((u) => u.r1 === g.r1 && u.r2 === g.r2 && u.c1 === g.c1 && u.c2 === g.c2);
+      const to = (e: End, r: number) =>
+        e.r === undefined || stays(e) ? e.r : grows && r === hi && (lo < hi || e === t.b) ? r + count : row(r, only?.get(place(e)) ?? (r === lo ? "lo" : "hi"));
       const [a, b] = [to(t.a, ra), to(t.b, rb)];
       const off = (e: End, r?: number) => e.r !== undefined && r === undefined;
       const gone = off(t.a, a) || off(t.b, b) || (!stays(t.a) && !stays(t.b) && count < 0 && lo >= at && hi <= last);
@@ -733,9 +764,9 @@ function rowsMoved(input: string, at: number, count: number, only?: Map<number, 
 /**
  * The changes that insert `count` empty rows before row `at` (from 0), or with a negative `count`, delete the -count
  * rows from `at`: the cells under them move, and every formula's references follow (rowsMoved). Or why it can't: an
- * insert that would push cells off the sheet.
+ * insert that would push cells off the sheet. `grow`: totals right under inserted rows take them in.
  */
-export function movingRows(cells: Cells, at: number, count: number): { changes: Changes } | { problem: string } {
+export function movingRows(cells: Cells, at: number, count: number, grow = false): { changes: Changes; totals: number } | { problem: string } {
   if (count > 0) {
     let first = MAX_ROWS;
     for (const key of Object.keys(cells)) {
@@ -748,12 +779,13 @@ export function movingRows(cells: Cells, at: number, count: number): { changes: 
       };
   }
   const what = count > 0 ? `insert ${count === 1 ? "the row" : "the rows"}` : `delete ${count === -1 ? "the row" : "the rows"}`;
+  const totals = grow && count > 0 ? totalsBelow(cells, at) : 0;
   const next: Cells = {};
   let total = 0;
   for (const [key, cell] of Object.entries(cells)) {
     const p = parseAddr(key);
     if (!p || (count < 0 && p.r >= at && p.r < at - count)) continue;
-    const input = rowsMoved(cell.input, at, count);
+    const input = rowsMoved(cell.input, at, count, p.r, totals);
     // A formula gets longer when its references do (B9 to B10, a deleted cell to #REF!): said here, as what stops the rows.
     const length = characters(input);
     if (length > MAX_INPUT)
@@ -767,7 +799,7 @@ export function movingRows(cells: Cells, at: number, count: number): { changes: 
     return { problem: `Can't ${what}: with the formulas' references moved the sheet would hold ${total} characters, and it holds at most ${MAX_CHARS}. Clear some cells first.` };
   const changes: Changes = {};
   for (const key of new Set([...Object.keys(cells), ...Object.keys(next)])) if (!sameCell(cells[key], next[key])) changes[key] = asChange(next[key]);
-  return { changes };
+  return { changes, totals };
 }
 
 // --- Rows that moved --------------------------------------------------------------------------------------------
@@ -779,9 +811,10 @@ export function movingRows(cells: Cells, at: number, count: number): { changes: 
 
 /**
  * Rows inserted (count over 0) or deleted (under 0) at row `at` (from 0), or the rows `at` to `to` sorted. `back`:
- * the move takes that one back (by its number, the count it made): deleted rows put back, a sort undone.
+ * the move takes that one back (by its number, the count it made): deleted rows put back, a sort undone. `grow`:
+ * how many rows of totals take in an insert. Without it, none do.
  */
-export type RowMove = ({ at: number; count: number } | { at: number; to: number }) & { back?: number };
+export type RowMove = ({ at: number; count: number; grow?: number } | { at: number; to: number }) & { back?: number };
 /** How many row moves the sheet has had, and the last of them, oldest first: the last is move number `n`. */
 export type Moves = { n: number; last: RowMove[] };
 /** Twice the steps a page keeps to undo: taking each of a person's own row moves back counts one more. */
@@ -837,10 +870,10 @@ function withRows(since: (RowMove & { n?: number })[], at: number, n: number): {
       else if (m.at >= at) moves.push({ ...m, at: m.at + n, to: m.to + n });
       else moves.push({ ...m, to: at - 1 }, { ...m, at: at + n, to: m.to + n });
     } else if (m.count > 0) {
-      if (m.at <= at) {
-        moves.push(m);
-        at += m.count;
-      } else moves.push({ ...m, at: m.at + n });
+      const insert = { ...m, at: m.at <= at ? m.at : m.at + n };
+      if (m.grow && m.at <= at && at < m.at + m.grow) insert.grow = m.grow + n;
+      moves.push(insert);
+      if (m.at <= at) at += m.count;
     } else {
       const end = m.at - m.count;
       if (end <= at) {
@@ -896,6 +929,24 @@ export function rangeAfter(g: Range, since: RowMove[]): Range | undefined {
   return { ...g, r1, r2: r1 + g.r2 - g.r1 };
 }
 
+/**
+ * The rows `r1` to `r2` a person has picked, after `since`: those of them that are left, with what was put in between them.
+ * With none left, the row that is in the first one's place. A sort leaves them where they are, and so are whole columns.
+ */
+export function pickedAfter(r1: number, r2: number, since: RowMove[]): [number, number] {
+  if (r1 === 0 && r2 === MAX_ROWS - 1) return [r1, r2];
+  for (const m of since) {
+    if ("to" in m) continue;
+    const end = m.at - Math.min(m.count, 0);
+    if (r1 >= m.at && r2 < end) r2 = r1;
+    else {
+      r1 = r1 >= end ? r1 + m.count : Math.min(r1, m.at);
+      r2 = r2 >= end ? r2 + m.count : Math.min(r2, m.at - 1);
+    }
+  }
+  return [Math.min(r1, MAX_ROWS - 1), Math.min(r2, MAX_ROWS - 1)];
+}
+
 /** The cells of a change or a snapshot, by their addresses after `since`; undefined when one can't be followed. */
 export function keysAfter<T>(byKey: Record<string, T>, since: RowMove[]): Record<string, T> | undefined {
   if (!since.length) return byKey;
@@ -909,30 +960,39 @@ export function keysAfter<T>(byKey: Record<string, T>, since: RowMove[]): Record
   return out;
 }
 
-/** A formula after `since`: its references follow the rows inserted and deleted, as the sheet's own formulas did. A sort leaves it, as it leaves the formulas outside it. `only`: rowsMoved's. */
-export function inputAfter(input: string, since: RowMove[], only?: Map<number, Edge>): string {
-  for (const m of since) if (!("to" in m)) input = rowsMoved(input, m.at, m.count, only);
+/** A formula after `since`: its references follow the rows inserted and deleted, as the sheet's own formulas did. A sort leaves it, as it leaves the formulas outside it. `key`: the cell it is in, before them. `only`: rowsMoved's. */
+export function inputAfter(input: string, since: RowMove[], key?: string, only?: Map<number, Edge>): string {
+  let r = key && isFormula(input) ? parseAddr(key)?.r : undefined;
+  for (const m of since) {
+    if (!("to" in m)) input = rowsMoved(input, m.at, m.count, r, m.grow, only);
+    r = r === undefined ? r : rowAfter(r, [m]);
+  }
   return input;
 }
 
 /**
  * The same for a copied formula, before shift: only its rows fixed with $ follow. `own`: what was copied with it, where
  * that is pasted in the rows it had. The copy of one of its cells is in the same row there, so A$1 reads that and stays,
- * and $A$1 too where it is pasted in the columns it had (`over`).
+ * and $A$1 too where it is pasted in the columns it had (`over`). `by`: how many rows down it is pasted (shift's).
  */
-export function copiedAfter(input: string, since: RowMove[], own?: Range, over = false): string {
-  return since.length ? inputAfter(input, since, fixedRows(input, own, over)) : input;
+export function copiedAfter(input: string, since: RowMove[], by: number, own?: Range, over = false): string {
+  return since.length ? inputAfter(input, since, undefined, fixedRows(input, since, by, own, over)) : input;
 }
 
-/** The rows fixed with $ in a formula but for those of `own`'s cells, each by its token's place there (a move keeps it): twice that, and one more for a range's second end. With each, which end of its range it is: once some rows have moved, that can't be told from the rows. Of a range in one row, the first end is the top. */
-function fixedRows(input: string, own?: Range, over = false): Map<number, Edge> {
+/** The rows fixed with $ in a formula but for those of `own`'s cells, each by its token's place there (a move keeps it): twice that, and one more for a range's second end. With each, which end of its range it is: once some rows have moved, that can't be told from the rows. A range in one row grows from its fixed end to where its other one is pasted: above, the fixed one is the bottom. With both fixed, the first is the top. */
+function fixedRows(input: string, since: RowMove[], by: number, own?: Range, over = false): Map<number, Edge> {
   const out = new Map<number, Edge>();
   if (!isFormula(input)) return out;
   try {
     tokenize(input.slice(1)).forEach((t, i) => {
       if (t.t !== "ref") return;
       const top = Math.min(t.a.r ?? MAX_ROWS, t.b?.r ?? MAX_ROWS);
-      [t.a, t.b].forEach((e, j) => e?.ar && !(own && (over || !e.ac) && e.c !== undefined && inRange(own, e.r!, e.c)) && out.set(2 * i + j, e.r === top && !(j && t.a.r === top) ? "lo" : "hi"));
+      [t.a, t.b].forEach((e, j) => {
+        if (!e?.ar || (own && (over || !e.ac) && e.c !== undefined && inRange(own, e.r!, e.c))) return;
+        const other = j ? t.a : t.b;
+        const bottom = other?.r !== e.r ? e.r !== top : other!.ar ? j === 1 : e.r! + by < pointAfter(e.r!, since);
+        out.set(2 * i + j, bottom ? "hi" : "lo");
+      });
     });
   } catch {
     // It can't be read, so it stays as it is (rowsMoved).
@@ -946,7 +1006,7 @@ function fixedRows(input: string, own?: Range, over = false): Map<number, Edge> 
  */
 export function typingAfter(shown: string, moved: string, at: number[]): { text: string; at: number[] } {
   if (shown === moved) return { text: shown, at };
-  const [was, now] = [tokenize(shown.slice(1)), tokenize(moved.slice(1))];
+  const [was, now] = [tokenize(shown.slice(1), true), tokenize(moved.slice(1), true)];
   let text = "=";
   let from = 1;
   const to = [...at];
@@ -972,8 +1032,8 @@ export function cellsAfter<T>(byKey: Record<string, T>, since: RowMove[]): Recor
     const to = addrAfter(key, since);
     if (to === undefined) return undefined;
     const cell = value as unknown;
-    if (typeof cell === "string") out[to] = inputAfter(cell, since);
-    else if (typeof cell === "object" && cell !== null && typeof (cell as { input?: unknown }).input === "string") out[to] = { ...cell, input: inputAfter((cell as { input: string }).input, since) };
+    if (typeof cell === "string") out[to] = inputAfter(cell, since, key);
+    else if (typeof cell === "object" && cell !== null && typeof (cell as { input?: unknown }).input === "string") out[to] = { ...cell, input: inputAfter((cell as { input: string }).input, since, key) };
     else out[to] = cell;
   }
   return out as Record<string, T>;
@@ -1001,6 +1061,20 @@ export function reads(input: string): { g: Range; range: boolean }[] {
     out.push({ g: n.k === "ref" ? { r1: n.r, c1: n.c, r2: n.r, c2: n.c } : (n as Extract<Node, { k: "range" }>).g, range: !!t.b });
   }
   return out;
+}
+
+/**
+ * The ranges, written as one, of rows above its own that a formula in row `r` reads as a total does, whatever its function:
+ *   =SUM(B2:B9) in row 10      the rows above added up; =SUM(B2:B2) under one row too
+ *   =SUM(B2:D2) in row 3       the one row above added up across, when the formula reads nothing in its own row
+ * A row that reads its own row as well is data, whatever else it reads:
+ *   =SUM(B3:D3)-SUM(B$2:D$2)   each row against the first
+ *   =SUM(B$2:B3), =C2+B3       a running total
+ */
+function addedUp(input: string, r: number): Range[] {
+  const read = reads(input);
+  const ownRow = read.some(({ g }) => g.r1 <= r && g.r2 >= r);
+  return read.flatMap(({ g, range }) => (range && g.r2 < r && (g.r2 > g.r1 || g.c1 === g.c2 || !ownRow) ? [g] : []));
 }
 
 // --- Formulas: computing -----------------------------------------------------------------------------------------
@@ -1065,12 +1139,12 @@ class Columns {
 const offSheet = (r: number, c: number) =>
   new SheetError("#REF!", `${colName(c)}${r + 1} is off the sheet: it has rows 1 to ${MAX_ROWS} and columns A to ${colName(MAX_COLS - 1)}.`);
 
-/** Text read as a number for arithmetic (Excel's rule: "3" is 3), or #VALUE!. */
+/** Text read as a number for arithmetic (Excel's rule: "3" is 3), or #VALUE!. Empty text isn't 0: a missing number would go unseen. */
 function toNumber(v: Value): number | SheetError {
   if (v instanceof SheetError || typeof v === "number") return v;
   if (v === null) return 0;
   if (typeof v === "boolean") return v ? 1 : 0;
-  if (v.trim() === "") return 0;
+  if (v.trim() === "") return new SheetError("#VALUE!", "One value is empty text, where a number goes.");
   return parseNumber(v) ?? new SheetError("#VALUE!", `“${v.length > 20 ? `${v.slice(0, 20)}…` : v}” is text, where a number goes.`);
 }
 
@@ -1238,6 +1312,61 @@ export function evaluate(cells: Cells): Values {
 
 type Calculation = { byKey: Values; inputs: (string | undefined)[]; count: number };
 
+/** The sign each cell shows in the Currency format, by address. */
+export type Signs = (key: string) => string | undefined;
+
+/**
+ * The sign the Currency format shows in a cell: the one its amount is typed with, and in a formula the one of the cells
+ * it reads, through other formulas too. "" where those have different ones, and undefined where none has one: then it is
+ * dollars. A number without a sign in the Currency format is dollars as well. Past MAX_WORK it stops: "" from there on.
+ */
+export function currencies(cells: Cells): Signs {
+  /** By cell, and by range (A1:B9), so a range many formulas read is gone through once. */
+  const known = new Map<string, string | undefined>();
+  /** The ranges read, by name. One may reach past the sheet, where there are no cells. */
+  const ranges = new Map<string, Range>();
+  let columns: Columns | undefined;
+  let work = 0;
+  const own = ({ input, format }: Cell) => currencyOf(input) || (format === "currency" && typeof literal(input) === "number" ? "$" : undefined);
+  /** What a formula or a range reads; undefined for any other cell. */
+  const readBy = (name: string): string[] | undefined => {
+    const range = ranges.get(name);
+    if (range) return Array.from((columns ??= new Columns(Object.keys(cells))).in(range), ([r, c]) => addr(r, c));
+    if (!cells[name] || !isFormula(cells[name].input)) return undefined;
+    return reads(cells[name].input).map(({ g }) => {
+      const part = rangeText(g);
+      if (part.includes(":")) ranges.set(part, g);
+      return part;
+    });
+  };
+  return (key) => {
+    if (cells[key]?.format !== "currency") return undefined;
+    // Not by recursion: formulas can read each other in long chains.
+    const pending = [key];
+    const reading = new Map<string, string[]>();
+    while (pending.length) {
+      const name = pending.at(-1)!;
+      const parts = reading.get(name) ?? (known.has(name) ? undefined : readBy(name));
+      if (parts && !reading.has(name)) {
+        if ((work += 1 + parts.length) > MAX_WORK) return "";
+        reading.set(name, parts);
+        for (const part of parts) if (!known.has(part) && !reading.has(part)) pending.push(part);
+        continue;
+      }
+      pending.pop();
+      if (known.has(name)) continue;
+      const cell = cells[name];
+      if (!parts) {
+        known.set(name, cell && own(cell));
+        continue;
+      }
+      const signs = new Set(parts.map((part) => known.get(part)).filter((sign) => sign !== undefined));
+      known.set(name, signs.size > 1 ? "" : signs.size ? [...signs][0] : cell?.format === "currency" ? "$" : undefined);
+    }
+    return known.get(key);
+  };
+}
+
 /** Reuse the result of the last set of inputs. A blank formatted cell still counts toward range work. */
 export function calculator() {
   let last: Calculation | undefined;
@@ -1336,7 +1465,8 @@ function calculate(cells: Cells, previous?: Calculation): Calculation {
     if (!g) return yield* walk(read(cells[key]!.input));
     for (const [r, c] of withFormulas.in(g)) {
       spend(run);
-      yield addr(r, c);
+      // A formula that has its value needs no second visit. With a running total in every row, that is most of them.
+      if (known[r * MAX_COLS + c] === undefined) yield addr(r, c);
     }
   }
 
@@ -1460,15 +1590,15 @@ function scalar(n: Node, run: Run): Value {
       if (n.g.r1 === n.g.r2 && n.g.c1 === n.g.c2) return run.at(n.g.r1, n.g.c1);
       return new SheetError("#VALUE!", `${rangeText(n.g)} is a range, where one value goes. Add it up with SUM(${rangeText(n.g)}), say.`);
     case "neg": {
-      const v = toNumber(scalar(n.x, run));
+      const v = numberIn(n.x, run);
       return v instanceof SheetError ? v : -v;
     }
     case "pct": {
-      const v = toNumber(scalar(n.x, run));
+      const v = numberIn(n.x, run);
       return v instanceof SheetError ? v : shiftDecimal(v, -2);
     }
     case "bin":
-      return binary(n.op, scalar(n.a, run), scalar(n.b, run), run);
+      return binary(n, run);
     case "call": {
       // Every cell it reads has its value by now (evaluate computes them first), so its result stands for the run.
       const key = keyOf(n);
@@ -1486,7 +1616,22 @@ const textTooLong = () =>
     `A text result can have at most ${MAX_INPUT} characters. Join fewer cells.`,
   );
 
-function binary(op: string, a: Value, b: Value, run: Run): Value {
+/** A node's value read as a number, as toNumber() does. For empty text, the error names the cell that holds it. */
+function numberIn(n: Node, run: Run, v = scalar(n, run)): number | SheetError {
+  const cell = typeof v === "string" && v.trim() === "" && cellOf(n, run);
+  return cell ? new SheetError("#VALUE!", `${cell} holds empty text, where a number goes.`) : toNumber(v);
+}
+
+/** The cell a node takes its value from as it is, if it does. */
+function cellOf(n: Node, run: Run): string | undefined {
+  if (n.k === "call" && n.name === "IF") return cellOf(ifBranch(n.args, run), run);
+  return n.k === "ref" ? addr(n.r, n.c) : n.k === "range" ? addr(n.g.r1, n.g.c1) : undefined;
+}
+
+function binary(n: Extract<Node, { k: "bin" }>, run: Run): Value {
+  const { op } = n;
+  const a = scalar(n.a, run);
+  const b = scalar(n.b, run);
   if (a instanceof SheetError) return a;
   if (b instanceof SheetError) return b;
   if (op === "&") {
@@ -1497,9 +1642,9 @@ function binary(op: string, a: Value, b: Value, run: Run): Value {
     const d = compare(a, b);
     return op === "=" ? d === 0 : op === "<>" ? d !== 0 : op === "<" ? d < 0 : op === ">" ? d > 0 : op === "<=" ? d <= 0 : d >= 0;
   }
-  const x = toNumber(a);
+  const x = numberIn(n.a, run, a);
   if (x instanceof SheetError) return x;
-  const y = toNumber(b);
+  const y = numberIn(n.b, run, b);
   if (y instanceof SheetError) return y;
   if (op === "/" && y === 0) return new SheetError("#DIV/0!", "Division by zero.");
   const v = op === "+" ? x + y : op === "-" ? x - y : op === "*" ? x * y : op === "/" ? x / y : x ** y;
@@ -1749,16 +1894,19 @@ const MAX_CRITERION = 255;
 /**
  * The cells a criterion picks, as SUMIF and COUNTIF read it: a value (5, "done", TRUE) picks the cells equal to it, and
  * one in text may start with = <> < > <= or >= (">10", "<>done"). A number picks numbers; text picks text, case aside,
- * with * for any characters and ? for one (~* and ~? for themselves); "" picks empty cells, and "<>" the others.
+ * with * for any characters and ? for one (~* and ~? for themselves); "" picks empty cells, and "<>" the others. Text
+ * that reads as a number, as "00712", picks that number and the cells with the same text.
  */
 function criterion(want: Exclude<Value, SheetError>, run: Run): ((v: Value) => boolean) | SheetError {
   let op = "=";
   let operand: Exclude<Value, SheetError> = want ?? 0;
+  let written: string | undefined;
   if (typeof want === "string") {
     const length = characters(want);
     if (length > MAX_CRITERION) return new SheetError("#VALUE!", `A criterion has at most ${MAX_CRITERION} characters; this one has ${length}.`);
     const m = /^(<=|>=|<>|=|<|>)?([\s\S]*)$/.exec(want)!;
     op = m[1] ?? "=";
+    if (op === "=" || op === "<>") written = caseKey(m[2]!);
     const word = m[2]!.trim().toUpperCase();
     operand = m[2] === "" ? "" : (parseNumber(m[2]!) ?? (word === "TRUE" ? true : word === "FALSE" ? false : m[2]!));
   }
@@ -1766,7 +1914,7 @@ function criterion(want: Exclude<Value, SheetError>, run: Run): ((v: Value) => b
   if (typeof operand === "number" || typeof operand === "boolean") {
     const kind = typeof operand;
     const n = Number(operand);
-    return (v) => (typeof v === kind ? holds(difference(Number(v), n)) : op === "<>");
+    return (v) => (typeof v === kind ? holds(difference(Number(v), n)) : typeof v === "string" && folded(v, run).key === written ? op === "=" : op === "<>");
   }
   if (op === "=" || op === "<>") {
     const text = caseKey(operand);
@@ -1955,20 +2103,20 @@ function call(name: string, args: Node[], run: Run): Value {
       return b instanceof SheetError ? b : !b;
     }
     case "ABS": {
-      const n = toNumber(scalar(args[0]!, run));
+      const n = numberIn(args[0]!, run);
       return n instanceof SheetError ? n : Math.abs(n);
     }
     case "ROUND":
     case "ROUNDUP":
     case "ROUNDDOWN": {
-      const n = toNumber(scalar(args[0]!, run));
+      const n = numberIn(args[0]!, run);
       if (n instanceof SheetError) return n;
-      const d = args[1] ? toNumber(scalar(args[1], run)) : 0;
+      const d = args[1] ? numberIn(args[1], run) : 0;
       if (d instanceof SheetError) return d;
       return round(n, d, name);
     }
     case "NPV": {
-      const rate = toNumber(scalar(args[0]!, run));
+      const rate = numberIn(args[0]!, run);
       if (rate instanceof SheetError) return rate;
       const payments = numbers(args.slice(1), run, true);
       if (payments instanceof SheetError) return payments;
@@ -1986,13 +2134,13 @@ function call(name: string, args: Node[], run: Run): Value {
     case "IRR": {
       const payments = numbers(args.slice(0, 1), run, true);
       if (payments instanceof SheetError) return payments;
-      const guess = args[1] ? toNumber(scalar(args[1], run)) : 0.1;
+      const guess = args[1] ? numberIn(args[1], run) : 0.1;
       return guess instanceof SheetError ? guess : irr(payments, guess, run);
     }
     case "PMT": {
       const given: number[] = [];
       for (const arg of args) {
-        const n = toNumber(scalar(arg, run));
+        const n = numberIn(arg, run);
         if (n instanceof SheetError) return n;
         given.push(n);
       }
@@ -2091,19 +2239,8 @@ export function sortArea(cells: Cells, sel: Range, col: number, header = true): 
       const p = isFormula(cell.input) ? parseAddr(key) : undefined;
       if (p && p.c >= c1 && p.c <= c2) formulas.set(p.r, [...(formulas.get(p.r) ?? []), cell.input]);
     }
-    // A total reads a range, written as one, that includes the first data row and ends above the total's own row:
-    //   =SUM(B2:B9) in row 10      the rows above added up; =SUM(B2:B2) under one row too
-    //   =SUM(B2:D2) in row 3       the one row above added up across, when the formula reads nothing in its own row
-    // A row that reads its own row as well is data, whatever else it reads:
-    //   =SUM(B3:D3)-SUM(B$2:D$2)   each row against the first
-    //   =SUM(B$2:B3), =C2+B3       a running total
-    const total = (r: number) =>
-      (formulas.get(r) ?? []).some((input) => {
-        const read = reads(input);
-        const above = (g: Range) => g.r1 <= r1 && g.r2 >= r1 && g.r2 < r;
-        const ownRow = read.some(({ g }) => g.r1 <= r && g.r2 >= r);
-        return read.some(({ g, range }) => range && above(g) && (g.r2 > g.r1 || g.c1 === g.c2 || !ownRow));
-      });
+    // A total adds up rows above it (addedUp), the first data row among them.
+    const total = (r: number) => (formulas.get(r) ?? []).some((input) => addedUp(input, r).some((g) => g.r1 <= r1 && g.r2 >= r1));
     while (r2 > r1 && total(r2)) {
       r2--;
       totals++;
@@ -2165,8 +2302,8 @@ function rowsOf(row: unknown, count: unknown, del: boolean): [number, number] {
 }
 
 /** The plan's changes, checked as any write's (each cell, and the sheet's size with them). */
-function checked(sheet: Sheet, raw: unknown, expected?: Snapshot): Changes {
-  const { changes, problems } = checkChanges(sheet.cells, raw, expected);
+function checked(sheet: Sheet, raw: unknown, expected?: Snapshot, counted?: boolean): Changes {
+  const { changes, problems } = checkChanges(sheet.cells, raw, expected, counted);
   if (problems.length) refuse(problems.length === 1 ? problems[0]! : `${problems.length} problems: ${problems.slice(0, 5).join(" ")}${problems.length > 5 ? " …" : ""}`);
   return changes;
 }
@@ -2190,14 +2327,14 @@ function sameRows(cells: Cells, g: Range, expected: Record<string, unknown>): bo
 /** A cell as a write takes it whole, from one a page sent back (a deleted row's, a sort's): checkChanges says what's wrong with it. */
 const whole = (cell: unknown): unknown => (isRecord(cell) ? { input: cell.input ?? "", bold: cell.bold ?? false, format: cell.format ?? null } : cell === null ? asChange(null) : cell);
 
-/** Changes cells by address; with `expected`, only while each is still as it says. */
-export function writing(sheet: Sheet, raw: unknown, expected: Snapshot | null | undefined, seen: unknown): Plan {
+/** Changes cells by address; with `expected`, only while each is still as it says. `counted` as in checkChanges. */
+export function writing(sheet: Sheet, raw: unknown, expected: Snapshot | null | undefined, seen: unknown, counted?: boolean): Plan {
   const since = sinceSeen(sheet, seen);
   const now = isRecord(raw) ? cellsAfter(raw, since) : raw;
   // A page that checks nothing leaves `expected` out, and the wire carries that as null between two arguments.
   const expectedNow = expected ? cellsAfter(expected, since) : undefined;
   if (now === undefined || (expected && !expectedNow)) return refuse(MOVED, "moved");
-  return { changes: checked(sheet, now, expectedNow) };
+  return { changes: checked(sheet, now, expectedNow, counted) };
 }
 
 /** Empties the cells in `range`. */
@@ -2241,13 +2378,13 @@ export function unsortingRows(sheet: Sheet, range: unknown, before: unknown, row
   return { changes: checked(sheet, raw), move: { at: g.r1, to: g.r2, ...back }, g };
 }
 
-/** Inserts `count` empty rows before row `row` (from 1). `at` is where they went (from 0). */
+/** Inserts `count` empty rows before row `row` (from 1). Totals right under them take them in. `at` is where they went (from 0). */
 export function insertingRows(sheet: Sheet, row: unknown, count: unknown, seen: unknown): Plan & { move: RowMove; at: number } {
   const [from, n] = rowsOf(row, count, false);
   const at = pointAfter(from, sinceSeen(sheet, seen));
-  const moved = movingRows(sheet.cells, at, n);
+  const moved = movingRows(sheet.cells, at, n, true);
   if ("problem" in moved) return refuse(moved.problem);
-  return { changes: moved.changes, move: { at, count: n }, at };
+  return { changes: moved.changes, move: { at, count: n, grow: moved.totals }, at };
 }
 
 export const WRITTEN_IN = "Someone has written in the inserted rows since, so undo would delete that. Delete the rows yourself if they should go.";
@@ -2265,7 +2402,7 @@ export function deletingRows(sheet: Sheet, row: unknown, count: unknown, seen: u
   if (ifEmpty === true && Object.keys(inRows(sheet.cells, g.r1, g.r2)).length) return refuse(WRITTEN_IN, "changed");
   const broken = (input: string) => input.split("#REF!").length;
   const unnamed = (known: Record<string, unknown>) => {
-    const was = new Map(Object.entries(known).map(([key, m]) => [addrAfter(key, since), isRecord(m) && typeof m.was === "string" && inputAfter(m.was, since)]));
+    const was = new Map(Object.entries(known).map(([key, m]) => [addrAfter(key, since), isRecord(m) && typeof m.was === "string" && inputAfter(m.was, since, key)]));
     return Object.entries(deletedRows(sheet.cells, g.r1, n).mend).some(([key, m]) => broken(m.now) > broken(m.was) && was.get(key) !== m.was);
   };
   if (ifEmpty === true && unnamed({})) return refuse(READ_SINCE, "changed");
@@ -2299,6 +2436,14 @@ export function deletedRows(cells: Cells, at: number, count: number): { gone: Ce
   return { gone, mend };
 }
 
+/** `was`, a formula from before rows were deleted, with each range as far down as in `now`, the same formula since: it may have taken in rows put in above it. */
+function reaching(was: string, now: string): string {
+  const [old, since] = [was, now].map((input) => tokenize(input.slice(1), true)) as [Token[], Token[]];
+  const bottom = (t?: Token) => (t?.t === "ref" && t.b ? Math.max(t.a.r ?? 0, t.b.r ?? 0) : 0);
+  // From the last one, so the places of those before it stay.
+  return old.reduceRight((out, t, i) => (bottom(since[i]) > bottom(t) ? out.slice(0, t.s + 1) + now.slice(since[i]!.s + 1, since[i]!.e + 1) + out.slice(t.e + 1) : out), was);
+}
+
 /**
  * Takes a delete back: the `count` rows deleted at row `row` (from 1) go back in with their cells (`gone`), and each
  * formula the delete changed (`mend`) reads them again, if it is still as the delete left it. Rows moved since the
@@ -2322,7 +2467,7 @@ export function restoringRows(sheet: Sheet, row: unknown, count: unknown, gone: 
   for (const [key, cell] of Object.entries(gone)) {
     const p = parseAddr(key);
     if (!p || p.r < from || p.r >= from + n || !isRecord(cell) || typeof cell.input !== "string") return refuse(`${JSON.stringify(key)} isn't a cell of the rows deleted.`);
-    raw[addr(at + p.r - from, p.c)] = whole({ ...cell, input: inputAfter(cell.input, through) });
+    raw[addr(at + p.r - from, p.c)] = whole({ ...cell, input: inputAfter(cell.input, through, key) });
   }
   const mended: Mend = {};
   for (const [key, m] of Object.entries(mend)) {
@@ -2330,8 +2475,10 @@ export function restoringRows(sheet: Sheet, row: unknown, count: unknown, gone: 
     const to = p && (p.r < from || p.r >= from + n) ? rowAfter(p.r, through) : undefined;
     if (!p || to === undefined || !isRecord(m) || typeof m.now !== "string" || typeof m.was !== "string") continue;
     const there = addr(to, p.c);
-    const [now, was] = [inputAfter(m.now, through), inputAfter(m.was, through)];
+    // `now` as the sheet has come to it: without the rows until they went back in, now.
+    const now = rowsMoved(inputAfter(rowsMoved(m.now, from, -n), since, addr(p.r < from ? p.r : p.r - n, p.c)), at, n);
     if (next[there]?.input !== now) continue;
+    const was = reaching(inputAfter(m.was, through, key), now);
     raw[there] = { ...(raw[there] as Change | undefined), input: was };
     mended[there] = { now, was };
   }

@@ -5,7 +5,7 @@ import { multiply, transformPoint, worldMatrix } from "../../shared/model/geomet
 import { FONT_STACKS, LINE_HEIGHT } from "../../shared/model/text";
 import { useEditor, useEditorState } from "../state/editor";
 import { measureText } from "./measure";
-import { commitTextEdit, saveTextEdit } from "./tools";
+import { commitTextEdit, newLayer, saveTextEdit } from "./tools";
 
 /** In a shared file, how long after the last key what is written is saved, with the text still open. In one on this device at once: as the page goes there is no time for it. */
 const PAUSE_MS = 600;
@@ -52,7 +52,7 @@ function TextArea() {
     return onPageAway(() => saveTextEdit(editor, written.current), undefined, true);
   }, [editor]);
   if (!textEdit) return null;
-  const { node } = textEdit;
+  const node = newLayer(doc, textEdit);
   // A new node isn't in the document yet; add it so its parents' transforms apply.
   const withNode = { ...doc, nodes: { ...doc.nodes, [node.id]: node } };
   const m = multiply([viewport.zoom, 0, 0, viewport.zoom, viewport.x, viewport.y], worldMatrix(withNode, node));
@@ -86,6 +86,8 @@ function TextArea() {
       onFocus={(e) => e.currentTarget.select()}
       onBlur={() => commitTextEdit(editor, value)}
       onKeyDown={(e) => {
+        // The Enter that opened it, still held: all the words are selected, and it would take their place.
+        if (e.key === "Enter" && e.repeat && value === textEdit.from) e.preventDefault();
         // Once the key has moved the caret. Another key, such as Shift, leaves the canvas where the person moved it.
         if (/^(Arrow|Home|End|Page)/.test(e.key)) requestAnimationFrame(() => see.current());
         if (escapes(e) || (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !commitFirst(e))) e.currentTarget.blur();

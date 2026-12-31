@@ -76,6 +76,26 @@ export function movedCell(was: string[][], now: string[][], { r, c }: { r: numbe
 
 /** A table's cells, changed twice from `was`: cell by cell, also where one of the two put in, took out or moved rows or columns. Undefined where both changed the same words, or both its shape. */
 export function bothCells(was: string[][], a: string[][], b: string[][]): string[][] | undefined {
+  const laid = laidCells(was, a, b);
+  return laid?.clash.length ? undefined : laid?.out;
+}
+/**
+ * `mine`, changed from `was`, without what can't stand beside `now`: a cell in which both changed the same words says what it did in
+ * `was`. Undefined where it isn't certain which cell is which (rows written anew or moved in both): a wrong one would get another's words.
+ */
+export function cellsApart(was: string[][], mine: string[][], now: string[][]): string[][] | undefined {
+  const laid = laidCells(was, mine, now);
+  if (!laid) return undefined;
+  const out = mine.map((row) => [...row]);
+  for (const { r, c } of laid.clash) {
+    const at = movedCell(was, mine, { r, c });
+    if (!at) return undefined;
+    out[at.r]![at.c] = was[r]![c]!;
+  }
+  return out;
+}
+/** Both changes, and the cells of `was` in which they are to the same words (`clash`): those say in `out` what the one that changed the shape says. */
+function laidCells(was: string[][], a: string[][], b: string[][]): { out: string[][]; clash: { r: number; c: number }[] } | undefined {
   const wide = (rows: string[][]) => rows[0]?.length ?? 0;
   const inPlace = (rows: string[][]) => {
     if (rows.length !== was.length || wide(rows) !== wide(was)) return false;
@@ -88,6 +108,7 @@ export function bothCells(was: string[][], a: string[][], b: string[][]): string
   const typed = still ? a : b;
   const out = (still ? b : a).map((row) => [...row]);
   const [row, column] = [moved(was, out), moved(turned(was), turned(out))];
+  const clash: { r: number; c: number }[] = [];
   for (const [r, words] of was.entries())
     for (const [c, cell] of words.entries()) {
       const mine = typed[r]?.[c] ?? "";
@@ -108,10 +129,10 @@ export function bothCells(was: string[][], a: string[][], b: string[][]): string
         continue;
       }
       const laid = rebase(cell, mine, there);
-      if (laid.lost) return undefined;
-      line![column(c)] = laid.text;
+      if (laid.lost) clash.push({ r, c });
+      else line![column(c)] = laid.text;
     }
-  return out;
+  return { out, clash };
 }
 
 /** `mine`, changed from `from`, over `now`: each thing besides the words (a kind, a tick) as `mine` has it where it was changed there, else as it is now. */

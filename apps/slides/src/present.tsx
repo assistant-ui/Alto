@@ -50,7 +50,15 @@ export function Present({ slides, start, onExit }: { slides: string[]; start: nu
   // Someone changed the deck: the slide shown stays, whatever its number is now.
   if (slides !== before) go(slideAfter(before, slides, at));
 
-  useEffect(() => stage.current?.focus(), []);
+  // A dialog with the focus: Alto takes it for a place somebody has, and waits with an update that would start the page again.
+  // A focused link goes with its slide, or with an edit, and the dialog has the focus again.
+  useEffect(() => {
+    const box = stage.current!;
+    box.focus();
+    const back = new MutationObserver(() => document.hasFocus() && document.activeElement === document.body && box.focus());
+    back.observe(box, { childList: true, subtree: true });
+    return () => back.disconnect();
+  }, []);
   // The screen stays on while presenting. The browser may say no (a low battery); presenting goes on without it. It
   // lets go of the lock while the page is hidden, so coming back takes it again.
   useEffect(() => {
@@ -72,8 +80,8 @@ export function Present({ slides, start, onExit }: { slides: string[]; start: nu
     };
   }, []);
 
-  // The keys are the document's while presenting: a focused link that somebody's edit takes away leaves the focus on
-  // the body, at once or when the slide is drawn again later, and the keys go on.
+  // The keys are the document's while presenting: a focused link that goes while the page doesn't have the focus leaves
+  // it on the body, and the keys go on once somebody is back.
   const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     // Enter and Space on a link or the Exit button press it.
@@ -114,7 +122,7 @@ export function Present({ slides, start, onExit }: { slides: string[]; start: nu
 
   const title = titleOf(text);
   return (
-    <div ref={stage} tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center bg-black outline-none" role="region" aria-label="Presenting">
+    <div ref={stage} tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center bg-black outline-none" role="dialog" aria-label="Presenting">
       <div className="present-box" onClick={onClick}>
         <Slide key={now} text={text} />
       </div>

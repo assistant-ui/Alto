@@ -338,7 +338,7 @@ Restore the missing parts to their original folder and restart altod. The next a
   alarm of its own, as in the cloud: it uses `env.alto.schedule()`.
 - **One person.** Every file is yours, and there is no sharing.
 - **Agents sign in through Alto's CLI only**, and reach a file's MCP server only. There is no browser sign-in for other
-  MCP clients, no host actions (`alto host login`), no agent sessions, and no commands an app serves itself (the Board's).
+  MCP clients, no host actions (`alto host login`), no agent sessions, and no commands an app serves itself (Inbox's).
 - **No open web.** A file can't be opened to people who aren't signed in.
 
 ## Run it on Linux (a VM, a server, or a machine at home)

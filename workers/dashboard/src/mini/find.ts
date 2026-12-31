@@ -107,7 +107,12 @@ export async function findFile(app: MiniApp, at: { file?: string; page?: string 
   return last && { id: last.id };
 }
 
-export const newFile = async (app: MiniApp): Promise<string | null> => newOf(await theApp(app));
+// A second press on New waits for the same file.
+let making: Promise<string | null> | undefined;
+export const newFile = (app: MiniApp): Promise<string | null> =>
+  (making ??= theApp(app)
+    .then((installed) => newOf(installed))
+    .finally(() => (making = undefined)));
 
 /** A file the app asked to open: here where an app by itself opens it (opens.ts), else in Alto. */
 export async function openFile(app: MiniApp, id: string): Promise<void> {

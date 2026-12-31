@@ -130,8 +130,13 @@ export function locate(doc: Design, id: string) {
   return found;
 }
 
+/** What a layer is drawn as: an instance, as its component. */
+export const drawnAs = (doc: Design, n: Layer): Layer => (n.source ? locate(doc, n.source).node : n);
+/** Whether a layer has words of its own: a container draws only what is in it. */
+export const hasText = (doc: Design, n: Layer): boolean => !container(drawnAs(doc, n)) && drawnAs(doc, n).kind !== "vector";
+
 /** The text a layer shows: the shared data it is bound to, or its own. An instance without either shows its component's. */
-export function shownText(doc: Design, n: Layer, source = n.source ? locate(doc, n.source).node : n) {
+export function shownText(doc: Design, n: Layer, source = drawnAs(doc, n)) {
   const bind = n.bind ?? (n.text ? undefined : source.bind);
   return bind ? doc.data[bind]! : n.text || source.text;
 }
@@ -357,6 +362,24 @@ export function readDesign(input: unknown): Design {
   return doc;
 }
 
+/** Where a layer has its fill: imported ones may have a backgroundColor, and the later of two is drawn. */
+export const fillOf = (n: Layer) => Object.keys(n.style).findLast((key) => key === "background" || key === "backgroundColor") ?? "background";
+
+/** Whether `key` is a part of the value `whole` that the inspector has a row for, as Side padding is of Padding. */
+const isPart = (key: string, whole: string) => whole === "borderRadius" ? /^border.+Radius$/.test(key)
+  : key.startsWith(whole) && /^(padding(Inline|Block)|flex(Grow|Shrink)|border(Top|Right|Bottom|Left)(Width|Style|Color)?)$/.test(key);
+
+/** An instance's own styles over its component's. A whole value that only the instance has goes under the component's parts of it: those stay until it has its own, which goes in the same place. */
+export function styleOver(component: Style, own: Style): Style {
+  const style: Style = {};
+  for (const [key, value] of Object.entries(component)) {
+    // With both its own, they are drawn in its own order.
+    const its = Object.entries(own).filter(([name]) => name === key || (!(name in component) && isPart(key, name)));
+    Object.assign(style, Object.fromEntries(its), !(key in own) && { [key]: value });
+  }
+  return Object.assign(style, own);
+}
+
 export function apply(doc: Design, changes: Op[]): Design {
   checkSize(changes);
   const next: Design = { ...JSON.parse(JSON.stringify({ ...doc, assets: {} })), assets: { ...doc.assets } };
@@ -409,7 +432,12 @@ export function apply(doc: Design, changes: Op[]): Design {
         else if (to) node.to = to;
       } else for (const [k, v] of Object.entries(change.style)) {
         if (v === null) delete node.style[k];
-        else node.style[k] = v;
+        else {
+          // A new whole value goes under the parts already there: the later is drawn.
+          const parts = k in node.style ? [] : Object.entries(node.style).filter(([key]) => isPart(key, k));
+          for (const [key] of parts) delete node.style[key];
+          Object.assign(node.style, { [k]: v }, Object.fromEntries(parts));
+        }
       }
     }
   }

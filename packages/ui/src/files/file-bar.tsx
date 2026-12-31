@@ -5,6 +5,7 @@ import { alto, type AppFile } from "@alto-os/sdk";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { AppName, useAppName } from "./app-name";
 import { errorText } from "../text/error-text";
+import { newFile } from "./new-file";
 import type { HerePerson } from "./here";
 import { Bar, Dialog, Icon, Item, Line, Menu, SharePill, Sub, TextField } from "../kit";
 
@@ -70,7 +71,7 @@ function NameMenu({ file, canEdit, run, items }: Open) {
           </button>
         }
       >
-        <Item icon={Add01Icon} onSelect={() => void run(() => alto.newLiveFile())}>
+        <Item icon={Add01Icon} onSelect={() => void run(newFile)}>
           New
         </Item>
         {files.length > 0 && (

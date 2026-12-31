@@ -4,6 +4,7 @@
 // LiveWorker (backend/src/files.ts), signed in; a file has no address of its own.
 import { Cancel01Icon, Download01Icon, File01Icon } from "@hugeicons/core-free-icons";
 import type { LiveWorker } from "@alto-os/sdk";
+import { askAgain } from "alto-ui/ask-again";
 import { Dialog, Icon, IconButton } from "alto-ui/kit";
 import { formatSize } from "alto-ui/files";
 import { firstPress } from "alto-ui/first-press";
@@ -36,28 +37,20 @@ async function measured(id: string, file: File): Promise<{ w?: number; h?: numbe
   }
 }
 
-/** How often a file is sent before the person is asked to. */
-const TRIES = 4;
-
 /** Sends the file, again when the connection or the host fails. */
 async function send(worker: LiveWorker, u: Upload): Promise<void> {
   const query = new URLSearchParams({ name: u.name, size: String(u.size), ...(u.w && u.h ? { w: String(u.w), h: String(u.h) } : {}) });
   const body = await u.file.arrayBuffer().catch(() => Promise.reject(new Error(`${u.name} couldn't be read.`)));
-  for (let tries = 1; ; tries++) {
-    let problem: Error;
-    try {
-      const res = await worker.fetch(`/files/${u.id}?${query}`, { method: "POST", body, headers: { "content-type": "application/octet-stream" }, signal: u.stop.signal });
-      if (res.ok) return;
-      problem = new Error(((await res.json().catch(() => ({}))) as { message?: string }).message ?? `${u.name} didn't upload.`);
-      // The community's own refusal stands; the last try still on its way, or a host in trouble, may pass.
-      if (res.status !== 409 && res.status !== 429 && (res.status < 500 || res.status === 501 || res.status === 507)) tries = TRIES;
-    } catch (e) {
-      if (u.stop.signal.aborted) throw e;
-      problem = new Error(`${u.name} didn't upload. Check your connection, then try again.`);
-    }
-    if (tries >= TRIES) throw problem;
-    await new Promise((r) => setTimeout(r, tries * 1000));
-  }
+  const { signal } = u.stop;
+  const res = await askAgain(
+    () => worker.fetch(`/files/${u.id}?${query}`, { method: "POST", body, headers: { "content-type": "application/octet-stream" }, signal }),
+    signal,
+    // The community's own refusal stands; the last try still on its way, or a host in trouble, may pass.
+    (status) => status !== 409 && status !== 429 && (status < 500 || status === 501 || status === 507),
+  ).catch((e: unknown) => {
+    throw signal.aborted ? e : new Error(`${u.name} didn't upload. Check your connection, then try again.`);
+  });
+  if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { message?: string }).message ?? `${u.name} didn't upload.`);
 }
 
 /** The files this page has uploading or waiting to be sent, in every channel and thread. */

@@ -2,8 +2,9 @@
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { forget } from "alto-ui/kept";
 import { lay } from "alto-ui/lay";
-import { onPageAway } from "alto-ui/on-page-away";
+import { behind, onPageAway } from "alto-ui/on-page-away";
 import { ownKept } from "alto-ui/own-kept";
+import { BOX, ownUndo } from "alto-ui/own-undo";
 import { useCallback, useEffect, useRef, useState, type CompositionEvent } from "react";
 import type { State, Wrote } from "../backend/src/host";
 import { MAX_CHARS, type Source } from "./local";
@@ -13,6 +14,9 @@ type Long = { text: string; from: string; rev?: number };
 let known = () => {};
 let left = () => {};
 const own = ownKept({ known: () => known(), left: () => left() });
+
+/** A save: its text, the file's it was changed from, its number, and the number of the one it went right behind. */
+type Going = { text: string; over: { text: string; rev?: number }; n: number; after?: number };
 
 /** The name of `file`'s too long text here. */
 const longKeyOf = (file: string) => `long:${file}`;
@@ -53,15 +57,21 @@ export function useDumpSync({
   const base = useRef<{ text: string; rev?: number }>({ text: "" });
   /** The save on its way. One at a time: until it is answered, whose text the file has can't be told. */
   const saving = useRef<Promise<void>>(undefined);
+  /** What it sent; and as the page leaves, what went right behind it. */
+  const going = useRef<Going>(undefined);
+  const last = useRef<{ save: Going; answer: Promise<Wrote> }>(undefined);
   /** This page's id for the file, and how many saves it has sent: a save sent again goes in once (Commands.write). */
   const [page] = useState(() => crypto.randomUUID());
   const count = useRef(0);
   /** A save whose answer never came: sent again as it was before anything else, so it is known whether the file has it. */
-  const unsure = useRef<{ sent: string; over: { text: string; rev?: number }; n: number }>(undefined);
+  const unsure = useRef<Going>(undefined);
   const newest = useRef(state);
   newest.current = state;
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const box = useRef<HTMLTextAreaElement>(null);
+  /** Undo in the box is the page's (alto-ui/own-undo): it takes back this person's words alone. */
+  const undo = useRef<ReturnType<typeof ownUndo<HTMLTextAreaElement>>>(undefined);
+  const onFocus = useCallback(() => void (undo.current = ownUndo(box.current!, BOX)), []);
   /** How many times a change from the file (another person's, or this one's other window's) changed the box. */
   const heard = useRef(0);
   /**
@@ -80,16 +90,18 @@ export function useDumpSync({
    * Puts `next` in the box: all that isn't typed there goes in through this. `move` takes an offset in the box to the new
    * text, for the selection. At once, not when React draws: a key pressed before that would send the box as it was, and
    * take out what just came, or bring back what just went.
+   * `whose` tells Undo whose change it is, somebody else's or the file's (`heard`), this person's (`typed`), or one that can't be taken back (`forget`).
    */
-  const fill = useCallback((next: string, move = (offset: number) => Math.min(offset, next.length)) => {
+  const fill = useCallback((whose: "heard" | "typed" | "forget", next: string, move = (offset: number) => Math.min(offset, next.length)) => {
     const el = box.current;
     if (el && el.value !== next) {
       const { selectionStart: start, selectionEnd: end, value } = el;
       const [from, to] = [move(start), move(end)];
       el.value = next;
+      undo.current?.[whose]();
       // Words picked that changed are picked no more: typing would take out what isn't seen yet.
       if (document.activeElement === el) el.setSelectionRange(next.slice(from, to) === value.slice(start, end) ? from : to, to);
-    }
+    } else if (whose === "forget") undo.current?.forget(); // They may have emptied the box before Clear.
     put(next);
   }, [put]);
 
@@ -103,7 +115,7 @@ export function useDumpSync({
     base.current = { text: theirs, rev };
     if (both.text !== latest.current) {
       heard.current++;
-      fill(both.text, both.move);
+      fill("heard", both.text, both.move);
     }
     if (both.text !== theirs) soon.current();
   }, [fill]);
@@ -124,14 +136,14 @@ export function useDumpSync({
       if (!was || latest.current !== base.current.text) return;
       keeps.current = true;
       base.current = { text: was.from, rev: was.rev };
-      fill(was.text);
+      fill("heard", was.text);
       hearNewest();
     };
     // Signed out: it goes with its person.
     left = () => {
       if (!keeps.current) return;
       keeps.current = false;
-      fill(base.current.text);
+      fill("forget", base.current.text);
     };
     if (state) known();
     return () => void (known = left = () => {});
@@ -153,25 +165,33 @@ export function useDumpSync({
     if (saving.current) return saving.current.then(() => saveNow.current());
     // Too long, it stays in the box, which says so, and is saved once it isn't.
     if (!unsure.current && (latest.current === base.current.text || latest.current.length > MAX_CHARS)) return;
-    const { sent, over, n } = unsure.current ?? { sent: latest.current, over: base.current, n: ++count.current };
+    const save: Going = (going.current = unsure.current ?? { text: latest.current, over: base.current, n: ++count.current });
     const had = newest.current?.rev;
     let again = false;
-    saving.current = commands.write(sent, over.rev, page, n).then(
-      (answer) => {
-        const { rev, text: theirs } = answer as Partial<Wrote>;
-        unsure.current = undefined;
-        problemRef.current(undefined);
-        if (theirs !== undefined) return hear(theirs, rev);
-        base.current = { text: sent, rev };
-        again = latest.current !== sent;
-      },
-      (e: unknown) => {
-        // Not in the file for sure: the box keeps it, and the next change, or the file's next text, saves it again.
-        unsure.current = carriedOut(e) ? { sent, over, n } : undefined;
-        problemRef.current(errorText(e));
-      },
-    );
+    const answered = (save: Going, answer: Promise<Partial<Wrote>>) =>
+      answer.then(
+        ({ rev, text: theirs }) => {
+          unsure.current = undefined;
+          problemRef.current(undefined);
+          if (theirs !== undefined) return hear(theirs, rev);
+          base.current = { text: save.text, rev };
+          again = latest.current !== save.text;
+        },
+        (e: unknown) => {
+          // Not in the file for sure: the box keeps it, and the next change, or the file's next text, saves it again.
+          unsure.current = carriedOut(e) ? save : undefined;
+          problemRef.current(errorText(e));
+        },
+      );
+    saving.current = answered(save, commands.write(save.text, save.over.rev, page, save.n, save.after) as Promise<Wrote>);
     await saving.current;
+    // What went right behind it as the page left, which is back.
+    while (last.current) {
+      const { save, answer } = last.current;
+      last.current = undefined;
+      saving.current = answered(save, answer);
+      await saving.current;
+    }
     saving.current = undefined;
     // Asked again with the next change, or now when something came from the file meanwhile.
     if (unsure.current) return newest.current?.rev === had ? undefined : soon.current();
@@ -184,8 +204,18 @@ export function useDumpSync({
 
   // What was typed in the last moment goes with the page, or as it is hidden: a phone ends such a page without a word.
   useEffect(() => {
-    // No time to ask about one without an answer first: over the text it was written on, as it is.
-    const leave = () => void (unsure.current && !saving.current ? commands.write(latest.current, base.current.rev, page, ++count.current).catch(() => {}) : saveNow.current());
+    const leave = () => {
+      const [text, on] = [latest.current, saving.current && going.current];
+      if (on) {
+        if (text.length > MAX_CHARS) return;
+        const save: Going = { text, over: on.over, n: ++count.current, after: on.n };
+        const answer = behind(on, text, (after) => commands.write(text, on.over.rev, page, save.n, after) as Promise<Wrote>);
+        if (answer) last.current = { save: (going.current = save), answer };
+      }
+      // No time to ask about one without an answer first: over the text it was written on, as it is.
+      else if (unsure.current) commands.write(text, base.current.rev, page, ++count.current).catch(() => {});
+      else void saveNow.current();
+    };
     return onPageAway(() => void saveNow.current(), leave);
   }, [commands, page]);
 
@@ -212,7 +242,7 @@ export function useDumpSync({
         const before = latest.current;
         const next = withPhrase(before, said);
         // Who writes at the end goes on after it.
-        fill(next, (offset) => (offset < before.length ? offset : next.length));
+        fill("typed", next, (offset) => (offset < before.length ? offset : next.length));
       }
       changed();
     },
@@ -223,7 +253,7 @@ export function useDumpSync({
   const rest = useCallback(() => {
     composing.current = ended.current = false;
     // The caret stays before the phrases: a Korean word is composed a syllable at a time, and its next one belongs to it.
-    if (waits.current) fill(latest.current);
+    if (waits.current) fill("typed", latest.current);
     const now = held.current;
     held.current = undefined;
     if (now && !saving.current && !unsure.current) hear(now.text, now.rev);
@@ -266,5 +296,5 @@ export function useDumpSync({
     if (!pressed.current) rest();
   }, [change, rest]);
 
-  return { box, text, typed, said, latest, heard, fill, change, changed, appendPhrase, save, onCompositionStart, onCompositionEnd };
+  return { box, text, typed, said, latest, heard, fill, change, changed, appendPhrase, save, onFocus, onCompositionStart, onCompositionEnd };
 }

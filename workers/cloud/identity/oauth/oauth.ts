@@ -98,7 +98,10 @@ interface ResourcePath {
   handle: string;
   /** Its decoded segments after the handle: the file's folders and name, then anything under the file. */
   segments: string[];
-  /** The URL as the cloud names it: origin + the path, each segment encoded the way addressPath does. */
+  /**
+   * The origin and path, each segment percent-encoded.
+   * Grants keep "-" as is, whether the client wrote "-" or "%2D".
+   */
   url: string;
 }
 

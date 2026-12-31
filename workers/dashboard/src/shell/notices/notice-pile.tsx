@@ -1,12 +1,13 @@
 import { Notification01Icon } from "@hugeicons/core-free-icons";
+import { firstPress } from "alto-ui/first-press";
 import { Skeleton, Suggestions, type Suggestion } from "alto-ui/kit";
 import { Icon as KitIcon } from "alto-ui/kit/icons";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { dropLiveWorkersCache } from "../../runtime/live-workers/cache";
 import { answerInvite } from "../../files/sharing/invitations";
 import { dismissNotice, loadNotices, type Note } from "./use-notices";
 import { failed } from "../panels/say";
+import { stillHere } from "../tabs/navigation/still-here";
 import { shownName } from "../../../../../packages/protocol/src/shown-name";
 import { waited } from "../../platform/browser/stale-chunks";
 import { requestPermission } from "../../runtime/permissions/permissions";
@@ -53,16 +54,14 @@ function useItems(notes: Note[] | undefined, update: Update, close: () => void) 
   };
   const answer = async (n: Note, invite: { app: string; id: string }, accept: boolean) => {
     setBusy(true);
-    const at = window.location.href;
+    const still = stillHere();
     try {
       await answerInvite(invite, accept);
       if (!accept) return;
-      dropLiveWorkersCache(invite.app);
       // Not over a person who went elsewhere meanwhile.
-      if (window.location.href === at) go(`/a/${encodeURIComponent(n.app)}/${encodeURIComponent(invite.id)}`);
+      if (still()) go(`/a/${encodeURIComponent(n.app)}/${encodeURIComponent(invite.id)}`);
     } catch (e) {
       failed(e);
-      void loadNotices();
     } finally {
       setBusy(false);
     }
@@ -97,7 +96,7 @@ function useItems(notes: Note[] | undefined, update: Update, close: () => void) 
             ) : (
               <>
                 {n.ask && <Button onClick={() => (close(), void waited(requestPermission(n.ask!, "notifications")).then(loadNotices))}>Allow notifications…</Button>}
-                {n.unseen && <Button outlined onClick={() => dismissNotice(n)}>Got it</Button>}
+                {n.unseen && <Button outlined onClick={firstPress(() => dismissNotice(n))}>Got it</Button>}
               </>
             )}
           </div>
@@ -169,7 +168,7 @@ export function NoticeList({ notes, update, close }: { notes?: Note[]; update: U
           </div>
           <span className="flex items-start -mt-1">
             {!still && <IconButton size="sm" icon="arrow-right-02" label={`Open: ${title}`} tip="Open" onClick={() => open(id)} />}
-            {!stays && <IconButton size="sm" icon="cancel-01" label={`Dismiss: ${title}`} tip="Dismiss" onClick={() => dismiss(id)} />}
+            {!stays && <IconButton size="sm" icon="cancel-01" label={`Dismiss: ${title}`} tip="Dismiss" onClick={firstPress(() => dismiss(id))} />}
           </span>
         </li>
       ))}

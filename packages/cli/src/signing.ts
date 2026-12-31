@@ -1,6 +1,6 @@
 /**
  * Signed owner words (AUI-465, AUI-738): what a device signs and how a signature is read. Pure WebCrypto, no Node: the
- * board's page signs with it (apps/board/src/ui/device-key.ts) and this CLI checks with it (trust.ts), so both read the
+ * board's page signs with it (apps/inbox/src/ui/device-key.ts) and this CLI checks with it (trust.ts), so both read the
  * same bytes the same way. The board in between only stores a signature and hands it back; it never checks one, and
  * nothing it says makes one good.
  *
@@ -82,7 +82,7 @@ export async function sha256(data: string | Uint8Array): Promise<string> {
   return b64url(new Uint8Array(await subtle().digest("SHA-256", bytes as Uint8Array<ArrayBuffer>)));
 }
 
-/** The words as the board keeps them (board-engine messageText): trailing whitespace and leading blank lines cut. */
+/** The words as the board keeps them (inbox-engine messageText): trailing whitespace and leading blank lines cut. */
 export const signedText = (text: string): string => (text ?? "").replace(/\s+$/, "").replace(/^\s*\n/, "");
 
 /** A device's id on a board (`device.register`): the SHA-256 of its raw public key, base64url. */

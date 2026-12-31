@@ -71,6 +71,7 @@ export class GoogleAccount {
     // A body cut off mid-read is no answer: an empty one would read as nothing there.
     const body = (await res.json().catch(() => undefined)) as Record<string, unknown> | undefined;
     if (res.status === 404) throw new GoogleError("not-found", this.app.notFound);
+    if (res.status === 410) throw new GoogleError("gone", `${this.app.service} answered 410.`);
     if (res.status === 401 || res.status === 403) throw new GoogleError("forbidden", `${this.app.service} refused: sign in again.`);
     if (!res.ok) throw new GoogleError("google", `${this.app.service} answered ${res.status}.`);
     if (!body || typeof body !== "object") throw new GoogleError("google", "Google's answer didn't arrive whole. Try again.");

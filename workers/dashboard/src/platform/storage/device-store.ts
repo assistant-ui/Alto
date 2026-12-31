@@ -60,3 +60,6 @@ export function deviceStore<T>(key: string, parse: (kept: unknown) => T): { use(
     },
   };
 }
+
+/** Several choices under one key (an object's fields; one that is missing is as in `initial`): the same in every window, so a choice made in one stays when another is made in the next. */
+export const deviceChoices = <T extends object>(key: string, initial: T) => deviceStore<T>(key, (kept) => (kept && typeof kept === "object" && !Array.isArray(kept) ? { ...initial, ...kept } : initial));

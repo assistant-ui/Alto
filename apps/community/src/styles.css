@@ -1,5 +1,5 @@
 /* The look is the kit's (alto-ui/kit.css, .claude/skills/alto-app/design.md). Below is only Community's own: it has no
-   color of its own, as Inbox has none; people's words and pictures bring theirs. */
+   color of its own; people's words and pictures bring theirs. */
 @import "alto-ui/kit.css";
 @import "./stream.css";
 @import "./files.css";

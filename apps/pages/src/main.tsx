@@ -78,6 +78,7 @@ import { cloudTransport } from "@alto-os/sdk/statewire";
 import { ago } from "alto-ui/ago";
 import { useAppName } from "alto-ui/app-name";
 import { listRow } from "alto-ui/in-time";
+import { AltoEyes, EarlierChats, useAltoReady } from "alto-ui/alto-eyes";
 import { AskAlto, PANEL as CHAT, useDocked } from "alto-ui/ask-alto";
 import "alto-ui/caret-in-sight";
 import { useSharedDraft } from "alto-ui/shared-draft";
@@ -90,7 +91,7 @@ import { commitFirst, composing, shortcutKey } from "alto-ui/keys";
 import { copyText } from "alto-ui/clipboard";
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
-import { nameMatch } from "alto-ui/find";
+import { findByName, nameMatch } from "alto-ui/find";
 import { firstPress } from "alto-ui/first-press";
 import { shownInside } from "alto-ui/here";
 import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
@@ -104,20 +105,24 @@ import { Float, menuKey, SignRows } from "alto-ui/kit/sign-menu";
 import { isDark, setDark, useDark } from "alto-ui/kit/theme";
 import { useCanWrite } from "alto-ui/live";
 import { useMarquee } from "alto-ui/marquee";
+import { keepScroll } from "alto-ui/places";
+import { newFile } from "alto-ui/new-file";
 import { saveName } from "alto-ui/save-name";
 import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
 import { useTemplateAsked } from "alto-ui/templates";
+import { useMinute } from "alto-ui/use-minute";
 import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useSyncExternalStore } from "react";
 import { useStatewire, type Statewire } from "statewire";
 import { useFirstContent } from "../../shared/first-content";
 import type { SandboxFile } from "../../shared/sandbox/files";
-import { addComment, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, gridText, MAX, mediaText, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
+import { addComment, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, gridText, MAX, mediaText, numbered, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
 import type { Commands, State } from "../backend/src/host";
 import { isSeen, type Named, type Seen } from "../shared/named";
 import { GLYPHS } from "../shared/glyphs";
-import { wordList } from "./words";
+import { wordList } from "alto-ui/gone";
 import { assistantOf } from "./assistant";
+import { offerPage } from "./offer";
 import { blockWords, filesOf, fromText, gridIn, mediaIn, rowsOf, skillIn, toDocument, toPlain, toText } from "./clip";
 import { Editor } from "./editor";
 import { drawn, GLYPH, glyphOf, PageIcon, PageMark } from "./glyphs";
@@ -142,10 +147,10 @@ import { FileEditor } from "../../shared/sandbox/file-editor";
 import { Sandbox, SandboxHead } from "./sandbox";
 import { DocTable } from "./table";
 import { sayDay, TagMenu, useOffers, useTags, type Tag, type TagSources } from "./tagging";
-import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, pageOf, plain, type Color, type Mark } from "../shared/inline";
+import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, pageOf, plain, toMarkdown, type Color, type Mark } from "../shared/inline";
 import { applyWithComments } from "../shared/comments";
 import { AppPage } from "./app";
-import { Files, MediaBlock, PageFiles, TAKES } from "./media";
+import { Files, MediaBlock, PageFiles, sidesIn, TAKES } from "./media";
 import { DocGrid } from "./grid";
 import { templateBlocks, TEMPLATES, type Template } from "./templates";
 import { drawnAs, paper, shapeKey, type Shape } from "./wait";
@@ -309,6 +314,7 @@ const COMMANDS: { name: string; rows: { label: string; keys?: string; type?: str
       { label: "Code", keys: "mod+e", type: "`code`" },
       { label: "Highlight", keys: "mod+shift+h", type: "==highlight==" },
       { label: "Link", keys: "mod+k" },
+      { label: "Go to the bar over selected words", keys: "alt+F10" },
     ],
   },
   {
@@ -478,11 +484,11 @@ function LinkForm({ href, pages, onSet }: { href?: string; pages: Listed[]; onSe
     if (link) onSet(link);
   };
   // What is typed finds a page by its name as well: the first few that have it, or the first few of all.
-  const found = pages.filter((p) => !p.byName && nameMatch(p.title || "Untitled", text) !== undefined).slice(0, 5);
+  const found = findByName(pages.filter((p) => !p.byName), text, (p) => p.title || "Untitled").slice(0, 5);
   return (
     <>
       <form className="field link-field" aria-label="Link" onSubmit={set}>
-        <input aria-label="Address" placeholder="Paste a link, or find a page" autoFocus autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+        <input aria-label="Address" placeholder="Paste a link, or find a page" autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
         <IconButton type="submit" icon={ArrowUp02Icon} label={href ? "Change link" : "Add link"} className="send" disabled={!link || link === href} />
       </form>
       {found.length > 0 && (
@@ -712,8 +718,8 @@ function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit
  * the picture is what picking it gives. Only to look at.
  */
 function TemplateLook({ template }: { template: Template }) {
-  /** The number the next numbered row gets, for each depth, as the editor counts them. */
-  const counts: number[] = [];
+  const blocks = templateBlocks(template);
+  const rows = numbered(blocks);
   return (
     <span className="template-look" aria-hidden>
       <span className="template-sheet">
@@ -726,12 +732,8 @@ function TemplateLook({ template }: { template: Template }) {
           </span>
         )}
         <span className="doc">
-          {templateBlocks(template).map((b, i) => {
+          {blocks.map((b, i) => {
             const depth = b.indent ?? 0;
-            if (b.kind === "number") {
-              counts[depth] = (counts[depth] ?? 0) + 1;
-              counts.length = depth + 1;
-            } else counts.length = b.kind === "bullet" || b.kind === "todo" ? Math.min(counts.length, depth) : 0;
             // A table, small: its rows of cells, with no way to type in them. A grid is one of its boxes' names.
             if (b.kind === "table" || b.kind === "grid")
               return (
@@ -761,7 +763,7 @@ function TemplateLook({ template }: { template: Template }) {
                 </span>
               );
             return (
-              <span key={i} className="blk" data-kind={b.kind} data-indent={depth || undefined} data-checked={b.checked ? "" : undefined} data-n={b.kind === "number" ? counts[depth] : undefined}>
+              <span key={i} className="blk" data-kind={b.kind} data-indent={depth || undefined} data-checked={b.checked ? "" : undefined} data-n={rows[i]?.n}>
                 {(CODES.includes(b.kind) ? b.text : plain(fromMarkdown(b.text))) || "\u200b"}
               </span>
             );
@@ -1163,7 +1165,10 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
     const size = new ResizeObserver(place);
     size.observe(root.current);
     for (const el of layer.current!.querySelectorAll(':scope > :is([data-kind="table"], [data-kind="grid"], [data-kind="example"], [data-kind="media"], [data-kind="math"])')) size.observe(el);
-    return () => (rows.disconnect(), size.disconnect());
+    // On paper a wide table wraps, and is higher.
+    const paper = matchMedia("print");
+    paper.addEventListener("change", place);
+    return () => (rows.disconnect(), size.disconnect(), paper.removeEventListener("change", place));
   }, [editor, tables]);
   return (
     <div ref={layer} className="drawn">
@@ -1189,7 +1194,7 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
         ) : (
           b.kind === "table" && (
             <div key={b.id} className="drawn-table" data-for={b.id} data-kind="table">
-              <DocTable text={b.text} canEdit={canEdit} focus={b.id === made} onWrite={(text) => !!editor?.write(b.id, text)} onProblem={(text) => say(text, true)} />
+              <DocTable text={b.text} canEdit={canEdit} focus={b.id === made} onWrite={(text) => !!editor?.write(b.id, text)} onUndo={(again) => !!editor?.undo(again, b.id)} onLeave={(up) => editor?.leave(b.id, up)} onProblem={(text) => say(text, true)} />
             </div>
           )
         ),
@@ -1209,7 +1214,7 @@ function CalloutMark({ block, onPick }: { block: Block; onPick?: (icon: string) 
   return (
     <div className="drawn-mark" data-for={block.id} data-kind="callout" style={tone && { color: `var(--tx-${tone})` }}>
       {onPick ? (
-        <Pop label="Callout icon" align="start" tip="Change icon" trigger={<button type="button" className="callout-icon" aria-label={icon ? `Callout icon: ${iconSaid(icon)}` : "Callout icon"}>{mark}</button>}>
+        <Pop label="Callout icon" align="start" tip="Change icon" trigger={<button type="button" className="callout-icon on-paper" aria-label={icon ? `Callout icon: ${iconSaid(icon)}` : "Callout icon"}>{mark}</button>}>
           {(close) => <IconPicker value={icon} onPick={(to) => (close(), onPick(to))} />}
         </Pop>
       ) : (
@@ -1405,7 +1410,11 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   }, [tight, left, side]);
   /** Ask Alto is a panel at the right too, where it was put there: another one opened takes its place, and it theirs. */
   const assistant = assistantOf(file);
-  const docked = useDocked(assistant, !tight);
+  const answering = useAssistant(assistant, (a) => a.turns.some(isBusy));
+  /** Alto's own assistant works in this file, and Pages' has no answer to end: the page shows Alto's, and Pages' own is gone. */
+  const ready = useAltoReady();
+  const altos = ready && !answering;
+  const docked = useDocked(assistant, !tight) && !altos;
   useEffect(() => {
     if (docked) setSide(undefined);
   }, [docked]);
@@ -1441,8 +1450,9 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const [about, setAbout] = useState<Quoted>();
   /** What is being asked about, in the one line where the marks' pill was (alto-ui/ask-field). */
   const [asking, setAsking] = useState<Asked & { first?: string }>();
-  const answering = useAssistant(assistant, (a) => a.turns.some(isBusy));
   const askAbout = () => {
+    // It reads what is selected with the page (offer.ts).
+    if (altos) return alto.experimental.assistant.open();
     const selection = getSelection();
     const range = !whole && selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : undefined;
     setAsking({ quote: (whole ? blockWords(picked) : (selection?.toString() ?? "")).trim(), ids: chosen!.ids, range });
@@ -1546,12 +1556,21 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     if (state.parent) listed.reload();
   }, [state.parent, listed.reload]);
   const trail = ancestors(listed.pages, state.parent, file);
-  // From anywhere on the page, in its words too: the list of commands opens, and the theme turns to the other one.
+  // From anywhere on the page, in its words too: the list of commands opens, and the theme turns to the other one. A
+  // viewer's words never have the keyboard, so their ⌘A would take the buttons too, and the tables ahead of the words.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      // Tab sets a list's row in, so it can't lead to the bar over the words there.
+      if (e.key === "F10" && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+        const first = document.querySelector<HTMLElement>(".marks button");
+        if (!first) return;
+        e.preventDefault();
+        return first.focus();
+      }
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
       if (e.key === "/") setCommands((open) => !open);
       else if (shortcutKey(e) === "d" && !e.repeat) setDark(!isDark());
+      else if (shortcutKey(e) === "a" && root.current!.contentEditable === "false" && root.current!.checkVisibility() && !(e.target as Element).closest("input, textarea, [contenteditable='true'], [role='dialog']")) getSelection()!.selectAllChildren(root.current!);
       else return;
       e.preventDefault();
     };
@@ -1648,7 +1667,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   // An app's page can't be picked here yet: an agent's edit makes one, or an app fence in pasted Markdown.
   // A sandbox page's components are rows of it, each an example that starts with its name.
   const components = slash && project ? componentsOf(files).map(({ name, path }) => ({ kind: "example" as const, label: name, icon: ComponentIcon, about: `From ${path}`, group: "Components" as const, find: "example component", text: `<${name} />` })) : [];
-  const offered = [...components, ...KINDS, ...DOES.map((d) => (d.kind === "assistant" ? { ...d, label: `${d.label} ${name}`.trim() } : d))].sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
+  const offered = [...components, ...KINDS, ...DOES.map((d) => (d.kind === "assistant" ? { ...d, label: `${d.label} ${altos ? "Alto" : name}`.trim() } : d))].sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
   type Offer = ((typeof DOES)[number] | (typeof KINDS)[number] | Tag) & { text?: string; href?: string };
   const typed = slash?.sign === "@" ? slash.query.trim().toLowerCase() : undefined;
   /** What outside Pages there is to link to, by name. `ask`: Alto may ask the person now. */
@@ -1692,7 +1711,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       setAbout({ block: line, quote: plain(fromMarkdown(words)).replace(/\s+/g, " ").trim().slice(0, COMMENTS.quote) });
     } else if (k.kind === "templates") setTemplates("here");
     else if (k.kind === "link") (listed.reload(), setLinking(true));
-    else if (k.kind === "assistant") assistant.show();
+    else if (k.kind === "assistant") altos ? alto.experimental.assistant.open() : assistant.show();
     else onMake({ parent: file });
   };
   const at = Math.min(row, found.length - 1);
@@ -1716,6 +1735,18 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
         if (undone && edit.files) runs.undo(edit.files, undone.files, missed);
         else handed.current = missed;
       },
+      onPicture(src) {
+        const [head, body] = src.split(",");
+        const type = head!.slice(5, -7);
+        const read = atob(body!);
+        const bytes = new Uint8Array(read.length);
+        for (let i = 0; i < read.length; i++) bytes[i] = read.charCodeAt(i);
+        const media = pageFiles.hold(new File([bytes], `Picture.${type.slice(6)}`, { type }));
+        void pageFiles.send(media.id);
+        return mediaText({ ...media, ...sidesIn(bytes) });
+      },
+      onCopyFiles: (texts) => pageFiles.note(texts),
+      onPasteFiles: (texts, note) => pageFiles.bring(texts, note, (e) => latest.current.problem(e)),
       onProblem: (e) => latest.current.problem(e),
       onSelect: redraw,
       onKey(e) {
@@ -1741,6 +1772,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     held.current?.editable(canEdit);
     held.current?.set(blocks);
   });
+  useLayoutEffect(() => (editor && !coding ? keepScroll(file, root.current!.closest(".page")!) : undefined), [!editor, coding]);
   const comesBack = !!editor && canEdit;
   useLayoutEffect(() => {
     if (!comesBack) return;
@@ -1849,7 +1881,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
 
   /** The block level with the pointer gets the grip, beside its first line. */
   function hover(e: ReactPointerEvent) {
-    if (!canEdit || coding || coarse.matches || narrow.matches || gripOpen || drop || e.buttons) return;
+    if (!canEdit || coding || e.pointerType === "touch" || narrow.matches || gripOpen || drop || e.buttons) return;
     const page = root.current!.getBoundingClientRect();
     // A table, an equation and a sandbox are drawn over their blocks: the pointer finds what is drawn, which says whose it is.
     const hit = document.elementFromPoint(page.left + 4, e.clientY);
@@ -1864,7 +1896,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     if (grip?.id !== el.dataset.id || grip.top !== top) setGrip({ id: el.dataset.id, top, left: page.left - 30 });
   }
 
-  /** The grip dragged: the block follows as a line where it would land, and lands there when it is let go. */
+  /** The grip dragged: the block follows as a line where it would land, and lands there when it is let go. A drag the browser takes away moves nothing. */
   function drag(e: ReactPointerEvent<HTMLElement>, id: string) {
     if (e.button) return;
     const from = e.clientY;
@@ -1883,12 +1915,14 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       to = { id, after: (next < 0 ? all.at(-1) : all[next - 1])?.id ?? null, top: before ? before.top - 1 : page.bottom + 1, left: page.left, width: page.width };
       setDrop(to);
     };
-    const end = () => {
+    const end = (up: PointerEvent) => {
       handle.removeEventListener("pointermove", move);
       if (!to) return;
-      // The press that ends a drag isn't one on the grip's menu.
-      handle.addEventListener("click", (c) => (c.preventDefault(), c.stopPropagation()), { capture: true, once: true });
-      held.current!.move(to.id, to.after);
+      if (up.type === "pointerup") {
+        // The press that ends a drag isn't one on the grip's menu.
+        handle.addEventListener("click", (c) => (c.preventDefault(), c.stopPropagation()), { capture: true, once: true });
+        held.current!.move(to.id, to.after);
+      }
       setDrop(undefined);
       setGrip(undefined);
     };
@@ -1913,7 +1947,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
         ? ""
         : `---\nname: ${skillName(state.title)}\ndescription: ${JSON.stringify(state.skill)}\n---\n\n`;
     const heading = state.skill === null ? title : named;
-    const first = heading ? toText([{ kind: "h1", text: heading }]) + "\n\n" : "";
+    // A title is plain words: a sign in it is no mark.
+    const first = heading ? toText([{ kind: "h1", text: toMarkdown([{ text: heading, marks: 0 }]) }]) + "\n\n" : "";
     return front + first + toText(blocks);
   };
   /** Nothing is written on the page: there is nothing to clear. */
@@ -1931,6 +1966,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const everyone = [...people, ...away];
   // The page's assistant works on the page as it is now, with what this person has selected in it.
   assistant.desk = { page: state, editor, canEdit, at: chosen?.ids ?? [], caret: !!chosen?.collapsed && !chosen.whole, members };
+  // Alto's works on the same.
+  useEffect(() => (ready ? offerPage(() => assistant.desk, canEdit) : undefined), [ready, canEdit, assistant]);
   /**
    * A file of Markdown or plain text from the person's computer, as a page's writing: this page's while it is empty, or
    * a new page's (`fresh`, as the menu's New page asks). Its first heading, or its name, is the title of a page with none.
@@ -2043,7 +2080,9 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const read = () => {
     const page = root.current?.closest(".page");
     const line = page && page.scrollTop > 0 && page.scrollTop + page.clientHeight >= page.scrollHeight - 2 ? innerHeight : 120;
-    setReading(heads.filter((h) => (editor?.el(h.id)?.getBoundingClientRect().top ?? Infinity) < line).at(-1)?.id ?? heads[0]?.id);
+    const at = heads.filter((h) => (editor?.el(h.id)?.getBoundingClientRect().top ?? Infinity) < line).at(-1)?.id ?? heads[0]?.id;
+    // The same one set again would still leave React an update after every draw: 50 in a row, as keys wait for a slow page, and it throws.
+    if (at !== reading) setReading(at);
   };
   useEffect(read);
   return (
@@ -2134,7 +2173,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
                     align="start"
                     tip="Change icon"
                     trigger={
-                      <button type="button" className="page-icon" aria-label={`Icon: ${iconSaid(icon)}`} data-pick="icon">
+                      <button type="button" className="page-icon on-paper" aria-label={`Icon: ${iconSaid(icon)}`} data-pick="icon">
                         <span key={icon}>
                           <PageIcon icon={icon} size={44} />
                         </span>
@@ -2324,13 +2363,17 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           </button>
         </Tip>
       )}
-      <AskAlto
-        assistant={assistant}
-        placeholder={canEdit ? "Work with this page" : "Ask about this page"}
-        useOffers={offers}
-        more={more}
-        mayRestart={mayRestart}
-      />
+      {altos ? (
+        <AltoEyes />
+      ) : (
+        <AskAlto
+          assistant={assistant}
+          placeholder={canEdit ? "Work with this page" : "Ask about this page"}
+          useOffers={offers}
+          more={more}
+          mayRestart={mayRestart}
+        />
+      )}
       <header className="bar">
         <div className="bar-side">
           {/* The panel of the person's pages, at the left. Its icon says what a press does, and it is tinted while the panel is open, as a button that is on. */}
@@ -2357,7 +2400,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           >
             {/* A page of the person's own, in its own tab: blank (Alto makes it, as its New does), from a template, or from a file. */}
             <Sub icon={Add01Icon} label="New page" width={188}>
-              <Item icon={File01Icon} onSelect={() => void alto.newLiveFile().catch((e: unknown) => say(errorText(e), true))}>
+              <Item icon={File01Icon} onSelect={() => void newFile().catch((e: unknown) => say(errorText(e), true))}>
                 Blank page
               </Item>
               <Item icon={LayoutTemplateIcon} onSelect={() => setTemplates("new")}>
@@ -2384,7 +2427,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
               <Item icon={FileAddIcon} onSelect={() => onMake({ parent: file })}>
                 Add subpage
               </Item>
-              <Item icon={Add01Icon} onSelect={() => void alto.newLiveFile().catch((e: unknown) => say(errorText(e), true))}>
+              <Item icon={Add01Icon} onSelect={() => void newFile().catch((e: unknown) => say(errorText(e), true))}>
                 New page
               </Item>
             </Sub>
@@ -2456,6 +2499,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
               {seeking ? find : <div className="pill">{searching}</div>}
             </div>
           )}
+          {altos && <EarlierChats assistant={assistant} app={name} />}
           {canEdit ? (
             <>
               {/* The kit's LikeButton with a pin, as Alto's own pin is: it fills with a pop as it is pinned. */}
@@ -2522,7 +2566,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
 
       <Float show={marking}>
         {() => (
-        <div ref={sized} className="pill floats marks" role="toolbar" aria-label={whole ? "Selected blocks" : "Selected text"} style={over(box!, 32)}>
+        <div ref={sized} className="pill floats marks" role="toolbar" aria-label={whole ? "Selected blocks" : "Selected text"} style={over(box!, 32)} onKeyDown={(e) => e.key === "Escape" && e.currentTarget.contains(e.target as Node) && editor?.back()}>
           <button type="button" className="tb" onMouseDown={keep} onClick={askAbout}>
             <Icon name={AltoLogo} />
             <span>Ask AI</span>
@@ -2561,7 +2605,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
                   />
                 )}
               </Pop>
-              <Pop label="Link" side="bottom" onOpenChange={(open) => (setBusy(open), open && listed.reload())} trigger={<IconButton icon={Link02Icon} label="Link" shortcut={whole ? undefined : "mod+k"} on={!!chosen!.href} data-link />}>
+              <Pop label="Link" side="bottom" focus="auto" onOpenChange={(open) => (setBusy(open), open && listed.reload())} trigger={<IconButton icon={Link02Icon} label="Link" shortcut={whole ? undefined : "mod+k"} on={!!chosen!.href} data-link />}>
                 {(close) => <LinkForm href={chosen!.href} pages={(listed.pages ?? []).filter((p) => p.file.actor !== file)} onSet={(href) => (close(), editor!.link(href))} />}
               </Pop>
               {chosen!.href && <IconButton icon={Unlink02Icon} label="Remove link" onClick={() => editor!.link(undefined)} />}
@@ -2591,9 +2635,10 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
             const at = [...flagged.runs.flat(), ...flagged.gaps.flatMap((id) => id ?? [])];
             return at.length ? at.map((id) => editor?.el(id)) : [title.current];
           }}
+          last={flagged.answers > 1}
           onUndo={() => editor!.refuse()}
           onAccept={() => editor!.accept()}
-          onAsk={(words) => ask(words, changed())}
+          onAsk={altos ? undefined : (words) => ask(words, changed())}
           mayRestart={mayRestart}
           onRestart={(words) => assistant.draft(words, [quoted(changed())])}
           onProblem={(why) => say(why, true)}
@@ -2673,7 +2718,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           actions={
             <>
               <IconButton icon={FileAddIcon} label="Add subpage" onClick={() => onMake({ parent: file })} />
-              <IconButton icon={Add01Icon} label="New page" onClick={() => void alto.newLiveFile().catch((e: unknown) => say(errorText(e), true))} />
+              <IconButton icon={Add01Icon} label="New page" onClick={() => void newFile().catch((e: unknown) => say(errorText(e), true))} />
             </>
           }
           onClose={() => setLeft(undefined)}
@@ -2838,22 +2883,34 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   /** Everyone else's place in the page: each other page it is open in, this person's own other windows too. */
   const cursors: Cursor[] = peers.filter((p) => p.id !== tab && p.where).map((p) => ({ id: p.id, name: byId.get(p.user)?.name, image: byId.get(p.user)?.image, color: p.color, where: p.where }));
   const canEdit = useCanWrite(worker);
+  useLayoutEffect(() => void (files.canEdit = canEdit), [files, canEdit]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const editor = useRef<Editor>(undefined);
   const page = useRef(state);
   page.current = state;
+  files.shows = (id) => Object.values(page.current?.blocks ?? {}).some((b) => b.kind === "media" && b.text.includes(id));
+  useLayoutEffect(() => files.next(), [files, state?.blocks]);
   // Every edit goes to the file as it is made: the page restarts once none is on its way.
   const [sending] = useState(() => new Sending());
   /** Its files that this person took away last, not brought back since. */
   const leaving = useRef(new Set<string>());
   /** One at a time: a second press while a copy is being made makes no second copy, and Alto doesn't restart the page meanwhile. */
   const busy = useRef(false);
-  // A file on the page that isn't in its file yet, on its way or failed, is only here.
+  // A file on the page that isn't in its file yet, on its way or failed, is only here. One still read from another page comes only while this one stays.
   const uploading = () =>
     Object.values(page.current?.blocks ?? {}).some((b) => {
       const held = b.kind === "media" && files.get(mediaIn(b.text)?.id ?? "");
-      return held && held.blob && (held.share !== undefined || held.problem);
+      return held && (held.coming || (held.blob && (held.share !== undefined || held.problem)));
     });
+  // Those whose upload the lost connection ended go up once it is back, as edits do.
+  useEffect(() => {
+    if (connection.degraded) return;
+    for (const b of Object.values(page.current?.blocks ?? {})) {
+      const media = b.kind === "media" && mediaIn(b.text);
+      const held = media && files.get(media.id);
+      if (held && held.blob && held.problem) void files.send(media.id);
+    }
+  }, [connection.degraded]);
   // A comment being written is only on this page, and its field may be gone: Alto's own look lets go of such words after a while.
   // So are the title's last letters, until its field saves them (useSharedDraft).
   const titling = () => {
@@ -2986,6 +3043,7 @@ export function TemplatePage({ template, onSettled }: { template: Template; onSe
  * covered: on a narrow window the line says "Offline copy", and its More shows the rest. `onAgain`: asks the file again.
  */
 export function KeptPage({ file, copy, onAgain, onSettled }: { file: string; copy: Copy<State>; onAgain: () => void; onSettled: () => void }) {
+  useMinute();
   const editor = useRef<Editor>(undefined);
   useEffect(onSettled, [onSettled]);
   const [whole, setWhole] = useState(false);

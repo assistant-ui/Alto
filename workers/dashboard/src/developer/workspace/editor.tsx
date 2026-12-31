@@ -24,7 +24,7 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
   appId: string;
   path: string;
   content: string;
-  flush: { current: () => Promise<void> };
+  flush: { current: (mine?: boolean) => Promise<void> };
   discard: { current: () => void };
   /** The text is there to read and select: nothing is typed, so nothing is saved. */
   readOnly: boolean;
@@ -94,7 +94,7 @@ export function Editor({ appId, path, content, flush, discard, readOnly }: {
     void save();
   };
   // Whoever asks goes on with the files as they are here by then, and so does an editor that goes (another file, another app, leaving /dev).
-  flush.current = () => save(true);
+  flush.current = (mine = true) => save(mine);
   discard.current = () => {
     clearTimeout(timer.current);
     typed.current = undefined;

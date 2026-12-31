@@ -870,15 +870,6 @@ export class SessionCore {
     return true;
   }
 
-  /** The person's words to the session's agent, from its page: session.message in the lane, which its channel carries. */
-  message(user: string, text: string): boolean {
-    const m = this.#live();
-    if (!m || m.owner !== user) return false;
-    this.#publish("session.message", { text });
-    this.#place.log("session-message", { chars: text.length });
-    return true;
-  }
-
   /**
    * The channel the session's agent hears: some open files' events (their aliases; one alias alone, as before it was a
    * list), or null (or none listed) for every file's.

@@ -11,6 +11,7 @@
 //                     nowhere. For another person than before, Alto starts the page again.
 //   alto:signed-out   it is nobody's from now on. Where nobody signed out, and only the sign-in ended, it stays theirs.
 // An app that isn't open as they sign out has Alto erase it, by the names below (workers/sandbox/src/erase-page.ts eraseOwn).
+// The time that Alto notes there is asked at each write, whatever the page has heard (signed-out.ts).
 // Where that didn't reach it, and where a sign-in only ended, it stays on the device, where no page shows it to anybody
 // else: as the app opens, what is here of anybody else of that host goes, and nobody's once somebody is there.
 //
@@ -20,6 +21,7 @@
 import { backend, CloudError } from "@alto-os/sdk";
 import { change, forget, keep, keysOf, kept } from "./kept";
 import { NOBODY, OWN } from "./kept-names";
+import { followSignOut } from "./signed-out";
 
 export type Own = {
   /** What is kept under a key, for the page to show: once read, the page shows no other, so the next `keep` writes over it, as whoever it is now. */
@@ -28,7 +30,7 @@ export type Own = {
    * Keeps what `to` makes of what is there, as one more in a list, as alto-ui/kept's `change`: a list that other windows add
    * to is never kept whole. It isn't shown by that: after a sign-out, a page that still shows theirs keeps nothing for nobody.
    */
-  change<T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now"): void;
+  change<T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now", alone?: () => T | undefined): void;
   /** As alto-ui/kept's. */
   keep(key: string, value: unknown, now?: "now"): void;
   /** All there is under a key: what `kept` answers, then what waits for that to be dropped. Nothing changes by it, and the page doesn't show it by that. */
@@ -60,6 +62,7 @@ const OLD = /^((pages|registry|baseline)\.chat\.|(text|links|visit|blueprints:as
 const AGAIN_MS = [1000, 30_000] as const;
 
 function open() {
+  followSignOut();
   forget((key) => OLD.test(key));
   /** Where it is kept: a person's place or nobody's. None while they sign out, or while it isn't known who it is. */
   let at: string | undefined;
@@ -108,13 +111,13 @@ function open() {
       seen.add(key);
       keep(at + key, value, now);
     },
-    change: <T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now") => {
+    change: <T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now", alone?: () => T | undefined) => {
       if (!at || held.has(key)) return own.keep(key, to(here.get(key) as T | undefined, here.get(key) as T | undefined), now);
       touched.add(key);
       joining?.add(key);
       // What is there goes along in it.
       seen.add(key);
-      change(at + key, to, now);
+      change(at + key, to, now, alone);
     },
     every: <T>(key: string) => [here.get(key), ...(at ? [kept<unknown>(at + key), ...later(key)] : [])].filter((value) => value !== undefined) as T[],
     keys: (prefix) => {

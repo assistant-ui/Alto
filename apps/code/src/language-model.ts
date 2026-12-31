@@ -7,7 +7,7 @@ import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { aiCall } from "@alto-os/sdk";
 import { MAX_OUTPUT_TOKENS } from "../../../packages/ai/src/output";
 import { EXTENSION_ID } from "./options/store-port";
-import { type CallOptions, estimateTokens, fromStreamPart, languageModelError, type Message, type RequestOptions, toCallOptions } from "./chat-request";
+import { type CallOptions, endedEarly, estimateTokens, fromStreamPart, languageModelError, type Message, type RequestOptions, toCallOptions } from "./chat-request";
 
 /**
  * An Alto AI call's stream parts. An Alto error ends it, thrown with its code. `model` is the extension's hint
@@ -67,11 +67,15 @@ export function languageModelProvider(call: Call) {
       // The workbench hears the error from the stream as well.
       result.catch(() => {});
       async function* stream() {
+        const ends = request.modelOptions?.finishReason === true;
+        let finished = false;
         try {
           for await (const part of parts) {
-            const response = fromStreamPart(part);
+            finished ||= part.type === "finish";
+            const response = fromStreamPart(part, ends);
             if (response) yield response;
           }
+          if (ends && !finished && !signal.aborted) throw endedEarly("interrupted");
           settle.resolve();
         } catch (error) {
           const failure = toLanguageModelError(error);

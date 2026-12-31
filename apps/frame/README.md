@@ -9,7 +9,7 @@ everyone on the file and for their agents, exported as PNG or SVG. Owners and ed
   - `read { from? }`: the nodes by id, as `{ nodes: { [id]: node }, next? }`, about 256 KB a page; pass `next` as
     `from` for the rest.
   - `apply { ops }`: one batch of ops, run as the page runs its own and checked whole. A batch that fails a check
-    changes nothing and says why. Answers `{ changed }`, how many nodes changed.
+    changes nothing and says why. Answers `{ changed }`, how many nodes changed, and `missing`, the ids it set or made that aren't in the design after it.
 
 ## Nodes
 
@@ -36,5 +36,14 @@ key like `a0`; later siblings draw on top), `name`, `x`, `y`, `width`, `height` 
 - `{ "type": "create", "node": <a whole node> }` adds it, or replaces the node with that id.
 - `{ "type": "set", "id": "...", "props": { ... } }` changes some of a node's fields (not `id` or `type`).
 - `{ "type": "delete", "id": "..." }` removes one node. Delete its children in the same batch, or the batch is refused.
+
+`apply` sizes each text once per batch, at the last `set` that changes its `content` or `fontSize`. Giving a `width` or
+`height` in that same `set` turns off automatic sizing. An earlier `set` of `width`, `height` or `x` determines the
+starting box. A later `set` overrides only the properties it names. For example, setting `width` after adding two lines
+keeps the extra height.
+
+The box keeps its width as long as the words' estimated width fits in it, and gets that estimate otherwise, for new
+words and a new `fontSize` alike. It never gets narrower. The height follows the number of lines and keeps any extra
+room below them.
 
 At most 2000 ops a batch and 10,000 nodes a design. See it with no shell: `pnpm app:stub frame`.

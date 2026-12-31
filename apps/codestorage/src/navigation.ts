@@ -22,17 +22,18 @@ export async function go(change: () => void) {
   if (scroller) scroller.scrollTop = 0;
 }
 
-export function openPath(p: string, file: boolean) {
-  void go(() => {
-    setView("code");
-    setPath(p);
-    setIsFile(file);
-    setCreating(undefined);
-    setEditing(false);
-    setRaw(false);
-    setSource(false);
-  });
+/** Puts the page at a file or folder in Code, as a click on its name does: not in an editor, nor as Raw or Code. */
+export function inCode(p = "", file = false) {
+  setView("code");
+  setPath(p);
+  setIsFile(file);
+  setCreating(undefined);
+  setEditing(false);
+  setRaw(false);
+  setSource(false);
 }
+
+export const openPath = (p: string, file: boolean) => void go(() => inCode(p, file));
 
 /** The section a followed link named, for the Markdown at its path (or its folder's README) to scroll to once shown. */
 export let linkedSection: { path: string; section: string } | undefined;
@@ -65,12 +66,7 @@ export function openView(v: View) {
     setShownCommit(undefined);
     if (v === "history") historyPath = undefined;
     // Code goes to the repository's top, as its name does.
-    if (v === "code") {
-      setPath("");
-      setIsFile(false);
-      setCreating(undefined);
-      setEditing(false);
-    }
+    if (v === "code") inCode();
   });
 }
 

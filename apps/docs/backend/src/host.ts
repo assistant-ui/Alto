@@ -6,7 +6,7 @@
 //   Tools   below: each says itself what it does and takes
 //   Events  changed   the document changed, on the page or by an agent
 //
-// The page sends an edit per keystroke, so `changed` is raised once a second at most. Its events live in the
+// The page sends an edit per keystroke, so `changed` is raised for those once a second at most. Its events live in the
 // file's SQLite too (@alto-os/sdk/statewire's fileEvents), so a cursor resumes after the LiveWorker restarts or upgrades. Hooks
 // come from "react", which this package's build and `pnpm app:stub` read as tap's
 // react-shim, so a hook inside the resource below runs as tap's.
@@ -19,6 +19,8 @@ import { missingIn, revsAfter, strayField, unreadBlocks } from "alto-ui/agent-bl
 import { notDone } from "alto-ui/as-seen";
 import { oneLine } from "alto-ui/one-line";
 import { apply, BLOCKS, MARKS, MAX, readEdit, revOf, TYPES, type Block, type Doc, type Edit } from "../../shared/doc";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 export type State = Doc;
 export type Commands = {
@@ -30,8 +32,6 @@ type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 /** The file's document, in its SQLite: a row per block, and one row for the title and the blocks' order. */
 export class Store {
   readonly #sql: Sql;
-  /** The title and order as last kept, so typing in a block writes that block alone. */
-  #kept = "";
 
   constructor(sql: Sql) {
     this.#sql = sql;
@@ -56,10 +56,8 @@ export class Store {
       if (doc.blocks[id]) this.#sql(`INSERT OR REPLACE INTO blocks (id, data) VALUES (?, ?)`, id, JSON.stringify(doc.blocks[id]));
       else this.#sql(`DELETE FROM blocks WHERE id = ?`, id);
     }
-    const ids = JSON.stringify(doc.order);
-    if (this.#kept === doc.title + ids) return;
-    this.#sql(`INSERT OR REPLACE INTO doc (id, title, ids) VALUES (1, ?, ?)`, doc.title, ids);
-    this.#kept = doc.title + ids;
+    // As it is already, it isn't written: typing in a block writes that block alone.
+    this.#sql(`INSERT INTO doc (id, title, ids) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET title = excluded.title, ids = excluded.ids WHERE (title, ids) IS NOT (excluded.title, excluded.ids)`, doc.title, JSON.stringify(doc.order));
   }
 }
 
@@ -70,6 +68,7 @@ interface DocsFile {
   events: FileEvents;
   /** Tells agents the document changed (`changed`), `by` whoever changed it. */
   changed(doc: Doc, by: StatewireHost.Caller): void;
+  atomic: Atomic;
 }
 
 const BLOCK = {
@@ -97,15 +96,15 @@ const FIELDS = {
 };
 
 const DocsHost = resource((file: DocsFile) => {
-  const [state] = useStatewireState<State>(() => file.doc.read());
+  const [state, ctl] = useStatewireState<State>(() => file.doc.read());
   const changed = useMcpEvent({
-    description: "The document changed, on the page or by an agent. Once a second at most: read it again.",
+    description: "The document changed, on the page or by an agent. Read it again.",
     payload: { type: "object", properties: { title: { type: "string" }, blocks: { type: "integer", description: "How many blocks it has now." } }, required: ["title", "blocks"] },
   });
   const { emit } = changed;
   useEffect(() => file.events.attach({ changed: emit }), [file, emit]);
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     edit(input: Edit) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors change the document.", { code: "forbidden" });
       let edit: Edit;
@@ -118,7 +117,7 @@ const DocsHost = resource((file: DocsFile) => {
       file.changed(state, this.caller);
       return { blocks: state.order.length };
     },
-  });
+  }));
 
   /** An agent's edit goes only over the blocks it read (alto-ui/agent-blocks). Answers what is made of it; undefined where it is no edit, which the command says. */
   const asRead = (sent: unknown): Edit | undefined => {

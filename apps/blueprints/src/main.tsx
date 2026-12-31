@@ -17,17 +17,18 @@ import { alto } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AppName } from "alto-ui/app-name";
 import { errorText } from "alto-ui/error-text";
-import { Offline } from "alto-ui/live";
+import { Notice } from "alto-ui/kit/notice";
+import { Toasts } from "alto-ui/kit/toasts";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import { BlueprintScreen } from "./blueprint-screen";
 import { HistoryScreen, VersionScreen } from "./history-screen";
-import { Header, liveWorker, Page, plural, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Status, Tag, Time } from "./page";
+import { decider, Header, isOwner, liveWorker, Page, plural, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
 import { ReviewScreen } from "./review-detail";
 import { ReviewRow, ReviewsScreen } from "./review-list";
 import type { Listed, Shown, Summary } from "./routes";
-import { currentShown, initKept, onShown, openRoutes, refresh } from "./state";
+import { currentShown, initKept, onShown, openRoutes, refresh, show } from "./state";
 
 /** A change's tag in a list: what kind of decision it asks for (an edit, the common case, has none). */
 function tagOf(p: Summary): string | undefined {
@@ -93,7 +94,7 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
   return (
     <Screen header={<Header title={<AppName />} />}>
       {waiting.length > 0 && (
-        <Section title="Waiting for you">
+        <Section title={`Waiting for ${decider()}`}>
           {waiting.map((p) => change(p, `${p.edit ? ` · version ${p.version}` : ""}${p.revision > 1 ? " · revised" : ""}`))}
           {waitingMore && <Quiet className="my-2">{`Only the oldest ${waiting.length} are here.`}</Quiet>}
         </Section>
@@ -106,11 +107,11 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
           {unjudged.slice(0, 5).map((r) => (
             <ReviewRow key={r.id} r={r} />
           ))}
-          <Row to="/r" line={`${more ? `The newest ${reviews.length}` : unjudged.length > 5 ? `All ${reviews.length}` : "All"} reviews, and how often you agree`} />
+          <Row to="/r" line={`${more ? `The newest ${reviews.length}` : unjudged.length > 5 ? `All ${reviews.length}` : "All"} reviews, and how often ${isOwner() ? "you agree" : "the owner agrees"}`} />
         </Section>
       )}
       {back.length > 0 && (
-        <Section title="Sent back with your comment" quiet>
+        <Section title="Sent back with a comment" quiet>
           {back.map((p) => change(p, ` · waits for ${p.by}`))}
           {backMore && <Quiet className="my-2">{`Only the newest ${back.length} are here.`}</Quiet>}
         </Section>
@@ -157,7 +158,12 @@ function App() {
   }, [head]);
   if (!s) return null;
   // Writes go over REST, so a dropped stream only means what's shown may be behind.
-  return <Status value={<Offline connection={connection} className="border-b px-gutter py-1.5" />}>{screenOf(s)}</Status>;
+  return (
+    <>
+      <Toasts connection={connection} canEdit={false} />
+      {screenOf(s)}
+    </>
+  );
 }
 
 function screenOf(s: Shown) {
@@ -175,12 +181,16 @@ function screenOf(s: Shown) {
     case "review":
       return <ReviewScreen key={s.shown.review.id} data={s} />;
     case "problem":
-      return <Problem text={s.text} back={s.back} />;
+      return (
+        <Screen header={<Header title={<AppName />} back={s.back} />}>
+          <Notice tone="problem" title="Couldn't read this page" action={{ label: "Try again", run: show }}>{s.text}</Notice>
+        </Screen>
+      );
   }
 }
 
-const Problem = ({ text, back }: { text: string; back?: string }) => (
-  <Screen header={<Header title={<AppName />} back={back} />}>
+const Problem = ({ text }: { text: string }) => (
+  <Screen header={<Header title={<AppName />} />}>
     <Quiet>{text}</Quiet>
   </Screen>
 );

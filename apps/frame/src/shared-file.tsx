@@ -6,10 +6,12 @@ import { alto, type LiveWorker } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { shownInside } from "alto-ui/here";
-import { Offline, useCanWrite, Waiting } from "alto-ui/live";
+import { useCanWrite, Waiting } from "alto-ui/live";
 import { useMoveIn, useMoveSend } from "alto-ui/move-in";
 import { MoveNotes } from "alto-ui/move-notes";
 import { Sending } from "alto-ui/on-page-away";
+import { RefusedWords } from "alto-ui/unsaved";
+import { useRefusedWords } from "alto-ui/use-refused-words";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useStatewire } from "statewire";
 import type { Commands, Presence, State } from "../backend/src/host";
@@ -18,11 +20,10 @@ import { Peers } from "./canvas/peers";
 import { emptyDoc } from "../shared/model/nodes";
 import { parseViewport } from "../shared/model/serialize";
 import type { Op, Vec, Viewport } from "../shared/model/types";
-import { Editor, useEditorState, VIEW_ONLY } from "./state/editor";
+import { Editor, VIEW_ONLY } from "./state/editor";
 import type { Storage } from "./storage";
 import { MOVE_WORDS, moveOf, type Kept as KeptDesign } from "./move";
 import { HEARTBEAT_MS, newest, optimistic, peers, PRESENCE_MS, STALE_MS, track, type Seen } from "./sync";
-import { pill } from "./ui/notice";
 
 /** A cloud file keeps only its viewport on this device: its nodes are the LiveWorker's. */
 const keepViewport: Kept = ({ viewport: { x, y, zoom } }) => ({ x, y, zoom });
@@ -77,18 +78,6 @@ function PresenceLayer({ worker, onCursor }: { worker: LiveWorker; onCursor: (cu
   return <Peers peers={shown} names={names} onCursor={onCursor} />;
 }
 
-type Connection = ReturnType<typeof useStatewire<State | undefined, Commands>>["connection"];
-
-/** The file's connection, read by the notice only, like PresenceContext. */
-const ConnectionContext = createContext<Connection | undefined>(undefined);
-
-/** The connection while it is down: a writer's changes then wait in this tab. */
-function Down() {
-  const connection = useContext(ConnectionContext);
-  const readOnly = useEditorState((s) => s.readOnly);
-  return connection?.degraded ? <Offline connection={connection} unsaved={!readOnly} className={pill} /> : null;
-}
-
 export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; viewport: Storage; kept?: KeptDesign }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, getState, commands, invoke, outbox, connection, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic });
@@ -113,8 +102,9 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
   }, [editor, writer]);
 
   // Changes on their way to the file: only this page has them.
+  const words = useRefusedWords();
   const [sending] = useState(() => new Sending());
-  useEffect(() => alto.onRestart(async () => ((await sending.settled()) ? (typing() ? undefined : true) : false)), []);
+  useEffect(() => alto.onRestart(async () => (!words.refused && (await sending.settled()) ? (typing() ? undefined : true) : false)), [words.refused]);
   const isReady = state !== undefined && saved !== undefined;
   useEffect(() => {
     if (!isReady || editor) return;
@@ -127,6 +117,12 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
         })
         .catch((error: unknown) => {
           console.error("[frame] the file refused a change:", error);
+          const written: Record<string, string> = {};
+          for (const op of ops) {
+            if (op.type === "create" && op.node.type === "text") written[op.node.id] = op.node.content;
+            if (op.type === "set" && op.props.content !== undefined) written[op.id] = op.props.content;
+          }
+          words.add(error, written);
           made.refused(errorText(error));
           return undefined;
         });
@@ -194,7 +190,7 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
       mine.current.cursor = cursor;
       tell();
     };
-    return <Workspace editor={editor} storage={viewport} kept={keepViewport} layer={<PresenceLayer worker={worker} onCursor={onCursor} />} notices={<Down />} />;
+    return <Workspace editor={editor} storage={viewport} kept={keepViewport} layer={<PresenceLayer worker={worker} onCursor={onCursor} />} />;
   }, [editor, viewport, worker, tell]);
   const presence = useMemo(() => ({ presence: state?.presence ?? {}, me: me ?? said }), [state?.presence, said, me]);
   if (!workspace) {
@@ -205,9 +201,10 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
     );
   }
   return (
-    <ConnectionContext.Provider value={connection}>
+    <>
       <PresenceContext.Provider value={presence}>{workspace}</PresenceContext.Provider>
-      <MoveNotes moved={moved} />
-    </ConnectionContext.Provider>
+      <MoveNotes moved={moved} connection={connection} canEdit={writer} />
+      <RefusedWords words={words} name="Frame text.txt" />
+    </>
   );
 }

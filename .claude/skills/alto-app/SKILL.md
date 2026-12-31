@@ -107,9 +107,9 @@ Put it under the category Explore lists it in for the team, by what it is for: `
 - `alto.agents` (list, watch, end, show) answers with the viewer's own sessions that have the file open, not the
   file's: a page another editor opens sees none of the owner's. Never take a session missing from it as ended; act on
   an end the page heard (watch's `"ended"`). For one that ended while no page looked, keep who bound it (the command's
-  `this.caller.auth`) and let the file drop only the caller's own that their `list()` no longer has (Inbox's `settle`).
+  `this.caller.auth`) and let the file drop only the caller's own that their `list()` no longer has (Community's page, `apps/community/src/agents.tsx`).
   The file hears every end itself first: its LiveWorker's `onSessionEnded({ session, at })` runs as a session that had it
-  open ends, however it ends (Inbox's backend unbinds that session's threads there); the page's checks are the fallback.
+  open ends, however it ends (Community's backend lets that session's agent go there); the page's checks are the fallback.
   The file that started a session also hears each turn its agent ends, `onTurnEnded({ session, turn, at, status })`:
   how it ended ("completed", "failed", "interrupted"), never what was said. Both events may come
   twice, for the same session or `turn` (an end with a later `at`): make their handlers safe to run again.
@@ -138,6 +138,9 @@ Put it under the category Explore lists it in for the team, by what it is for: `
   before the person closes the tab: on `false`, or while the app is still saving after a moment (the timing is on
   `onRestart` in `packages/sdk/src/index.ts`), it asks them whether to close anyway. Whatever the app answers, Alto also
   asks when it finds something the page hasn't sent.
+  Alto calls `fn` before a background tab sleeps. The app has about a second to answer. If it returns `false` or is
+  still saving then, the tab stays awake without a prompt. Unsent changes also keep it awake. Alto may ask again
+  after about a minute.
 - A viewer: no controls that change the file, and the bar says "View only" (`useCanWrite`).
 - An empty file, the first thing New shows: one line on what goes here, beside the control that adds it. Opening it
   writes nothing (no seeded rows, no command sent), so Alto can hand a draft left blank out again.

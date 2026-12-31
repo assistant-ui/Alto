@@ -3,11 +3,24 @@
 // that is deleted (useSend), or the person removed (Out).
 import { KEPT, OWN } from "alto-ui/kept-names";
 import { ownKept } from "alto-ui/own-kept";
+import { holds, rewritten, shown, type Texts } from "alto-ui/window-texts";
 import { sameWords, type Message, type PostWords } from "../shared/community";
 
 /** What the person writes in the streams of this community, by stream, as this page has it. */
 let drafts: Drafts = {};
 type Drafts = Record<string, string>;
+/** By stream, what this page read of its kept draft. */
+let seen: Record<string, Texts> = {};
+/** Kept, each window's draft of a stream is under the stream and the window's id (alto-ui/window-texts); one from before that under the stream alone. */
+const streamOf = (at: string) => at.split("\n")[0]!;
+const textsOf = (kept: Drafts, stream: string): Texts => Object.fromEntries(Object.entries(kept).flatMap(([at, text]) => (streamOf(at) === stream ? [[at.slice(stream.length + 1), text]] : [])));
+const withTexts = (kept: Drafts, stream: string, texts: Texts): Drafts => ({
+  ...Object.fromEntries(Object.entries(kept).filter(([at]) => streamOf(at) !== stream)),
+  ...Object.fromEntries(Object.entries(texts).map(([id, text]) => [id ? `${stream}\n${id}` : stream, text])),
+});
+/** The drafts kept, once this page's one of `stream` says `text`. */
+const redrafted = (kept: Drafts, stream: string, text: string, read = seen[stream] ?? {}) => withTexts(kept, stream, rewritten(textsOf(kept, stream), read, text));
+const orNone = (kept: Drafts) => (Object.keys(kept).length ? kept : undefined);
 /** The message a draft answers. One read back has no `authorKind`: only pressing Reply starts it with an agent's name. */
 export type Answered = Pick<Message, "id" | "author"> & Partial<Pick<Message, "authorKind">>;
 /** By stream, what its draft answers, and the words it was with then: it counts only while the draft is just those. */
@@ -27,6 +40,7 @@ const replyKey = () => `replies:${file}`;
 const own = ownKept({
   left() {
     drafts = {};
+    seen = {};
     replies = {};
     // Read again, so what is typed from here on is kept again.
     own.kept(key());
@@ -50,30 +64,35 @@ export function openDrafts(id: string) {
   read();
 }
 function read() {
-  drafts = own.kept<Drafts>(key()) ?? {};
+  const kept = own.kept<Drafts>(key()) ?? {};
+  seen = Object.fromEntries([...new Set(Object.keys(kept).map(streamOf))].map((stream) => [stream, textsOf(kept, stream)]));
+  drafts = Object.fromEntries(Object.entries(seen).map(([stream, texts]) => [stream, shown(texts)]));
   replies = own.kept<Replies>(replyKey()) ?? {};
 }
 export const draftOf = (stream: string) => drafts[stream] ?? "";
 export const replyOf = (stream: string): Answered | undefined => (replies[stream]?.text === draftOf(stream) ? replies[stream] : undefined);
 export function setDraft(stream: string, text: string, to: Answered | undefined) {
-  drafts = put(key(), drafts, stream, text);
-  if (!text) put(replyKey(), replies, stream);
+  // As it is now: this runs again as it is written.
+  const read = seen[stream];
+  own.change<Drafts>(key(), (was) => orNone(redrafted(was ?? {}, stream, text, read)));
+  drafts = { ...drafts, [stream]: text };
+  if (!text) putReply(stream);
   setReply(stream, to);
 }
 /** What the draft of a stream answers now. Without words it is this page's alone, as the files there are: another window's stays kept. */
 export function setReply(stream: string, to?: Answered) {
   const text = draftOf(stream);
   const reply = to && { id: to.id, author: to.author, text };
-  replies = text ? put<Replies[string]>(replyKey(), replies, stream, reply) : { ...replies, [stream]: reply };
+  replies = text ? putReply(stream, reply) : { ...replies, [stream]: reply };
 }
-function put<T>(at: string, all: Record<string, T>, stream: string, value?: T): Record<string, T> {
-  const to = ({ [stream]: _, ...rest }: Record<string, T>): Record<string, T> => (value ? { ...rest, [stream]: value } : rest);
-  // Another window's, in other streams, stay.
-  own.change<Record<string, T>>(at, (was) => {
+/** Another window's, in other streams, stay. */
+function putReply(stream: string, value?: Replies[string]): Replies {
+  const to = ({ [stream]: _, ...rest }: Replies): Replies => (value ? { ...rest, [stream]: value } : rest);
+  own.change<Replies>(replyKey(), (was) => {
     const next = to(was ?? {});
     return Object.keys(next).length ? next : undefined;
   });
-  return to(all);
+  return to(replies);
 }
 /** A new post being written, by its forum, kept as the drafts are. `id`: what it is posted under; while the file has a post with that id, posting it again makes no second one. */
 export type Post = PostWords & { id: string; /** What it said each time it was sent: the file may have it, saying one of these. None: it never was. */ sent?: PostWords[] };
@@ -112,17 +131,21 @@ const postWords = (forum: string, posted: Posted) => {
 type Posted = (id: string) => boolean;
 /** Words typed over a message until they are saved, by the stream it is in. */
 const typed: Record<string, Words> = {};
-/** `told`: what of them the notice of a deletion had, so a save of just that has nothing to add when it is refused. */
-export type Words = { text?: string; told?: string };
+/** `over`: the message, with State's count as they were begun. `told`: what of them the notice of a deletion had, so a save of just that has nothing to add when it is refused. `sent`: the words of them that are being saved. */
+export type Words = { text?: string; over?: { message: Message; at?: number }; told?: string; sent?: string };
 /** Everything the person wrote on this page that the file doesn't have, by the channel or thread it is in. */
 export const unsent = {
   /** The messages on their way. */
   sending: [] as { stream: string; text: string }[],
+  /** There are files attached to a message that can still be sent, or words whose place is gone, till their notice is closed. Whatever counts is on the page, with a way to send it or take it off. */
+  held: false,
   /** What a message is being changed to; nothing once it was saved or given up. */
   type(stream: string, words?: Words) {
     if (words?.text) typed[stream] = words;
     else delete typed[stream];
   },
+  /** What is typed over a message in a stream, for its view as it opens again. While just those are being saved, they are told of there. */
+  typing: (stream: string) => (typed[stream] && typed[stream].sent === typed[stream].text ? undefined : typed[stream]),
   /** Words typed over a message that were saved, or said. Those over another one there since stay. */
   edited(stream: string, words: Words) {
     if (typed[stream] === words) delete typed[stream];
@@ -139,6 +162,8 @@ export const unsent = {
     unsent.type(stream);
     return words.filter((t) => t.trim()).join("\n");
   },
+  /** Whether anything is on this page alone, as Alto asks before it restarts the page. A new kind of kept words is counted here. */
+  onlyHere: () => unsent.sending.length > 0 || unsent.held || Object.keys(typed).length > 0 || !keepDrafts(),
   /** All of it, for somebody who was removed. */
   all(posted: Posted): string[] {
     const forums = [...new Set([...Object.keys(open), ...own.keys(POST())])];
@@ -201,12 +226,13 @@ export function keepDrafts(): boolean {
   const written = Object.entries(drafts).filter(([, text]) => text.trim());
   if (!written.length) return true;
   // At once, and looked for: it isn't kept while it isn't known whose it is, nor where storage is full or blocked.
-  own.change<Drafts>(key(), (was) => joined(was ?? {}, drafts), "now");
+  const has = (kept: Drafts, [stream, text]: [string, string]) => holds(textsOf(kept, stream), text);
+  own.change<Drafts>(key(), (was) => written.reduce((all, one) => (has(all, one) ? all : redrafted(all, ...one)), was ?? {}), "now");
   try {
     return Object.keys(localStorage).some((k) => {
       if (!k.startsWith(KEPT + OWN) || !k.endsWith(` ${key()}`)) return false;
       const there = (JSON.parse(localStorage.getItem(k)!) as { value?: Drafts }).value;
-      return written.every(([stream, text]) => there?.[stream]?.includes(text));
+      return written.every((one) => has(there ?? {}, one));
     });
   } catch {
     return false;

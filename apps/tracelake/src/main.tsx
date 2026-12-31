@@ -16,14 +16,17 @@ import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import { useCliLogin } from "../../shared/cli-login";
 import { openAppFile } from "../../shared/open-file";
-import { goTo, usePlace as usePlaceAt } from "../../shared/place";
+import { openPage, usePlace as usePlaceAt } from "../../shared/place";
 import manifest from "../manifest.json";
 import type { Commands, State } from "../backend/src/host";
 import type { Session } from "../backend/src/store";
 import { SessionPage } from "./viewer";
 import { ago } from "alto-ui/ago";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { Waiting } from "alto-ui/live";
+import { useMinute } from "alto-ui/use-minute";
+import { newestFirst } from "../shared/read";
 import { agentName, count, projectOf, size, tokens } from "../shared/words";
 
 const NAME = manifest.name;
@@ -88,7 +91,7 @@ function MakeRoom({ room, used, onMost, onGrant }: { room: Room; used: number; o
       <button type="button" className="rounded-control border px-2 py-0.5 text-meta hover:bg-foreground/[0.05]" onClick={ask}>
         {`Make room: ${size(want)}`}
       </button>
-      {problem && <span className="text-destructive">{problem}</span>}
+      {problem && <ErrorLine>{problem}</ErrorLine>}
     </>
   );
 }
@@ -104,13 +107,14 @@ const usePlace = (): Place => usePlaceAt(placeOf);
 
 
 function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
+  useMinute();
   const [shown, setShown] = useState(200);
   const [room, setMost, reloadRoom] = useRoom(worker);
-  const { sessions } = state;
+  const sessions = newestFirst(state.sessions);
   const full = room ? Math.max(state.stored / room.bytes, state.blobs / room.blobs) : 0;
   return (
     <div className="mx-auto max-w-5xl">
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 py-4 text-meta text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-4 text-meta text-muted-foreground">
         <span>{count(sessions.length, "session")}</span>
         {room ? (
           <>
@@ -123,7 +127,7 @@ function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
         ) : (
           <span>{`${size(state.stored)} stored, ${count(state.blobs, "file")}`}</span>
         )}
-      </p>
+      </div>
       <table className="w-full table-fixed border-t text-left">
         <thead className="text-meta text-muted-foreground">
           <tr className="border-b">
@@ -227,7 +231,7 @@ function Tracelake({ worker }: { worker: LiveWorker }) {
         </div>
       )}
       <main className="px-gutter pb-10">
-        {!state ? <Waiting connection={client.connection} worker={worker} loading="Loading the sessions…" failed="The sessions didn't load." /> : !place ? <Sessions state={state} worker={worker} /> : session ? <SessionPage key={pathOf(session)} worker={worker} session={session} onDeleted={() => goTo("/")} /> : <p className="py-10 text-center text-muted-foreground">No such session.</p>}
+        {!state ? <Waiting connection={client.connection} worker={worker} loading="Loading the sessions…" failed="The sessions didn't load." /> : !place ? <Sessions state={state} worker={worker} /> : session ? <SessionPage key={pathOf(session)} worker={worker} session={session} onDeleted={() => openPage("/")} /> : <p className="py-10 text-center text-muted-foreground">No such session.</p>}
       </main>
     </>
   );

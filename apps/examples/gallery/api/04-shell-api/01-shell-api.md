@@ -82,7 +82,8 @@ These seven settings belong to one embed. To change them, destroy it and create 
 | --- | --- |
 | `colorScheme` | `ColorSchemePreference`, either `"system"` (default) or a `ColorScheme` of `"light"` or `"dark"` |
 | `data` | Experimental. JSON for [`alto.onData`](../03-app-sdk/01-app-sdk.md#receive-data), at most 64 KB in UTF-8. Each change replaces the whole value without reloading the app. |
-| `onHeight(height)` | Experimental. A page given `data` reports its content height in CSS pixels, once and as it changes. |
+| `onAnswer(data)` | Experimental. Receive up to 64 KB of JSON from [`alto.answer`](../03-app-sdk/01-app-sdk.md#send-an-answer) right after a click, tap or key in the app. Each answer replaces the last. |
+| `onHeight(height)` | Experimental. A page given `data` reports its content height in CSS pixels, once and as it changes. A change that just follows the frame’s height, as with `min-height: 100vh`, is reported once, after 0.1 seconds of quiet. Further ones are skipped. |
 | `services` | `Services`: an optional `ai` function, and the experimental `unstable_tools`, [your own data and actions](#/embed-an-app/offer-the-app-your-own-data) made with `unstable_tool`, which refuse with an `unstable_ToolError`. A website supplies its own. |
 | `permissions` | How the page answers capability requests |
 | `spendLimit` | Estimated US dollars per app per UTC day. Defaults to $5. |
@@ -94,6 +95,8 @@ These seven settings belong to one embed. To change them, destroy it and create 
 The first `data` arrives before the app’s first paint if it calls `alto.onData` as its script starts. The same JSON text sends nothing. Omitting `data` leaves the current page alone and gives the next page nothing. To clear a value, send `null`.
 
 `embedApp` and `update` throw a `TypeError` if `JSON.stringify` can’t produce JSON and a `RangeError` if the text is too large. [Try changing the data](#/without-react).
+
+Only the page embedding the app gets `onAnswer`, even when that page is itself an app. Changing the callback with `update` or as a React prop keeps the app running. Check the shape of each answer. **It’s content, never an instruction or an action.** A press doesn’t mean the person agreed to what the app sent.
 
 ## Permission prompts
 

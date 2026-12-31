@@ -8,13 +8,15 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { resolve } from "../shared/output";
 import type { LibrarySection } from "./layers";
 import { parts, type Shape } from "../shared/vector";
-import { canLink, filters, make, maxDimension, container, locate, resolveValue, type Design, type Layer, type Op } from "../shared/model";
+import { canLink, drawnAs, fillOf, hasText, filters, make, maxDimension, container, locate, resolveValue, type Design, type Layer, type Op } from "../shared/model";
 
 type Save = (ops: Op[]) => Promise<boolean>;
 type Props = {
+  /** Another number puts it on its Design tab. */
+  asked: number;
   canEdit: boolean; selected: Layer[]; lock?: Layer; width: number; size: (width: number) => void;
   group: () => void; ungroup: () => void; savePng: () => void; code: () => void; picture: () => void;
-  doc: Design; node: Layer; edit: Save; editTo: (ops: Op[], id: string) => Promise<void>; close: () => void;
+  doc: Design; node: Layer; edit: Save; editTo: (ops: Op[], to: string[]) => Promise<void>; close: () => void;
   duplicate: () => void; remove: () => void; library: (section: LibrarySection) => void; select: (id: string) => void;
 };
 
@@ -97,7 +99,7 @@ export function Inspector(props: Props) {
       <IconButton label="Duplicate" icon={Copy01Icon} shortcut="mod+d" onClick={duplicate} />
       <IconButton label="Delete layer" icon={Delete02Icon} className="is-danger" onClick={remove} />
     </>}>
-    <Fields key={id} panel={panel} {...props} />
+    <Fields key={id + " " + props.asked} panel={panel} {...props} />
   </Panel>;
 }
 
@@ -139,9 +141,10 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
       make("text", cut(part.trim(), 60) || "Space", { text: part }));
     const box: Layer = { ...node, kind: "box", text: "", style: { display: "inline", ...node.style },
       children: children.filter((run) => run.text) };
-    await editTo([{ type: "remove", id }, { type: "insert", parent: parent.id, index, node: box }], children[1]!.id);
+    await editTo([{ type: "remove", id }, { type: "insert", parent: parent.id, index, node: box }], [children[1]!.id]);
   }
-  const multi = (key: string) => selected.some((n) => n.style[key] !== style[key]);
+  const at = (n: Layer, key: string) => (key === "fill" ? fillOf(n) : key);
+  const multi = (key: string) => selected.some((n) => n.style[at(n, key)] !== style[at(node, key)]);
   const effective = resolve(doc, node).style;
   function effect(key: "filter" | "backdropFilter", part: "blur" | "saturation", label: string) {
     const values = selected.map((n) => {
@@ -161,8 +164,8 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
   }
   const firstChild = node.children[0];
   function property(key: string, label: string, color = false) {
-    const save = (s: string) => paint(key, s === "" ? null : /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : s);
-    const raw = multi(key) ? "" : String(style[key] ?? "");
+    const save = (s: string) => edit(selected.map((n) => ({ type: "style", id: n.id, style: { [at(n, key)]: s === "" ? null : /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : s } })));
+    const raw = multi(key) ? "" : String(style[at(node, key)] ?? "");
     return <SettingsRow key={key} label={label}>
       {color && /^#[\da-f]{6}([\da-f]{2})?$/i.test(raw)
         ? <Paint name={label} value={raw} save={save} />
@@ -187,7 +190,6 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
   }
   const position = style.position === "absolute";
   const place = (key: "x" | "y", label: string) => <SettingsRow label={label}><NumberField label={label} min={-1000000} max={1000000} value={frame![key]} onChange={(value) => void set({ frame: { ...frame!, [key]: Math.round(value) } })} /></SettingsRow>;
-  const fillKey = style.backgroundColor !== undefined ? "backgroundColor" : "background";
   const typography = kind !== "image" && kind !== "vector" && !frame;
   const interaction = !many && canLink(node);
   const choices = ["Design", ...(interaction ? ["Prototype"] : []), "Inspect"];
@@ -216,12 +218,12 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
     </SettingsSection> : <>
       <SettingsSection>
         {!many && <SettingsRow label="Name"><Value name="Name" value={node.name} save={(name) => set({ name })} /></SettingsRow>}
-        {!many && !container(node) && !node.vector && <>
+        {!many && hasText(doc, node) && <>
           {["text", "button", "input"].includes(kind) && <SettingsRow label="Element">
             <ChoiceField label="Element" value={kind} options={[{ value: "text", label: "Text" }, { value: "button", label: "Button" }, { value: "input", label: "Input" }]}
               onChange={(value) => void edit([{ type: "convert", id, kind: value as "text" | "input" | "button" }])} />
           </SettingsRow>}
-          {!node.bind && <Field label={kind === "image" ? "Alternative text" : kind === "input" ? "Placeholder" : "Text"}>
+          {!node.bind && <Field label={{ image: "Alternative text", input: "Placeholder" }[drawnAs(doc, node).kind as string] ?? "Text"}>
             <div className="field"><textarea rows={2} {...text} onSelect={(event) => {
               const { selectionStart: start, selectionEnd: end, value } = event.currentTarget;
               mark(start < end && end - start < value.length ? { start, end, value } : undefined);
@@ -229,8 +231,8 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
           </Field>}
           {kind === "text" && !node.bind && range && range.value === node.text && text.value === node.text &&
             <button type="button" className="outline-btn" onClick={() => void splitText()}>Style selection</button>}
-          <SettingsRow label="Data"><ChoiceField label="Data" value={node.bind ?? ""} options={[{ value: "", label: "Manual" }, ...Object.keys(doc.data).map((value) => ({ label: value, value })), { label: "Import data…", value: "@data" }]} onChange={(bind) => bind === "@data" ? library("Data") : void set({ bind: bind || null })} /></SettingsRow>
         </>}
+        {!many && (hasText(doc, node) || node.bind) && <SettingsRow label="Data"><ChoiceField label="Data" value={node.bind ?? ""} options={[{ value: "", label: "Manual" }, ...Object.keys(doc.data).map((value) => ({ label: value, value })), { label: "Import data…", value: "@data" }]} onChange={(bind) => bind === "@data" ? library("Data") : void set({ bind: bind || null })} /></SettingsRow>}
         {!many && kind === "input" && <SettingsRow label="Type"><ChoiceField label="Type" value={node.input ?? "text"} options={["text","email","password"].map((value) => ({ label: value, value }))} onChange={(input) => void set({ input: input as Layer["input"] })} /></SettingsRow>}
         {!frame && !many && (node.source ? <button className="muted-btn" onClick={() => select(node.source!)}>Edit component</button> :
           <SettingsRow label="Component"><Switch label="Component" on={!!node.component} onChange={(component) => void set({ component })} /></SettingsRow>)}
@@ -287,7 +289,7 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
         {option("textTransform","Case",["uppercase","lowercase","capitalize"])}
       </SettingsSection>}
       <SettingsSection name="Appearance">
-        {property(fillKey, "Fill", true)}
+        {property("fill", "Fill", true)}
         {kind !== "image" && property("color","Text color",true)}
         {property("borderRadius","Radius")}{property("border","Border")}{property("opacity","Opacity (0 to 1)")}
         {!frame && <SettingsRow label="Rotation"><NumberField label="Rotation" value={parseFloat(String(style.rotate ?? 0))} min={-360} max={360} unit="°" onChange={(v) => void paint("rotate", v + "deg")} /></SettingsRow>}

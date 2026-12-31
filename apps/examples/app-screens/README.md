@@ -1,0 +1,27 @@
+# App screens
+
+Experimental, not available yet.
+
+A screen is a page of an app. Its path identifies it. Give each screen its own HTML file. Candidates starts at `/` with a list of people and their hiring steps. It opens a candidate at `/candidate.html` and a draft at `/mail.html`. Shortlist has its own start page and a `view` action on its `/candidate.html` screen.
+
+[Candidates](candidates/vite.config.ts) and [Shortlist](shortlist/vite.config.ts) declare their pages, types and actions in `alto({ screens })`. The plugin adds the pages to the build, links the manifest from `index.html` and packs the pages into one bundle.
+
+Build from the repository root with the workspace SDK.
+
+```sh
+for app in candidates shortlist entries; do
+  pnpm exec vite build apps/examples/app-screens/$app
+done
+```
+
+Alto ignores `embedData` from Entries by default. In [app-screen-hosts.ts](../../../workers/dashboard/src/runtime/sandbox/app-screen-hosts.ts), add the DID of your Entries build to `SCREEN_HOSTS`. In `SCREEN_APPS`, map the DIDs of your Candidates and Shortlist builds to `"Candidates"` and `"Shortlist"`. Alto uses these names on the **Get** button.
+
+Build the shell with `pnpm dashboard:build:shell`, which sets `VITE_APP_SCREENS=1`. For the dev server, run `VITE_APP_SCREENS=1 pnpm dev`.
+
+Sign in and add each folder’s `dist/app.wbn`. Open Candidates and Shortlist once each to create their separate home files. Open Entries.
+
+1. Choose Shortlist for the first candidate. It stays a viewer and shows Iris Bell even though the entry says “Wrong name”. Choose Candidates beside it. Press once to unlock, then press **Interview**.
+2. Press **Next entries**. The missing ID shows “Not found”. Choose Candidates to edit the note. Unlock it, change the text and press **Use draft**. The screen shrinks and Entries shows the edited draft. Nothing is sent.
+3. Press **Next entries** again. The other author’s entry stays text only.
+
+The author and agent IDs are fixtures. In an inbox, check the recorded author against the signed-in person’s own agent before calling `embedData` or `update`.

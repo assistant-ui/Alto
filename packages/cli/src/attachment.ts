@@ -1,12 +1,12 @@
 /**
  * Where `board attachment get <id>` finds a file (AUI-270). A board serves its messages' files; the person's workspace
- * serves its Inbox entries' and its session thread's (the Inbox's `GET /api/inbox/attachments/<id>`, as the page
- * fetches them). `--board <PREFIX>` asks that board alone, `--board INBOX` the workspace alone; without it, the
+ * serves its Triage entries' and its session thread's (Triage's `GET /api/triage/attachments/<id>`, as the page
+ * fetches them). `--board <PREFIX>` asks that board alone, `--board TRIAGE` the workspace alone; without it, the
  * workspace first (a session file is found in one request), then each attached board in turn, until one has it.
  */
 import type { Attached } from "./boards.ts";
 import { Refused, type BoardClient } from "./client.ts";
-import { INBOX_LANE } from "./inbox.ts";
+import { TRIAGE_LANE } from "./triage.ts";
 import { firstPlace, placesFor } from "./places.ts";
 
 export type AttachmentFile = Awaited<ReturnType<BoardClient["attachment"]>>;
@@ -14,11 +14,11 @@ export type AttachmentFile = Awaited<ReturnType<BoardClient["attachment"]>>;
 export type FilePlace = { prefix: string; client: Pick<BoardClient, "attachment"> };
 
 /** The places to look in, in order, for `--board` (or none) over what is attached here. */
-export function filePlaces(wanted: string | undefined, boards: Attached[], inbox: FilePlace["client"] | undefined): FilePlace[] {
-  return placesFor<FilePlace>(wanted, boards, inbox && { prefix: INBOX_LANE, client: inbox }, (b) => b);
+export function filePlaces(wanted: string | undefined, boards: Attached[], triage: FilePlace["client"] | undefined): FilePlace[] {
+  return placesFor<FilePlace>(wanted, boards, triage && { prefix: TRIAGE_LANE, client: triage }, (b) => b);
 }
 
-const placeName = (prefix: string) => (prefix === INBOX_LANE ? `your workspace (${INBOX_LANE})` : prefix);
+const placeName = (prefix: string) => (prefix === TRIAGE_LANE ? "your workspace" : prefix);
 /** No such file there. */
 const notFound = (error: unknown) => error instanceof Refused && error.status === 404 && error.code === "not_found";
 /** It can't be there: no such file, or a board that keeps no files. */
@@ -41,5 +41,5 @@ export async function findAttachment(id: string, places: FilePlace[]): Promise<{
     throw new Refused({ code: "no_file", status: 404, message: head });
   }
   const why = failed.map((f) => `${placeName(f.prefix)} couldn't be asked (${f.error instanceof Error ? f.error.message : String(f.error)})`).join("; ");
-  throw new Error(`No file with the id ${id} in ${where}; ${why}. Try again, or name the place with --board <PREFIX> (INBOX: your workspace).`);
+  throw new Error(`No file with the id ${id} in ${where}; ${why}. Try again, or name the place with --board <PREFIX> (TRIAGE: your workspace).`);
 }

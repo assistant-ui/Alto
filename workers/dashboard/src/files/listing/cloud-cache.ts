@@ -1,4 +1,5 @@
-import { CloudError, cloudJson, lostAnswer } from "../../platform/cloud/request";
+import { lostAnswer } from "../../platform/cloud/refusal";
+import { CloudError, cloudJson } from "../../platform/cloud/request";
 import { withKeepalive } from "../../../../../packages/protocol/src/keepalive";
 import type { CloudFolder, TreeRead } from "./cloud-tree";
 
@@ -68,12 +69,10 @@ export async function driveChange<Op extends DriveOp>(op: Op): Promise<DriveChan
   try {
     // As a keepalive request, which the browser sends to its end though the page closes meanwhile, while the page's budget for those has room.
     const body = JSON.stringify(op);
-    // "unsure" for a folder's Delete, as for a file's (calls.ts mayBeDone): an app hears these words of it.
-    const unsaid = () => new CloudError(op.op === "rmdir" ? "unsure" : "unreachable", "Alto Cloud didn't say what it changed, so the change may or may not be in. Look at your files before you try again.", {}, false, true);
+    const unsaid = () => new CloudError("unreachable", "Alto Cloud didn't say what it changed, so the change may or may not be in. Look at your files before you try again.", {}, false, true);
     const said = await withKeepalive(body, (keepalive) => cloudJson<{ file?: unknown; folder?: unknown }>("/drive", { method: "POST", headers: { "content-type": "application/json" }, body, keepalive })).catch((e: unknown) => {
-      const lost = lostAnswer(e);
-      refused = !lost;
-      throw e instanceof TypeError || (lost && op.op === "rmdir") ? unsaid() : e;
+      refused = !lostAnswer(e);
+      throw refused ? e : unsaid();
     });
     const has = op.op === "rmdir" ? true : op.op === "mkdir" || op.op === "folder" ? !!said.folder : !!said.file;
     if (!has) throw unsaid();

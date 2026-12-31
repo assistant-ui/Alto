@@ -44,6 +44,8 @@ interface Tokens {
   token: string;
   revoke?: string;
   scopes: string[];
+  /** Its provider refused to renew it for a reason in REFUSED: signed out for the person, and still tried by token(). */
+  refused?: true;
 }
 interface FlowRow {
   verifier: string;
@@ -66,6 +68,12 @@ const MOST_FLOWS = 16;
 /** How long the provider has to answer, and the most that is read of its answer. */
 const PROVIDER_MS = 15_000;
 const PROVIDER_BYTES = 65_536;
+
+/**
+ * Refusals of a renewal that waiting doesn't end, besides invalid_grant (RFC 6749, 5.2; the last two are GitHub's). Most
+ * are about the client, which its publisher may repair, so the sign-in is kept.
+ */
+const REFUSED = new Set<unknown>(["invalid_client", "unauthorized_client", "incorrect_client_credentials", "bad_refresh_token"]);
 
 const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const unb64url = (text: string) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
@@ -138,7 +146,7 @@ export function keptSignIns(host: SignInHost) {
   const fresh = (t: Tokens) => typeof t.expires !== "number" || t.expires - 60_000 > Date.now();
   // The sign-in, when it is this client's, at this token URL, with every scope def asks for, and still good for a token:
   // one that ran out with nothing to renew it is none, for token() and state() alike. One that can be renewed stays,
-  // whatever its provider answers but invalid_grant.
+  // whatever its provider answers but invalid_grant (state() says signed-out of one it refused, see REFUSED).
   const tokensOf = async (def: OAuthDefinition, client: Client | undefined): Promise<Tokens | undefined> => {
     const t = await get<Tokens>(`tokens:${keyOf(def)}`);
     if (!t || !client || t.client !== client.id || t.token !== def.token) return undefined;
@@ -221,7 +229,8 @@ export function keptSignIns(host: SignInHost) {
     const def = checked(raw);
     const client = await clientOf(def);
     if (!client) return { status: "needs-client" };
-    if (await tokensOf(def, client)) return { status: "signed-in" };
+    const t = await tokensOf(def, client);
+    if (t && !t.refused) return { status: "signed-in" };
     const error = await get<string>(`error:${keyOf(def)}`);
     if (error) drop(`error:${keyOf(def)}`);
     return { status: "signed-out", own: client.own, ...(typeof error === "string" ? { error } : {}) };
@@ -245,17 +254,31 @@ export function keptSignIns(host: SignInHost) {
           throw e instanceof Refused ? e : new Refused("oauth: the provider's token endpoint couldn't be reached.");
         });
         // A sign-out, or another sign-in, while the provider answered: this refresh is of a sign-in that is no more.
-        if ((await get<Tokens>(`tokens:${k}`))?.refresh !== now.refresh) return undefined;
-        if (!ok) {
+        const name = `tokens:${k}`;
+        const row = host.rows.get(name);
+        if ((await get<Tokens>(name))?.refresh !== now.refresh) return undefined;
+        // Sealing waits too: only over the row just read.
+        const keep = async (t: Tokens) => {
+          const value = await seal(name, t);
+          if (host.rows.get(name)?.value !== row?.value) return false;
+          host.rows.put(name, { value, at: Date.now() });
+          return true;
+        };
+        if (!ok || typeof answer.access_token !== "string") {
           if (answer.error === "invalid_grant") {
-            drop(`tokens:${k}`);
+            drop(name);
             return undefined;
           }
+          if (REFUSED.has(answer.error)) {
+            await keep({ ...now, refused: true });
+            return undefined;
+          }
+          if (ok) throw new Refused("oauth: the provider's token endpoint gave no access token.");
           throw new Refused(`oauth: the provider's token endpoint refused a refresh (${typeof answer.error === "string" ? answer.error.slice(0, 64) : "error"}).`);
         }
-        if (typeof answer.access_token !== "string") throw new Refused("oauth: the provider's token endpoint gave no access token.");
-        await put(`tokens:${k}`, { ...now, ...(def.revoke ? { revoke: def.revoke } : {}), access: answer.access_token, ...(typeof answer.refresh_token === "string" ? { refresh: answer.refresh_token } : {}), ...expiry(answer) } satisfies Tokens);
-        return answer.access_token;
+        const { refused: _, ...rest } = now;
+        const renewed = await keep({ ...rest, ...(def.revoke ? { revoke: def.revoke } : {}), access: answer.access_token, ...(typeof answer.refresh_token === "string" ? { refresh: answer.refresh_token } : {}), ...expiry(answer) });
+        return renewed ? answer.access_token : undefined;
       })();
       refreshing.set(k, running);
       const done = () => refreshing.delete(k);
@@ -321,6 +344,8 @@ export function keptSignIns(host: SignInHost) {
       drop(`error:${keyOf(def)}`);
       return { ok: true };
     },
+    /** Whether a sign-in at this token URL was kept, with any client. It may have run out since: state() tells. */
+    keptAt: (token: string) => host.rows.names(`tokens:${token}\n`).length > 0,
     /** Forgets the sign-in, and ends it at its provider when the definition names where. */
     async signOut(raw: unknown): Promise<void> {
       const def = checked(raw);

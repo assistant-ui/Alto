@@ -64,9 +64,11 @@ export class Doc extends DurableObject<Env> {
     // A page from before revisions (an older build still open) sends none: its write wins, as it did then.
     if (base !== undefined && base !== now.rev) return now;
     const rev = now.rev + 1;
-    this.ctx.storage.kv.put("text", text);
-    this.ctx.storage.kv.put("rev", rev);
-    this.#saves.took(page, n);
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.kv.put("text", text);
+      this.ctx.storage.kv.put("rev", rev);
+      this.#saves.took(page, n);
+    });
     this.#wrote?.(rev);
     return { rev };
   }

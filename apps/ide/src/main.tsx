@@ -90,8 +90,9 @@ function Project({ worker }: { worker: LiveWorker }) {
     untell(toast);
   }
   const files = state?.files;
+  const [page] = useState(() => crypto.randomUUID());
   const { edits, typed } = useEdits({
-    write: (id, text, version) => commands.write(id, text, version),
+    write: (id, text, version, n, after) => commands.write(id, text, version, page, n, after),
     late: (yes) => (yes ? tell("It isn't clear yet whether your last changes are saved. Still trying.", { id: LATE }) : untell(LATE)),
     unmade: (id, path, text) => offer(id, text, `The new ${nameOf(path)} isn't in the project.`, "Name it", () => setNaming({ open: true, path, loose: id })),
     removed: (path, text) => {
@@ -104,7 +105,7 @@ function Project({ worker }: { worker: LiveWorker }) {
   }, [edits, files]);
   useEffect(() => {
     const offSave = onSaveKey(() => edits.waiting(), () => edits.flush());
-    const offAway = onPageAway(() => void edits.flush());
+    const offAway = onPageAway(() => void edits.flush(), () => edits.leave());
     const stop = alto.onRestart(async () => (await edits.flush()) && !edits.waiting() && !edits.coming() && !loose.size);
     return () => {
       offSave();
@@ -119,7 +120,8 @@ function Project({ worker }: { worker: LiveWorker }) {
   const root = useMemo(() => tree(files ?? []), [files]);
   /** The dialog that names a file, or a new one. `refused`: why the project didn't take `path`. `loose`: which words go into the new one. */
   const [naming, setNaming] = useState<{ open: boolean; file?: File; path: string; refused?: string; loose?: string }>({ open: false, path: "" });
-  const [removing, setRemoving] = useState<{ open: boolean; file?: File }>({ open: false });
+  /** The file Remove asks about, and the texts it was seen with as it began to: what somebody else writes meanwhile doesn't go with it. */
+  const [removing, setRemoving] = useState<{ open: boolean; file?: File; seen?: string[] }>({ open: false });
   /** The file whose other version is shown, where someone else changed the lines typed here. */
   const [comparing, setComparing] = useState<{ open: boolean; id?: string }>({ open: false });
   /** How often their version was taken for what was typed here, by file. */
@@ -161,7 +163,8 @@ function Project({ worker }: { worker: LiveWorker }) {
 
   /** A file as it is now, with what was done to it here a moment ago. */
   const fileNow = (file: File) => getState()?.files.find((f) => f.id === file.id) ?? file;
-  const remove = (file: File) => edits.remove(file.id, fileNow(file).text, (text) => commands.remove(file.id, markOf(text))).catch(say);
+  const askRemove = (file: File) => setRemoving({ open: true, file, seen: edits.seen(fileNow(file)) });
+  const remove = (file: File, seen: string[]) => edits.remove(file.id, fileNow(file).text, seen, (text) => commands.remove(file.id, markOf(text))).catch(say);
 
   /** The dialog is closed with nothing done. What was typed in the new file it was to name goes back to a notice. */
   function leaveNaming() {
@@ -290,7 +293,7 @@ function Project({ worker }: { worker: LiveWorker }) {
         sizes={{ left: ["15rem", "10rem", "24rem"] }}
         left={
           <Sidebar label="Files" nav={canEdit && <SidebarItem icon={Add01Icon} onClick={newFile}>New file</SidebarItem>}>
-            <Rows folder={root} front={current?.id} show={show} menu={canEdit ? (file) => <FileMenu file={file} rename={() => setNaming({ open: true, file, path: file.path })} remove={() => setRemoving({ open: true, file })} /> : undefined} />
+            <Rows folder={root} front={current?.id} show={show} menu={canEdit ? (file) => <FileMenu file={file} rename={() => setNaming({ open: true, file, path: file.path })} remove={() => askRemove(file)} /> : undefined} />
           </Sidebar>
         }
       >
@@ -347,7 +350,7 @@ function Project({ worker }: { worker: LiveWorker }) {
         onOpenChange={(open) => setRemoving((now) => ({ ...now, open }))}
         title={`Remove ${removing.file ? nameOf(removing.file.path) : "this file"}?`}
         action="Remove"
-        onAction={() => void remove(removing.file!)}
+        onAction={() => void remove(removing.file!, removing.seen!)}
       >
         It's gone for everyone on the project.
       </Confirm>

@@ -123,3 +123,61 @@ export function keepPlaces({ key, page, scroller }: Where): Places {
     },
   };
 }
+
+/**
+ * How far `box` is scrolled, down and across, for a page with one address: an update of its app or a reload draws it anew, and it goes
+ * there again. Called once what `box` holds is drawn; `key` names the file. What comes later (a picture, a preview)
+ * may make it long enough only then: till that, or until the person moves it, it goes on. Kept for the tab. Answers how to stop.
+ */
+export function keepScroll(key: string, box: Element = document.scrollingElement!): () => void {
+  const name = `scroll:${key}`;
+  const target = box === document.scrollingElement ? window : box;
+  /** From the left and the top, until it is there. */
+  let to: [number, number] | undefined;
+  let at = [0, 0];
+  let soon: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const kept: unknown = JSON.parse(sessionStorage.getItem(name) ?? "null");
+    // A build before this one kept a number, the top alone.
+    to = Array.isArray(kept) ? (kept as [number, number]) : typeof kept === "number" ? [0, kept] : undefined;
+  } catch {
+    // Storage blocked: it opens at its top.
+  }
+  const save = () => {
+    clearTimeout(soon);
+    soon = undefined;
+    try {
+      sessionStorage.setItem(name, JSON.stringify(at));
+    } catch {
+      // As above.
+    }
+  };
+  const scrolled = () => {
+    // On its way there, or in a frame that is hidden, which says 0.
+    if (to || !box.clientHeight) return;
+    at = [box.scrollLeft, box.scrollTop];
+    soon ??= setTimeout(save, 100);
+  };
+  const go = () => {
+    if (!to) return;
+    const [left, top] = to;
+    box.scrollTo({ left, top, behavior: "instant" });
+    if (box.scrollLeft >= left - 1 && box.scrollTop >= top - 1) arrived();
+  };
+  const grown = new ResizeObserver(go);
+  const arrived = () => {
+    to = undefined;
+    grown.disconnect();
+  };
+  const moves = ["wheel", "pointerdown", "keydown"];
+  go();
+  if (to) for (const child of box.children) grown.observe(child);
+  target.addEventListener("scroll", scrolled, { passive: true });
+  for (const type of moves) window.addEventListener(type, arrived, { capture: true, passive: true });
+  return () => {
+    if (soon) save();
+    grown.disconnect();
+    target.removeEventListener("scroll", scrolled);
+    for (const type of moves) window.removeEventListener(type, arrived, { capture: true });
+  };
+}

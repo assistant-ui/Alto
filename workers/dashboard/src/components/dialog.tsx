@@ -1,5 +1,6 @@
 import { useState, useEffect, useId, useRef, type ComponentPropsWithoutRef, type ReactNode, type RefObject } from "react";
-import { besideDialog } from "./beside-dialog";
+import { besideDialog, stayWhileComposing } from "./beside-dialog";
+import { noticeLine } from "./looks";
 import { focusFrame, letGo, openings } from "../runtime/sandbox/frame-focus";
 
 /**
@@ -22,6 +23,8 @@ type DialogProps = Omit<ComponentPropsWithoutRef<"dialog">, "open" | "onClose" |
    * rendering it no more. Nobody gets out meanwhile, so what it waits for has an end (platform/cloud/answer-limit.ts), or it is held by useHeld.
    */
   busy?: boolean;
+  /** With useHeld: that it still goes on. Once it no longer holds the dialog, the dialog says so. */
+  running?: boolean;
   /** Start keyboard navigation at the top of a long dialog. */
   focusHeading?: boolean;
   heading?: ReactNode;
@@ -33,7 +36,7 @@ type DialogProps = Omit<ComponentPropsWithoutRef<"dialog">, "open" | "onClose" |
 
 /** How long work with no end of its own holds a dialog: as long as a change is waited for (answer-limit.ts). */
 const HELD_MS = 60_000;
-/** Whether what is `running` still holds the dialog it was pressed in (busy). After HELD_MS it goes on without: the dialog says so (STILL_ON) and can be closed. */
+/** Whether what is `running` still holds the dialog it was pressed in (busy). After HELD_MS it goes on without: the dialog can be closed, and says so (`running`). What it comes to after that is its owner's to say. */
 export function useHeld(running: boolean): boolean {
   const [over, setOver] = useState(false);
   useEffect(() => {
@@ -43,7 +46,7 @@ export function useHeld(running: boolean): boolean {
   }, [running]);
   return running && !over;
 }
-export const STILL_ON = "This is taking a while. You can close this: it goes on while Alto is open.";
+const STILL_ON = "This is taking a while. You can close this: it goes on while Alto is open.";
 
 /** A mounted dialog is modal. Escape, focus restoration and method="dialog" are native.
  * Custom layouts without a heading supply their own aria-label or aria-labelledby. */
@@ -51,8 +54,10 @@ export function Dialog({
   ref,
   onClose,
   onCancel,
+  onKeyDown,
   dismissOnBackdrop,
   busy,
+  running,
   focusHeading,
   heading,
   icon,
@@ -100,6 +105,11 @@ export function Dialog({
           </div>
         </header>
       )}
+      {running && !busy && (
+        <p className={noticeLine} role="status">
+          {STILL_ON}
+        </p>
+      )}
       {children}
     </>
   );
@@ -111,6 +121,10 @@ export function Dialog({
       aria-labelledby={heading != null ? titleId : props["aria-labelledby"]}
       aria-describedby={description != null ? descriptionId : props["aria-describedby"]}
       closedby={busy ? "none" : undefined}
+      onKeyDown={(e) => {
+        stayWhileComposing(e);
+        onKeyDown?.(e);
+      }}
       // Escape, in a browser without closedby. Chromium lets a page refuse it once in a row alone: onClose has the next.
       onCancel={(e) => (busy && e.target === e.currentTarget ? e.preventDefault() : onCancel?.(e))}
       // Its own close alone: React passes on that of a dialog opened from inside this one.

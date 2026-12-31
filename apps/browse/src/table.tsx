@@ -12,6 +12,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { Words } from "alto-ui/app-info";
 import { Checkbox, cx, Icon, IconButton, Item, Line, ScrollFade, Menu, SkeletonReveal, Sub, Tip } from "alto-ui/kit";
+import { useMinute } from "alto-ui/use-minute";
 import { useLayoutEffect, useRef, useState } from "react";
 import { backTo, items, placeName, unlisted, type Entry } from "./files";
 import { PAGE_SIZES, useBrowse, type ColumnId } from "./browse-context";
@@ -26,6 +27,7 @@ import { Grouped } from "./grouped";
 const letGo = () => void (document.activeElement?.matches(".row") && (document.activeElement as HTMLElement).blur());
 
 function Row({ entry, lead, columns, line }: { entry: Entry; lead: boolean; columns: Column[]; line?: boolean }) {
+  useMinute();
   const b = useBrowse();
   const option = useRef<HTMLDivElement>(null);
   const on = b.markedIds.has(entry.id);

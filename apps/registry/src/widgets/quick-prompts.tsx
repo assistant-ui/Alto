@@ -1,5 +1,6 @@
 import { ArrowLeft01Icon, BulbIcon, Calendar03Icon, HelpCircleIcon, MailReply01Icon, NoteIcon, Scissor01Icon, BookOpen01Icon, Target02Icon, TranslateIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
+import { copyText } from "alto-ui/clipboard";
 import { useState } from "react";
 import "./widget.css";
 import "./quick-prompts.css";
@@ -53,25 +54,11 @@ export default function QuickPrompts({ title = "Start with a prompt", prompts = 
             {open.title}
           </button>
           <p>{open.prompt}</p>
-          <button type="button" data-main onClick={async () => (onPrompt ? (onPrompt(open.prompt), setDone(open)) : (await copy(open.prompt)) && setDone(open))}>
+          <button type="button" data-main onClick={() => (onPrompt ? (onPrompt(open.prompt), setDone(open)) : copyText(open.prompt).then(() => setDone(open), () => {}))}>
             {onPrompt ? (done ? "Sent" : "Use") : done ? "Copied" : "Copy"}
           </button>
         </div>
       )}
     </div>
   );
-}
-
-async function copy(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    // A framed page isn't given the clipboard, but may still copy what is selected.
-    const area = document.body.appendChild(Object.assign(document.createElement("textarea"), { value: text }));
-    area.select();
-    const copied = document.execCommand("copy");
-    area.remove();
-    return copied;
-  }
 }

@@ -6,6 +6,7 @@ import { installBuild, installFrom } from "../apps/install/install-hosted";
 import { alreadyOffered } from "../apps/install/offered";
 import { parseUpdateManifest, pickUpdate } from "../../../../packages/app-bundle/src/swbn/updates";
 import { type FileApp, backendApp } from "../runtime/backend/app";
+import { askHost } from "../apps/bundles/bytes";
 import { servedFrom } from "../apps/bundles/hosted";
 
 /** A URL that names a signed bundle, not a feed: a .wbn, or a host's bundle by hash. */
@@ -21,14 +22,14 @@ export async function installRef(ref: AppRef, opened: Opened | undefined): Promi
   if (ref.bundle && servedFrom(ref.bundle)) return installFrom(ref.bundle, { allowed: alreadyOffered(ref), did: ref.did, opened });
   const src = ref.src;
   if (bundlePath(src) && servedFrom(src)) return installFrom(src, { allowed: alreadyOffered(ref), did: ref.did, opened });
-  const res = await fetch(src, { credentials: "omit" });
+  const res = await askHost(src, { credentials: "omit" });
   if (!res.ok) throw new Error(`Couldn't get ${ref.name ?? "the app"} from ${src} (${res.status}).`);
+  const bytes = await res.arrayBuffer();
   if ((res.headers.get("content-type") ?? "").includes("json")) {
-    const newest = pickUpdate(parseUpdateManifest(await res.json(), src), undefined);
+    const newest = pickUpdate(parseUpdateManifest(JSON.parse(new TextDecoder().decode(bytes)), src), undefined);
     if (!newest) throw new Error(`${src} lists no build of ${ref.name ?? "the app"}.`);
     return installBuild(newest, { allowed: alreadyOffered(ref), did: ref.did, opened });
   }
-  const bytes = await res.arrayBuffer();
   return installFrom(src, { allowed: alreadyOffered(ref), did: ref.did, opened, download: async () => bytes });
 }
 

@@ -1,0 +1,70 @@
+import { ArrowDown01Icon, Calendar03Icon, Location01Icon, UserIcon } from "@hugeicons/core-free-icons";
+import { showMarks } from "alto-ui/hidden-marks";
+import { Badge, Fold, Icon } from "alto-ui/kit";
+import { useState, type ReactNode } from "react";
+import type { DayEvent, InviteDay } from "../backend/src/index";
+import { daysOf, dayKey, hour, interval, when } from "./dates";
+import "./invite.css";
+
+type Invite = Extract<InviteDay, { state: "found" }>["event"];
+
+function Around({ event, events, more }: { event: Invite; events: DayEvent[]; more: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const { first, after, partial } = daysOf(event);
+  const { start, end } = interval(event);
+  const rows = events.map((item) => ({ item, ...interval(item) }))
+    .filter((other) => other.start < after && other.end > first)
+    .sort((a, b) => a.start - b.start);
+  const nearby = rows.filter((other) => other.start < end + hour && other.end > start - hour);
+  const extra = rows.length - nearby.length;
+  const multiple = dayKey(new Date(first)) !== dayKey(new Date(after - 1));
+  const row = (other: typeof rows[number], index: number) => {
+    const { item } = other;
+    const conflict = !item.free && other.start < end && other.end > start;
+    return (
+      <div className="invite-row" key={index}>
+        <span>{when(item, multiple)}</span>
+        <span>{showMarks(item.summary)}</span>
+        {conflict && <Badge tone="danger">Overlaps</Badge>}
+      </div>
+    );
+  };
+  return (
+    <section className="invite-day">
+      <h3>Your calendar</h3>
+      <Fold open={expanded}>{rows.filter((other) => other.end <= start - hour).map(row)}</Fold>
+      {nearby.map(row)}
+      {!nearby.length && !expanded && !more && <p>Nothing else around this time.</p>}
+      <Fold open={expanded}>{rows.filter((other) => other.start >= end + hour).map(row)}</Fold>
+      {extra > 0 && (
+        <button type="button" className="tb" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Show less" : `${extra} more ${multiple ? "on these days" : "that day"}`}
+          <Icon name={ArrowDown01Icon} />
+        </button>
+      )}
+      {(partial || more) && <p>Only part of your calendar is shown.</p>}
+    </section>
+  );
+}
+
+/** An open calendar row already shows the title. Only the invite screen supplies the surrounding day. */
+export function InviteDetails({ event, day, titled, children }: {
+  event: Invite;
+  day?: Pick<InviteDay, "events" | "more">;
+  titled?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <article className="invite">
+      {!titled && <h2>{showMarks(event.summary)}</h2>}
+      <div className="invite-facts">
+        <p><Icon name={Calendar03Icon} />{when(event)}</p>
+        {event.who && <p><Icon name={UserIcon} />{showMarks(event.who)}</p>}
+        {event.location && <p><Icon name={Location01Icon} />{showMarks(event.location)}</p>}
+      </div>
+      {event.description && <p className="invite-note">{showMarks(event.description)}</p>}
+      {children}
+      {day && <Around event={event} events={day.events} more={day.more} />}
+    </article>
+  );
+}

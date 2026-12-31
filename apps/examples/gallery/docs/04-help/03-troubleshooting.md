@@ -22,7 +22,7 @@ If the file is open but you deleted something inside it, [try Undo before closin
 3. Check **Library** for someone else’s file. If it’s gone, ask the owner whether you still have access.
 4. For a file you own, look in **Trash** and choose [**Put back**](../02-apps-and-files/04-copies-and-trash.md#restore-from-trash). Alto cloud keeps deleted files for 30 days.
 
-If you quit Safari, closed a private window or cleared site data, a file saved only in that browser may be gone. Check for a copy in **Library → Alto cloud** or in your device’s Downloads folder.
+If you quit Safari, closed a private window or cleared site data, a file saved only in that browser may be gone. Check for a copy in **Library → Alto cloud** or in your device’s Downloads folder. A board made without an account is deleted 24 hours after it was last open. It can’t be brought back.
 
 If only the Home icon is missing, open the file’s menu in Library and choose **Add to Home**.
 

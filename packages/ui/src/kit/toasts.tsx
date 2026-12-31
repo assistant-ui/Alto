@@ -146,7 +146,7 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
               : {
                   busy: !stopped,
                   text: elsewhere ? "Open in another tab" : stopped ? "Disconnected" : paused ? "Changes are paused for a moment" : crowded ? "Open in too many tabs" : "Offline",
-                  detail: elsewhere ? "Changes made here wait" : stopped ? "Changes aren't saved" : paused ? "Keep this tab open so they save" : crowded ? "Close one, and this one goes on" : canEdit ? "Keep this tab open so changes save" : "Connecting again",
+                  detail: elsewhere ? "Changes made here wait" : stopped ? (canEdit ? "Changes aren't saved" : undefined) : paused ? "Keep this tab open so they save" : crowded ? "Close one, and this one goes on" : canEdit ? "Keep this tab open so changes save" : "Connecting again",
                   action: stopped ? { label: elsewhere ? "Go on here" : "Try again", run: () => connection.reconnect() } : undefined,
                 }
           }

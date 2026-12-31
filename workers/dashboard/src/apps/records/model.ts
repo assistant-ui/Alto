@@ -283,6 +283,8 @@ export interface Brought {
 export type AppSummary = Omit<InstalledApp, "bundle" | "pendingBundle"> & {
   /** Its manifest's description: what the app is, in a line. Read from the bundle for the list, never stored. */
   description?: string;
+  /** Its manifest's screens, read as the description is: a record from before Alto knew them has none to go stale. */
+  screens?: ManifestInfo["screens"];
 };
 
 /**
@@ -322,8 +324,8 @@ export function asQueued<T extends Pick<InstalledApp, "name" | "icon" | "updates
 
 export function summarize(app: InstalledApp): AppSummary {
   const { bundle: _, pendingBundle: __, ...summary } = asQueued(app);
-  const description = appManifest(app).description;
-  return description ? { ...summary, description } : summary;
+  const { description, screens } = appManifest(app);
+  return { ...summary, ...(description && { description }), ...(import.meta.env?.VITE_APP_SCREENS === "1" && screens && { screens }) };
 }
 
 /** Whether the record `app` (none: gone) is still the install `asked` names. */

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { nodeSvg, nodeTransform, sceneSvg } from "../../shared/model/svg";
 import type { Doc, SceneNode } from "../../shared/model/types";
 import { TOOL_CURSORS, useEditor, useEditorState } from "../state/editor";
@@ -36,6 +36,19 @@ function redraw(groups: Map<string, SVGGElement>, from: Doc, to: Doc, exclude: R
   }
 }
 
+/** Whether the same layers are drawn in the same order in both, whatever else is changed in them. */
+function sameTree(a: Doc, b: Doc): boolean {
+  const ids = Object.keys(b.nodes);
+  return (
+    ids.length === Object.keys(a.nodes).length &&
+    ids.every((id) => {
+      const was = a.nodes[id];
+      const node = b.nodes[id]!;
+      return was === node || (!!was && was.parentId === node.parentId && was.index === node.index && was.visible === node.visible);
+    })
+  );
+}
+
 /** The infinite canvas: the scene as SVG, with the interactive overlay on top and `children` (other people) over that. */
 export function Canvas({ children }: { children?: ReactNode }) {
   const editor = useEditor();
@@ -58,8 +71,11 @@ export function Canvas({ children }: { children?: ReactNode }) {
     return () => observer.disconnect();
   }, [editor]);
 
-  const base = useEditorState((s) => s.preview?.base) ?? doc;
-  const exclude = useMemo(() => new Set(editingId ? [editingId] : []), [editingId]);
+  const saved = useEditorState((s) => s.preview?.base) ?? doc;
+  /** The document as it was last drawn whole: what changed in its layers since is redrawn in place. */
+  const [{ base, editing }, drawWhole] = useState({ base: saved, editing: editingId });
+  if (editing !== editingId || (base !== saved && !sameTree(base, saved))) drawWhole({ base: saved, editing: editingId });
+  const exclude = useMemo(() => new Set(editing ? [editing] : []), [editing]);
   const scene = useMemo(() => ({ __html: sceneSvg(base, exclude) }), [base, exclude]);
   const isEmpty = useMemo(() => Object.keys(base.nodes).length === 0, [base.nodes]) && !editingId;
   const root = useRef<SVGGElement>(null);

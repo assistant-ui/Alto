@@ -124,7 +124,7 @@ export function reinstallCommand(cliDir = CLI_DIR): string {
 /** What this CLI's own lines call it. */
 const cliName = () => (alto() ? "Alto CLI" : "board CLI");
 
-/** The board's 426 body, as a Refused carries it (apps/board/src/actor/client-gate.ts UpdateRequired). */
+/** The board's 426 body, as a Refused carries it (apps/inbox/src/actor/client-gate.ts UpdateRequired). */
 export type UpdateRequiredData = { board?: { build?: number; version?: string; contract?: number; cli?: number; cliVersion?: string }; client?: { contract?: number; build?: number } };
 
 /** A refusal (client.ts Refused) that says update required. */

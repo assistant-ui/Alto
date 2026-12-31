@@ -1,26 +1,32 @@
 // Tables (CSV, TSV): the first row names the columns, and a press on a name sorts by it. Only the rows in sight are
-// drawn, so a long table scrolls as a short one does. A cell that is cut short is whole at the foot once it is pressed.
+// drawn, so a long table scrolls as a short one does. A cell that is cut short is whole at the foot once it is pressed,
+// or chosen from the keyboard: Enter chooses one, and the arrows go on from it.
 import "./table.css";
 import { ArrowDown01Icon, ArrowUp01Icon } from "@hugeicons/core-free-icons";
 import { Icon, IconButton } from "alto-ui/kit";
 import { CopyButton } from "alto-ui/kit/copy-button";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { extensionOf } from "alto-ui/file-kinds";
-import { encodingOf } from "alto-ui/file-text";
-import { typedNumber } from "alto-ui/typed-number";
-import { Tools, useWhole, type ViewerProps } from "../viewer";
+import { encodingOf, wordsOf } from "alto-ui/file-text";
+import { keepScroll } from "alto-ui/places";
+import { decimalSignOf, decimalSignsOf } from "../../../shared/decimal-sign";
+import { formatRows } from "../../../shared/format-rows";
+import { separatorOf } from "../../../shared/separator";
+import { isQuotedTsvField } from "../../../shared/tsv-quote";
+import { NotUtf8, Tools, useKeys, useWhole, type ViewerProps } from "../viewer";
 
 const ROW = 32;
 const MOST = 100 * 1024 * 1024;
 
-/** The rows of a table's text. Quoted cells may hold the separator, line breaks and doubled quotes. */
+/** The rows of a table's text. Quoted cells may hold the separator, line breaks and doubled quotes. Between tabs, a quote that isn't around a whole cell is a letter of it. */
 export function parse(text: string, by: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
   while (i < text.length) {
     let cell = "";
-    if (text[i] === '"') {
+    if (text[i] === '"' && (by !== "\t" || isQuotedTsvField(text, i))) {
       for (i++; i < text.length; ) {
         const end = text.indexOf('"', i);
         if (end < 0) {
@@ -53,18 +59,17 @@ export function parse(text: string, by: string): string[][] {
   return rows;
 }
 
-/** Which mark parts the cells: the one the first line has most of. */
-function separatorOf(text: string): string {
-  const line = text.slice(0, text.search(/[\r\n]|$/));
-  return [",", ";", "\t", "|"].map((by) => ({ by, n: line.split(by).length })).sort((a, b) => b.n - a.n)[0]!.by;
-}
-
-const numberOf = (cell: string) => (/^\s*[-+]?[$€£]?[\d,]*\.?\d+(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£,%\s]/g, "")) : undefined);
+/** A price too, with its sign before it (₩1,200) or 円, 元 or 원 after. */
+const numberOf = (cell: string) => (/^\s*[-+]?[$€£₩￦¥￥]?[\d,]*\.?\d+(e[-+]?\d+)?\s*[%円元원]?\s*$/i.test(cell) ? Number(cell.replace(/[$€£₩￦¥￥,%円元원\s]/g, "")) : undefined);
 /** The same where the comma is the decimal point, as in 1.234,56. */
 const commaNumberOf = (cell: string) => (/^\s*[-+]?[$€£]?(\d*|[1-9]\d{0,2}(\.\d{3})+)(,\d+)?(?<=\d)(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£.%\s]/g, "").replace(",", ".")) : undefined);
-/** How a column's numbers read. 1,500 alone could be either, so its commas are decimal points only where one can't part thousands (1,5), or `settled` says so, and every number reads that way. */
-const readerOf = (cells: string[], settled = false) =>
-  (settled || cells.some((c) => c.includes(",") && commaNumberOf(c) !== undefined && typedNumber(c).includes("."))) && cells.every((c) => numberOf(c) === undefined || commaNumberOf(c) !== undefined) ? commaNumberOf : numberOf;
+/** In a column with both signs, 4,50 and 1.500 are words: neither sign is the one. */
+const eitherNumberOf = (cell: string) => {
+  const comma = commaNumberOf(cell);
+  return comma === undefined || comma === numberOf(cell) ? numberOf(cell) : undefined;
+};
+/** How a column's numbers read, by its decimal sign. Without one, only a column of decimal commas has them. */
+const readerOf = (cells: string[], sign = decimalSignOf(cells, numberOf, commaNumberOf) === "," ? "," : ".") => (sign === "," ? commaNumberOf : sign === "both" ? eitherNumberOf : numberOf);
 /** Every cell under a name, in the rows' order. */
 const columnOf = (rows: string[][], i: number) => rows.map((r) => r[i] ?? "");
 const words = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -85,8 +90,9 @@ export default function Table(props: ViewerProps) {
   const blob = useWhole(props, { bytes: MOST, why: "This table is too long to show here." });
   const tsv = extensionOf(name) === "tsv";
   const [rows, setRows] = useState<string[][]>();
-  /** One column of a file parted by semicolons settles for all of them that its commas are decimal points. */
-  const [settled, setSettled] = useState(false);
+  const [clean, setClean] = useState(true);
+  /** The columns' decimal signs in a file parted by semicolons. */
+  const [signs, setSigns] = useState<ReturnType<typeof decimalSignsOf>>([]);
   const [sort, setSort] = useState<{ column: number; down: boolean }>();
   const [picked, setPicked] = useState<{ row: string[]; column: number }>();
   const scroller = useRef<HTMLDivElement>(null);
@@ -100,12 +106,13 @@ export default function Table(props: ViewerProps) {
     void blob.arrayBuffer().then((buffer) => {
       if (!here) return;
       const bytes = new Uint8Array(buffer);
-      const text = new TextDecoder(encodingOf(bytes)).decode(bytes);
+      const { text, clean } = wordsOf(bytes, encodingOf(bytes));
       const by = tsv ? "\t" : separatorOf(text);
       const all = parse(text, by);
       if (!all.length) return tell.current.onFail("This table is empty.");
-      setSettled(by === ";" && all[0]!.some((_, i) => readerOf(columnOf(all.slice(1), i)) === commaNumberOf));
+      setSigns(by === ";" ? decimalSignsOf(all, numberOf, commaNumberOf) : []);
       setRows(all);
+      setClean(clean);
       tell.current.onReady();
     });
     return () => void (here = false);
@@ -124,6 +131,8 @@ export default function Table(props: ViewerProps) {
     };
   }, []);
 
+  useLayoutEffect(() => (rows ? keepScroll(props.reader.original.id, scroller.current!) : undefined), [props.reader, !rows]);
+
   const columns = useMemo(() => {
     if (!rows) return [];
     const sample = rows.slice(1, 201);
@@ -137,25 +146,67 @@ export default function Table(props: ViewerProps) {
       }
     return Array.from({ length: wide + late.length }, (_, i) => {
       const cells = late[i - wide] ?? columnOf(sample, i);
-      const read = readerOf(cells, settled);
+      const read = readerOf(cells, signs[i]);
       const letters = Math.max(lettersOf(rows[0]![i] ?? "") + 3, ...cells.map(lettersOf));
       return { name: rows[0]![i] ?? "", width: Math.min(320, Math.max(72, Math.round(letters * 7.2) + 24)), number: cells.some(Boolean) && cells.every((c) => !c || read(c) !== undefined) };
     });
-  }, [rows, settled]);
+  }, [rows, signs]);
   const body = useMemo(() => {
     const all = rows?.slice(1) ?? [];
     if (!sort) return all;
-    const read = readerOf(columnOf(all, sort.column), settled);
+    const read = readerOf(columnOf(all, sort.column), signs[sort.column]);
     return all.sort((a, b) => order(a[sort.column] ?? "", b[sort.column] ?? "", sort.down, read));
-  }, [rows, settled, sort]);
+  }, [rows, signs, sort]);
+
+  // Select all has only the rows drawn, and each cell on a line of its own. Its copy is every row, as they are sorted.
+  useEffect(() => {
+    const onCopy = (e: ClipboardEvent) => {
+      const { firstElementChild: first, lastElementChild: last } = scroller.current!.lastElementChild!;
+      const chosen = getSelection();
+      // Past the last row drawn, which a drag over some rows isn't.
+      if (!rows || !first || !chosen?.containsNode(first, true) || !chosen.containsNode(last!)) return;
+      e.clipboardData?.setData("text/plain", formatRows([rows[0]!, ...body], "\t"));
+      e.preventDefault();
+    };
+    document.addEventListener("copy", onCopy);
+    return () => document.removeEventListener("copy", onCopy);
+  }, [rows, body]);
 
   const from = Math.max(0, Math.floor(view.top / ROW) - 10);
   const to = Math.min(body.length, Math.ceil((view.top + view.height) / ROW) + 10);
   const grid = { gridTemplateColumns: columns.map((c) => `${c.width}px`).join(" ") };
   const value = picked && (picked.row[picked.column] ?? "");
+  /** Puts the chosen cell away. What was pressed for it may go with it, so the table takes the focus. */
+  const close = () => {
+    setPicked(undefined);
+    scroller.current!.focus({ preventScroll: true });
+  };
+  useKeys((e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !body.length) return;
+    if (e.key === "Escape" && picked) return close(), true;
+    // The chosen cell's text scrolls by them where it is cut short.
+    if ((e.target as Element).matches(".cell > p[tabindex='0']")) return;
+    const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+    // With no cell chosen the arrows scroll.
+    if (picked ? !step : e.key !== "Enter" || e.target !== scroller.current) return;
+    const [down, right] = step ?? [0, 0];
+    // Asked of the table itself: a key held down comes before the last one's scroll is in `view`.
+    const { scrollTop: top, clientHeight: height } = scroller.current!;
+    const at = picked ? body.indexOf(picked.row, Math.max(0, Math.floor(top / ROW))) : -1;
+    // From the first row in sight, where none is chosen or the table was scrolled away from it. The names cover a row's height.
+    const row = at < 0 || (at + 1) * ROW >= top + height ? Math.ceil(top / ROW) : at + down!;
+    const last = (n: number, count: number) => Math.min(count - 1, Math.max(0, n));
+    flushSync(() => {
+      setView({ top, height });
+      setPicked({ row: body[last(row, body.length)]!, column: last((picked?.column ?? 0) + right!, columns.length) });
+    });
+    scroller.current!.querySelector("[data-picked]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    scroller.current!.focus({ preventScroll: true });
+    return true;
+  });
   return (
     <div className="table">
-      <div ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length}>
+      <div ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length} aria-keyshortcuts="Enter">
         <div className="table-head" role="row" style={grid}>
           {columns.map((c, i) => {
             const on = sort?.column === i ? sort : undefined;
@@ -182,10 +233,11 @@ export default function Table(props: ViewerProps) {
         </div>
       </div>
       {value ? (
-        <div className="cell card">
-          <p>{value}</p>
+        // The tip of the button in focus keeps the first Escape from useKeys.
+        <div className="cell card" onKeyDown={(e) => e.key === "Escape" && close()}>
+          <p ref={(p) => void (p && (p.tabIndex = p.scrollHeight > p.clientHeight ? 0 : -1))}>{value}</p>
           <CopyButton text={value} />
-          <IconButton icon="close" label="Close" onClick={() => setPicked(undefined)} />
+          <IconButton icon="close" label="Close" onClick={close} />
         </div>
       ) : (
         rows && (
@@ -193,6 +245,7 @@ export default function Table(props: ViewerProps) {
             <span className="fact">
               {body.length.toLocaleString()} {body.length === 1 ? "row" : "rows"}, {columns.length} {columns.length === 1 ? "column" : "columns"}
             </span>
+            {!clean && <NotUtf8 />}
           </Tools>
         )
       )}

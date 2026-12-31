@@ -9,12 +9,12 @@ type List = keyof Things;
 
 /** The most of each there can be. */
 export const MOST = { strokes: 500, marks: 1000, threads: 500 } satisfies Record<List, number>;
-/** How many that were taken off can still come back to their place. */
-const GONE = 200;
+/** How many that were taken off can still come back to their place: all that one step takes off (Back to the original). */
+const GONE = MOST.strokes + MOST.marks;
 
 export class Edits {
   readonly #sql: Sql;
-  /** The original that is shown: all but prune is about it. */
+  /** The original that open or start named last: all but prune and whose is about it. */
   #of = "";
 
   constructor(sql: Sql) {
@@ -33,7 +33,7 @@ export class Edits {
     sql(`CREATE TABLE IF NOT EXISTS drawn (id INTEGER PRIMARY KEY CHECK (id = 1), rev TEXT NOT NULL, data TEXT NOT NULL)`);
   }
 
-  /** Goes on with the original that is shown: how large it is, and its look. Undefined before there is one. */
+  /** Goes on with this original: how large it is, and its look. Undefined before there is one. */
   open(of: string | undefined): { full: Size; look: Look } | undefined {
     this.#of = of ?? "";
     const [row] = this.#sql(`SELECT w, h, look FROM sheets WHERE of = ?`, this.#of);
@@ -49,6 +49,10 @@ export class Edits {
     const all = here.map(() => "?").join();
     for (const table of ["sheets", "things"]) this.#sql(`DELETE FROM ${table} WHERE of NOT IN (${all})`, ...here);
   }
+  /** The original that one of the things is on. */
+  whose(id: unknown): string | undefined {
+    return this.#sql(`SELECT of FROM things WHERE id = ?`, String(id))[0]?.of as string | undefined;
+  }
   look(look: Look) {
     this.#sql(`UPDATE sheets SET look = ? WHERE of = ?`, JSON.stringify(look), this.#of);
   }
@@ -61,8 +65,10 @@ export class Edits {
     this.#sql(`INSERT INTO things (id, list, data, of) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, gone = 0 WHERE list = excluded.list AND of = excluded.of`, thing.id, list, JSON.stringify(thing), this.#of);
   }
   take(ids: string[]) {
-    for (const id of ids) this.#sql(`UPDATE things SET gone = 1 WHERE id = ? AND of = ?`, id, this.#of);
-    this.#sql(`DELETE FROM things WHERE gone = 1 AND n NOT IN (SELECT n FROM things WHERE gone = 1 ORDER BY n DESC LIMIT ?)`, GONE);
+    // Numbered by the take, so that the first taken off go first, however old they are.
+    const [last] = this.#sql(`SELECT MAX(gone) AS gone FROM things`);
+    for (const id of ids) this.#sql(`UPDATE things SET gone = ? WHERE id = ? AND of = ?`, Number(last?.gone ?? 0) + 1, id, this.#of);
+    this.#sql(`DELETE FROM things WHERE gone > 0 AND n NOT IN (SELECT n FROM things WHERE gone > 0 ORDER BY gone DESC, n DESC LIMIT ?)`, GONE);
   }
 
   drawn(): { rev: string; data: string } | undefined {

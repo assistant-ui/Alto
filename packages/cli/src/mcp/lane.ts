@@ -27,6 +27,7 @@
  */
 import { SignedOut } from "../auth.ts";
 import { Refused, type BoardClient, type LaneHandlers, type LaneRow, type LaneStart } from "../client.ts";
+import { inconclusive } from "../exit.ts";
 import type { Refusal } from "../protocol.ts";
 import { CLI_VERSION } from "../update.ts";
 
@@ -53,12 +54,10 @@ type LaneRead = LaneStart & { events: LaneRow[] };
 
 /** Why a lane read over MCP failed: said as the stream says a lane's failure (failureText). */
 class LaneError extends Error {}
-/** A subscription the server refused (an MCP error, or an HTTP one but 5xx and 429): not a failure of the network. */
+/** A subscription the server refused (an MCP error, or an HTTP one that is final, exit.ts): not a failure of the network. */
 class SubscriptionRefused extends LaneError {}
 
-/** The most files and bytes a tool takes in its `attach`, as its listing says (`_meta["board/attach"]`). */
-type Caps = { files: number; bytes: number };
-type Served = { tools: Map<string, Caps | undefined>; types?: string[] };
+type Served = { tools: Set<string>; types?: string[] };
 
 /** Per server URL and caller. Without `served` there is no MCP. Without `types` its lane cannot stream. */
 const known = new Map<string, { served?: Served; until: number }>();
@@ -145,11 +144,7 @@ async function servedBy(client: BoardClient, signal: AbortSignal): Promise<Serve
     known.set(key, { until: Date.now() + UNSERVED_MS });
     return undefined;
   }
-  const capsOf = (t: Record<string, unknown>): Caps | undefined => {
-    const c = (t._meta as Record<string, unknown> | undefined)?.["board/attach"] as Partial<Caps> | undefined;
-    return typeof c?.files === "number" && typeof c.bytes === "number" ? { files: c.files, bytes: c.bytes } : undefined;
-  };
-  const tools = new Map(listedTools.flatMap((t) => (typeof t.name === "string" ? [[t.name, capsOf(t)] as const] : [])));
+  const tools = new Set(listedTools.flatMap((t) => (typeof t.name === "string" ? [t.name] : [])));
   // The lane over MCP needs the `events` tool's `open` (what waits, as GET events gives it) beside the events.
   const open = !!(listedTools.find((t) => t.name === "events")?.inputSchema as { properties?: Record<string, unknown> } | undefined)?.properties?.open;
   const names = (events ?? []).filter((e) => typeof e.name === "string" && e.name !== OWNER_WORDS && Array.isArray(e.delivery) && e.delivery.includes("push")).map((e) => e.name as string);
@@ -161,11 +156,6 @@ async function servedBy(client: BoardClient, signal: AbortSignal): Promise<Serve
 
 /** The lane's events this server streams (`lane` alone, else each type's), or undefined when it can't serve this stream (no events, no `events` tool with `open`). */
 const typesOf = async (client: BoardClient, signal: AbortSignal) => (await servedBy(client, signal))?.types;
-
-/** A tool's `attach` caps as its server lists them (callToolsWith), or none: then no file goes as its argument. */
-export async function toolCaps(client: BoardClient, name: string): Promise<Caps | undefined> {
-  return (await servedBy(client, new AbortController().signal))?.tools.get(name);
-}
 
 function decodeToolResult(name: string, result: Record<string, unknown>): unknown {
   const text = (result.content as { type?: string; text?: string }[] | undefined)?.find((c) => c.type === "text")?.text ?? "";
@@ -201,7 +191,7 @@ export async function callTool(client: BoardClient, name: string, args: Record<s
  * One call of a tool, without listing the server's tools first (callToolsWith `direct`: a hook's process makes
  * one or two calls and lists nothing). "unserved" where the server is known not to serve it (no such tool, a build from
  * before; no such method; 404, 405, 501): the tool never ran, and the call goes the REST way. "unanswered" where the
- * outcome is unknown (no answer, the board restarting: 5xx, 429): it may have run, so a write is sent to the tool again
+ * outcome is unknown (no answer, an inconclusive status, exit.ts): it may have run, so a write is sent to the tool again
  * with its same `once` key (BoardClient.hook), never the REST way. A refusal is thrown as the board's Refused.
  */
 export async function callDirect(client: BoardClient, name: string, args: Record<string, unknown>): Promise<unknown> {
@@ -209,7 +199,7 @@ export async function callDirect(client: BoardClient, name: string, args: Record
   let result: Record<string, unknown> | undefined;
   try {
     const response = await client.mcp(body, headersFor("tools/call", name));
-    if (missing(response.status, "tools/call") || response.status >= 500 || response.status === 429) {
+    if (missing(response.status, "tools/call") || inconclusive(response.status)) {
       await response.body?.cancel().catch(() => {});
       return missing(response.status, "tools/call") ? "unserved" : "unanswered";
     }
@@ -345,7 +335,7 @@ export async function followOverMcp(client: BoardClient, from: number | "now", h
         if (!response.ok) {
           await response.body?.cancel().catch(() => {});
           const why = `${name}: the server answered ${response.status}`;
-          throw response.status >= 500 || response.status === 429 ? new LaneError(why) : new SubscriptionRefused(why);
+          throw inconclusive(response.status) ? new LaneError(why) : new SubscriptionRefused(why);
         }
         for await (const m of messages(response)) {
           if (m.id === body.id) {

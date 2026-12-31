@@ -72,10 +72,7 @@ export const MAC_PAGE = "/mac";
 
 export const COMING_SOON = "Alto for Mac is coming soon";
 /** What someone with no computer to run agents on can do about it; undefined while it's read. `mayAdd`: they may connect one (readHosts). */
-export function useSetUpWords(mayAdd: boolean | undefined): string | undefined {
-  const app = useMacApp();
+export function setUpWords(mayAdd: boolean | undefined): string | undefined {
   if (mayAdd === undefined) return undefined;
-  if (!mayAdd) return HOSTS_CLOSED;
-  if (altoDesktop()) return "Set up this Mac in Settings, under Agents";
-  return app === undefined ? undefined : app ? "Set up a Mac in Settings, under Agents" : COMING_SOON;
+  return mayAdd ? "Add a computer in Settings, under Agents" : HOSTS_CLOSED;
 }

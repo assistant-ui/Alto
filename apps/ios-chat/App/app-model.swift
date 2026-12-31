@@ -148,15 +148,13 @@ final class AppModel {
   }
 }
 
-/// One chat: its log as it grows, and what the person sent that isn't in it yet.
+/// One chat: its log as it grows.
 @Observable
 final class Chat {
   let id: String
   private(set) var transcript = Transcript()
-  private(set) var sending: [String] = []
   private(set) var loaded = false
   var error: String?
-  var draft = ""
   /// The last log row seen before this visit: what comes after it is new.
   private(set) var seen: Int
 
@@ -183,31 +181,11 @@ final class Chat {
         if !answer.more { break }
       }
       if next.after != transcript.after || !loaded {
-        let before = said(in: transcript), now = said(in: next)
         transcript = next
-        for text in now.dropFirst(before.count) { if let at = sending.firstIndex(of: text) { sending.remove(at: at) } }
       }
       loaded = true
       error = nil
     } catch { self.error = error.isOffline ? nil : error.localizedDescription }
-  }
-
-  private func said(in transcript: Transcript) -> [String] {
-    transcript.entries.compactMap { if case .person(let text) = $0.kind { text } else { nil } }
-  }
-
-  func send() async {
-    struct Message: Encodable { let text: String }
-    struct Answer: Decodable { let sent: Bool }
-    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty else { return }
-    draft = ""
-    sending.append(text)
-    do { let _: Answer = try await server.post("/api/cloud/agents/\(id)/messages", Message(text: text)) } catch {
-      if let at = sending.firstIndex(of: text) { sending.remove(at: at) }
-      if draft.isEmpty { draft = text }
-      self.error = error.isOffline ? "Can't reach Alto. Your message is still here: try again." : error.localizedDescription
-    }
   }
 
   /// The person has seen what is here now. The line that marks what was new stays until they leave.

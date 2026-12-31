@@ -29,8 +29,8 @@ export async function addedByPerson(appId: string): Promise<void> {
   noteAppAdded(appId);
 }
 
-/** The person pressed in Alto for the app: opened it from Alto's own pages, joined one of its files or accepted an invite to one. As good as a press in it. */
-export const pressedInAlto = (appId: string, notify = false): Promise<void> => updateApp(appId, { fromLink: "pressed" }, { when: unpressed, notify });
+/** The person pressed in Alto for the app: opened it from Alto's own pages, joined one of its files or accepted an invite to one. As good as a press in it, and told to a file of it that waits (firstPress). */
+export const pressedInAlto = (appId: string): Promise<void> => updateApp(appId, { fromLink: "pressed" }, { when: unpressed, notify: true });
 
 /** When the person last clicked or typed in the shell's own page: that press is the shell's, though the browser counts it for every frame. */
 let shellInput = -Infinity;
@@ -63,6 +63,21 @@ const TOLD_MS = 1500;
 
 /** Whether this browser says of a message whether the person just pressed in the frame it is from. */
 export const TELLS_PRESS = typeof MessageEvent !== "undefined" && "userActivation" in MessageEvent.prototype;
+const activeAtSend = (event: MessageEvent & { userActivation?: { isActive: boolean } | null }) => event.userActivation?.isActive === true;
+
+/** The latest press or key a frame reported, and the last one in any other frame. */
+let frameInput: { frame: WeakRef<HTMLIFrameElement>; at: number; elsewhere: number } | undefined;
+
+/** A shown file takes the keyboard on a pointer press. Where the browser counts it for the whole page,
+ * no recent press in Alto or another frame may still count. */
+export function pressedForKeyboard(iframe: HTMLIFrameElement, event: MessageEvent<{ type: string; key?: boolean }>): boolean {
+  if (event.data.type !== "alto:pressed" || event.data.key || document.activeElement !== iframe) return false;
+  if (TELLS_PRESS) return activeAtSend(event);
+  const elsewhere = frameInput?.frame.deref() === iframe ? frameInput.elsewhere : frameInput?.at ?? -Infinity;
+  // A frame tells of its keys once a second at most, so its last one may be a second later than told.
+  return performance.now() - elsewhere > ACTIVATION_MS + 1000 && pressedIn(iframe);
+}
+
 /** Longer than one press keeps a frame active in any browser: active for longer, the person pressed again. */
 const ONE_PRESS_MS = 6000;
 
@@ -122,12 +137,13 @@ export interface FramePresses {
   /** The last one, however long ago. */
   latest(): Press | undefined;
   /**
-   * Whether the frame, whose page told of a press a moment ago (alto:pressed), may well have had it: a press counts now, and
-   * none was in Alto. For where pressedIn can't tell: on a touch screen Safari gives a tapped frame no focus, and with another
+   * Whether the frame, whose page told of a press a moment ago (alto:pressed), may well have had it. A screen's answer needs
+   * focus and a report since the last press in Alto. Otherwise a press must count now and none may have been in Alto.
+   * For where pressedIn can't tell: on a touch screen Safari gives a tapped frame no focus, and with another
    * app in sight nothing else says which it was. The frame's page can make it up, so only a question may follow, for
    * one of Alto's own apps the assistant's panel, open or closed (sandbox.ts frameOffers), or for Alto's own assistant the turn it begins (forTurn).
    */
-  mayBePressed(): boolean;
+  mayBePressed(forWhat?: "screen-answer"): boolean;
   /**
    * For the assistant's `begin` alone, called as that message arrives: the press it may come from, where the browser doesn't
    * tell (TurnPress). None where it does: there only a Press counts.
@@ -168,11 +184,14 @@ export function framePresses(iframe: HTMLIFrameElement): FramePresses {
   };
   const now = () => (press && performance.now() - press.last <= ACTIVATION_MS ? press : undefined);
   const stop = TELLS_PRESS ? undefined : watch(iframe, pressed);
-  /** When the frame's page last told of a press (alto:pressed). It may make that up. */
+  /** When the frame's page last told of a press (alto:pressed). */
   let told = -Infinity;
-  const mayBePressed = () => {
+  const mayBePressed = (forWhat?: "screen-answer") => {
     const at = performance.now();
-    return !!activation?.isActive && at - told <= TOLD_MS && at - shellInput > ACTIVATION_MS;
+    if (!activation?.isActive || at - told > TOLD_MS) return false;
+    // A frame can fake this while the unlock press counts, acceptable only for answer content awaiting the person's Send.
+    if (forWhat === "screen-answer" && import.meta.env.VITE_APP_SCREENS === "1") return document.activeElement === iframe && told > shellInput;
+    return at - shellInput > ACTIVATION_MS;
   };
   let turnPress: TurnPress | undefined;
   return {
@@ -181,8 +200,13 @@ export function framePresses(iframe: HTMLIFrameElement): FramePresses {
     hear: (event) => {
       const tells = (event.data as { type?: unknown } | null)?.type === "alto:pressed";
       if (tells) told = performance.now();
-      if (!TELLS_PRESS) return void (tells && pressTold());
-      if (activation?.isActive && (event as MessageEvent & { userActivation?: { isActive: boolean } | null }).userActivation?.isActive === true) pressed();
+      if (!TELLS_PRESS) {
+        if (!tells) return;
+        if (frameInput?.frame.deref() === iframe) frameInput.at = told;
+        else frameInput = { frame: new WeakRef(iframe), at: told, elsewhere: frameInput?.at ?? -Infinity };
+        return pressTold();
+      }
+      if (activation?.isActive && activeAtSend(event)) pressed();
     },
     settled: () => new Promise((resolve) => (TELLS_PRESS ? resolve() : void setTimeout(resolve, SOON_MS + LOOK_MS + 50))),
     now,
@@ -305,12 +329,10 @@ function maybePressed(iframe: HTMLIFrameElement): void {
 }
 
 /**
- * Settles at the person's first press in the frame of `presses`, which runs `app`, or in the app anywhere else (another
- * tab, another window; or their yes to Alto's question, sandbox.ts), and keeps it. Rejects with `signal`'s reason.
+ * Settles at the person's first press in the frame of `presses`, which runs `app`, or in the app anywhere else.
+ * A shown file has no `presses` here and learns when its app starts elsewhere.
  */
-export function firstPress(presses: FramePresses, app: Pick<InstalledApp, "id">, signal: AbortSignal): Promise<void> {
-  // Kept first: what waited reads the record.
-  const here = presses.next(signal).then(() => pressedInAlto(app.id, true).catch(() => {}));
+export function firstPress(presses: FramePresses | undefined, app: Pick<InstalledApp, "id">, signal: AbortSignal): Promise<void> {
   const elsewhere = new Promise<void>((resolve) => {
     const look = () =>
       void getApp(app.id).then((now) => {
@@ -321,6 +343,9 @@ export function firstPress(presses: FramePresses, app: Pick<InstalledApp, "id">,
     // Pressed since the caller read the record.
     look();
   });
+  if (!presses) return elsewhere;
+  // Kept first: what waited reads the record.
+  const here = presses.next(signal).then(() => pressedInAlto(app.id).catch(() => {}));
   return Promise.race([here, elsewhere]);
 }
 

@@ -18,7 +18,7 @@ const CLAIM_MS = 15 * 60_000;
 /**
  * Why a release doesn't go out. `why` is "older" when the Store has newer code already: nothing to do. "busy": another
  * release is under way, so try again later; the Board's script answers it with an exit code of its own
- * (assistant-ui/inbox apps/board/scripts/publish.mjs), app-publish.mjs exits 1 and its job tries again.
+ * (assistant-ui/inbox apps/inbox/scripts/publish.mjs), app-publish.mjs exits 1 and its job tries again.
  */
 export class NotReleased extends Error {
   constructor(message, why) {

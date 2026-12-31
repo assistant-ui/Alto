@@ -3,6 +3,7 @@ import { Copy, Download, Pencil, Trash2 } from "lucide-react";
 import { type ReactNode } from "react";
 import { formatSize } from "alto-ui/files";
 import { asText, imageType, imageUrl } from "../shared/content";
+import { isTarget } from "../shared/git";
 import { highlight } from "alto-ui/highlight";
 import { beside } from "../shared/versions";
 import { Boundary } from "alto-ui/boundary";
@@ -11,16 +12,16 @@ import { shortcutKey } from "alto-ui/keys";
 import { codeKey } from "alto-ui/use-code-text";
 import { plural } from "./ui";
 import { BranchPicker } from "./branch-picker";
-import { bytesOf, changes, countEdit, put, stage, stageText, undo } from "./changes";
-import { baseName, head, parentDir, statusOf } from "./committed";
+import { baseOf, bytesOf, changes, countEdit, put, stageDelete, stageText, undo } from "./changes";
+import { baseName, committed, head, parentDir, statusOf } from "./committed";
 import { Crumbs } from "./crumbs";
 import { download } from "./import-export";
-import { began, keepEdit, keptEdit } from "./kept-edits";
+import { began, type Began, keepEdit, leftEdit, takeOther } from "./kept-edits";
 import { LatestLine } from "./latest-line";
 import { isMarkdown, Markdown } from "./markdown-view";
 import { openPath } from "./navigation";
 import { render } from "./render";
-import { copy, fail } from "./say";
+import { copy, fail, say } from "./say";
 import { branch, canWrite, editing, raw, setEditing, setRaw, setSource, source, type Status } from "./state";
 import { BADGE, Box, BOX_BODY, Dot, Empty, Grow, IconButton, Marks, META, NOTE, PAGE, STATUS_BADGE, TOOLBAR } from "./ui";
 
@@ -94,10 +95,17 @@ export function Editor({
   );
 }
 
+/** What says that `p`, with `data`, is a symbolic link, if it is one there. */
+export const linkNote = (there: Awaited<ReturnType<typeof committed>>, p: string, data: Uint8Array | null | undefined) =>
+  data &&
+  there.get(baseName(p))?.mode === "120000" && (
+    <Marks>{isTarget(data) ? "This is a symbolic link. Its text is the path it goes to." : "This was a symbolic link. Your text isn't a path, so it will be committed as a file."}</Marks>
+  );
+
 export async function fileView(p: string): Promise<ReactNode> {
   const at = head;
   // Both read `head` at once: it may be another by the first answer.
-  const [st, data] = await Promise.all([statusOf(p), bytesOf(p)]);
+  const [st, data, there, base] = await Promise.all([statusOf(p), bytesOf(p), committed(parentDir(p)), baseOf(at, p)]);
   return (
     <div className={PAGE}>
       <div className={TOOLBAR}>
@@ -118,7 +126,7 @@ export async function fileView(p: string): Promise<ReactNode> {
               }
             />
           )}
-          {await fileBox(at, p, data, st)}
+          {await fileBox(at, p, data, base, st, linkNote(there, p, data))}
         </>
       )}
     </div>
@@ -127,7 +135,7 @@ export async function fileView(p: string): Promise<ReactNode> {
 
 export const Editing = ({ children }: { children: ReactNode }) => <span className="flex items-center gap-2 text-muted-foreground [&_svg]:size-4">{children}</span>;
 
-async function fileBox(at: string | undefined, p: string, data: Uint8Array | null, st: Status | undefined): Promise<ReactNode> {
+async function fileBox(at: string | undefined, p: string, data: Uint8Array | null, base: Began["base"], st: Status | undefined, link: ReactNode): Promise<ReactNode> {
   if (data === null)
     return (
       <Box
@@ -149,21 +157,22 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
   /** The branch this editor is of: another may be picked while it is still there. */
   const on = branch;
   // An edit left open when Alto put the tab to sleep (or the page went): its editor again, with what was typed.
-  const left = keptEdit(p);
-  if (text !== undefined && left && canWrite) setEditing(true);
+  const { left, other } = canWrite ? await leftEdit(on, p) : {};
+  if (text !== undefined && left && branch === on) setEditing(true);
   if (text !== undefined && editing) {
     let area: HTMLTextAreaElement | null = null;
-    const from = () => (area && began.get(area)?.path === p ? began.get(area)!.text : text.replace(/\r\n?/g, "\n"));
+    const opened: Began = left ? { was: left.was, base: left.base } : { was: text.replace(/\r\n?/g, "\n"), base };
+    const from = () => (area && began.get(area)?.path === p ? began.get(area)! : opened);
     const done = async (value: string) => {
       // Back at the text it began from (a text box reads CRLF as LF): nothing to stage, and a save still finishing
       // stages nothing either, as with Cancel; a draft another window kept meanwhile stands. A later edit came first: it stands.
-      if (value === from()) countEdit();
+      if (value === from().was) countEdit();
       else {
         // Theirs from another window or device, come in while this was typed: it stays, beside this one.
         const other = changes.get(p);
         const its = other && new TextDecoder().decode(other).replace(/\r\n?/g, "\n");
-        if (other && its !== from() && its !== value) put(beside(p, "other device", changes), other, null);
-        if (!(await stageText(at, p, value, data))) return;
+        if (other && its !== from().was && its !== value) put(beside(p, "other device", changes), other, null);
+        if (!(await stageText(at, p, value, data, from()))) return;
       }
       keepEdit(on, p);
       setEditing(false);
@@ -191,17 +200,18 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
           </>
         }
       >
+        {link}
         {hasMarks(left?.text ?? text) && <Marks>{"This has hidden characters that change the order it reads in. They can't be shown while you edit it."}</Marks>}
         <Editor
           name={p}
           ref={(e) => {
             area = e;
-            if (e && began.get(e)?.path !== p) began.set(e, { path: p, text: left?.was ?? text.replace(/\r\n?/g, "\n") });
+            if (e && began.get(e)?.path !== p) began.set(e, { path: p, ...opened });
           }}
           text={left?.text ?? text}
           label={showMarks(`Edit ${p}`)}
           onDone={(value) => done(value).catch(fail)}
-          onInput={(value) => keepEdit(on, p, { was: from(), text: value })}
+          onInput={(value) => keepEdit(on, p, { was: from().was, base: from().base, text: value })}
         />
       </Box>
     );
@@ -211,10 +221,11 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
   const lines = text ? codeLines(text) : [];
   const loc = lines.filter((l) => l.trim()).length;
   const remove = async () => {
+    const seen = changes.get(p);
     // Restore brings back what is committed, not these.
-    if (changes.has(p) && !(await confirm({ title: `Delete ${showMarks(baseName(p))}?`, text: "It has changes you haven't committed. Those can't be brought back.", action: "Delete" }))) return;
-    await stage(at, p, null);
-    if (st === "added") return openPath(parentDir(p), false);
+    if (seen !== undefined && !(await confirm({ title: `Delete ${showMarks(baseName(p))}?`, text: "It has changes you haven't committed. Those can't be brought back.", action: "Delete" }))) return;
+    if (!(await stageDelete(at, p, seen))) say(`Not deleted: ${baseName(p)} was changed in another window meanwhile.`);
+    else if (st === "added") return openPath(parentDir(p), false);
     await render();
   };
   let body: ReactNode;
@@ -276,6 +287,15 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
         </>
       }
     >
+      {link}
+      {text !== undefined && other && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-foreground/[0.06] px-4 py-2">
+          <span className={NOTE}>{other === "open" ? "Another window has an unfinished edit of this file." : "There is another unfinished edit of this file."}</span>
+          <Button variant="outline" size="sm" onClick={() => void takeOther(on, p).then((took) => (took && setEditing(true), render())).catch(fail)}>
+            Open it
+          </Button>
+        </div>
+      )}
       {show && hasMarks(text!) && (!md || source) && <Marks />}
       <Boundary of={body}>{body}</Boundary>
     </Box>

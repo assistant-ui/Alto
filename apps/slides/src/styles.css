@@ -2,6 +2,7 @@
 @import "alto-ui/styles.css";
 @import "alto-ui/kit/shared.css";
 @import "alto-ui/kit/notice.css";
+@import "alto-ui/kit/toasts.css";
 
 /*
  * A slide: 16:9, its type sized to its own width (cqw), so a thumbnail, the editor's preview and the full frame show
@@ -52,6 +53,19 @@
 }
 .slide .prose :is(li + li, li > ul, li > ol) {
   margin-top: 0.25em;
+}
+.slide .prose input[type="checkbox"] {
+  width: 0.8em;
+  height: 0.8em;
+  margin: 0 0.4em 0 0;
+  vertical-align: -0.05em;
+}
+/* A to-do's box stands where a bullet does. */
+.slide .prose li:has(> input[type="checkbox"]) {
+  margin-left: 0;
+}
+.slide .prose li > input[type="checkbox"] {
+  margin-left: -1.2em;
 }
 .slide .prose pre {
   font-size: 0.68em;

@@ -215,9 +215,9 @@ const listAll = (query: Record<string, unknown>) =>
     // query chose (an item parked since is still the row listed as new), and a text replaced since stays cut.
     return Promise.all(
       items.map(async (i) => {
-        if ([...i.text].length >= i.size) return i;
+        if (i.rest === undefined) return i;
         const whole = await wholeOf(client, i.id);
-        return whole && whole.size === i.size && whole.updated === i.updated ? { ...i, text: whole.text } : i;
+        return whole && whole.size === i.size && whole.updated === i.updated ? { ...i, text: whole.text, rest: undefined } : i;
       }),
     );
   });
@@ -233,17 +233,14 @@ async function wholeOf(client: Client, id: string): Promise<Listed | undefined> 
     const item = await read();
     if (!item) return undefined;
     let changed = false;
-    // size and from count characters as SQLite does: code points.
-    for (let got = [...item.text].length; got < item.size; ) {
-      const rest = await read(got);
-      if (rest && !same(rest, item)) {
+    while (item.rest !== undefined) {
+      const part = await read(item.rest);
+      if (part && !same(part, item)) {
         changed = true;
         break;
       }
-      const more = rest ? [...rest.text].length : 0;
-      if (!more) break;
-      item.text += rest!.text;
-      got += more;
+      item.text += part?.text ?? "";
+      item.rest = part?.rest;
     }
     if (!changed) return item;
   }

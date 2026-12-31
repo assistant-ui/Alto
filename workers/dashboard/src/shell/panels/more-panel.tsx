@@ -220,6 +220,13 @@ function HomeChoices({ earlier: wanted }: { earlier?: boolean }) {
     return onAppsChanged(read);
   }, []);
   const back = useRef<HTMLButtonElement>(null);
+  // The two Homes trade places at each press, so a double click, or Enter held down, would undo the first.
+  const pressed = useRef(-Infinity);
+  const goBack = (at: number) => {
+    const again = at - pressed.current < 1000;
+    pressed.current = at;
+    if (!again) void restoreEarlier().catch(failed);
+  };
   useEffect(() => {
     if (wanted) back.current?.focus();
   }, [wanted, earlier]);
@@ -256,7 +263,7 @@ function HomeChoices({ earlier: wanted }: { earlier?: boolean }) {
         />
       )}
       {earlier && (
-        <Button ref={back} outlined onClick={() => void restoreEarlier().catch(failed)}>
+        <Button ref={back} outlined onClick={(e) => goBack(e.timeStamp)}>
           Use earlier Home on all devices
         </Button>
       )}

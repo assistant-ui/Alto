@@ -55,6 +55,8 @@ import { dropOld, hereOld, idOf, listOld, mayDrop, moveOld, originalHere, readOl
 import { inAccount, keepOriginal, originalFile, originalHas, originalOf, placeFor, type Found } from "./original";
 
 const newId = () => crypto.randomUUID();
+/** The end of an answer whose page closed. */
+const CLOSED: Stop = { code: "closed", message: "Chat closed before this was answered." };
 type Answer = Extract<Message, { from: "assistant" }>;
 type Step = Extract<Part, { type: "step" }>;
 
@@ -385,12 +387,15 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     // One write at a time, the newest last; a failed one is made up for by the next, and the last one says so.
     let writing: Promise<unknown> = Promise.resolve();
     const write = (extra: Partial<Answer>) => (writing = writing.catch(() => {}).then(() => save(chat, message(extra), how)));
+    let saving = 0;
     // Written again somewhere else, that one stays: this one needn't go on.
-    const step = () => void write({ going: DEVICE }).catch((e: unknown) => refusedAs(e) === "changed" && stop.abort());
+    const step = () => (saving++, void write({ going: DEVICE }).catch((e: unknown) => (refusedAs(e) === "changed" ? stop.abort() : refusedAs(e) === "gone" && clearInterval(beat))).finally(() => saving--));
     show();
     // So another page here knows that this one answers.
     const done = hold(chat);
     step();
+    // One step can take longer than QUIET_MS: another device hears that this one is still at it. Never behind another save, as the last one waits for all.
+    const beat = setInterval(() => saving || stop.signal.aborted || step(), QUIET_MS / 2);
     const work = {
       made: about ?? now.current.state.chats.find((c) => c.id === chat)?.made,
       make(made: { id: string; name: string }) {
@@ -408,7 +413,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       // read in files, this one has read too.
       await tellLinked(chat, messages);
       await answer({
-        chat, turn, messages, model, work, file, front: inFront(now.current.front), signal: stop.signal,
+        chat, turn, id, messages, model, work, file, front: inFront(now.current.front), signal: stop.signal,
         tell: (next) => {
           progress = next;
           show();
@@ -417,6 +422,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       });
     } catch (e) {
       ended = stop.signal.aborted ? { code: "stopped", message: "Stopped." } : { code: e instanceof CloudError ? e.code : "error", message: errorText(e) };
+    } finally {
+      clearInterval(beat);
     }
     const last = message(ended ? { stop: ended } : {});
     put(chat, last);
@@ -462,29 +469,54 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     }
     return undefined;
   }
-  /** Sends a message, with what is `quoted` in it. One that can't be sent is back in its box, but for the quote, and this says false. */
-  async function ask(text: string, own: Attached[] = [], quoted: Attached[] = [], early?: Early): Promise<boolean> {
+  /** Where a message goes, and its answer's turn: right at the press. */
+  function outgoing(early?: Early) {
     const box = fresh ? "new" : open!;
     const again = sentFrom(box);
     const { id, chat } = again ?? { id: newId(), chat: early?.chat ?? (fresh ? newId() : open!) };
+    return { id, chat, box, again: !!again, turn: early?.chat === chat ? early.turn : asking(chat) };
+  }
+  /** Sends a message, with what is `quoted` in it. One that can't be sent is back in its box, but for the quote, and this says false. */
+  const ask = (text: string, own: Attached[], quoted: Attached[], early: Early | undefined): Promise<boolean> => {
+    const next = outgoing(early);
+    return deliver(next, text, own, quoted, () => {
+      putBack(next.box, text, own);
+      startAgain(next.box);
+      // Where it couldn't be read or saved, that is said already.
+      setToasts((all) => all !== toasts && all.some((t) => t.problem) ? all : [{ id: Date.now(), text: "This conversation changed since you wrote. Your message is still in the box: read what is new, then send it.", problem: true, unsent: true }]);
+    });
+  };
+  /**
+   * All that a message waits for is in here, after its note: should the page close meanwhile, its words are back in the box.
+   * `changed`: the last answer couldn't be ended, so nothing was sent.
+   */
+  async function deliver(next: ReturnType<typeof outgoing>, text: string, own: Attached[], quoted: Attached[], changed: () => void): Promise<boolean> {
+    const { id, chat, box, again } = next;
     // Until its answer began, or it can't be sent or answered: no page here says meanwhile that it wasn't, or answers it too.
     const sent = hold(id);
+    note(id, { id, box, chat, text, links: own.flatMap(({ name, link }) => (link ? [{ name, link }] : [])) });
     try {
-      return await send(id, chat, box, !!again, early?.chat === chat ? early.turn : asking(chat), text, own, quoted);
+      const seen = unfinished(chat);
+      if (seen && !(await ended(chat, seen))) {
+        changed();
+        note(id, again ? { id, box, chat } : undefined);
+        return false;
+      }
+      return await send(next, text, own, quoted, changed);
     } finally {
       sent();
     }
   }
   /** The message `id` to `chat`; `again`: the account may have it. */
-  async function send(id: string, chat: string, box: string, again: boolean, turn: Asking, text: string, own: Attached[], quoted: Attached[]): Promise<boolean> {
+  async function send({ id, chat, box, again, turn }: ReturnType<typeof outgoing>, text: string, own: Attached[], quoted: Attached[], changed: () => void): Promise<boolean> {
     const files = [...own, ...quoted];
     const before: Held = held[chat] ?? { messages: [], rev: 0 };
     const message: Message = { id, from: "person", text, ...(files.length && { files }) };
-    note(id, { id, box, chat, text, links: own.flatMap(({ name, link }) => (link ? [{ name, link }] : [])) });
     const was = before.messages.find((m) => m.id === id);
     let messages = [...before.messages, message];
     put(chat, message);
-    go(chat);
+    // Not back to the one they were in at the press: they may have gone to another since.
+    if (chat !== open) go(chat);
     let rev: number;
     try {
       rev = await save(chat, message);
@@ -494,7 +526,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       if (refusedAs(e) === "went-on") {
         // What is there under this name stays, and this is a message of its own.
         note(id);
-        return ask(text, own, quoted);
+        return deliver(outgoing(), text, own, quoted, changed);
       }
       if (refusedAs(e) === "gone") {
         // Deleted somewhere else since: the words are kept for a new conversation.
@@ -544,22 +576,74 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     void run(chat, messages, newId(), turn, made);
     return true;
   }
-  /** The last answer again, in its place; or one where a page closed before there was any. */
-  const retry = async () => {
-    const early = needsKey ? await beforehand() : undefined;
-    if (needsKey && !early) return;
-    const turn = early?.turn ?? asking(open!);
-    const was = JSON.stringify(shown!.messages.at(-1));
+  const askingKey = useRef(false);
+  /** Asks for an answer by a button, with what `beforehand` gives while no AI key is there. Where the person says no, nothing is asked, and a second press meanwhile does nothing. */
+  const withKey = async (then: (early: Early | undefined, seen: Message | undefined) => unknown) => {
+    // Before the dialog: what comes in while it is open, the person didn't mean.
+    const seen = shown?.messages.at(-1);
+    if (!needsKey) return then(undefined, seen);
+    if (askingKey.current) return;
+    askingKey.current = true;
+    const early = await beforehand().finally(() => (askingKey.current = false));
+    if (early) return then(early, seen);
+  };
+  const deleted = () => problem(new Error("That conversation was deleted since."));
+  /** The conversation as the account has it now; undefined where its last message is being answered, or isn't `seen` any more: the one the person had before them at the press. */
+  const lastSeen = async (seen: Message | undefined) => {
+    const was = JSON.stringify(seen);
     const all = (await read(open!, head?.rev ?? 0).catch(problem))?.messages;
     const last = all?.at(-1);
+    if (all && !last) {
+      setHeld(({ [open!]: _, ...rest }) => rest);
+      return void deleted();
+    }
     // The page that sends it answers it, or does already.
     if (last && (await isBusy(open!, last.id))) return;
     // Another device went on with it meanwhile, or finished that answer: now it shows, and nothing is written over it.
     if (!all || !last || JSON.stringify(last) !== was) return;
+    return all;
+  };
+  /** The last answer in `chat`, where that isn't finished. */
+  const unfinished = (chat: string): Answer | undefined => {
+    const last = chat === open ? now.current.held[chat]?.messages.at(-1) : undefined;
+    return last?.from === "assistant" && last.going ? last : undefined;
+  };
+  /** Before anything is sent to `chat`: `seen`, its unfinished last answer, is ended, so that a device still writing it stops, and no two do the same. False: it changed meanwhile, or can't be ended. */
+  async function ended(chat: string, seen: Answer): Promise<boolean> {
+    const last = (await lastSeen(seen))?.at(-1);
+    if (last?.from !== "assistant") return false;
+    const { going, ...answer } = last;
+    const stop: Stop = going === DEVICE || Date.now() - (head?.at ?? 0) > QUIET_MS ? CLOSED : { code: "stopped", message: "Stopped." };
+    const closed = { ...answer, stop };
+    try {
+      await save(chat, closed, { run: newId(), over: markOf(last) });
+    } catch (e) {
+      if (refusedAs(e) === "changed") setHeld((all) => (all[chat] ? { ...all, [chat]: { ...all[chat], rev: -1 } } : all));
+      else problem(e);
+      return false;
+    }
+    put(chat, closed);
+    return true;
+  }
+  /** The last answer again, in its place; or one where a page closed before there was any. `seen`: the last message at the press. */
+  const retry = async (early: Early | undefined, seen: Message | undefined) => {
+    const turn = early?.turn ?? asking(open!);
+    const all = await lastSeen(seen);
+    if (!all) return;
+    const last = all.at(-1)!;
     const before = last.from === "assistant" ? all.slice(0, -1) : all;
     if (last.from === "assistant") setHeld((h) => ({ ...h, [open!]: { ...h[open!]!, messages: before } }));
     if (last.from === "assistant") void run(open!, before, last.id, turn, head?.made, last);
     else void run(open!, before, newId(), turn, head?.made);
+  };
+  /** Goes on from the last answer, `seen` at the press. */
+  const goOn = async (early: Early | undefined, seen: Message | undefined) => {
+    // Alto asked for the key meanwhile, and another device deleted the conversation or went on with it: now that shows.
+    const held = now.current.held[open!];
+    if (!held) return deleted();
+    if (JSON.stringify(held.messages.at(-1)) !== JSON.stringify(seen)) return;
+    // They typed nothing, so nothing goes back to the box.
+    return deliver(outgoing(early), "Go on", [], [], () => {});
   };
 
   async function remove(chat: Head) {
@@ -1000,7 +1084,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
               onLink={(link) => (link.kind !== "chat" ? void alto.openExternal(link.to).catch(problem) : loading || state.chats.some((c) => c.id === link.to) ? go(link.to) : setToasts([{ id: Date.now(), text: "That conversation was deleted." }]))}
               at={head?.at ?? Date.now()}
               canEdit={canEdit}
-              onRetry={() => void retry()}
+              onRetry={() => void withKey(retry)}
+              onGoOn={() => void withKey(goOn)}
               onReload={() => (setHeld((all) => ({ ...all, [open!]: { ...all[open!]!, rev: -1, failed: undefined } })), setAgain((n) => n + 1))}
             />
           )}
@@ -1312,7 +1397,7 @@ const ThreadWait = () => (
   </div>
 );
 
-function Thread({ chat, held, original, running, made, onProblem, onLink, at, past, canEdit, onRetry, onReload }: { /** It moved here, and what was cut can be had whole. */ original?: Original; /** It is only read: nothing is being answered in it. */ past?: boolean; chat: string; held?: Held; running?: Run; /** The app it is about. */ made?: Made; onProblem?: (e: unknown) => void; onLink?: (link: Linked) => void; at: number; canEdit: boolean; onRetry: () => void; onReload: () => void }) {
+function Thread({ chat, held, original, running, made, onProblem, onLink, at, past, canEdit, onRetry, onGoOn, onReload }: { /** It moved here, and what was cut can be had whole. */ original?: Original; /** It is only read: nothing is being answered in it. */ past?: boolean; chat: string; held?: Held; running?: Run; /** The app it is about. */ made?: Made; onProblem?: (e: unknown) => void; onLink?: (link: Linked) => void; at: number; canEdit: boolean; onRetry: () => void; onGoOn?: () => void; onReload: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   // The newest words stay in view until the person scrolls away from them.
   const foot = useFoot(box, 60);
@@ -1344,19 +1429,22 @@ function Thread({ chat, held, original, running, made, onProblem, onLink, at, pa
     return () => ((gone = true), clearInterval(timer));
   }, [open, going, chat, at]);
   // The app is under the newest answer that changed it, once that is done.
-  const changed = made && messages.filter((m) => m.from === "assistant" && (!m.going || quiet) && m.parts.some((p) => p.type === "step" && p.error === undefined && CHANGES.has(p.name))).at(-1)?.id;
+  const changed = made && messages.filter((m) => m.from === "assistant" && (!m.going || quiet || m !== last) && m.parts.some((p) => p.type === "step" && p.error === undefined && CHANGES.has(p.name))).at(-1)?.id;
+  // Trying again would repeat what the assistant already did.
+  const goOn = canEdit && last?.from === "assistant" && (last.stop?.code === "cut" || last.parts.some((p) => p.type === "step" && p.error === undefined)) ? onGoOn : undefined;
   return (
     <div className="chat-scroll" ref={box} {...foot.handlers}>
       {!held && <span className="sr-only" role="status">Opening the conversation</span>}
       <SkeletonReveal loading={!held} skeleton={<ThreadWait />}>
-        {held && <ol className="chat-messages" aria-label="Messages">
+        {held && <div role="log" aria-label="Messages"><ol className="chat-messages">
           {held.failed && <li><Notice tone="problem" title="This conversation can't be read" action={{ label: "Try again", run: onReload }}>{held.failed}</Notice></li>}
           {messages.map((m) => (m.from === "person" ? <Asked key={m.id} message={m} original={original?.has.has(m.id) ? original : undefined} onLink={onLink} /> : running && m.id === last?.id && m.going ? null : <Answered key={m.id} parts={m.parts} whole={original?.has.has(m.id) && !m.again ? () => original.of(m.id) : undefined} model={m.model} onAgain={canEdit && !running && m.id === last?.id && !m.going && !m.stop ? onRetry : undefined}>{m.id === changed && <App made={made!} rev={held.rev} onProblem={onProblem!} />}</Answered>))}
           {running && <Answered parts={running.now.parts} doing={running.now.doing} live />}
           {going && !quiet && <li><ShimmerText>{going === DEVICE ? "Answering in another window" : "Answering on another device"}</ShimmerText></li>}
-          {!running && last?.from === "assistant" && last.stop && <li><Why stop={last.stop} onRetry={canEdit ? onRetry : undefined} /></li>}
-          {quiet && <li><Why stop={{ code: "closed", message: "Chat closed before this was answered." }} onRetry={canEdit ? onRetry : undefined} /></li>}
-        </ol>}
+          {/* A notice is read out by itself, once. */}
+          {!running && last?.from === "assistant" && last.stop && <li aria-live="off"><Why stop={last.stop} onRetry={canEdit ? onRetry : undefined} onGoOn={goOn} /></li>}
+          {quiet && <li aria-live="off"><Why stop={CLOSED} onRetry={canEdit ? onRetry : undefined} onGoOn={goOn} /></li>}
+        </ol></div>}
       </SkeletonReveal>
     </div>
   );
@@ -1523,7 +1611,8 @@ function Answered({ parts, whole, doing, model, live, onAgain, children }: { /**
   }
   const lastText = parts[parts.length - 1]?.type === "text";
   return (
-    <li className="chat-answer">
+    // Read out once it is whole, in an item of its own: until then only what it is doing is.
+    <li className="chat-answer" aria-live={live ? "off" : undefined}>
       {groups.map((group, i) => {
         const [first] = group;
         if (first!.type === "text") return <p key={i}>{first!.text}</p>;
@@ -1532,7 +1621,7 @@ function Answered({ parts, whole, doing, model, live, onAgain, children }: { /**
         const over = !live || i < groups.length - 1;
         return <Trace key={i}>{over && steps.length > 2 ? <TraceStep icon={AiMagicIcon} title={`Took ${steps.length} steps`}><Trace>{steps}</Trace></TraceStep> : steps}</Trace>;
       })}
-      {live && (doing ? <Trace><TraceStep icon={tool(doing)[0]} title={tool(doing)[1]} status="running" /></Trace> : !lastText && <span role="status"><ShimmerText>Thinking</ShimmerText></span>)}
+      {live && (doing || !lastText) && <div role="status">{doing ? <Trace><TraceStep icon={tool(doing)[0]} title={tool(doing)[1]} status="running" /></Trace> : <ShimmerText>Thinking</ShimmerText>}</div>}
       {model && <small>Answered by {model}, not the model you picked.{!/claude/.test(model) ? "" : " ChatGPT's models need the AI Gateway app."}</small>}
       {children}
       {!live && <Under parts={parts} onAgain={onAgain} />}
@@ -1540,10 +1629,12 @@ function Answered({ parts, whole, doing, model, live, onAgain, children }: { /**
   );
 }
 
-/** Why there is no answer, or not the whole of one, and what to do about it. */
-function Why({ stop, onRetry }: { stop: Stop; onRetry?: () => void }) {
+/** Why there is no answer, or not the whole of one, and what to do about it. `onGoOn`: there is something to go on from, which trying again would do a second time. */
+function Why({ stop, onRetry, onGoOn }: { stop: Stop; onRetry?: () => void; onGoOn?: () => void }) {
   const again = onRetry && { label: "Try again", run: onRetry };
-  if (stop.code === "stopped") return <Notice title="Stopped" action={again} />;
+  const ways = again && [...(onGoOn ? [{ label: "Go on", run: onGoOn }] : []), again];
+  if (stop.code === "stopped") return <Notice title="Stopped" action={ways} />;
+  if (stop.code === "cut") return <Notice title={stop.message} action={ways} />;
   const has = /refused|gateway/i.test(stop.message);
   if (stop.code === "not-configured")
     return (
@@ -1563,7 +1654,7 @@ function Why({ stop, onRetry }: { stop: Stop; onRetry?: () => void }) {
         <p className="chat-ways"><button type="button" className="outline-btn" onClick={() => void alto.openSettings().catch(() => {})}>Open Settings</button></p>
       </Notice>
     );
-  return <Notice tone={stop.code === "closed" ? undefined : "problem"} title={stop.code === "closed" ? "No answer yet" : "Chat couldn't answer"} action={again}>{stop.message}</Notice>;
+  return <Notice tone={stop.code === "closed" ? undefined : "problem"} title={stop.code === "closed" ? "No answer yet" : "Chat couldn't answer"} action={ways}>{stop.message}</Notice>;
 }
 
 /** Alto itself, whose own pages (Home, Explore) come as an app does (AssistantContext.app). */
@@ -1671,7 +1762,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
   needsKey?: boolean;
   onBefore: (alone?: string) => Promise<Early | undefined>;
   /** False where it couldn't be sent, and is back in its box: which may not be this one, as a first message opens its conversation. */
-  onSend: (text: string, files: Attached[], quoted: Attached[], early?: Early) => Promise<boolean>;
+  onSend: (text: string, files: Attached[], quoted: Attached[], early: Early | undefined) => Promise<boolean>;
   onStop: () => void;
   onProblem: (e: unknown) => void;
   /** The kit's dictate's, before the page starts again for the microphone: a file in a box is unsent, and an answer being written is `answering`. */

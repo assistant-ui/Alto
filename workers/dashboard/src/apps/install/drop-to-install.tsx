@@ -7,6 +7,7 @@ import { tabAt } from "../../shell/tabs/navigation/addresses";
 import { openAt, useShowing } from "../../shell/tabs/opening";
 import { consumeLaunchQueue } from "../../shell/pwa";
 import { failed, say } from "../../shell/panels/say";
+import { stillHere } from "../../shell/tabs/navigation/still-here";
 
 const INSTALL_FILES = "alto:install-files";
 
@@ -93,28 +94,30 @@ export function DropToInstall() {
   here.current = key;
 
   useEffect(() => {
-    // dragstart fires only for a drag from this page; dragend, wherever it was dropped or if it was cancelled.
-    let inside = false;
+    // dragstart fires only for a drag from this page; dragend, wherever it was dropped or if it was cancelled, but not
+    // here once what was dragged has left the page.
+    let from: Node | undefined;
+    const inside = () => !!from?.isConnected;
     const clear = () => {
       depth.current = 0;
       setDragging(false);
     };
-    const onStart = () => {
-      inside = true;
+    const onStart = (e: DragEvent) => {
+      from = e.target as Node;
       clear();
     };
     const onEnd = () => {
-      inside = false;
+      from = undefined;
       clear();
     };
     const onEnter = (e: DragEvent) => {
-      if (inside || !hasFiles(e)) return;
+      if (inside() || !hasFiles(e)) return;
       e.preventDefault();
       depth.current++;
       setDragging(true);
     };
     const onOver = (e: DragEvent) => {
-      if (inside || !hasFiles(e)) return;
+      if (inside() || !hasFiles(e)) return;
       e.preventDefault();
       e.dataTransfer!.dropEffect = "copy";
     };
@@ -133,7 +136,7 @@ export function DropToInstall() {
         setKeyFiles(keys);
         return opens;
       }
-      const at = window.location.pathname;
+      const still = stillHere("pathname");
       const added: string[] = [];
       const here: string[] = [];
       const problems: string[] = [];
@@ -145,7 +148,7 @@ export function DropToInstall() {
             if (older) say(problems[0]!);
             const id = await openApp(app.id);
             // Not over a person who went elsewhere meanwhile.
-            if (!id || window.location.pathname !== at) return false;
+            if (!id || !still()) return false;
             openAt({ id }, navigate);
             return true;
           }
@@ -155,7 +158,7 @@ export function DropToInstall() {
           problems.push(files.length === 1 ? why : `${file.name}: ${why}`);
         }
       }
-      if (added.length + here.length && window.location.pathname === at) navigate("/");
+      if (added.length + here.length && still()) navigate("/");
       // One message, as a second would take the first one's place.
       const said = [
         added.length ? `Added ${added.join(", ")}` : "",
@@ -178,7 +181,7 @@ export function DropToInstall() {
     };
     const onDrop = (e: DragEvent) => {
       clear();
-      if (inside || !hasFiles(e)) return;
+      if (inside() || !hasFiles(e)) return;
       if (e.defaultPrevented) return;
       e.preventDefault();
       const files = [...(e.dataTransfer?.files ?? [])];

@@ -23,6 +23,7 @@ import { BOLD_ITALIC_STAR, BOLD_STAR, CHECK_LIST, CODE, HEADING, HIGHLIGHT, INLI
 import { $createHeadingNode, $createQuoteNode, $isHeadingNode, $isQuoteNode, HeadingNode, QuoteNode, registerRichText } from "@lexical/rich-text";
 import { $patchStyleText } from "@lexical/selection";
 import { composing, escapes, shortcutKey } from "alto-ui/keys";
+import { type Gap, gapAfter, gapIndex, gapKey, gapOf } from "alto-ui/gap";
 import { carryCaret } from "alto-ui/lay-blocks";
 import {
   $addUpdateTag,
@@ -47,10 +48,14 @@ import {
   COMMAND_PRIORITY_HIGH,
   createEditor,
   DecoratorNode,
+  DELETE_CHARACTER_COMMAND,
+  DELETE_LINE_COMMAND,
+  DELETE_WORD_COMMAND,
   DROP_COMMAND,
   ElementNode,
   FORMAT_TEXT_COMMAND,
   INDENT_CONTENT_COMMAND,
+  INSERT_PARAGRAPH_COMMAND,
   isBlockDomNode,
   mergeRegister,
   OUTDENT_CONTENT_COMMAND,
@@ -72,8 +77,8 @@ import {
   type TextFormatType,
 } from "lexical";
 import { withoutBom } from "../../shared/bom";
-import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, readEdit, same, sameLook, SOLIDS, tableText, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
-import { fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
+import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, numbered, readEdit, same, sameLook, SOLIDS, startOf, tableApart, tableText, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
+import { firstNumbers, fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
 import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "../shared/inline";
 
 /** A place in the page: how far into a block's text. */
@@ -95,6 +100,8 @@ const START: Block = { id: "start", kind: "text", text: "" };
 const REMOTE = "pages-remote";
 /** An update that takes back a change, or makes it again: it is sent, and not remembered as a change of its own. */
 const UNDOING = "pages-undo";
+/** Only this update can use the selection noted by #paragraph, even if Lexical discards it without a draw. */
+const PARAGRAPH = "pages-paragraph";
 
 /** Our marks, as Lexical names them. */
 const FORMATS: [Mark, TextFormatType][] = [
@@ -131,7 +138,17 @@ function cellText(cell: HTMLTableCellElement) {
   return text.replace(/ +/g, " ").replace(/ *\n */g, "\n").trim();
 }
 
-/** An HTML table as a table block; one that is too big has no text, and #pasted refuses it. One that only lays out a page is Lexical's, which reads its words. */
+/** Struck words as Markdown is drawn (<del>), and as old pages have them. Of the elements for it, Lexical reads only <s>. */
+const struck = () => ({ conversion: () => ({ node: null, forChild: (child: LexicalNode) => ($isTextNode(child) && !child.hasFormat("strikethrough") ? child.toggleFormat("strikethrough") : child) }) });
+
+/** A list whose every item starts with a checkbox is one of to-dos. Lexical takes it for one by GitHub's classes or by this attribute, and the Markdown app, for one, has neither. */
+function markTodos(list: HTMLElement) {
+  const boxes = [...list.children].map((li) => li.querySelector(":scope > input[type=checkbox]:first-child, :scope > p:first-child > input[type=checkbox]:first-child"));
+  if (boxes.every(Boolean)) boxes.forEach((box, i) => list.children[i]!.setAttribute("aria-checked", String(box!.hasAttribute("checked"))));
+  return null;
+}
+
+/** An HTML table as a table block; one with too many rows or columns has no text (#pasted). One that only lays out a page is Lexical's, which reads its words. */
 function readTable(table: HTMLTableElement) {
   if (table.parentElement?.closest("table") || table.querySelector(":is(td, th) :is(h1, h2, h3, h4, h5, h6, ul, ol, dl, img, table)")) return null;
   // The caption becomes a line above it, with its marks and links. Lexical goes by place through what was pasted, and is at the table's: with nothing put there, the line and then the table are what it reads next.
@@ -174,8 +191,11 @@ class TableNode extends DecoratorNode<null> {
   static getType() {
     return "pages-drawn";
   }
-  static importDOM(): DOMConversionMap<HTMLTableElement> {
-    return { table: () => ({ conversion: readTable }) };
+  static importDOM(): DOMConversionMap<any> {
+    return {
+      table: () => ({ conversion: readTable }),
+      img: (img: HTMLImageElement) => (isInline(img) ? { conversion: () => ({ node: new TableNode("media", img.src) }) } : null),
+    };
   }
   static clone(node: TableNode) {
     return new TableNode(node.__kind, node.__text, node.__key);
@@ -302,16 +322,17 @@ const worded = (b: { kind: Kind }) => !CODES.includes(b.kind) && !SOLIDS.include
 const nothing = (blocks: Loose[]) => blocks.every((b) => worded(b) && !b.text);
 /** The language Lexical's code node has when it is math: how the two kinds of code are told apart in its tree. */
 const MATH = "math";
-const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number } & Look = {}): Loose => ({
+const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number; start?: number } & Look = {}): Loose => ({
   kind,
   text: kind === "divider" ? "" : CODES.includes(kind) || SOLIDS.includes(kind) ? plain(runs) : toMarkdown(runs),
   ...(kind === "todo" && more.checked && { checked: true as const }),
   ...(LISTS.includes(kind) && more.indent ? { indent: Math.min(more.indent, MAX.indent) } : {}),
+  ...(kind === "number" && startOf(more.start) !== undefined && { start: more.start }),
   ...(kind === "callout" && more.color && { color: more.color }),
   ...(kind === "callout" && more.ink && { ink: more.ink }),
   ...(kind === "callout" && more.icon && { icon: more.icon }),
 });
-const made = (id: string, kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number } & Look = {}): Block => ({ id, ...loose(kind, runs, more) });
+const made = (id: string, kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number; start?: number } & Look = {}): Block => ({ id, ...loose(kind, runs, more) });
 const withRuns = (b: Block, runs: Run[]): Block => made(b.id, b.kind, runs, b);
 const retype = (b: Block, kind: Kind): Block => (b.kind === kind ? b : made(b.id, kind, runsOf(b), b));
 const caret = (id: string, at: number): Sel => ({ anchor: { id, at }, focus: { id, at } });
@@ -319,6 +340,8 @@ const samePos = (a: Pos, b: Pos) => a.id === b.id && a.at === b.at;
 
 /** Blocks picked whole, as a copy or a cut carries them beside their Markdown and HTML, which can't say all of what a block is. */
 const COPIED = "application/x-alto-pages";
+/** Beside it, the id of what this device noted of the files copied (PageFiles.note). Not which they are: any site can write a clipboard. */
+const COPIED_FILES = "application/x-alto-pages-files";
 /** The blocks such a copy holds. None in any other, and in one the file wouldn't keep. */
 function copied(data: DataTransfer): Loose[] | undefined {
   try {
@@ -400,8 +423,8 @@ const size = (leaf: LexicalNode) => ($isTextNode(leaf) ? leaf.getTextContentSize
 
 /** The kind a list's rows are. */
 const listKind = (list: ListNode): Kind => (list.getListType() === "number" ? "number" : list.getListType() === "check" ? "todo" : "bullet");
-/** A list's row as a block: its words (`runs`, where they are not all it holds), ticked or not, `depth` steps in. */
-const $row = (item: ListItemNode, kind: Kind, depth: number, runs = $runs(item)): Loose => loose(kind, runs, { checked: !!item.getChecked(), indent: depth });
+/** A list's row as a block: its words (`runs`, where they are not all it holds), ticked or not, `depth` steps in, with the number it has (`start`). */
+const $row = (item: ListItemNode, kind: Kind, depth: number, runs = $runs(item), start?: number): Loose => loose(kind, runs, { checked: !!item.getChecked(), indent: depth, start });
 /** The block a node is that stands by itself. None for a list, which is its rows, and for what is no block. */
 function $blockOf(node: LexicalNode): Loose | undefined {
   if ($isListNode(node)) return undefined;
@@ -452,15 +475,17 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
       continue;
     }
     const type = b.kind === "number" ? "number" : b.kind === "todo" ? "check" : "bullet";
-    // A row is at most one step further in than the list before it reaches.
-    const depth = Math.min(b.indent ?? 0, lists.length);
+    const depth = b.indent ?? 0;
     lists.length = Math.min(lists.length, depth + 1);
     if (lists[depth]?.getListType() !== type) {
-      lists.length = depth;
-      const fresh = $createListNode(type);
-      if (depth) lists[depth - 1]!.append($createListItemNode().append(fresh));
-      else out.push(fresh);
-      lists[depth] = fresh;
+      lists.length = Math.min(lists.length, depth);
+      // A row can be more than one step further in than the one before it: a list for each, as Tab makes them.
+      while (lists.length <= depth) {
+        const fresh = $createListNode(type);
+        if (lists.length) lists.at(-1)!.append($createListItemNode().append(fresh));
+        else out.push(fresh);
+        lists.push(fresh);
+      }
     }
     const item = $createListItemNode(type === "check" ? !!b.checked : undefined).append(...$inline(runsOf(b)));
     lists[depth]!.append(item);
@@ -545,9 +570,17 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
   };
   const list = (node: ListNode, depth: number) => {
     const kind = listKind(node);
+    let n = node.getStart();
     for (const item of node.getChildren()) {
-      if ($isListItemNode(item)) apart(item, (runs) => $row(item, kind, depth, runs), depth, depth + 1);
-      else stand(item, depth);
+      if ($isListItemNode(item)) {
+        // All rows from one item share its number.
+        let gaveRow = false;
+        apart(item, (runs) => {
+          gaveRow = true;
+          return $row(item, kind, depth, runs, n);
+        }, depth, depth + 1);
+        if (gaveRow) n++;
+      } else stand(item, depth);
     }
   };
   for (const node of $outOfLinks(nodes)) {
@@ -555,12 +588,17 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
     else words.push(node);
   }
   line();
-  return out;
+  return firstNumbers(out);
 }
 
-/** How many pictures the HTML of a paste or a drop shows. Lexical reads none of them. An icon is none: a checkbox of Google Docs, an emoji. */
+/** A picture whose bytes are in its address, of a type every browser shows. It is read as a media block that has its address for text, until it goes in (#pasted). */
+const isInline = (img: HTMLImageElement) => /^data:image\/(png|jpeg|gif|webp);base64,./.test(img.src) && !isIcon(img);
+const isIcon = (img: HTMLImageElement) => img.getAttribute("role") === "presentation" || parseFloat(img.getAttribute("width") ?? "") <= 32;
+/** How many pictures the HTML of a paste or a drop shows that don't go in: a web address, or bytes of another type. An icon is none: a checkbox of Google Docs, an emoji. */
 const picturesIn = (html: string) =>
-  [...new DOMParser().parseFromString(html, "text/html").images].filter((img) => img.getAttribute("role") !== "presentation" && !(parseFloat(img.getAttribute("width") ?? "") <= 32)).length;
+  [...new DOMParser().parseFromString(html, "text/html").images].filter((img) => !isIcon(img) && !isInline(img)).length;
+
+const leftOut = (lost: number) => new Error(`${lost > 1 ? `${lost} pictures were left out. Save each` : "A picture was left out. Save it"} as a file and drop it on the page.`);
 
 /** Three dashes and a space make a rule, with the line to go on typing under it. */
 const RULE: ElementTransformer = {
@@ -578,17 +616,28 @@ const RULE: ElementTransformer = {
 
 /** The blocks at a moment and what was selected in them, always both: a selection is a count of characters, right only in these. */
 type Shown = { blocks: Block[]; sel?: Sel };
-/** What is selected in blocks somebody changed since: each end with the words it was in. Undefined where they are gone. */
-function carrySel({ blocks, sel }: Shown, now: Block[]): Sel | undefined {
-  const [anchor, focus] = [sel?.anchor, sel?.focus].map((at) => at && carryCaret(at, blocks.find((b) => b.id === at.id), now, BLOCKS, (b) => plain(runsOf(b))));
-  return anchor && focus ? { anchor, focus } : undefined;
+/**
+ * What is selected in blocks somebody changed since: each end with the words it was in, or else where `near` says.
+ * Undefined where they are gone. A block moved from it, or into it, can put others that weren't selected between the
+ * ends: then only the caret stays.
+ */
+function carrySel({ blocks, sel }: Shown, now: Block[], near: (at: Pos) => Pos | undefined = () => undefined): Sel | undefined {
+  const [anchor, focus] = [sel?.anchor, sel?.focus].map((at) => at && (carryCaret(at, blocks.find((b) => b.id === at.id), now, BLOCKS, (b) => plain(runsOf(b))) ?? near(at)));
+  if (!anchor || !focus) return undefined;
+  const between = (all: Block[], { anchor, focus }: Sel) => {
+    const [first, last] = [anchor, focus].map((at) => all.findIndex((b) => b.id === at.id)).sort((a, b) => a - b);
+    return all.slice(first, last! + 1);
+  };
+  const had = new Set(between(blocks, sel!).map((b) => b.id));
+  const others = between(now, { anchor, focus }).slice(1, -1).filter((b) => !had.has(b.id));
+  return others.some((b) => blocks.some((one) => one.id === b.id)) ? { anchor: focus, focus } : { anchor, focus };
 }
 /** The same moment, had `edit` been made before it. */
 const had = (shown: Shown, edit: Edit): Shown => {
   const blocks = edited(shown.blocks, edit);
   return { blocks, sel: carrySel(shown, blocks) };
 };
-type Step = { before: Shown; after: Shown; group?: string; at: number; /** The assistant's, and not accepted yet: the blocks it put or moved, and those it took out, each with the ones over it, the nearest first. `read`: the edits the person approved since, having read them. */ flag?: { put: string[]; gone: string[][]; read: Edit[] }; /** What it changed beside the blocks: the page's title, icon, tags and so on, as they were and as they became. */ page?: { before: Edit; after: Edit; /** Its files as the page's file had them, where `before` has what was typed in them last too. */ over?: Edit["filesFrom"] } };
+type Step = { before: Shown; after: Shown; words?: Edit["words"]; group?: string; at: number; /** The assistant's, and not accepted yet: the blocks it put or moved, and those it took out, each with the ones over it, the nearest first. `read`: the edits the person approved since, having read them. */ flag?: { turn: string; put: string[]; gone: string[][]; read: Edit[] }; /** What it changed beside the blocks: the page's title, icon, tags and so on, as they were and as they became. */ page?: { before: Edit; after: Edit; /** Its files as the page's file had them, where `before` has what was typed in them last too. */ over?: Edit["filesFrom"] } };
 
 /** A step without what it did to that which `read`, an edit after it, changed too: the person has read what that says now, so it stays. */
 function unread(step: Step, { put = [], remove = [], place: _, from: __, filesFrom: ___, ...page }: Edit): Step {
@@ -636,7 +685,7 @@ function turned({ tags: left, files: held, look: wore, ...from }: Edit, { tags: 
  * What the assistant changed that this person hasn't seen to: the blocks it is in, in runs that follow each other, and
  * the block over each place it took some out of (null: the page's top). With neither, it changed what is beside them. `title`: the page's name or icon too.
  */
-export type Flagged = { runs: string[][]; gaps: (string | null)[]; title: boolean };
+export type Flagged = { answers: number; runs: string[][]; gaps: (string | null)[]; title: boolean };
 
 export interface EditorOptions {
   /** An id for a new block. */
@@ -645,7 +694,13 @@ export interface EditorOptions {
   page(): Page;
   /** The person changed the page: what changed. `undone`: the page before, where it takes back a step beside the blocks or makes it again. */
   onChange(edit: Edit, undone?: Page): void;
-  /** What the person put in the page can't be kept: nothing was drawn. */
+  /** Puts a picture in the page's files, from its data: address: the text of its media block. Throws where it can't be read (atob's DOMException) or kept. */
+  onPicture(src: string): string;
+  /** Files are copied, by their media blocks' texts: the id of what is noted of them, for the clipboard. */
+  onCopyFiles(texts: string[]): string;
+  /** Files come with a paste, and `note`, the id it has for them, if any: the texts of their media blocks here, in the same order. */
+  onPasteFiles(texts: string[], note: string): string[];
+  /** What the person put in the page, or a picture of it, can't be kept: that wasn't drawn. */
   onProblem(error: unknown): void;
   /** What is selected, or the "/" or "@" being typed after, changed. */
   onSelect(): void;
@@ -685,10 +740,11 @@ export class Editor {
   /** The block each row is, by the row's key, and each block's row. */
   #ids = new Map<NodeKey, string>();
   #keys = new Map<string, NodeKey>();
+  /** The number of each block that keeps one (Block.start). Lexical gives a list one for reasons of its own: "5. " typed starts at 1 here. */
+  #starts = new Map<string, number>();
   /**
-   * The file's block each of the editor's was drawn from, while this person hasn't changed it. Lexical writes a block
-   * its own way (a row set in two steps under one that isn't, some other spelling of a mark): the file's is still the
-   * same block.
+   * The file's block each of the editor's was drawn from, while this person hasn't changed it. Lexical may write a
+   * block its own way (some other spelling of a mark): the file's is still the same block.
    */
   #from = new Map<string, Block>();
   /** The one block shown is START, which the file doesn't have yet. */
@@ -701,10 +757,14 @@ export class Editor {
   #last: Sel | undefined;
   /** The marks what is typed next takes, with nothing selected. */
   #marks = 0;
+  /** Says of the update on its way whether it split or joined a paragraph, and where the words went (Edit's `words`). */
+  #words?: (prev: Block[], next: Block[]) => Edit["words"];
   #undo: Step[] = [];
   #redo: Step[] = [];
   /** The rows as #check read them, for the draw that follows. */
   #ready: { blocks: Block[]; ids: Map<NodeKey, string> } | undefined;
+  /** The place of a block that somebody took from under the caret, or of the ones picked (alto-ui/gap), while the caret is still where that left it (`sel`). */
+  #gap?: Gap & { sel?: Sel };
   /** The line made under the blocks picked for what is being pasted (#under). */
   #line?: string;
   readonly #off: () => void;
@@ -717,6 +777,7 @@ export class Editor {
       nodes: [HeadingNode, QuoteNode, CalloutNode, ListNode, ListItemNode, LinkNode, CodeNode, HorizontalRuleNode, TableNode],
       // Underline and strike are classes on Lexical's spans; bold, italic and code are elements of their own.
       theme: { text: { underline: "u", strikethrough: "s", underlineStrikethrough: "u s" } },
+      html: { import: { del: struck, strike: struck, ul: markTodos } },
       onError: (e) => console.error(e),
     }));
     const stop = new AbortController();
@@ -725,7 +786,7 @@ export class Editor {
     root.addEventListener("keydown", (e) => this.#key(e), { ...on, capture: true });
     root.addEventListener("copy", (e) => this.#copy(e, false), { ...on, capture: true });
     root.addEventListener("cut", (e) => this.#copy(e, true), { ...on, capture: true });
-    root.addEventListener("paste", (e) => this.#under(e), { ...on, capture: true });
+    root.addEventListener("paste", (e) => (this.#gap && this.#editable && this.#fillGap(), this.#under(e)), { ...on, capture: true });
     const copies = ["copy", "cut", "dragstart"];
     for (const type of copies) root.addEventListener(type, () => (copying = true), { ...on, capture: true });
     root.addEventListener("mousedown", (e) => this.#press(e), on);
@@ -739,10 +800,18 @@ export class Editor {
       // Lexical runs the root's after every other, once for all an update did, before it draws any of it.
       editor.registerNodeTransform(RootNode, () => this.#check()),
       registerList(editor),
-      editor.registerCommand(PASTE_COMMAND, (e) => this.#paste(e), COMMAND_PRIORITY_HIGH),
-      editor.registerCommand(DROP_COMMAND, (e) => (this.#sayLost(e.dataTransfer), false), COMMAND_PRIORITY_HIGH),
+      // Words copied from a list's first row on have its number.
+      editor.registerNodeTransform(ListNode, (list) => {
+        const first = list.getChildren().find((item) => !$isListNode($isElementNode(item) ? item.getFirstChild() : null));
+        const start = this.#starts.get(this.#ids.get(first?.getKey() ?? "") ?? "") ?? 1;
+        if (list.getStart() !== start) list.setStart(start);
+      }),
+      editor.registerCommand(PASTE_COMMAND, (e) => (this.#hold(e instanceof ClipboardEvent ? e.clipboardData : null), this.#paste(e) || this.#sayLost()), COMMAND_PRIORITY_HIGH),
+      editor.registerCommand(DROP_COMMAND, (e) => (this.#hold(e.dataTransfer), this.#sayLost()), COMMAND_PRIORITY_HIGH),
       // What Lexical read from a paste or a drop, before it places it, with the place it would put it.
       editor.registerCommand(SELECTION_INSERT_CLIPBOARD_NODES_COMMAND, ({ nodes, selection }) => this.#pasted(nodes, selection), COMMAND_PRIORITY_HIGH),
+      editor.registerCommand(INSERT_PARAGRAPH_COMMAND, () => this.#paragraph(), COMMAND_PRIORITY_HIGH),
+      ...[DELETE_CHARACTER_COMMAND, DELETE_WORD_COMMAND, DELETE_LINE_COMMAND].map((command) => editor.registerCommand(command, (back) => this.#picksBeside(back) || this.#paragraph(back), COMMAND_PRIORITY_HIGH)),
       // Undo asked for some other way than its keys (a menu, a shake): the page's own, as the keys'.
       editor.registerCommand(UNDO_COMMAND, () => (this.undo(), true), COMMAND_PRIORITY_HIGH),
       editor.registerCommand(REDO_COMMAND, () => (this.undo(true), true), COMMAND_PRIORITY_HIGH),
@@ -790,12 +859,17 @@ export class Editor {
   /** The whole tree made of these blocks. `given`: they are the file's own, to compare what it says next with. */
   #build(blocks: Block[], given = false) {
     this.#ids = new Map();
+    this.#keepStarts(blocks);
     if (given) this.#from = new Map(blocks.map((b) => [b.id, b]));
     $getRoot()
       .clear()
       .append(...$nodes(blocks, (node, b) => this.#ids.set(node.getKey(), b.id)));
     // The rows are new: a selection put in them right after finds them by these.
     this.#keys = new Map([...this.#ids].map(([key, id]) => [id, key]));
+  }
+
+  #keepStarts(blocks: Block[]) {
+    this.#starts = new Map(blocks.flatMap((b) => (b.start === undefined ? [] : [[b.id, b.start]])));
   }
 
   /** The file's blocks as they are now. What this person has selected stays where it is in the words. */
@@ -808,11 +882,9 @@ export class Editor {
     // What the editor has is what the file says, or was drawn from it and not changed since.
     const drawn = (b: Block, mine: Block | undefined) => !!mine && b.id === mine.id && (same(b, mine) || same(b, this.#from.get(mine.id)));
     if (!force && next.length === this.blocks.length && next.every((b, i) => drawn(b, this.blocks[i]))) return;
-    // As the screen has it: the browser tells of a new selection only a moment after it is made.
-    const sel = document.activeElement === this.#root ? this.#now() : undefined;
-    const carried = sel && { anchor: this.#carry(sel.anchor, next), focus: this.#carry(sel.focus, next) };
+    const stays = phantom ? this.#carried(next) : this.#stays(next);
     // Only words changed, each block where and what it was: those rows alone are drawn again.
-    const inPlace = !force && next.length === this.blocks.length && next.every((b, i) => b.id === this.blocks[i]!.id && b.kind === this.blocks[i]!.kind && b.indent === this.blocks[i]!.indent && b.kind !== "divider");
+    const inPlace = !force && next.length === this.blocks.length && next.every((b, i) => b.id === this.blocks[i]!.id && b.kind === this.blocks[i]!.kind && b.indent === this.blocks[i]!.indent && b.start === this.blocks[i]!.start && b.kind !== "divider");
     this.#phantom = phantom;
     this.#editor.update(
       () => {
@@ -831,7 +903,7 @@ export class Editor {
             if ($isCalloutNode(row) && !sameLook(row.getLook(), b)) row.setLook(b);
             this.#from.set(b.id, b);
           });
-        if (carried) this.#select(carried);
+        if (stays) this.#select(stays);
         else if (!inPlace) $setSelection(null);
       },
       { tag: [REMOTE, SKIP_SCROLL_INTO_VIEW_TAG, ...this.#elsewhere()], discrete: true },
@@ -852,10 +924,44 @@ export class Editor {
     });
   }
 
-  /** A place after somebody else changed the page: with the words it is in, whichever block has them now. */
-  #carry(pos: Pos, next: Block[]): Pos {
-    const near = next[Math.min(Math.max(this.#index(pos.id), 0), next.length - 1)] ?? next[0]!;
-    return carryCaret(pos, this.#block(pos.id), next, BLOCKS, (b) => plain(runsOf(b))) ?? { id: near.id, at: 0 };
+  /** What is selected, in the page's `next` blocks, while the keyboard is in the words. As the screen has it: the browser tells of a new selection only a moment after it is made. */
+  #carried(next: Block[]): Sel | undefined {
+    const sel = document.activeElement === this.#root ? this.#now() : undefined;
+    const near = ({ id }: Pos): Pos => ({ id: next[Math.min(Math.max(this.#index(id), 0), next.length - 1)]!.id, at: 0 });
+    return carrySel({ blocks: this.blocks, sel }, next, near);
+  }
+
+  /**
+   * What drawing somebody else's `next` blocks selects while the keyboard is in the words. The caret stays with its words,
+   * and blocks picked whole stay picked (undefined). Where all of that is gone, the caret goes near, and the place is kept
+   * (#gap): with none the browser would type at the page's start.
+   */
+  #stays(next: Block[]): Sel | undefined {
+    const was = this.#gap;
+    this.#gap = undefined;
+    if (document.activeElement !== this.#root) return undefined;
+    const now = this.picks.length ? undefined : this.#now();
+    const lost = this.picks[0] ?? now?.focus.id;
+    if (!lost || this.picks.some((id) => next.some((b) => b.id === id))) return undefined;
+    const [had, ids] = [this.blocks.map((b) => b.id), next.map((b) => b.id)];
+    const place = was && gapAfter(was, had, ids);
+    const kept = carrySel({ blocks: this.blocks, sel: now }, next);
+    if (kept) {
+      if (place) this.#gap = { ...place, sel: kept };
+      return kept;
+    }
+    const at = place ?? gapOf(had, lost, ids);
+    const sel = this.#near(next, gapIndex(at, ids));
+    this.#gap = { ...at, sel };
+    return sel;
+  }
+
+  /** A line of this person's own where the block was that somebody took away, with the caret in it. */
+  #fillGap() {
+    const i = gapIndex(this.#gap!, this.blocks.map((b) => b.id));
+    this.#gap = undefined;
+    const line = made(this.#opts.id(), "text", []);
+    this.#rebuild([...this.blocks.slice(0, i), line, ...this.blocks.slice(i)], caret(line.id, 0));
   }
 
   // The tree back into blocks
@@ -865,13 +971,18 @@ export class Editor {
     const rows = $rows();
     const kept = new Set(rows.flatMap((row) => this.#ids.get(row.key) ?? []));
     const ids = new Map<NodeKey, string>();
+    const last = new Map(this.blocks.map((b) => [b.id, b]));
     const blocks = rows.map((row, i) => {
       // A row Lexical made in another's place (a paragraph turned heading) is the same block: it keeps its id.
       const was = this.blocks[i]?.id;
       const id = this.#ids.get(row.key) ?? (was && !kept.has(was) ? was : this.#opts.id());
       kept.add(id);
       ids.set(row.key, id);
-      return { id, ...row.block };
+      // One that says what it did is the one there was: Undo keeps the page's blocks at every step.
+      const start = row.block.kind === "number" ? this.#starts.get(id) : undefined;
+      const now = { id, ...row.block, ...(start !== undefined && { start }) };
+      const had = last.get(id);
+      return had && same(had, now) ? had : now;
     });
     return { blocks, ids };
   }
@@ -902,8 +1013,8 @@ export class Editor {
     // With nothing in it but that line, nothing came of the paste.
     const none = line && ready.blocks.length === this.blocks.length + 1 && ready.blocks.some((b) => b.id === line && b.kind === "text" && !b.text);
     const drawn = $drawn();
-    const read = $rows();
-    if (drawn.length !== read.length || drawn.some((key, i) => key !== read[i]!.key)) this.#opts.onProblem(new Error("That can't be put there, so the page is as it was. Put it on a line of its own."));
+    const read = [...ready.ids.keys()];
+    if (drawn.length !== read.length || drawn.some((key, i) => key !== read[i])) this.#opts.onProblem(new Error("That can't be put there, so the page is as it was. Put it on a line of its own."));
     else if (!none && this.#keeps(ready.blocks)) return void (line && this.choose([]), (this.#ready = ready));
     $addUpdateTag(REMOTE);
     this.#build(this.blocks);
@@ -912,9 +1023,42 @@ export class Editor {
     if (!sel || !this.#select(sel)) $setSelection(null);
   }
 
+  /** The selection at Enter or deletion, before Lexical acts on it. */
+  #paragraph(back?: boolean): false {
+    const s = $getSelection();
+    if (!$isRangeSelection(s)) return false;
+    const anchor = this.#pos(s.anchor);
+    const focus = this.#pos(s.focus);
+    if (!anchor || !focus || anchor.id !== focus.id) return false;
+    const { from, to, collapsed } = this.#range({ anchor, focus });
+    const i = this.#index(from.id) - (back ? 1 : 0);
+    $addUpdateTag(PARAGRAPH);
+    this.#words = (prev, next) => {
+      const split = back === undefined;
+      const [one, two] = split ? [prev, next] : [next, prev];
+      if (two.length !== one.length + 1 || one.some((b, j) => j !== i && b.id !== two[j < i ? j : j + 1]?.id)) return;
+      const [whole, first, second] = [one[i], two[i], two[i + 1]];
+      if (!whole || !first || !second || [whole, first, second].some((b) => SOLIDS.includes(b.kind))) return;
+      const text = plain(runsOf(whole));
+      const start = { id: second.id, at: 0 };
+      if (split) {
+        // At the start either half can keep the old id.
+        if (first.id !== whole.id && (from.at !== 0 || second.id !== whole.id)) return;
+        if (plain(runsOf(first)) !== text.slice(0, from.at) || plain(runsOf(second)) !== text.slice(to.at)) return;
+        return { from: to, to: start };
+      }
+      if (!collapsed || first.id !== whole.id || from.at !== (back ? 0 : len(first))) return;
+      if (text !== plain(runsOf(first)) + plain(runsOf(second))) return;
+      return { from: start, to: { id: whole.id, at: len(first) } };
+    };
+    return false;
+  }
+
   /** After every change Lexical made or was given: the rows read back, marked, and what this person changed handed on. */
   #updated(tags: Set<string>, changed: boolean) {
     const prev = this.blocks;
+    const words = tags.has(PARAGRAPH) || tags.has(UNDOING) ? this.#words : undefined;
+    this.#words = undefined;
     this.#editor.getEditorState().read(() => {
       if (changed) {
         const { blocks, ids } = this.#ready ?? this.#read();
@@ -922,6 +1066,7 @@ export class Editor {
         this.blocks = blocks;
         this.#ids = ids;
         this.#keys = new Map([...ids].map(([key, id]) => [id, key]));
+        this.#keepStarts(blocks);
       }
       const s = $getSelection();
       const anchor = $isRangeSelection(s) ? this.#pos(s.anchor) : undefined;
@@ -931,32 +1076,36 @@ export class Editor {
     });
     const was = this.#last;
     if (this.#at) this.#last = this.#at;
+    if (this.#gap && JSON.stringify(this.#gap.sel) !== JSON.stringify(this.#at)) this.#gap = undefined;
     if (changed) this.mine = !tags.has(REMOTE);
     if (changed) this.#dress();
-    if (changed && !tags.has(REMOTE)) this.#mine(prev, was, tags.has(UNDOING));
+    // What was typed over a block (write) says nothing of where the caret in the words is.
+    const sels = tags.has(SKIP_DOM_SELECTION_TAG) ? {} : { was, now: this.#at };
+    if (changed && !tags.has(REMOTE)) this.#mine(prev, sels, tags.has(UNDOING), words?.(prev, this.blocks));
     this.#slashed(prev);
     this.#opts.onSelect();
   }
 
-  /** This person's change, from `prev` to what the blocks are now: remembered for Undo, and handed on as an Edit. */
-  #mine(prev: Block[], was: Sel | undefined, undoing: boolean) {
+  /** This person's change, from `prev` to what the blocks are now: remembered for Undo with what was selected before it and after, and handed on as an Edit. */
+  #mine(prev: Block[], sels: { was?: Sel; now?: Sel }, undoing: boolean, words?: Edit["words"]) {
     const next = this.blocks;
     const edit = diff(this.#phantom ? [] : prev, next);
     if (!Object.keys(edit).length) return;
     // START has the same id for everyone: two who begin an empty page at once write in one block, each from nothing.
     if (this.#phantom) edit.from = [START];
+    if (words) edit.words = words;
     this.#phantom = false;
     for (const b of edit.put ?? []) this.#from.delete(b.id);
     if (!undoing) {
       // Typing in one block is one change until a second passes.
-      const one = !edit.place && !edit.remove && edit.put?.length === 1 ? `type:${edit.put[0]!.id}` : undefined;
+      const one = !words && !edit.place && !edit.remove && edit.put?.length === 1 ? `type:${edit.put[0]!.id}` : undefined;
       const last = this.#undo.at(-1);
       const now = Date.now();
       // What somebody else wrote between two of its keys is before it too, or Undo would take their words as well.
       const before = one && last?.group === one && now - last.at < 1000 ? (last.after.blocks === prev ? last.before : had(last.before, diff(last.after.blocks, prev))) : undefined;
-      const after = { blocks: next, sel: this.#at };
+      const after = { blocks: next, sel: sels.now };
       if (last && before?.blocks.every((b) => prev.some((p) => p.id === b.id))) Object.assign(last, { before, after, at: now });
-      else this.#undo.push({ before: { blocks: prev, sel: was }, after, group: one, at: now });
+      else this.#undo.push({ before: { blocks: prev, sel: sels.was }, after, words, group: one, at: now });
       if (this.#undo.length > 200) this.#undo.shift();
       this.#redo = [];
     }
@@ -965,23 +1114,17 @@ export class Editor {
 
   /** Each row's element says which block it is and what kind, for the styles and for what finds blocks on the screen. */
   #dress() {
-    /** The number the next numbered row gets, for each depth. */
-    const counts: number[] = [];
+    const rows = numbered(this.blocks);
     const chosen = new Set(this.picks);
     if (chosen.size) this.picks = this.blocks.filter((b) => chosen.has(b.id)).map((b) => b.id);
     const flagged = new Set(this.flagged?.runs.flat());
-    for (const b of this.blocks) {
-      const depth = b.indent ?? 0;
-      if (b.kind === "number") {
-        counts[depth] = (counts[depth] ?? 0) + 1;
-        counts.length = depth + 1;
-      } else counts.length = LISTS.includes(b.kind) ? Math.min(counts.length, depth) : 0;
+    for (const [i, b] of this.blocks.entries()) {
       const el = this.el(b.id);
       if (!el) continue;
       el.classList.add("blk");
       el.classList.toggle("is-chosen", chosen.has(b.id));
       el.classList.toggle("is-flagged", flagged.has(b.id));
-      const data = { id: b.id, kind: b.kind, color: b.color, ink: b.ink, indent: depth || undefined, checked: b.checked ? "" : undefined, empty: b.kind !== "divider" && !b.text ? "" : undefined, n: b.kind === "number" ? String(counts[depth]) : undefined };
+      const data = { id: b.id, kind: b.kind, color: b.color, ink: b.ink, indent: b.indent || undefined, checked: b.checked ? "" : undefined, empty: b.kind !== "divider" && !b.text ? "" : undefined, n: rows[i]?.n };
       for (const [name, value] of Object.entries(data)) {
         if (value === undefined) delete el.dataset[name];
         else if (el.dataset[name] !== String(value)) el.dataset[name] = String(value);
@@ -990,13 +1133,14 @@ export class Editor {
   }
 
   /** The blocks as the person just made them, whole blocks at a time: drawn, and through #updated handed on. */
-  #rebuild(next: Block[], sel?: Sel, tag?: string) {
+  #rebuild(next: Block[], sel?: Sel, tag?: string, words?: Edit["words"]) {
     if (!next.length) {
       next = [made(this.#opts.id(), "text", [])];
       sel = caret(next[0]!.id, 0);
     }
     this.#editor.update(
       () => {
+        if (tag === UNDOING) this.#words = () => words;
         this.#build(next);
         if (sel && this.#select(sel)) return;
         $setSelection(null);
@@ -1086,6 +1230,22 @@ export class Editor {
     return { from, to, collapsed: samePos(from, to) };
   }
 
+  /**
+   * A selection without a block at either end that nothing of is selected: a triple click in Chrome ends at the start of the next block,
+   * as Shift and an arrow do. What works on the blocks selected goes by this.
+   */
+  #tight(sel: Sel): Sel {
+    const { from, to } = this.#range(sel);
+    let [i, j] = [this.#index(from.id), this.#index(to.id)];
+    const [first, last] = [i, j];
+    if (i < j && to.at === 0) j--;
+    if (i < j && from.at > 0 && from.at === len(this.blocks[i]!)) i++;
+    if (i === first && j === last) return sel;
+    const start = i === first ? from : { id: this.blocks[i]!.id, at: 0 };
+    const end = j === last ? to : { id: this.blocks[j]!.id, at: len(this.blocks[j]!) };
+    return from === sel.anchor ? { anchor: start, focus: end } : { anchor: end, focus: start };
+  }
+
   /** Each block a range touches, with the part of its text that is in it. */
   #parts({ from, to }: { from: Pos; to: Pos }): { b: Block; from: number; to: number }[] {
     const i = this.#index(from.id);
@@ -1124,7 +1284,7 @@ export class Editor {
     const sel = this.#sel();
     if (!sel) return undefined;
     const range = this.#range(sel);
-    const parts = this.#parts(range);
+    const parts = this.#parts(this.#range(this.#tight(sel)));
     if (!parts.length) return undefined;
     const ids = parts.map((p) => p.b.id);
     const kind = parts.every((p) => p.b.kind === parts[0]!.b.kind) ? parts[0]!.b.kind : undefined;
@@ -1153,6 +1313,12 @@ export class Editor {
     this.#editor.focus();
   }
 
+  /** The page has the focus again, with what was selected before a control took it: a field takes the selection as well. */
+  back() {
+    this.#root.focus({ preventScroll: true });
+    if (!this.picks.length) this.#act(() => {});
+  }
+
   // Changes
 
   get canUndo() {
@@ -1162,13 +1328,15 @@ export class Editor {
     return this.#redo.length > 0;
   }
 
-  /** Takes back this person's last change, or with `again` makes it once more: only the blocks it touched, as they were. */
-  undo(again = false) {
-    const step = (again ? this.#redo : this.#undo).pop();
-    if (!step || !this.#editable) return;
-    (again ? this.#undo : this.#redo).push(step);
+  /** Takes back this person's last change, or with `again` makes it once more: only the blocks it touched, as they were. Answers whether that changed the text of block `id`, such as the table whose cell asked. */
+  undo(again = false, id = ""): boolean {
+    const step = this.#editable && (again ? this.#redo : this.#undo).pop();
+    if (!step) return false;
+    const was = this.#block(id)?.text;
     this.#turn(step, again);
     this.#opts.onSelect();
+    const now = this.#block(id)?.text;
+    return now !== undefined && now !== was;
   }
 
   /** What the assistant changed that waits for this person's Accept or Undo. An undo of theirs takes the mark with it, and a redo brings it back. */
@@ -1186,7 +1354,7 @@ export class Editor {
     const gaps = new Set(steps.flatMap((step) => step.flag!.gone.map((over) => over.find((id) => at.has(id)) ?? null)));
     // Beside a block that is marked, the mark says it.
     const alone = [...gaps].filter((id) => !(id && put.has(id)) && !put.has(this.held[id === null ? 0 : at.get(id)! + 1]?.id ?? ""));
-    return { runs, gaps: this.held.length ? alone : [], title: steps.some((step) => step.page && ("title" in step.page.after || "icon" in step.page.after)) };
+    return { answers: new Set(steps.map((step) => step.flag!.turn)).size, runs, gaps: this.held.length ? alone : [], title: steps.some((step) => step.page && ("title" in step.page.after || "icon" in step.page.after)) };
   }
   /** The person has seen to what the assistant changed: it stays, theirs to undo as before. */
   accept() {
@@ -1194,32 +1362,50 @@ export class Editor {
     this.#dress();
     this.#opts.onSelect();
   }
-  /** Takes back what the assistant changed and isn't accepted, and nothing that was written since. Redo makes it again. */
+  /** Takes back the last answer still marked. Earlier answers stay marked. Redo makes it again. */
   refuse() {
     if (!this.#editable) return;
-    const steps = this.#undo.filter((step) => step.flag).map((step) => step.flag!.read.reduce(unread, step)).reverse();
-    this.#undo = this.#undo.filter((step) => !step.flag);
+    const turn = this.#undo.findLast((step) => step.flag)?.flag?.turn;
+    if (turn === undefined) return;
+    const steps = this.#undo.filter((step) => step.flag?.turn === turn).map((step) => step.flag!.read.reduce(unread, step)).reverse();
+    this.#undo = this.#undo.filter((step) => step.flag?.turn !== turn);
     // Each is taken back from what the one before it left, which the page's file doesn't have yet.
     let page = this.#opts.page();
-    for (const step of steps) {
-      this.#redo.push(step);
-      page = this.#turn(step, false, page);
-    }
+    for (const step of steps) page = this.#turn(step, false, page);
     this.#opts.onSelect();
   }
 
-  /** Takes a step back, or makes it `again`. `now`: the page as it is, and its answer the page with that done beside the blocks. */
-  #turn(step: Step, again: boolean, now = this.#opts.page()): Page {
+  /** A step taken back, or made `again`: what it changes in the blocks as they are, and the blocks then. */
+  #turned(step: Step, again: boolean) {
     const [from, to] = again ? [step.before, step.after] : [step.after, step.before];
     const change = back(diff(from.blocks, to.blocks));
     const ids = new Set(from.blocks.map((b) => b.id));
     // A block somebody else deleted since stays deleted: that is their change, not this person's.
     const gone = new Set(change.from?.filter((b) => ids.has(b.id) && !carryCaret({ id: b.id, at: 0 }, b, this.blocks, BLOCKS)).map((b) => b.id));
     if (change.put && gone.size) change.put = change.put.filter((b) => !gone.has(b.id));
-    if (Object.keys(change).length) {
-      const next = edited(this.blocks, change);
-      this.#rebuild(next, carrySel(to, next), UNDOING);
+    return { to, change, next: edited(this.blocks, change) };
+  }
+
+  /**
+   * Takes a step back, or makes it `again`, and puts it on the other list. `now`: the page as it is, and its answer the page
+   * with that done beside the blocks. A table changed again since in the same place would be there twice: its cells that
+   * were stay as they are, or all of it where it has other rows or columns too, a line says so, and the step is without them from then on.
+   */
+  #turn(step: Step, again: boolean, now = this.#opts.page()): Page {
+    const { put, from } = this.#turned(step, again).change;
+    const isTwice = (b: Block) => edited(this.blocks, { put: [b], from }).length > this.blocks.length;
+    const twice = put?.filter((b) => SOLIDS.includes(b.kind) && this.#block(b.id) && isTwice(b));
+    if (twice?.length) {
+      const some = twice.flatMap((b) => tableApart(from?.find((was) => was.id === b.id), b, this.#block(b.id)!) ?? []).filter((b) => !isTwice(b));
+      step = unread(step, { put: twice.filter((b) => !some.some((one) => one.id === b.id)) });
+      const side = again ? "after" : "before";
+      step = { ...step, [side]: { ...step[side], blocks: step[side].blocks.map((b) => some.find((one) => one.id === b.id) ?? b) } };
+      this.#opts.onProblem(new Error("What was changed again since stays as it is."));
     }
+    const { to, change, next } = this.#turned(step, again);
+    if (Object.keys(change).length || step.page) (again ? this.#undo : this.#redo).push(step);
+    const words = step.words;
+    if (Object.keys(change).length) this.#rebuild(next, carrySel(to, next) ?? this.#carried(next), UNDOING, words && !again ? { from: words.to, to: words.from } : words);
     if (step.page) {
       const back = again ? turned(step.page.before, step.page.after, now) : turned(step.page.after, step.page.before, now, step.page.over);
       if (Object.keys(back).length) {
@@ -1283,13 +1469,13 @@ export class Editor {
 
   /** Makes the blocks (those selected, unless named) a kind. `toggle`: back to text if they all are that already. */
   turn(kind: Kind, ids = this.chosen()?.ids ?? [], toggle = false) {
-    if (!this.#editable || !ids.length || SOLIDS.includes(kind)) return;
-    const chosen = new Set(ids);
+    // A table, a picture or a rule has no words to become another kind: it stays as it is among those that do.
+    const chosen = new Set(this.blocks.flatMap((b) => (ids.includes(b.id) && !SOLIDS.includes(b.kind) ? [b.id] : [])));
+    if (!this.#editable || !chosen.size || SOLIDS.includes(kind)) return;
     const to = toggle && this.blocks.filter((b) => chosen.has(b.id) && b.kind === kind).length === chosen.size ? "text" : kind;
     // Blocks picked whole stay picked, with no caret.
     const whole = this.picks.length > 0;
-    // A picture, or another file, has no words to become another kind.
-    this.#rebuild(this.blocks.map((b) => (chosen.has(b.id) && b.kind !== "media" ? retype(b, to) : b)), whole ? undefined : (this.#sel() ?? caret(ids[0]!, 0)));
+    this.#rebuild(this.blocks.map((b) => (chosen.has(b.id) ? retype(b, to) : b)), whole ? undefined : (this.#sel() ?? caret(ids[0]!, 0)));
     if (whole) this.#root.focus({ preventScroll: true });
   }
 
@@ -1357,6 +1543,16 @@ export class Editor {
     this.#editor.focus();
   }
 
+  /** The keyboard leaves a table: down to the start of the next block that takes a caret, or a new line where the page ends without one; up to the end of the one before, if there is one. */
+  leave(id: string, up: boolean) {
+    const i = this.#index(id);
+    if (i < 0 || !this.#editable) return;
+    const holds = (b: Block) => !SOLIDS.includes(b.kind);
+    const b = up ? this.blocks.slice(0, i).findLast(holds) : this.blocks.slice(i + 1).find(holds);
+    if (b) this.into(b.id, !up);
+    else if (!up) this.focus(true);
+  }
+
   /** A new empty line at the top, with the caret in it: Enter in the title. */
   open() {
     const first = this.blocks[0]!;
@@ -1373,12 +1569,12 @@ export class Editor {
     this.#both(page, this.#opts.page(), () => this.#rebuild(next, SOLIDS.includes(next[0]!.kind) ? undefined : caret(next[0]!.id, 0)));
   }
 
-  /** The caret at the end of a block's words, with the keyboard in the page: a press on what is drawn over the block. */
-  into(id: string) {
+  /** The caret at the end or start of a block's words, with the keyboard in the page: a press on what is drawn over the block. */
+  into(id: string, start = false) {
     const b = this.#block(id);
     if (!b || SOLIDS.includes(b.kind)) return;
     this.choose([]);
-    this.#editor.update(() => void this.#select(caret(id, len(b))), { discrete: true });
+    this.#editor.update(() => void this.#select(caret(id, start ? 0 : len(b))), { discrete: true });
     this.#editor.focus();
   }
 
@@ -1405,24 +1601,33 @@ export class Editor {
     return this.#phantom ? [] : this.blocks;
   }
 
+  /** Once no word is being composed: drawing the page breaks it off. Not for long, as its last letter stays open until the next key. */
+  async composed() {
+    for (let i = 0; i < 100 && this.#editor.isComposing(); i++) await new Promise((done) => setTimeout(done, 30));
+  }
+
   /**
    * An edit made for this person, by their assistant: drawn and handed on as a change of their own is, and theirs to
-   * undo in one step, with what it changes beside the blocks (`was`: the page before). What is selected is let go:
-   * the keyboard may be somewhere else. It is marked as the assistant's (flagged) until the person sees to it, unless
-   * they have `seen` it already.
+   * undo in one step, with what it changes beside the blocks (`was`: the page before). While they write in the page,
+   * their caret stays in its words, and the blocks they picked whole stay picked; else what is selected is let go. It is
+   * marked as the assistant's (flagged) until the person sees to it, unless they have `seen` it already.
    */
-  edit({ put, place, remove, from, filesFrom: over, ...page }: Edit, was: Page, seen = false) {
+  edit({ put, place, remove, from, filesFrom: over, ...page }: Edit, was: Page, seen = false, turn = "") {
     if (!this.#editable) return;
     const [held, last] = [this.held.map((b) => b.id), this.#undo.at(-1)];
     const next = edited(this.held, { ...(put && { put }), ...(place && { place }), ...(remove && { remove }), ...(from && { from }) });
     const drawn = next.length !== this.held.length || next.some((b, i) => !same(b, this.held[i]));
-    this.#both(page, was, drawn ? () => this.#rebuild(next) : undefined, over);
+    const picked = drawn && document.activeElement === this.#root ? this.picks : [];
+    const kept = picked.filter((id) => next.some((b) => b.id === id));
+    const sel = drawn ? this.#stays(next) : undefined;
+    this.#both(page, was, drawn ? () => this.#rebuild(next, sel, SKIP_SCROLL_INTO_VIEW_TAG) : undefined, over);
+    if (kept.length) this.choose(kept);
     const step = this.#undo.at(-1);
     if (!step || step === last) return;
     // What the person types next is a step of theirs.
     step.group = undefined;
     if (seen) this.#approved({ put, remove, ...page });
-    else step.flag = { read: [], put: [...(put ?? []), ...(place ?? [])].map((b) => b.id), gone: (remove ?? []).filter((id) => held.includes(id)).map((id) => held.slice(0, held.indexOf(id)).reverse()) };
+    else step.flag = { turn, read: [], put: [...(put ?? []), ...(place ?? [])].map((b) => b.id), gone: (remove ?? []).filter((id) => held.includes(id)).map((id) => held.slice(0, held.indexOf(id)).reverse()) };
     this.#dress();
     this.#opts.onSelect();
   }
@@ -1495,10 +1700,22 @@ export class Editor {
     if (key !== "Escape") this.#editor.focus();
   }
 
-  /** A key while blocks are picked. True: it was about them. */
+  /** Backspace at a row's start, or Delete at its end, beside a table, a picture or an app: picks it, where Lexical would delete it unasked. An empty row goes first. A rule has nothing to lose, and goes at once. */
+  #picksBeside(back: boolean): boolean {
+    const s = $getSelection();
+    const at = $isRangeSelection(s) && s.isCollapsed() ? this.#pos(s.anchor) : undefined;
+    const i = at ? this.#index(at.id) : -1;
+    const [b, beside] = [this.blocks[i], this.blocks[back ? i - 1 : i + 1]];
+    if (!b || !beside || SOLIDS.includes(b.kind) || !SOLIDS.includes(beside.kind) || beside.kind === "divider" || at!.at !== (back ? 0 : len(b))) return false;
+    if (!len(b)) this.remove([b.id]);
+    this.choose([beside.id]);
+    return true;
+  }
+
+  /** A key while blocks are picked. True: it was about them. A key held down since before they were picked deletes nothing: that takes a new press. */
   #pickedKey(e: KeyboardEvent): boolean {
     const ids = this.picks;
-    if (e.key === "Backspace" || e.key === "Delete") return this.remove(ids), true;
+    if (e.key === "Backspace" || e.key === "Delete") return e.repeat || this.remove(ids), true;
     if (e.key === "Escape" || e.key === "Enter" || e.key === "ArrowUp" || e.key === "ArrowDown") return this.#letGo(e.key), true;
     if ((e.metaKey || e.ctrlKey) && shortcutKey(e) === "a") return this.choose(this.blocks.map((b) => b.id)), true;
     // Nothing is typed over them; the keys that copy and cut go on to their own events.
@@ -1596,7 +1813,7 @@ export class Editor {
       return void this.#rebuild(blocks, caret(b.id, 0));
     }
     blocks[i] = withRuns(b, rest);
-    blocks.splice(i + 1, 0, made(id, kind, first, LISTS.includes(b.kind) ? b : {}));
+    blocks.splice(i + 1, 0, made(id, kind, first, { indent: b.indent }));
     this.#rebuild(blocks, caret(id, 0));
   }
 
@@ -1640,12 +1857,15 @@ export class Editor {
   // What the browser tells
 
   #key(e: KeyboardEvent) {
-    if (composing(e)) return;
     const take = (act?: () => unknown) => {
       e.preventDefault();
       e.stopImmediatePropagation();
       act?.();
     };
+    const does = this.#gap && this.#editable ? gapKey(e) : undefined;
+    if (does === "nothing") return take();
+    if (does) this.#fillGap();
+    if (composing(e)) return;
     if (this.#opts.onKey(e)) return take();
     // Esc ends a hidden "/" or "@" too, and is still the page's.
     if (this.slash && escapes(e)) this.dismiss();
@@ -1671,14 +1891,22 @@ export class Editor {
       return;
     }
     const at = this.#at;
-    const b = at && this.#block(at.focus.id);
-    if (!at || !b) return;
-    if (key === "tab") {
+    if (key === "tab" && at) {
+      const sel = this.#tight(at);
+      const b = this.#block(sel.focus.id);
       // In code it is two spaces, in a list it sets the row in. Anywhere else it is the keyboard's way out of the page.
-      if (CODES.includes(b.kind)) return take(() => this.#editor.update(() => void $getSelection()?.insertText("  ")));
-      if (LISTS.includes(b.kind)) return take(() => this.#editor.dispatchCommand(e.shiftKey ? OUTDENT_CONTENT_COMMAND : INDENT_CONTENT_COMMAND, undefined));
+      if (b && CODES.includes(b.kind) && sel.anchor.id === b.id) return take(() => this.#indent(b, sel, e.shiftKey));
+      if (b && LISTS.includes(b.kind))
+        return take(() =>
+          this.#editor.update(() => {
+            if (sel !== at && !this.#select(sel)) return;
+            this.#editor.dispatchCommand(e.shiftKey ? OUTDENT_CONTENT_COMMAND : INDENT_CONTENT_COMMAND, undefined);
+          }),
+        );
       return;
     }
+    const b = at && this.#block(at.focus.id);
+    if (!at || !b) return;
     const first = samePos(at.anchor, at.focus) && !this.#index(b.id);
     if (key === "arrowup" && !e.shiftKey && first) {
       const line = this.rect();
@@ -1687,6 +1915,22 @@ export class Editor {
     }
     // Backspace at the very start of a page that starts with plain text goes up to the title.
     if (key === "backspace" && first && !at.focus.at && b.kind === "text") take(() => this.#opts.onTop());
+  }
+
+  /** Two spaces at the caret in code, or before each line selected, whose words stay. `out` takes them off those lines. */
+  #indent(b: Block, sel: Sel, out: boolean) {
+    const { from, to, collapsed } = this.#range(sel);
+    if (collapsed && !out) return this.#editor.update(() => void $getSelection()?.insertText("  "));
+    const text = plain(runsOf(b));
+    const start = text.slice(0, from.at).lastIndexOf("\n") + 1;
+    // Not the line it only ends at the start of.
+    const end = text.indexOf("\n", collapsed ? to.at : to.at - 1);
+    const lines = text.slice(start, end < 0 ? text.length : end);
+    const now = out ? lines.replace(/^ {1,2}/gm, "") : lines.replace(/^(?=.)/gm, "  ");
+    if (now === lines) return;
+    const last = { id: b.id, at: Math.max(start, to.at + now.length - lines.length) };
+    const next = withRuns(b, [{ text: text.slice(0, start) + now + text.slice(start + lines.length), marks: 0 }]);
+    this.#rebuild(this.blocks.map((one) => (one === b ? next : one)), { anchor: collapsed ? last : { id: b.id, at: start }, focus: last });
   }
 
   /**
@@ -1728,6 +1972,11 @@ export class Editor {
    * its rules. It places whatever it is given, at any place #spot answers but one in code.
    */
   #putIn(pasted: Loose[], { blocks, i, j, from, to }: Spot) {
+    const files = pasted.filter((b) => b.kind === "media");
+    if (files.length) {
+      const texts = this.#opts.onPasteFiles(files.map((b) => b.text), this.#held.files);
+      pasted = pasted.map((b) => (b.kind === "media" ? { ...b, text: texts.shift()! } : b));
+    }
     const [b, end] = [blocks[i]!, blocks[j]!];
     // What stays around the place. A block with no words stays whole on the side it is on; code after the place keeps its rest.
     const before = [...blocks.slice(0, i), ...(!worded(b) && from ? [b] : [])];
@@ -1749,7 +1998,7 @@ export class Editor {
     let put = pasted.map((p): Block => {
       const id = this.#opts.id();
       if (rows && p.kind === "text") return made(id, host!.kind, runsOf(p), { indent: host!.indent });
-      if (rows) return made(id, p.kind, runsOf(p), { checked: p.checked, indent: (host!.indent ?? 0) + (p.indent ?? 0) - least });
+      if (rows) return made(id, p.kind, runsOf(p), { checked: p.checked, indent: (host!.indent ?? 0) + (p.indent ?? 0) - least, start: p.start });
       return { ...p, id };
     });
     let sel: Sel | undefined;
@@ -1779,15 +2028,15 @@ export class Editor {
     }
     const first = host && stays ? [made(led ? host.id : (free ?? this.#opts.id()), host.kind, head, host)] : [];
     if (free && !first.length && put.length) put[0] = { ...put[0]!, id: free };
-    const rest = host && ending && length(tail) ? [made(ending, host.kind, tail, host)] : [];
+    const rest = host && ending && length(tail) ? [made(ending, host.kind, tail, first.length ? { ...host, start: undefined } : host)] : [];
     const last = put.at(-1) ?? first[0];
     const on = last && !SOLIDS.includes(last.kind) ? undefined : this.#onward(rest[0] ?? after[0]);
     sel ??= on ? caret(on.line.id, 0) : caret(last!.id, len(last!));
     this.#rebuild([...before, ...first, ...put, ...(on?.fresh ? [on.line] : []), ...rest, ...after], sel);
   }
 
-  /** An address pasted alone is a link. A copy of whole blocks, several lines of plain text or one quoted line (read as Markdown) are placed as blocks. Rich text is Lexical's to read, and comes back as nodes (#pasted). */
-  #paste(e: ClipboardEvent | InputEvent | KeyboardEvent): boolean {
+  /** An address pasted alone is a link. A copy of whole blocks, several lines of plain text or one quoted line (read as Markdown, `inLines` as fromText has it) are placed as blocks. Rich text is Lexical's to read, and comes back as nodes (#pasted). */
+  #paste(e: ClipboardEvent | InputEvent | KeyboardEvent, inLines = false): boolean {
     const data = e instanceof ClipboardEvent ? e.clipboardData : null;
     const s = $getSelection();
     const spot = data && this.#spot(s);
@@ -1820,10 +2069,7 @@ export class Editor {
     }
     // A picture copied from a page is a line of Markdown, whatever comes with it.
     if (!MEDIA_LINE.test(text)) {
-      if (data.types.some((type) => type !== "text/plain")) {
-        this.#sayLost(data);
-        return false;
-      }
+      if (data.types.some((type) => type !== "text/plain")) return false;
       if (!isMarkdownPaste(text)) {
         // Lexical would keep the byte order mark and start a new paragraph after a comparison's final line break.
         const line = text.replace(/\n$/, "");
@@ -1836,7 +2082,7 @@ export class Editor {
     let pasted: Loose[];
     try {
       // File import and paste both let fromText remove exactly one leading mark.
-      pasted = fromText(raw);
+      pasted = fromText(raw, inLines);
     } catch (error) {
       e.preventDefault();
       this.#opts.onProblem(error);
@@ -1856,38 +2102,71 @@ export class Editor {
   #pasted(nodes: LexicalNode[], selection: BaseSelection): boolean {
     const spot = this.#spot(selection);
     if (!spot) return false;
-    const blocks = $pasted(nodes);
-    if (blocks.some((b) => b.kind === "table" && !b.text)) return this.#opts.onProblem(new Error(`This table is too big for a page: ${TABLE.rows} rows and ${TABLE.columns} columns at most.`)), true;
+    let blocks = $pasted(nodes);
+    if (blocks.some((b) => b.kind === "table" && (!b.text || b.text.length > MAX.text))) {
+      // All of it as its plain text then, as if there were nothing else.
+      const words = this.#held.text;
+      if (!words) return this.#opts.onProblem(new Error(`This table is too big for a page: ${TABLE.rows} rows, ${TABLE.columns} columns and ${MAX.text.toLocaleString("en-US")} characters at most.`)), true;
+      // Pictures that would have gone in are none of its words.
+      const pictures = blocks.filter((b) => b.kind === "media").length;
+      if (pictures) this.#opts.onProblem(leftOut(this.#lost + pictures));
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", words);
+      const e = new ClipboardEvent("paste", { clipboardData, cancelable: true });
+      return this.#paste(e, true) || this.#editor.dispatchCommand(PASTE_COMMAND, e);
+    }
+    const code = CODES.includes(spot.blocks[spot.i]!.kind);
+    let [lost, why] = [this.#lost, undefined as unknown];
+    // A picture's address becomes a file of the page.
+    blocks = blocks.flatMap((b) => {
+      if (b.kind !== "media" || !b.text.startsWith("data:")) return [b];
+      try {
+        if (!code) return [{ ...b, text: this.#opts.onPicture(b.text) }];
+      } catch (e) {
+        if (!(e instanceof DOMException)) why = e;
+      }
+      lost++;
+      return [];
+    });
+    // Instead of what #sayLost said. Why one can't be kept is said where it is the only one.
+    if (lost > this.#lost) this.#opts.onProblem((lost === 1 && why) || leftOut(lost));
     // Nothing to put in: nothing goes, what is selected neither.
     if (nothing(blocks)) return true;
-    if (CODES.includes(spot.blocks[spot.i]!.kind)) selection.insertRawText(blocks.map((b) => (b.kind === "table" ? toPlain([b]) : plain(runsOf(b)))).join("\n"));
+    if (code) selection.insertRawText(blocks.map((b) => (b.kind === "table" ? toPlain([b]) : plain(runsOf(b)))).join("\n"));
     else this.#putIn(blocks, spot);
     return true;
   }
 
-  /** Blocks picked whole are what is copied, whole. What is selected in the text is Lexical's to copy. */
+  /** Blocks picked whole are what is copied, whole. What is selected in the text is Lexical's to copy, but for the note of its files. */
   #copy(e: ClipboardEvent, cutting: boolean) {
-    if (!this.picks.length || !e.clipboardData) return;
+    if (!e.clipboardData) return;
     const chosen = new Set(this.picks);
     const picked = this.blocks.filter((b) => chosen.has(b.id));
+    const texts = picked.length
+      ? picked.filter((b) => b.kind === "media").map((b) => b.text)
+      : this.#editor.read(() => ($getSelection()?.getNodes() ?? []).filter($isTableNode).filter((node) => node.getKind() === "media").map((node) => node.getText()));
+    if (texts.length) e.clipboardData.setData(COPIED_FILES, this.#opts.onCopyFiles(texts));
+    if (!picked.length) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    // Lexical closes gaps in list depth when it draws a page. Keep the file's indent for untouched rows.
-    const { blocks } = this.#opts.page();
-    const rows = picked.map((b) => {
-      const indent = blocks[b.id]?.indent;
-      return indent && indent !== b.indent && this.#from.has(b.id) ? { ...b, indent } : b;
-    });
-    e.clipboardData.setData("text/plain", toText(rows));
-    e.clipboardData.setData("text/html", toHtml(rows));
-    e.clipboardData.setData(COPIED, JSON.stringify(rows));
+    e.clipboardData.setData("text/plain", toText(picked));
+    e.clipboardData.setData("text/html", toHtml(picked));
+    e.clipboardData.setData(COPIED, JSON.stringify(picked));
     if (cutting) this.remove(this.picks, true);
   }
 
-  /** Says how many pictures of rich text Lexical leaves out, pasted or dropped. */
-  #sayLost(data: DataTransfer | null) {
-    const lost = picturesIn(data?.getData("text/html") ?? "");
-    if (lost) this.#opts.onProblem(new Error(`${lost > 1 ? `${lost} pictures were left out. Save each` : "A picture was left out. Save it"} as a file and drop it on the page.`));
+  /** What is read again of the paste or drop under way: a drop's words come in an event of their own, after its data is gone. */
+  #held = { text: "", files: "", html: "" };
+  #hold(data: DataTransfer | null) {
+    this.#held = { text: data?.getData("text/plain") ?? "", files: data?.getData(COPIED_FILES) ?? "", html: data?.getData("text/html") ?? "" };
+  }
+  /** How many pictures of the rich text pasted or dropped last Lexical leaves out. */
+  #lost = 0;
+  /** Counts and says them. Answers false: the rest is Lexical's to read. */
+  #sayLost(): false {
+    this.#lost = picturesIn(this.#held.html);
+    if (this.#lost) this.#opts.onProblem(leftOut(this.#lost));
+    return false;
   }
 
   /** Blocks picked whole leave no caret, and Chromium would paste at the page's start: a paste goes in a new line under them. */
@@ -2000,6 +2279,11 @@ export class Editor {
 
   /** A link opens for a viewer's press, and with ⌘ for who can write, whose press puts the caret. It never takes the page away. */
   #click(e: MouseEvent) {
+    // A third click, and each quick one after it, takes the one block: with the start of the next one, Delete, Cut and typing would join that to it. After the browser said what it selected.
+    if (e.detail >= 3 && this.#editable) setTimeout(() => {
+      const sel = this.#at && this.#tight(this.#at);
+      if (sel && sel !== this.#at) this.#editor.update(() => void this.#select(sel), { discrete: true });
+    });
     const link = (e.target as HTMLElement).closest("a");
     if (!link) return;
     e.preventDefault();

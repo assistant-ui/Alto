@@ -3,11 +3,13 @@
 // agent's tools and events. Or a session whose agent runs on one of their hosts:
 // the hosts strip shows each, and its page shows the agent's log live (AgentTranscript), with a composer for the
 // person's messages and the channel the agent hears (the session's events, or some open files'). A host is a Mac running
-// Alto (harness-sdk's alto-desktop app) or Agentbase (its agentbase-desktop app). GetMacApp offers Alto once it is out.
+// Alto (harness-sdk's alto-desktop app) or a server with Alto Agent Host. GetMacApp offers Alto once it is out.
 import { openSettings } from "../shell/settings/open";
+import { stillHere } from "../shell/tabs/navigation/still-here";
 import { ALTO_INSTALL } from "../../../../packages/cli/src/connect.ts";
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { shortDayTime } from "alto-ui/by-day";
 import { Checkbox } from "alto-ui/kit";
 import { firstLetter } from "alto-ui/first-letter";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
@@ -36,7 +38,7 @@ import { signIn } from "../account/sign-in/sign-in";
 import { type HostFile } from "../runtime/live-workers/hosts";
 import type { HostLogin } from "../runtime/live-workers/host-client";
 import { hostLogins, signInAgain } from "../runtime/live-workers/saved-hosts";
-import { HOSTS_CLOSED, MAX_FILES, PROVIDER_NAMES, appOn, appsOn, cantStart, sessionIdIn, toolFilter, type ToolAccess } from "../../../cloud/agents/sessions/protocol";
+import { HOSTS_CLOSED, MAX_FILES, PROVIDER_NAMES, appOn, appsOn, cantStart, tooOld, sessionIdIn, toolFilter, type ToolAccess } from "../../../cloud/agents/sessions/protocol";
 import { type SessionConnection, addWithKey, addWithSignIn, hostConnections, loadCloudConnections, probeConnection } from "../account/connections/connections-account";
 import {
   SESSION_APP,
@@ -52,6 +54,7 @@ import {
   readHosts,
   newFolderIn,
   removeHost,
+  onSessionsChanged,
   startOnHost,
   startsOf,
   isStartedHere,
@@ -60,8 +63,7 @@ import {
   told,
   type Picked,
   addLine,
-  whereToAdd,
-  sendMessage,
+  WHERE_TO_ADD,
   setChannel,
   endedWhy,
   channelOf,
@@ -143,7 +145,6 @@ const agentsPageEmpty = "agents-page-empty flex-1 flex flex-col items-center jus
 /** A press inside a line of text, looking like a link. */
 const linkButton = "inline p-0 border-0 [background:none] text-inherit [font:inherit] underline underline-offset-2 cursor-pointer hover:text-foreground";
 
-const when = (t: number) => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const ROLE: Record<string, string> = { owner: "Can edit", editor: "Can edit", viewer: "Can view" };
 
 const AgentTranscript = lazy(() => import("../agents/sessions/agent-transcript"));
@@ -151,7 +152,7 @@ const AgentTranscript = lazy(() => import("../agents/sessions/agent-transcript")
 /** What the Agents page calls a session's agent state on a host. */
 const AGENT_STATE: Record<HostSessionView["state"], string> = { starting: "Starting", working: "Working", idle: "Idle", stopped: "Stopped", ended: "Ended", error: "Couldn't start" };
 /** "3:40 PM", with its day when that isn't today. */
-const timeOf = (at: number) => new Date(at).toLocaleString(undefined, { hour: "numeric", minute: "2-digit", ...(new Date(at).toDateString() !== new Date().toDateString() ? { month: "short", day: "numeric" } : {}) });
+const timeOf = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : shortDayTime(at));
 /** A session's agent's state, as its host says it: a start nobody there has said yes to yet says so, and so does one at its usage limit. */
 const stateOn = (h: AgentbaseHostView, s: HostSessionView) =>
   s.waits && h.online ? (h.hello?.asks === "terminal" ? `Waiting for your yes, ${h.hello.approvers?.length ? "in Alto on your Mac or " : ""}in a terminal on ${h.name}` : `Waiting for your yes in ${appOn(h.hello)} on ${h.name}`) : s.waitsUntil && s.waitsUntil > Date.now() && s.state !== "error" ? `Usage limit reached, waits until ${timeOf(s.waitsUntil)}` : AGENT_STATE[s.state];
@@ -169,25 +170,31 @@ const UNNAMED = "Agent session";
 const READ_MS = 10_000;
 /** And while something is on its way, such as an agent that starts, or waits for a yes on its computer. */
 const SOON_MS = 3_000;
-/** What `read` answers (the session client's, whose reads end by themselves, also after sleep), read again every READ_MS, or SOON_MS while `isSoon` says so. A read that fails leaves the last answer (undefined before the first) and says why in `error`. */
-function useRead<T>(read: () => Promise<T>, isSoon: (now: T) => boolean = () => false): { now?: T; error?: string; code?: string } {
+/** What `read` answers (the session client's, whose reads end by themselves, also after sleep), read again every READ_MS, or SOON_MS while `isSoon` says so, and at once when `onChange` calls. A read that fails leaves the last answer (undefined before the first) and says why in `error`. A read that ends after a later one is ignored. */
+function useRead<T>(read: () => Promise<T>, isSoon: (now: T) => boolean = () => false, onChange?: (load: () => void) => () => void): { now?: T; error?: string; code?: string } {
   const [state, setState] = useState<{ now?: T; error?: string; code?: string }>({});
   useEffect(() => {
     let dead = false;
     let next: ReturnType<typeof setTimeout> | undefined;
+    let begun = 0;
+    let ended = 0;
     const load = async () => {
-      let soon = false;
+      const mine = ++begun;
+      let result: { now: T } | { error: string; code?: string };
       try {
-        const now = await read();
-        soon = isSoon(now);
-        if (!dead) setState({ now });
+        result = { now: await read() };
       } catch (e) {
-        if (!dead) setState((was) => ({ ...was, error: (e as Error).message, code: (e as { code?: string }).code }));
+        result = { error: (e as Error).message, code: (e as { code?: string }).code };
       }
-      if (!dead) next = setTimeout(load, soon ? SOON_MS : READ_MS);
+      if (dead || mine < ended) return;
+      ended = mine;
+      setState("now" in result ? result : (was) => ({ ...was, ...result }));
+      clearTimeout(next);
+      next = setTimeout(load, "now" in result && isSoon(result.now) ? SOON_MS : READ_MS);
     };
     void load();
-    return () => ((dead = true), clearTimeout(next));
+    const off = onChange?.(() => void load());
+    return () => ((dead = true), clearTimeout(next), off?.());
   }, []);
   return state;
 }
@@ -210,12 +217,12 @@ function ReadError({ error, code, className = "" }: { error?: string; code?: str
   );
 }
 
-/** The person's Agentbase hosts and their live sessions, read together: which sessions run on no host is known only from both. */
+/** The person's Agentbase hosts and their live sessions, read together: which sessions run on no host is known only from both. As soon as a host says something new, too: a start goes by what was read here, such as a browser just set up there. */
 const useHostsAndSessions = () =>
   useRead(async () => {
     const [{ hosts, mayAdd }, live] = await Promise.all([readHosts(), listSessions()]);
     return { hosts, mayAdd, ...live };
-  });
+  }, undefined, onSessionsChanged);
 
 /** Where each session on a host runs, by the session's id. */
 const placements = (hosts: AgentbaseHostView[] | undefined) => new Map((hosts ?? []).flatMap((h) => h.sessions.map((s) => [s.id, { host: h, session: s }] as const)));
@@ -260,12 +267,12 @@ function AgentsHead({ children }: { children?: ReactNode }) {
  */
 function useGoFromHere() {
   const navigate = useNavigate();
-  const here = useRef<string>(undefined);
+  const here = useRef<() => boolean>(undefined);
   useEffect(() => {
-    here.current = window.location.pathname;
+    here.current = stillHere("pathname");
     return () => void (here.current = undefined);
   }, []);
-  return (to: string) => void (here.current === window.location.pathname && navigate(to));
+  return (to: string) => void (here.current?.() && navigate(to));
 }
 
 /** Where the page is: in Settings, which opens over it. */
@@ -333,25 +340,46 @@ function GetMacApp({ mayAdd = false }: { mayAdd?: boolean }) {
   );
 }
 
+const SetUpCard = ({ id, title, children }: { id: string; title: string; children: ReactNode }) => (
+  <section className="agents-get my-4 mx-0 p-5 rounded-lg bg-subtle text-ui leading-ui [&_h2]:m-0 [&_h2]:text-[length:15px] [&_h2]:font-book [&_p]:m-0" aria-labelledby={id}>
+    <h2 id={id}>{title}</h2>
+    {children}
+  </section>
+);
+
+const AnotherMac = () => (
+  <SetUpCard id="another-mac" title="Another Mac">
+    <p className="mt-1! text-muted-foreground">To run agents on it, open alto-os.com/mac there, get Alto for Mac and sign in.</p>
+  </SetUpCard>
+);
+
+/** How a Linux server becomes a host: one line, which asks for the rest there (Alto Agent Host's installer, at /linux). */
+const SetUpServer = () => (
+  <SetUpCard id="set-up-server" title="A Linux server">
+    <p className="mt-1! text-muted-foreground">Agents run there while your computer is off. In a terminal on it:</p>
+    <p className="my-2! font-mono select-all [overflow-wrap:anywhere]">curl -fsSL https://alto-os.com/linux | sh</p>
+  </SetUpCard>
+);
+
 /**
  * Agents in Alto Desktop: the person's computers as tabs, this Mac first. What is under its tab the app draws itself
  * (ThisMacPlace), so nothing of it is said here too; the others are as everywhere, and sessions on no host have a tab
- * of their own while there are any.
+ * of their own while there are any. Whoever may add a computer gets a last tab for another Mac or a Linux server.
  */
 function DesktopAgents({ host }: { host: string | undefined }) {
   const navigate = useNavigate();
   const { now, error, code } = useRead(async () => {
-    const [hosts, live, info] = await Promise.all([listHosts(), listSessions(), altoDesktop()!.info()]);
-    return { hosts, live, own: info.host?.id };
+    const [{ hosts, mayAdd }, live, info] = await Promise.all([readHosts(), listSessions(), altoDesktop()!.info()]);
+    return { hosts, mayAdd, live, own: info.host?.id };
   });
   const placed = placements(now?.hosts);
   const loose = now ? now.live.sessions.filter((v) => !placed.has(v.id)) : [];
   const looseUnread = now ? now.live.unread.filter((u) => !placed.has(u)) : [];
   const own = now?.hosts.find((h) => h.id === now.own);
   const others = now?.hosts.filter((h) => h.id !== now.own) ?? [];
-  const [onNone, setOnNone] = useState(false);
+  const [extra, setExtra] = useState<typeof NO_HOST | typeof ADD>();
   const some = loose.length + looseUnread.length > 0;
-  const at = host !== undefined && host !== now?.own ? host : onNone && some ? NO_HOST : THIS_MAC;
+  const at = host !== undefined && host !== now?.own ? host : extra === NO_HOST && some ? NO_HOST : extra === ADD && now?.mayAdd ? ADD : THIS_MAC;
   // This Mac by its own address, which its sessions link to: the app draws its part at the tab's alone.
   const isOwn = host !== undefined && host === now?.own;
   useEffect(() => {
@@ -374,18 +402,27 @@ function DesktopAgents({ host }: { host: string | undefined }) {
           { value: THIS_MAC, label: tab("This Mac", !!own?.online) },
           ...others.map((h) => ({ value: h.id, label: tab(<Name>{h.name}</Name>, h.online) })),
           ...(some ? [{ value: NO_HOST, label: "On no host" }] : []),
+          ...(now?.mayAdd ? [{ value: ADD, label: "Add a computer" }] : []),
         ]}
         value={at}
         onChange={(next) => {
-          setOnNone(next === NO_HOST);
-          navigate(next === THIS_MAC || next === NO_HOST ? THIS_MAC_PATH : `/agents/hosts/${next}`);
+          const picked = next === NO_HOST || next === ADD ? next : undefined;
+          setExtra(picked);
+          navigate(next === THIS_MAC || picked ? THIS_MAC_PATH : `/agents/hosts/${next}`);
         }}
         panelClass="flex-1 min-h-0 flex flex-col"
       >
         {at === THIS_MAC ? (
           !isOwn && <ThisMacPlace />
         ) : (
-          <div className={`${homeLook} px-6! flex-1 overflow-y-auto [&_.agents-crumbs]:hidden`}>{at === NO_HOST ? <LooseSessions loose={loose} unread={looseUnread} /> : <HostPage key={at} id={at} />}</div>
+          <div className={`${homeLook} px-6! flex-1 overflow-y-auto [&_.agents-crumbs]:hidden`}>
+            {at === ADD ? (
+              <>
+                <AnotherMac />
+                <SetUpServer />
+              </>
+            ) : at === NO_HOST ? <LooseSessions loose={loose} unread={looseUnread} /> : <HostPage key={at} id={at} />}
+          </div>
         )}
       </Tabs>
       <ReadError error={error} code={code} className="mx-6" />
@@ -394,6 +431,7 @@ function DesktopAgents({ host }: { host: string | undefined }) {
 }
 const THIS_MAC = "this";
 const NO_HOST = "none";
+const ADD = "add";
 
 /** What lies over a page: menus, dialogs, the chat, notices, tooltips. */
 const OVER = ':popover-open, dialog[open], [role="dialog"], [role="menu"], [role="listbox"], [role="tooltip"], [role="status"], [role="alert"], [aria-label="Chat"]';
@@ -446,6 +484,8 @@ function ThisMacPlace() {
   return <div ref={ref} className="flex-1 min-h-0" role="region" aria-label="This Mac" />;
 }
 
+const presenceOf = (h: AgentbaseHostView): string => (h.online ? "Online" : h.refused ? "Needs an update" : h.lastSeen ? `Offline since ${shortDayTime(h.lastSeen)}` : "Offline");
+
 /**
  * The person's Agentbase hosts: machines of theirs that run coding agents for them. A host's page starts one, and lists
  * its sessions. Under them, the live sessions on no host: put back from Trash, or made for an agent that connects by itself.
@@ -456,7 +496,7 @@ function HostList() {
   const placed = placements(hosts);
   const loose = now ? now.sessions.filter((v) => !placed.has(v.id)) : [];
   const looseUnread = now ? now.unread.filter((u) => !placed.has(u)) : [];
-  // How to get the Mac app, under the hosts.
+  // How to add a computer, above the hosts.
   const [adding, setAdding] = useState(false);
   const mac = useMacApp();
   return (
@@ -465,12 +505,12 @@ function HostList() {
         <h1>Agents</h1>
         <p className={agentsHint}>
           Your hosts are machines of yours that run coding agents for you. Open one to start an agent there; follow and message it here, and open files and connections in its session: they are its tools, and their events reach it.
-          {hosts && hosts.length > 0 && !adding && (altoDesktop() ? now?.mayAdd : mac) && (
+          {hosts && hosts.length > 0 && !adding && (now?.mayAdd || (!altoDesktop() && mac)) && (
             <>
               {" "}
-              {altoDesktop() || now?.mayAdd ? (
+              {now?.mayAdd ? (
                 <button className={linkButton} onClick={() => setAdding(true)}>
-                  {altoDesktop() ? "Set up this Mac" : "Set up a Mac"}
+                  Add a computer
                 </button>
               ) : (
                 <Link className={linkButton} to={MAC_PAGE}>
@@ -482,6 +522,7 @@ function HostList() {
         </p>
       </AgentsHead>
       {hosts && (hosts.length === 0 || adding) && <GetMacApp mayAdd={now?.mayAdd} />}
+      {hosts && (hosts.length === 0 || adding) && now?.mayAdd && <SetUpServer />}
       {hosts && hosts.length > 0 && (
         <ul className={agentsList}>
           {hosts.map((h) => {
@@ -489,10 +530,10 @@ function HostList() {
             return (
               <li key={h.id}>
                 <Link className={agentsRow} to={`/agents/hosts/${h.id}`}>
-                  <span className={h.online ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : agentsDot} aria-label={h.online ? "Online" : "Offline"} />
+                  <span className={h.online ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : agentsDot} aria-hidden />
                   <span className={agentsRowName}><Name>{h.name}</Name></span>
                   <span className={agentsRowMeta}>
-                    {h.online ? "Online" : h.lastSeen ? `Offline since ${when(h.lastSeen)}` : "Offline"}
+                    {presenceOf(h)}
                     {running ? ` · ${running} running` : ""}
                   </span>
                 </Link>
@@ -521,7 +562,7 @@ function LooseSessions({ loose, unread: looseUnread }: { loose: Awaited<ReturnTy
               <Link className={agentsRow} to={`/agents/${v.id}`}>
                 <span className={agentsRowName}><Name>{v.name}</Name></span>
                 <span className={agentsRowMeta}>
-                  {v.unread ? UNREAD : connected === 0 ? "No agents connected" : `${connected} ${connected === 1 ? "agent" : "agents"} connected`} · started {when(v.at)}
+                  {v.unread ? UNREAD : connected === 0 ? "No agents connected" : `${connected} ${connected === 1 ? "agent" : "agents"} connected`} · started {shortDayTime(v.at)}
                   {v.pair && ` · goes with one on ${v.pair.host}`}
                 </span>
               </Link>
@@ -580,12 +621,12 @@ function HostPage({ id }: { id: string }) {
         </div>
         <p className={agentsStatus}>
           <span className={h.online ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : agentsDot} aria-hidden />
-          {h.online ? "Online" : h.lastSeen ? `Offline since ${when(h.lastSeen)}` : "Offline"}
+          {presenceOf(h)}
           {agents.map((p) => ` · ${PROVIDER_NAMES[p.kind] ?? p.kind} ${p.installed ? (p.version ?? "") : "not installed"}`).join("")}
         </p>
       </AgentsHead>
       {error && <p className={agentsError} role="alert">{error}</p>}
-      {h.online ? <StartOnHost host={h} go={goFromHere} /> : <p className={agentsEmpty}>Open {appsOn(h)} on {h.name} to start an agent here.</p>}
+      {h.online ? <StartOnHost host={h} go={goFromHere} /> : <p className={agentsEmpty}>{h.refused ? tooOld(h) : `Open ${appsOn(h)} on ${h.name} to start an agent here.`}</p>}
       <h2 className={agentsSection}>Sessions</h2>
       {sessions && here.length === 0 && <p className={agentsEmpty}>None running.</p>}
       {here.length > 0 && (
@@ -595,7 +636,7 @@ function HostPage({ id }: { id: string }) {
               <Link className={agentsRow} to={`/agents/${hs.id}`}>
                 <span className={agentsRowName}>{v ? <Name>{v.name}</Name> : UNNAMED}</span>
                 <span className={agentsRowMeta}>
-                  {`${PROVIDER_NAMES[hs.provider] ?? hs.provider}: ${stateOn(h, hs)}`} · started {when(v?.at ?? hs.at)}
+                  {`${PROVIDER_NAMES[hs.provider] ?? hs.provider}: ${stateOn(h, hs)}`} · started {shortDayTime(v?.at ?? hs.at)}
                   {unread ? ` · ${UNREAD}` : ""}
                   {hs.error ? ` · ${hs.error}` : ""}
                 </span>
@@ -623,7 +664,7 @@ function OwnCode({ host, lead, where, shown, children }: { host: AgentbaseHostVi
   const line = addLine(host.hello, shown);
   return (
     <>
-      <p className="m-0">{lead} {line ? "Run this in a terminal on that host:" : (where ?? `${whereToAdd(host.hello)}, and type this code:`)}</p>
+      <p className="m-0">{lead} {line ? "Run this in a terminal on that host:" : (where ?? `${WHERE_TO_ADD}, and type this code:`)}</p>
       <p className={`my-1 font-mono ${line ? "select-all [overflow-wrap:anywhere]" : "select-text text-[length:18px]"}`}>{line ?? shown}</p>
       <p className="m-0 text-muted-foreground">{children} {CODE_WARNING}</p>
     </>
@@ -731,7 +772,7 @@ function CodeToCompare({ id, host }: { id: string; host: AgentbaseHostView }) {
             <OwnCode host={host} lead="A yes is for this start alone." shown={code.shown}>Then this browser starts agents in the folders you allowed there without asking.</OwnCode>
           </div>
         ) : (
-          <p className="mt-1 mb-0 text-muted-foreground">A yes is for this start alone. {whereToAdd(host.hello)}, and type this code: then this browser starts agents in the folders you allowed there without asking. {CODE_WARNING}</p>
+          <p className="mt-1 mb-0 text-muted-foreground">A yes is for this start alone. {WHERE_TO_ADD}, and type this code: then this browser starts agents in the folders you allowed there without asking. {CODE_WARNING}</p>
         ))}
     </div>
   );
@@ -844,7 +885,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
   const apps = useAppsByDid();
   /** Why opening a file or connection failed: shown under the list, next to what it is about. */
   const [fileError, setFileError] = useState<string>();
-  /** `ids`: what the person picked, which its agent's computer is told signed, when it takes nothing else. */
+  /** `ids`: what the person picked, which its agent's computer is told, signed. */
   const openWith = (f: () => Promise<AgentSessionView>, picked: Picked) => {
     setOpening(false);
     setFileError(undefined);
@@ -852,7 +893,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
       .then(async (v) => {
         show(v);
         // After what its computer is still being told: a file closed and opened again is open.
-        if (signs) await told(id).then(() => signOpened(signs, v, picked));
+        if (agentOn) await told(id).then(() => signOpened(agentOn, v, picked));
       })
       .catch((e: Error) => setFileError(e.message));
   };
@@ -882,7 +923,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
   const goFromHere = useGoFromHere();
   const { now: agentbase } = useRead(listHosts, (hosts) => placements(hosts).get(id)?.session.state === "starting");
   const onHost = where ? undefined : placements(agentbase).get(id);
-  const signs = onHost?.host.hello?.signs ? { id, host: onHost.host.id } : undefined;
+  const agentOn = onHost && { id, host: onHost.host.id };
   useEffect(() => {
     let dead = false;
     // The session (with its log's count) and, while the log is open, its rows refresh together.
@@ -941,10 +982,10 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
   /** Its agent ran on a host, or does: its transcript is here. */
   const traced = !!onHost || (!where && s.trace === true);
   const status = inTrash
-    ? `Ended ${when(s.ended!)}${s.why ? `: ${endedWhy(s.why)}` : ""}. In Trash until ${when(purgeAt(s.trashed ?? Date.now()))}, then deleted for good.`
+    ? `Ended ${shortDayTime(s.ended!)}${s.why ? `: ${endedWhy(s.why)}` : ""}. In Trash until ${shortDayTime(purgeAt(s.trashed ?? Date.now()))}, then deleted for good.`
     : ended
-      ? `Ended ${when(s.ended!)}. Start a new session to connect again.`
-      : `${connected === 0 ? "No agents connected" : `${connected} ${connected === 1 ? "agent" : "agents"} connected`} · started ${when(s.at)}${where ? ` · on ${where}` : ""}`;
+      ? `Ended ${shortDayTime(s.ended!)}. Start a new session to connect again.`
+      : `${connected === 0 ? "No agents connected" : `${connected} ${connected === 1 ? "agent" : "agents"} connected`} · started ${shortDayTime(s.at)}${where ? ` · on ${where}` : ""}`;
   /** Its agent, which its computer couldn't be told to stop: it has none of the session's files any more. */
   const unstopped =
     s.stop === "trying"
@@ -1021,7 +1062,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
             {fileError}
           </p>
         )}
-        {signs && !ended && <RefusedOpens on={signs} host={onHost!.host} files={s.files} />}
+        {agentOn && !ended && <RefusedOpens on={agentOn} host={onHost!.host} files={s.files} />}
         {other && !ended && !other.session.agents.some((a) => a.connected) && (
           <p className={agentsHint} data-other>
             No agent is connected {inPlace(other.where)} yet, so none can use what is open there. <Link className="text-inherit" to={sessionPath(other)}>Connect one</Link>
@@ -1059,7 +1100,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
                         {c.file}.{c.tool}
                       </code>
                       <span className={agentsItemMeta}>
-                        {when(c.at)} · {c.by.name} · {c.ms} ms
+                        {shortDayTime(c.at)} · {c.by.name} · {c.ms} ms
                       </span>
                     </div>
                     <pre translate="no" className="agents-log-detail mt-0 mr-0 mb-2 ml-4 py-1 px-2 rounded-sm bg-muted text-caption whitespace-pre-wrap wrap-anywhere">{c.detail}</pre>
@@ -1135,7 +1176,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
               <Link className="agents-host-link text-inherit" to={`/agents/hosts/${onHost.host.id}`}>
                 <Name>{onHost.host.name}</Name>
               </Link>
-              {`${onHost.host.online ? "" : " (offline)"}${[onHost.session.model, onHost.session.effort && `${onHost.session.effort} effort`].filter(Boolean).map((x) => `, ${x}`).join("")}: ${stateOn(onHost.host, onHost.session)} · started ${when(s.at)}`}
+              {`${onHost.host.online ? "" : " (offline)"}${[onHost.session.model, onHost.session.effort && `${onHost.session.effort} effort`].filter(Boolean).map((x) => `, ${x}`).join("")}: ${stateOn(onHost.host, onHost.session)} · started ${shortDayTime(s.at)}`}
             </span>
           </p>
         ) : (
@@ -1145,7 +1186,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
           </p>
         )}
         {unstopped && (
-          <p className={`${agentsError} mt-1 mb-0`}>
+          <p className={`${agentsError} mt-1 mb-0`} role="alert">
             {unstopped}{" "}
             {s.stop === "failed" && (
               // Ending an ended session tells its computer to stop its agent again.
@@ -1183,7 +1224,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
             <AgentTranscript id={id} />
           </Suspense>
           {onHost && !ended && <AgentChannel s={s} other={other} onChange={(aliases) => act(() => setChannel(id, aliases))} />}
-          {onHost && !ended && (signs ? <SignedComposer on={signs} host={onHost.host} session={onHost.session} /> : <Composer id={id} />)}
+          {onHost && !ended && <SignedComposer on={{ id, host: onHost.host.id }} host={onHost.host} session={onHost.session} />}
         </section>
           ) : (
             <>
@@ -1224,7 +1265,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
                     <span className={agentsItemName}><Name>{a.login?.agent ?? a.name}</Name></span>
                     <span className={agentsItemMeta}>
                       {a.login ? `${loginOf(a.login)} · ` : a.device ? `${a.device} · ` : ""}
-                      {a.connected ? "Connected now" : a.used ? `Last seen ${when(a.used)}` : `Allowed ${when(a.at)}`}
+                      {a.connected ? "Connected now" : a.used ? `Last seen ${shortDayTime(a.used)}` : `Allowed ${shortDayTime(a.at)}`}
                     </span>
                     <button className={`${ghostButton} ${agentsItemAction}`} onClick={() => act(() => disconnectAgent(where, id, a.id))}>
                       Disconnect
@@ -1242,7 +1283,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
 }
 
 /** Which sign-in it is, beside its name: its computer, and since when. */
-const loginOf = (l: SessionLogin) => [l.device, l.at && `signed in ${when(l.at)}`].filter(Boolean).join(" · ");
+const loginOf = (l: SessionLogin) => [l.device, l.at && `signed in ${shortDayTime(l.at)}`].filter(Boolean).join(" · ");
 
 /** The CLI sign-ins that may use a session on a personal host, by the names the person gave them, and who else may. */
 function SessionLogins({ where, s, logins, act }: { where: string; s: AgentSessionView; logins: SessionLogin[]; act: (f: () => Promise<AgentSessionView>) => Promise<void> }) {
@@ -1277,7 +1318,7 @@ function SessionLogins({ where, s, logins, act }: { where: string; s: AgentSessi
         </div>
         {adding && (
           <Menu label="Add a sign-in" anchor={button.current} align="end" onClose={() => setAdding(false)}>
-            {others.length > 0 && <MenuWords>Everyone in this session acts under the name you gave it on your boards.</MenuWords>}
+            {others.length > 0 && <MenuWords>Everyone in this session acts under the name you gave it in your inboxes.</MenuWords>}
             {others.map((l) => (
               <MenuItem key={l.id} onClick={() => (setAdding(false), void act(() => setSessionLogin(where, s.id, l.id, true)))}>
                 {l.agent} · {loginOf(l)}
@@ -1389,47 +1430,6 @@ function useWords(session: string) {
   return { text, setText, sent, readOnly: key === undefined };
 }
 
-/** Words to a host session's agent: they reach it through its channel (session.message), as it works or once it is idle. */
-function Composer({ id }: { id: string }) {
-  const { text, setText, sent: wordsSent, readOnly } = useWords(id);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const send = async (e?: FormEvent) => {
-    e?.preventDefault();
-    if (!text.trim() || busy) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      await sendMessage(id, text);
-      wordsSent(text);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-    setBusy(false);
-  };
-  return (
-    <form className={`${agentsStart} agents-composer`} onSubmit={send}>
-      <textarea
-        aria-label="Message to the agent"
-        placeholder="Message the agent"
-        value={text}
-        readOnly={readOnly}
-        rows={2}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !composing(e) && !commitFirst(e)) void send(e);
-        }}
-      />
-      <div className={agentsNew}>
-        <Button icon="arrow-up-02" type="submit" disabled={busy || !text.trim()}>
-          Send
-        </Button>
-      </div>
-      {error && <p className={agentsError} role="alert">{error}</p>}
-    </form>
-  );
-}
-
 /** What became of a message, for the person. Alto passes the answer on, and could say so of one it kept. */
 const fateOf = (s: Sent): string => {
   const no = refusalOf(s);
@@ -1520,7 +1520,7 @@ function SignedComposer({ on, host, session }: { on: { id: string; host: string 
     look();
     return ok;
   };
-  const say = async (words: string) => run(async () => sendCommand(id, on.host, { event: "message", text: words, ...(await sawOf(id)) }));
+  const say = async (words: string) => run(async () => sendCommand(id, on.host, { event: "message", text: words, ...(session.ofConversations && session.conversation && { conversation: session.conversation }), ...(await sawOf(id)) }));
   const send = (e?: FormEvent) => {
     e?.preventDefault();
     if (text.trim() && canSend) void say(text.trim()).then((ok) => ok && wordsSent(text));
@@ -2077,7 +2077,7 @@ function OpenConnection({ where, toolAccess, onOpen, onCancel }: { where: Where;
             Its {probe.oauth ? "sign-in" : "key"} stays {where ? `on ${where}` : "in Alto"}: agents only call its tools through this session.
           </span>
         )}
-        {error && <span className={agentsError}>{error}</span>}
+        {error && <span className={agentsError} role="alert">{error}</span>}
       </form>
     );
   }

@@ -1,6 +1,6 @@
 # Countermelody, an iPhone app for Alto
 
-Chat with your agents on your iPhone, and open the files they work on. It is a client for [Alto](https://alto-os.com). Everything but an open file is native SwiftUI; a file opens in its Alto app, in a web view.
+Start agents from your iPhone, follow them, and open the files they work on. Writing to one that runs comes back once the app can sign what you write: hosts take nothing else. It is a client for [Alto](https://alto-os.com). Everything but an open file is native SwiftUI; a file opens in its Alto app, in a web view.
 
 ## Run it
 

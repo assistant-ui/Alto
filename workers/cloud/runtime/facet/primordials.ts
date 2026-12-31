@@ -26,6 +26,7 @@ export const STARTS_WITH = String.prototype.startsWith;
 export const SLICE = String.prototype.slice;
 export const WS_CLOSE = WebSocket.prototype.close;
 export const WS_LISTEN = WebSocket.prototype.addEventListener;
+export const BYTES_OF = Reflect.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
 export const WS_STATE = Reflect.getOwnPropertyDescriptor(WebSocket.prototype, "readyState").get;
 export const ALS_GET = AsyncLocalStorage.prototype.getStore;
 export const ALS_RUN = AsyncLocalStorage.prototype.run;

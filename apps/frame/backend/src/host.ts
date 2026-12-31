@@ -19,14 +19,17 @@ import { canWrite, statewireFile, type AltoClaims, type Sql as FileSql } from "@
 import { apply } from "../../shared/model/apply";
 import { emptyDoc } from "../../shared/model/nodes";
 import { leftOut, parseNode, parseOps, treeError } from "../../shared/model/serialize";
-import { transact } from "../../shared/model/transact";
+import { withTextBoxes } from "../../shared/model/text";
+import { EPSILON, transact } from "../../shared/model/transact";
 import type { Op, SceneNode, Vec } from "../../shared/model/types";
 import { useState } from "react";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { tool, useMcpServer } from "statewire/mcp";
 import { notDone } from "alto-ui/as-seen";
 import { Here, type OpenIn } from "alto-ui/here-host";
-import { revOf, revsAfter, unreadLayers } from "./revs";
+import { missingAfter, revOf, revsAfter, unreadLayers } from "./revs";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 export type Presence = { cursor: Vec | null; selection: string[]; at: number; moved?: number };
 export type State = {
@@ -89,6 +92,9 @@ export class Store {
     const rows = sql(`SELECT id, json FROM nodes`).map((r) => [String(r.id), String(r.json)] as const);
     this.#size = rows.reduce((n, [, json]) => n + json.length, 0);
     this.#nodes = Object.fromEntries(rows.map(([id, json]) => [id, JSON.parse(json) as SceneNode]));
+    // Until Dec 31, 2026 a batch refused for want of room could keep layers of a group it didn't: every later change was
+    // refused for them. They stand on their own.
+    this.write(Object.fromEntries(Object.entries(this.#nodes).flatMap(([id, node]) => (node.parentId === null || this.#nodes[node.parentId] ? [] : [[id, { ...node, parentId: null }]]))));
   }
 
   all(): Readonly<Record<string, SceneNode>> {
@@ -99,29 +105,47 @@ export class Store {
     return this.#size;
   }
 
-  /** Writes each changed node, or deletes it where it is null. */
+  /** Writes each changed node, or deletes it where it is null: the rows first, as one of them may be refused. */
   write(changed: Readonly<Record<string, SceneNode | null>>) {
     for (const [id, node] of Object.entries(changed)) {
+      if (node) this.#sql(`INSERT INTO nodes (id, json) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json`, id, JSON.stringify(node));
+      else this.#sql(`DELETE FROM nodes WHERE id = ?`, id);
+    }
+    for (const [id, node] of Object.entries(changed)) {
       this.#size += sizeOf(node) - sizeOf(this.#nodes[id]);
-      if (node) {
-        this.#sql(`INSERT INTO nodes (id, json) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json`, id, JSON.stringify(node));
-        this.#nodes[id] = node;
-      } else {
-        this.#sql(`DELETE FROM nodes WHERE id = ?`, id);
-        delete this.#nodes[id];
-      }
+      if (node) this.#nodes[id] = node;
+      else delete this.#nodes[id];
     }
   }
 }
 
 const invalid = (message: string) => new StatewireReject(message, { code: "invalid" });
 
+/** Whether a batch is looked at at all: asked before anything is worked out for it, by the command and by the tool. */
+function admit(may: boolean, ops: unknown) {
+  if (!may) throw new StatewireReject("Only the file's owner and editors change the design.", { code: "forbidden" });
+  if (Array.isArray(ops) && ops.length > MAX_OPS) throw new StatewireReject(`It's too big: a change is at most ${MAX_OPS} ops. Change fewer layers at a time.`, { code: "too-many" });
+}
+
+/** Whether a layer is as it was, but for rounding. */
+function sameNode(a: SceneNode | undefined, b: SceneNode | undefined): boolean {
+  if (!a || !b) return a === b;
+  const { x, y, width, height, ...rest } = a;
+  const { x: bx, y: by, width: bw, height: bh, ...other } = b;
+  return (
+    Math.abs(x - bx) < EPSILON &&
+    Math.abs(y - by) < EPSILON &&
+    Math.abs(width - bw) < EPSILON &&
+    Math.abs(height - bh) < EPSILON &&
+    JSON.stringify(rest) === JSON.stringify(other)
+  );
+}
+
 /**
  * Runs `ops` on `nodes` as the page's commit does and checks what it leaves: answers each node that changed, or null
  * for one that went, and what the batch found otherwise than its sender did, or throws the reject.
  */
 function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, ops: unknown): { changed: Record<string, SceneNode | null>; kept: string[]; gone: string[] } {
-  if (Array.isArray(ops) && ops.length > MAX_OPS) throw new StatewireReject(`It's too big: a change is at most ${MAX_OPS} ops. Change fewer layers at a time.`, { code: "too-many" });
   const parsed = parseOps(ops);
   // The detail stays in the message: an agent's apply (the MCP tool) needs it to fix its ops.
   if (!parsed.ok) throw invalid(`It isn't a valid change (${parsed.error}).`);
@@ -135,7 +159,8 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, 
   let sizeAfter = size;
   for (const id of new Set([...Object.keys(nodes), ...Object.keys(after)])) {
     const node = after[id];
-    if (node === nodes[id]) continue;
+    // Auto layout and a group's fit may have put it back where it was, though rounding may leave it a hair off.
+    if (node === nodes[id] || sameNode(node, nodes[id])) continue;
     sizeAfter += sizeOf(node) - sizeOf(nodes[id]);
     if (!node) {
       changed[id] = null;
@@ -155,8 +180,15 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, 
 
 const isPoint = (v: unknown): v is Vec => typeof v === "object" && v !== null && Number.isFinite((v as Vec).x) && Number.isFinite((v as Vec).y);
 
-const FrameHost = resource((nodes: Store) => {
-  const [state] = useStatewireState<State>(() => ({ nodes: { ...nodes.all() }, presence: {}, here: [] }));
+/** The file as the host reads and writes it. Frame gives it. */
+interface FrameFile {
+  nodes: Store;
+  atomic: Atomic;
+}
+
+const FrameHost = resource((file: FrameFile) => {
+  const { nodes } = file;
+  const [state, ctl] = useStatewireState<State>(() => ({ nodes: { ...nodes.all() }, presence: {}, here: [] }));
   const [here] = useState(() => new Here<{ moved: number }>((pages) => void (state.here = pages), ["moved"]));
 
   /** False for what is no presence. */
@@ -170,9 +202,9 @@ const FrameHost = resource((nodes: Store) => {
     return true;
   };
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     apply(ops: Op[]) {
-      if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors change the design.", { code: "forbidden" });
+      admit(canWrite(this), ops);
       const { changed, kept, gone } = checkedBatch(nodes.all(), nodes.size, ops);
       nodes.write(changed);
       if (Object.keys(changed).length > REPLACE_AT) state.nodes = { ...nodes.all() };
@@ -189,7 +221,7 @@ const FrameHost = resource((nodes: Store) => {
       if (!point(user, p, p?.beat)) throw invalid("Send a cursor (or null) and the selected ids.");
       return { user, writer: canWrite(this) };
     },
-  });
+  }));
 
   const mcp = useMcpServer({
     name: "frame",
@@ -214,10 +246,11 @@ const FrameHost = resource((nodes: Store) => {
         },
       }),
       apply: tool({
-        description: `Runs one batch of ops on the design: { type: "create", node }, { type: "set", id, props }, { type: "delete", id, rev }. rev is the one read or apply answered for the node. Every delete needs it, and a frame or group goes only with all that is in it, each by its own; so do a set that gives a text other content or a path other points, and a create under an id that is there. Where somebody has changed one since, or put something in a frame that goes, nothing of the batch is done, and the refusal names it, as it is now. A create with a rev is refused where somebody has deleted that node since. Answers how many nodes changed, and by id the new revs of those it made or named with their rev, up to 200.`,
+        description: `Runs one batch of ops on the design: { type: "create", node }, { type: "set", id, props }, { type: "delete", id, rev }. rev is the one read or apply answered for the node. Every delete needs it, and a frame or group goes only with all that is in it, each by its own; so do a set that gives a text other content or a path other points, and a create under an id that is there. Where somebody has changed one since, or put something in a frame that goes, nothing of the batch is done, and the refusal names it, as it is now. A create with a rev is refused where somebody has deleted that node since. An auto layout frame places what is in it, and a group fits its layers and goes with the last of them: a place or size set against that does nothing. A text is drawn as its lines are, never wrapped: a set that gives it other content or another fontSize and no width or height makes its box about big enough. Answers how many nodes changed, in missing the ids it set or made that aren't in the design after it, and by id the new revs of those it made or named with their rev, up to 200.`,
         parameters: { type: "object", properties: { ops: { type: "array", items: { type: "object", additionalProperties: true } } }, required: ["ops"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ ops }, { caller }) => {
+          admit(canWrite((caller.claims as AltoClaims).roles), ops);
           // What is no batch is the command's to say.
           const parsed = parseOps(ops);
           const sent = ops as (Op & { rev?: unknown })[];
@@ -234,10 +267,11 @@ const FrameHost = resource((nodes: Store) => {
               if (key) throw invalid(`It isn't a valid change (node ${op.type === "create" ? op.node.id : op.id}: ${key}: not a property of a ${node && key.startsWith("node.") ? node.type : op.type}).`);
             }
           }
-          const done = commands.as(caller).apply(sent);
+          const done = commands.as(caller).apply(parsed.ok ? withTextBoxes(before, sent) : sent);
           // Before anything is waited for: another call may change them.
           const revs = revsAfter(before, nodes.all(), named);
-          return { ...(await done), ...(Object.keys(revs).length && { revs }) };
+          const missing = missingAfter(nodes.all(), named);
+          return { ...(await done), ...(missing.length && { missing }), ...(Object.keys(revs).length && { revs }) };
         },
       }),
     },
@@ -262,4 +296,4 @@ const FrameHost = resource((nodes: Store) => {
  * The file's Statewire host as one fetch handler (@alto-os/sdk/statewire's statewireFile): its state for the page at /sw, and
  * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
-export const frameHost = (nodes: Store, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => FrameHost(nodes), env, sql);
+export const frameHost = (file: FrameFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => FrameHost(file), env, sql);

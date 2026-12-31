@@ -152,15 +152,18 @@ export function spendCounter() {
 /** Whether what an app spent today (micro-dollars) used up its limit. */
 export const limitUsedUp = (limit: SpendLimit, spent: number) => spent >= limitMicros(limit);
 
+const RESETS = " Limits reset at midnight UTC.";
+
 /**
  * Why a call was refused under a limit, as the app sees it, in Alto and on a site: the limit is used up, or this call,
- * by what it may cost beside the app's running ones, could go over it. `spent`: micro-dollars today; undefined when
- * the account didn't say (a cloud from before it did). `where`: " on this site", for a site's own limit.
+ * by what it may cost beside the app's running ones, could go over it. Either way it says when limits reset, unless the
+ * app spent nothing today: waiting makes no more room for that call. `spent`: micro-dollars today; undefined when the
+ * account didn't say (a cloud from before it did). `where`: " on this site", for a site's own limit.
  */
 export function overLimitReason(limit: SpendLimit, spent: number | undefined, where = ""): string {
   return spent !== undefined && limitUsedUp(limit, spent)
-    ? `This app reached its AI spend limit for today${where} (${formatLimit(limit)}).`
-    : `This request could take this app over its AI spend limit${where} (${formatLimit(limit)}).`;
+    ? `This app reached its daily AI spend limit${where} (${formatLimit(limit)}).${RESETS}`
+    : `This request could take this app over its AI spend limit${where} (${formatLimit(limit)}).${spent ? RESETS : ""}`;
 }
 
 /** The same, in Alto. */

@@ -13,6 +13,7 @@ export class Shortcuts extends DurableObject {
         read: () => kv.get<Library>("library") ?? { rev: 0, shortcuts: examples },
         write: (library: Library) => kv.put("library", library),
         events: fileEvents(sql),
+        atomic: (work: () => void) => this.ctx.storage.transactionSync(work),
       };
       this.#host = statewireFile(() => ShortcutsHost(file), this.env, sql);
     }

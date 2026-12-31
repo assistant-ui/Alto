@@ -28,13 +28,16 @@
 import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type AltoClaims, type FileEvents, type Sql as FileSql } from "@alto-os/sdk/statewire";
 import { readFilter, StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { mayGo, notDone } from "alto-ui/as-seen";
+import { LastWrites } from "alto-ui/last-words-host";
 import { withoutBom } from "../../../shared/bom";
 import { elsewhere } from "../../../shared/mcp";
-import { leftOpen, lf, SEPARATOR, slideRevs, split, titleOf, trimLeadingBlankLines, trimTrailingBlanks } from "../../shared/deck";
+import { leftOpen, lf, SEPARATOR, slideRevs, split, startOf, titleOf, trimLeadingBlankLines, trimTrailingBlanks } from "../../shared/deck";
 import type { Store } from "./store";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 /**
  * The last version a save replaced (a page's typing won over a change made meanwhile): its revision, the one over it,
@@ -59,9 +62,10 @@ export type Commands = {
   /**
    * `replacing`: the page's typing overrode others' lines (rebase), so the deck's version is kept (Replacing).
    * From pages before that: a number, changes made since that revision; `true`, the last revision's change only.
-   * `page` and `n`: the page's name and the number of this save (State's `saves`).
+   * `page` and `n`: the page's name and the number of this save (State's `saves`). `after`: the number of its save that has
+   * no answer yet, which `text` was typed on, sent as the page leaves: it goes over that one, if the deck is as that left it.
    */
-  write(text: string, rev?: number, replacing?: Replacing | number | boolean, page?: string, n?: number): { rev: number };
+  write(text: string, rev?: number, replacing?: Replacing | number | boolean, page?: string, n?: number, after?: number): { rev: number };
   /**
    * The version the last replacing save replaced, whole, and that version with the replacing save's text on just the
    * lines it replaced (`won`; on one kept before, the whole deck that save wrote, or none).
@@ -82,6 +86,7 @@ interface SlidesFile {
   deck: Store;
   /** The file's events (@alto-os/sdk/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
+  atomic: Atomic;
 }
 
 const reject = (message: string, code: string): never => {
@@ -96,7 +101,8 @@ function mustWrite(ctx: StatewireHost.Ctx) {
 function oneSlide(markdown: unknown): string {
   if (typeof markdown !== "string") reject("Send the slide's Markdown as `markdown`.", "invalid");
   const parts = split(lf(markdown as string));
-  if (parts.length > 1) reject("A slide can't hold a `---` line after a blank line: that starts another slide. Add each slide on its own, or write the whole deck.", "several-slides");
+  // At the top of a deck it could start settings, which aren't part of a slide.
+  if (parts.length > 1 || /^---[ \t]*(?:[\r\n]|$)/.test(withoutBom(markdown as string))) reject("A slide can't hold a `---` line after a blank line: that starts another slide. Add each slide on its own, or write the whole deck.", "several-slides");
   const text = parts[0]?.text ?? "";
   if (leftOpen(text)) reject("A code block in the slide isn't closed, so what follows it may read as code. Close each with its ``` (or ~~~); in a list, indent that line, and the code, as the item's text is.", "open-fence");
   return text;
@@ -163,7 +169,7 @@ const READS = readFilter([{ path: ["saves"], rule: () => null }]);
 const filterOf: StatewireHost.FilterDecider = (_protocol, _key, attach) => (canWrite((attach.caller.claims as AltoClaims).roles) ? null : READS);
 
 const SlidesHost = resource((file: SlidesFile) => {
-  const [state] = useStatewireState<State>(() => file.deck.get());
+  const [state, ctl] = useStatewireState<State>(() => file.deck.get());
   const changed = useMcpEvent({
     description: "The deck changed, on the page or by an agent.",
     // Not the new revision: write would take it for having read the deck (alto-ui/as-seen).
@@ -207,13 +213,17 @@ const SlidesHost = resource((file: SlidesFile) => {
     return { rev: saved.rev };
   }
 
-  const commands = useStatewireCommands({
-    write(text: string, rev?: number, replacing?: Replacing | number | boolean, page?: string, n?: number) {
+  const [writes] = useState(() => new LastWrites<number>());
+
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
+    write(text: string, rev?: number, replacing?: Replacing | number | boolean, page?: string, n?: number, after?: number) {
+      if (writes.isBehind(page, after, state.rev)) rev = state.rev;
       const saved = save(this, text, rev, typeof replacing === "number" || replacing === true || (typeof replacing === "object" && replacing) ? replacing : undefined);
       if (file.deck.saves.took(page, n)) {
         const saves = file.deck.saves.all();
         for (const gone of Object.keys(state.saves!)) if (!(gone in saves)) delete state.saves![gone];
         state.saves![page!] = saves[page!]!;
+        writes.left(page, n, saved.rev);
       }
       return saved;
     },
@@ -245,9 +255,9 @@ const SlidesHost = resource((file: SlidesFile) => {
       const at = after ?? parts.length;
       if (!Number.isSafeInteger(at) || at < 0 || at > parts.length) reject(`\`after\` is a slide number from 0 (first) to ${parts.length} (last).`, "not-found");
       const md = oneSlide(markdown);
-      const start = parts[0]?.from ?? deck.length - withoutBom(deck).length;
+      const start = startOf(deck);
       const next = !parts.length
-        ? `${deck.slice(0, start)}${md}\n`
+        ? `${deck.slice(0, start).replace(/-[ \t]*$/, "$&\n")}${md}\n`
         : at === 0
           ? splice(deck, start, start, md + SEPARATOR)
           : at === parts.length
@@ -271,7 +281,7 @@ const SlidesHost = resource((file: SlidesFile) => {
               : splice(deck, parts[i - 1]!.to, parts[i]!.to, "");
       return save(this, readsAs(next, parts.map(({ text }) => text).toSpliced(i, 1)));
     },
-  });
+  }));
 
   /**
    * Refuses an agent's change to slide number `slide` unless it is still the one that read answered `rev` for: the person,

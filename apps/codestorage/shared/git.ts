@@ -46,6 +46,12 @@ export interface Author {
   email: string;
 }
 
+/**
+ * An author's name or email as git writes it (its ident.c): without "<", ">" or line breaks, which end it in a commit, and
+ * without spaces, quotes, backslashes, commas or colons around it. One of nothing else is "".
+ */
+export const plainIdent = (typed: string) => typed.replace(/[\n\0<>]/g, "").replace(/^[\0- ,:;"\\']+|(?<![\0- ,:;"\\'])[\0- ,:;"\\']+$/g, "");
+
 /** A blob the repository holds already (uploaded before a commit on the server). */
 interface BlobRef {
   oid: string;
@@ -152,6 +158,9 @@ export function cleanPath(path: string): string | undefined {
   if (!segs.length || segs.some((s) => s === ".." || s.toLowerCase() === ".git" || s.includes("\0"))) return undefined;
   return segs.join("/");
 }
+
+/** Whether a symbolic link can hold `data`, the path it goes to. A file's text, edited or uploaded over a link, is a file: as a link it opens nowhere, and can fail the clone. */
+export const isTarget = (data: Uint8Array) => data.length > 0 && data.length < 1024 && !data.includes(0x0a) && !data.includes(0);
 
 export class Repo<F extends GitFs = GitFs> {
   /**
@@ -382,6 +391,8 @@ export class Repo<F extends GitFs = GitFs> {
   async commit({ branch, message, author, changes, expect, timezoneOffset }: { branch: string; message: string; author: Author; changes: Changes; expect?: string | null; timezoneOffset?: number }): Promise<string> {
     const text = message.trim();
     if (!text) throw new Error("Write a commit message.");
+    const [name, email] = [plainIdent(author.name), plainIdent(author.email)];
+    if (!name || !email) throw new Error("Add your name and email: git records them with each commit.");
     const parent = await this.head(branch);
     if (expect !== undefined && (expect ?? undefined) !== parent) throw new MovedError(branch);
     const base = parent ? (await this.readCommit(parent)).commit.tree : undefined;
@@ -393,7 +404,7 @@ export class Repo<F extends GitFs = GitFs> {
     }
     const tree = (await this.writeTree(base, split, "")) ?? (await this.putTree([]));
     const now = Date.now();
-    const who = { name: author.name, email: author.email, timestamp: Math.floor(now / 1000), timezoneOffset: timezoneOffset ?? new Date(now).getTimezoneOffset() };
+    const who = { name, email, timestamp: Math.floor(now / 1000), timezoneOffset: timezoneOffset ?? new Date(now).getTimezoneOffset() };
     const oid = await git.writeCommit({
       fs: this.fs,
       gitdir: GITDIR,
@@ -469,7 +480,8 @@ export class Repo<F extends GitFs = GitFs> {
       if (data instanceof Uint8Array) oid = await git.writeBlob({ fs: this.fs, gitdir: GITDIR, blob: data });
       else if ((await this.typeOf(data.oid)) === "blob") oid = data.oid;
       else throw new Error(`No uploaded file ${data.oid} for ${name}.`);
-      entries.set(name, { mode: had?.type === "blob" ? had.mode : "100644", path: name, oid, type: "blob" });
+      const file = had?.type !== "blob" || (had.mode === "120000" && !isTarget(data instanceof Uint8Array ? data : await this.readBlob(oid)));
+      entries.set(name, { mode: file ? "100644" : had.mode, path: name, oid, type: "blob" });
     }
     if (!entries.size) return undefined;
     return this.putTree([...entries.values()]);

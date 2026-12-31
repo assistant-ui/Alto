@@ -32,6 +32,7 @@ import { PREVIEW_CHARS, RETURNS, SOURCES, STATES, isSource, isState, parseMark, 
 import { canWrite, fileEvents, type FileEvents } from "@alto-os/sdk/statewire";
 import type { StatewireHost } from "statewire/host";
 import { harvestHost } from "./mcp";
+import { notSaved } from "../../../shared/whole-commands";
 
 /** Who ran the MCP command that made a change: its session doesn't hear the change back. */
 type Caller = StatewireHost.Caller;
@@ -101,23 +102,24 @@ export class Harvest extends DurableObject<Env> {
    * updated instead when it's there: no event (its status didn't change), but the page's head moves.
    */
   #add({ mark, ...post }: { text: string; from: From; source?: Source; key?: string; facts?: Facts; mark?: Omit<Mark, "at"> }, caller?: Caller): { id: string; created: boolean } {
-    const done = post.key === undefined ? { id: this.#items.add(post), created: true } : this.#items.upsert({ ...post, source: post.source ?? "review", key: post.key });
+    // Its first status is set before anyone hears of it: `posted` says it.
+    const done = this.ctx.storage.transactionSync(() => {
+      const kept = post.key === undefined ? { id: this.#items.add(post), created: true } : this.#items.upsert({ ...post, source: post.source ?? "review", key: post.key });
+      if (kept.created && mark) this.#items.mark(kept.id, mark, "agent");
+      return kept;
+    });
     if (!done.created) {
       for (const changed of this.#changed) changed();
       return done;
     }
-    // Its first status is set before anyone hears of it: `posted` says it.
-    if (mark) {
-      this.#items.mark(done.id, mark, "agent");
-      if (RETURNS.includes(mark.state)) void this.#arm().catch((e) => console.error("harvest: scheduling the next return to New failed", e));
-    }
+    if (mark && RETURNS.includes(mark.state)) void this.#arm().catch((e) => console.error("harvest: scheduling the next return to New failed", e));
     this.#tell("posted", done.id, "post", undefined, caller);
     return done;
   }
 
   /** A triage through any door (the page, MCP's mark, by its caller); the MCP server hears it. false: no such item. */
   #mark(id: string, mark: Omit<Mark, "at">, by: By, caller?: Caller): boolean {
-    const from = this.#items.mark(id, mark, by);
+    const from = this.ctx.storage.transactionSync(() => this.#items.mark(id, mark, by));
     if (from === undefined) return false;
     this.#tell("marked", id, "mark", { from }, caller);
     if (RETURNS.includes(mark.state)) void this.#arm().catch((e) => console.error("harvest: scheduling the next return to New failed", e));
@@ -208,7 +210,13 @@ export class Harvest extends DurableObject<Env> {
         if ("error" in mark) return error(400, "bad-mark", mark.error);
         // The page's requests carry no via; a CLI's or an agent's token does.
         const by: By = caller.via ? "agent" : "page";
-        return this.#mark(id, mark, by) ? json({ id, state: mark.state }) : error(404, "not-found", "No such item.");
+        try {
+          return this.#mark(id, mark, by) ? json({ id, state: mark.state }) : error(404, "not-found", "No such item.");
+        } catch (e) {
+          const full = notSaved(e);
+          if (full) return error(507, "storage-full", full.message);
+          throw e;
+        }
       }
     }
     return error(404, "not-found", "Not found.");

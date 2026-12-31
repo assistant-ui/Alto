@@ -16,7 +16,7 @@
 import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
 
-/** One named date as the workspace keeps it (apps/board/src/actor/workspace.ts NamedDate). */
+/** One named date as the workspace keeps it (apps/inbox/src/actor/workspace.ts NamedDate). */
 export type NamedDate = { name: string; date: string; why?: string; setAt: number };
 /** What a board answers to dates.move: each wait that moved, by task and step. */
 export type Moved = { key: string; step: string; from: string; until: string | null; day?: string; was?: string };
@@ -50,7 +50,7 @@ const unknownDate = (name: string, dates: readonly NamedDate[]) =>
 const takesNamedDate = (argv: readonly string[]) => argv[0] === "snooze" || (argv[0] === "step" && (argv[1] === "add" || argv[1] === "edit"));
 
 /**
- * A time as the board reads one (apps/board cli-commands.ts ISO_TIME): `new Date` would take a name like "Sprint 12" for
+ * A time as the board reads one (apps/inbox cli-commands.ts ISO_TIME): `new Date` would take a name like "Sprint 12" for
  * one too.
  */
 const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-](\d{2}):?(\d{2}))?)?$/i;

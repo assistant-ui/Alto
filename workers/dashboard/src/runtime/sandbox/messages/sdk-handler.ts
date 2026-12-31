@@ -33,6 +33,7 @@ import { outage } from "../../../../../../packages/app-bundle/src/swbn/range";
 import { sdkRequest, mustDeclare, READ_ONLY, type SdkRequestName } from "./sdk-requests";
 import type { ShellRequestReply as Reply } from "../../../../../../packages/sdk/src/page/shell-request-shapes";
 import type { EmbedOf } from "../embeds";
+import { opensScreens } from "../app-screen-hosts";
 import { brokerHello } from "../../dbat/shell";
 import { brokerHelloFor } from "../../dbat/remote";
 import type { FrameOf } from "../../../../../../packages/shell/src/dbat";
@@ -49,6 +50,7 @@ import { moveToHost } from "../../../files/move-to-host";
 import { newOf } from "../../../files/create";
 import { filesUnread } from "../../../files/listing/unread";
 import { background, waited } from "../../../platform/browser/stale-chunks";
+import { stillHere } from "../../../shell/tabs/navigation/still-here";
 
 /** Whether `liveWorker` is a file of this app's: the one it runs (`liveFile`), or another of its files the person has. */
 export const ownFile = async (appId: string, liveFile: LiveFile | undefined, liveWorker: string): Promise<boolean> =>
@@ -57,12 +59,16 @@ export const ownFile = async (appId: string, liveFile: LiveFile | undefined, liv
 /** How long an app's hello waits for its file to move to a host; the SDK gives the whole hello 20 s. */
 const MOVE_WAIT_MS = 10_000;
 
+const LOST = "No answer came, so this may be done all the same. Look before you try again.";
+
 /**
  * What an app hears of an error of the shell's: its code, and its message, but the bridge's own words where the shell's may
- * name one of the person's hosts: one that doesn't answer, or a request that failed (Chrome says to where).
+ * name one of the person's hosts: one that doesn't answer, or a request that failed (Chrome says to where). A change whose
+ * answer was lost may be in: "unsure" says so in words made for the app (calls.ts), and any other code gets the bridge's.
  */
 export function told(e: unknown): { error: string; message: string } {
   const error = (e as { code?: string })?.code ?? "error";
+  if (e instanceof CloudError && e.lost && error !== "unsure") return { error, message: LOST };
   if (error === "unreachable" || error === "no-host" || error === "no-answer" || outage(e)) return { error, message: NO_ANSWER };
   if (e instanceof TypeError) return { error, message: "Alto couldn't do that. Try again in a moment." };
   return { error, message: e instanceof Error ? e.message : String(e) };
@@ -164,6 +170,8 @@ export async function cloudRequest(
       // A page another app shows (src/runtime/sandbox/embeds.ts): which app, and what is selected there now.
       // A file's (alto.embedFile) runs as a viewer at most (`role`): @alto-os/sdk caps its own calls with it too.
       ...(embed ? { embedded: { app: embed.by, ...(embed.role ? { role: embed.role } : {}) }, selection: embed.selection.get() } : {}),
+      ...(import.meta.env.VITE_APP_SCREENS === "1" && !embed && !picture && opensScreens(app) && { canEmbedData: true }),
+      ...(import.meta.env.VITE_APP_SCREENS === "1" && embed?.screen && { data: embed.screen.hello() }),
       // DBAT: where this host's broker is (src/runtime/dbat/shell.ts), for the app's own token (backend.token()). A file on
       // another host gets its host's broker only when the app first needs it (alto:dbat-broker): looking it up costs
       // that host a request, and most apps never make a direct call.
@@ -199,14 +207,14 @@ export async function cloudRequest(
   switch (name) {
     case "alto:new-grain": {
       // alto.newLiveFile(): New, as the app's start page has it (files/create.ts newOf). Opens in its own tab.
-      const at = window.location.pathname;
+      const still = stillHere("pathname");
       const id = await newOf(current);
       if (!id) throw new CloudError("cancelled", "No file was made.");
       const made = await getLiveFile(id);
       // Signed out, an app that keeps its files on hosts alone (files/create.ts newFile).
       if (!made) throw new CloudError("signed-out", accountNeeded(current));
       // Not over another tab the person went to while it was made: the app gets the file either way.
-      if (window.location.pathname === at) own(made.id);
+      if (still()) own(made.id);
       // Not `id`: that names the request its reply answers.
       return { file: made.id, kind: made.kind } satisfies Reply<"alto:new-grain">;
     }
@@ -264,8 +272,8 @@ export async function cloudRequest(
       const { own, missing } = await loadOwnFiles(current);
       // One of the person's own hosts may be off for long: its files are left out. Without the cloud's it is no list.
       if (missing.includes(CLOUD)) throw filesUnread();
-      if (msg.type === "alto:files-list") return { files: await give(own, listOwn(own, typeof msg.folder === "string" ? msg.folder : undefined), asks?.frame) } satisfies Reply<"alto:files-list">;
-      return { files: await give(own, recentOwn(own, msg.limit), asks?.frame) } satisfies Reply<"alto:files-recent">;
+      if (msg.type === "alto:files-list") return { files: give(own, listOwn(own, typeof msg.folder === "string" ? msg.folder : undefined), asks?.frame) } satisfies Reply<"alto:files-list">;
+      return { files: give(own, recentOwn(own, msg.limit), asks?.frame) } satisfies Reply<"alto:files-recent">;
     }
     case "alto:files-open-address": {
       // alto.files.open(address): one of those, in its tab.

@@ -5,6 +5,7 @@ import { Skeleton, SkeletonReveal } from "alto-ui/kit";
 import { escapes } from "alto-ui/keys";
 import { Base, lay, type Kept, type Save } from "alto-ui/lay";
 import { onPageAway } from "alto-ui/on-page-away";
+import { ownUndo } from "alto-ui/own-undo";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { MAX_CHARS, type Color, type Dash, type Fill, type Font, type Item, type LineItem, type NoteItem, type PenItem, type ShapeItem, type TextItem } from "../shared/board";
 import { arrowPath, linePath, shapePath, strokePath, type Pt } from "../shared/geometry";
@@ -65,6 +66,9 @@ function selectionIn(el: HTMLElement): [number, number] | undefined {
   const r = s.getRangeAt(0);
   return [place(r.startContainer, r.startOffset), place(r.endContainer, r.endOffset)];
 }
+function wordsIn(el: HTMLElement) {
+  return el.innerText.replace(/\n$/, "");
+}
 /** Puts words into an element that is being written in, and the selection where it is to be in them. */
 function setWords(el: HTMLElement, text: string, [start, end]: [number, number]) {
   // A line break that ends them has no line of its own to show without another.
@@ -73,6 +77,14 @@ function setWords(el: HTMLElement, text: string, [start, end]: [number, number])
   getSelection()?.setBaseAndExtent(words, Math.min(start, text.length), words, Math.min(end, text.length));
 }
 
+/** How Undo reads and writes the words (alto-ui/own-undo). */
+const WORDS = {
+  read: wordsIn,
+  caret: (el: HTMLElement) => selectionIn(el)?.[1] ?? wordsIn(el).length,
+  editable: (el: HTMLElement) => el.isContentEditable,
+  write: (el: HTMLElement, text: string, caret: number) => setWords(el, text, [caret, caret]),
+};
+
 /**
  * An item's words, written where they are. While `editing`, what was typed is given to `onText`, with the height the words
  * need: at each pause, as the page goes, and as the caret leaves. What somebody else writes in them meanwhile is laid
@@ -80,8 +92,10 @@ function setWords(el: HTMLElement, text: string, [start, end]: [number, number])
  * composed. `at` has the words and the board's they were changed from, always both in one step with the element: a key
  * may come before the next draw.
  */
-function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; editing: boolean; ready: boolean; onText: (text: string | undefined, need: number, how: Given, from: string, caret: number) => Promise<Kept>; onLong: OnLong; onFit: (item: Item, need: number) => void }) {
+function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; editing: boolean; ready: boolean; onText: (text: string | undefined, need: number, how: Given, from: string, caret: number) => Promise<Kept>; onLong: OnLong; onFit: (item: Item, need: () => number) => void }) {
   const node = useRef<HTMLDivElement>(null);
+  /** The page's Undo while these words are written in. */
+  const undo = useRef<ReturnType<typeof ownUndo<HTMLElement>>>(undefined);
   /** The height the item needs to hold its words: a text is as tall as they are, a note has its margins around them. */
   const need = () => (item.kind === "text" ? node.current!.parentElement!.offsetHeight : node.current!.offsetHeight + 32);
   /** `given`: the words as the board last got them from here, or had them; undefined when it didn't take them. `typed`: something was, since the caret came. `fits`: the words as they last were within MAX_CHARS. */
@@ -92,10 +106,10 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
     const el = node.current!;
     if (!at.open && el.textContent !== item.text) el.textContent = item.text;
     // Measured once the fonts are here: words in a font still on its way come to another height.
-    if (!editing && ready && item.kind !== "shape") onFit(item, need());
+    if (!editing && ready && item.kind !== "shape") onFit(item, need);
   }, [item, editing, ready]);
   const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const written = () => node.current!.innerText.replace(/\n$/, "");
+  const written = () => wordsIn(node.current!);
   /** Lays what somebody else wrote since together with what is here. */
   const hear = () => {
     const el = node.current;
@@ -112,6 +126,7 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
     const [to, till] = [both.move(start), both.move(end)];
     // Words picked that somebody changed are picked no more: typing would take out what isn't seen yet.
     setWords(el, both.text, [both.text.slice(to, till) === mine.slice(start, end) ? to : till, till]);
+    undo.current?.heard();
     at.caret = till;
   };
   /** What the board didn't take, once this is drawn without it: until then `item` still has those words, as if the board did. */
@@ -120,7 +135,10 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
       if (!at.base.failed(sent, at.board) || !node.current) continue;
       // The board's words were heard without them, and so these are too by now.
       const again = lay(sent.from, sent.text, written());
-      if (again.text !== at.text) setWords(node.current, (at.text = at.fits = again.text), [again.text.length, again.text.length]);
+      if (again.text !== at.text) {
+        setWords(node.current, (at.text = at.fits = again.text), [again.text.length, again.text.length]);
+        undo.current?.heard();
+      }
     }
     if (at.base.begins) return;
     // What came while the first words were on their way.
@@ -134,6 +152,7 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
     const text = written();
     if (text.length <= MAX_CHARS || text.length <= at.fits.length) return void (at.fits = text);
     setWords(node.current!, (at.text = at.fits), [at.caret, at.caret]);
+    undo.current?.heard();
     onLong(item.id);
   };
   useLayoutEffect(() => settle());
@@ -189,7 +208,10 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
     getSelection()?.removeAllRanges();
     getSelection()?.addRange(all);
     if (resume !== undefined) setWords(el, at.text, [resume, resume]);
+    undo.current = ownUndo(el, WORDS);
     return () => {
+      // The board's own Undo has these words from here on.
+      undo.current?.forget();
       clearTimeout(pause.current);
       offAway();
       // Gone from the board while it was written in: its words are given all the same (keepWords).
@@ -243,11 +265,22 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
             }
           : undefined
       }
-      onBlur={editing ? () => give("left") : undefined}
+      onBlur={
+        editing
+          ? (e) => {
+              give("left");
+              // Not from a panel just opened, such as Fill: it closes as it loses the focus.
+              if (!e.relatedTarget?.closest("[role=dialog]")) e.currentTarget.closest<HTMLElement>("[data-refocus]")?.focus({ preventScroll: true });
+            }
+          : undefined
+      }
       onKeyDown={
         editing
           ? (e) => {
-              e.stopPropagation();
+              // Undo is heard on the window (own-undo). The board leaves keys pressed in words alone (board.tsx).
+              if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
+              // The Enter that opened them, still held: all the words are selected, and it would take their place.
+              if (e.key === "Enter" && e.repeat && !at.typed) e.preventDefault();
               // Escape leaves the words as typed; the board has the next one.
               if (escapes(e)) e.currentTarget.blur();
             }
@@ -321,7 +354,7 @@ export const ItemView = memo(function ItemView({ item, ax = 0, ay = 0, bx = 0, b
   pictures: Pictures;
   onText: OnText;
   onLong: OnLong;
-  onFit: (item: Item, need: number) => void;
+  onFit: (item: Item, need: () => number) => void;
 }) {
   const box: CSSProperties = item.kind === "line" ? { left: 0, top: 0 } : { left: item.x, top: item.y, width: item.w, height: item.kind === "text" ? undefined : item.h, minHeight: item.kind === "text" ? item.h : undefined, rotate: item.rot ? `${item.rot}deg` : undefined };
   const words = item.kind === "shape" || item.kind === "note" || item.kind === "text" ? <Words item={item} editing={editing} ready={ready} onText={(text, need, how, from, caret) => onText(item.id, text, need, how, from, caret)} onLong={onLong} onFit={onFit} /> : null;

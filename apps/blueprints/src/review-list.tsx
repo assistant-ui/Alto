@@ -1,7 +1,7 @@
 // The /r hunch reviews screen: Delegate (trust per principle over its last reviews), Calibrate (the philosophy edits
 // waiting), and the reviews. Quiet like the rest: nothing moves on its own.
 import type { PrincipleTrust, ReviewSummary, Trust } from "../backend/src/reviews-schema";
-import { call, Header, Lede, plural, Quiet, Row, Screen, Section, Tag, Time } from "./page";
+import { call, decider, Header, isOwner, Lede, plural, Quiet, Row, Screen, Section, Tag, Time } from "./page";
 
 type OpenProposal = { id: number; blueprint: string; reason: string; by: string; status: string; updated: number };
 
@@ -37,7 +37,7 @@ export function ReviewRow({ r }: { r: ReviewSummary }) {
           <Time at={r.created} />
           {` · ${r.answered === r.hunches ? "judged" : r.answered ? `${r.answered} of ${r.hunches} judged` : "not judged yet"}`}
           {r.misses ? ` · ${plural(r.misses, "miss", "misses")}` : ""}
-          {r.needsSimon ? " · needs you" : ""}
+          {r.needsSimon ? ` · needs ${decider()}` : ""}
         </>
       }
     />
@@ -56,7 +56,7 @@ function TrustRow({ t }: { t: Omit<PrincipleTrust, "principle" | "unwritten"> & 
           {t.unwritten && <Tag>not written yet</Tag>}
         </>
       }
-      line={judged ? [t.answered && `You agreed with ${t.agreed} of ${plural(t.answered, "verdict")}`, t.missed && `it missed ${plural(t.missed, "hunch", "hunches")} of yours`].filter(Boolean).join("; ").replace(/^i/, "I") : "Not judged yet"}
+      line={judged ? [t.answered && `${isOwner() ? "You" : "The owner"} agreed with ${t.agreed} of ${plural(t.answered, "verdict")}`, t.missed && `it missed ${plural(t.missed, "hunch", "hunches")}`].filter(Boolean).join("; ").replace(/^i/, "I") : "Not judged yet"}
       meta={`Over ${plural(t.reviews, "review")} · ${t.held} of ${plural(t.hunches, "hunch", "hunches")} held up against the code`}
       aside={judged ? <span className="font-semibold tabular-nums">{percent(t.agreement)}</span> : undefined}
     />
@@ -81,14 +81,14 @@ export function ReviewsScreen({ data: { reviews, more, trust, open } }: { data: 
       {reviews.length ? (
         <>
           <Section title="Delegate">
-            <Lede>{`How often you agree with the reviewer, per principle, over its last ${trust.window} reviews. Each hunch it missed counts against it.`}</Lede>
+            <Lede>{`How often ${isOwner() ? "you agree" : "the owner agrees"} with the reviewer, per principle, over its last ${trust.window} reviews. Each hunch it missed counts against it.`}</Lede>
             <TrustRow t={{ ...trust.overall, principle: "Every principle" }} />
             {trust.principles.map((t) => (
               <TrustRow key={t.principle} t={t} />
             ))}
           </Section>
           <Section title="Calibrate">
-            <Lede>One disagreement is noise. When you keep disagreeing on one principle, an agent can propose a philosophy edit.</Lede>
+            <Lede>One disagreement is noise. When they keep coming on one principle, an agent can propose a philosophy edit.</Lede>
             {open.length ? (
               open.map((o) => (
                 <Row
@@ -104,11 +104,11 @@ export function ReviewsScreen({ data: { reviews, more, trust, open } }: { data: 
                 />
               ))
             ) : (
-              <Quiet className="my-1">No philosophy edits wait for you.</Quiet>
+              <Quiet className="my-1">No philosophy edits wait for {decider()}.</Quiet>
             )}
           </Section>
           {waiting.length > 0 && (
-            <Section title="Waiting for you">
+            <Section title={`Waiting for ${decider()}`}>
               {waiting.map((r) => (
                 <ReviewRow key={r.id} r={r} />
               ))}
@@ -124,7 +124,7 @@ export function ReviewsScreen({ data: { reviews, more, trust, open } }: { data: 
           {more && <Quiet>{`Only the newest ${reviews.length} reviews are here.`}</Quiet>}
         </>
       ) : (
-        <Quiet>No reviews yet. An agent files one for each change it reviews, for you to compare with your own hunches.</Quiet>
+        <Quiet>{`No reviews yet. An agent files one for each change it reviews, to compare with ${isOwner() ? "your" : "the owner's"} own hunches.`}</Quiet>
       )}
     </Screen>
   );

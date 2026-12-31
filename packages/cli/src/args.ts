@@ -38,7 +38,7 @@ export const has = (args: Args, name: string) => args.flags[name] !== undefined;
 export class Usage extends Error {}
 
 /**
- * The flags that take no value, for every command: the CLI's own and the board's (apps/board/src/actor/cli.ts) parse a
+ * The flags that take no value, for every command: the CLI's own and the board's (apps/inbox/src/actor/cli.ts) parse a
  * command line the same way, so `--start Fix the login` is a flag and a title wherever the command runs.
  */
 export const BOOLEANS = ["accept", "none", "alone", "all", "json", "mine", "everyone", "urgent", "not-urgent", "start", "backlog", "top", "bosun", "help", "dev", "save", "quiet", "waiting", "force", "multi", "other", "end", "back", "no-session", "headless", "background", "monitor", "running", "clear", "skips-review", "drop", "burn", "when-done", "temp"];

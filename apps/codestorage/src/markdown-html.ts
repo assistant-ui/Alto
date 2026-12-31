@@ -2,6 +2,8 @@
 // reads the long ones (markdown-worker.ts).
 import { Marked } from "marked";
 import { htmlTooMuch, plainTags } from "alto-ui/markdown-limits";
+import { cjkBold } from "../../shared/cjk-bold";
+import { factsAsCode } from "../../shared/front-matter";
 import { headingIds } from "../../shared/heading-id";
 
 /** The document is more than a page draws. */
@@ -21,7 +23,7 @@ export function htmlOf(source: string): string {
     if (tooLong) throw new TooMuch();
     return false as const;
   };
-  const md = new Marked({
+  const md = new Marked(cjkBold, {
     gfm: true,
     renderer: {
       html: ({ text }) => plainTags(text),
@@ -35,7 +37,7 @@ export function htmlOf(source: string): string {
   });
   let html = "";
   try {
-    html = md.parse(source, { async: false });
+    html = md.parse(factsAsCode(source), { async: false });
   } catch (e) {
     // marked adds words of its own to what is thrown in it.
     if (!tooLong) throw e;

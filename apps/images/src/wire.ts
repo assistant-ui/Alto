@@ -12,20 +12,27 @@ const put = <T extends { id: string }>(list: T[], things: T[]) => things.reduce(
 export const optimistic = (me: () => string) => (draft: State, command: Statewire.Command<Commands>) => {
   const inThread = (id: string, change: (thread: Thread) => Thread) => void (draft.threads = draft.threads.map((one) => (one.id === id ? change(one) : one)));
   const note = (id: string, text: string): Note => ({ id, by: { user: me(), agent: false }, at: Date.now(), text, reactions: [] });
+  /** It goes to a version that isn't shown any more. */
+  const elsewhere = (of?: string) => !!of && of !== draft.picture?.id;
   switch (command.method) {
     case "look":
+      if (elsewhere(command.params[1])) return;
       return void (draft.look = { ...draft.look, ...command.params[0] });
     case "paint":
+      if (elsewhere(command.params[1])) return;
       return void (draft.strokes = put(draft.strokes, command.params[0]));
     case "unpaint":
+      if (elsewhere(command.params[1])) return;
       return void (draft.strokes = draft.strokes.filter(({ id }) => !command.params[0].includes(id)));
     case "mark":
+      if (elsewhere(command.params[1])) return;
       return void (draft.marks = put(draft.marks, command.params[0]));
     case "unmark":
+      if (elsewhere(command.params[1])) return;
       return void (draft.marks = draft.marks.filter(({ id }) => !command.params[0].includes(id)));
     case "comment": {
-      const [place, id, text, agent] = command.params;
-      return void (!agent && !draft.threads.some((one) => one.id === id) && (draft.threads = [...draft.threads, { id, ...place, resolved: false, notes: [note(id, text)] }]));
+      const [place, id, text, agent, of] = command.params;
+      return void (!agent && !elsewhere(of) && !draft.threads.some((one) => one.id === id) && (draft.threads = [...draft.threads, { id, ...place, resolved: false, notes: [note(id, text)] }]));
     }
     case "reply": {
       const [thread, id, text] = command.params;
@@ -62,23 +69,23 @@ export type Live = Pick<ReturnType<typeof useStatewire<State | undefined, Comman
 
 /** Parts of the look that are set at once go to the file as one. */
 let looks: { all: Partial<Look>; sent: Promise<unknown> } | undefined;
-const sendLook = (commands: Live["commands"], is: Partial<Look>) => {
+const sendLook = (commands: Live["commands"], is: Partial<Look>, of: string) => {
   looks ??= {
     all: {},
     sent: Promise.resolve().then(() => {
       const { all } = looks!;
       looks = undefined;
-      return commands.look(all);
+      return commands.look(all, of);
     }),
   };
   Object.assign(looks.all, is);
   return looks.sent;
 };
 
-/** These parts of the look, as one. */
-const lookOf = ({ getState, commands }: Live, parts: (keyof Look)[]): Piece<Partial<Look>> => ({
+/** These parts of the look, as one. `of`, here and below: the picture that is shown as the step is made. */
+const lookOf = ({ getState, commands }: Live, parts: (keyof Look)[], of = getState()!.picture!.id): Piece<Partial<Look>> => ({
   now: () => Object.fromEntries(parts.map((part) => [part, getState()!.look[part]])) as Partial<Look>,
-  to: (is) => sendLook(commands, is),
+  to: (is) => sendLook(commands, is, of),
 });
 /** Where the picture is placed goes back as one, since its size is of its crop and turn. */
 const PLACED: (keyof Look)[] = ["crop", "turn", "flip", "size"];
@@ -96,8 +103,8 @@ const someOf = <T extends { id: string }>(ids: string[], all: () => T[], put: (t
     return Promise.all([is.length && put(is), gone.length && drop(gone)]);
   },
 });
-const strokesOf = ({ getState, commands }: Live, ids: string[]) => someOf(ids, () => getState()!.strokes, (strokes) => commands.paint(strokes), (gone) => commands.unpaint(gone));
-const marksOf = ({ getState, commands }: Live, ids: string[]) => someOf(ids, () => getState()!.marks, (marks) => commands.mark(marks), (gone) => commands.unmark(gone));
+const strokesOf = ({ getState, commands }: Live, ids: string[], of = getState()!.picture!.id) => someOf(ids, () => getState()!.strokes, (strokes) => commands.paint(strokes, of), (gone) => commands.unpaint(gone, of));
+const marksOf = ({ getState, commands }: Live, ids: string[], of = getState()!.picture!.id) => someOf(ids, () => getState()!.marks, (marks) => commands.mark(marks, of), (gone) => commands.unmark(gone, of));
 /** Those of the ids that are there, as the list has them, so that they come back in its order. */
 const there = (all: { id: string }[], ids?: string[]) => all.map(({ id }) => id).filter((id) => !ids || ids.includes(id));
 
@@ -105,6 +112,7 @@ const there = (all: { id: string }[], ids?: string[]) => all.map(({ id }) => id)
 export const shownOf = ({ getState, commands }: Live, own: { current?: string }): Piece<string | undefined> => ({
   now: () => getState()?.picture?.id,
   to: (id) => ((own.current = id), commands.show(id!)),
+  under: true,
 });
 
 /** History-tracked mutations on the file. Each is sent as the file keeps it (lookKept, strokeKept, markKept), which is what its step goes back from. */
@@ -122,6 +130,8 @@ export function editsOf(wire: Live, history: History) {
       const { picture, strokes, marks } = wire.getState()!;
       return history.does([...looksOf(wire, lookKept(PLAIN, picture!)), change(strokesOf(wire, there(strokes)), []), change(marksOf(wire, there(marks)), [])]);
     },
+    /** Shows another version. */
+    show: (own: { current?: string }, id: string) => history.does([change(shownOf(wire, own), id)]),
     /** Another picture is shown: a step like the others. Undo shows the one before again. */
     swapped: (own: { current?: string }, before: string, after: string) => history.did(shownOf(wire, own), before, after),
   };

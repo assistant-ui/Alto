@@ -18,7 +18,7 @@ type Desk = {
     unpaint: (ids: string[]) => Promise<unknown>;
     mark: (marks: Mark[]) => Promise<unknown>;
     unmark: (ids: string[]) => Promise<unknown>;
-    /** A new picture from words, or this one changed as they say. False where the person stopped it. */
+    /** A new picture from words, or this one changed as they say. False when stopped or the save wasn't confirmed. */
     make: (words: string, change: boolean, shape?: string) => Promise<boolean>;
     comment: (place: { x: number; y: number; w?: number; h?: number }, text: string) => Promise<unknown>;
   };
@@ -56,9 +56,10 @@ export class PictureAssistant extends Assistant {
         act: async (ask: EditAsk) => {
           const { picture, does } = now();
           const change = editOf(ask, picture);
-          if (Object.keys(change).length) await does.edit(change);
+          const changed = Object.keys(change).length > 0;
+          if (changed) await does.edit(change);
           const { width, height, edits } = tell(now().picture, now().picture);
-          return { said: saidOf(change), answer: { width, height, edits } };
+          return { said: saidOf(change), changed, answer: { width, height, edits } };
         },
       }),
       tool({
@@ -69,7 +70,7 @@ export class PictureAssistant extends Assistant {
           const { picture, does } = now();
           const stroke = touchOf(ask, picture, crypto.randomUUID());
           await does.paint(stroke);
-          return { said: { fill: "Filled a part in", erase: "Erased a part", restore: "Brought a part back" }[ask.kind], answer: { id: stroke.id } };
+          return { said: { fill: "Filled a part in", erase: "Erased a part", restore: "Brought a part back" }[ask.kind], changed: true, answer: { id: stroke.id } };
         },
       }),
       tool({
@@ -80,7 +81,7 @@ export class PictureAssistant extends Assistant {
           const { picture, does } = now();
           const drawn = marks.map((mark) => drawnOf(mark, picture, crypto.randomUUID()));
           await does.mark(drawn);
-          return { said: "Drew on the picture", answer: { ids: drawn.map(({ id }) => id) } };
+          return { said: "Drew on the picture", changed: drawn.length > 0, answer: { ids: drawn.map(({ id }) => id) } };
         },
       }),
       tool({
@@ -92,7 +93,8 @@ export class PictureAssistant extends Assistant {
           const [marks, strokes] = [picture.marks, picture.strokes].map((list) => list.flatMap(({ id }) => (ids.includes(id) ? id : [])));
           if (marks!.length) await does.unmark(marks!);
           if (strokes!.length) await does.unpaint(strokes!);
-          return { said: "Took something off", answer: { removed: [...marks!, ...strokes!] } };
+          const removed = [...marks!, ...strokes!];
+          return { said: "Took something off", changed: removed.length > 0, answer: { removed } };
         },
       }),
       tool({
@@ -109,8 +111,8 @@ export class PictureAssistant extends Assistant {
           additionalProperties: false,
         },
         act: async ({ words, change, shape }: { words: string; change: boolean; shape?: string }) => {
-          if (!(await now().does.make(words, change, shape))) throw new Error("The person stopped it, or it couldn't be kept.");
-          return { said: change ? "Changed the picture" : "Made a new picture", answer: { done: true } };
+          if (!(await now().does.make(words, change, shape))) throw new Error("The person stopped it, or the picture is made and the file didn't confirm it. In that case the page offers Try again. Don't make another unless they ask.");
+          return { said: change ? "Changed the picture" : "Made a new picture", changed: true, answer: { done: true } };
         },
       }),
       tool({
@@ -120,7 +122,7 @@ export class PictureAssistant extends Assistant {
         act: async ({ text, ...where }: { text: string; x: number; y: number; width?: number; height?: number }) => {
           const { picture, does } = now();
           await does.comment(placeIn(where, picture), text);
-          return { said: "Left a comment", answer: { done: true } };
+          return { said: "Left a comment", changed: true, answer: { done: true } };
         },
       }),
     ];

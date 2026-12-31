@@ -8,15 +8,18 @@
 // file's owner gave the host. Until a sign-in, none: the page asks for it.
 //
 // The page's calls (RPC), the file's owner only and never an agent's CLI (caller().via): status(), events(from, to),
-// event(id). Errors carry a message with no event in it; nothing logs an event.
+// event(id). Only invite() also takes that owner in a locked screen.
 import { DurableObject } from "cloudflare:workers";
+import { realTime } from "../../../../packages/protocol/src/screen-types";
 import { GoogleAccount, GoogleError, type OAuthHost } from "../../../shared/google/account";
-import { GOOGLE_CALENDAR, getEvent, listEvents, type CalendarEvent } from "./google";
-import { ownerInApp, type Caller } from "../../../shared/owner-in-app";
+import { GOOGLE_CALENDAR, getEvent, getInvite, listDay, listEvents, type CalendarEvent, type InviteDay } from "./google";
+import { ownerInApp, ownerMayLook, type Caller } from "../../../shared/owner-in-app";
 
-export type { CalendarEvent } from "./google";
+export type { CalendarEvent, DayEvent, InviteDay } from "./google";
 
-type AltoHost = OAuthHost & { caller(): Caller | undefined };
+type AltoHost = OAuthHost & { caller(): Caller | undefined; members(): Promise<{ owner: string }> };
+
+const instant = (value: unknown) => typeof value === "string" && value.length <= 64 && realTime(value) ? Date.parse(value) : NaN;
 
 export class Calendar extends DurableObject {
   get #alto(): AltoHost | undefined {
@@ -48,10 +51,38 @@ export class Calendar extends DurableObject {
   /** One event read again, whole; null when Google no longer has it or it was cancelled. */
   async event(id: unknown): Promise<{ event: CalendarEvent | null }> {
     this.#person();
+    return { event: await getEvent(this.#google(), id) };
+  }
+
+  /** The browser supplies the local day boundaries as instants. Null means Google needs a sign-in. */
+  async invite(input: { id?: string; at: string; start: string; end: string }): Promise<InviteDay | null> {
+    const host = this.#alto;
+    const caller = host?.caller();
+    const owner = caller?.role === "viewer" ? (await host?.members())?.owner : undefined;
+    if (!ownerMayLook(caller, owner)) throw new GoogleError("forbidden", "Only this file's owner can see their calendar.");
+
+    const { id, at, start, end } = input ?? {};
+    if (!Number.isFinite(instant(at))) throw new GoogleError("invalid", "Give the invite's start time.");
+    const from = instant(start);
+    const to = instant(end);
+    if (!(to > from && to - from <= 48 * 60 * 60_000)) {
+      throw new GoogleError("invalid", "Give a calendar window of at most 48 hours.");
+    }
+
+    // The file's OAuth handle can give a viewer a token too. Only use it after checking who they are.
+    const google = this.#google();
     try {
-      return { event: await getEvent(this.#google(), id) };
+      const { occurrenceId, ...invite } = await getInvite(google, id, at);
+      // A moved invite needs a new window from the browser. Don't send the old day's calendar along with it.
+      if (invite.state === "found" && !invite.event.allDay) {
+        const { event } = invite;
+        const begins = Date.parse(event.start);
+        const ends = event.endTimeUnspecified ? begins : Date.parse(event.end);
+        if (begins >= to || (begins < from && ends <= from)) return { ...invite, events: [], more: false };
+      }
+      return { ...invite, ...await listDay(google, start, end, id, occurrenceId) };
     } catch (e) {
-      if (e instanceof GoogleError && e.code === "not-found") return { event: null };
+      if (e instanceof GoogleError && (e.code === "signed-out" || e.code === "forbidden")) return null;
       throw e;
     }
   }

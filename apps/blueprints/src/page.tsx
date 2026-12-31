@@ -3,6 +3,8 @@
 // composer. The look is alto-ui's, as nomOS's and the Board's.
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { Button, cn } from "alto-ui";
+import { shortDay } from "alto-ui/by-day";
+import { useMinute } from "alto-ui/use-minute";
 import { ChevronLeft } from "lucide-react";
 import { createContext, use, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -13,6 +15,8 @@ export const setWorker = (w: LiveWorker) => void (worker = w);
 export const liveWorker = () => worker!;
 /** Only the owner decides: an editor or a viewer gets no decision or constraint controls. */
 export const isOwner = () => worker!.roles.includes("owner");
+/** Whom a decision waits for, as whoever reads it says so. */
+export const decider = () => (isOwner() ? "you" : "the owner");
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -71,23 +75,22 @@ function when(at: number): string {
   if (s < 60) return "just now";
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  const d = new Date(at);
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
+  return shortDay(at);
 }
-export const Time = ({ at }: { at: number }) => (
-  <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}>
-    {when(at)}
-  </time>
-);
+export const Time = ({ at }: { at: number }) => {
+  useMinute();
+  return (
+    <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}>
+      {when(at)}
+    </time>
+  );
+};
 
 let markSpace = 0;
 /** The shell's chrome over the header's start (alto.markSpace()), which the header keeps clear of. */
 export const setMarkSpace = (px: number) => void (markSpace = px);
 
-/** A line under every screen's header while it holds: the connection's, when it is down. */
-export const Status = createContext<ReactNode>(null);
-
-/** The header: a way back, the title, and a tool (history) at the end; the Status line under it. */
+/** The header: a way back, the title, and a tool (history) at the end. */
 export function Header({ title, back, extra }: { title: ReactNode; back?: string; extra?: ReactNode }) {
   return (
     <header className="sticky top-0 z-10 shrink-0 bg-background">
@@ -104,7 +107,6 @@ export function Header({ title, back, extra }: { title: ReactNode; back?: string
         <h1 className="truncate text-center text-title">{title}</h1>
         {extra ?? <span />}
       </div>
-      {use(Status)}
     </header>
   );
 }

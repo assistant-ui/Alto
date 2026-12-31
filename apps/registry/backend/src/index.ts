@@ -24,7 +24,7 @@ export class Registry extends DurableObject {
   }
 
   #serve(request: Request): Promise<Response> {
-    this.#host ??= registryHost(this.#store, this.env, this.ctx.storage.sql);
+    this.#host ??= registryHost({ store: this.#store, atomic: (work) => this.ctx.storage.transactionSync(work) }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 

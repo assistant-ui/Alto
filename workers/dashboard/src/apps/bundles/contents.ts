@@ -2,11 +2,11 @@ import type { InstalledApp } from "../records/model";
 import { innerBundle } from "../../../../../packages/app-bundle/src/swbn/integrity";
 import { manifestInfo, readManifest, type ManifestInfo } from "../../../../../packages/app-bundle/src/swbn/manifest";
 import { parseMcpListing, type McpListing } from "../../../../../packages/app-bundle/src/swbn/mcp-listing";
-import { HttpRangeSource, KeptSource, RangeBundle, rangeManifest, readHead, verifyHead } from "../../../../../packages/app-bundle/src/swbn/range";
+import { KeptSource, RangeBundle, rangeManifest, readHead, verifyHead } from "../../../../../packages/app-bundle/src/swbn/range";
 import { packedFiles, readWbn } from "../../../../../packages/app-bundle/src/swbn/wbn";
 import { hex } from "../../../../../packages/app-bundle/src/swbn/digest";
 import { appManifest } from "./manifest";
-import { appBytes } from "./bytes";
+import { appBytes, hostSource } from "./bytes";
 import { fromTable } from "alto-ui/from-table";
 
 /**
@@ -22,7 +22,7 @@ export async function appFileText(app: Pick<InstalledApp, "bundle" | "bundleUrl"
     return res?.status === 200 ? new TextDecoder().decode(res.body) : undefined;
   }
   if (!app.bundleUrl) return undefined;
-  const http = new HttpRangeSource(app.bundleUrl);
+  const http = hostSource(app.bundleUrl);
   try {
     const source = new KeptSource(http);
     const head = await readHead(source);

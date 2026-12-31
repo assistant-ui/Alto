@@ -14,5 +14,5 @@
     "verbatimModuleSyntax": true,
     "isolatedModules": true
   },
-  "include": ["gallery", "scripts", "vite.config.ts"]
+  "include": ["app-screens", "gallery", "scripts", "vite.config.ts"]
 }

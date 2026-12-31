@@ -1,0 +1,68 @@
+<!doctype html>
+<title>Entries</title>
+<body style="overflow: auto">
+<main style="max-width: 720px; margin: 72px auto; padding: 16px">
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px">
+    <section><p></p><div style="height: 96px; max-height: 280px"></div><output></output></section>
+    <section><p></p><div style="height: 96px; max-height: 280px"></div><output></output></section>
+  </div>
+  <button class="outline-btn" style="margin-top: 16px">Next entries</button>
+</main>
+<script type="module">
+  import "alto-ui/kit.css";
+  import { alto } from "@alto-os/sdk";
+  import { readAnswer } from "../../../../packages/protocol/src/screen-types.ts";
+
+  // Fixtures. In an inbox both identities come from trusted records outside the entry's JSON.
+  const myAgent = "agent-1";
+  const entries = [
+    { author: myAgent, type: "candidate", data: { id: "c_12", name: "Wrong name" } },
+    { author: myAgent, type: "candidate", action: "respond", data: { id: "c_25", name: "Sam Finch" } },
+    { author: myAgent, type: "candidate", data: { id: "missing", name: "Unknown" } },
+    { author: myAgent, type: "mail", action: "edit", data: { to: ["Sam Finch <sam@example.com>"], body: "Hi Sam, could you meet on Monday?" } },
+    { author: "agent-2", type: "candidate", data: { id: "c_12", name: "Iris Bell" } },
+  ];
+
+  const columns = Array.from(document.querySelectorAll("section"), section => {
+    const slot = section.querySelector("div");
+    const answer = section.querySelector("output");
+    let screen, current;
+    return entry => {
+      const own = entry?.author === myAgent;
+      if (!own || entry.type !== current?.type || entry.action !== current?.action) {
+        screen?.remove();
+        screen = undefined;
+      }
+      current = entry;
+      section.hidden = !entry;
+      answer.textContent = "";
+      if (!entry) return;
+      const { type, action, data } = entry;
+      section.querySelector("p").textContent = type === "mail" ? "Edit the note to Sam." : "Review " + data.name + ".";
+      slot.hidden = !own;
+      if (!own) return;
+      if (screen) return screen.update(data);
+      screen = alto.embedData(slot, { type, action, data }, {
+        onAnswer(result, from) {
+          if (from.type !== type || from.action !== action) return;
+          if (action === "edit") {
+            // This example accepts only the original recipient and a plain text body.
+            if (typeof result?.body === "string" && Array.isArray(result.to) && result.to.length === 1 &&
+                result.to[0] === current.data.to[0] && Object.keys(result).length === 2) answer.textContent = result.body;
+          } else {
+            const response = readAnswer(type, current.data, result);
+            if (response) answer.textContent = from.app.name + " · " + response.sentence;
+          }
+        },
+      });
+    };
+  });
+  let index = 0;
+  function next() {
+    columns.forEach((show, i) => show(entries[index + i]));
+    index += columns.length;
+    if (index >= entries.length) index = 0;
+  }
+  document.querySelector("button").onclick = next;
+  next();
+</script>

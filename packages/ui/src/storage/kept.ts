@@ -5,7 +5,8 @@
 // later wakes it, or the page reloads. Each is kept a moment after the last change (and at once as the page goes away),
 // until the app drops it. One left behind (its page never opened again) goes after KEEP_DAYS.
 import { onPageAway } from "./on-page-away";
-import { KEPT } from "./kept-names";
+import { KEPT, NOBODY, OWN } from "./kept-names";
+import { heldFrom, signedOutSince } from "./signed-out";
 
 const WAIT_MS = 300;
 const KEEP_DAYS = 30;
@@ -21,8 +22,17 @@ type Change = (was: unknown, there: unknown) => unknown;
  * `changes`: what `change` made of it here that storage doesn't have yet. They are made again as it is written, of what
  * is there by then, so nothing another window wrote meanwhile goes. `base`: what they were last made of, for where
  * storage has nothing: cleared from outside, the page's own comes back with them. What another window dropped doesn't.
+ * `alone`: as `change`'s. `stale`: `value` is from before the last change, and is made as somebody asks for it (made).
+ * `full`: at the last try there was no room for it.
  */
-const here = new Map<string, { value: unknown; timer?: ReturnType<typeof setTimeout>; refused?: true; changes?: Change[]; base?: unknown }>();
+type Here = { value: unknown; timer?: ReturnType<typeof setTimeout>; refused?: true; full?: boolean; changes?: Change[]; base?: unknown; alone?: () => unknown; stale?: true };
+const here = new Map<string, Here>();
+const hears = new Set<() => void>();
+const tell = () => hears.forEach((fn) => fn());
+/** `fn` hears when what noRoom answers may have changed. */
+export const onNoRoom = (fn: () => void) => (hears.add(fn), () => void hears.delete(fn));
+/** The first key that `is` says, whose value is only in this page, as storage had no room for it. Not where storage is blocked. */
+export const noRoom = (is: (key: string) => boolean): string | undefined => [...here].find(([key, own]) => own.full && is(key))?.[0];
 const waits = (own: { timer?: unknown; refused?: true }) => own.timer !== undefined || !!own.refused;
 
 /** What storage has under `key` now; undefined where it has nothing, or can't be read. */
@@ -35,27 +45,49 @@ function read(key: string): unknown {
   }
 }
 
+/** What this page has under `key`, with all that waits in it. */
+function made(key: string, own: Here): unknown {
+  if (own.stale) {
+    const base = read(key) ?? own.base;
+    own.value = own.changes!.reduce((was, to) => to(was, base), base);
+    delete own.stale;
+  }
+  return own.value;
+}
+
 /** Writes what waits under `key`, now. */
 function write(key: string) {
   const own = here.get(key);
   if (!own) return;
   clearTimeout(own.timer);
-  const { changes } = own;
+  const { changes, alone } = own;
   const base = changes && (read(key) ?? own.base);
   const value = changes ? changes.reduce((was, to) => to(was, base), base) : own.value;
   if (value === undefined) return keep(key, undefined);
-  try {
-    localStorage.setItem(KEPT + key, JSON.stringify({ value, at: Date.now() }));
-    here.set(key, { value });
-  } catch {
-    here.set(key, { value, refused: true, changes, base });
+  let stored: Here | undefined;
+  let full = false;
+  /** A person's alone (own-kept.ts). Once somebody signed out it stays in this page (signed-out.ts). */
+  const personal = key.startsWith(OWN) && !key.startsWith(NOBODY);
+  for (const make of personal && signedOutSince() ? [] : [() => value, alone]) {
+    try {
+      const one = make?.();
+      if (one === undefined) continue;
+      localStorage.setItem(KEPT + key, JSON.stringify({ value: one, at: Date.now(), ...(personal && { from: heldFrom() }) }));
+      stored = { value: one };
+      break;
+    } catch (e) {
+      // No room, or storage blocked.
+      full = (e as Error).name === "QuotaExceededError";
+    }
   }
+  here.set(key, stored ?? { value, refused: true, full, changes, base, alone });
+  if (own.full || full) tell();
 }
 
 /** What is kept under `key`, or undefined. */
 export function kept<T>(key: string): T | undefined {
   const own = here.get(key);
-  if (own && waits(own)) return own.value as T;
+  if (own && waits(own)) return made(key, own) as T;
   // Another window may have written since.
   const value = read(key);
   if (value === undefined) return own?.value as T | undefined;
@@ -68,7 +100,8 @@ export function kept<T>(key: string): T | undefined {
  * once. It is written whole, over what is there: a list that several windows add to is kept with `change`.
  */
 export function keep(key: string, value: unknown, now?: "now") {
-  clearTimeout(here.get(key)?.timer);
+  const { timer, full } = here.get(key) ?? {};
+  clearTimeout(timer);
   here.delete(key);
   if (value === undefined) {
     try {
@@ -76,9 +109,10 @@ export function keep(key: string, value: unknown, now?: "now") {
     } catch {
       /* nothing kept */
     }
+    if (full) tell();
     return;
   }
-  here.set(key, { value, timer: setTimeout(() => write(key), WAIT_MS) });
+  here.set(key, { value, full, timer: setTimeout(() => write(key), WAIT_MS) });
   if (now) write(key);
 }
 
@@ -86,24 +120,29 @@ export function keep(key: string, value: unknown, now?: "now") {
  * Keeps what `to` makes of what is kept under `key`, where several windows each add their own to one list. `to` runs again
  * as it is written, and after a write that was refused: `was` has what is stored by then, another window's too, with this
  * page's changes that aren't stored yet. `there` is what is stored alone, for a change that joins all the page has with
- * it. undefined drops it. `now` as `keep`'s.
+ * it. undefined drops it. `now` as `keep`'s. `alone`: what is written over what is there, where storage has no room for
+ * that with the changes; without it, they are refused.
+ *
+ * The same `to` again, before it is stored, goes last in place of the one that waits, and nothing is read or made for it
+ * until it is written or asked for: one that puts in what the page has by then may be given for each word of an answer.
  */
-export function change<T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now") {
+export function change<T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now", alone?: () => T | undefined) {
   const own = here.get(key);
   clearTimeout(own?.timer);
   const waiting = own && waits(own) ? own : undefined;
-  const base = read(key) ?? (waiting ? waiting.base : own?.value);
+  const again = waiting?.changes?.includes(to as Change);
+  const base = again ? waiting!.base : (read(key) ?? (waiting ? waiting.base : own?.value));
   // A whole value that waits is this page's first change: it is over what is there, as it was to be.
-  const changes = [...(waiting ? (waiting.changes ?? [() => waiting.value]) : []), to as Change];
-  const value = changes.reduce((was, next) => next(was, base), base);
-  if (value === undefined) return keep(key, undefined);
-  here.set(key, { value, changes, base, timer: setTimeout(() => write(key), WAIT_MS) });
+  const changes = [...(waiting ? (waiting.changes ?? [() => waiting.value]) : []).filter((one) => one !== to), to as Change];
+  const value = again ? waiting!.value : changes.reduce((was, next) => next(was, base), base);
+  if (!again && value === undefined) return keep(key, undefined);
+  here.set(key, { value, changes, base, full: own?.full, alone: alone ?? waiting?.alone, ...(again && { stale: true }), timer: setTimeout(() => write(key), WAIT_MS) });
   if (now) write(key);
 }
 
 /** The keys that start with `prefix` and have something kept under them, without it. */
 export function keysOf(prefix: string): string[] {
-  const all = [...here].flatMap(([key, { value }]) => (value === undefined ? [] : [key]));
+  const all = [...here].flatMap(([key, own]) => (made(key, own) === undefined ? [] : [key]));
   try {
     for (const key of Object.keys(localStorage)) if (key.startsWith(KEPT)) all.push(key.slice(KEPT.length));
   } catch {

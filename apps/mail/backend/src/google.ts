@@ -43,16 +43,18 @@ const asHtml = (text = "") => `<div style="white-space:pre-wrap">${text.replace(
 
 /**
  * One of several forms of the same words (alternative), or a body and what it uses (related): the first form with HTML,
- * with the first plain one as its text. A message inside only one of the forms is kept.
+ * with the first plain version that has words. A message inside only one of the forms is kept.
  */
 function oneForm(forms: MailPart[][]): MailPart[] {
   const html = forms.find((f) => f.some((p) => isWords(p) && p.html !== undefined));
-  const text = forms.find((f) => f.some((p) => isWords(p) && p.text !== undefined));
+  const text = forms.find((f) => f.some((p) => isWords(p) && p.text?.trim()));
   let one = html ?? text ?? [];
   if (html && text && html !== text) {
-    const plain = text.flatMap((p) => (isWords(p) && p.text !== undefined ? [p.text] : [])).join("\n");
+    const plain = text.flatMap((p) => (isWords(p) && p.text ? [p.text] : [])).join("\n");
     const first = html.findIndex(isWords);
-    one = html.map((p, i) => (isWords(p) ? { html: p.html ?? asHtml(p.text), ...(i === first && { text: plain }) } : p));
+    one = html.map((p, i) =>
+      isWords(p) ? { html: p.html ?? asHtml(p.text), text: i === first ? plain : "" } : p,
+    );
   }
   if (one.some((p) => p.message)) return one;
   return [...one, ...(forms.find((f) => f.some((p) => p.message)) ?? []).filter((p) => p.message)];
@@ -135,16 +137,11 @@ export class GoogleSource implements MailSource {
     return { messages: messages.map((m) => summaryOf(m, account)), ...(r.nextPageToken && { after: r.nextPageToken }) };
   }
 
-  async message(id: string): Promise<MailMessage> {
+  async message(id: string): Promise<Omit<MailMessage, "thread">> {
     const own = id.startsWith("gmail:") ? id.slice(6) : "";
     if (!GMAIL_ID.test(own)) throw new MailError("invalid", "That isn't a Gmail message id.");
     const account = await this.#account();
     const m = (await this.google.get(`/messages/${own}?format=full`)) as unknown as GmailMessage;
-    let thread: MailSummary[] = [];
-    if (m.threadId && GMAIL_ID.test(m.threadId)) {
-      const t = (await this.google.get(`/threads/${m.threadId}?format=metadata&${META}`).catch(() => ({}))) as { messages?: GmailMessage[] };
-      thread = (t.messages ?? []).map((x) => summaryOf(x, account));
-    }
     const cc = header(m.payload, "Cc");
     const replyTo = header(m.payload, "Reply-To");
     return {
@@ -152,8 +149,13 @@ export class GoogleSource implements MailSource {
       ...(cc && { cc }),
       ...(replyTo && { replyTo }),
       ...bodyOf(m.payload),
-      thread,
       url: `https://mail.google.com/mail/u/${encodeURIComponent(account)}/#all/${own}`,
     };
+  }
+
+  async thread(id: string): Promise<MailSummary[]> {
+    if (!GMAIL_ID.test(id)) return [];
+    const [account, t] = await Promise.all([this.#account(), this.google.get(`/threads/${id}?format=metadata&${META}`) as Promise<{ messages?: GmailMessage[] }>]);
+    return (t.messages ?? []).map((x) => summaryOf(x, account));
   }
 }

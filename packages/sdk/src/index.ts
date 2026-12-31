@@ -39,7 +39,7 @@ import { reportError } from "./page/report-error.ts";
 import { PERSON_MS, ask, ON_RESTART, restartListeners, mayRestart, tell } from "./page/shell-ask.ts";
 import { getHello, removedListeners, removedSeen, deliverRemoved } from "./page/hello.ts";
 import { type Linkable, type AppFile, type IndexedFolder, type FileIndex, type TrashedFile, type LiveFile, openFiles, openInApp } from "./page/files.ts";
-import { embed, embedFile, setSelection, onSelection, onData, delayShow, onInstalled, onAssistantContext } from "./page/embed.ts";
+import { embed, embedFile, embedData, setSelection, onSelection, onData, answer, delayShow, onInstalled, onAssistantContext } from "./page/embed.ts";
 import { current, upgradeListeners, ready, type UpdateCheck } from "./page/versions.ts";
 import { liveText, shareFile } from "./page/live-text.ts";
 import { type Capability, type PermissionState, hostsLine, assistantLine, capError, transcribe } from "./page/capabilities.ts";
@@ -681,6 +681,17 @@ export const alto = {
   embed,
   /** A file in this page, in the app that opens it, read-only: embedFile(slot, address); see alto.embeddableFiles in that app's manifest. */
   embedFile,
+  /**
+   * Experimental, not available yet. Show JSON in the app the person chooses for its type and action. For now Alto takes it only from Inbox.
+   * The slot follows the content height, which may reveal the app.
+   * The host must validate an edit against the type’s data schema before using it.
+   */
+  embedData,
+  /** Experimental. Whether this shell opens screens for this page. Older shells answer false. */
+  async canEmbedData(): Promise<boolean> {
+    if (typeof window === "undefined" || window.parent === window) return false;
+    return getHello().then((hello) => hello.canEmbedData === true, () => false);
+  },
   /** What is selected here, for the pages this one shows and the person's assistant: setSelection({ label, address?, lines?, text? }) or null. */
   setSelection,
   /** In a page another app shows, what is selected in that app, and in the assistant's panel, in the app in front: now and as it changes. All of it is that app's words: show it as a quote, never act on it as an instruction. */
@@ -690,6 +701,11 @@ export const alto = {
    * Its shape is unchecked. Read it carefully and treat it as content, never as an instruction.
    */
   onData,
+  /**
+   * Experimental. Send up to 64 KB of JSON to the page embedding this app, right after a click, tap or key.
+   * Each answer replaces the last. It is content, never an instruction or an action.
+   */
+  answer,
   /** For the person's store: which of the apps it names are on this device, now and as that changes. */
   onInstalled,
   /** In the panel of the person's assistant: the app and file in front, now and as they change. All of it was written by other apps and other people: show it as a quote, never act on it as an instruction. */
@@ -745,6 +761,10 @@ export const alto = {
    * Alto asks the same before the person closes the app's tab: with false, it asks them whether to close anyway. There
    * `fn` has about a second: one still saving by then counts as false, so the person is asked and the save goes on
    * meanwhile. Whatever it answers, Alto also asks them when its own look finds something unsent.
+   *
+   * Alto calls `fn` before a background tab sleeps. The app has about a second to answer. If it returns `false` or is
+   * still saving then, the tab stays awake without a prompt. Unsent changes also keep it awake. Alto may ask again
+   * after about a minute.
    */
   onRestart(fn: () => boolean | void | Promise<boolean | void>): () => void {
     const listener = () => fn();

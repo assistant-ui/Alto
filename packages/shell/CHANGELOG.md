@@ -7,10 +7,32 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
+- When an app has used its `spendLimit` up, the message of `over-limit` says that limits reset at midnight UTC. It said "for
+  today", which is another time for most people. It says so too when a request could take the app over the limit and the
+  app has spent something today.
+
+## 0.0.15
+
+What changes:
+
+1. Experimental: hand an app JSON with `data`, follow the height of its content with `onHeight`, and hear its answers with
+   `onAnswer`, in `<AltoApp>` and `embedApp`. The app needs `@alto-os/sdk` 0.0.18.
+2. `<AltoApp>` shows an app at its first paint. In Chrome and Firefox it came 1.5 s after the app's page had loaded.
+3. An app's AI calls end when its page goes away, instead of running on at your site's cost.
+
+Everything that changed:
+
+- Experimental. `<AltoApp>` and `embedApp` take `onAnswer(data)` for JSON the app sends with `alto.answer` after
+  a click, tap or key in its frame. Changing the callback keeps the app running.
 - Experimental. `<AltoApp>` and `embedApp` take `data` (up to 64 KB of JSON) and `onHeight`. Change the data without
   reloading the app and follow the height of its content.
 - When one app embeds another, the outer app asks its shell to open the inner app's links. Pages such as GitHub
-  and sign-in pages could fail to open in a popup that inherited the outer app's sandbox.
+  and sign-in pages could fail to open in a popup that inherited the outer app's sandbox. If the shell refuses
+  a link, the inner app hears so; it was told that the link had opened.
+- `openExternal` in `loadApp` may also return a promise: of nothing when the link opened, or of `{ error, message }` when it
+  was refused.
+- Erasing an app's copy counts its 20 seconds only while your page is in view. On a phone that went to another app
+  meanwhile, a slow erase was said to have failed.
 - `<AltoApp>` shows an app at its first paint, also while an image in it still loads. In Chrome and Firefox every app came
   1.5 s after its page had loaded, with "Loading…" standing there meanwhile. In Firefox, as in Safari, the first paint is
   the first text or image: an app that draws on a canvas alone still comes 1.5 s after its load.

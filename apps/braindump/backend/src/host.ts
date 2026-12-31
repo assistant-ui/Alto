@@ -23,11 +23,14 @@ import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
 import { leftOf, thoseSeen } from "alto-ui/as-seen";
 import { ONCE_MS, type Once } from "alto-ui/once-host";
-import { useEffect } from "react";
+import { LastWrites } from "alto-ui/last-words-host";
+import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { elsewhere } from "../../../shared/mcp";
 
 import { below } from "alto-ui/lay";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 const KINDS = ["stickies", "bullets", "writeup", "evaluate"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -42,8 +45,10 @@ export type Commands = {
    * saved, and the page lays what it has over the answer and saves that (alto-ui/lay). Without one (a page from
    * before revisions, still open) it wins, as it did then. `page` and `n`: the page's id, and which of its saves this is.
    * It sends one at a time, and one whose answer never came again as it was: one that went in is answered as it was then.
+   * As it leaves, it sends its last words right behind the one on its way: `after`, that one's number, over which it is, if
+   * nothing came since.
    */
-  write(text: string, base?: number, page?: string, n?: number): Wrote;
+  write(text: string, base?: number, page?: string, n?: number, after?: number): Wrote;
   /** What a browser kept of a dump made signed out: its text below the file's, its versions (oldest first) below the file's too. All of it, or none; what the file has already isn't added again. */
   takeIn(text: string, outputs: Pick<Output, "kind" | "title" | "items">[]): { rev: number };
   /**
@@ -129,12 +134,13 @@ export interface BrainDumpFile {
   once: Once;
   /** The file's events (@alto-os/sdk/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
+  atomic: Atomic;
 }
 
 const CHANGED = { type: "object", properties: { what: { type: "string", enum: ["text", "outputs"] } }, required: ["what"] } as const;
 
 const BrainDumpHost = resource((file: BrainDumpFile) => {
-  const [state] = useStatewireState<State>(() => file.store.read());
+  const [state, ctl] = useStatewireState<State>(() => file.store.read());
   const changed = useMcpEvent({ description: "The dump or its outputs changed, on the page or by an agent.", payload: CHANGED });
   const { emit } = changed;
   useEffect(() => file.events.attach({ changed: emit }), [file, emit]);
@@ -165,8 +171,10 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
     state.outputs = leftOf(state.outputs, seen);
   };
 
-  const commands = useStatewireCommands({
-    write(text: string, base?: number, page?: string, n?: number) {
+  const [writes] = useState(() => new LastWrites<number>());
+
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
+    write(text: string, base?: number, page?: string, n?: number, after?: number) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors change the dump.", { code: "forbidden" });
       if (typeof text !== "string") throw new StatewireReject("Send the dump's text.", { code: "empty" });
       fits(text);
@@ -174,12 +182,15 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
       const did = asked && file.store.saved(asked.page, asked.n);
       if (did !== undefined) return { rev: did };
       const rev = state.rev ?? 0;
-      if (typeof base === "number" && base !== rev) return { rev, text: state.text };
+      if (typeof base === "number" && base !== rev && !writes.isBehind(page, after, rev)) return { rev, text: state.text };
       if (text !== state.text) {
         save(text);
         file.events.emit("changed", { what: "text" }, this.caller);
       }
-      if (asked) file.store.keepSaved(asked.page, asked.n, state.rev ?? 0);
+      if (asked) {
+        file.store.keepSaved(asked.page, asked.n, state.rev ?? 0);
+        writes.left(asked.page, asked.n, state.rev ?? 0);
+      }
       return { rev: state.rev ?? 0 };
     },
     takeIn(text: string, outputs: Pick<Output, "kind" | "title" | "items">[]) {
@@ -232,7 +243,7 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
       file.events.emit("changed", { what: "outputs" }, this.caller);
       return {};
     },
-  });
+  }));
 
   const mcp = useMcpServer({
     name: "braindump",

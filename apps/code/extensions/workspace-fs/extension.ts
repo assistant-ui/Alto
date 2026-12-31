@@ -13,6 +13,46 @@ import { terminalsOverPort } from "../../src/terminal";
 const TERMINAL_PROFILE = "appos.linux";
 const NEW_TERMINAL_COMMAND = "workspaceFs.newLinuxTerminal";
 
+const UNREAD =
+  "Some letters of this file couldn't be read. They show as \uFFFD, and saving would lose them for good. Copy what you changed and revert the file. Then click the encoding in the status bar, choose Reopen with Encoding and pick the one the file was written in. A wrong one shows \uFFFD again, or other wrong letters.";
+
+const marksIn = (text: string) => text.split("\uFFFD").length - 1;
+
+/** The text of `data`; undefined where it isn't UTF-8. */
+function inUtf8(data: Uint8Array): string | undefined {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(data);
+  } catch {
+    return undefined;
+  }
+}
+
+/** How many U+FFFD a file really has in it, as UTF-8 or UTF-16: no other encoding can hold one. */
+function marksKept(data: Uint8Array): number {
+  const text = inUtf8(data);
+  if (text !== undefined) return marksIn(text);
+  let kept = 0;
+  for (let i = 0; i + 1 < data.length; i += 2) if ((data[i]! === 0xff && data[i + 1]! === 0xfd) || (data[i]! === 0xfd && data[i + 1]! === 0xff)) kept++;
+  return kept;
+}
+
+/**
+ * Whether a save takes letters away that the editor couldn't read: it shows each as U+FFFD, and saves that, or a "?", in
+ * its place. `unread`: how many the open file had as it was read. Undefined where nobody knows: it had changes that
+ * weren't saved when this extension started, or a program writes it. Then every one that the file itself hasn't counts.
+ */
+function losesLetters(stored: Uint8Array, content: Uint8Array, document: vscode.TextDocument | undefined, unread: number | undefined): boolean {
+  const saved = marksIn(inUtf8(content) ?? "");
+  const shown = document ? marksIn(document.getText()) : saved;
+  const kept = marksKept(stored);
+  const isUtf8 = inUtf8(stored) !== undefined;
+  if (!isUtf8 && saved > kept) return true;
+  if (!shown) return false;
+  if (unread !== undefined) return unread > 0 && unread !== kept;
+  // In a file read as it was written, somebody may have typed one.
+  return shown !== kept && !(isUtf8 && (document?.encoding ?? "utf8").startsWith("utf8"));
+}
+
 export function activate(context: vscode.ExtensionContext) {
   const changed = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
   const fire = (type: vscode.FileChangeType, ...uris: vscode.Uri[]) => changed.fire(uris.map((uri) => ({ type, uri })));
@@ -34,6 +74,18 @@ export function activate(context: vscode.ExtensionContext) {
     }
   };
 
+  /** How many U+FFFD each open file had as it was read, before the person changed it (losesLetters). */
+  const opened = new WeakMap<vscode.TextDocument, number>();
+  const read = (document: vscode.TextDocument) => {
+    if (document.uri.scheme === SCHEME && !document.isDirty) opened.set(document, marksIn(document.getText()));
+  };
+  vscode.workspace.textDocuments.forEach(read);
+  context.subscriptions.push(
+    vscode.workspace.onDidOpenTextDocument(read),
+    // Reverted, or opened again in another encoding. What somebody types makes it dirty a moment after this event.
+    vscode.workspace.onDidChangeTextDocument((e) => void setTimeout(() => read(e.document), 100)),
+  );
+
   const provider: vscode.FileSystemProvider = {
     onDidChangeFile: changed.event,
     // Every change comes through this provider, which reports it as it makes it.
@@ -49,7 +101,16 @@ export function activate(context: vscode.ExtensionContext) {
       fire(vscode.FileChangeType.Created, uri);
     },
     writeFile: async (uri, content, options) => {
+      const document = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
+      const stored = await run(uri, (s) =>
+        s.call("readFile", uri.path).catch((e: unknown) => {
+          if (e instanceof StoreError && e.code === "FileNotFound") return undefined;
+          throw e;
+        }),
+      );
+      if (stored && losesLetters(stored, content, document, document && opened.get(document))) throw new vscode.FileSystemError(UNREAD);
       const created = await run(uri, (s) => s.call("writeFile", uri.path, content, options));
+      if (document) opened.set(document, marksKept(content));
       fire(created ? vscode.FileChangeType.Created : vscode.FileChangeType.Changed, uri);
     },
     delete: async (uri, options) => {

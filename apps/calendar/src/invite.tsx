@@ -1,0 +1,130 @@
+import "alto-ui/kit.css";
+import { alto } from "@alto-os/sdk";
+import { showMarks } from "alto-ui/hidden-marks";
+import { ErrorLine } from "alto-ui/kit";
+import { onPageBack } from "alto-ui/on-page-away";
+import { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import type { ScreenData } from "../../../packages/protocol/src/screen-schemas";
+import { realTime } from "../../../packages/protocol/src/screen-types";
+import { callDirect } from "../../shared/direct";
+import type { InviteDay } from "../backend/src/index";
+import { daysOf, occurrenceStart, timeChanged } from "./dates";
+import { InviteDetails } from "./invite-details";
+import "./screen.css";
+
+type Entry = ScreenData<"calendar-invite">["invite"];
+const root = document.getElementById("root")!;
+const respond = root.hasAttribute("data-respond");
+const page = createRoot(root);
+
+const words = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
+
+// Take only the fields we draw. In particular the entry's events and time zone never describe this person's day.
+function proposal(entry: Entry) {
+  return {
+    summary: words(entry.title) ?? "Calendar invite",
+    start: entry.start, end: entry.end, allDay: false,
+    who: words(entry.who), location: words(entry.place), description: words(entry.note),
+  };
+}
+
+async function readDay(entry: Entry): Promise<InviteDay | null> {
+  const id = (await alto.liveFile())?.actor;
+  if (!id) return null;
+  const worker = await alto.liveWorkers.open(id);
+  const read = ({ first, after }: ReturnType<typeof daysOf>) => callDirect<InviteDay | null>(worker, "invite", {
+    id: words(entry.id), at: occurrenceStart(entry.start), start: new Date(first).toISOString(), end: new Date(after).toISOString(),
+  });
+  const days = daysOf(proposal(entry));
+  const day = await read(days);
+  if (day?.state !== "found") return day;
+  // Google may have moved it to another local day since the entry was written.
+  const actual = daysOf(day.event);
+  return actual.first === days.first && actual.after === days.after ? day : read(actual);
+}
+
+function statusOf(day: InviteDay, entry: Entry): { message?: string; canAnswer: boolean } {
+  switch (day.state) {
+    case "no-id":
+      return { canAnswer: true };
+    case "invalid-id":
+      return { message: "Couldn’t look up this invite.", canAnswer: true };
+    case "missing":
+      return { message: "Not in your calendar yet", canAnswer: true };
+    case "removed":
+      return { message: "This is no longer in your calendar.", canAnswer: true };
+    case "found":
+      if (!timeChanged(day.event, entry)) return { canAnswer: true };
+      // The event moved, or the series has no occurrence at this time.
+    case "changed":
+      return { message: "The time has changed since this invite.", canAnswer: false };
+    default:
+      return day satisfies never;
+  }
+}
+
+function Screen({ entry }: { entry: Entry }) {
+  const [result, setResult] = useState<InviteDay | null | "failed">();
+  useEffect(() => {
+    if (entry.state === "cancelled") return;
+    let current = true;
+    let ready = true;
+    const read = async () => {
+      if (!ready) return;
+      ready = false;
+      const value = await readDay(entry).catch(() => "failed" as const);
+      if (!current) return;
+      ready = value === null || value === "failed";
+      setResult(value);
+    };
+    void read();
+    const stop = onPageBack(read);
+    document.documentElement.addEventListener("pointerenter", read);
+    return () => {
+      current = false;
+      stop();
+      document.documentElement.removeEventListener("pointerenter", read);
+    };
+  }, [entry]);
+
+  const day = result === "failed" ? undefined : result;
+  if (entry.state === "cancelled") {
+    return <main><InviteDetails event={proposal(entry)}><p>This invite was cancelled.</p></InviteDetails></main>;
+  }
+  const event = day?.state === "found" ? day.event : proposal(entry);
+  const title = words(entry.title)?.trim();
+  const status = day && statusOf(day, entry);
+  const send = (answer: "accepted" | "tentative" | "declined") => alto.answer({ start: entry.start, answer });
+  const reading = result === undefined;
+  if (words(entry.id) && reading) {
+    return <main><div className="spin" role="status" aria-label="Reading your calendar" /></main>;
+  }
+  return (
+    <main>
+      <InviteDetails event={event} day={day ?? undefined}>
+        {title && title !== event.summary.trim() && <p>The entry calls this invite “{showMarks(title)}”.</p>}
+        {status?.message && <p>{status.message}</p>}
+        {day === null && <p>Press Calendar above to sign in to Google.</p>}
+        {result === "failed" && <ErrorLine>Couldn’t read your calendar. Press Calendar above to try again.</ErrorLine>}
+      </InviteDetails>
+      {respond && !reading && status?.canAnswer !== false && (
+        <div className="invite-actions">
+          <button className="solid-btn" onClick={() => send("accepted")}>Accept</button>
+          <button className="muted-btn" onClick={() => send("tentative")}>Maybe</button>
+          <button className="muted-btn" onClick={() => send("declined")}>Decline</button>
+        </div>
+      )}
+    </main>
+  );
+}
+
+let version = 0;
+alto.onData<"calendar-invite">((data) => {
+  const entry = data?.invite;
+  if (typeof entry?.start !== "string" || typeof entry.end !== "string" || !realTime(entry.start) || !realTime(entry.end) || Date.parse(entry.end) < Date.parse(entry.start)) {
+    page.render(<main><ErrorLine>This invite needs a valid start and end time.</ErrorLine></main>);
+    return;
+  }
+  page.render(<Screen key={++version} entry={entry} />);
+});

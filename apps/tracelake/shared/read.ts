@@ -25,3 +25,8 @@ export function sessionFiles(agent: string, parts: Part[]): { converter: Convert
   const isLater = (p: Part) => converter.roleOf(p.path)!.role === "part" && converter.roleOf(p.path)!.log;
   return { converter, first: wanted.filter((p) => !isLater(p)), later: wanted.filter(isLater) };
 }
+
+/** A session's last activity as a time, for ordering: rows written before times were stored in UTC may use offsets. */
+const lastTime = (s: { last?: string }) => (s.last === undefined ? -Infinity : Date.parse(s.last) || -Infinity);
+/** The sessions, newest activity first; those without a time last. */
+export const newestFirst = <S extends { last?: string }>(sessions: readonly S[]) => [...sessions].sort((a, b) => lastTime(b) - lastTime(a) || 0);

@@ -11,8 +11,9 @@ import { Button, cn, confirm } from "alto-ui";
 import { leftOf } from "alto-ui/as-seen";
 import { copyText } from "alto-ui/clipboard";
 import { errorText, refusedAs } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { radioKeys } from "alto-ui/keys";
-import { Offline, useCanWrite, Waiting } from "alto-ui/live";
+import { useCanWrite, Waiting } from "alto-ui/live";
 import { useMoveIn, useMoveSend } from "alto-ui/move-in";
 import { MoveNotes } from "alto-ui/move-notes";
 import { useOnce } from "alto-ui/once";
@@ -72,8 +73,7 @@ function LiveDump({ worker, moveIn = [] }: { worker: LiveWorker; moveIn?: string
   if (!state) return <Waiting connection={connection} worker={worker} loading="Loading the dump…" failed="The dump didn't load." />;
   return (
     <>
-      <Offline connection={connection} unsaved={canEdit} className="mx-auto mt-3 max-w-2xl px-gutter" />
-      <MoveNotes moved={{ ...moved, toast }} />
+      <MoveNotes moved={{ ...moved, toast }} connection={connection} canEdit={canEdit} />
       <Dump file={worker.id} state={state} commands={commands} outbox={outbox} canEdit={canEdit} />
     </>
   );
@@ -95,7 +95,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
   /** Format and Clear, as one: whichever is pressed last wins. */
   const once = useOnce(outbox);
   /** The last result Format made and couldn't keep: Format again with the same text and shape keeps it, no new AI call. */
-  const unkept = useRef<{ kind: Kind; text: string; made: Awaited<ReturnType<typeof format>> }>(undefined);
+  const [unkept, setUnkept] = useState<{ kind: Kind; text: string; made: Awaited<ReturnType<typeof format>> }>();
 
   const sync = useDumpSync({ file, state, commands, onProblem: setProblem });
   const voice = useVoice({ onPhrase: sync.appendPhrase, onProblem: setProblem });
@@ -105,7 +105,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
   function demo(text: string) {
     setDemos(false);
     voice.stop();
-    sync.fill(text);
+    sync.fill("typed", text);
     sync.changed();
     void run();
   }
@@ -117,12 +117,11 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
     const saw = newest.current?.outputs.map((o) => o.id) ?? [];
     try {
       const text = sync.latest.current.trim();
-      const kept = unkept.current;
-      const made = kept && kept.kind === kind && kept.text === text ? kept.made : await format(kind, text);
-      unkept.current = { kind, text, made };
+      const made = unkept?.kind === kind && unkept.text === text ? unkept.made : await format(kind, text);
+      setUnkept({ kind, text, made });
       // One result at a time: the new one takes the old one's place, also one of a try nobody answered.
       await once("result", (id, n) => commands.add(kind, made.title, made.items, true, id, n, saw), { lastWins: true });
-      unkept.current = undefined;
+      setUnkept(undefined);
       setNote(made.note);
     } catch (e) {
       setProblem(errorText(e));
@@ -148,8 +147,9 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
       return setProblem((now) => now ?? why);
     }
     setCleared((before) => [...before, ...saw]);
+    setUnkept(undefined);
     voice.stop();
-    sync.fill("");
+    sync.fill("forget", "");
     voice.clearPartial();
     setNote(undefined);
     // Its place among the presses is this one, also when the text's save takes long: a Format pressed since comes after it.
@@ -161,8 +161,9 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
   }
 
   const long = tooLong(sync.text.length, MAX_CHARS, "save it");
-  // None of it is saved then, so Alto keeps the page.
-  useEffect(() => (long ? alto.onRestart(() => false) : undefined), [!long]);
+  // Text too long is saved nowhere, and what Format is making, or made and couldn't keep, goes with the page: Alto keeps it.
+  const onlyHere = !!long || busy || (unkept?.kind === kind && unkept.text === sync.text.trim());
+  useEffect(() => (onlyHere ? alto.onRestart(() => false) : undefined), [onlyHere]);
   const result = leftOf(state?.outputs ?? [], cleared)[0];
 
   return (
@@ -182,6 +183,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
             disabled={!state}
             readOnly={!canEdit}
             onChange={(e) => sync.change(e.target.value)}
+            onFocus={sync.onFocus}
             onCompositionStart={sync.onCompositionStart}
             onCompositionEnd={sync.onCompositionEnd}
           />
@@ -297,10 +299,10 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
           </footer>
         </section>
         {stays && (
-          <p role="alert" className="px-1 pt-3 text-meta text-destructive">{stays}</p>
+          <ErrorLine className="px-1 pt-3 text-meta">{stays}</ErrorLine>
         )}
         {problem && (
-          <p className="px-1 pt-3 text-meta text-destructive">{problem}</p>
+          <ErrorLine className="px-1 pt-3 text-meta">{problem}</ErrorLine>
         )}
       </div>
       <div className="result-side">

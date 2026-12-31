@@ -35,9 +35,11 @@ export function cacheStorageBytes(): ByteCache {
       },
     ));
   /**
-   * WebKit, where a window keeps its data in memory (a private one): once no page of this origin has been open for some
-   * seconds and its service worker has ended, a cache made before still opens, but is empty and drops what is put in it,
-   * with no error. One that doesn't give a first file back, and holds none, is made anew: that one keeps them.
+   * WebKit, where a window keeps its data in memory (a private one): once nothing has a cache open any more (the
+   * service worker ends some seconds after this origin's last page), all it held is out of reach for good. It still
+   * opens, and still knows each address it held: a put there is dropped, with no error, while one at a new address is
+   * kept. So only an address it held can tell, and PROBE_KEY goes into every cache before the first file, one made
+   * anew here too.
    */
   const keeping = async () => {
     const url = cacheUrl(PROBE_KEY);
@@ -47,12 +49,15 @@ export function cacheStorageBytes(): ByteCache {
       return !(await cache.match(url));
     };
     if (!(await drops())) return;
-    // By its name again: the boot page and the service worker, or two frames, may do this at once, and one that was made
-    // anew meanwhile holds files.
-    opened = undefined;
-    if ((await (await open()).keys()).length) return;
-    await caches.delete(name);
-    opened = undefined;
+    // One at a time, and by its name again: the boot page and the service worker, or two frames, may do this at once,
+    // and one that was made anew meanwhile holds files.
+    await navigator.locks.request("alto:files", async () => {
+      opened = undefined;
+      if (!(await drops())) return;
+      await caches.delete(name);
+      opened = undefined;
+      await (await open()).put(url, new Response(""));
+    });
   };
   return {
     async get(key) {

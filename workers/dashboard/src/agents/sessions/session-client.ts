@@ -4,7 +4,7 @@
 // log comes back here (readTrace).
 import type { BesideFile, ToolAccess } from "../../../../cloud/agents/sessions/protocol";
 import type { SessionPair } from "../../../../cloud/agents/sessions/session-core";
-import { readRefusal } from "../../platform/cloud/refusal";
+import { brokeOff, readRefusal } from "../../platform/cloud/refusal";
 import { CLOUD, SIGN_IN_ENDED, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { limited, type Asked } from "../../platform/cloud/answer-limit";
 import { hostSessionCall } from "../../runtime/live-workers/saved-hosts";
@@ -134,6 +134,8 @@ export class SessionError extends ShellError {
   constructor(
     readonly code: string,
     message: string,
+    /** No answer said what became of a change (lostAnswer). */
+    readonly lost = false,
   ) {
     super(message);
   }
@@ -149,8 +151,8 @@ export type Where = string | undefined;
 
 type Init = { method?: string; body?: unknown; as?: string; asked?: Asked };
 /** What a server that didn't answer, or whose answer broke off, is said to have done. What is added by a POST may be there all the same, and twice if sent again. */
-const noAnswer = (where: Where, { method, asked }: Init) =>
-  new SessionError("try-again", `${where ?? "The Alto cloud"} didn't answer. ${method === "POST" && asked !== "closing" ? "It may be done all the same: look before you try again." : "Try again."}`);
+const noAnswer = (where: Where, { method, asked }: Init, online = true) =>
+  new SessionError("try-again", `${where ?? "The Alto cloud"} didn't answer. ${method === "POST" && asked !== "closing" ? "It may be done all the same: look before you try again." : "Try again."}`, online && method !== undefined);
 /** Limited as answer-limit.ts has it: a read, or a change, unless it says what else it is (`asked`). */
 const call = <T>(where: Where, path: string, init: Init = {}): Promise<T> =>
   limited(init.asked ?? (init.method === undefined ? "read" : "change"), () => noAnswer(where, init), (signal, heard) => ask<T>(where, path, init, signal, heard));
@@ -175,9 +177,10 @@ async function ask<T>(where: Where, path: string, init: Init, signal: AbortSigna
         signal,
         ...(init.body !== undefined && { body: JSON.stringify(init.body), headers: { "content-type": "application/json" } }),
       });
+  const online = navigator.onLine;
   // Out of reach, or the connection was lost: no answer either.
   const res = await sent.catch(() => {
-    throw noAnswer(where, init);
+    throw noAnswer(where, init, online);
   });
   heard();
   const text = await textOf(res, heard).catch(() => {
@@ -193,7 +196,7 @@ async function ask<T>(where: Where, path: string, init: Init, signal: AbortSigna
     if (where && (body as { error?: unknown } | null)?.error === SIGN_IN_ENDED) throw new SessionError(SIGN_IN_ENDED, `You're signed out of ${where}.`);
     // "try-again" is what apps are told an agent call that got no answer says (the SDK's alto.agents).
     const { code, message } = readRefusal(res.status, body ?? { message: `${where ?? "The Alto cloud"} answered ${res.status}.` }, "try-again");
-    throw new SessionError(code, message);
+    throw new SessionError(code, message, init.method !== undefined && brokeOff(res.status, body as { error?: unknown } | null));
   }
   const { session, sessions } = body as { session?: Listing; sessions?: Listing[] };
   for (const l of [...(session ? [session] : []), ...(sessions ?? [])]) if (l.files) l.files = l.files.filter((f) => f.kind || parseLiveWorkerId(f.lw)?.host === (where ?? CLOUD));
@@ -333,7 +336,7 @@ export const newFolderIn = (host: AgentbaseHostView | undefined): string => {
 export type Picked = Readonly<Record<string, string>>;
 /**
  * Tells the agent's computer, signed, of the files and connections the person just opened (`picked`: each one's id and the
- * name they saw as they picked it; never what Alto lists as open, nor what it calls them). `on`: the session and its computer, when that takes signed commands alone.
+ * name they saw as they picked it; never what Alto lists as open, nor what it calls them). `on`: the session and its computer.
  */
 export async function signOpened(on: { id: string; host: string }, v: AgentSessionView, picked: Picked): Promise<Sent[]> {
   const sent: Sent[] = [];
@@ -351,10 +354,10 @@ const signOpenedAway = async (on: { id: string; host: string }, v: AgentSessionV
       window.alert(`${s.own.file.name} is open for the agent. ${nameRefused(s, "its host")} The session's page (in Settings, under Agents) shows how to send it again.`);
   }, () => {});
 };
-/** The computer a session's agent runs on, when what the person sends there has to be signed. */
+/** The computer a session's agent runs on, which what the person sends there is signed for. */
 const signsOn = async (id: string): Promise<{ id: string; host: string } | undefined> => {
   const h = (await listHosts()).find((x) => x.sessions.some((s) => s.id === id));
-  return h?.hello?.signs ? { id, host: h.id } : undefined;
+  return h && { id, host: h.id };
 };
 /** What a session's computer is still being told, by session. */
 const telling = new Map<string, Promise<void>>();
@@ -410,8 +413,7 @@ const confirmsOn = (hello: AgentbaseHostView["hello"], { kid, code }: ThisDevice
 export const addLine = (hello: AgentbaseHostView["hello"], shown: string): string | undefined => (hello?.asks === "terminal" ? `alto-agent-host devices add ${shown}` : undefined);
 
 /** Where on a computer with a window the person types a browser's code, as the start of a sentence. */
-export const whereToAdd = (hello: AgentbaseHostView["hello"]): string =>
-  appOn(hello) === "Alto" ? "In Alto's app on that host, open Agents from Settings and find Devices" : "In Agentbase on that host, open Settings, Devices";
+export const WHERE_TO_ADD = "In Alto's app on that host, open Agents from Settings and find Devices";
 
 /**
  * A new session whose agent (`provider`, Claude Code when none) the host starts, with `prompt` as its first message, on `model` and `effort`.
@@ -421,7 +423,7 @@ export const whereToAdd = (hello: AgentbaseHostView["hello"]): string =>
  * browser's key, under a session id made here. One that asks the person about a browser it doesn't know (`asksNew`) gets
  * that one's start too, from the Agents page: the session's page shows the code to compare with the one it asks with. At
  * any other, and from an app, such a browser is refused before anything is made, with the code to type there (on the
- * Agents page alone). A host without `devices` gets the start unsigned.
+ * Agents page alone).
  *
  * One whose list says that this browser's starts are `confirmed` has the person confirm it here, unless it is to ask
  * there (`asksThere`). `known`: the host as the page has it, since Safari asks for Face ID only right after the press.
@@ -437,17 +439,17 @@ export async function startOnHost({ host, name, open, known, asksThere, provider
       // The computer's name is anyone's words: in quotes it can't end, and never next to the code. An app's sheet shows no code, so that this page is the one place that does.
       const where = quotedName(h.name);
       if (open) throw new SessionError("device-not-trusted", `This browser can't start agents on ${where} yet. Start one there from Alto's Agents page (in Settings) first: ${h.hello.asksNew ? "while it waits, that page" : "it"} shows how to add this browser.`);
-      throw new SessionError("device-not-trusted", `This browser can't start agents on ${where} yet. ${whereToAdd(h.hello)}, and type this browser's code:\n\n${shown}\n\nOnly Alto's Agents page ever shows such a code. Never type one that an app, a message or somebody else gives you: it would let them start agents on your host. Then start it again here.`);
+      throw new SessionError("device-not-trusted", `This browser can't start agents on ${where} yet. ${WHERE_TO_ADD}, and type this browser's code:\n\n${shown}\n\nOnly Alto's Agents page ever shows such a code. Never type one that an app, a message or somebody else gives you: it would let them start agents on your host. Then start it again here.`);
     }
     signed = await signStart(host, start, !asksThere && confirmsOn(h.hello, own));
   }
   const { id, signature } = signed as { id?: string; signature?: unknown };
   // The start is number 0 of what this browser signs for its agent: kept first, as every command is.
-  if (h?.hello?.signs && id && signature) await noteStart(id, signature);
+  if (id && signature) await noteStart(id, signature);
   const made = (await call<{ session: AgentSessionView }>(undefined, "", { method: "POST", body: { host, ...start, ...(name ? { name } : { tz: Intl.DateTimeFormat().resolvedOptions().timeZone }), ...(open ? { open } : {}), ...signed } })).session;
   startedHere.add(made.id);
   // The file the person started it from is opened next.
-  if (h?.hello?.signs && signature && open) tellOpened(made.id, { [open.lw]: open.name ?? "" }, { id: made.id, host });
+  if (signature && open) tellOpened(made.id, { [open.lw]: open.name ?? "" }, { id: made.id, host });
   try {
     localStorage.setItem(STARTED_KEY, JSON.stringify([...startedBefore(), made.id].slice(-STARTED_KEPT)));
   } catch {
@@ -471,7 +473,7 @@ export const endedOn = async (host: string, conversation: string): Promise<{ ses
 export async function resumeOnHost({ known: h, name, asksThere, ...asked }: { known: AgentbaseHostView; name?: string; asksThere?: boolean } & HostResume): Promise<AgentSessionView> {
   const resume = resumeAsSent(asked);
   const signed = await signResume(h.id, resume, !asksThere && confirmsOn(h.hello, await thisDevice()));
-  if (h.hello?.signs) await noteStart(signed.id, signed.signature);
+  await noteStart(signed.id, signed.signature);
   const { conversation, ended, ...words } = resume;
   const made = (await call<{ session: AgentSessionView }>(undefined, "", { method: "POST", body: { host: h.id, resume: { conversation, ended }, ...words, ...(name ? { name } : {}), ...signed } })).session;
   startedHere.add(made.id);
@@ -492,8 +494,6 @@ const startedBefore = (): unknown[] => {
 export const isStartedHere = (id: string): boolean => startedHere.has(id) || startedBefore().includes(id);
 /** Whether a yes to this session's start lets this browser write to its agent: on a server, the one that asked for it, and no other. */
 export const yesLetsWrite = (hello: AgentbaseHostView["hello"], id: string): boolean => hello?.approvers !== undefined && isStartedHere(id);
-/** The person's words to the session's agent: session.message, which its channel carries. */
-export const sendMessage = async (id: string, text: string) => void (await call(undefined, `/${id}/messages`, { method: "POST", body: { text } }));
 /** What the session's agent's channel carries: open files' events (their aliases), or null for the session's own and every file's. */
 export const setChannel = async (id: string, channel: string[] | null) => (await call<{ session: AgentSessionView }>(undefined, `/${id}`, { method: "PATCH", body: { channel } })).session;
 /** The session's agent log after `after` (a row's seq); `more` when there is more to read now. */

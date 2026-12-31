@@ -44,8 +44,6 @@ export const BraindumpMark = app("#379fee", "<path d='M7.6 17A5.3 5.3 0 0 1 5.9 
 export const MailMark = app("#3389f5", "<rect x='2' y='4' width='20' height='16' rx='4.8'/>", "<l d='M6 9L10.6 12.2A2.5 2.5 0 0 0 13.4 12.2L18 9'/>");
 /** Two people. */
 export const CommunityMark = app("#2bb35d", "<circle cx='16.3' cy='7.6' r='3.3'/><path d='M16.3 12.8C19.6 12.8 22 15 22 17.6A2.2 2.2 0 0 1 19.8 19.8H12V14A7 7 0 0 1 16.3 12.8Z'/>", "<circle cx='8.5' cy='9' r='3.1'/>", "<path d='M8.5 14.3C12.3 14.3 15 16.6 15 19.3A2.2 2.2 0 0 1 12.8 21.5H4.2A2.2 2.2 0 0 1 2 19.3C2 16.6 4.7 14.3 8.5 14.3Z'/>");
-/** Columns of cards. */
-export const BoardMark = app("#6474f0", "<rect x='2' y='2.5' width='20' height='19' rx='5'/>", "<rect x='6' y='6.5' width='2.6' height='11' rx='1.1'/><rect x='10.7' y='6.5' width='2.6' height='5.5' rx='1.1'/><rect x='15.4' y='6.5' width='2.6' height='8' rx='1.1'/>");
 /** What was picked, in a basket. */
 export const HarvestMark = app("#ec7a42", "<path d='M3.3 10.5H20.7A1.3 1.3 0 0 1 22 12.1L20.3 18.4A3.6 3.6 0 0 1 16.8 21H7.2A3.6 3.6 0 0 1 3.7 18.4L2 12.1A1.3 1.3 0 0 1 3.3 10.5Z'/>", "<l d='M8.8 13.8L9.2 17.5M15.2 13.8L14.8 17.5M12 13.8V17.5'/>", "<path d='M4.6 9.5A3.4 3.4 0 0 1 8.4 5.1A3.8 3.8 0 0 1 15.6 5.1A3.4 3.4 0 0 1 19.4 9.5Z'/>");
 /** A month, and a day in it. */

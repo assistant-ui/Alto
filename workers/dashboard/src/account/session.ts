@@ -1,4 +1,4 @@
-import { noAnswer } from "../platform/cloud/refusal";
+import { noAnswer, noneHere } from "../platform/cloud/refusal";
 import { dpopProof, dpopThumbprint, newDpopKey } from "../runtime/live-workers/host-client";
 import { useSyncExternalStore } from "react";
 import { SESSION_ANSWER_MS } from "../../startup";
@@ -165,9 +165,9 @@ async function readAccount(): Promise<Account> {
     const res = await (globalThis.window?.altoHome?.session ?? signedInFetch("/api/auth/session", { cache: "no-store" }, SESSION_ANSWER_MS));
     const type = res.headers.get("content-type") ?? "";
     if (!res.ok || !type.includes("json")) {
-      // A server error is a moment's (a deploy); anything else means there's no sign-in here.
-      const configured = (await res.clone().json().catch(() => null))?.error !== "sign-in-not-configured";
-      return res.status >= 500 && configured ? { status: "unavailable", unreachable: true } : { status: "unavailable" };
+      // A temporary error says nothing of who is signed in.
+      const none = noneHere(res.status, (await res.clone().json().catch(() => null))?.error);
+      return none ? { status: "unavailable" } : { status: "unavailable", unreachable: true };
     }
     const body = (await res.json()) as { user: AccountUser | null };
     const guest = res.headers.get(GUEST_ID_HEADER) ?? undefined;
@@ -190,7 +190,10 @@ export function loadAccount(force = false): Promise<Account> {
   const run: Promise<Account> = readAccount().then((read) => {
     // A forced read (e.g. another tab signed out) supersedes even a response already in flight.
     if (loading !== run) return loading!;
+    const closed = others;
     if (read.status === "signed-in") others = !!firstHere && read.user.id !== firstHere && !!stays?.();
+    // Its own person is back: said to its apps again, which were told nothing meanwhile.
+    if (closed && !others) said = undefined;
     const next: Account = others && read.status === "signed-in" ? { status: "unavailable", unreachable: true } : read;
     reading = false;
     readAt = Date.now();
@@ -325,7 +328,8 @@ export async function makeGuestDraft(did: string, name: string, hash: string, on
   // A limit, or drafts being off, in the cloud's own words whatever its status (readRefusal takes a 503 for one that is down).
   const no = res.ok ? undefined : ((await res.clone().json().catch(() => null)) as { [K in keyof GuestRefusal]?: unknown } | null);
   if (typeof no?.error === "string" && no.error.startsWith("guest-")) throw new CloudError(no.error, String(no.message), { ...(typeof no.until === "number" && { until: no.until }) });
-  const { id, guest, token, exp, lifetime } = await cloudAnswer<GuestMade>(res).catch((e: unknown) => {
+  // No lost answer: asked again under the same `once`, the cloud gives the same draft.
+  const { id, guest, token, exp, lifetime } = await cloudAnswer<GuestMade>(res, false).catch((e: unknown) => {
     // Signed in meanwhile, in another tab.
     if (e instanceof CloudError && e.code === "signed-in") void loadAccount(true);
     throw e;
@@ -357,7 +361,7 @@ export async function appToken(did: string, fresh = false): Promise<AppToken> {
       ).catch(() => {
         throw new CloudError("unreachable", "Alto can't reach the cloud right now.");
       });
-      const minted = await cloudAnswer<Omit<AppToken, "ahead"> & { lifetime?: number }>(res);
+      const minted = await cloudAnswer<Omit<AppToken, "ahead"> & { lifetime?: number }>(res, false);
       // The cloud's clock, from the token it just dated: a device whose own is off still dates its proofs right.
       const t: AppToken = { ...minted, ahead: minted.lifetime ? (minted.exp - minted.lifetime) * 1000 - Date.now() : 0 };
       // Kept only while it is the signed-in person's (forgetTokens may have run while it was minted).

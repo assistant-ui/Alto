@@ -24,6 +24,8 @@ import type { Pt } from "../../shared/geometry";
 import { addItems, changeItems, FAR, itemOf, MAX_BOARD_POINTS, MAX_IMAGE_CHARS, MAX_IMAGES, MAX_ITEMS, MAX_PRESENT, pointsOf, removeItems, settingsOf, type Color, type Item, type LiveBox, type AgentNames, type Patch, type Peer, type Presence, type Settings, type State } from "../../shared/board";
 import { brief, canvasMcpTools, ITEM, MCP_INSTRUCTIONS, tipOf } from "./mcp";
 import type { Store } from "./store";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 export type Commands = {
   add(items: Item[]): { ids: string[] };
@@ -82,10 +84,11 @@ interface CanvasFile {
   /** The file's events (@alto-os/sdk/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
   agents: Agents;
+  atomic: Atomic;
 }
 
 const CanvasHost = resource((file: CanvasFile) => {
-  const [state] = useStatewireState<State>(() => ({ items: file.board.items(), settings: file.board.settings(), peers: [] }));
+  const [state, ctl] = useStatewireState<State>(() => ({ items: file.board.items(), settings: file.board.settings(), peers: [] }));
   const [here] = useState(() => ({ peers: new Map<StatewireHost.Attach, Peer>(), timer: undefined as ReturnType<typeof setTimeout> | undefined, told: 0 }));
   const added = useMcpEvent({ description: "A new item, added on the page or by an agent. A stroke comes with the count of its points.", payload: ITEM });
   const { emit } = added;
@@ -161,7 +164,7 @@ const CanvasHost = resource((file: CanvasFile) => {
     if (!canWrite(who)) throw new StatewireReject(`Only the board's owner and editors ${what}.`, { code: "forbidden" });
   };
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     add(items: Item[]) {
       writing(this, "add to it");
       const there = new Set(state.items.map((i) => i.id));
@@ -237,7 +240,7 @@ const CanvasHost = resource((file: CanvasFile) => {
       contextChanged("", { ...here.peers.get(this.attach), ...said }, this.attach, free ? id : undefined);
       return { ok: true as const };
     },
-  });
+  }));
 
   const mcp = useMcpServer({
     name: "canvas",

@@ -1,40 +1,28 @@
 // Calendar's page: today's events and the next two weeks', from this app's LiveWorker, called straight from this page, which
 // reads your Google Calendar through its publisher's Google OAuth client or your own; this page never sees a token.
-// Sign in with Google is the host's (liveWorker.oauth(googleCalendar)), as Mail's is. Read-only. Drawn with alto-ui:
-// quiet, nothing moves.
+// Sign in with Google is the host's (liveWorker.oauth(googleCalendar)), as Mail's is. Read-only.
 import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { AppName } from "alto-ui/app-name";
+import { showMarks } from "alto-ui/hidden-marks";
+import { ErrorLine, Fold } from "alto-ui/kit";
 import { errorText } from "alto-ui/error-text";
 import { onPageBack } from "alto-ui/on-page-away";
-import { Button } from "alto-ui";
-import { openGoogleApp } from "../../shared/google/sign-in";
+import { GoogleBar, openGoogleApp } from "../../shared/google/sign-in";
 import { googleCalendar } from "../../shared/google/clients";
 import { callDirect, problemOf, type Problem } from "../../shared/direct";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CalendarEvent } from "../backend/src/index";
+import { dayKey, daysAfter, localDate, startOfToday, time } from "./dates";
+import { InviteDetails } from "./invite-details";
 
 type Status = { account?: string };
 
 const DAYS = 14;
 
-const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const startOfToday = () => {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d;
-};
 /** The days a read starting now is for, both ends as instants: a time zone change can move either. */
 const daysKey = () => `${startOfToday().toISOString()} ${daysAfter(startOfToday(), DAYS).toISOString()}`;
-/** Local midnight `days` days after `d`'s: by calendar date, so a day of 23 or 25 hours (a clock change) counts as one. */
-const daysAfter = (d: Date, days: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
-
-/** A date as written (2026-01-10), at its local midnight. */
-const localDate = (key: string) => {
-  const [y, m, d] = key.slice(0, 10).split("-").map(Number) as [number, number, number];
-  return new Date(y, m - 1, d);
-};
 
 /** The day an event starts on, here: an all-day event's date as written, a timed one's in local time. */
 const eventDay = (e: CalendarEvent) => (e.allDay ? e.start.slice(0, 10) : dayKey(new Date(e.start)));
@@ -61,21 +49,6 @@ function dayTitle(key: string): string {
   if (key === dayKey(today)) return "Today";
   if (key === dayKey(tomorrow)) return "Tomorrow";
   return localDate(key).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
-}
-
-const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-const date = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-
-/** When the event runs: with dates when it crosses midnight (a night shift that ended this morning isn't tonight's), an
- * all-day one through its last day (its end date is the day after). Nothing for a one-day all-day event. */
-function span(e: CalendarEvent): string | undefined {
-  if (e.allDay) {
-    const first = localDate(e.start);
-    const last = daysAfter(localDate(e.end), -1);
-    return last > first ? `${date(first)} – ${date(last)}` : undefined;
-  }
-  const [s, end] = [new Date(e.start), new Date(e.end)];
-  return dayKey(s) === dayKey(end) ? `${time(e.start)} – ${time(e.end)}` : `${date(s)}, ${time(e.start)} – ${date(end)}, ${time(e.end)}`;
 }
 
 /** Puts event `id` read again in the list: called when its read starts, it answers what to do with the read's answer
@@ -107,24 +80,25 @@ function EventRow({ worker, event, onRead }: { worker: LiveWorker; event: Calend
     }
   };
   return (
-    <div className="border-b py-2.5" data-event={event.id}>
-      <button type="button" className="flex w-full items-baseline gap-3 text-left" onClick={() => void toggle()}>
-        <span className="w-20 shrink-0 text-meta text-muted-foreground">{event.allDay ? "All day" : time(event.start)}</span>
-        <span className={`min-w-0 flex-1 ${open ? "wrap-anywhere" : "truncate"}`}>{event.summary}</span>
+    <div data-event={event.id}>
+      <button type="button" className="calendar-event" aria-expanded={open} onClick={() => void toggle()}>
+        <span>{event.allDay ? "All day" : time(event.start)}</span>
+        <span>{showMarks(event.summary)}</span>
       </button>
-      {open && (
-        <div className="pt-1.5 pl-23 text-meta wrap-anywhere text-muted-foreground">
-          {span(event) && <p>{span(event)}</p>}
-          {event.location && <p>{event.location}</p>}
-          {event.description && <p className="whitespace-pre-wrap">{event.description}</p>}
-          {problem && <p className="text-destructive">{problem}</p>}
-          {event.link && (
-            <button type="button" className="underline" onClick={() => void alto.openExternal(event.link!).catch(() => {})}>
-              Open in Google Calendar
-            </button>
-          )}
-        </div>
-      )}
+      <Fold open={open}>
+        {(open || fetched || problem) && (
+          <div className="calendar-details">
+            <InviteDetails titled event={event}>
+              {problem && <ErrorLine>{problem}</ErrorLine>}
+            </InviteDetails>
+            {event.link && (
+              <button type="button" className="tb" onClick={() => void alto.openExternal(event.link!).catch(() => {})}>
+                Open in Google Calendar
+              </button>
+            )}
+          </div>
+        )}
+      </Fold>
     </div>
   );
 }
@@ -205,16 +179,12 @@ function Events({ worker }: { worker: LiveWorker }) {
   }, []);
   if (problem)
     return (
-      <div className="py-6" data-problem>
-        <p>{problem.text}</p>
-        <div className="flex gap-2 pt-3">
-          <Button variant={problem.signIn ? "default" : "ghost"} onClick={() => void load()}>
-            {problem.signIn ? "Sign in" : "Try again"}
-          </Button>
-        </div>
+      <div data-problem>
+        <ErrorLine>{problem.text}</ErrorLine>
+        <button className="muted-btn" onClick={() => void load()}>{problem.signIn ? "Sign in" : "Try again"}</button>
       </div>
     );
-  if (!events) return <p className="py-6 text-center text-muted-foreground">Reading your calendar…</p>;
+  if (!events) return <div className="spin" role="status" aria-label="Reading your calendar" />;
   const today = dayKey(startOfToday());
   const byDay = new Map<string, CalendarEvent[]>([[today, []]]);
   for (const e of events) {
@@ -225,15 +195,19 @@ function Events({ worker }: { worker: LiveWorker }) {
   return (
     <>
       {[...byDay].map(([key, list]) => (
-        <section key={key} className="pt-5" data-day={key}>
-          <h2 className="pb-1 text-title">{dayTitle(key)}</h2>
-          {list.length ? list.map((e) => <EventRow key={e.id} worker={worker} event={e} onRead={onRead} />) : <p className="py-2 text-muted-foreground">Nothing on.</p>}
+        <section key={key} data-day={key}>
+          <h2>{dayTitle(key)}</h2>
+          {list.length ? (
+            <div className="card">
+              {list.map((e) => <EventRow key={e.id} worker={worker} event={e} onRead={onRead} />)}
+            </div>
+          ) : <p>Nothing on.</p>}
         </section>
       ))}
       {more ? (
-        <p className="pt-4 text-meta text-muted-foreground">Calendar lists the first {events.length} events of the next {DAYS} days. Google Calendar has the rest.</p>
+        <p><AppName /> lists the first {events.length} events of the next {DAYS} days. Google Calendar has the rest.</p>
       ) : (
-        byDay.size === 1 && <p className="pt-4 text-meta text-muted-foreground">Nothing else in the next {DAYS} days.</p>
+        byDay.size === 1 && <p>Nothing else in the next {DAYS} days.</p>
       )}
     </>
   );
@@ -244,20 +218,17 @@ function Events({ worker }: { worker: LiveWorker }) {
 void openGoogleApp<Status>({
   client: googleCalendar,
   words: { app: "Calendar", service: "Google Calendar", api: "Google Calendar API", scope: "calendar.readonly", yours: "your calendar" },
-  description: "Calendar shows your primary Google Calendar's events, read-only. It never creates, edits or RSVPs to events.",
+  description: <><AppName /> shows your primary Google Calendar's events, read-only. It never creates, edits or RSVPs to events.</>,
   account: (status) => status.account || undefined,
   content: (worker, { account }, onSettings) => account ? (
-    <div className="text-body">
-      <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title"><AppName /></h1>
-        <Button className="ml-auto" variant="ghost" size="sm" onClick={onSettings}>
-          Account
-        </Button>
-      </header>
-      <main className="mx-auto max-w-3xl px-gutter pb-8">
-        <Events worker={worker} />
-        <p className="pt-6 text-meta text-muted-foreground">{account}, primary calendar, read-only.</p>
-      </main>
-    </div>
+    <>
+      <div className="calendar-scroll">
+        <main className="calendar-list">
+          <Events worker={worker} />
+          <p>{account}, primary calendar, read-only.</p>
+        </main>
+      </div>
+      <GoogleBar action={{ label: "Account", run: onSettings }} />
+    </>
   ) : null,
 }).then((app) => createRoot(document.getElementById("root")!).render(app));

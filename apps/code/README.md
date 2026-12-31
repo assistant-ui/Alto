@@ -216,7 +216,8 @@ reply, text and tool calls both ways. A string in `sendRequest`'s
 `modelOptions.model` goes to the shell as the model the extension asks for
 (the runner's shim passes the extension's own model id, so
 `anthropic("claude-opus-5-5")` asks for that model, which the Anthropic
-provider serves). The built-in extension only names the
+provider serves), and a number in `modelOptions.maxOutputTokens` as the most
+output it asks for (the shim passes the AI SDK's). The built-in extension only names the
 vendor; the workbench serves the model from the page
 (`languageModelProvider`, `embedder-language-model.patch`, `src/language-model.ts`), which makes
 each call with @alto-os/sdk's `aiCall`, so nothing of Alto's AI reaches the

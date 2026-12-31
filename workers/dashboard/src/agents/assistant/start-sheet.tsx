@@ -75,9 +75,7 @@ export function StartSheetDialog({ sheet }: { sheet: StartSheet }) {
       </p>
       {goesOn && (
         <p className={noticeLine}>
-          <span>
-            <QuotedName max={80}>{goesOn.name}</QuotedName>: this conversation ended on {endedOn(goesOn.ended)}. The agent will remember everything it read there.{goesOn.folder && ` It works in ${goesOn.folder}.`}
-          </span>
+          <QuotedName max={80}>{goesOn.name}</QuotedName>: this conversation ended on {endedOn(goesOn.ended)}. The agent will remember everything it read there.{goesOn.folder && ` It works in ${goesOn.folder}.`}
         </p>
       )}
       <p className={noticeLine}>Your {goesOn ? "next" : "first"} words{how && ` (${how})`}{long && `, ${sheet.text.length.toLocaleString("en-US")} characters in ${lines.toLocaleString("en-US")} ${lines === 1 ? "line" : "lines"}: scroll to read them all`}:</p>

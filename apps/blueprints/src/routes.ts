@@ -58,7 +58,7 @@ export function routeOf(loc: Location): Route {
 /** The review bar's open field: a comment, or a rejection's reason. */
 export type Asking = { kind: "comment" | "reject"; text: string };
 /** A constraint being written: a new one, or a change of `id`'s. `was`: the rule as it read when opened, so a newer one isn't overwritten. */
-type Rule = { id?: number; text: string; was?: string };
+export type Rule = { id?: number; text: string; was?: string };
 /**
  * A blueprint, the change in front, what waits for you (everywhere, in order), and what's open on screen: the review
  * bar's field, a constraint you're writing, an action on its way (its button shows it, nothing spins), what that

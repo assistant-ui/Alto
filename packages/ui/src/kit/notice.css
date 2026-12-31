@@ -4,6 +4,7 @@
  * `problem`: its buttons are drawn here too (as the kit's .tb and .ib). The other tones' colors are the base kit's.
  */
 .notice {
+  box-sizing: border-box;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -92,4 +93,16 @@
 :is(.notice-act, .notice-close):is(:hover, :focus-visible) {
   outline: none;
   background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.refused-words {
+  position: absolute;
+  z-index: 40;
+  width: min(404px, calc(100% - 32px));
+  top: 48%;
+  left: 50%;
+  translate: -50% -50%;
+  border-radius: 14px;
+  background: var(--kit-surface);
+  box-shadow: var(--kit-shadow-float);
 }

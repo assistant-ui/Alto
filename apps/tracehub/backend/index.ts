@@ -201,24 +201,31 @@ export class Host extends DurableObject<Env> {
     // The page's own reads, and its owner's deletes: for the person there, not for a CLI or an agent of theirs.
     if (seg[0] === "api" && (caller.via || caller.agent)) return error(403, "Only TraceHub's page comes in here.");
     if (seg[0] === "api" && method === "GET") return this.#api(seg.slice(1), caller);
-    if (seg[0] === "api" && method === "DELETE") return this.#remove(seg.slice(1), caller);
+    if (seg[0] === "api" && method === "DELETE") return this.#remove(request, seg.slice(1), caller);
     return undefined;
   }
 
   /**
    * The owner's delete, from the page: DELETE /api/repos/<owner>/<repo>/traces/<trace id>, or …/traces for each of
-   * the repository's. Every session of it goes, whoever uploaded it, with its commit links, and nothing is left in its
-   * place (a retraction leaves a tombstone): its room is the file's again. Its uploader may upload it again. No GitHub
-   * access is asked: the owner deletes in a repository they can't read on GitHub too.
+   * the repository's the page listed ({ traces: ids }; one uploaded since stays). Every session of it goes, whoever
+   * uploaded it, with its commit links, and nothing is left in its place (a retraction leaves a tombstone): its room is
+   * the file's again. Its uploader may upload it again. No GitHub access is asked: the owner deletes in a repository
+   * they can't read on GitHub too.
    */
-  async #remove(seg: string[], caller: Caller): Promise<Response | undefined> {
+  async #remove(request: Request, seg: string[], caller: Caller): Promise<Response | undefined> {
     if (seg[0] !== "repos" || seg[3] !== "traces" || (seg.length !== 4 && seg.length !== 5)) return undefined;
     if (!caller.roles.includes("owner")) return error(403, "Only this TraceHub host's owner deletes traces. Who uploaded a trace retracts it with the tracehub CLI.");
     const scope = repoScope({ owner: seg[1]!, repo: seg[2]! });
     if (!scope) return error(400, "owner and repository must be GitHub names");
     const one = seg[4];
     if (one !== undefined && !isTraceId(one)) return error(400, "id must be a 16-hex trace id");
-    const ids = one !== undefined ? [one] : this.#sql<{ trace: string }>(`SELECT DISTINCT trace FROM sessions WHERE owner = ? AND repo = ?`, scope.owner, scope.repo).map((r) => r.trace);
+    const body = await request.text();
+    // No body: a page from before it sent its list.
+    const listed = body ? (JSON.parse(body) as { traces?: string[] } | null)?.traces : undefined;
+    if (body && !Array.isArray(listed)) return error(400, "traces must be a list of trace ids");
+    const kept = this.#sql<{ trace: string; retracted: number }>(`SELECT trace, MIN(retracted) AS retracted FROM sessions WHERE owner = ? AND repo = ? GROUP BY trace`, scope.owner, scope.repo);
+    // A retracted trace isn't on the page's list: its tombstones go too.
+    const ids = one !== undefined ? [one] : kept.filter((r) => !listed || r.retracted || listed.includes(r.trace)).map((r) => r.trace);
     let deleted = 0;
     for (const id of ids) {
       for (const key of await listKeys(this.#bucket, tracePrefix(scope, id))) {
@@ -227,7 +234,7 @@ export class Host extends DurableObject<Env> {
       }
       this.#sql(`DELETE FROM commits WHERE owner = ? AND repo = ? AND trace = ?`, scope.owner, scope.repo, id);
     }
-    if (!deleted) return error(404, one ? `No trace ${one} of ${scope.owner}/${scope.repo} is kept here.` : `No traces of ${scope.owner}/${scope.repo} are kept here.`);
+    if (!deleted && !body) return error(404, one ? `No trace ${one} of ${scope.owner}/${scope.repo} is kept here.` : `No traces of ${scope.owner}/${scope.repo} are kept here.`);
     return json({ deleted });
   }
 

@@ -4,12 +4,13 @@
 import { Button, cn, ConfirmButton, Input, Select } from "alto-ui";
 import { LineCounts } from "alto-ui/diff";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { escapes } from "alto-ui/keys";
 import { useRef, useState } from "react";
 import { MAX_ANSWER_NOTE } from "../shared/limits";
 import type { Answer, Evidence, Hunch, Miss, Review } from "../backend/src/reviews-schema";
 import { inline } from "./markdown";
-import { call, Colophon, Header, isOwner, Lede, Link, plural, post, Row, Screen, Section, Tag, Time } from "./page";
+import { call, Colophon, decider, Header, isOwner, Lede, Link, plural, post, Row, Screen, Section, Tag, Time } from "./page";
 import { shortRef } from "./review-list";
 import { keepMiss, keepNote, keptMiss, keptNote, thisVisit, refresh, setShown, signedOut } from "./state";
 import { TooLong } from "./too-long";
@@ -260,7 +261,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
             {`: ${said.note}`}
           </p>
         )}
-        {problem?.hunch === h.id && <p className="text-sm text-destructive">{problem.text}</p>}
+        {problem?.hunch === h.id && <ErrorLine className="text-sm">{problem.text}</ErrorLine>}
       </div>
     );
   }
@@ -348,7 +349,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
       </header>
       {r.needsSimon.length > 0 && (
         <section className="mb-4 border-l-2 border-brand/60 pl-3.5">
-          <h3 className="mb-1 text-meta font-semibold text-brand">Needs you</h3>
+          <h3 className="mb-1 text-meta font-semibold text-brand">Needs {decider()}</h3>
           <ul className="list-disc space-y-1 pl-5">
             {r.needsSimon.map((n, i) => (
               <li key={i}>{inline(n)}</li>
@@ -367,7 +368,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
         {r.hunches.map(hunchView)}
       </Section>
       <Section title="Compare">
-        <Lede>{`You judged ${judged} of ${r.hunches.length}. Add the hunches you had that it didn't: each counts against its trust.`}</Lede>
+        <Lede>{`${judged} of ${r.hunches.length} judged. ${owner ? "Add the hunches you had that it didn't: each" : "Each hunch the owner had that it didn't"} counts against its trust.`}</Lede>
         {misses.map((m) => (
           <Row
             key={m.id}
@@ -410,12 +411,12 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
                 {missBusy ? "Adding" : "Add"}
               </Button>
             </div>
-            {missProblem && <p className="text-sm text-destructive">{missProblem}</p>}
+            {missProblem && <ErrorLine className="text-sm">{missProblem}</ErrorLine>}
           </form>
         )}
       </Section>
       <Colophon>
-        {"Your answers feed trust per principle and future philosophy edits: "}
+        {"The answers feed trust per principle and future philosophy edits: "}
         <Link to="/r" className="underline underline-offset-2">
           Reviews
         </Link>

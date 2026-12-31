@@ -19,7 +19,7 @@ const CLOSED = "alto:draft-words-closed";
  * it, so nothing an app shows or offers at its top lies under them. Closing them gives the room back. On a phone: the words
  * over the width with Close beside them, and Sign in below.
  */
-const noticeLook = "-order-1 flex-none flex items-center gap-1 min-h-10 py-1 pl-4 pr-1.5 border-b border-line bg-background text-ui leading-ui text-foreground [&>span]:flex-1 [&>span]:min-w-0 [&>span]:text-pretty max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:gap-x-1 max-sm:gap-y-0.5 max-sm:py-2";
+export const noticeLook = "-order-1 flex-none flex items-center gap-1 min-h-10 py-1 pl-4 pr-1.5 border-b border-line bg-background text-ui leading-ui text-foreground [&>span]:flex-1 [&>span]:min-w-0 [&>span]:text-pretty max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:gap-x-1 max-sm:gap-y-0.5 max-sm:py-2";
 const closedIds = (): string[] => {
   try {
     const kept: unknown = JSON.parse(localStorage.getItem(CLOSED) ?? "[]");

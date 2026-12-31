@@ -1,14 +1,6 @@
 // A block's words as they count on the page: the text in its element, and a hard line break as one character. Find,
 // the comments' marks and other people's carets all read them here, so a place in a block is the same number to each.
 
-const words = new Intl.Segmenter(undefined, { granularity: "word" });
-
-export function wordList(text: string): string[] {
-  const list: string[] = [];
-  for (const part of words.segment(text)) if (part.isWordLike) list.push(part.segment);
-  return list;
-}
-
 /** A piece of a block's words: a text node, or a line break (one character long), and how far into the words it begins. */
 export type Part = { node: Node; from: number; long: number };
 

@@ -9,19 +9,20 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { happened, type Agent, type Member, type Message, type State, type Thread } from "../shared/community";
 import { answering } from "./agents";
 import { Composer, type Pending, type Place } from "./composer";
-import { MessageFiles, type Upload } from "./files";
+import { MessageFiles, UploadTray, type Upload } from "./files";
 import { useStream, type Documents } from "./history";
 import type { Send } from "./main";
 import { type Mentionable } from "./mentions";
 import { MessageRow, PendingRow, when } from "./message-row";
 import { version } from "./saw";
-import { replyOf, unsent, type Answered, type Words } from "./unsent";
+import { draftOf, replyOf, unsent, type Answered, type Words } from "./unsent";
 
 /** Whether the welcome's words came in already on this page: they do once. */
 let revealed = false;
 
 /** Messages by one author within this long of the one before show under one name. */
 const RUN_MS = 5 * 60_000;
+const CLOSED = "You can't post here any more.";
 
 export function StreamView({ place, start, documents, send, touched, read, me, members, agents, working, canWrite, canPost, cannotPost, isAdmin, pinned, goTo, firstRun, pending, threads, unreadThread, worker, problem, returned, mentionable, uploads, dropping, onAttach, onRetryUpload, onRemoveUpload, onSend, onRetry, onEdit, onLost, onDelete, onCopy, onReact, onPin, onThread, onSeen, onArrived, onInvite }: {
   place: Place;
@@ -90,10 +91,12 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
     setReadAt(returned);
     setReplying((now) => replyOf(place.id) ?? now);
   }
-  const [editing, setEditing] = useState<{ id: string; at?: number }>();
+  /** What was being typed over a message as this stream was left. */
+  const [left] = useState(() => unsent.typing(place.id));
+  const [editing, setEditing] = useState<{ id: string; at?: number } | undefined>(left?.over && { id: left.over.message.id, at: left.over.at });
   /** What is typed over that message now: an object of its own each time one is opened. */
-  const typed = useRef<Words>({});
-  const { stream, older, readOlder, broke, held, gone } = useStream(place.id, documents, send, touched, problem, editing?.id);
+  const typed = useRef<Words>(left ?? {});
+  const { stream, older, readOlder, broke, held, gone } = useStream(place.id, documents, send, touched, problem, editing?.id, left?.over?.message);
   const [flash, setFlash] = useState<string>();
   const scroller = useRef<HTMLDivElement>(null);
   /** Where the person had read to as the stream opened, or the newest message shown before the last break: the "New" line stays above the first message after it. */
@@ -141,7 +144,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
 
   /** How far the page itself scrolled the list last, to tell the person's scrolling from it. */
   const put = useRef(0);
-  /** Every scroll of the page's own goes through here. Not one that is animated (jump): nobody's place is looked for then. */
+  /** Every scroll of the page's own goes through here. Not one that is animated (jump), which the next jump stops. */
   const scrollTo = (box: HTMLElement, to: number) => {
     box.scrollTop = to;
     put.current = box.scrollTop;
@@ -184,14 +187,17 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   };
   /** Whether they are at the foot, where new messages come. */
   const footIn = (box: HTMLElement) => box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+  /** The last read of older messages, till it is drawn. */
+  const reading = useRef<Promise<unknown>>(undefined);
   /** Reads older messages into the run. What the person is at as they are drawn stays where it is; they may have scrolled since it was asked. */
   async function readMore(): Promise<boolean> {
     let at: HTMLElement | undefined;
     let was = 0;
-    const came = await readOlder(() => {
+    const read = (reading.current = readOlder(() => {
       at = placeAt();
       was = at?.getBoundingClientRect().top ?? 0;
-    });
+    }));
+    const came = await read;
     const box = scroller.current;
     if (box) scrollTo(box, box.scrollTop + (at?.isConnected ? at.getBoundingClientRect().top - was : 0));
     return came;
@@ -234,7 +240,12 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
    * break ends it too, and may start the next.
    */
   const search = useRef({ over: true });
-  const stayHere = () => void (search.current.over = true);
+  const stayHere = () => {
+    search.current.over = true;
+    jumping.current = undefined;
+  };
+  /** The jump under way. A break doesn't end it, as it does the search: the message they asked for is still the one they want. */
+  const jumping = useRef<object>(undefined);
   const spot = useRef<{ id: string; n: number; top: number; writing: boolean }>(undefined);
   // Before the list, shorter now, scrolls by itself.
   useLayoutEffect(() => {
@@ -247,6 +258,8 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
     const { id, n, top, writing } = spot.current;
     const box = scroller.current;
     if (!box) return;
+    // The list, shorter, may have moved by itself: that is not the person's scrolling.
+    put.current = box.scrollTop;
     const back = writing && id === editing?.id ? rowOf(id) : undefined;
     if (back) {
       scrollTo(box, box.scrollTop + back.getBoundingClientRect().top - top);
@@ -257,7 +270,6 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
     if (foot.along && !looking) return;
     const mine: { over: boolean } = { over: false };
     search.current = mine;
-    put.current = box.scrollTop;
     // The last one at or before it: that one, or the one before it if it was deleted.
     void reach((rows) => rows.filter((row) => Number(row.dataset.n) <= n).at(-1), () => mine.over).then((el) => {
       if (search.current !== mine) return;
@@ -278,10 +290,23 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
 
   /** Shows a message (one a reply answers, or a pinned one), reading older history until it is here. */
   async function jump(id: string) {
-    search.current.over = true;
-    foot.along = false;
-    const el = await reach((rows) => rows.find((row) => row.dataset.id === id));
-    if (!el) return;
+    // An earlier jump ends here, and its scroll stops. The scroll's last frame is still to come, and would count as the
+    // person's; the press that asked for this one says stayHere too, once it is through.
+    stayHere();
+    if (scroller.current) scrollTo(scroller.current, scroller.current.scrollTop);
+    await new Promise(requestAnimationFrame);
+    stayHere();
+    const mine = (jumping.current = {});
+    if (scroller.current) put.current = scroller.current.scrollTop;
+    let el: HTMLElement | undefined;
+    do {
+      el = await reach((rows) => rows.find((row) => row.dataset.id === id), () => jumping.current !== mine);
+      // Drawn while the list scrolls there, what is still being read (for an earlier jump, or as they scrolled up) would stop it halfway.
+      await reading.current;
+      // What was here may have been dropped meanwhile (a break): then it is looked for again.
+    } while (el && !el.isConnected);
+    if (!el || jumping.current !== mine) return;
+    jumping.current = undefined;
     // The connection may have broken again while it was read.
     search.current.over = true;
     foot.show(el);
@@ -311,7 +336,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
         onScroll={(e) => {
           const box = e.currentTarget;
           foot.handlers.onScroll();
-          if (Math.abs(box.scrollTop - put.current) > 50) search.current.over = true;
+          if (Math.abs(box.scrollTop - put.current) > 50) stayHere();
           if (rests !== undefined && Math.abs(box.scrollTop - rests) > 2) setRests(undefined);
           note();
         }}
@@ -371,21 +396,31 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                       pinned={pinned.has(m.id)}
                       flash={flash === m.id}
                       editing={editing?.id === m.id && !m.deleted}
+                      typed={typed.current.text}
                       onTyped={(text) => ((typed.current.text = text), unsent.type(place.id, typed.current))}
                       reveal={firstRun && m.id === "welcome" && !revealed && (revealed = true)}
                       quoteName={m.reply ? nameOf(m.reply.author) : ""}
                       onReply={() => setReplying(m)}
-                      onEdit={() => ((typed.current = {}), setEditing({ id: m.id, at: version() }))}
+                      onEdit={() => {
+                        const { text, over, sent } = typed.current;
+                        // One is changed at a time: what was typed over another is for the person to copy, what isn't in its save on the way.
+                        if (text?.trim() && text !== over?.message.text && text !== sent) onLost("Your other edit was closed.", text);
+                        typed.current = { over: { message: m, at: version() } };
+                        unsent.type(place.id, typed.current);
+                        setEditing({ id: m.id, at: version() });
+                      }}
                       onEdited={async (text) => {
                         const [mine, was] = [typed.current, typed.current.text];
+                        mine.sent = text;
                         const saved = await onEdit(m, text, editing?.at);
+                        if (mine.sent === text) delete mine.sent;
                         // Its field closed since, or the stream was left: another one open by now stays as it is, and what was sent and refused has no other place.
                         if (!scroller.current || typed.current !== mine) {
                           if (mine.text === was) unsent.edited(place.id, mine);
                           return void (!saved && was?.trim() && mine.told !== text && onLost("That edit wasn't saved.", text));
                         }
                         // Changed somewhere else since: the next save is over what it says now.
-                        if (!saved) setEditing((e) => e && { ...e, at: version() });
+                        if (!saved) (setEditing((e) => e && { ...e, at: version() }), mine.over && (mine.over.at = version()));
                         // What was typed since stays.
                         else if (mine.text === was) doneEditing(m.id);
                       }}
@@ -418,13 +453,20 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
           </Fold>
         </div>
       </div>
-      {canPost ? (
-        <Composer key={place.id} place={place} returned={returned} mentionable={mentionable} replying={replying} replyName={replying ? nameOf(replying.author) : ""} replyAgent={replyAgent} onCancelReply={() => setReplying(undefined)} uploads={uploads} dropping={dropping} onAttach={onAttach} onRetryUpload={onRetryUpload} onRemoveUpload={onRemoveUpload} onSend={(text) => {
+      {canPost || draftOf(place.id) ? (
+        // Written before they couldn't post any more: still here to copy.
+        <Composer key={place.id} place={place} closed={canPost ? undefined : (cannotPost ?? CLOSED)} returned={returned} mentionable={mentionable} replying={replying} replyName={replying ? nameOf(replying.author) : ""} replyAgent={replyAgent} onCancelReply={() => setReplying(undefined)} uploads={uploads} dropping={dropping} onAttach={onAttach} onRetryUpload={onRetryUpload} onRemoveUpload={onRemoveUpload} onSend={(text) => {
           foot.toFoot();
-          search.current.over = true;
+          stayHere();
           onSend(text, replying);
           setReplying(undefined);
         }} />
+      ) : uploads.length ? (
+        // Attached before they couldn't post any more: still here to take off.
+        <div className="composer">
+          <UploadTray uploads={uploads} onRetry={onRetryUpload} onRemove={onRemoveUpload} />
+          <p className="composer-note">{cannotPost ?? CLOSED}</p>
+        </div>
       ) : (
         cannotPost && <p className="composer-note">{cannotPost}</p>
       )}

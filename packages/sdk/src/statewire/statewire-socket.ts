@@ -12,6 +12,7 @@
 // only its answer says their role now (alto.onAccess).
 import { backend, CloudError, type LiveWorker } from "../index.ts";
 import { MAX_BODY } from "../page/backend.ts";
+import { onAbort } from "../page/on-abort.ts";
 import { DRAFT_DISPLACED } from "../../../protocol/src/guest-calls.ts";
 
 /** How long a socket may take to open before its attach goes over HTTP: half of what Statewire gives a dial. */
@@ -21,8 +22,8 @@ const RETRY_MS = [5_000, 40_000, 150_000, 600_000];
 /**
  * The socket is pinged this often, whatever comes in on it, and at once when it has been quiet this long; a host that
  * hibernates or runs no timers answers it. The cloud relies on it: on a draft made without an account that has all its
- * pages connected, the page that has said nothing for the longest gives its place to a new one (the runtime's
- * __altoDisplace), and a page that only watches says nothing else.
+ * pages connected, a page that says nothing any more is the first to give its place to a new one, and one that only pings
+ * is there, but not used (the runtime's __altoDisplace).
  */
 const PING_MS = 10_000;
 /** A ping unanswered this long: the socket is dropped, and Statewire dials again. */
@@ -100,10 +101,11 @@ export function statewireFetch(liveWorker: LiveWorker): Send {
   let door = doors.get(liveWorker.path);
   if (!door) doors.set(liveWorker.path, (door = { http: false, silent: false, access: false, failed: 0, retryAt: 0, plain: 0 }));
   const at = door;
+  const own: Tries = { page: crypto.randomUUID(), last: 0 };
   return async (sub, init) => {
     if (!sub.startsWith("/sw/stream")) {
       const lease = new Headers(init.headers).get(LEASE) ?? "";
-      return lease.startsWith("socket-") ? sendFrame(lease, init) : postFrame(liveWorker, sub, init);
+      return lease.startsWith("socket-") ? sendFrame(lease, init) : inParts(liveWorker, sub, init, own);
     }
     try {
       if (!at.http && !at.silent && !at.access && Date.now() >= at.retryAt) {
@@ -112,7 +114,7 @@ export function statewireFetch(liveWorker: LiveWorker): Send {
         // Aborted meanwhile: Statewire dials again.
         init.signal?.throwIfAborted();
       }
-      const res = await liveWorker.fetch(sub, init);
+      const res = await inParts(liveWorker, sub, init, own);
       // Let in, the answer said their role. Refused, the next one over HTTP says when they are let in again.
       if (res.ok) at.access = false;
       else if (res.status === 401 || res.status === 403) at.access = true;
@@ -134,15 +136,30 @@ function sendFrame(lease: string, init: RequestInit): Response {
   return Response.json({});
 }
 
-/** One frame over HTTP, in halves where a request can't carry it whole: Statewire puts all the commands that wait in one. */
-async function postFrame(liveWorker: LiveWorker, sub: string, init: RequestInit): Promise<Response> {
-  const body = init.body as string;
-  if (new TextEncoder().encode(body).byteLength <= MAX_BODY) return liveWorker.fetch(sub, init);
-  const { cmd = [], ...rest } = JSON.parse(body) as { cmd?: unknown[] };
-  if (cmd.length < 2) return liveWorker.fetch(sub, init);
-  const half = cmd.length >> 1;
-  const res = await postFrame(liveWorker, sub, { ...init, body: JSON.stringify({ ...rest, cmd: cmd.slice(0, half) }) });
-  return res.ok ? postFrame(liveWorker, sub, { ...init, body: JSON.stringify({ cmd: cmd.slice(half) }) }) : res;
+/** What a file knows a transport's requests in parts by: its id, and which of them it is, as a try takes the place of the one before. */
+interface Tries {
+  page: string;
+  last: number;
+}
+
+/**
+ * Statewire puts commands that wait together in a frame of at most MAX_BODY, and a larger command in one of its own, up to
+ * 8 MB. Over HTTP that one goes in parts.
+ * All but the last go to /sw/part, where the file keeps them until the last comes to `sub` itself and the host
+ * answers for the whole frame (statewire-serve.ts frameParts).
+ */
+async function inParts(liveWorker: LiveWorker, sub: string, init: RequestInit, own: Tries): Promise<Response> {
+  const bytes = typeof init.body === "string" ? new TextEncoder().encode(init.body) : undefined;
+  // Past Statewire's own limit no host takes it, in parts or whole.
+  if (!bytes || bytes.byteLength <= MAX_BODY || bytes.byteLength > 8 * MAX_BODY) return liveWorker.fetch(sub, init);
+  const as = `page=${own.page}&try=${++own.last}`;
+  const last = Math.ceil(bytes.byteLength / MAX_BODY) - 1;
+  const part = (n: number) => bytes.slice(n * MAX_BODY, (n + 1) * MAX_BODY);
+  const kept = await Promise.all(Array.from({ length: last }, (_, n) => liveWorker.fetch(`/sw/part?${as}&n=${n}`, { ...init, method: "POST", body: part(n) })));
+  const refused = kept.find((res) => !res.ok);
+  // A backend from before it knew /sw/part, or a body it won't carry: refused here as too big, as one request is.
+  if (refused) return refused.status === 404 || refused.status === 413 ? liveWorker.fetch(sub, init) : refused;
+  return liveWorker.fetch(`${sub}?${as}&parts=${last}`, { ...init, body: part(last) });
 }
 
 /** A socket to the file's Statewire host, not open yet; undefined on a host that carries none. */
@@ -177,7 +194,8 @@ async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit): Pr
   if (!ws) return undefined;
   const drop = () => ws.close();
   if (signal?.aborted) return drop(), undefined;
-  signal?.addEventListener("abort", drop, { once: true });
+  // Until the socket ends, by whichever side.
+  ws.addEventListener("close", onAbort(signal, drop), { once: true });
 
   if (!(await opens(ws, signal))) {
     drop();
@@ -191,6 +209,7 @@ async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit): Pr
   ws.send(frame);
 
   const sentAt = Date.now();
+  let over = () => {};
   const first = await new Promise<string | undefined>((answer) => {
     ws.onmessage = (e) => e.data !== "{}" && answer(typeof e.data === "string" ? e.data : undefined);
     ws.onclose = (e) => {
@@ -198,8 +217,9 @@ async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit): Pr
       answer(undefined);
     };
     // Not left to onclose: a socket whose other side is silent closes only when the browser gives up on it (Chromium: 60 s).
-    signal?.addEventListener("abort", () => answer(undefined), { once: true });
+    over = onAbort(signal, () => answer(undefined));
   });
+  over();
   if (first === undefined) {
     drop();
     // Ended by the other side (a host restarting, say), or given up by Statewire, unanswered: a line that dropped, or a
@@ -287,11 +307,11 @@ function untilSocket(liveWorker: LiveWorker, door: Door, res: Response): Respons
 function opens(ws: WebSocket, signal?: AbortSignal | null): Promise<boolean> {
   if (ws.readyState === 1) return Promise.resolve(true);
   return new Promise((answer) => {
-    const timer = setTimeout(() => answer(false), OPEN_MS);
-    const settle = (yes: boolean) => (clearTimeout(timer), answer(yes));
+    const timer = setTimeout(() => settle(false), OPEN_MS);
+    const over = onAbort(signal, () => settle(false));
+    const settle = (yes: boolean) => (clearTimeout(timer), over(), answer(yes));
     ws.onopen = () => settle(true);
     ws.onclose = () => settle(false);
-    signal?.addEventListener("abort", () => settle(false), { once: true });
   });
 }
 

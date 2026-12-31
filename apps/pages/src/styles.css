@@ -1,5 +1,6 @@
 /* The look is the kit's (alto-ui/kit.css, .claude/skills/alto-app/design.md). Below is only Pages' own: the page of writing, which is the person's and has its own sizes, and what floats over it. */
 @import "alto-ui/kit.css";
+@import "alto-ui/print.css";
 
 /* The glass look, for a person who turns it on in Settings (main.tsx says so on the document): what floats over the page
    is see-through, with the page blurred under it. The kit's menus are so already (its --glass); with the look on they
@@ -73,11 +74,11 @@
 
 /* Ask Alto (alto-ui/ask-alto.css) steps aside for the panel at the page's right. How wide each side's is, is on the document (main.tsx). */
 @media (min-width: 721px) {
-  .page[data-panel] ~ :is(.chat, .chat-bubble) {
+  .page[data-panel] ~ :is(.chat, .chat-bubble, .alto-eyes) {
     --chat-aside: calc(var(--side-width) + 8px);
   }
   /* While a panel's edge is dragged, what makes room for it keeps up, with no easing between. */
-  :root:has(.panel-size:active) :is(.page, .app-btn, .chat, .chat-bubble) {
+  :root:has(.panel-size:active) :is(.page, .app-btn, .chat, .chat-bubble, .alto-eyes) {
     transition: none;
   }
 }
@@ -600,6 +601,12 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
   }
   .tag:has(> button) {
     padding-right: 22px;
+  }
+}
+@media print {
+  .tag-add,
+  .math-empty {
+    display: none;
   }
 }
 /* Over a subpage's title: the pages it is inside, outermost first with a stroke after each, small and quiet. Each
@@ -1323,6 +1330,10 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
 }
 .blk[data-kind="number"]::before {
   content: attr(data-n) ".";
+  /* A long one grows away from the words. */
+  right: calc(100% - var(--in, 0px) - 22px);
+  left: auto;
+  width: max-content;
 }
 /* A to-do's box is Base's checkbox, drawn on the row itself (its words are the editor's, so it can hold no button):
    16px with a 5px corner in a 24px line, its ground and edge turning ink over 150ms, and a little smaller while it is
@@ -1624,6 +1635,11 @@ button.callout-icon:is(:hover, :focus-visible, [data-open]) svg :is([opacity], [
 .color[aria-pressed="true"] {
   box-shadow: inset 0 0 0 1.5px var(--ink);
 }
+@media (forced-colors: active) {
+  .color {
+    forced-color-adjust: none;
+  }
+}
 /* What is highlighted, as under a marker's stroke: Lexical's own element for it. */
 .doc mark {
   border-radius: 3px;
@@ -1818,6 +1834,19 @@ code.blk {
 .blk[data-kind="code"].is-chosen {
   border-radius: 16px;
   box-shadow: var(--shadow-card);
+}
+/* A contrast theme draws no shadows and no grounds. */
+@media (forced-colors: active) {
+  .blk[data-kind="todo"]::before {
+    outline: 1px solid;
+    outline-offset: -1px;
+  }
+  .doc .blk[data-kind="todo"][data-checked]::after {
+    background: CanvasText;
+  }
+  .blk.is-chosen {
+    outline: 2px solid Highlight;
+  }
 }
 /* What the assistant changed and the person hasn't accepted (flagged.tsx), over its blocks: nothing high, so it takes no
    room. A card goes a little past the writing on every side, and a line is where blocks were taken out. */
@@ -2076,6 +2105,8 @@ code.blk {
   background: none;
   color: var(--ink-3);
   cursor: grab;
+  /* A finger or a pen on it drags the block, and doesn't scroll the page. */
+  touch-action: none;
   transition: color 80ms ease-out;
 }
 .grip > .ib:is(:hover, :focus-visible) {

@@ -1,0 +1,45 @@
+/*
+ * A contrast theme (Windows') takes away every ground and shadow, and with them what the kit says by one: what the keyboard
+ * is on, what is picked, a switch. An edge says it there, last what the keyboard is on. A radio nobody sees has its label's.
+ */
+@media (forced-colors: active) {
+  :where([role="switch"], .checkbox, .os-doc-editor-check) {
+    outline: 1px solid !important;
+  }
+  :where(
+    [aria-pressed="true"],
+    [data-pressed],
+    [aria-selected="true"],
+    [role="menuitemradio"][aria-checked="true"],
+    [role="radio"][aria-checked="true"],
+    label:has(> input.opacity-0:checked),
+    .calendar td[data-selected] > span,
+    :is(a, button)[aria-current]:not([aria-current="false"]),
+    [role="treeitem"][data-current] > .file-row,
+    .color-swatch[data-selected],
+    [data-picked]
+  ) {
+    outline: 2px solid CanvasText !important;
+    outline-offset: -2px !important;
+  }
+  :where(:focus-visible:not([contenteditable]), [data-highlighted], label:has(> input.opacity-0:focus-visible)) {
+    outline: 3px solid Highlight !important;
+    outline-offset: -3px !important;
+  }
+  .switch::after,
+  .os-switch-thumb,
+  [data-slot="switch-thumb"] {
+    background: ButtonText !important;
+  }
+  /* Keep the colors people pick, including the gradients on wallpaper buttons. */
+  :where(
+    .swatch,
+    .color-swatch,
+    .color-area,
+    .color-slider,
+    .bg-choice > button,
+    span[style*="background"]:empty
+  ) {
+    forced-color-adjust: none;
+  }
+}

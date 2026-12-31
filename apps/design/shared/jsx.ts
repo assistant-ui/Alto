@@ -1,3 +1,4 @@
+import { named } from "../../shared/named";
 import { cut } from "../../../packages/protocol/src/cut";
 import { parts, vector, type Shape } from "./vector";
 import { bytes, checkCapacity, checkSize, layerId, layers, limits, make, picture, tokenNames, tokenValue, usage, type Design, type Kind, type Layer, type Op, type Style } from "./model";
@@ -71,7 +72,7 @@ function parseJsx(input: string, resources: Resources = {}): Layer[] {
         resources[attr] = styles();
       } else if (attr === "style" && brace) style = styles();
       else if (attr === "style") fail();
-      else attrs[attr] = quoted();
+      else attrs[attr] = brace ? quoted() : named(quoted());
       if (brace) expect("}");
       space();
     }
@@ -143,10 +144,7 @@ function parseJsx(input: string, resources: Resources = {}): Layer[] {
           if (!chunk) fail();
           const raw = chunk.replace(/^[ \t]*\r?\n[ \t]*/, "").replace(/\r?\n[ \t]*$/, "");
           if (style.whiteSpace === "pre" && !chunk.trim() && /\n[ \t]+\n/.test(chunk)) text += " ";
-          else if (raw.trim() || !chunk.includes("\n")) text += raw.replace(/&(lt|gt|amp|quot|apos|nbsp|#\d+|#x[\da-fA-F]+);/g, (_, code: string) => {
-            if (code.startsWith("#")) return String.fromCodePoint(code[1] === "x" ? parseInt(code.slice(2), 16) : Number(code.slice(1)));
-            return ({ lt: "<", gt: ">", amp: "&", quot: '"', apos: "'", nbsp: "\u00a0" })[code]!;
-          });
+          else if (raw.trim() || !chunk.includes("\n")) text += named(raw);
         }
       }
       expect("</" + tag + ">");
@@ -162,6 +160,8 @@ function parseJsx(input: string, resources: Resources = {}): Layer[] {
     // Export writes type="button". Only an input's type is kept.
     if (kind === "button") delete attrs.type;
     if (kind === "input" && attrs.type && !["text","email","password"].includes(attrs.type)) fail();
+    // A picture's size may stand on its tag, as in HTML.
+    if (kind === "image") for (const key of ["width", "height"] as const) if (attrs[key]) style[key] ??= /^\d+(?:\.\d+)?$/.test(attrs[key]) ? Number(attrs[key]) : attrs[key];
     let fill = attrs.fill;
     if (style.backgroundImage !== undefined) {
       const url = /^url\(\s*(["']?)([^'")\s]+)\1\s*\)$/.exec(String(style.backgroundImage));

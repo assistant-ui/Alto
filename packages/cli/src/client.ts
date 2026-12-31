@@ -5,14 +5,17 @@
 import { hostname } from "node:os";
 import { cmd } from "./edition.ts";
 import { join } from "node:path";
-import { bearer, forgetToken, hostOf, SignedOut } from "./auth.ts";
+import { bearer, forgetToken, SignedOut } from "./auth.ts";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import { callersMistake } from "./exit.ts";
 import { hearLatest } from "./update.ts";
 import { givenPaths } from "./text.ts";
-import type { InboxLaneEvent } from "./inbox.ts";
+import type { TriageLaneEvent } from "./triage.ts";
 import type { HookTexts, Part, Served } from "./prompts.ts";
 import { BOARD_PROTOCOL, CLI_CONTRACT, type BoardDevice, type BoardEvent, type Conversation, type Topic, type DocumentResponse, type CommandResult, type LogEntry, type Message, type Refusal, type Task } from "./protocol.ts";
+
+/** A task by its key, with its log. `category`: the name of the one it shows in, as the board works it out (none: it has no categories). */
+export type TaskRead = { task: Task; log: LogEntry[]; category?: string };
 
 export class Refused extends Error {
   code: string;
@@ -46,7 +49,7 @@ export const WRITE_RETRY_MS = 120_000;
 let writesUntil = Infinity;
 export const retryWritesUntil = (at: number) => void (writesUntil = at);
 /** Answers that mean the board (or the host in front of it) is restarting: the write's outcome is unknown. */
-const RESTARTING = new Set([502, 503, 504]);
+export const RESTARTING = new Set([502, 503, 504]);
 
 /** A fetch that never reached a server (no such host, nothing listening, no route, a port fetch refuses): what it carried was not done. */
 const UNSENT = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
@@ -84,15 +87,16 @@ function refusedOf(status: number, parsed: unknown, text: string): Refused {
 export type Identity = { agent?: string; session?: string };
 
 /**
- * The agent each host's sign-in is, where a host signs every CLI in as one of its owner's agents (a personal Alto host,
+ * The agent the sign-in is on each file, where a host signs every CLI in as one of its owner's agents (a personal Alto host,
  * such as nomOS's: `nom`), learned from its refusal (`agent_not_yours` with `data.signIn`) and kept in
- * `sign-in-agents.json`. On such a host this CLI's agent is that agent's sub-agent (AUI-1092): `nom/antigravity`,
+ * `sign-in-agents.json` by the file's URL (one board never names this agent on another). On such a host this CLI's agent is that agent's sub-agent (AUI-1092): `nom/antigravity`,
  * `nom/<session>`, which the Board takes as the sign-in's own; elsewhere it is as it was.
  */
+const keyOf = (url: string) => url.replace(/\/+$/, "");
 const signInAgentsFile = () => join(configDir(), "sign-in-agents.json");
 const signInAgentOf = (url: string): string | undefined => {
   try {
-    return readJson<Record<string, string>>(signInAgentsFile(), {})[hostOf(url)];
+    return readJson<Record<string, string>>(signInAgentsFile(), {})[keyOf(url)];
   } catch {
     return undefined;
   }
@@ -115,11 +119,11 @@ const signInIn = (refused: Refused, identity: Identity): string | undefined => {
   const over = refused.code === "agent_not_yours" ? refused.data?.signIn : undefined;
   return typeof over === "string" && /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,150}$/.test(over) && underSignIn(identity, over) !== identity ? over : undefined;
 };
-/** An item of a board's agent inbox (apps/board/src/engine/agent-inbox.ts). Its `text` is the board's words. */
+/** An item of a board's agent inbox (apps/inbox/src/engine/agent-inbox.ts). Its `text` is the board's words. */
 export type InboxItem = { id: string; kind: "outcome" | "words" | "turn"; task: string; title: string; text: string; command: string; waitedOn?: string; stopped?: { agent?: string; at: string } };
 export type Op = { op: string } & Record<string, unknown>;
 /** A row of a lane: a board's, or the workspace's, whose `at` is a number (a board's: an ISO time). */
-export type LaneRow = BoardEvent | InboxLaneEvent;
+export type LaneRow = BoardEvent | TriageLaneEvent;
 /** Where a connection to a lane starts; asked for (`follow`'s `open`), what already waits on the agent there. */
 export type LaneStart = { seq: number; head: number; open?: LaneRow[]; more?: number };
 /**
@@ -150,20 +154,17 @@ export const followLanesWith = (follower: LaneFollower | undefined): LaneFollowe
  * Another way to send some writes: the Alto CLI's sends them as the actor's MCP tools (assistant-ui/alto packages/cli
  * lane-mcp.ts), registered as it starts; this CLI registers none. `call` answers the tool's result (its structured
  * content), throws its refusal as Refused (the server answered it and did nothing), or answers "unserved" where the
- * server has no such tool or won't take the request: the write goes as before. `caps`: the most files and bytes a tool
- * takes in its `attach`, as its listing says (`_meta["board/attach"]`), or none. A tool's call is one JSON string, which
- * Node caps at about 400 MB: a file goes as a tool's argument only within these caps, never a big one.
- * The writes: a reply with files (`reply`), a secret taken out (`redact`, `session.redact`), a routing rule
+ * server has no such tool or won't take the request: the write goes as before.
+ * The writes: a secret taken out (`redact`, `session.redact`), a routing rule
  * (`routing.set`), the agent's own (agent.register, .update, .beat, .idle, .gone), and the hooks' (`hook`).
  */
 export type ToolCaller = {
   call: (client: BoardClient, name: string, args: Record<string, unknown>) => Promise<unknown>;
-  caps: (client: BoardClient, name: string) => Promise<{ files: number; bytes: number } | undefined>;
   /**
    * A tool called at once, without listing the server's tools first (a hook's process lists none: one call, not
    * three): its result, its refusal thrown, "unserved" where the server is known not to serve it (no such method or
-   * tool, a 404: the tool never ran), or "unanswered" where its outcome is unknown (no answer, a 5xx, a 429: it may have
-   * run). The hooks' board calls (`hook`), the agent's own (agent.*: toolOf) and the agent inbox go this way. A write
+   * tool, a 404: the tool never ran), or "unanswered" when the tool may have run (no answer or an inconclusive status,
+   * exit.ts). The hooks' board calls (`hook`), the agent's own (agent.*: toolOf) and the agent inbox go this way. A write
    * goes the REST way only when it is "unserved", never when "unanswered": it is sent to the tool again, with the same
    * `once` key, so a write whose answer was lost runs once (BoardClient.hook).
    */
@@ -190,9 +191,9 @@ function toolOf(command: string, args: Record<string, unknown>): [string, Record
   if (WORKSPACE_TOOLS.has(command)) return [command, args];
   return undefined;
 }
-/** The workspace's tools that tell its boards themselves (apps/board/src/statewire/workspace-mcp.ts): no protocol command's. */
-const WORKSPACE_TOOLS = new Set(["dates.set", "dates.remove", "inbox.place"]);
-/** The board's hook tools that write (apps/board/src/statewire/mcp.ts hookTools): each takes its `once` key. */
+/** The workspace's tools that tell its boards themselves (apps/inbox/src/statewire/workspace-mcp.ts): no protocol command's. */
+const WORKSPACE_TOOLS = new Set(["dates.set", "dates.remove", "triage.place"]);
+/** The board's hook tools that write (apps/inbox/src/statewire/mcp.ts hookTools): each takes its `once` key. */
 const HOOK_WRITES = new Set(["hook.register", "hook.run", "hook.run.end", "hook.run.beat", "agent.inbox.handle"]);
 /** The protocol commands of an agent's own that are the board's tools as they are (its MCP server's agentTools). */
 const AGENT_TOOLS = new Set(["agent.register", "agent.update", "agent.beat", "agent.idle", "agent.gone"]);
@@ -209,7 +210,7 @@ const isParts = (v: unknown): v is Part[] => Array.isArray(v) && v.every((p) => 
 const textsOf = <T extends Record<string, unknown>>(v: unknown): Partial<T> =>
   v && typeof v === "object" ? (Object.fromEntries(Object.entries(v).filter(([, t]) => typeof t === "string")) as Partial<T>) : {};
 /**
- * What an agent's requests to its owner's workspace and Inbox say of it beside its name (BoardClient.says): the computer
+ * What an agent's requests to its owner's workspace and Triage say of it beside its name (BoardClient.says): the computer
  * it runs on (x-board-host), and, from its launcher (BOARD_STATE: signed-out, stuck, or ok), whether it can answer
  * (x-board-state). A name no header takes is left out. Never sent to a board, which may be on another person's host.
  */
@@ -238,18 +239,19 @@ export class BoardClient {
   constructor(entry: BoardEntry, identity: Identity = {}, fetcher: typeof fetch = fetch) {
     this.entry = entry;
     this.identity = entry.dev === undefined ? underSignIn(identity, signInAgentOf(entry.url)) : identity;
-    this.fetcher = fetcher;
+    // No redirect is followed: a request says who asks and what, for this file's host alone.
+    this.fetcher = (input, init) => fetcher(input, { ...init, redirect: "error" });
   }
 
   /**
-   * A refusal that names this host's sign-in agent (signInIn): kept for the host, and this client's agent named under it
+   * A refusal that names the sign-in's agent here (signInIn): kept for this file, and this client's agent named under it
    * from now on. True when the call should be sent again as that.
    */
   protected learnSignIn(refused: Refused): boolean {
     const over = signInIn(refused, this.identity);
     if (!over) return false;
     try {
-      writeJson(signInAgentsFile(), { ...readJson<Record<string, string>>(signInAgentsFile(), {}), [hostOf(this.entry.url)]: over });
+      writeJson(signInAgentsFile(), { ...readJson<Record<string, string>>(signInAgentsFile(), {}), [keyOf(this.entry.url)]: over });
     } catch {
       // Not kept: this process names it all the same.
     }
@@ -259,7 +261,7 @@ export class BoardClient {
 
   /**
    * A workspace that moved (its 409 `moved`, `data.movedTo`): where this client goes instead, or undefined to stay
-   * refused. A board never moves this way; the workspace's and Inbox's clients follow it (workspace-move.ts).
+   * refused. A board never moves this way; the workspace's and Triage's clients follow it (workspace-move.ts).
    */
   protected followMove(_to: { url?: string; actor?: string }): BoardEntry | undefined {
     return undefined;
@@ -278,7 +280,7 @@ export class BoardClient {
     return this.learnSignIn(refused) || this.#moved(refused);
   }
 
-  /** Headers of this client's own on every request: the workspace's and the Inbox's clients add agentSays. */
+  /** Headers of this client's own on every request: the workspace's and Triage's clients add agentSays. */
   protected says(): Record<string, string> {
     return {};
   }
@@ -293,15 +295,15 @@ export class BoardClient {
       ...(this.identity.session && { "x-board-session": this.identity.session }),
       ...this.says(),
       // The agent inbox's item this command handles (the Alto CLI's `alto … --re <item>`, agent-inbox.ts): the board
-      // marks it handled by the write (apps/board/src/engine/agent-inbox.ts).
+      // marks it handled by the write (apps/inbox/src/engine/agent-inbox.ts).
       ...(process.env.ALTO_RE && { "alto-re": process.env.ALTO_RE }),
       ...extra,
     };
   }
 
-  /** Where the actor's routes are: `/api/board/` (a person's Inbox: `/api/inbox/`, inbox.ts). */
+  /** Where the actor's routes are: `/api/board/` (a person's Triage: `/api/triage/`, triage.ts). */
   protected readonly area: string = "board";
-  /** Where its MCP server is, under `/api/`: the board's (a person's workspace: `workspace`, inbox.ts). */
+  /** Where its MCP server is, under `/api/`: the board's (a person's workspace: `workspace`, triage.ts). */
   protected readonly mcpArea: string = "board";
 
   /**
@@ -570,7 +572,7 @@ export class BoardClient {
   info = () => this.request<{ maxAttachmentBytes?: number }>("GET", "info");
   /** The board CLI this board serves (self-update.ts): a signed URL of its package, good for an hour, and which CLI it is. */
   cliInstall = () => this.request<{ url?: unknown; cli?: unknown }>("GET", "cli-install");
-  task = (key: string) => this.request<{ task: Task; log: LogEntry[] }>("GET", `tasks/${encodeURIComponent(key)}`);
+  task = (key: string) => this.request<TaskRead>("GET", `tasks/${encodeURIComponent(key)}`);
   conversation = (key: string) => this.request<Conversation>("GET", `conversations/${encodeURIComponent(key)}`);
   /**
    * These messages of a task were printed whole for this agent: the board counts them as given to it (contract.md), so its
@@ -624,27 +626,6 @@ export class BoardClient {
     return value === "unserved" || value === "unanswered" ? otherwise() : (value as T);
   }
 
-  /**
-   * A message posted on a task (`board reply`), with its files: as the `reply` tool with their bytes where one sends it
-   * (callToolsWith) and they are within the tool's caps as the board lists them, else uploaded first (withUploads). One
-   * the tool refuses (it posted nothing) goes as uploads too, which answer for themselves. Its message, and its files' ids.
-   */
-  async postWithFiles(args: { task: string; text: string; replyTo?: string }, files: readonly { name: string; bytes: Uint8Array }[]): Promise<{ value: Message; attachments: string[] }> {
-    const caps = toolCaller && files.length ? await toolCaller.caps(this, "reply").catch(() => undefined) : undefined;
-    if (caps && files.length <= caps.files && files.reduce((n, f) => n + f.bytes.byteLength, 0) <= caps.bytes) {
-      const sent = await toolCaller!.call(this, "reply", { key: args.task, text: args.text, ...(args.replyTo && { replyTo: args.replyTo }), attach: files.map((f) => ({ name: f.name, data: Buffer.from(f.bytes).toString("base64") })) }).catch((error: unknown) => {
-        if (error instanceof Refused) return "unserved";
-        throw error;
-      });
-      if (sent !== "unserved") {
-        const value = sent as Message;
-        return { value, attachments: (value.attachments ?? []).map((a) => a.id) };
-      }
-    }
-    let attachments: string[] = [];
-    const { value } = await this.withUploads(files, (ids) => ((attachments = ids), this.command<Message>("message.post", { ...args, ...(ids.length && { attachments: ids }) })));
-    return { value, attachments };
-  }
   /** One of the conversations' commands the page sends (`POST threads/commands`), as this caller: e.g. moveMessage. */
   threadsCommand = <T = unknown>(name: string, args: unknown[]) => this.request<T>("POST", "threads/commands", { name, args });
   /** `once`: the write's own Idempotency-Key, for one that several callers may send at the same time (hooks.ts): done once. */

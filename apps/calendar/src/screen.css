@@ -1,0 +1,11 @@
+html, body, #root {
+  height: auto;
+}
+main {
+  padding: 16px;
+}
+.invite-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 12px;
+}

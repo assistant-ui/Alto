@@ -187,7 +187,6 @@ Keep these paths out of app routes. The sandbox handles the entire `/__alto/` pr
 | `/__alto/open` | Open a stored app directly |
 | `/__alto/proof` | Read an origin proof when available |
 | `/__alto/warm` | Warm a connection. A 204 response is expected. |
-| `/__alto/probe.js` | Load a small script the boot page needs before it opens some apps. |
 | `/__alto/handed/` | Serve an attachment once by ID. An unused ID expires after ten seconds. |
 | `/__alto/not-saved` | Signal a failed download to the browser. Check the app’s console for the original path and error. |
 | `/__alto/assets/` and `/__alto/fonts/` | Sandbox scripts and fonts |

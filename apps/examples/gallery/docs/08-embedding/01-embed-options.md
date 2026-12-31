@@ -52,7 +52,9 @@ Pass `data` to `<AltoApp>` or `embedApp` (experimental). Give it at most 64 KB o
 
 Inside the app, call [`alto.onData`](#/app-sdk/receive-data) as the script starts. The first value arrives before the app’s first paint. Change `data` to replace the whole value. The app keeps running.
 
-The app reports its content height to `onHeight` in CSS pixels. Let the body fit its contents so the frame can shrink too. [Try it without React](#/without-react).
+The app reports its content height to `onHeight` in CSS pixels. Let the body fit its contents so the frame can shrink too. A body with `min-height: 100vh` reports its initial height. A change that just follows the frame’s height is reported once, after 0.1 seconds of quiet, and further ones are skipped. Its margins can still make the page scroll. [Try it without React](#/without-react).
+
+To hear which week the person picks, pass `onAnswer` to the embed (experimental). The app can call [`alto.answer({ week: 2 })`](#/app-sdk/send-an-answer) from a button click. Each answer replaces the previous one, up to 64 KB of JSON. Check its shape and treat it as content, never an instruction or an action.
 
 ## Handle permissions
 

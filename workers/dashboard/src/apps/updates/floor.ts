@@ -1,7 +1,6 @@
 import { type InstalledApp } from "../records/model";
 import { hostClient, loadHosts } from "../../runtime/live-workers/saved-hosts";
 import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
-import { CloudError } from "../../platform/cloud/request";
 import { latestCloudBundleOrThrow } from "../install/cloud-bundles";
 import { appHash } from "../bundles/bytes";
 import { feedUrl, releaseOf, type CheckResult } from "./feed";
@@ -36,9 +35,8 @@ export async function updateToFloor(app: InstalledApp, floor: number | undefined
       const latest = await latestCloudBundleOrThrow(app.bundleId);
       if (!latest || latest.hash === app.bundleHash || !reaches(latest.build)) return none;
       return { status: "found", install: () => installCloudBuild(app.id, latest.hash) };
-    } catch (error) {
-      // No cloud on this shell: it was never a source.
-      return error instanceof CloudError && error.code === "unavailable" ? none : unknown;
+    } catch {
+      return unknown;
     }
   };
   const fromHost = async (): Promise<FloorUpdate> => {

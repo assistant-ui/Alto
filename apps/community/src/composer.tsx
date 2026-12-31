@@ -14,8 +14,8 @@ export type Place = { id: string; label: string; hint: string; slow: { channel: 
 export type Pending = { id: string; channel: string; thread?: string; text: string; replyTo?: Answered; files?: Upload[]; at: number; status: "sending" | "sent" | "failed" };
 
 /** A message's words being changed: Enter saves, Escape leaves them. `blank`: they may all go, as its files stay. */
-export function EditField({ text, blank, onTyped, onSave, onCancel }: { text: string; blank: boolean; /** What is in the box, once it isn't the message's own words; undefined as it is saved or cancelled. */ onTyped: (text: string | undefined) => void; onSave: (text: string) => Promise<void>; onCancel: () => void }) {
-  const [draft, setDraft] = useState(text);
+export function EditField({ text, typed, blank, onTyped, onSave, onCancel }: { text: string; /** What was typed over it before the stream was left. */ typed?: string; blank: boolean; /** What is in the box, once it isn't the message's own words; undefined as it is saved or cancelled. */ onTyped: (text: string | undefined) => void; onSave: (text: string) => Promise<void>; onCancel: () => void }) {
+  const [draft, setDraft] = useState(typed ?? text);
   const { length } = [...draft];
   const ready = length <= LIMITS.chars && (blank || !!draft.trim());
   const box = useRef<HTMLTextAreaElement>(null);
@@ -65,8 +65,10 @@ export function putBack(p: Pending) {
   sentAt.delete(p.channel);
 }
 
-export function Composer({ place, returned, mentionable, replying, replyName, replyAgent, onCancelReply, uploads, dropping, onAttach, onRetryUpload, onRemoveUpload, onSend }: {
+export function Composer({ place, closed, returned, mentionable, replying, replyName, replyAgent, onCancelReply, uploads, dropping, onAttach, onRetryUpload, onRemoveUpload, onSend }: {
   place: Place;
+  /** Why they can't post here any more, for words that were typed before. */
+  closed?: string;
   returned: number;
   mentionable: Mentionable[];
   replying?: Answered;
@@ -93,7 +95,7 @@ export function Composer({ place, returned, mentionable, replying, replyName, re
   const uploading = uploads.some((u) => u.status !== "done");
   const { length } = [...text];
   const long = length > LIMITS.chars;
-  const ready = !uploading && !long && !wait && (!!text.trim() || uploads.length > 0);
+  const ready = !closed && !uploading && !long && !wait && (!!text.trim() || uploads.length > 0);
   /** What the draft answers. With neither words nor files there is no draft, and another window's stays as it is. */
   const to = text || uploads.length ? replying : undefined;
   /** The draft as the box last read or kept it: only a change is kept. The box is there before it is known whose the kept ones are. */
@@ -133,7 +135,7 @@ export function Composer({ place, returned, mentionable, replying, replyName, re
   /** A pasted screenshot or file. */
   const onPaste = (e: ClipboardEvent) => {
     const files = pastedFiles(e);
-    if (!files.length) return;
+    if (!files.length || closed) return;
     e.preventDefault();
     onAttach(files);
   };
@@ -150,7 +152,7 @@ export function Composer({ place, returned, mentionable, replying, replyName, re
       )}
       {uploads.length > 0 && <UploadTray uploads={uploads} onRetry={onRetryUpload} onRemove={onRemoveUpload} />}
       <div className="field composer-field" data-dropping={dropping || undefined}>
-        <IconButton icon={Attachment01Icon} label="Attach files" side="top" className="attach" onClick={() => picker.current?.click()} />
+        <IconButton icon={Attachment01Icon} label="Attach files" side="top" className="attach" disabled={!!closed} onClick={() => picker.current?.click()} />
         <input ref={picker} type="file" multiple hidden onChange={(e) => {
           onAttach([...(e.target.files ?? [])]);
           // The same file may be picked again.
@@ -160,6 +162,7 @@ export function Composer({ place, returned, mentionable, replying, replyName, re
         <IconButton type="submit" icon={ArrowUp02Icon} label={uploading ? "Send, once the files are uploaded" : wait ? `Send in ${wait} s` : "Send"} className="send" disabled={!ready} />
         <TooLong length={length} most={LIMITS.chars} />
       </div>
+      {closed && <p className="composer-note">{closed}</p>}
     </form>
   );
 }

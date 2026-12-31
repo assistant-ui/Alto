@@ -4,10 +4,9 @@ struct ChatView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.scenePhase) private var phase
   let session: AgentSession
-  @Bindable var chat: Chat
+  let chat: Chat
   let open: (OpenFile) -> Void
   @State private var adding = false
-  @FocusState private var writing: Bool
 
   private var working: Bool {
     guard let placed = model.placement(session.id) else { return false }
@@ -23,7 +22,6 @@ struct ChatView: View {
           if entry.id == firstNew { NewMark() }
           EntryView(entry: entry, files: session.files, open: show)
         }
-        ForEach(Array(chat.sending.enumerated()), id: \.offset) { Bubble(text: $1).opacity(0.5).accessibilityHint("Sending") }
         if working { ProgressView().padding(.vertical, 4).accessibilityLabel("Working") }
         if let error = model.placement(session.id)?.running.error { Text(error).font(.footnote).foregroundStyle(.red) }
       }
@@ -35,7 +33,7 @@ struct ChatView: View {
     .defaultScrollAnchor(.bottom)
     .scrollDismissesKeyboard(.interactively)
     .overlay { if !chat.loaded { if let trouble = model.trouble { TroubleView(trouble: trouble) { await read() } } else { ProgressView() } } }
-    .safeAreaInset(edge: .bottom) { composer }
+    .safeAreaInset(edge: .bottom) { footer }
     .sheet(isPresented: $adding) { AddFileView(session: session) }
     // As often as Alto's own Agents page asks, and only while this chat is in front.
     .task(id: phase) {
@@ -49,7 +47,6 @@ struct ChatView: View {
   }
 
   private func show(_ file: OpenFile) {
-    writing = false
     open(file)
   }
 
@@ -58,7 +55,8 @@ struct ChatView: View {
     if phase == .active { chat.keepSeen() }
   }
 
-  private var composer: some View {
+  /// An agent takes only words its person's device signed, which this app can't do yet.
+  private var footer: some View {
     VStack(alignment: .leading, spacing: 6) {
       if let error = chat.error { Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal, 8) }
       else if let trouble = model.trouble { Text("\(trouble == .offline ? "Can't reach Alto" : "Alto isn't answering"). Showing what was here.").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 8) }
@@ -77,24 +75,12 @@ struct ChatView: View {
         .scrollIndicators(.hidden)
         .scrollClipDisabled()
       }
-      HStack(alignment: .bottom, spacing: 8) {
+      HStack(spacing: 8) {
         Button("Add a file", systemImage: "plus") { adding = true }
           .labelStyle(.iconOnly)
           .frame(width: 44, height: 44)
           .glassEffect(.regular.interactive(), in: .circle)
-        HStack(alignment: .bottom, spacing: 4) {
-          TextField("Message", text: $chat.draft, axis: .vertical).lineLimit(1...6).focused($writing).padding(.leading, 16).padding(.vertical, 11)
-          Button("Send", systemImage: "arrow.up") { Task { await chat.send() } }
-            .labelStyle(.iconOnly)
-            .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(Color(.systemBackground))
-            .frame(width: 32, height: 32)
-            .background(Color(.label), in: .circle)
-            .padding(6)
-            .disabled(chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .opacity(chat.draft.isEmpty ? 0.3 : 1)
-        }
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+        Text("To write to this agent, open Alto in your browser.").font(.footnote).foregroundStyle(.secondary).frame(minHeight: 44)
       }
     }
     .buttonStyle(.plain)

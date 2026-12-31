@@ -25,13 +25,13 @@ import { APPS, COMMANDS, groupHelp } from "./commands.ts";
 import { markInUse, startUpdate, updateNews } from "./self-update.ts";
 import { shellWord } from "./shell.ts";
 import { DEV_COMMANDS, DEV_HELP, runDevTool } from "./dev-tool.ts";
-import { callDirect, callTool, followOverMcp, readLane, toolCaps } from "./mcp/lane.ts";
+import { callDirect, callTool, followOverMcp, readLane } from "./mcp/lane.ts";
 
 // The boards' and the workspace's events lanes over their MCP servers (mcp/lane.ts), and the writes their tools send
-// (a reply's files, a secret taken out, a routing rule, the agent's own and the hooks' board calls, the read of what a
+// (a secret taken out, a routing rule, the agent's own and the hooks' board calls, the read of what a
 // restarted stream missed), where they serve them; as before elsewhere.
 followLanesWith(followOverMcp);
-callToolsWith({ call: callTool, caps: toolCaps, direct: callDirect, read: readLane });
+callToolsWith({ call: callTool, direct: callDirect, read: readLane });
 
 const std: Out = {
   out: (text) => void process.stdout.write(`${process.stdout.isTTY ? printable(String(text)) : text}\n`),
@@ -70,7 +70,8 @@ ${groupHelp("files")}
   alto board [<tool> …]           The Board's tools, on every board your workspace links: a task key names its board
                                   (alto board show AUI-12), --board <PREFIX> names one, tasks lists them all.
                                   alto board help lists the commands that aren't tools yet too (stream, hook,
-                                  session, thread, reply, …). board <command> runs the same where setup added it.
+                                  session, thread, …). board <command> runs the same where setup added it,
+                                  and so does alto inbox <command> (alto inbox alone lists what waits on you).
   alto login [<url>] | logout [<url>] | whoami [<url>]
                                   Sign in with a file's host (without a URL: each attached board's). Without a URL,
                                   logout and whoami cover every app sign-in kept here; alto host logout ends the
@@ -100,7 +101,7 @@ export function helpFor(command: string): string {
   const lines: string[] = [];
   let take = false;
   for (const line of HELP.split("\n")) {
-    take = line.startsWith("  alto ") ? named.test(line) : take && /^ {10,}\S/.test(line);
+    take = line.startsWith("  alto ") ? named.test(line) : take && /^ {2,}[^\s…]/.test(line);
     if (take) lines.push(line);
   }
   return lines.join("\n") || HELP;
@@ -152,6 +153,8 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
     io.err((error as Error).message);
     return 2;
   }
+  // `alto inbox <command>` is `alto board <command>` by the app's new name. Alone, or with flags, it is what waits.
+  if (argv[0] === "inbox" && argv[1] && !argv[1].startsWith("-")) argv = ["board", ...argv.slice(1)];
   const [command = "help", ...rest] = argv;
   if (copied && command !== "hook" && command !== "stream" && command !== "monitor") io.err(`alto: copied the Board CLI's settings from ${copied} (it stays as it was).`);
   // `alto <command> --help` prints that command's part of the help and runs nothing: agents probe with it. An attached
@@ -202,6 +205,7 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
     if (local) return await local.run(rest, io);
     if (DEV_COMMANDS.has(command)) return await runDevTool(argv, io);
     if (APPS.has(command)) return await boardCommand(rest, io);
+    if (command === "agent" && (rest[0] === "list" || rest[0] === "assign")) return await boardCommand(argv, io);
     if (command === "attach") {
       const attached = await attachFile(rest, io);
       if (attached !== undefined) return await afterAttach(attached, io);

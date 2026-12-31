@@ -10,7 +10,7 @@
  * - SessionStart: registers the session as an agent on every attached board; prints the guide and any adoption offers
  *   as context (again after a compact). The agent's open tasks come as its stream's first events (stream.ts `open`);
  *   a session with no stream (the Codex plugin's) has them listed here. Every word of it is the boards' (AUI-443: GET
- *   prompts, apps/board/src/prompts.ts), joined across them (prompts.ts joinParts), and so are the other hooks' words,
+ *   prompts, apps/inbox/src/prompts.ts), joined across them (prompts.ts joinParts), and so are the other hooks' words,
  *   kept in the session's state from its start (textsOf); a board that doesn't answer leaves this CLI's own copy of the
  *   guide (prompts.ts GUIDE).
  * - UserPromptSubmit, PostToolUse: a board attached after the session started (`board attach` as the last step of a
@@ -60,19 +60,19 @@
  * prompts.ts unhandled), never in a copy, so the two CLIs' hooks can't disagree.
  */
 import { readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import { HOLDS, holdText, inboxOf, stoppedWith } from "./agent-inbox.ts";
 import { flag, type Args } from "./args.ts";
 import { attached, type Attached } from "./boards.ts";
 import { BoardClient, Refused, retryWritesUntil, servedOf } from "./client.ts";
 import { antigravityHearing, antigravityOutput, boardHookOf, type AgyHookInput } from "./antigravity.ts";
 import { agentMeta, agentTranscript, waitingOn } from "./background.ts";
-import { configDir, dropSessionState, position, saveCwdSession, sessionState, updateSessionState, type SessionState } from "./config.ts";
+import { dropSessionState, position, saveCwdSession, sessionState, updateSessionState, type SessionState } from "./config.ts";
 import { connectStart, joinListening, joinReminder, skillOf } from "./connect.ts";
-import { autoJoin, dropPlugin, joinedOf, markJoined, namedByEnv, namedFor, pluginMonitor, pluginOf, pruneMarks, saveNamed, savePlugin, startedIn } from "./join.ts";
+import { autoJoin, dropPlugin, joinedOf, markJoined, namedByEnv, namedFor, pluginMonitor, pluginOf, pruneMarks, savePlugin, startedIn } from "./join.ts";
 import { alto, cmd } from "./edition.ts";
 import { envHarness, envSession } from "./identity.ts";
-import { INBOX_LANE, inboxClient } from "./inbox.ts";
+import { TRIAGE_LANE, triageClient } from "./triage.ts";
 import { TASK_KEYS_IN_TEXT, type Agent, type Harness, type Message, type Step } from "./protocol.ts";
 import { HOOKS, NO_BOARD, OUTCOME, OWNER_WORDS_LINE, fill, hookTexts, startOf, unhandled, type HookTexts, type Served, type Wake } from "./prompts.ts";
 import { pluginKey, streamAlive } from "./listening.ts";
@@ -429,8 +429,9 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       // The Alto CLI's agent inbox (agent-inbox.ts): the stop waits while items do, up to HOLDS times in a row with
       // nothing handled (a stop after a hold is one in a row; one with something handled since starts again at 1). Past
       // that it lets go, and each board hears the agent stopped with what waits. Items it stopped with before don't hold
-      // it. Claude Code's sessions only, since only Claude Code has the plugin's hook; a Codex one's Stop hands it news.
-      const inbox = alto() && state.harness === "claude-code" ? await inboxOf(boards).catch(() => undefined) : undefined;
+      // it. Claude Code's sessions only, since only Claude Code has the plugin's hook; a Codex one's Stop hands it news. Not a
+      // named agent's: whoever runs it says when it stops.
+      const inbox = alto() && state.harness === "claude-code" && state.kind !== "named" ? await inboxOf(boards).catch(() => undefined) : undefined;
       const holding = (inbox?.found ?? []).filter((f) => !f.item.stopped);
       const ids = holding.map((f) => f.item.id);
       const before = input.stop_hook_active ? state.holds : undefined;
@@ -445,7 +446,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       // A session that hears the board only as its turns end (the Codex plugin) is handed its news here, read as this
       // session's own agent; its positions move once the news is on its way (moves).
       const moves: (() => void)[] = [];
-      const news = state.wake === "mcp" && !streamAlive([agent, session]) ? await newEvents(boards, { waitMs: 0, inbox: inboxClient({ agent, session }), later: moves }).then((news) => news.events, () => []) : [];
+      const news = state.wake === "mcp" && !streamAlive([agent, session]) ? await newEvents(boards, { waitMs: 0, triage: triageClient({ agent, session }), later: moves }).then((news) => news.events, () => []) : [];
       // Each outcome's line is this CLI's own (AUI-465): a board serves only the lead over them, never a line's words, so
       // no board can leave the mark out or say "do it".
       const open: string[] = [];
@@ -588,10 +589,10 @@ export async function register(session: string, state: SessionState | undefined,
   const first = registered[0]?.agent;
   if (!first) return undefined;
   const hooks = registered.find((r) => r.served)?.served?.hooks;
-  // Its owner's workspace too (their Inbox, their session): a first registration reads that lane from here on, so
+  // Its owner's workspace too (their Triage, their session): a first registration reads that lane from here on, so
   // what they write before its first look (board stream, board events, the Stop hook) still reaches it.
-  const inbox = inboxClient({ agent: id, session });
-  if (inbox && position(INBOX_LANE, id) === undefined) await newEvents([], { waitMs: 0, inbox });
+  const triage = triageClient({ agent: id, session });
+  if (triage && position(TRIAGE_LANE, id) === undefined) await newEvents([], { waitMs: 0, triage });
   const tried = [...new Set([...(state?.boards ?? []), ...boards.map((b) => b.prefix)])];
   // Registered again after a goodbye (`board leave`, then a resume): here again (no leftAt). Its `board agent`, for its goodbye.
   const launch = options.env?.BOARD_LAUNCH ?? process.env.BOARD_LAUNCH ?? state?.launch;
@@ -844,8 +845,8 @@ export async function pluginHook(event: string, input: HookInput, options: HookO
     return { code: 0 };
   }
   // Not when another monitor brings the events (board agent's board-monitor: BOARD_MONITOR=on), a host does (off), or
-  // the board channel (BOARD_CHANNEL=on).
-  const elsewhere = env.BOARD_MONITOR === "on" || env.BOARD_MONITOR === "off" || env.BOARD_CHANNEL === "on";
+  // the board channel (INBOX_CHANNEL=on).
+  const elsewhere = env.BOARD_MONITOR === "on" || env.BOARD_MONITOR === "off" || env.INBOX_CHANNEL === "on";
   const skill = harness === "claude-code" && !elsewhere && loaded?.harness === "claude-code" ? skillOf(loaded.monitor) : undefined;
   const hearing = !!skill && streamAlive([pluginKey(session), session, env.BOARD_AGENT]);
   const start = skill && !hearing ? (served: (Served | undefined)[]) => connectStart(served, joinListening(skill)) : undefined;
@@ -877,7 +878,7 @@ export async function runHook(event: string, args: Args): Promise<number> {
     const harness = flag(args, "harness");
     if (harness === "antigravity") return await antigravityHook(event);
     // `board agent --channels` (AUI-455): its events come through the channel, whatever the plugin's hook says.
-    const wake = process.env.BOARD_CHANNEL === "on" && harness === "claude-code" ? "channel" : flag(args, "wake");
+    const wake = process.env.INBOX_CHANNEL === "on" && harness === "claude-code" ? "channel" : flag(args, "wake");
     const result = await pluginHook(event, readStdin(), {
       ...(harness === "claude-code" || harness === "codex" || harness === "other" ? { harness } : {}),
       ...(wake === "monitor" || wake === "mcp" || wake === "channel" ? { wake } : {}),

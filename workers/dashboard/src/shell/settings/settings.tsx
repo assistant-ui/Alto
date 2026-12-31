@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { Group, Panel, Separator } from "react-resizable-panels";
+import { shortDay } from "alto-ui/by-day";
 import { findByName } from "alto-ui/find";
-import { composing, escapes } from "alto-ui/keys";
+import { composing } from "alto-ui/keys";
 import { Dialog } from "../../components/dialog";
 import { AddKey } from "../../components/add-key";
 import type { KeyThen } from "../../account/key-ask";
@@ -60,13 +61,13 @@ import { findTokens, panelHandle, settingsAside, settingsDialog, settingsHead, s
 import { useCloudSignIn } from "../../account/identity/host-accounts";
 import { AppName, FileName, Name } from "../../components/file-name";
 
-const settingsRow = "settings-row [.settings-pane_&]:min-h-12 [.settings-pane_&]:m-0 [.settings-pane_&]:py-3 [.settings-pane_&]:px-0 [.settings-pane_&]:border-t [.settings-pane_&]:border-t-(color:--dialog-line) flex items-center justify-between gap-3 text-body mt-3";
+const settingsRow = "shell-settings-row [.settings-pane_&]:min-h-12 [.settings-pane_&]:m-0 [.settings-pane_&]:py-3 [.settings-pane_&]:px-0 [.settings-pane_&]:border-t [.settings-pane_&]:border-t-(color:--dialog-line) flex items-center justify-between gap-3 text-body mt-3";
 
 const settingsPane = "settings-pane flex-1 min-w-0 mt-0 mr-2 mb-2 ml-0.5 rounded-[14px] bg-(color:--find-card) [box-shadow:0_0_0_1px_var(--find-card-edge)] min-h-0 py-6 px-7 overflow-y-auto [&>section:has(>_.settings-empty)]:flex [&>section:has(>_.settings-empty)]:flex-col [&>section:has(>_.settings-empty)]:min-h-full [&>section:first-child]:pt-0 [&>section:first-child]:border-t-0 [&>section:last-child]:mb-0 [&_section_section:not(.add-account)]:mt-8 [&_section_section:not(.add-account)]:mx-0 [&_section_section:not(.add-account)]:mb-0 [&_section_section:not(.add-account)]:p-0 [&_section_section:not(.add-account)]:border-t-0 [&_section_section>h3]:m-0 [&_section_section>h3]:font-book max-desk:mt-0 max-desk:mx-1.5 max-desk:mb-1.5 max-desk:pt-5 max-desk:px-4 max-desk:pb-6";
 
-const settingsFieldHint = "settings-hint [.settings-head>&]:col-span-full [.settings_.settings-head_&]:max-w-[64ch] [.settings_.settings-head_&]:mt-0.5 [.settings_.settings-head_&]:mx-0 [.settings_.settings-head_&]:mb-0 [.settings_.settings-head_&]:text-pretty [.settings-pane_&]:max-w-[64ch] [.settings-pane_&]:text-pretty [.settings-pane_.settings-row+&]:-mt-2 [.settings-pane_.settings-row+&]:mx-0 [.settings-pane_.settings-row+&]:mb-3 [&.settings-hint.settings-hint]:[.settings-pane_&]:-mt-2 [&.settings-hint.settings-hint]:[.settings-pane_&]:mx-0 [&.settings-hint.settings-hint]:[.settings-pane_&]:mb-3 [.settings-pane_.settings-row>span>&]:block [&.settings-hint]:[.settings-pane_.settings-row>span>&]:mt-0.5 [&.settings-hint]:[.settings-pane_.settings-row>span>&]:mx-0 [&.settings-hint]:[.settings-pane_.settings-row>span>&]:mb-0 [.settings-pane_section_section>h3+&]:mt-0.5 [.settings-pane_section_section>h3+&]:mx-0 [.settings-pane_section_section>h3+&]:mb-3 mt-1 mx-0 mb-3 text-muted-foreground text-body leading-body mt-0.5 [.grant-list_&]:m-0 [.accounts-empty_&]:mt-1 [.accounts-empty_&]:mx-0 [.accounts-empty_&]:mb-0 [.about_&]:text-muted-foreground [.about_&]:text-[length:inherit] [.about_&]:leading-[inherit]";
+const settingsFieldHint = "settings-hint [.settings-head>&]:col-span-full [.shell-settings_.settings-head_&]:max-w-[64ch] [.shell-settings_.settings-head_&]:mt-0.5 [.shell-settings_.settings-head_&]:mx-0 [.shell-settings_.settings-head_&]:mb-0 [.shell-settings_.settings-head_&]:text-pretty [.settings-pane_&]:max-w-[64ch] [.settings-pane_&]:text-pretty [.settings-pane_.shell-settings-row+&]:-mt-2 [.settings-pane_.shell-settings-row+&]:mx-0 [.settings-pane_.shell-settings-row+&]:mb-3 [&.settings-hint.settings-hint]:[.settings-pane_&]:-mt-2 [&.settings-hint.settings-hint]:[.settings-pane_&]:mx-0 [&.settings-hint.settings-hint]:[.settings-pane_&]:mb-3 [.settings-pane_.shell-settings-row>span>&]:block [&.settings-hint]:[.settings-pane_.shell-settings-row>span>&]:mt-0.5 [&.settings-hint]:[.settings-pane_.shell-settings-row>span>&]:mx-0 [&.settings-hint]:[.settings-pane_.shell-settings-row>span>&]:mb-0 [.settings-pane_section_section>h3+&]:mt-0.5 [.settings-pane_section_section>h3+&]:mx-0 [.settings-pane_section_section>h3+&]:mb-3 mt-1 mx-0 mb-3 text-muted-foreground text-body leading-body mt-0.5 [.grant-list_&]:m-0 [.accounts-empty_&]:mt-1 [.accounts-empty_&]:mx-0 [.accounts-empty_&]:mb-0 [.about_&]:text-muted-foreground [.about_&]:text-[length:inherit] [.about_&]:leading-[inherit]";
 
-const settingsRowHint = "settings-hint [.settings-head>&]:col-span-full [.settings_.settings-head_&]:max-w-[64ch] [.settings_.settings-head_&]:mt-0.5 [.settings_.settings-head_&]:mx-0 [.settings_.settings-head_&]:mb-0 [.settings_.settings-head_&]:text-pretty [.settings-pane_.settings-row+&]:-mt-2 [.settings-pane_.settings-row+&]:mx-0 [.settings-pane_.settings-row+&]:mb-3 [.settings-pane_.settings-key_&]:-mt-2 [.settings-pane_.settings-key_&]:mx-0 [.settings-pane_.settings-key_&]:mb-3 [.settings-pane_&]:block [.settings-pane_.settings-row>span>&]:mt-0.5 [.settings-pane_.settings-row>span>&]:mx-0 [.settings-pane_.settings-row>span>&]:mb-0 [.settings-pane_section_section>h3+&]:mt-0.5 [.settings-pane_section_section>h3+&]:mx-0 [.settings-pane_section_section>h3+&]:mb-3 mt-1 mx-0 mb-3 text-muted-foreground text-body leading-body [.settings-key_&]:mt-0.5 [.grant-list_&]:m-0 [.accounts-empty_&]:mt-1 [.accounts-empty_&]:mx-0 [.accounts-empty_&]:mb-0 [.about_&]:text-muted-foreground [.about_&]:text-[length:inherit] [.about_&]:leading-[inherit]";
+const settingsRowHint = "settings-hint [.settings-head>&]:col-span-full [.shell-settings_.settings-head_&]:max-w-[64ch] [.shell-settings_.settings-head_&]:mt-0.5 [.shell-settings_.settings-head_&]:mx-0 [.shell-settings_.settings-head_&]:mb-0 [.shell-settings_.settings-head_&]:text-pretty [.settings-pane_.shell-settings-row+&]:-mt-2 [.settings-pane_.shell-settings-row+&]:mx-0 [.settings-pane_.shell-settings-row+&]:mb-3 [.settings-pane_.settings-key_&]:-mt-2 [.settings-pane_.settings-key_&]:mx-0 [.settings-pane_.settings-key_&]:mb-3 [.settings-pane_&]:block [.settings-pane_.shell-settings-row>span>&]:mt-0.5 [.settings-pane_.shell-settings-row>span>&]:mx-0 [.settings-pane_.shell-settings-row>span>&]:mb-0 [.settings-pane_section_section>h3+&]:mt-0.5 [.settings-pane_section_section>h3+&]:mx-0 [.settings-pane_section_section>h3+&]:mb-3 mt-1 mx-0 mb-3 text-muted-foreground text-body leading-body [.settings-key_&]:mt-0.5 [.grant-list_&]:m-0 [.accounts-empty_&]:mt-1 [.accounts-empty_&]:mx-0 [.accounts-empty_&]:mb-0 [.about_&]:text-muted-foreground [.about_&]:text-[length:inherit] [.about_&]:leading-[inherit]";
 
 /** All but Accounts, which has a dialog of its own. */
 const FINDS = SETTINGS_FINDS.filter((f) => f.pane !== "accounts");
@@ -132,7 +133,7 @@ export function SettingsDialog({ pane, setting, onPane, onClose }: { pane: Setti
     // Settings, in the middle of the window. Its field goes across the top with Close
     // at its end; under it the panes' names and the pane on its card, a handle to drag between them
     // (react-resizable-panels). On a phone the names run across, over the pane.
-    <Dialog ref={dialog} onClose={onClose} dismissOnBackdrop className={`settings-dialog open:flex [&.settings-dialog]:backdrop:bg-[#0000004d] [--dialog-width:760px] [&.settings-dialog]:[--bg:light-dark(#e9e7e8,#2b2b2c)] ${findTokens} flex-col [&.settings-dialog]:p-0 overflow-hidden [&.settings-dialog]:[box-shadow:inset_0_0_0_1px_var(--find-edge),0_0_0_0.5px_#0000001a,0_4px_4px_#0000000a,0_8px_12px_#00000003] [&.settings-dialog]:text-ui [&.settings-dialog]:leading-ui [&.settings-dialog]:[--dialog-line:var(--find-tile-2)] h-[min(560px,var(--vv-height,100dvh)_-_32px_-_var(--safe-top)_-_var(--safe-bottom))] [&.settings-dialog]:max-h-none m-auto [&_:is(.settings-hint,_.settings-row,_.grant-list_li)]:text-[length:inherit] [&_:is(.settings-hint,_.settings-row,_.grant-list_li)]:leading-[inherit]`} aria-label="Settings">
+    <Dialog ref={dialog} onClose={onClose} dismissOnBackdrop className={`settings-dialog open:flex [&.settings-dialog]:backdrop:bg-[#0000004d] [--dialog-width:760px] [&.settings-dialog]:[--bg:light-dark(#e9e7e8,#2b2b2c)] ${findTokens} flex-col [&.settings-dialog]:p-0 overflow-hidden [&.settings-dialog]:[box-shadow:inset_0_0_0_1px_var(--find-edge),0_0_0_0.5px_#0000001a,0_4px_4px_#0000000a,0_8px_12px_#00000003] [&.settings-dialog]:text-ui [&.settings-dialog]:leading-ui [&.settings-dialog]:[--dialog-line:var(--find-tile-2)] h-[min(560px,var(--vv-height,100dvh)_-_32px_-_var(--safe-top)_-_var(--safe-bottom))] [&.settings-dialog]:max-h-none m-auto [&_:is(.settings-hint,_.shell-settings-row,_.grant-list_li)]:text-[length:inherit] [&_:is(.settings-hint,_.shell-settings-row,_.grant-list_li)]:leading-[inherit]`} aria-label="Settings">
       <header className="settings-search flex items-center flex-none pr-3">
         <label className="find-field flex items-center gap-2.5 h-13 py-0 pr-3.5 pl-4.5 cursor-text [&>svg]:flex-none [&>svg]:text-(color:--find-icon) [&>input]:flex-1 [&>input]:min-w-0 [&>input]:p-0 [&>input]:[border:none] [&>input]:rounded-none [&>input]:[background:none] [&>input]:text-inherit [&>input]:[font-family:inherit] [&>input]:[font-weight:inherit] [&>input]:[font-style:inherit] [&.find-field]:[&>input]:text-[length:15px] [&>input]:leading-[20px] [&>input]:[outline:none] [&>input::placeholder]:text-(color:--find-ink-3) [&&.find-field]:pointer-coarse:[&>input]:text-[length:16px] flex-1 min-w-0">
           <Icon name="search-01" />
@@ -157,7 +158,6 @@ export function SettingsDialog({ pane, setting, onPane, onClose }: { pane: Setti
             }}
             onKeyDown={(e) => {
               // While an input method is choosing a word, its keys are its own.
-              if (e.key === "Escape" && !escapes(e)) e.preventDefault();
               if (composing(e) || !found.length) return;
               if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
               e.preventDefault();
@@ -173,7 +173,7 @@ export function SettingsDialog({ pane, setting, onPane, onClose }: { pane: Setti
       {narrow ? (
         <>
           {names}
-          <div className={`settings [&_h1]:mt-0 [&_h1]:mx-0 [&_h1]:mb-6 [&.settings]:[&_h1]:text-[length:22px] [&_section]:mt-0 [&_section]:mx-0 [&_section]:mb-8 [&_section]:pt-4 [&_section]:border-t [&_section]:border-t-border [&_h2]:mt-0 [&_h2]:mx-0 [&_h2]:mb-2 [&.settings]:[&_h2]:text-[length:15px] [&_h3]:mt-4 [&_h3]:mx-0 [&_h3]:mb-1.5 [&.settings]:[&_h3]:text-ui ${settingsPane}`}>{shown}</div>
+          <div className={`shell-settings [&_h1]:mt-0 [&_h1]:mx-0 [&_h1]:mb-6 [&.shell-settings]:[&_h1]:text-[length:22px] [&_section]:mt-0 [&_section]:mx-0 [&_section]:mb-8 [&_section]:pt-4 [&_section]:border-t [&_section]:border-t-border [&_h2]:mt-0 [&_h2]:mx-0 [&_h2]:mb-2 [&.shell-settings]:[&_h2]:text-[length:15px] [&_h3]:mt-4 [&_h3]:mx-0 [&_h3]:mb-1.5 [&.shell-settings]:[&_h3]:text-ui ${settingsPane}`}>{shown}</div>
         </>
       ) : (
         <Group className="settings-parts flex-1 min-h-0">
@@ -552,6 +552,9 @@ function roleQuestion({ role, app }: { role: Asked; app: AppSummary }): { title:
   return { title: `Make ${shownName(app.name, app.bundleId)} your ${word}?`, text: QUESTIONS[role], action: `Make ${word}` };
 }
 
+/** What the account holds and couldn't be read: nobody takes it for none. It is asked for again by itself. */
+const UNREAD = "Can't read this from your Alto account right now.";
+
 /**
  * A provider's connection: connected once, in the Alto account. Apps that declare it then
  * ask to use it; Alto makes their calls and they never see the sign-in. The provider sends the browser back to
@@ -561,7 +564,8 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
   const { name } = PROVIDERS[id];
   const account = useAccount();
   const signedIn = account.status === "signed-in";
-  const [p, setP] = useState<CloudProvider | null>(null);
+  /** Undefined until the account says; null when it couldn't. */
+  const [p, setP] = useState<CloudProvider | null>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [as, setAs] = useState("");
@@ -571,7 +575,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
   const navigate = useNavigate();
   const finishing = useRef(false);
   useEffect(() => {
-    if (!signedIn) return setP(null);
+    if (!signedIn) return setP(undefined);
     const load = () => void loadCloudProvider(id).then(setP);
     load();
     return onCloudConnectionsChanged(load);
@@ -601,7 +605,9 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
     <section aria-labelledby={id}>
       <h3 id={id} data-setting={title}>{title}</h3>
       <p className={settingsHint}>{hint}</p>
-      {!p ? null : !p.configured ? (
+      {p === null ? (
+        <p className={settingsHint}>{UNREAD}</p>
+      ) : !p ? null : !p.configured ? (
         <p className={settingsHint}>{title} isn't set up on this Alto yet.</p>
       ) : p.connected ? (
         <div className={settingsRow}>
@@ -706,7 +712,7 @@ function ConnectionsSection() {
                 {c.app === SESSION_APP ? <SignInAgain over connection={c.id} before={`You're signed out of ${c.label}.`} after="Signed in again." onDone={() => void loadCloudConnections(true)} /> : `You're signed out of ${c.label}. Add it again in ${appName(c.app)}.`}
               </span>
             )}
-            {(c.uses || c.former) && <span className="settings-hint [.settings-head>&]:col-span-full [.settings_.settings-head_&]:max-w-[64ch] [.settings_.settings-head_&]:mt-0.5 [.settings_.settings-head_&]:mx-0 [.settings_.settings-head_&]:mb-0 [.settings_.settings-head_&]:text-pretty [.settings-pane_.settings-row+&]:-mt-2 [.settings-pane_.settings-row+&]:mx-0 [.settings-pane_.settings-row+&]:mb-3 [.settings-pane_.settings-key_&]:-mt-2 [.settings-pane_.settings-key_&]:mx-0 [.settings-pane_.settings-key_&]:mb-3 [.settings-pane_&]:block [.settings-pane_.settings-row>span>&]:mt-0.5 [.settings-pane_.settings-row>span>&]:mx-0 [.settings-pane_.settings-row>span>&]:mb-0 [.settings-pane_section_section>h3+&]:mt-0.5 [.settings-pane_section_section>h3+&]:mx-0 [.settings-pane_section_section>h3+&]:mb-3 text-muted-foreground text-body leading-body [.settings-key_&]:mt-0.5 [.grant-list_&]:m-0 [.accounts-empty_&]:mt-1 [.accounts-empty_&]:mx-0 [.accounts-empty_&]:mb-0 [.about_&]:text-muted-foreground [.about_&]:text-[length:inherit] [.about_&]:leading-[inherit] connection-uses block [&.connection-uses.connection-uses]:mt-0.5 [&.connection-uses.connection-uses]:mx-0 [&.connection-uses.connection-uses]:mb-0">Used through its file by {usesLine(c, me)}</span>}
+            {(c.uses || c.former) && <span className="settings-hint [.settings-head>&]:col-span-full [.shell-settings_.settings-head_&]:max-w-[64ch] [.shell-settings_.settings-head_&]:mt-0.5 [.shell-settings_.settings-head_&]:mx-0 [.shell-settings_.settings-head_&]:mb-0 [.shell-settings_.settings-head_&]:text-pretty [.settings-pane_.shell-settings-row+&]:-mt-2 [.settings-pane_.shell-settings-row+&]:mx-0 [.settings-pane_.shell-settings-row+&]:mb-3 [.settings-pane_.settings-key_&]:-mt-2 [.settings-pane_.settings-key_&]:mx-0 [.settings-pane_.settings-key_&]:mb-3 [.settings-pane_&]:block [.settings-pane_.shell-settings-row>span>&]:mt-0.5 [.settings-pane_.shell-settings-row>span>&]:mx-0 [.settings-pane_.shell-settings-row>span>&]:mb-0 [.settings-pane_section_section>h3+&]:mt-0.5 [.settings-pane_section_section>h3+&]:mx-0 [.settings-pane_section_section>h3+&]:mb-3 text-muted-foreground text-body leading-body [.settings-key_&]:mt-0.5 [.grant-list_&]:m-0 [.accounts-empty_&]:mt-1 [.accounts-empty_&]:mx-0 [.accounts-empty_&]:mb-0 [.about_&]:text-muted-foreground [.about_&]:text-[length:inherit] [.about_&]:leading-[inherit] connection-uses block [&.connection-uses.connection-uses]:mt-0.5 [&.connection-uses.connection-uses]:mx-0 [&.connection-uses.connection-uses]:mb-0">Used through its file by {usesLine(c, me)}</span>}
           </span>
           <button type="button" className={ghostButton} onClick={() => remove(c.id)}>
             Remove
@@ -738,12 +744,11 @@ function ConnectionsSection() {
  * "Ana, 40 calls, last Dec 9 · you, 1 call, last Dec 11 · former members: 7 calls".
  */
 function usesLine(c: CustomConnection, me: string): string {
-  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   const calls = (n: number) => `${n} call${n === 1 ? "" : "s"}`;
   return [
     ...Object.entries(c.uses ?? {})
       .sort(([, a], [, b]) => b.calls - a.calls)
-      .map(([id, u]) => `${id === me ? "you" : (u.name ?? "a member without a name")}, ${calls(u.calls)}, last ${day(u.last)}`),
+      .map(([id, u]) => `${id === me ? "you" : (u.name ?? "a member without a name")}, ${calls(u.calls)}, last ${shortDay(u.last)}`),
     ...(c.former ? [`former members: ${calls(c.former)}`] : []),
   ].join(" · ");
 }
@@ -758,10 +763,11 @@ const FROM_DEVICE = "Remove from this device";
  */
 function AiKeyField({ local }: { local: string | undefined }) {
   const account = useAccount();
-  const [cloud, setCloud] = useState<CloudAi | null>(null);
+  /** Undefined until the account says; null when it couldn't. */
+  const [cloud, setCloud] = useState<CloudAi | null>();
   const signedIn = account.status === "signed-in";
   useEffect(() => {
-    if (!signedIn) return setCloud(null);
+    if (!signedIn) return setCloud(undefined);
     // A copy of the account's key goes from this device first, so what is still here is another one.
     const load = () => void loadCloudAi().then(async (c) => (await dropKeyCopy().catch(() => {}), setCloud(c)));
     load();
@@ -775,7 +781,7 @@ function AiKeyField({ local }: { local: string | undefined }) {
     <>
       <KeyField
         label="Anthropic API key"
-        then={{ kind: "ai", field: "anthropicKey" }}
+        then={signedIn && !cloud ? undefined : { kind: "ai", field: "anthropicKey" }}
         value={signedIn ? undefined : local}
         display={saved ? `sk-ant-${cloud!.key.hint}` : undefined}
         remove={signedIn ? undefined : FROM_DEVICE}
@@ -787,9 +793,13 @@ function AiKeyField({ local }: { local: string | undefined }) {
         help={
           !signedIn
             ? "On this device. Used while you're signed out."
-            : saved
-              ? "Encrypted in your Alto account. Used on every device and in the cloud."
-              : "Saved encrypted to your Alto account, for every device and the cloud."
+            : !cloud
+              ? cloud === null
+                ? UNREAD
+                : "Checking…"
+              : saved
+                ? "Encrypted in your Alto account. Used on every device and in the cloud."
+                : "Saved encrypted to your Alto account, for every device and the cloud."
         }
       />
       {onDevice && (

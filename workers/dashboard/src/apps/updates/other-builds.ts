@@ -9,7 +9,7 @@ import { compareReleases } from "../../../../../packages/app-bundle/src/swbn/rel
 import { hostClient, loadHosts } from "../../runtime/live-workers/saved-hosts";
 import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { UpdateError } from "../../../../../packages/app-bundle/src/swbn/updates";
-import { appHash } from "../bundles/bytes";
+import { appHash, fetchBundle } from "../bundles/bytes";
 import { readHosted, servedFrom } from "../bundles/hosted";
 import { heldFor, releaseOf, takesUpdates, type CheckResult } from "./feed";
 import { checkBundle, checkUpdate } from "./checks";
@@ -45,8 +45,6 @@ export const hostNotNewer = new Set<string>();
 const HOST_BUILD_MS = 5000;
 /** How long an open then waits for that build to arrive and install; past it, the one here launches. */
 const HOST_INSTALL_MS = 15_000;
-/** A background download of a host's build gives up after this long. */
-const HOST_DOWNLOAD_MS = 120_000;
 
 /**
  * An app with no update feed, opened on a host's file: the build that host names for its files now (GET /files
@@ -114,16 +112,13 @@ export function installHostBuild(id: string, url: string, now: () => boolean): P
         await saveHosted(read, app.source ?? { kind: "url", value: url }, { updating: app });
         return { status: "updated", version: got.version, build: got.build };
       }
-      const res = await fetch(url, { credentials: "omit", signal: AbortSignal.timeout(HOST_DOWNLOAD_MS) });
-      if (!res.ok) throw new UpdateError(`The host answered ${res.status} for its build.`);
-      const bytes = new Uint8Array(await res.arrayBuffer());
+      const bytes = new Uint8Array(await fetchBundle(url, "omit"));
       if (isSigned(bytes) && compareReleases(releaseOf(readManifest(parseSignedBundle(bytes).bundle)), releaseOf(app)) <= 0) {
         hostNotNewer.add(`${id} ${url}`);
         return { status: "none" };
       }
       await checkBundle(bytes, app, { from: "host", src: url });
-      const bundle = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-      return await applyBundle(app, bundle, now());
+      return await applyBundle(app, bytes.buffer, now());
     } catch (error) {
       return recordFailure(id, error);
     }

@@ -137,6 +137,9 @@ function App({ store }: { store: Store }) {
     void store.summaries().then((list) => (setSaved(list), setRead(true)), (e: unknown) => setProblem(`Couldn't read your summaries: ${errorText(e)}`));
     return store.watch(setSaved);
   }, [store]);
+  // Alto asks before it closes the tab: one being written stops with the page, and one that isn't saved is only here.
+  const onlyHere = !!busy || waiting.length > 0;
+  useEffect(() => (onlyHere ? alto.onRestart(() => false) : undefined), [onlyHere]);
   const name = useAppName();
   useEffect(() => {
     const title = saved.find((s) => s.key === shown?.key)?.ref ?? name;
@@ -281,9 +284,16 @@ function App({ store }: { store: Store }) {
                       aria-label={`Remove ${s.ref}`}
                       onClick={async () => {
                         if (!(await confirm({ title: `Remove the summary of ${s.ref}?`, text: "A new one means summarizing it again.", action: "Remove" }))) return;
+                        // What a Remove before this one said. Connect GitHub waits for its own answer.
+                        setEnded((now) => (now === "connect" ? now : undefined));
                         // One that isn't saved goes alone: the saved one before it is in the list again.
                         if (waiting.includes(s)) setUnsaved((all) => all.filter((u) => u.entry !== s));
-                        else void store.remove(s.key).then(setSaved, (e: unknown) => setProblem(errorText(e)));
+                        else
+                          void store.remove(s).then(setSaved, (e: unknown) => {
+                            setProblem(errorText(e));
+                            // The new one, when that is why.
+                            void store.summaries().then(setSaved, () => {});
+                          });
                       }}
                       className="-mr-2 grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
                     >

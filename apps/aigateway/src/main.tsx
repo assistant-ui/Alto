@@ -6,6 +6,7 @@ import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { AppName } from "alto-ui/app-name";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { Button, confirm, Input } from "alto-ui";
 import { Notice } from "alto-ui/kit/notice";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -150,7 +151,7 @@ function Gateway() {
         <ProviderKeys key={p} provider={p} keys={keys} onChange={change} />
       ))}
       {unread && <Notice tone="problem" title="Couldn't read your keys" action={again}>{unread}</Notice>}
-      {problem && <p className="py-2 text-meta text-destructive">{problem}</p>}
+      {problem && <ErrorLine className="py-2 text-meta">{problem}</ErrorLine>}
       <h2 className="pt-6 pb-2 text-title">Calls, last 30 days</h2>
       {uncounted && <Notice tone="problem" title="Couldn't read the calls" action={again}>{uncounted}</Notice>}
       {usage.length > 0 && <p className="pb-2 text-meta text-muted-foreground">Each day starts at midnight UTC, {clock(Date.parse(today))} here.</p>}

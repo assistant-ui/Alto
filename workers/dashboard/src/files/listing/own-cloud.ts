@@ -116,6 +116,8 @@ export async function appListing(app: BackendApp, got?: (part: AppListing) => vo
     read(),
     ...lists.map((l) => l.entries.then((entries) => void answered.set(l.host, entries))),
   ], tell);
+  // The last host's files don't wait for the cloud's second answer.
+  if (again || stale()) tell?.();
   await again;
   if (stale()) await read();
   return now();

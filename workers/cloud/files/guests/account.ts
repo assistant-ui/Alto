@@ -24,8 +24,19 @@ export interface GuestAccount {
   restarted?: number;
   /** When it was last told there is nothing more for it: what reading it may cost is counted since the first time. */
   no?: number;
+  /** The ms of computing it paid for today, and what Cloudflare says it was (app-runner.ts platformGuestSeen). */
+  cpu?: number;
+  real?: number;
+  /** The ms it computed over what it paid for, paid once Cloudflare said so, and how many when that was last said. */
+  over?: number;
+  dear?: number;
+  /** It was full once, and that was noted. */
+  full?: boolean;
   /** Until when its time awake is paid for (epoch ms). */
   paid?: number;
+  /** The build its code was last loaded under, the runtime's text in it (app-runner.ts #facetWith), and how many it had today: each is one more started Dynamic Worker (GUEST_COST.start). */
+  build?: string;
+  builds?: number;
   /** The facet that is counted, and what it had counted when last heard. None: the runner ended the last one itself. */
   facet?: GuestFacet;
 }
@@ -36,7 +47,7 @@ interface GuestFacet {
   writes: number;
   heard: number;
   billed: number;
-  /** The ms its sockets' events ran, and when it last said so. */
+  /** `busy` counts the elapsed ms of the app's start and its socket events, plus the estimated ms for each KB of message data. `said` marks the end of the period covered by the last report. */
   busy?: number;
   said?: number;
   /** The sockets pages have open on it, as it says (#tellOpen). */
@@ -64,7 +75,7 @@ export function guestBudget(a: GuestAccount) {
   const need = guestNeed(a);
   const least = Math.max(0, need - a.left) + GUEST_COST.batch;
   const mine = GUEST_COST.draft - a.spent - Math.max(0, a.left);
-  return { need, hold: need + GUEST_COST.hold, least, mine, over: mine < least };
+  return { need, hold: need + GUEST_COST.hold, least, mine, over: mine < least || (a.builds ?? 0) > GUEST_COST.starts };
 }
 
 export function guestRequest(a: GuestAccount, start: number, extra: number) {
@@ -72,6 +83,14 @@ export function guestRequest(a: GuestAccount, start: number, extra: number) {
   const want = Math.ceil(Math.max(GUEST_COST.batch, hold - a.left + extra + Math.min(20_000, 2 * (a.spent - a.asked)) + GUEST_COST.batch));
   return { want: start + Math.min(want, mine), least: over ? Infinity : start + least };
 }
+
+/** The ms `messages` of a draft's sockets are taken to compute, their KB aside (the facet adds those as they come). */
+export const guestMessagesMs = (a: GuestAccount, messages: number): number => messages * (GUEST_COST.messageMs + (Math.min(a.items, GUEST_COST.items) / 1000) * GUEST_COST.thingsMs);
+
+/** By how much Cloudflare may count more than was paid before we hear of it: its word may come before the facet's, and small times come by the half second (Tail). */
+export const GUEST_CPU_SLACK_MS = 5_000;
+/** The same for a draft that lost its app midway today: what it paid for that is a guess, not in the ms it paid for, and isn't paid twice. */
+export const GUEST_LOST_SLACK_MS = 60_000;
 
 /** Total rows allowed since the facet started, and how many must remain to begin a command. */
 export function guestRows(a: GuestAccount | undefined): [number, number] {
@@ -122,7 +141,8 @@ export function guestUnsaidCpu(was: GuestFacet | undefined, ended?: GuestEnded):
 
 /**
  * `version`: the cloud's now. What is known comes first: a facet that ended itself did it for a command that needed more,
- * whatever restarted since. A deploy ends every draft's facet, which is nobody's doing, however many a day has: free.
+ * whatever restarted since. A deploy ends every draft's facet, which is nobody's doing, however many a day has: free, but
+ * for the Dynamic Worker it starts where the runtime's text is another (GuestAccount.build).
  */
 export function guestExit(a: GuestAccount, was: GuestFacet | undefined, overran: number | undefined, version: string | undefined): Exit | undefined {
   if (overran !== undefined) return { kind: "large", rows: Math.max(0, overran - (was?.billed ?? 0)) };

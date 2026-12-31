@@ -2,7 +2,7 @@
   "name": "alto-land",
   "private": true,
   "version": "0.0.1",
-  "description": "pnpm land: rebase onto main with a Run trailer, run the repo's check (when it has one), push, again when main moved, then start what the repo looks at after a landing (when it has anything). Alto's, the Board's and nomOS's",
+  "description": "pnpm land: rebase onto main with a Run trailer, run the repo's check (when it has one), push, again when main moved, then start what the repo looks at after a landing (when it has anything). Alto's, Inbox's and nomOS's",
   "type": "module",
   "exports": {
     ".": "./land.mjs"

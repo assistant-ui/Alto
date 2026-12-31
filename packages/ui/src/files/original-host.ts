@@ -123,10 +123,8 @@ export class Store {
     return this.shown()?.id === id ? this.blobs.get(keyOf(id, n)) : null;
   }
 
-  /** The bytes from `from` up to `to` of the shown original. */
-  async bytes(from: number, to: number): Promise<Uint8Array> {
-    const o = this.shown();
-    if (!o) return new Uint8Array();
+  /** The bytes from `from` up to `to` of `o`, while it is the shown original. */
+  async bytes(o: Original, from: number, to: number): Promise<Uint8Array> {
     const end = Math.min(to, o.size);
     const out = new Uint8Array(Math.max(0, end - from));
     for (let n = Math.floor(from / PART); n * PART < end; n++) {
@@ -141,9 +139,11 @@ export class Store {
 
   /**
    * Deletes the parts whose original is gone. Its row goes first, so a part still being written finds none and goes too (put);
-   * a part's own row goes after its blob, so what a delete cut off here leaves is the next upload's to finish.
+   * a part's own row goes after its blob, so what a delete cut off here leaves is the next upload's to finish. It looks
+   * once the write it is called in is over: one that is refused brings its rows back.
    */
   async #sweep(): Promise<void> {
+    await null;
     for (const { id, n } of this.#sql(`SELECT id, n FROM parts WHERE id NOT IN (SELECT id FROM originals)`)) {
       await this.blobs.delete(keyOf(String(id), Number(n)));
       this.#sql(`DELETE FROM parts WHERE id = ? AND n = ?`, id, n);

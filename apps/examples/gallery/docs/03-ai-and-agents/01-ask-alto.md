@@ -35,6 +35,8 @@ Chat works out from your words what to do. There is nothing to pick first.
 
 **Inside an app**, the eyes in the corner can open that app’s own assistant. In [Pages](../02-projects/02-pages-comments.md#ask-pages-to-edit-the-page) it can read the page and its comments, including resolved threads. If you have edit access, it can also change the page. To open Chat instead, use the keyboard shortcut or the face beside **+** in Alto’s top bar on a phone.
 
+If the assistant reads a file but stops without answering, you’ll see “The model ended without an answer.” Choose **Go on** to keep the steps it took and ask it to continue. **Try again** starts the answer over and can repeat earlier changes.
+
 ## Stop a reply or delete a conversation
 
 Choose **Stop** to interrupt the current response. Closing the panel hides Chat. To prevent future AI calls from Chat, [turn off its AI permission](02-app-permissions.md#change-your-answer). You keep your conversations and app drafts.

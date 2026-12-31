@@ -1,6 +1,7 @@
 import { drawn, LEAVE_FOCUS, NOT_DRAWN } from "./picture";
 import { getApp, noteShown } from "../../apps/records/store";
 import type { InstalledApp } from "../../apps/records/model";
+import { appManifest } from "../../apps/bundles/manifest";
 import { CloudError } from "../../platform/cloud/request";
 import { cleanText } from "../../../../../packages/protocol/src/shown-name";
 import { getLiveFile, liveFilesOf, type LiveFile } from "../../files/livefile/records";
@@ -14,18 +15,21 @@ import { startWork } from "../../shell/tabs/work";
 import type { Front } from "../../agents/assistant/assistant";
 import { pushLog } from "./logs";
 import { appForLaunch } from "../../apps/updates/open";
-import { pressedInAlto } from "../permissions/first-open";
-import { keepOnBuild } from "./frame-build";
+import { firstPress, pressedInAlto } from "../permissions/first-open";
+import { keepOnBuild, type Hold } from "./frame-build";
 import { newTryFile, triedInCloud } from "../../files/trying/try-files";
 import { alreadyOffered } from "../../apps/install/offered";
 import { PRODUCT_NAME } from "../../name";
 import { frameAllowFor } from "../permissions/permissions";
 import type { EmbedOf, EmbedShell } from "./embeds";
+import { opensScreens } from "./app-screen-hosts";
 import { placeGoneIn } from "../../apps/updates/place-gone";
 import { fileToEmbed } from "./embed-file";
 import { told } from "./messages/sdk-handler";
 import { launch, type LaunchHandlers, type AccessProblem, type LaunchOptions } from "./sandbox";
 import { fileShown } from "../../files/opening/open-file";
+import { liveWorkerLink } from "../../files/sharing/links";
+import { openPage } from "../../../../../packages/shell/src/external-link";
 import { keepsFilesOnHosts } from "../../files/create";
 import { brokerHelloFor } from "../dbat/remote";
 import { onShellHost } from "../../../../../packages/protocol/src/file-host";
@@ -51,6 +55,8 @@ function frameIn(
   { hold, ...opts }: Pick<LaunchOptions, "startPath" | "liveFile" | "hold" | "front" | "persist" | "picture" | "untouched">,
 ) {
   const { picture } = opts;
+  const screen = import.meta.env.VITE_APP_SCREENS === "1" ? embed?.screen : undefined;
+  const current = screen && ((a: InstalledApp) => !a.brought && !a.remote && screen.current({ ...a, screens: appManifest(a).screens }));
   const onAccess = picture || opts.front ? (_: AccessProblem | null, unread: boolean) => unread && on.fail("Alto can't open this file here.") : undefined;
   const handlers: LaunchHandlers = {
     onError: on.fail,
@@ -63,7 +69,7 @@ function frameIn(
   return keepOnBuild(app, (target, grants, counted) => {
     const frame = document.createElement("iframe");
     frame.referrerPolicy = "no-referrer";
-    frame.title = picture && opts.liveFile ? liveFileTitle(opts.liveFile, target) : target.name;
+    frame.title = picture && opts.liveFile ? liveFileTitle(opts.liveFile, target) : screen ? cleanText(target.name, 40) ?? "This app" : target.name;
     if (picture || embed?.role === "viewer") frame.tabIndex = -1;
     frame.allow = picture ? LEAVE_FOCUS : frameAllowFor(target.permissions, embed ? { ...grants, clipboard: undefined } : grants, target.apis);
     if (!picture && embed?.role === "viewer") frame.allow += `; ${LEAVE_FOCUS}`;
@@ -75,7 +81,7 @@ function frameIn(
       frame.remove();
       throw error;
     }
-  }, { hold, gone: handlers.onHide, placeGone: on.placeGone, shows: !!picture, failed: (error) => on.fail(told(error).message) });
+  }, { hold, current, changed: screen?.changed, gone: handlers.onHide, placeGone: on.placeGone, shows: !!picture, failed: (error) => on.fail(told(error).message) });
 }
 
 /** The live file `find` names, opened in `box` as its tab runs it, with the person's role: Browse's file to use or app to try, and the assistant's home file. */
@@ -156,7 +162,7 @@ const TRY = "try:";
  * its DID, as Home is, so it asks the file's app nothing and can't be the app whose trick a click is.
  * A page that didn't show goes to `app`'s log.
  */
-export function embedShell(app: InstalledApp, hold?: () => () => void): EmbedShell<InstalledApp> {
+export async function embedShell(app: InstalledApp, hold?: Hold): Promise<EmbedShell<InstalledApp>> {
   /** What `show` starts in `box`, which says it when the person's place in it is gone. */
   const shownIn = async <On extends Omit<InBox, "placeGone">>(box: HTMLElement, show: (on: On & InBox) => Promise<() => void>, on: On) => {
     const place = placeGoneIn(box);
@@ -166,7 +172,7 @@ export function embedShell(app: InstalledApp, hold?: () => () => void): EmbedShe
       stop();
     };
   };
-  return {
+  const shell: EmbedShell<InstalledApp> = {
     ...(isBrowseApp(app.bundleId) && { pictures: { is: (address: string) => address.startsWith(PICTURE) || address.startsWith(UNDER), under: (address: string) => address.startsWith(UNDER), most: PICTURES } }),
     async find(did) {
       // By its DID, or one it moved from or is to move to: the page names the app as it knew it.
@@ -174,8 +180,11 @@ export function embedShell(app: InstalledApp, hold?: () => () => void): EmbedShe
       return (listed && (await appForLaunch(listed.id))) ?? null;
     },
     async mount(box, target, path, embed, on) {
-      void noteShown(app.id, target.bundleId).catch(() => {});
-      return shownIn(box, async (on) => frameIn(box, target, embed, on, { startPath: path, liveFile: (await liveFilesOf(target.id))[0], hold }), on);
+      const screen = import.meta.env.VITE_APP_SCREENS === "1" && embed.screen;
+      if (!screen) void noteShown(app.id, target.bundleId).catch(() => {});
+      const [liveFile] = await liveFilesOf(target.id);
+      if (screen && !screen.current()) return () => {};
+      return shownIn(box, (on) => frameIn(box, target, embed, on, { startPath: path, liveFile, hold }), on);
     },
     async openFile(box, address, embed, on) {
       if (isBrowseApp(app.bundleId) && address.startsWith(USE)) {
@@ -219,11 +228,23 @@ export function embedShell(app: InstalledApp, hold?: () => () => void): EmbedShe
       void noteShown(app.id, target.bundleId).catch(() => {});
       const kept = (await liveFilesOf(target.id)).find((g) => g.actor === file.actor);
       const liveFile: LiveFile = kept ?? { id: crypto.randomUUID(), app: target.id, did: target.bundleId, kind: "cloud", actor: file.actor, from: "file", createdAt: Date.now() };
-      return shownIn(box, (on) => frameIn(box, target, embed, on, { liveFile, hold }), on);
+      const tab = {
+        open: () => openPage(liveWorkerLink(target.bundleId, file.actor)),
+        whenStarted: (signal: AbortSignal) => firstPress(undefined, target, signal),
+        async title() {
+          const { fileAtHost } = await import("../../files/opening/host-file");
+          const at = await fileAtHost(file.actor);
+          return "file" in at ? at.file.title : undefined;
+        },
+      };
+      const viewer = { ...embed, onNeedsStart: (why: string) => on.needsStart(why, tab) };
+      return shownIn(box, (on) => frameIn(box, target, viewer, on, { liveFile, hold }), { ...on, loaded: (show) => on.loaded(show, tab) });
     },
     cleanText,
     report: (text) => pushLog(app.id, { level: "error", text, time: Date.now() }),
   };
+  if (import.meta.env.VITE_APP_SCREENS === "1" && opensScreens(app)) shell.slot = (await import("./app-screens")).dataSlot(shell);
+  return shell;
 }
 
 let starting = 0;

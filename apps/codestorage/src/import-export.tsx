@@ -13,15 +13,16 @@ import { filesFromPick, filesFromZip, nameFrom } from "./importer";
 import { type Entry } from "../shared/git";
 import { beside, same } from "../shared/versions";
 import { showMarks } from "alto-ui/hidden-marks";
-import { changes, draftSoon, message, put, setMessage } from "./changes";
+import { named } from "alto-ui/named";
+import { changedSince, changes, draftSoon, message, put, setMessage } from "./changes";
 import { slugOf } from "./clone-view";
 import { baseName, committed, head, oidAt, parentDir, show } from "./committed";
-import { go } from "./navigation";
+import { go, inCode } from "./navigation";
 import { render } from "./render";
 import { NEW_NAME, rename } from "./repo-name";
 import { repo } from "./repository";
 import { fail, say } from "./say";
-import { type Answer, meta, redraw, setAsking, setCreating, setEditing, setIsFile, setPath, setView } from "./state";
+import { type Answer, meta, redraw, setAsking } from "./state";
 
 // --- Files in and out
 
@@ -95,6 +96,7 @@ async function stageFiles(from: string | undefined, files: Map<string, Uint8Arra
     placed = placed.map((f) => (count.get(f.to) === 1 ? f : { ...f, to: own(f.p, f.to) }));
   }
   const at = new Map(placed.map(({ to, data }) => [to, data]));
+  const seen = new Map(changes);
   const clash = [...at].filter(([p, data]) => {
     const had = changes.get(p);
     return had != null && !same(had, data);
@@ -111,19 +113,31 @@ async function stageFiles(from: string | undefined, files: Map<string, Uint8Arra
         at.set(await copyPath(p, at), data);
       }
   }
-  // All of them or none: a folder that can't be read throws before the first is staged.
-  const was = new Map(await Promise.all([...at.keys()].map(async (p) => [p, await oidAt(from, p)] as const)));
+  /** Where an upload is that went beside what another window or device changed meanwhile, which nobody was asked about: by its path, that one's. */
+  const besides = new Map<string, string>();
+  const was = new Map<string, string | null>();
+  for (;;) {
+    // All of them or none: a folder that can't be read throws before the first is staged.
+    await Promise.all([...at.keys()].map(async (p) => was.set(p, await oidAt(from, p))));
+    const later = [...at].filter(([p, data]) => changes.get(p) != null && changedSince(p, seen.get(p)) && !same(changes.get(p), data));
+    if (!later.length) break;
+    for (const [p, data] of later) {
+      const theirs = besides.get(p) ?? p;
+      at.delete(p);
+      besides.delete(p);
+      const to = await copyPath(theirs, at);
+      at.set(to, data);
+      besides.set(to, theirs);
+    }
+  }
   for (const [p, data] of at) put(p, data, was.get(p) ?? null);
   if (!message) setMessage(label);
   draftSoon();
-  say(`${files.size} ${files.size === 1 ? "file" : "files"} ready to commit.`);
-  await go(() => {
-    setView("code");
-    setPath(into);
-    setIsFile(false);
-    setCreating(undefined);
-    setEditing(false);
-  });
+  const [first, more] = besides;
+  if (more) say(`${named([...besides.values()].map(baseName))} were changed in another window meanwhile, so the uploads are beside them, named "(copy)".`, 0);
+  else if (first) say(`${baseName(first[1])} was changed in another window meanwhile, so the upload is beside it as ${baseName(first[0])}.`, 0);
+  else say(`${files.size} ${files.size === 1 ? "file" : "files"} ready to commit.`);
+  await go(() => inCode(into));
   return true;
 }
 

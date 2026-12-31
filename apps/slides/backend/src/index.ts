@@ -3,4 +3,4 @@ import { slidesHost } from "./host";
 import { Store } from "./store";
 import { statewireApp } from "../../../shared/statewire-app";
 
-export const Slides = statewireApp((query, sql) => ({ deck: new Store(query), events: fileEvents(sql) }), slidesHost);
+export const Slides = statewireApp((query, sql, atomic) => ({ deck: new Store(query), events: fileEvents(sql), atomic }), slidesHost);

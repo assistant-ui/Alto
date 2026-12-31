@@ -33,7 +33,7 @@ import { sessionState, updateSessionState } from "./config.ts";
 import { findCodex } from "./codex.ts";
 import { AppServerError, connectAppServer, deliver, isTopLevel, type AppServer, type ThreadInfo } from "./codex-app-server.ts";
 import { hook } from "./hooks.ts";
-import { inboxClient } from "./inbox.ts";
+import { triageClient } from "./triage.ts";
 import { stream } from "./stream.ts";
 import { NOT_REGISTERED, aborted, ended, eventsInto, serial, stop, withoutOtherSessions, type Ended } from "./wake.ts";
 
@@ -163,11 +163,11 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
     }
     if (start.stdout) send(start.stdout, "the board's guide");
     const abort = new AbortController();
-    // As `board stream` runs for the plugin's monitor: every attached board, and the person's own Inbox when attached;
+    // As `board stream` runs for the plugin's monitor: every attached board, and the person's own Triage when attached;
     // it starts with what already waits on the agent (AUI-451).
     const identity = { agent: state.agent, session };
-    const inbox = inboxClient(identity);
-    const running = stream(attached(identity), { signal: abort.signal, open: true, ...(inbox && { inbox }), write: eventsInto(EVENTS_LEAD, send) }).catch((error) => {
+    const triage = triageClient(identity);
+    const running = stream(attached(identity), { signal: abort.signal, open: true, ...(triage && { triage }), write: eventsInto(EVENTS_LEAD, send) }).catch((error) => {
       say(`${cmd("codex")}: the board's events stopped: ${error instanceof Error ? error.message : String(error)}`);
     });
     stopStream = async () => {

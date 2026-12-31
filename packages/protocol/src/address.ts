@@ -3,9 +3,12 @@ import { cleanHandle } from "./handles.ts";
 /** The most folders deep an address goes, plus the name. */
 const MAX_SEGMENTS = 65;
 
-/** /<handle>/<folders>/<name>, each part percent-encoded. */
+/**
+ * /<handle>/<folders>/<name>, each part percent-encoded.
+ * A lone "-" becomes "%2D" so it won't look like the "/-" before an app's page.
+ */
 export function addressPath(handle: string, segments: readonly string[]): string {
-  return `/${[handle, ...segments].map(encodeURIComponent).join("/")}`;
+  return `/${[handle, ...segments].map((part) => part === "-" ? "%2D" : encodeURIComponent(part)).join("/")}`;
 }
 
 /**

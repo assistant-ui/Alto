@@ -9,6 +9,7 @@
 // dialog, so they sit above it and the keyboard reaches them. A file still on this device (nobody signed in, or no
 // host has it yet) has nobody to share it with: its sheet is the same one, with the person alone on it, nothing in it
 // to press, and what to do first, which signed out is Sign in.
+import { shortDay, shortDayTime } from "alto-ui/by-day";
 import { initials } from "alto-ui/first-letter";
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Skeleton, SkeletonWait } from "../../components/skeleton-reveal";
@@ -33,7 +34,8 @@ import { accessChange, linkAccess, linkToCopy, type LinkAccess, type ShareLinkRo
 import { AGENT_VIA, type AgentVia } from "../../../../../packages/protocol/src/agent-scopes";
 import { Avatar } from "../../components/avatar";
 import { Dialog, dialogActions } from "../../components/dialog";
-import { HandOverDialog, dueAt } from "./hand-over-dialogs";
+import { say } from "../../shell/panels/say";
+import { HandOverDialog } from "./hand-over-dialogs";
 import { ConfirmDialog } from "../../components/home-sheets";
 import { Icon } from "../../components/icon";
 import { Menu, MenuItem, MenuSeparator } from "../../components/menu";
@@ -112,14 +114,13 @@ const ACCESS: Record<LinkAccess, string> = {
   viewer: "Anyone with the link can view",
   editor: "Anyone with the link can edit",
 };
-const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 /** "since 5:40" today, "since Nov 26" before. */
 const since = (t: number) =>
-  `since ${new Date(t).toDateString() === new Date().toDateString() ? new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : day(t)}`;
+  `since ${new Date(t).toDateString() === new Date().toDateString() ? new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : shortDay(t)}`;
 
 function accessHint(access: LinkAccess, link: ShareLinkRow | undefined): string {
   if (access === "none") return "No link. Only the people above can open it.";
-  const until = link?.expiresAt ? ` Expires ${day(link.expiresAt)}.` : "";
+  const until = link?.expiresAt ? ` Expires ${shortDay(link.expiresAt)}.` : "";
   return `People who open the link join as ${access === "editor" ? "editors" : "viewers"}.${until}`;
 }
 
@@ -146,9 +147,25 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
   /** The person the owner is about to hand it over to. */
   const [handing, setHanding] = useState<string>();
   const whoField = useRef<HTMLInputElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  /** What went wrong once the sheet is closed: the shell says it, and of which file. */
+  const sayAfter = (e: unknown) => say(`${title ? `${title}: ` : ""}${(e as Error).message}`, true);
 
   // The change made last: what an earlier one reads afterwards shows no more.
   const turn = useRef(0);
+  /** With the last read failed: how to show the file once it is read, and what that says of the change before it. */
+  const owed = useRef<(now: State) => void>(undefined);
+  /** The change made last, until the file is read after it. */
+  const last = useRef<Promise<void>>(undefined);
+  /** Before something else is said: nothing of what was done earlier shows now, or once the file is read. */
+  const unsay = () => {
+    setError("");
+    setInviteError("");
+    setNote("");
+    owed.current = undefined;
+  };
+  /** What was done, after what was said since the last change began: a hand-over is asked while one is on its way. */
+  const alsoSay = (what: string) => setNote((was) => `${was} ${what}`.trim());
 
   const read = useCallback(async (): Promise<State> => {
     if (!liveWorker) return HERE_ONLY;
@@ -186,18 +203,38 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
   }, [app, liveWorker, given]);
 
   useEffect(() => {
-    read().then(setState, (e: Error) => setError(e.message));
+    read().then(setState, (e: Error) => {
+      setError(e.message);
+      owed.current = (now) => {
+        setState(now);
+        setError("");
+      };
+    });
   }, [read]);
-  // Back on this window: whose it is, and who is asked, may have changed meanwhile. A change made here reads by itself.
+  /** Reads the file again, for nobody's change. Throws when that fails, unless a change since reads it too. */
+  const refresh = useCallback(async () => {
+    const mine = turn.current;
+    try {
+      const now = await read();
+      if (mine !== turn.current) return;
+      const show = owed.current ?? setState;
+      owed.current = undefined;
+      show(now);
+    } catch (e) {
+      if (mine === turn.current) throw e;
+    }
+  }, [read]);
+  // Back on this window, or online: whose it is, and who is asked, may have changed meanwhile. A change made here reads by itself.
   useEffect(() => {
     if (!liveWorker || busy) return;
-    const again = () => {
-      const mine = turn.current;
-      void read().then((now) => mine === turn.current && setState(now), () => {});
-    };
+    const again = () => void refresh().catch(() => {});
     window.addEventListener("focus", again);
-    return () => window.removeEventListener("focus", again);
-  }, [read, liveWorker, busy]);
+    window.addEventListener("online", again);
+    return () => {
+      window.removeEventListener("focus", again);
+      window.removeEventListener("online", again);
+    };
+  }, [refresh, liveWorker, busy]);
 
   /** Takes something away in this file. No answer: what may `still` be so is said. Gone already, as after one that got none, is done. */
   const takeAway = <T,>(b: FileApp, call: "_members" | "_links" | "_agents", body: unknown, still: string) =>
@@ -209,32 +246,40 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
   /**
    * Makes one change, then reads the file again and shows it as it is, whatever came of it: one that got no answer may be
    * done all the same, and is then said to be. What went wrong shows at once (`fail`), before that read, and another try
-   * needn't wait for it. A read that fails is said too: the sheet is from before.
+   * needn't wait for it. A read that fails is said too: the sheet is from before. With the sheet closed by then, only a
+   * change that isn't seen to be done is said, after that read.
    */
-  const run = async ({ make, done, said }: Change, fail: (say: (was: string) => string) => void = setError) => {
-    if (busy) return;
+  const run = (change: Change, fail: (say: (was: string) => string) => void = setError) => (busy ? undefined : (last.current = makeAndRead(change, fail)));
+  const makeAndRead = async ({ make, done, said }: Change, fail: (say: (was: string) => string) => void) => {
     const mine = ++turn.current;
     setBusy(true);
-    setError("");
-    setInviteError("");
-    setNote("");
+    unsay();
     let failed = false;
+    let unheard = () => {};
+    const show = (now: State) => {
+      setState(now);
+      if (failed && !done(now)) unheard();
+      if (failed && !done(now)) return fail((was) => was.replace(` ${FROM_BEFORE}`, ""));
+      setError("");
+      fail(() => "");
+      alsoSay(said(now));
+    };
     try {
       await make(await fileApp(app));
     } catch (e) {
       failed = true;
+      if (!dialog.current?.open) unheard = () => sayAfter(e);
       fail(() => (e as Error).message);
       setBusy(false);
     }
     try {
       const now = await read();
       if (mine !== turn.current) return;
-      setState(now);
-      if (failed && !done(now)) return;
-      fail(() => "");
-      setNote(said(now));
+      show(now);
     } catch {
       if (mine !== turn.current) return;
+      owed.current = show;
+      unheard();
       if (failed) fail((was) => was && `${was} ${FROM_BEFORE}`);
       else setError(`${said()} ${FROM_BEFORE}`.trim());
     } finally {
@@ -357,16 +402,35 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
     if (!state?.me || busy) return;
     turn.current++;
     setBusy(true);
-    setError("");
-    setNote("");
+    unsay();
     try {
       await takeAway(await fileApp(app), "_members", { user: state.me }, "you may still be on this file");
       await deleteLiveWorkerLiveFiles(liveWorker, eraseAppData);
       onClose();
     } catch (e) {
+      if (!dialog.current?.open) return sayAfter(e);
       setError((e as Error).message);
       setBusy(false);
     }
+  }
+
+  /** Asked to take it over, maybe with a change still on its way (`busy`): that one reads the file, and says how it went, first. */
+  async function asked(name: string) {
+    if (!busy) unsay();
+    alsoSay(`Asked ${name}. The file stays yours until a day after they accept.`);
+    const before = last.current;
+    await before;
+    // A change made since then reads the file too.
+    if (last.current !== before) return;
+    turn.current++;
+    await refresh().catch(() => {
+      const show = owed.current ?? setState;
+      owed.current = (now) => {
+        show(now);
+        setError((was) => (was === FROM_BEFORE ? "" : was));
+      };
+      setError((was) => was || FROM_BEFORE);
+    });
   }
 
   /** Takes back the ask to take the file over. */
@@ -395,7 +459,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
   async function copy() {
     if (!state || !link?.key) return;
     const url = state.url(link.key);
-    setError("");
+    unsay();
     try {
       await navigator.clipboard.writeText(url);
       setManual("");
@@ -410,6 +474,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
     // The Share sheet, like the New and Open dialogs: the file's name, invite, the people with their roles, who the
     // link lets in, then Done. Its menus open inside it.
     <Dialog
+      ref={dialog}
       dismissOnBackdrop
       onClose={onClose}
       className={`sharing-sheet [--dialog-width:500px] open:flex open:flex-col open:gap-4.5 [&_h2]:min-w-0 [&_h2]:overflow-hidden [&_h2]:text-ellipsis [&_h2]:whitespace-nowrap [&_h3]:m-0 [&_h3]:text-ui [&_h3]:font-normal [&_h3]:text-muted-foreground [&_.avatar]:text-caption [&_.avatar]:font-book [&_.avatar]:tracking-[0.02em] [&_.avatar]:text-muted-foreground ${state?.isOwner ? " owner" : ""}`}
@@ -509,7 +574,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
                   <span className={sharingWho}>
                     <span className={sharingName} translate="no">{name}</span>
                     {p?.name && p.handle && p.name !== p.handle && <small translate="no">@{p.handle}</small>}
-                    {asked && <small>{asked.due === undefined ? `Asked to take the file over, until ${day(asked.expiresAt)}` : `Accepted. Theirs on ${dueAt(asked.due)}`}</small>}
+                    {asked && <small>{asked.due === undefined ? `Asked to take the file over, until ${shortDay(asked.expiresAt)}` : `Accepted. Theirs on ${shortDayTime(asked.due)}`}</small>}
                   </span>
                   {asked && state.isOwner && (
                     <button type="button" className={sharingSecondary} disabled={busy} onClick={() => takeBack(asked.id, name)}>
@@ -554,7 +619,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
                     <span className={sharingWho}>
                       <span className={sharingName} translate="no">{name}</span>
                       <small>
-                        {i.typed ? "" : "Alto ID · "}Invited (pending) as {ROLE[i.role]} · until {day(i.expiresAt)}
+                        {i.typed ? "" : "Alto ID · "}Invited (pending) as {ROLE[i.role]} · until {shortDay(i.expiresAt)}
                       </small>
                     </span>
                     {state.isOwner && (
@@ -667,7 +732,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
       )}
       <form method="dialog" className={`${dialogActions} sharing-foot [&.sharing-foot]:m-0`}>
         <p className={sharingStatus} role="status">
-          {error ? "" : note || (busy && "Saving…")}
+          {note || (busy && !error && "Saving…")}
         </p>
         {error && (
           <p className={`${sharingStatus} [&.error]:text-danger error [.home-invited_&]:basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui`} role="alert">
@@ -687,10 +752,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
           file={{ app: app.bundleId, file: liveWorker, title: title || "this file" }}
           to={handing}
           onClose={() => setHanding(undefined)}
-          onAsked={() => {
-            setNote(`Asked ${nameOf(handing)}. The file stays yours until a day after they accept.`);
-            void read().then(setState, () => {});
-          }}
+          onAsked={() => void asked(nameOf(handing))}
         />
       )}
       {leaving && (

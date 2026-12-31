@@ -44,6 +44,7 @@ const PROTOCOL_FILES = [
 // Internal strings used only for database names, dashboard events, Web Locks and localStorage keys.
 const NON_WIRE_STRINGS = new Set([
   "alto:asked",
+  "alto:files",
   "alto:running:",
   "alto:version",
 ]);

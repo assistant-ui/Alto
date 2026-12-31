@@ -1,16 +1,17 @@
 import { CloudError } from "@alto-os/sdk";
 import { confirm } from "alto-ui";
 import { onPageAway } from "alto-ui/on-page-away";
-import { type Author, type Entry } from "../shared/git";
+import { type Author, type Entry, plainIdent } from "../shared/git";
 import { ownKept, type Own } from "alto-ui/own-kept";
 import { channel } from "./store";
 import { together } from "./there";
 import { blobId, claim, DOUBT, isNothing, movedOut, nothing, notTheirs, pageLock, part, since, unclaimed, write, type Kept, type Staged } from "./staged";
 import { same } from "../shared/versions";
+import { withEnds } from "alto-ui/line-hunks";
 import { named } from "alto-ui/named";
 import { plural } from "./ui";
 import { baseName, committed, going, head, isCommitted, oidAt, parentDir, show, showAt, treeAt } from "./committed";
-import { changeEdits, editKey, isOf, type KeptEdits, listOf, reopen } from "./kept-edits";
+import { type Began, changeEdits, editKey, isOf, type KeptEdits, listOf, reopen } from "./kept-edits";
 import { openPath } from "./navigation";
 import { render } from "./render";
 import { id, local, repo, server } from "./repository";
@@ -37,7 +38,7 @@ const AUTHOR_KEY = "codestorage:author";
 
 export const enc = (s: string) => new TextEncoder().encode(s);
 export let changes: Staged = new Map();
-/** What each changed path was (its blob id, or null: none) on the head it was first changed on: put() notes it. */
+/** What each changed path was (its blob id, or null: none) on the commit its first edit began on: put() notes it. */
 let bases = new Map<string, string | null>();
 export let message = "";
 export const setMessage = (next: typeof message) => void (message = next);
@@ -49,7 +50,7 @@ let draftTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Whose changes the page has (own.who). None: it isn't known, or nobody is signed in. A repository on this device has the device's. */
 let whose: string | undefined;
-const THIS_PAGE = crypto.randomUUID();
+export const THIS_PAGE = crypto.randomUUID();
 void navigator.locks?.request(pageLock(THIS_PAGE), () => new Promise(() => {}));
 /** Where they are kept (staged.ts). */
 export const slot = () => (local ? id : `${id}\n${whose ?? DOUBT + THIS_PAGE}`);
@@ -253,7 +254,10 @@ export async function answerWhose(mine: boolean | "undo") {
   await render();
 }
 
-/** Changes `p` to `data`; `was`, what the commit the page was drawn from has there (oidAt), is its base if this is its first change. */
+/** What `p`, as the page has it, was on the commit it is of or was changed on. */
+export const baseOf = async (at: string | undefined, p: string) => (changes.has(p) ? bases.get(p) : oidAt(at, p));
+
+/** Changes `p` to `data`; `was` is its base (bases) if this is its first change. */
 export function put(p: string, data: Uint8Array | null, was: string | null) {
   if (!changes.has(p)) bases.set(p, was);
   changes.set(p, data);
@@ -283,31 +287,44 @@ export async function movedUnder(tip: string | undefined, of = changes, was = ba
 let edits = 0;
 export const countEdit = () => ++edits;
 
-/** `at`, here and in stageText: the commit the page was drawn from. The page may be going to another by now. */
-export async function stage(at: string | undefined, p: string, data: Uint8Array | null) {
-  const committedFile = await isCommitted(p);
-  if (data === null && !committedFile) changes.delete(p);
-  else put(p, data, await oidAt(at, p));
+/**
+ * Whether another window or device changed `p` since the person saw `seen` there (undefined: no change). Asked in the same
+ * step as what would replace it: their change may come in at every wait.
+ */
+export const changedSince = (p: string, seen: Uint8Array | null | undefined) => changes.has(p) && !same(changes.get(p), seen);
+
+/**
+ * Deletes `p`, whose change the person saw is `seen` (undefined: none). False: another window or device changed it since,
+ * and that stays. `at`, here and in stageText: the commit the page was drawn from. The page may be going to another by now.
+ */
+export async function stageDelete(at: string | undefined, p: string, seen: Uint8Array | null | undefined): Promise<boolean> {
+  const [committedFile, was] = [await isCommitted(p), await oidAt(at, p)];
+  if (changedSince(p, seen)) return false;
+  if (committedFile) put(p, null, was);
+  else changes.delete(p);
   draftSoon();
+  return true;
 }
 
 /**
  * Stages `text`, typed over `from` (the bytes edited), written as `from` was: a text box gives back LF line endings
- * and no byte order mark, so a file whose lines all end in CRLF keeps them, and one with a mark keeps it.
+ * and no byte order mark, so the lines that weren't changed keep their CRLF, and a file with a mark keeps it.
+ * `began`: what the text box began from. Where that isn't `from`'s text, the file was undone or somebody committed it
+ * meanwhile: a commit asks if it isn't at `began.base` now (movedUnder).
  */
-export async function stageText(at: string | undefined, p: string, text: string, from: Uint8Array): Promise<boolean> {
+export async function stageText(at: string | undefined, p: string, text: string, from: Uint8Array, began: Began): Promise<boolean> {
   const mine = ++edits;
   const was = new TextDecoder().decode(from);
-  const crlf = was.includes("\r\n") && !/(^|[^\r])\n/.test(was);
   const bom = from[0] === 0xef && from[1] === 0xbb && from[2] === 0xbf;
-  const bytes = enc((bom ? "\uFEFF" : "") + (crlf ? text.replace(/\r?\n/g, "\r\n") : text));
+  const bytes = enc((bom ? "\uFEFF" : "") + withEnds(was, text));
   const on = head;
   const baseOid = await oidAt(at, p);
+  const typedOn = began.was === was.replace(/\r\n?/g, "\n") ? baseOid : (began.base ?? null);
   // The file as it was is no change only where the head has it so, too, and is still the head once that is read.
   const base = at && (await isCommitted(p)) && (await oidAt(on, p)) === baseOid ? await repo.read(at, p) : undefined;
   if (mine !== edits) return false;
   if (on === head && base && same(base, bytes)) changes.delete(p);
-  else put(p, bytes, baseOid);
+  else put(p, bytes, typedOn);
   draftSoon();
   return true;
 }
@@ -324,24 +341,22 @@ export async function undo(p: string) {
   await render();
 }
 
-/** What Discard drops: the changes, and what is typed in those files and not done. An edit in any other file stays. */
-const dropped = () => ({ files: [...changes.keys()], typed: listOf(own.kept<KeptEdits>(editKey())).filter((k) => k.branch === branch && changes.has(k.path)) });
-
-function discard() {
-  edits++;
-  const { typed } = dropped();
-  changeEdits((all) => all.filter((k) => !typed.some((d) => isOf(d.branch, d.path)(k))));
-  changes = new Map();
-  message = "";
-  setEditing(false);
-  draftSoon();
-  void render();
-}
-
 export function askDiscard() {
-  const { files, typed } = dropped();
+  // As the question says it: what another window or device stages or types while it is open stays.
+  const files = new Map(changes);
+  const said = message;
+  const typed = listOf(own.kept<KeptEdits>(editKey())).filter((k) => k.branch === branch && files.has(k.path));
+  const discard = () => {
+    edits++;
+    changeEdits((all) => all.filter((k) => !typed.some((d) => isOf(d.branch, d.path)(k) && d.text === k.text)));
+    changes = new Map([...changes].filter(([p, data]) => !files.has(p) || !same(files.get(p), data)));
+    if (message === said) message = "";
+    setEditing(false);
+    draftSoon();
+    void render();
+  };
   const also = typed.length ? `, and what you typed in ${named([...new Set(typed.map((k) => k.path))])} and didn't finish` : "";
-  void confirm({ title: `Discard ${plural(files.length, "change")}?`, text: `Your changes and commit message are dropped${also}. This can't be undone.`, action: "Discard" }).then((yes) => yes && discard());
+  void confirm({ title: `Discard ${plural(files.size, "change")}?`, text: `Your changes and commit message are dropped${also}. This can't be undone.`, action: "Discard" }).then((yes) => yes && discard());
 }
 
 /** Who commits: the person's alone, as the next one would commit in their name. */
@@ -355,7 +370,7 @@ export let committing = false;
 export async function commit(at: string, typed?: { name: HTMLInputElement; email: HTMLInputElement }) {
   if (committing) return;
   if (going !== at) return say(`Not committed: you went to ${going} meanwhile.`);
-  const author = typed ? { name: typed.name.value.trim(), email: typed.email.value.trim() } : readAuthor();
+  const author = typed ? { name: plainIdent(typed.name.value.trim()), email: plainIdent(typed.email.value.trim()) } : readAuthor();
   if (!author?.name || !author.email) {
     (author?.name ? typed?.email : typed?.name)?.focus();
     return say("Add your name and email: git records them with each commit.");

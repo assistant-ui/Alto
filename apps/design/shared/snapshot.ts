@@ -2,7 +2,7 @@ import { asDrawn, type Design, type Layer, type Style } from "./model";
 import type { Shape } from "./vector";
 
 type Row = Omit<Layer, "style" | "children"> & { style: number; children: Row[] };
-export type Snapshot = Omit<Design, "boards"> & { boards: Row[]; styles: Style[]; paths: string[] };
+export type Snapshot = Omit<Design, "boards"> & { boards: Row[]; styles: Style[]; paths: string[]; /** The keys of each of `styles`, in order. Only what is sent to a page has it. */ order?: string[][] };
 
 // Intern geometry separately from paint so differently colored copies still share paths.
 function geometry(shape: Shape, map: (path: string) => string): Shape {
@@ -39,9 +39,13 @@ export function pack(doc: Design): Snapshot {
   return { ...doc, boards: doc.boards.map(row), styles, paths };
 }
 
+/** As the page gets it. What an open page is sent of a change doesn't keep the order of a style's keys. */
+export const sent = (page: Snapshot | Design) => "styles" in page ? { ...page, order: page.styles.map((style) => Object.keys(style)) } : page;
+
 export function unpack(page: Snapshot | Design): Design {
   if (!("styles" in page)) return asDrawn(page);
-  const { styles, paths, ...doc } = page;
+  const { styles: raw, paths, order, ...doc } = page;
+  const styles = order ? raw.map((style, i) => Object.fromEntries(order[i]!.map((key) => [key, style[key]!]))) : raw;
   function layer(n: Row): Layer {
     const result: Layer = { ...n, style: { ...styles[n.style] }, children: n.children.map(layer) };
     if (n.vector) result.vector = geometry(n.vector, (value) => value.startsWith("@") ? paths[Number(value.slice(1))]! : value);

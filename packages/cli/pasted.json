@@ -1,5 +1,5 @@
 {
-  "source": "assistant-ui/inbox packages/board-engine/src/nomos/packages/domain/src/pasted.ts",
-  "commit": "b1788da3e073be907e2b21743ce80879ad66cdb2",
-  "sha256": "5eec36d2f5ca6dd5709bb40a35c13645c2c426c247d401a4c73afe12885862f4"
+  "source": "assistant-ui/inbox packages/inbox-engine/src/nomos/packages/domain/src/pasted.ts",
+  "commit": "af5119734f728801c18cbb6025bdb669cc60c380",
+  "sha256": "2be27d39d22e11f7b6c166abc5a73f255ae2912ad3a907a0a250158791fb2c9a"
 }

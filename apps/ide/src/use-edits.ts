@@ -1,8 +1,9 @@
 // Per-file edits in IDE: debounced writes, exponential retry on lost answers, line-by-line conflict merging,
 // and handoff when a file is removed or unmade while the person typed in it.
 import { errorText } from "alto-ui/error-text";
-import { hunksOf } from "alto-ui/line-hunks";
+import { withEnds } from "alto-ui/line-hunks";
 import { mergeLines } from "alto-ui/merge-lines";
+import { behind } from "alto-ui/on-page-away";
 import { useRef, useState } from "react";
 import { StatewireSendError } from "statewire";
 import type { Stale } from "../backend/src/host";
@@ -14,27 +15,9 @@ export const refusal = (e: unknown) => (e instanceof StatewireSendError ? (e.fai
 /** What is typed in a file: over `base`, its text at `version`. `clash`: someone else changed the same lines since. `refused`: why the project didn't take it, in its words, until it does. */
 export type Edit = { text: string; base: string; version: string; clash?: boolean; refused?: string };
 
-const lines = (text: string) => text.split(/(?<=\n)/);
-/**
- * `typed` in a file that was `base`, with the file's line ends: a textarea makes each \r\n a \n. In a file with both, lines
- * that weren't changed keep theirs, and those changed together all end as the first of them did.
- */
-function withEnds(base: string, typed: string) {
-  if (!base.includes("\r\n")) return typed;
-  if (!/(?<!\r)\n/.test(base)) return typed.replaceAll("\n", "\r\n");
-  const [was, now] = [lines(base), lines(typed)];
-  let at = 0;
-  let out: string[] = [];
-  for (const { from, to, fromB, toB } of hunksOf(was.map((line) => line.replace("\r\n", "\n")), now)) {
-    const crlf = was.slice(0, Math.max(to > from ? from + 1 : from, 1)).findLast((line) => line.endsWith("\n"))?.endsWith("\r\n");
-    out = out.concat(was.slice(at, from), now.slice(fromB, toB).map((line) => (crlf ? line.replace("\n", "\r\n") : line)));
-    at = to;
-  }
-  return out.concat(was.slice(at)).join("");
-}
-
 export interface Writes {
-  write: (id: string, text: string, version: string) => Promise<{ version: string }>;
+  /** `n`: which of this page's writes it is; `after`: the one it goes right behind. */
+  write: (id: string, text: string, version: string, n: number, after?: number) => Promise<{ version: string }>;
   /** Writes go unanswered again, while they keep being tried; or none does any longer. Said once each. */
   late: (yes: boolean) => void;
   /** Someone else removed a file with text typed in it that the project never had. */
@@ -59,8 +42,9 @@ export function useEdits(project: Writes) {
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     /** Each file's writes, one after another: the next is over the text the last one left. */
     const sending = new Map<string, Promise<boolean>>();
-    /** The files with a write on its way, and the text it brings. */
-    const writing = new Map<string, string>();
+    /** The files with a write on its way, the text it brings, and its number. */
+    const writing = new Map<string, { text: string; n: number }>();
+    let count = 0;
     /** The texts of each file's writes whose answers were lost: the project may have one of them. */
     const unsure = new Map<string, Set<string>>();
     /** The files whose writes went unanswered more than once in a row. */
@@ -94,9 +78,10 @@ export function useEdits(project: Writes) {
           return true;
         }
         let version: string;
-        writing.set(id, edit.text);
+        const n = ++count;
+        writing.set(id, { text: edit.text, n });
         try {
-          ({ version } = await latest.current.write(id, edit.text, edit.version));
+          ({ version } = await latest.current.write(id, edit.text, edit.version, n));
         } catch (e) {
           writing.delete(id);
           if (!(e instanceof StatewireSendError && e.failure.fate === "rejected")) {
@@ -128,8 +113,9 @@ export function useEdits(project: Writes) {
           put(id, { text: both.text, base: theirs.text, version: theirs.version });
           continue;
         }
+        // One sent right behind this as the page left (leave) isn't answered yet: its text is still this page's own.
+        if (writing.get(id)?.n === n) unsure.delete(id);
         writing.delete(id);
-        unsure.delete(id);
         answered();
         const now = typed[id];
         // Unless more was typed meanwhile: that goes when its own time comes.
@@ -155,6 +141,22 @@ export function useEdits(project: Writes) {
       },
       /** Writes everything typed now. Whether the project took it all. */
       flush: async () => (await Promise.all(Object.keys(typed).map(send))).every(Boolean),
+      /** The page goes: what is typed is written, right behind a write of the same file that is on its way. */
+      leave() {
+        for (const [id, { text, version }] of Object.entries(typed)) {
+          const answer = behind(writing.get(id), text, (after) => {
+            writing.set(id, { text, n: ++count });
+            return latest.current.write(id, text, version, count, after);
+          });
+          if (answer) {
+            // For a page that is brought back: the project may have this text, too. If it says so, the typing is over it.
+            unsure.set(id, new Set(unsure.get(id)).add(text));
+            const took = ({ version }: { version: string }) => void (typed[id] && put(id, { text: typed[id].text, base: text, version }));
+            sending.set(id, sending.get(id)!.then(() => answer.then(took, () => {})).then(() => true));
+          }
+          void send(id);
+        }
+      },
       waiting: () => Object.keys(typed).length > 0,
       /** Whether a new file with something in it isn't in the project yet. */
       coming: () => [...coming.values()].some(({ text }) => text.trim()),
@@ -174,11 +176,17 @@ export function useEdits(project: Writes) {
         coming.delete(id);
         return text;
       },
-      /** Removes a file by `remove`, and what is typed in it. `text`: what the project has; with a write of this page's on its way, it will have that. */
-      async remove(id: string, text: string, remove: (text: string) => Promise<unknown>) {
+      /** What the person has seen of a file as Remove asks about it: its text, and those of this page's own it may have by the answer. */
+      seen: ({ id, text }: File) => [text, ...(unsure.get(id) ?? []), writing.get(id)?.text, typed[id]?.text].filter((own) => own !== undefined),
+      /**
+       * Removes a file by `remove`, and what is typed in it. `text`: what the project has; with a write of this page's on its way, it will have that.
+       * Where that isn't among the texts it was `seen` with, somebody else changed it while Remove asked: what was seen goes along, so it stays.
+       */
+      async remove(id: string, text: string, seen: string[], remove: (text: string) => Promise<unknown>) {
         removing.add(id);
+        const now = writing.get(id)?.text ?? text;
         try {
-          await remove(writing.get(id) ?? text);
+          await remove(seen.includes(now) ? now : seen[0]!);
         } finally {
           removing.delete(id);
         }

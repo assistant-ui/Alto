@@ -11,11 +11,14 @@ const parse = (text: string) => text.split("\n").map((line) => line.trim()).filt
  */
 export function VocabularyDialog({
   open,
+  canEdit,
   terms,
   onSave,
   onClose,
 }: {
   open: boolean;
+  /** False for a viewer, who only reads the list. */
+  canEdit: boolean;
   terms: readonly string[];
   /** `base`: the list `terms` was written from. */
   onSave: (terms: string[], base: readonly string[]) => Promise<unknown>;
@@ -66,6 +69,7 @@ export function VocabularyDialog({
         </DialogHeader>
         <Textarea
           value={text}
+          readOnly={!canEdit || state.saving}
           onChange={(event) => setText(event.target.value)}
           rows={10}
           spellCheck={false}
@@ -76,14 +80,16 @@ export function VocabularyDialog({
         <p className={cn("text-xs text-muted-foreground", (problem || state.error) && "text-destructive")} role={problem || state.error ? "alert" : undefined}>
           {problem ?? state.error ?? `${lines.length} of ${MAX_VOCABULARY_TERMS}`}
         </p>
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button onClick={save} disabled={!!problem || state.saving}>
-            Save
-          </Button>
-        </DialogFooter>
+        {canEdit && (
+          <DialogFooter>
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button onClick={save} disabled={!!problem || state.saving}>
+              {state.saving ? "Saving" : "Save"}
+            </Button>
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -7,5 +7,5 @@ import { unified } from "unified";
 import { addressed, bounded } from "./markdown-limits";
 import { answers } from "./within";
 
-const reader = unified().use(remarkParse).use(remarkGfm).use(remarkCjkFriendly).use(addressed).use(remarkRehype, { allowDangerousHtml: true }).use(bounded);
+const reader = unified().use(remarkParse).use(remarkGfm, { singleTilde: false }).use(remarkCjkFriendly).use(addressed).use(remarkRehype, { allowDangerousHtml: true }).use(bounded);
 answers((text: string) => reader.runSync(reader.parse(text)));

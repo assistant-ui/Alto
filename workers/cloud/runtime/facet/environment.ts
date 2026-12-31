@@ -250,6 +250,11 @@ function makeAlto(state) {
   });
   const { connections, github } = makeConnections(platform);
   const files = makeFiles(platform);
+  const acceptWebSocket = (ws, handlers) => {
+    const { message, close } = handlers ?? {};
+    if (typeof message !== "function" || (close !== undefined && typeof close !== "function")) throw new TypeError("env.alto.acceptWebSocket(ws, { message, close }) takes functions.");
+    state.accept(ws, { __proto__: null, message, close });
+  };
   return Object.freeze({
     /**
      * { app, user, roles }: the app's DID, the verified user this code acts
@@ -270,6 +275,17 @@ function makeAlto(state) {
     get instance() {
       if (!state.info) throw new Error("env.alto.instance is ready once the first request arrives.");
       return state.info.instance;
+    },
+    /**
+     * acceptWebSocket(ws, { message, close }): the server's end of a WebSocketPair, accepted while the request for it
+     * runs, in the place of ws.accept() and its listeners. message(data) hears each message, close(code, reason) once that
+     * it ended. Both run as the person who opened it, whose WebSocket closes as any does once they lose access or their
+     * token ends. Each message is an event of its own to the runtime, with a computing limit of its own, where those of
+     * ws.accept() add up. While one is open the object stays in memory, as with ws.accept(). Undefined where the host has
+     * none: then ws.accept().
+     */
+    get acceptWebSocket() {
+      return state.info?.sockets === true && typeof state.accept === "function" ? acceptWebSocket : undefined;
     },
     /** The version of this backend now running. */
     get version() {

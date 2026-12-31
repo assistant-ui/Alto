@@ -11,7 +11,7 @@
 // away, and with a thread's first its answers. recomment { id, text }, for its author, changes its words. react
 // { id, reaction }, for the owner and editors, gives it one of the kit's REACTIONS (alto-ui/file-rules), or takes the caller's back.
 //
-// The browser sends an edit per keystroke, so `changed` is raised once a second at most (index.ts). Its events live in
+// The browser sends an edit per keystroke, so `changed` is raised for those once a second at most (index.ts). Its events live in
 // the file's SQLite too (@alto-os/sdk/statewire's fileEvents), so a cursor resumes after the LiveWorker restarts or
 // upgrades. Hooks come from "react", which this package's build (apps/static-app.vite.ts) and scripts/app-stub.mjs read
 // as tap's react-shim, so a hook inside the resource below runs as tap's.
@@ -29,6 +29,8 @@ import { missingIn, strayField } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
 import { isOneLine, oneLine } from "alto-ui/one-line";
 import { GIVING, isSeen, type Named, type Seen } from "../../shared/named";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 /**
  * A page that has the file open now: `id` is the page's own name for itself (a tab), `user` the person it is open as
@@ -56,8 +58,6 @@ type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 /** The file's page, in its SQLite: a row per block, a row per file of its code, and one row for the title, the icon, the cover, the pin and the blocks' order. */
 export class Store {
   readonly #sql: Sql;
-  /** That one row as last kept, so typing in a block writes that block alone. */
-  #kept = "";
 
   constructor(sql: Sql) {
     this.#sql = sql;
@@ -141,10 +141,8 @@ export class Store {
       else this.#sql(`INSERT OR REPLACE INTO files (path, text) VALUES (?, ?)`, path, text);
     }
     const row = [page.title, page.icon, page.cover, Number(page.coverMotion), Number(page.pinned), page.parent, Number(page.details), JSON.stringify(page.tags), page.skill, page.created, page.author, JSON.stringify(page.look), JSON.stringify(page.order)];
-    const kept = JSON.stringify(row);
-    if (this.#kept === kept) return;
-    this.#sql(`INSERT OR REPLACE INTO page (id, title, icon, cover, motion, pinned, parent, details, tags, skill, created, author, look, ids) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ...row);
-    this.#kept = kept;
+    // As it is already, it isn't written: typing in a block writes that block alone.
+    this.#sql(`INSERT INTO page (id, title, icon, cover, motion, pinned, parent, details, tags, skill, created, author, look, ids) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET (title, icon, cover, motion, pinned, parent, details, tags, skill, created, author, look, ids) = (excluded.title, excluded.icon, excluded.cover, excluded.motion, excluded.pinned, excluded.parent, excluded.details, excluded.tags, excluded.skill, excluded.created, excluded.author, excluded.look, excluded.ids) WHERE (title, icon, cover, motion, pinned, parent, details, tags, skill, created, author, look, ids) IS NOT (excluded.title, excluded.icon, excluded.cover, excluded.motion, excluded.pinned, excluded.parent, excluded.details, excluded.tags, excluded.skill, excluded.created, excluded.author, excluded.look, excluded.ids)`, ...row);
   }
 }
 
@@ -155,6 +153,7 @@ interface PagesFile {
   events: FileEvents;
   /** Tells agents the page changed (`changed`), `by` whoever changed it. */
   changed(page: Page, by: StatewireHost.Caller): void;
+  atomic: Atomic;
 }
 
 /** What of the state goes to anybody but the owner: all but the file's names, which their page alone keeps in step. */
@@ -162,7 +161,7 @@ const OTHERS = readFilter([{ path: ["named"], rule: () => null }]);
 const filterOf: StatewireHost.FilterDecider = (_protocol, _key, attach) => ((attach.caller.claims as AltoClaims).roles.includes("owner") ? null : OTHERS);
 
 const PagesHost = resource((file: PagesFile) => {
-  const [state] = useStatewireState<State>(() => ({ ...file.page.read(), comments: file.page.comments(), peers: [], named: file.page.named() }));
+  const [state, ctl] = useStatewireState<State>(() => ({ ...file.page.read(), comments: file.page.comments(), peers: [], named: file.page.named() }));
   const [here] = useState(
     () =>
       new Here<Pick<Peer, "color" | "where">>((now) => {
@@ -185,7 +184,7 @@ const PagesHost = resource((file: PagesFile) => {
     });
   const detached = (attach: StatewireHost.Attach) => here.left(attach);
   const changed = useMcpEvent({
-    description: "The page or its comments changed, in a browser or by an agent. Once a second at most: read it again.",
+    description: "The page or its comments changed, in a browser or by an agent. Read it again.",
     payload: { type: "object", properties: { title: { type: "string" }, blocks: { type: "integer", description: "How many blocks it has now." } }, required: ["title", "blocks"] },
   });
   const { emit } = changed;
@@ -201,7 +200,7 @@ const PagesHost = resource((file: PagesFile) => {
     file.changed(state, by);
   }
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     edit(input: Edit) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors change the page.", { code: "forbidden" });
       let edit: Edit;
@@ -231,7 +230,8 @@ const PagesHost = resource((file: PagesFile) => {
         throw new StatewireReject((e as Error).message, { code: "invalid" });
       }
       const had = state.comments.find((c) => c.id === comment.id);
-      if (had && (had.author !== (this.caller.auth ?? "") || (["text", "parent", "block", "quote"] as const).some((k) => had[k] !== comment[k]))) throw new StatewireReject("That id is another comment's. Send a new one.", { code: "taken" });
+      // Sent again after a lost answer, unless it says something else. Once edited, its first words are gone and can't tell.
+      if (had && (had.author !== (this.caller.auth ?? "") || (["parent", "block", "quote"] as const).some((k) => had[k] !== comment[k]) || (!had.edited && had.text !== comment.text))) throw new StatewireReject("That id is another comment's. Send a new one.", { code: "taken" });
       // An agent's call says the session it came through, or the program behind it: a page's says neither.
       const claims = this.caller.claims as AltoClaims;
       const made = addComment(state.comments, comment, { author: this.caller.auth ?? "", agent: !!(claims.session ?? claims.client), at: Date.now() });
@@ -285,7 +285,7 @@ const PagesHost = resource((file: PagesFile) => {
       }
       return { comments: state.comments.length };
     },
-  });
+  }));
 
   /** An agent's edit goes only over what it read (unreadIn). Answers what is made of it; undefined where it is no edit, which the command says. */
   const asRead = (sent: unknown): Edit | undefined => {

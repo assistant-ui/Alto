@@ -5,6 +5,7 @@
 //
 // A file is forked on its host (POST /actor/<id>/_fork): a copy of its data, into the fork just
 // made once the person says yes to "Also fork your N files?", or from the Files app (alto.files.fork). The vault is never copied, nor who the file is shared with.
+import { named } from "alto-ui/named";
 import { appWithBundleId, getApp, listApps } from "../records/store";
 import type { AppSummary, InstalledApp } from "../records/model";
 import { backendApp } from "../../runtime/backend/app";
@@ -116,23 +117,32 @@ export async function forkFile(from: Pick<AppSummary, "id" | "bundleId">, liveWo
   });
 }
 
-/** Forks each of `files` into the fork `intoId`, one after another. Throws once all were tried, naming how many failed. */
+/** Forks each of `files` into the fork `intoId`, one after another. Throws once all were tried, naming how many failed and those whose answer was lost, which may be copied. */
 export async function forkFiles(fromId: string, files: OwnedFile[], intoId: string): Promise<void> {
   const [from, into] = await Promise.all([getApp(fromId), getApp(intoId)]);
   if (!from) throw new Error("The app is no longer installed.");
   let failed = 0;
   let last: unknown;
+  const unsure: string[] = [];
   for (const f of files) {
     try {
       const copy = await forkFile(from, f.id, intoId);
       // A home file still called what its app is: the fork's is called what the fork is. The name alone, so a no is fine.
       if (f.home && into && f.title === from.name) await driveChange({ op: "rename", auto: true, app: into.bundleId, id: copy.id, name: into.name }).catch(() => {});
     } catch (e) {
-      failed++;
-      last = e;
+      // The copy's own lost answer (forkStep), not one of the build sent before it: nothing is copied then.
+      if (e instanceof CloudError && e.code === "unsure") unsure.push(f.title);
+      else {
+        failed++;
+        last = e;
+      }
     }
   }
   // The fork may be open already, on a start page that lists its files: it lists them again.
   notifyLiveFilesChanged();
-  if (failed) throw new Error(`${failed === files.length ? "No file could be forked" : `${failed} of ${files.length} files couldn't be forked`}: ${last instanceof Error ? last.message : String(last)}`);
+  const said = [
+    failed && `${failed === files.length ? "No file could be forked" : `${failed} of ${files.length} files couldn't be forked`}: ${last instanceof Error ? last.message : String(last)}`,
+    unsure.length && `No answer came for ${named(unsure)}: ${unsure.length === 1 ? "it" : "they"} may be copied all the same. Look before you try again.`,
+  ].filter(Boolean);
+  if (said.length) throw new Error(said.join(" "));
 }

@@ -13,7 +13,7 @@ Nov 25, 2026, against codex-cli 0.142.5 (the one inside Codex.app).
 | Presence (working, waiting on you, idle) | From hooks | From the thread's status | Not applicable |
 | Leans on Codex internals | Hook schema and trust hashes (`hooks/list`, `config.toml` `hooks.state`) | The app-server protocol (`thread/*`, `turn/start`, `turn/steer`), `--remote`, WebSocket token auth | Desktop IPC frames and versions (`thread-follower-start-turn`), the control socket path, `codex queue` |
 | Breaks when | Hooks change (run `board install codex` again) | The app-server protocol changes (the one Codex's own TUI and IDE extension use) | The desktop app changes its private IPC |
-| Code to keep | Already there | About 450 lines (`src/codex-wake.ts`, `src/codex-app-server.ts`) and their tests | About 1,150 lines of Codex code in five files |
+| Code to keep | Already there | About 450 lines (`src/codex-wake.ts`, `src/codex-app-server.ts`) | About 1,150 lines of Codex code in five files |
 
 ## What agentdoc does
 

@@ -3,6 +3,7 @@
 import { Button, confirm, Textarea } from "alto-ui";
 import { DiffRows, LineCounts, patchLines, tally, type DiffLine } from "alto-ui/diff";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { History } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
@@ -11,7 +12,7 @@ import { MAX_NOTE } from "../shared/limits";
 import type { Proposal } from "../backend/src/schema";
 import { Constraints } from "./constraints";
 import { render } from "./markdown";
-import { call, Colophon, go, Header, isOwner, Link, post, Quiet, Screen, Time } from "./page";
+import { call, Colophon, decider, go, Header, isOwner, Link, post, Quiet, Screen, Time } from "./page";
 import { blueprintShown, pageOf, type Asking, type BlueprintShown, type Summary, type View } from "./routes";
 import { clearAsk, currentShown, thisVisit, patch, setShown, show } from "./state";
 import { TooLong } from "./too-long";
@@ -19,20 +20,21 @@ import { TooLong } from "./too-long";
 /** What the change in front is, and where it stands, for the review bar's kicker. */
 function whatOf(p: Proposal): string {
   if (p.edit) {
-    if (p.status === "applied") return `Edit, version ${p.version}, in effect: look at it`;
-    if (p.status === "returned") return `Edit, version ${p.version}: sent back to ${p.by} with your comment`;
-    if (p.status === "acknowledged") return `Edit, version ${p.version}: you said it looks good`;
+    if (p.status === "applied") return `Edit, version ${p.version}, in effect: waits for ${decider()}`;
+    if (p.status === "returned") return `Edit, version ${p.version}: sent back to ${p.by} with a comment`;
+    if (p.status === "acknowledged") return `Edit, version ${p.version}: ${decider()} said it looks good`;
     return `Edit, version ${p.version}, ${p.status}`;
   }
-  if (p.status === "returned") return `Proposal: sent back to ${p.by} with your comment`;
+  if (p.status === "returned") return `Proposal: sent back to ${p.by} with a comment`;
   if (p.status !== "pending") return `Proposal, ${p.status}`;
-  if (p.kind === "constraint") return p.target === undefined ? "New constraint: waits for you" : p.text ? "Constraint change: waits for you" : "Constraint removal: waits for you";
-  if (!p.text) return "Removal: waits for you";
-  if (p.base === 0) return "New philosophy: waits for you";
-  return "Philosophy change: waits for you";
+  if (p.kind === "constraint") return p.target === undefined ? `New constraint: waits for ${decider()}` : p.text ? `Constraint change: waits for ${decider()}` : `Constraint removal: waits for ${decider()}`;
+  if (!p.text) return `Removal: waits for ${decider()}`;
+  if (p.base === 0) return `New philosophy: waits for ${decider()}`;
+  return `Philosophy change: waits for ${decider()}`;
 }
 
-const kindLine = (kind: "philosophy" | "spec" | undefined) => (kind === "philosophy" ? "A philosophy: only you change it." : "A spec: agents edit it, and you look at each change.");
+const kindLine = (kind: "philosophy" | "spec" | undefined) =>
+  kind === "philosophy" ? `A philosophy: only ${isOwner() ? "you change" : "the owner changes"} it.` : `A spec: agents edit it, and ${isOwner() ? "you look" : "the owner looks"} at each change.`;
 
 /** The change that waits after `id` in the order you go through them (`was`), as `now` has them; else the first. */
 function nextOf(was: Summary[], now: Summary[], id: number): Summary | undefined {
@@ -151,7 +153,7 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
       return (
         <div className={sheet}>
           <div>
-            <p className={kicker}>{here.length === 1 ? "A change waits for you" : `${here.length}${data.waitingMore ? "+" : ""} changes wait for you`}</p>
+            <p className={kicker}>{here.length === 1 ? `A change waits for ${decider()}` : `${here.length}${data.waitingMore ? "+" : ""} changes wait for ${decider()}`}</p>
             <p>{first.reason}</p>
           </div>
           <div>
@@ -180,6 +182,12 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
   const next = at >= 0 ? (nextOf(rows, rows, p.id) ?? nextOf(waiting, waiting, p.id)) : undefined;
   const fresh = p.base === 0 && p.status === "pending" && p.kind !== "constraint";
   const conflict = front.conflict && !fresh;
+  const decides = isOwner() && p.status === "pending";
+  // A constraint's proposal conflicts only once that constraint is gone.
+  const conflictLine =
+    p.kind === "constraint"
+      ? `The constraint it changes is gone.${decides ? " Reject it." : ""}`
+      : `Written against version ${p.base}, and a newer version changed the same lines. ${decides ? "Send it back for a rewrite." : "It needs a rewrite first."}`;
   const { add, del } = tally(lines);
   const hunks = lines.filter((l) => l.kind === "hunk").length;
   const said = front.notes.filter((n) => n.kind === "comment" || n.kind === "reply" || (n.kind === "revised" && n.revision > 1));
@@ -234,17 +242,17 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
         </p>
         {front.since && (
           <p className="mt-1.5 text-sm">
-            {s.whole ? "The whole change. " : `New since you last looked, at revision ${front.seen}: only what changed since. `}
+            {s.whole ? "The whole change. " : `New since ${decider()} last looked, at revision ${front.seen}: only what changed since. `}
             <button type="button" className="underline underline-offset-2" onClick={() => patch({ whole: !s.whole })}>
               {s.whole ? "Only what's new" : "The whole change"}
             </button>
           </p>
         )}
-        {!front.since && p.edit && front.seen > 0 && front.seen < p.revision && <p className="mt-1.5 text-sm">{`Revision ${p.revision}: only what it changed since you sent it back.`}</p>}
-        {conflict && <p className="mt-1.5 text-sm text-destructive">{`Written against version ${p.base}, and a newer version changed the same lines. Send it back for a rewrite.`}</p>}
+        {!front.since && p.edit && front.seen > 0 && front.seen < p.revision && <p className="mt-1.5 text-sm">{`Revision ${p.revision}: only what it changed since it was sent back.`}</p>}
+        {conflict && <p className="mt-1.5 text-sm text-destructive">{conflictLine}</p>}
         {said.slice(-3).map((n, i) => (
           <p key={i} className="mt-1.5 text-muted-foreground">
-            <span className="font-medium text-foreground">{n.who === "owner" ? "You" : n.by}</span>
+            <span className="font-medium text-foreground">{n.who === "owner" && isOwner() ? "You" : n.by}</span>
             {`: ${n.kind === "revised" ? `revised: ${n.text ?? ""}` : (n.text ?? "")}`}
           </p>
         ))}
@@ -256,7 +264,7 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
             </button>
           </p>
         )}
-        {failed && <p className="mt-1.5 text-sm text-destructive">{failed}</p>}
+        {failed && <ErrorLine className="mt-1.5 text-sm">{failed}</ErrorLine>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         {field ? <AskForm p={p} field={field} busy={busy} /> : buttons.length > 0 && <div className="flex flex-wrap gap-2 max-sm:w-full">{buttons}</div>}
@@ -325,7 +333,7 @@ export function BlueprintScreen({ s }: { s: BlueprintShown }) {
           <Colophon>
             {data.removed ? "Removed " : `${kindLine(data.blueprint?.kind)} Version ${data.blueprint?.version ?? 0}, `}
             {data.blueprint && <Time at={data.blueprint.updated} />}
-            {returned.length > 0 && ` · ${returned.length === 1 ? "1 change went" : `${returned.length} changes went`} back with your comment`}
+            {returned.length > 0 && ` · ${returned.length === 1 ? "1 change went" : `${returned.length} changes went`} back with a comment`}
             {!!data.reviews && " · "}
             {!!data.reviews && (
               <Link to="/r" className="underline underline-offset-2">

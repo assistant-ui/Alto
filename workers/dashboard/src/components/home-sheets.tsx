@@ -3,14 +3,14 @@ import { useRef, useState } from "react";
 import { folderPicture, type FolderLook } from "alto-ui/folder";
 import { FileName } from "./file-name";
 import { IconButton, ghostButton } from "./button";
-import { Dialog, dialogActions, STILL_ON, useHeld } from "./dialog";
+import { Dialog, dialogActions, useHeld } from "./dialog";
 import { AppIcon } from "./app-icon";
 import { Icon } from "./icon";
 import { Skeleton } from "./skeleton-reveal";
 import { WIDGET_SLOT } from "../files/browser/file-widgets";
 import type { HomeDrag } from "../shell/home/use-home-drag";
 import { chooses } from "alto-ui/marquee";
-import { appFieldError, appGrid, homeGridCells, iconLift, noticeLine, sheetLook, widgetCard } from "./looks";
+import { appFieldError, appGrid, homeGridCells, iconLift, sheetLook, widgetCard } from "./looks";
 
 
 
@@ -386,6 +386,7 @@ export function ConfirmDialog({
       role="alertdialog"
       dismissOnBackdrop
       busy={held}
+      running={running}
       onClose={onClose}
       heading={title}
       description={typeof text === "string" ? <p>{text}</p> : <ul className="m-0 pl-4 flex flex-col gap-1.5 list-disc">{text.map((point) => <li key={point}>{point}</li>)}</ul>}
@@ -410,19 +411,14 @@ export function ConfirmDialog({
           </button>
         </>
       }
-    >
-      {running && !held && (
-        <p className={noticeLine} role="status">
-          {STILL_ON}
-        </p>
-      )}
-    </Dialog>
+    />
   );
 }
 
 /** Open by URL, in Home's Add menu. */
-export function AddAppSheet({ onClose, onSubmit }: { onClose: () => void; onSubmit: (value: string) => Promise<void> }) {
+export function AddAppSheet({ onClose, onSubmit }: { onClose: () => void; onSubmit: (value: string, closed: AbortSignal) => Promise<void> }) {
   const copy = OPEN_BY_URL;
+  const [closed] = useState(() => new AbortController());
   const dialog = useRef<HTMLDialogElement>(null);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -445,7 +441,10 @@ export function AddAppSheet({ onClose, onSubmit }: { onClose: () => void; onSubm
       ref={dialog}
       className={sheetLook}
       dismissOnBackdrop
-      onClose={onClose}
+      onClose={() => {
+        closed.abort();
+        onClose();
+      }}
       heading={copy.heading}
       description={<p>{copy.description}</p>}
     >
@@ -455,7 +454,7 @@ export function AddAppSheet({ onClose, onSubmit }: { onClose: () => void; onSubm
           if (busy || !value.trim()) return;
           setBusy(true);
           setError(null);
-          onSubmit(value.trim()).then(
+          onSubmit(value.trim(), closed.signal).then(
             () => dialog.current?.close(),
             (err: unknown) => fail(err instanceof Error ? err.message : String(err)),
           );

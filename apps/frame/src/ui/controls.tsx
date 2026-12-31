@@ -129,7 +129,7 @@ export function NumberField({
 
   return (
     <label className="flex h-7 min-w-0 items-center rounded-md bg-field text-[11px] focus-within:outline-2 focus-within:outline-mark hover:outline hover:outline-line has-disabled:pointer-events-none">
-      <span onPointerDown={scrub} className="flex h-full w-6 shrink-0 cursor-ew-resize items-center justify-center text-dim select-none" aria-hidden="true">
+      <span onPointerDown={scrub} className="flex h-full w-6 shrink-0 cursor-ew-resize touch-pan-y items-center justify-center text-dim select-none" aria-hidden="true">
         {short}
       </span>
       <input

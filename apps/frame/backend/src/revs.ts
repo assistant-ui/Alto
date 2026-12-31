@@ -68,3 +68,9 @@ export function revsAfter(before: Nodes, now: Nodes, ops: readonly (Op & { rev?:
   }
   return Object.fromEntries([...read].filter((id) => Object.hasOwn(now, id)).slice(0, MOST).map((id) => [id, revOf(now[id]!)]));
 }
+
+/** The layers a batch set or made that aren't there `now`, though it deletes none of them: gone before it, or a group with nothing in it. */
+export function missingAfter(now: Nodes, ops: readonly Op[]): string[] {
+  const deleted = new Set(ops.flatMap((op) => (op.type === "delete" ? [op.id] : [])));
+  return [...new Set(ops.map((op) => (op.type === "create" ? op.node.id : op.id)))].filter((id) => !deleted.has(id) && !Object.hasOwn(now, id));
+}

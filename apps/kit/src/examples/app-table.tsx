@@ -1,5 +1,5 @@
 import { DataTable, type AnyIcon } from "alto-ui/kit";
-import { AigatewayMark, ArtifactsMark, BakeoffMark, BaselineMark, BlueprintsMark, BoardMark, BraindumpMark, CalendarMark, CanvasMark, ChatMark, CodeMark, CommunityMark, DesignMark, DrawMark, ExamplesMark, FilesMark, ForgeMark, FrameMark, HarvestMark, ImagesMark, InboxMark, LibraryMark, LightboxMark, MailMark, MarkdownMark, MintMark, PagesMark, PreviewMark, PrsummaryMark, RegistryMark, RiffMark, ShiplogMark, ShortcutsMark, SlidesMark, StickiesMark, TictactoeMark, TracehubMark, TracelakeMark } from "alto-ui/kit/app-marks";
+import { AigatewayMark, ArtifactsMark, BakeoffMark, BaselineMark, BlueprintsMark, BraindumpMark, CalendarMark, CanvasMark, ChatMark, CodeMark, CommunityMark, DesignMark, DrawMark, ExamplesMark, FilesMark, ForgeMark, FrameMark, HarvestMark, ImagesMark, InboxMark, LibraryMark, LightboxMark, MailMark, MarkdownMark, MintMark, PagesMark, PreviewMark, PrsummaryMark, RegistryMark, RiffMark, ShiplogMark, ShortcutsMark, SlidesMark, StickiesMark, TictactoeMark, TracehubMark, TracelakeMark } from "alto-ui/kit/app-marks";
 
 type App = { id: string; icon: AnyIcon; about: string; kind: string; by: string; needs?: string };
 
@@ -13,7 +13,7 @@ const APPS: App[] = [
   { id: "Library", icon: LibraryMark, about: "Files, folders and apps", kind: "Files", by: "alto-os.com" },
   { id: "Lightbox", icon: LightboxMark, about: "Feedback on every screen", kind: "Coding", by: "alto-os.com" },
   { id: "Forge", icon: ForgeMark, about: "Git repositories", kind: "Coding", by: "alto-os.com" },
-  { id: "Board", icon: BoardMark, about: "Tasks for coding agents", kind: "Planning", by: "assistant-ui" },
+  { id: "Inbox", icon: InboxMark, about: "What your agents need from you", kind: "Planning", by: "assistant-ui" },
   { id: "Harvest", icon: HarvestMark, about: "Ideas and feedback", kind: "Planning", by: "alto-os.com" },
   { id: "PR Summaries", icon: PrsummaryMark, about: "Pull requests on a page", kind: "Coding", by: "assistant-ui", needs: "GitHub, Anthropic key" },
   { id: "Bakeoff", icon: BakeoffMark, about: "Coding agents, tried out", kind: "Agents", by: "alto-os.com" },
@@ -33,7 +33,6 @@ const APPS: App[] = [
   { id: "Mail", icon: MailMark, about: "Your Gmail", kind: "Communication", by: "alto-os.com" },
   { id: "Baseline", icon: BaselineMark, about: "Shared notes", kind: "Planning", by: "alto-os.com" },
   { id: "Stickies", icon: StickiesMark, about: "Sticky notes on a board", kind: "Planning", by: "alto-os.com" },
-  { id: "Inbox", icon: InboxMark, about: "Threads with agents", kind: "Agents", by: "alto-os.com", needs: "Sign-in" },
   { id: "Community", icon: CommunityMark, about: "Channels and messages", kind: "Communication", by: "alto-os.com", needs: "Sign-in" },
   { id: "Tic-tac-toe", icon: TictactoeMark, about: "A game with your agent", kind: "Agents", by: "alto-os.com" },
   { id: "Artifacts", icon: ArtifactsMark, about: "What your agents made", kind: "Agents", by: "alto-os.com" },

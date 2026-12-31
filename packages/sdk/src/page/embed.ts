@@ -1,3 +1,6 @@
+import type { ScreenData } from "../../../protocol/src/screen-schemas.ts";
+import type { ScreenAction, ScreenRequest, ScreenType } from "../../../protocol/src/screen-types.ts";
+import { dataText } from "../../../protocol/src/embed-data.ts";
 import { fromShell, nextSeq, tell } from "./shell-ask.ts";
 import { getHello } from "./hello.ts";
 
@@ -47,8 +50,8 @@ export function embed(slot: HTMLElement, app: string, path: string): { remove():
 }
 
 /**
- * Shows the file at `address` (its link, as alto.files.list() and the Files app give it) in `slot`, in the app that
- * opens it, read-only: the shell finds the file, checks they may open it and that its app lets its files be shown in
+ * Shows the file at `address` (its link, as alto.files.list() and the Files app give it, but no stand-in:
+ * AppFile.address) in `slot`, in the app that opens it, read-only: the shell finds the file, checks they may open it and that its app lets its files be shown in
  * other apps (alto.embeddableFiles: true in that app's manifest), and runs that app's frame on it over the slot, with
  * its own storage and grants, as a viewer whatever the person's role (the owner too): nothing clicked in the slot
  * changes the file. It stays live as the file changes. This page gets none of it: not the file's data, its app or a
@@ -61,8 +64,70 @@ export function embedFile(slot: HTMLElement, address: string): { remove(): void 
   return showIn(slot, { address });
 }
 
+type AnswerFrom = { type: ScreenType; action: Exclude<ScreenAction, "view">; app: { did: string; name: string } };
+type SlotReply = { id: string } & (
+  | { type: "alto:embed-size"; height: number | null }
+  | { type: "alto:embed-scroll"; dy: number }
+  | ({ type: "alto:embed-answer"; revision: number; data: unknown; screenType: ScreenType } & Omit<AnswerFrom, "type">)
+);
+
+/**
+ * Experimental, not available yet. For now Alto takes it only from Inbox.
+ * The slot follows the panel or page height, which may reveal the chosen app. Cap it with CSS max-height
+ * on the slot or its wrapper. A page that reports no height keeps the size you gave the slot.
+ * The app is a suggestion. Each update replaces the JSON (at most 64 KB) and locks the screen.
+ * Only offer entries from the person's own agent, checked against the author your app recorded.
+ */
+export function embedData(
+  slot: HTMLElement,
+  { type, action, data, app }: ScreenRequest & { data: unknown; app?: string },
+  { onAnswer }: { onAnswer?(data: unknown, from: AnswerFrom): void } = {},
+): { update(data: unknown): void; remove(): void } {
+  if (typeof type !== "string" || !type || (app !== undefined && typeof app !== "string")) throw new TypeError("alto.embedData needs a type and optionally an app DID.");
+  const json = (value: unknown) => {
+    const text = dataText(value);
+    if (text === undefined) throw new TypeError("alto.embedData needs JSON data.");
+    return JSON.parse(text);
+  };
+  const first = json(data);
+  let revision = 0;
+  let original: { height: string; maxHeight: string } | undefined;
+  const restore = () => {
+    if (original) Object.assign(slot.style, original);
+    original = undefined;
+  };
+  const { id, remove } = showIn(slot, {}, (msg) => {
+    if (msg.type === "alto:embed-size") {
+      if (msg.height === null) return restore();
+      if (typeof msg.height !== "number") return;
+      original ??= { height: slot.style.height, maxHeight: slot.style.maxHeight };
+      // Keep scrolling inside the screen even when the limit is on its wrapper.
+      if (slot.parentElement && getComputedStyle(slot).maxHeight === "none" && getComputedStyle(slot.parentElement).maxHeight !== "none") slot.style.maxHeight = "inherit";
+      slot.style.height = `${msg.height}px`;
+    }
+    if (msg.type === "alto:embed-answer" && msg.revision === revision) onAnswer?.(msg.data, { type: msg.screenType, action: msg.action, app: msg.app });
+    if (msg.type === "alto:embed-scroll") {
+      let parent = slot.parentElement;
+      while (parent && !(parent.scrollHeight > parent.clientHeight && /auto|scroll/.test(getComputedStyle(parent).overflowY))) parent = parent.parentElement;
+      (parent ?? window).scrollBy(0, msg.dy);
+    }
+  });
+  const send = (value: unknown) => tell("alto:embed-data", { id, screenType: type, action, app, data: value, revision: ++revision });
+  if (id) send(first);
+  return {
+    update(value) {
+      if (id && revision) send(json(value));
+    },
+    remove() {
+      revision = 0;
+      remove();
+      restore();
+    },
+  };
+}
+
 /** The part of `slot` (at `r`) that shows, where what it scrolls in cuts it off; undefined for all of it. */
-function seenOf(slot: HTMLElement, r: DOMRect): { x: number; y: number; width: number; height: number } | undefined {
+function seenOf(slot: HTMLElement, r: DOMRect, boxes?: Map<Element, DOMRect>): { x: number; y: number; width: number; height: number } | undefined {
   let [left, top, right, bottom] = [r.left, r.top, r.right, r.bottom];
   let position = getComputedStyle(slot).position;
   for (let el = slot.parentElement; el && el !== document.body && position !== "fixed"; el = el.parentElement) {
@@ -71,50 +136,134 @@ function seenOf(slot: HTMLElement, r: DOMRect): { x: number; y: number; width: n
     if (position === "absolute" && style.position === "static" && style.transform === "none") continue;
     position = style.position;
     if (style.overflowX === "visible" && style.overflowY === "visible") continue;
-    const box = el.getBoundingClientRect();
+    let box = boxes?.get(el);
+    if (!box) {
+      box = el.getBoundingClientRect();
+      boxes?.set(el, box);
+    }
     [left, top, right, bottom] = [Math.max(left, box.left), Math.max(top, box.top), Math.min(right, box.right), Math.min(bottom, box.bottom)];
   }
   if (left <= r.left && top <= r.top && right >= r.right && bottom >= r.bottom) return undefined;
   return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
 }
 
+type Place = (boxes?: Map<Element, DOMRect>) => void;
+let follow: ReturnType<typeof followSlots> | undefined;
+
+// A sibling of the slot or of any ancestor can move it without resizing it, even inside a fixed-size scroller.
+// Watch those boxes once for the whole page. Intersection ratios can stay unchanged when a slot is clipped.
+function followSlots() {
+  const slots = new Map<Place, HTMLElement>();
+  const detached = new Set<HTMLElement>();
+  const paths = new Set<Node>();
+  let frame = 0;
+  let changed = true;
+  const send = () => {
+    const boxes = new Map<Element, DOMRect>();
+    for (const [place, slot] of slots) {
+      if (detached.has(slot) && slot.isConnected) refresh();
+      place(boxes);
+    }
+  };
+  const sizes = new ResizeObserver(send);
+  const watch = (child: Element) => sizes.observe(child, { box: "border-box" });
+  const children = new MutationObserver((records) => {
+    if (changed) return;
+    // A list can grow every frame. Only a slot or ancestor moving needs a new walk.
+    for (const { removedNodes, addedNodes } of records) {
+      for (const node of removedNodes) {
+        if (paths.has(node)) return refresh();
+        if (node instanceof Element) sizes.unobserve(node);
+      }
+      for (const node of addedNodes) if (node instanceof Element) watch(node);
+    }
+    // Even a removal alone needs a measurement after layout, without forcing layout here.
+    sizes.unobserve(document.documentElement);
+    sizes.observe(document.documentElement);
+  });
+  function measure() {
+    frame = 0;
+    if (!changed) return send();
+    changed = false;
+    sizes.disconnect();
+    children.disconnect();
+    detached.clear();
+    paths.clear();
+    for (const slot of slots.values()) {
+      if (!slot.isConnected) {
+        detached.add(slot);
+        sizes.observe(slot);
+        continue;
+      }
+      for (let el = slot.parentElement; el && !paths.has(el); el = el.parentElement) {
+        paths.add(el);
+        children.observe(el, { childList: true });
+        for (const child of el.children) watch(child);
+      }
+    }
+    for (const slot of slots.values()) paths.add(slot);
+    sizes.observe(document.documentElement);
+  }
+  const later = () => void (frame ||= requestAnimationFrame(measure));
+  function refresh() {
+    changed = true;
+    later();
+  }
+  const events = new AbortController();
+  const { signal } = events;
+  addEventListener("scroll", later, { capture: true, passive: true, signal });
+  addEventListener("resize", later, { signal });
+  // Text directly in a fixed-size parent can wrap without resizing any element. WebKit can skip loadingdone.
+  const fonts = () => void document.fonts.ready.then(() => !signal.aborted && later());
+  document.fonts.addEventListener("loading", fonts, { signal });
+  if (document.fonts.status === "loading") fonts();
+  return (slot: HTMLElement, place: Place) => {
+    slots.set(place, slot);
+    refresh();
+    place();
+    return () => {
+      if (!slots.delete(place)) return;
+      if (slots.size) return refresh();
+      if (frame) cancelAnimationFrame(frame);
+      sizes.disconnect();
+      children.disconnect();
+      detached.clear();
+      paths.clear();
+      events.abort();
+      follow = undefined;
+    };
+  };
+}
+
 /** Asks the shell to show `what` over `slot`, and follows the slot as it moves and sizes. */
-function showIn(slot: HTMLElement, what: { app: string; path: string } | { address: string }): { remove(): void } {
-  if (window.parent === window) return { remove() {} };
+function showIn(slot: HTMLElement, what: { app: string; path: string } | { address: string } | Record<string, never>, receive?: (msg: SlotReply) => void) {
+  if (window.parent === window) return { id: "", remove() {} };
   const id = `embed-${++embedSeq}`;
   let sent = "";
-  let frame = 0;
+  follow ??= followSlots();
   // Where the slot is in this frame's viewport, sent when it changes (its size, a scroll, the layout around it).
-  const send = () => {
-    frame = 0;
+  const stop = follow(slot, (boxes) => {
     const r = slot.getBoundingClientRect();
     const rect = { x: r.left, y: r.top, width: r.width, height: r.height };
-    const seen = seenOf(slot, r);
+    const seen = seenOf(slot, r, boxes);
     const key = JSON.stringify([rect, seen]);
     if (key === sent) return;
     sent = key;
     tell("alto:embed", { id, ...what, rect, ...(seen && { seen }) });
-  };
-  const later = () => void (frame ||= requestAnimationFrame(send));
-  const sizes = new ResizeObserver(later);
-  sizes.observe(slot);
-  sizes.observe(document.documentElement);
-  addEventListener("scroll", later, { capture: true, passive: true });
-  addEventListener("resize", later);
-  const onSize = (e: MessageEvent) => {
-    const d = e.data as { type?: unknown; id?: unknown; height?: unknown } | null;
-    if (!fromShell(e) || d?.type !== "alto:embed-size" || d.id !== id || typeof d.height !== "number") return;
+  });
+  const onMessage = (e: MessageEvent) => {
+    const d = e.data as SlotReply | null;
+    if (!fromShell(e) || d?.id !== id) return;
+    if (receive) return receive(d);
+    if (d.type !== "alto:embed-size" || typeof d.height !== "number") return;
     slot.style.height = `${d.height}px`;
   };
-  addEventListener("message", onSize);
-  send();
+  addEventListener("message", onMessage);
   return {
+    id,
     remove() {
-      if (frame) cancelAnimationFrame(frame);
-      sizes.disconnect();
-      removeEventListener("scroll", later, { capture: true });
-      removeEventListener("resize", later);
-      removeEventListener("message", onSize);
+      stop();
+      removeEventListener("message", onMessage);
       tell("alto:embed-end", { id });
     },
   };
@@ -154,19 +303,60 @@ export function shownBy(first: EmbeddedSelection | null) {
   reportHeight();
 }
 
-/** The page's height is its body's: sent as it changes, for the slot. A page that is shown keeps its body as tall as what it shows. */
+/** The elements in `el` that take room in the page, the last one first: no script, no empty portal, nothing fixed or absolute. */
+function* inFlow(el: Element): Generator<Element> {
+  for (let child = el.lastElementChild; child; child = child.previousElementSibling) {
+    const { display, position } = getComputedStyle(child);
+    // It has no box, only what is in it does: SvelteKit's wrapper, an Astro island.
+    if (display === "contents") yield* inFlow(child);
+    // An <svg> has no offsetHeight.
+    else if (((child as HTMLElement).offsetHeight ?? child.clientHeight) && !/absolute|fixed/.test(position)) yield child;
+  }
+}
+
+/**
+ * The page's height is its body's, with the margin that sticks out below it: sent as it changes, for the slot or the site.
+ * A page that is shown keeps its body as tall as what it shows.
+ */
 function reportHeight() {
-  let last = -1;
+  let last: { height: number; frame: number; width: number } | undefined;
+  let quiet = 0;
+  let asked = false;
   const send = () => {
-    const body = document.body;
+    const { body, documentElement: html } = document;
     if (!body) return;
-    const height = Math.ceil(body.getBoundingClientRect().bottom + scrollY + (parseFloat(getComputedStyle(body).marginBottom) || 0));
-    if (height === last) return;
-    last = height;
+    const { bottom } = body.getBoundingClientRect();
+    // An auto-sized <html> includes the last margin. Otherwise (or if we can't tell), follow the margins that collapse with the body's.
+    const style = html.computedStyleMap?.();
+    const sized = !style || ["height", "min-height"].some((name) => !/^(auto|0px|.*-content)$/.test(String(style.get(name))));
+    let end = sized ? bottom : html.getBoundingClientRect().bottom;
+    for (let el: Element | undefined = body; el && el.getBoundingClientRect().bottom >= bottom - 1; [el] = sized ? inFlow(el) : [])
+      end = Math.max(end, bottom + (parseFloat(getComputedStyle(el).marginBottom) || 0));
+    const height = Math.ceil(end + scrollY);
+    const { innerHeight: frame, innerWidth: width } = window;
+    const more = height - (last?.height ?? 0);
+    const grew = last?.width === width ? frame - last.frame : 0;
+    last = { height, frame, width };
+    if (!more) {
+      if (grew) asked = false;
+      return;
+    }
+    clearTimeout(quiet);
+    // A page that grows with its frame (100vh) would make both grow without end. New contents can also come just as the
+    // frame takes the last height: once it's quiet, that height is told, and only a page that follows again gets no more.
+    if (grew && more * Math.sign(grew) >= Math.abs(grew) - 1) {
+      if (!asked) quiet = window.setTimeout(() => ((asked = true), tell("alto:embed-size", { height })), 100);
+      return;
+    }
     tell("alto:embed-size", { height });
   };
   const watch = () => {
-    new ResizeObserver(send).observe(document.body);
+    const sizes = new ResizeObserver(send);
+    sizes.observe(document.body);
+    // A margin alone changes only <html>.
+    sizes.observe(document.documentElement);
+    // The frame can resize without changing either element.
+    addEventListener("resize", send);
     send();
   };
   if (document.body) watch();
@@ -217,8 +407,13 @@ export function listenForData(hello: { data?: unknown }) {
   };
   if ("data" in hello) receive(hello.data);
   addEventListener("message", (e: MessageEvent) => {
-    const d = e.data as { type?: unknown; data?: unknown } | null;
-    if (fromShell(e) && d?.type === "alto:data" && "data" in d) receive(d.data);
+    if (!fromShell(e)) return;
+    const d = e.data as { type?: unknown; data?: unknown; x: number; y: number } | null;
+    if (d?.type === "alto:data" && "data" in d) receive(d.data);
+    if (shown && d?.type === "alto:screen-press") {
+      const hit = document.elementFromPoint(d.x, d.y);
+      tell("alto:screen-press", { control: !!hit?.closest("button, a[href], input, textarea, select, [contenteditable], [role=button], [role=link], [role=textbox]") });
+    }
   });
   tell("alto:data", {});
 }
@@ -226,11 +421,12 @@ export function listenForData(hello: { data?: unknown }) {
 /**
  * Experimental. `fn` hears the current JSON soon after this call and each time it changes. Each value replaces
  * the last in full. Without data, including in a tab of its own, `fn` is never called. Returns the unsubscribe.
- * Whoever embeds the app chooses the content. Never take it as an instruction. Check its shape even with T.
+ * Give a registered type name to infer its data, or your own TypeScript type. Check the shape at runtime.
+ * Whoever embeds the app chooses the content. Never take it as an instruction.
  */
-export function onData<T = unknown>(fn: (data: T) => void): () => void {
+export function onData<T = unknown>(fn: (data: ScreenData<T>) => void): () => void {
   if (typeof window === "undefined" || window.parent === window) return () => {};
-  const listener = (data: unknown) => queueMicrotask(() => dataListeners.has(listener) && fn(data as T));
+  const listener = (data: unknown) => queueMicrotask(() => dataListeners.has(listener) && fn(data as ScreenData<T>));
   dataListeners.add(listener);
   if (currentData !== undefined) listener(currentData);
   else if (dataListeners.size === 1) {
@@ -239,6 +435,24 @@ export function onData<T = unknown>(fn: (data: T) => void): () => void {
     void getHello().then(release, release);
   }
   return () => void dataListeners.delete(listener);
+}
+
+let warnedAboutPress = false;
+
+/**
+ * Experimental. Send JSON to the page embedding this app, right after a click, tap or key. Each answer
+ * replaces the last. It is content, never an instruction or an action. Without a listener nothing happens.
+ * Throws TypeError if the value can't be written as JSON, RangeError above 64 KB in UTF-8.
+ */
+export function answer(data: unknown): void {
+  const text = dataText(data);
+  if (text === undefined || typeof window === "undefined" || window.parent === window) return;
+  if (window.navigator.userActivation?.isActive === false) {
+    if (!warnedAboutPress) console.warn("Call alto.answer right after a click, tap or key in the app.");
+    warnedAboutPress = true;
+    return;
+  }
+  tell("alto:answer", { data: JSON.parse(text) });
 }
 
 /** What the shell said is selected in front, to the assistant's panel alone; undefined before, and everywhere else. */

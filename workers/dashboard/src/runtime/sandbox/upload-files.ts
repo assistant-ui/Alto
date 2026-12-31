@@ -2,6 +2,7 @@
 // Preview keeps anything else as it is, byte for byte, and shows pictures, PDFs, video, audio, tables and text. The app
 // is added when it isn't here yet: always one of those two, so Library names no app. The file is made as a draft and saved
 // under its name once all of it is there, so one that stops halfway never shows up in the person's files.
+import { tryAgain } from "alto-ui/ask-again";
 import { copyOf } from "../../../app-moves";
 import { getApp, listApps } from "../../apps/records/store";
 import type { InstalledApp } from "../../apps/records/model";
@@ -11,10 +12,12 @@ import { loadCatalog, loadUnpublished, storeApp } from "../../apps/catalog/catal
 import { CloudError } from "../../platform/cloud/request";
 import { addedByPerson } from "../permissions/first-open";
 import { classesOf } from "../../files/picker/picker";
+import { newOnce } from "../../files/move-to-host";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
 import { driveChange, dropCloudTreeCache } from "../../files/listing/cloud-cache";
 import { notifyLiveFilesChanged } from "../../files/livefile/records";
 import { discardByDid } from "../live-workers/calls";
+import { holdPage } from "../../shell/tabs/work";
 import type { UploadAsk } from "./upload-ask";
 import { keptForm, wholeCharacters } from "../../../../../packages/protocol/src/file-names";
 
@@ -28,6 +31,8 @@ const JSON_BYTES = 1024 * 1024 - 1024;
 const PART = 1024 * 1024;
 const PREVIEW_BYTES = 500 * PART;
 const AT_ONCE = 4;
+/** How long the page is held on after a file: Library sends several one after another, and asks for the next only then. */
+const NEXT_MS = 2000;
 /** The longest name a file has. A longer one loses its start, not its extension. */
 const MAX_NAME = 120;
 
@@ -84,7 +89,7 @@ async function sendParts(to: Filling, name: string, file: File, onShare: (share:
         signal.throwIfAborted();
         const n = next++;
         const part = await file.slice(n * PART, (n + 1) * PART).arrayBuffer();
-        await again(() => to.put(`/parts/${id}/${n}`, part), signal);
+        await to.put(`/parts/${id}/${n}`, part);
         onShare((sent += part.byteLength) / file.size);
       }
     }),
@@ -92,19 +97,10 @@ async function sendParts(to: Filling, name: string, file: File, onShare: (share:
   await to.call("finish", id);
 }
 
-/** The file's own no, not a host that is off for a moment. */
-const isFinal = (status: unknown) => typeof status === "number" && (status < 500 || status === 507);
-/** Once more, a few times, after a failure that may pass. */
-async function again(work: () => Promise<unknown>, signal?: AbortSignal): Promise<void> {
-  for (let tries = 0; ; tries++) {
-    try {
-      return void (await work());
-    } catch (e) {
-      if (signal?.aborted || tries === 3 || (e instanceof CloudError && isFinal(e.details.status))) throw e;
-      await new Promise((done) => setTimeout(done, 500 * 2 ** tries));
-    }
-  }
-}
+/** Once more, a few times and for as long as there is no network, after a failure that no server decided. */
+const again = <T,>(work: () => Promise<T>, signal: AbortSignal): Promise<T> => tryAgain(work, (e) => e instanceof CloudError && !!e.answered, signal);
+/** How long half a file is tried to be deleted: the person waits for it. */
+const DISCARD_MS = 15_000;
 
 /** The app, added first when it isn't here. */
 async function appHere({ did, name }: { did: string; name: string }): Promise<InstalledApp> {
@@ -128,6 +124,7 @@ export async function uploadFile({ upload, file, host, folder }: UploadAsk): Pro
   const stop = new AbortController();
   const now = { share: 0, stop };
   going.set(upload, now);
+  const letGo = holdPage();
   try {
     const { app: of, name, fill } = await filling(file);
     const app = await appHere(of);
@@ -135,42 +132,53 @@ export async function uploadFile({ upload, file, host, folder }: UploadAsk): Pro
     const backend = backendApp(app);
     // Only the cloud has drafts and folders.
     const inCloud = host === CLOUD;
-    const { id } = await newLiveWorker(backend, classesOf(app)[0]!, { host, title: name, ...(inCloud && { draft: true }) });
+    /** What `e` is told as: it isn't uploaded, whatever became of the call whose answer was lost. */
+    const notUp = (e: unknown) => (stop.signal.aborted ? new CloudError("cancelled", "Stopped.") : e instanceof CloudError && e.lost ? new CloudError("unreachable", `${name} wasn't uploaded. Try again.`) : e);
+    // Asked again under the same id, the cloud answers with the draft it made. Another host would make a second file.
+    const once = inCloud ? await newOnce() : undefined;
+    const make = () => newLiveWorker(backend, classesOf(app)[0]!, { host, title: name, ...(inCloud && { draft: true, once }) });
+    const { id } = await (inCloud ? again(make, stop.signal) : make()).catch((e: unknown) => {
+      throw notUp(e);
+    });
     try {
+      // Sent again, each does nothing twice: begin, a part and finish name the upload, and a text is written over revision 0.
       const to: Filling = {
-        call: (method, ...args) => liveWorkerRequest(backend, id, "_rpc", { json: { method, args } }, stop.signal).then((out) => (out as { result?: unknown }).result),
-        put: (path, bytes) => liveWorkerRequest(backend, id, path.slice(1), { bytes }, stop.signal).then(() => {}),
+        call: (method, ...args) => again(() => liveWorkerRequest(backend, id, "_rpc", { json: { method, args } }, stop.signal), stop.signal).then((out) => (out as { result?: unknown }).result),
+        put: (path, bytes) => again(() => liveWorkerRequest(backend, id, path.slice(1), { bytes }, stop.signal), stop.signal).then(() => {}),
       };
       await fill(to, (share) => (now.share = share), stop.signal);
       stop.signal.throwIfAborted();
-      if (inCloud) await save(app.bundleId, id, name, folder);
+      if (inCloud) await save(app.bundleId, id, name, folder, stop.signal);
     } catch (e) {
       // Half a file is nobody's: it goes for good, where it can.
       try {
-        await again(() => (inCloud ? discardByDid(app.bundleId, id) : liveWorkerCall(backend, id, "_delete", { title: name })));
+        await again<unknown>(() => (inCloud ? discardByDid(app.bundleId, id) : liveWorkerCall(backend, id, "_delete", { title: name })), AbortSignal.timeout(DISCARD_MS));
       } catch (left) {
         // Gone already, by a try whose answer was lost.
         if (!(left instanceof CloudError && left.code === "no-actor")) throw new CloudError("left-behind", `${name} wasn't uploaded, but the part that was sent couldn't be deleted. Look for it in Library or in Trash, and delete it there.`);
       }
-      throw stop.signal.aborted ? new CloudError("cancelled", "Stopped.") : e;
+      throw notUp(e);
     }
     // In the cloud, its save said so (driveChange).
     if (!inCloud) notifyLiveFilesChanged();
     return { key: id };
   } finally {
     going.delete(upload);
+    setTimeout(letGo, NEXT_MS);
     dropCloudTreeCache();
   }
 }
 
 /** Into its folder under its name, or the first free one after it, with the number before the extension: photo (2).png. */
-async function save(did: string, id: string, name: string, folder: string): Promise<void> {
+async function save(did: string, id: string, name: string, folder: string, signal: AbortSignal): Promise<void> {
   const [, base, ext] = /^(.+?)(\.[^.]+)?$/.exec(name)!;
   for (let n = 1; ; n++) {
     try {
-      await driveChange({ op: "save", app: did, id, name: n === 1 ? name : `${base} (${n})${ext ?? ""}`.slice(-MAX_NAME), folder });
+      await again(() => driveChange({ op: "save", app: did, id, name: n === 1 ? name : `${base} (${n})${ext ?? ""}`.slice(-MAX_NAME), folder }), signal);
       return;
     } catch (e) {
+      // By a try of this upload's whose answer was lost: nobody else has the draft.
+      if (e instanceof CloudError && e.code === "saved") return;
       if (!(e instanceof CloudError && e.code === "name-taken") || n === 50) throw e;
     }
   }

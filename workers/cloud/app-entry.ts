@@ -60,8 +60,10 @@ function clientBuild(raw: string): number | undefined {
 /** Whose id in an app a token named (people.ts), by app and id: a pair never changes. */
 const ownIds = new Map<string, string>();
 
-/** Guests' drafts their runners closed, until when they aren't asked again, what they need to open, and when that day ends: by guest and file. */
-const shutUntil = new Map<string, { until: number; needs: number; day: number }>();
+/** Guests' drafts their runners closed, until when they aren't asked again, what they need to open, when that day ends, and when their guest was last noted to have come: by guest and file. */
+const shutUntil = new Map<string, { until: number; needs: number; day: number; seen: number }>();
+/** Coming to a closed draft is noted this often at most (#guestCame). */
+const SHUT_SEEN_MS = 10 * 60_000;
 /** When the count is asked again that didn't answer. */
 const COUNT_SILENT_MS = 30_000;
 
@@ -83,6 +85,11 @@ export class AppEntry extends WorkerEntrypoint<Env> {
         return fail("try-again", "Alto is being updated. Try again in a moment.", 503);
       });
     return withoutCookies(await leaving(request, answer, () => wasStreamed(request)));
+  }
+
+  /** A guest came to a draft of theirs that is closed for the day: it isn't deleted for having been left, unless the page is a forgotten one (Guest). */
+  #guestCame(guest: string, { className, name }: InstanceTarget): void {
+    this.ctx.waitUntil(this.ctx.exports.Guest.getByName(guest).came(liveWorkerId({ host: "cloud", name: className, key: name }), Date.now()).catch(() => {}));
   }
 
   async #answer(request: Request): Promise<Response> {
@@ -184,7 +191,13 @@ export class AppEntry extends WorkerEntrypoint<Env> {
         if (more) shutUntil.delete(key);
         else shutUntil.set(key, { ...shut, until });
       }
-      if (until) return draftFail("guest-day", DAY_OVER, 429, { until: Math.max(until, Date.now() + 5_000) });
+      if (until) {
+        if (shut && Date.now() - shut.seen > SHUT_SEEN_MS) {
+          shutUntil.set(key, { ...shut, until, seen: Date.now() });
+          this.#guestCame(claims.sub, target);
+        }
+        return draftFail("guest-day", DAY_OVER, 429, { until: Math.max(until, Date.now() + 5_000) });
+      }
     }
     if (target.kind === "whoami") return json({ user: await this.#idIn(app, claims.sub), app: claims.aud });
     if (target.kind === "agree") {
@@ -324,7 +337,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       const said = (await res.clone().json().catch(() => null)) as { error?: unknown; until?: unknown; needs?: unknown } | null;
       if (shutUntil.size >= 10_000) shutUntil.clear();
       if (said?.error === DRAFT_ANSWER.day && typeof said.until === "number") {
-        shutUntil.set(`${claims.sub} ${target.name}`, { until: said.until, needs: typeof said.needs === "number" ? said.needs : 0, day: nextDay() });
+        shutUntil.set(`${claims.sub} ${target.name}`, { until: said.until, needs: typeof said.needs === "number" ? said.needs : 0, day: nextDay(), seen: Date.now() });
+        this.#guestCame(claims.sub, target);
         // Without what it needs, which is ours to know.
         res = draftFail("guest-day", DAY_OVER, 429, { until: said.until });
       }

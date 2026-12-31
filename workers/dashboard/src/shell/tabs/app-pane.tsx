@@ -67,6 +67,7 @@ import { saveTab } from "../../files/drafts/drafts";
 import { useBrought } from "../../apps/records/brought";
 import { appLoading, appMessage, activeLook, appFrame, appPane, frameNotice } from "../../components/looks";
 import { GuestDraft } from "../../files/drafts/guest-draft";
+import { StaysHere } from "../../files/stays-here";
 import { newFile } from "../../files/create";
 import { failed } from "../panels/say";
 import { useCloudSignIn } from "../../account/identity/host-accounts";
@@ -509,7 +510,7 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
             setGeneration((g) => g + 1);
           }),
       },
-      { startPath, liveFile, early, paints: true, covers: true, hold: () => holdAwake(id), looked: () => isShowing.current && document.visibilityState === "visible", seen: seenNow() },
+      { startPath, liveFile, early, paints: true, covers: true, hold: (kind) => holdAwake(id, kind), looked: () => isShowing.current && document.visibilityState === "visible", seen: seenNow() },
     );
     return () => {
       // The frame goes first: its pagehide handler flushes pending writes while launch() drains its data ports.
@@ -628,7 +629,7 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
   }, [app, grants, fileNetwork]);
 
   useEffect(() => {
-    navigation.follow(location);
+    navigation.follow();
   }, [active, side, app, location, navigate, navigation]);
 
   // After follow: a page sent to a step has heard by that who owns its history, and doesn't say once more where it was.
@@ -794,6 +795,7 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
         </div>
       )}
       {app && liveFile && (liveFile.guest || liveFile.unmade) && !unread && <GuestDraft id={id} app={app} liveFile={liveFile} shown={active && loaded && !error} />}
+      {app && liveFile?.kind === "local" && !unread && <StaysHere id={id} />}
       {app && !next && sayUnsaved && sayUnsaved !== "closed" && <UnsavedNotice name={app.name} why={sayUnsaved} onClose={() => setSayUnsaved("closed")} />}
       {place.name && loaded && !error && <PlaceGoneNotice name={place.name} onClose={place.back} />}
       {app && next && waits && waits !== "offline" && waits !== "closed" && <UpdateNotice name={app.name} waits={waits} onUpdate={() => update(next)} onClose={close} />}

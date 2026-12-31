@@ -217,8 +217,10 @@ export function place<T extends { id: string; pos: number }>(list: T[], moved: T
     save?.(t);
   });
 }
+/** Categories or channels as the sidebar has them: a state's own lists are in no order. */
+export const inOrder = <T extends { pos: number }>(list: readonly T[]): T[] => [...list].sort((a, b) => a.pos - b.pos);
 /** The channels of a category, or above every one (null), in order. */
-export const siblings = (channels: Channel[], category: string | null) => channels.filter((c) => c.category === category).sort((a, b) => a.pos - b.pos);
+export const siblings = (channels: Channel[], category: string | null) => inOrder(channels.filter((c) => c.category === category));
 /** Channel `c` to `category`, at `index`; the ones it left close the gap. */
 export function moveChannel(channels: Channel[], c: Channel, category: string | null, index: number, save?: (c: Channel) => void): void {
   const from = c.category;

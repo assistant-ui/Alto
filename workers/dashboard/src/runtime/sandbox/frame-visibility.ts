@@ -53,7 +53,7 @@ export function frameVisibility(paints: boolean, show: () => void, hide: () => v
     onBlank?.(null);
   };
   let timer = setTimeout(reveal, REVEAL_TIMEOUT_MS);
-  // With `paints`, the app's page shows once it has painted after DOMContentLoaded (alto:painted) and every
+  // With `paints`, the app's page shows once it says that it has painted (alto:painted, inject.ts) and every
   // hold it took (alto.delayShow()) is released, without waiting on slow subresources at window.load. A page with no
   // paint to report shows PAINT_WAIT_MS after its load; holds last HOLD_MAX_MS from it. A frame out of sight (an
   // inactive tab) doesn't paint, and shows by those waits.

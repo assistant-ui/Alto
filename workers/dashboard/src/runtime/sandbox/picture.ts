@@ -3,6 +3,7 @@
 // and nothing else, whichever app it is and whatever the person allowed it before. The rest answers "unavailable",
 // here only: nobody is asked, nothing is said to the person, and nothing is kept as a no.
 import { firstPartyDids, newApp } from "../../../app-moves";
+import { pressedForKeyboard } from "../permissions/first-open";
 import { inPicture, READ_ONLY, sdkRequest } from "./messages/sdk-requests";
 
 /** The sandbox flags of such a frame: no pages or tabs of its own, no downloads, no forms. */
@@ -109,17 +110,16 @@ function afterFocus() {
 }
 
 /** WebKit can keep the showing frame's element focused. Let it go so activeElement names the window with the keyboard. */
-export function keyboardIn(frame: HTMLIFrameElement, event: MessageEvent<{ type: string; key?: boolean }> & { userActivation?: { isActive: boolean } | null }) {
+export function keyboardIn(frame: HTMLIFrameElement, event: MessageEvent<{ type: string; key?: boolean }>) {
   if (!quiet.has(frame)) return;
   const webkit = "GestureEvent" in window;
   const at = document.activeElement;
-  if (webkit && at instanceof HTMLIFrameElement && at !== frame) {
+  if (webkit && (event.data.type === "alto:focus" || event.data.key) && at instanceof HTMLIFrameElement && at !== frame) {
     if (!quiet.has(at)) keyboard = at;
     at.blur();
   }
-  // A press lets the person select and copy until they go elsewhere.
-  const activation = "userActivation" in event ? event.userActivation : navigator.userActivation;
-  if (event.data.type === "alto:pressed" && !event.data.key && activation?.isActive && document.activeElement === frame) keyboard = frame;
+  if (pressedForKeyboard(frame, event)) keyboard = frame;
+  else if (event.data.type === "alto:focus") look();
   else if (webkit) afterFocus();
 }
 

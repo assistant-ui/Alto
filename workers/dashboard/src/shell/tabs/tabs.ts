@@ -18,6 +18,8 @@ const MAX_TABS = 16;
 const MAX_AWAKE_APPS = 3;
 /** Background idle time after which an unpinned, unheld app frame hibernates. */
 const IDLE_HIBERNATE_MS = 10 * 60 * 1000;
+/** How long a tab stays awake for work that isn't saved before it may be picked to sleep, and so asked, again. */
+const ASK_AGAIN_MS = 60 * 1000;
 
 const KEY = "alto:tabs";
 
@@ -90,6 +92,7 @@ function save(next: TabsState, notifyTabs = true, closes = true) {
   }
   hold();
   const closed = prev.ids.filter((id) => !next.ids.includes(id));
+  if (closes) for (const id of closed) shut.add(id);
   if (closes && closed.length) for (const l of closeListeners) l(closed);
   if (notifyTabs) for (const l of listeners) l();
 }
@@ -164,7 +167,8 @@ let visiblePinned = new Set<string>();
 /** Panes currently opening behind the view, protected from eviction. */
 let openingPinned = new Set<string>();
 /** In-flight background work (`alto:ai`, `alto:voice`, prompts/pickers) per tab id, one token per hold. */
-const awakeHolds = new Map<string, Set<object>>();
+type AwakeHold = { kind?: "ai" };
+const awakeHolds = new Map<string, Set<AwakeHold>>();
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
 function emitAwake() {
@@ -191,7 +195,30 @@ export function isAwake(id: string): boolean {
   return isBuiltinId(id) || awake.has(id);
 }
 
-const isProtected = (id: string) => visiblePinned.has(id) || openingPinned.has(id) || isHeld(id);
+/** Tabs asked whether they may sleep, and those that answered no. */
+const asking = new Set<string>();
+const unsaved = new Set<string>();
+let holdsWork = async (_id: string): Promise<boolean> => false;
+/** Whether a tab's page holds work that sleep would lose (close-ask.ts, which reads this file). */
+export const askBeforeSleep = (fn: typeof holdsWork) => void (holdsWork = fn);
+
+const isProtected = (id: string) => visiblePinned.has(id) || openingPinned.has(id) || isHeld(id) || asking.has(id) || unsaved.has(id);
+
+/** Puts `id` to sleep, unless its page says that would lose something. */
+async function sleep(id: string) {
+  asking.add(id);
+  const used = state.used[id];
+  const holds = await holdsWork(id);
+  asking.delete(id);
+  // Used, or closed and opened, since: the answer is from before that.
+  if (awake.has(id) && state.used[id] === used) {
+    if (holds) {
+      unsaved.add(id);
+      setTimeout(() => unsaved.delete(id) && trimAwake(), ASK_AGAIN_MS);
+    } else if (!isProtected(id)) awake.delete(id);
+  }
+  trimAwake();
+}
 
 function touchUsed(idsToTouch: Iterable<string>, now = Date.now()) {
   let changed = false;
@@ -225,11 +252,9 @@ function trimAwake(now = Date.now()) {
       awake.delete(id);
       continue;
     }
-    if (!isProtected(id) && now - (state.used[id] ?? 0) >= IDLE_HIBERNATE_MS) {
-      awake.delete(id);
-    }
+    if (!isProtected(id) && now - (state.used[id] ?? 0) >= IDLE_HIBERNATE_MS) void sleep(id);
   }
-  while (awake.size > MAX_AWAKE_APPS) {
+  while (awake.size - asking.size > MAX_AWAKE_APPS) {
     let victim: string | undefined;
     let oldest = Infinity;
     for (const id of awake) {
@@ -241,7 +266,7 @@ function trimAwake(now = Date.now()) {
       }
     }
     if (!victim) break;
-    awake.delete(victim);
+    void sleep(victim);
   }
   scheduleIdleTrim(now);
   emitAwake();
@@ -287,11 +312,11 @@ export function appsInUse(): boolean {
  * Keeps `id` awake while background work is in flight (AI streaming, voice capture, file/permission dialogs).
  * Releasing stamps `used` so the tab gets a normal idle window afterward.
  */
-export function holdAwake(id: string): () => void {
+export function holdAwake(id: string, kind?: AwakeHold["kind"]): () => void {
   if (!id || isBuiltinId(id)) return () => {};
   // A hold from a frame of a tab since closed (and maybe reopened) ends only itself: closing forgets the tab's set.
-  const token = {};
-  const holds = awakeHolds.get(id) ?? new Set<object>();
+  const token = { kind };
+  const holds = awakeHolds.get(id) ?? new Set<AwakeHold>();
   holds.add(token);
   awakeHolds.set(id, holds);
   const endWork = startWork();
@@ -309,14 +334,18 @@ export function holdAwake(id: string): () => void {
   };
 }
 
-/** Whether background work of `id`'s frame is in flight (holdAwake). */
-export const isHeld = (id: string): boolean => (awakeHolds.get(id)?.size ?? 0) > 0;
+/** Sleep and updates wait for every hold. Closing asks about AI calls alone. */
+export function isHeld(id: string, kind?: AwakeHold["kind"]): boolean {
+  const holds = awakeHolds.get(id);
+  if (!holds) return false;
+  return kind ? [...holds].some((hold) => hold.kind === kind) : holds.size > 0;
+}
 
 /**
  * The holds of a tab closed while its frame still lingers (AppView's LINGER_MS): reopened in time, that same frame is
  * its pane again, and what it still has in flight holds it awake again (frameKept). Its frame gone, they end with it.
  */
-const lingeringHolds = new Map<string, Set<object>>();
+const lingeringHolds = new Map<string, Set<AwakeHold>>();
 
 /** A tab's lingering frame is its pane again: its holds (work still in flight there) keep it awake again. */
 export function frameKept(id: string) {
@@ -429,13 +458,29 @@ export function putTabAway(id: string) {
   const { [id]: _path, ...paths } = state.paths;
   forgetTabRuntime(id);
   infos.delete(id);
+  shut.delete(id);
   save({ ids: state.ids.filter((t) => t !== id), used, paths }, true, false);
   trimAwake();
 }
 
-/** Brings back the tabs put away that are for who is here (`mine`), and forgets those of files that are gone (`gone`). */
-export function bringTabsBack(mine: (id: string) => boolean, gone: (id: string) => boolean) {
-  const back = away.read().filter((t) => mine(t.id) && !state.ids.includes(t.id)).slice(0, Math.max(0, MAX_TABS - state.ids.length));
+/** What is to come back to this window, as it was when it found who is here (`cameFor`): the first window that brings a tab back takes it from `away`. */
+let coming: readonly Away[] = [];
+/** What this window closed while the same person is here, maybe before it was known whose its file is: it doesn't come back once it is. It stays in `away`, which may keep it for somebody else. */
+const shut = new Set<string>();
+let cameFor: string | null | undefined;
+
+/** Brings back the tabs put away that are for `person`, who is here (`mine`), and forgets those of files that are gone (`gone`). */
+export function bringTabsBack(person: string | null | undefined, mine: (id: string) => boolean, gone: (id: string) => boolean) {
+  if (person && person !== cameFor) {
+    // Those another window brought back already are in what is stored, as a reload would have them.
+    const stored = load();
+    coming = [...away.read(), ...stored.ids.map((id) => ({ id, used: stored.used[id], path: stored.paths[id] }))];
+  }
+  if (cameFor !== undefined && person !== undefined && person !== cameFor) shut.clear();
+  if (person !== undefined) cameFor = person;
+  const all = [...new Map([...coming, ...away.read()].map((t) => [t.id, t])).values()];
+  coming = coming.filter((t) => !mine(t.id) && !gone(t.id));
+  const back = all.filter((t) => mine(t.id) && !shut.has(t.id) && !state.ids.includes(t.id)).slice(0, Math.max(0, MAX_TABS - state.ids.length));
   if (away.read().some((t) => mine(t.id) || gone(t.id))) away.change((was) => was.filter((t) => !mine(t.id) && !gone(t.id)));
   if (!back.length) return;
   save({

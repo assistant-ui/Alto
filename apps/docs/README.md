@@ -15,7 +15,7 @@ code, a table or a divider.
   names blocks by id (`shared/doc.ts`): `put` whole blocks, `place` them after another, `remove` them. The page
   sends one as the person types, with what each block was before it, and shows it before the file answers: two people's
   words in one block both stay, and where both changed the same words both versions stand, one below the other. Agents use its MCP tools: `read`, `edit` (the
-  same edit), and `wait_for_events` for `changed`, raised once a second at most.
+  same edit), and `wait_for_events` for `changed`, raised once a second at most while people type.
 
 Paste a flat Markdown list into an empty paragraph, with a heading over it (`#`, `##` or `###`) or none. Docs turns the
 heading and each item into editable blocks. For example, this creates two to-dos with the first already checked.
@@ -48,6 +48,12 @@ unchecked to-do. The first keeps its checked state, and the caret goes to the st
 
 In a code block, press Enter to start a new line or replace selected text with a line break.
 Blank lines stay in the file, including those at the end of the block.
+
+After deleting a block, table row or column from its menu, press Cmd+Z or Ctrl+Z to put it back.
+This also works when you remove an empty paragraph with Backspace.
+Undo restores consecutive deletions one at a time, most recent first, until you make another edit or reload.
+Edits by others in the remaining cells stay. If the table is gone or Docs can no longer tell which cells
+go where, Undo leaves the document alone.
 
 Limits: the editor is Base's
 light stand-in, so marks are on a whole block, and there are no links or nested lists yet. A document

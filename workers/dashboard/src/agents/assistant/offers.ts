@@ -17,11 +17,12 @@ import { pushLog } from "../../runtime/sandbox/logs";
 import { takeForTurn, type Press, type TurnPress } from "../../runtime/permissions/first-open";
 import { sha256Hex } from "../../../../../packages/app-bundle/src/swbn/digest";
 import { plainName } from "../../../../../packages/protocol/src/shown-name";
+import { cut } from "../../../../../packages/protocol/src/cut";
 import { plainly } from "../../lib/plainly";
 import { OWN_ASSISTANT, isAltoApp } from "../../../../../packages/app-bundle/src/app-roles";
 import { loadAccount, personNow } from "../../account/session";
 import { assistantRole, type Front } from "./assistant";
-import { CANT_CHECK, mayMake, mayWorkIn, noteCopy } from "./file-access";
+import { CANT_CHECK, mayLose, mayMake, mayWorkIn, noteCopy, type ShownLoss } from "./file-access";
 
 const TOOLS_MAX = 16;
 /** How deep a schema goes. */
@@ -34,7 +35,10 @@ const STARTER_MAX = 80;
 const OFFER_MAX = 64_000;
 const INPUT_MAX = 256_000;
 const OUTPUT_MAX = 240_000;
-const ERROR_MAX = 2_000;
+/** Room for a refusal with what is there now. */
+const ERROR_MAX = 12_000;
+/** The most the person is shown of what a call would take away, in characters. */
+const LOSS_MAX = 20_000;
 /** How long a tool may take, once it runs. */
 const CALL_MS = 60_000;
 /** How long after the person's press the assistant may work (their last one for the message: `answered` in frameUses), and how many calls it may make. */
@@ -64,7 +68,8 @@ export interface AppOffer {
   file?: LiveFile;
   tools: AssistantTool[];
   starters: string[];
-  call(tool: string, input: unknown, signal: AbortSignal): Promise<unknown>;
+  /** `turn`: the answer it is for. `may`: asked where the app says that this call would take away what people wrote; it answers why not. */
+  call(tool: string, input: unknown, turn: string, signal: AbortSignal, may: (loss: ShownLoss) => Promise<string | undefined>): Promise<unknown>;
 }
 
 const deep = (v: unknown, left: number): boolean => typeof v === "object" && v !== null && (left === 0 || Object.values(v).some((x) => deep(x, left - 1)));
@@ -92,6 +97,22 @@ function readOffer(v: unknown): Pick<AppOffer, "tools" | "starters"> {
   return offer;
 }
 
+/** What an app says a call would take away, as the person is shown it: with what the eye can't see, cut where it is too much for one question. */
+function readLoss(v: unknown): ShownLoss {
+  const { title, lines } = isObject(v) ? v : {};
+  let room = LOSS_MAX;
+  const said = (words: unknown) => {
+    if (typeof words !== "string" || !words || room <= 0) return undefined;
+    const all = plainly(words);
+    const shown = cut(all, room);
+    room -= all.length;
+    return room < 0 ? `${shown}…` : all;
+  };
+  const all = Array.isArray(lines) ? lines.filter(isObject) : [];
+  const shown = all.flatMap((line) => (room > 0 ? [{ was: said(line.was), now: said(line.now) }] : []));
+  return { title: plainName(typeof title === "string" ? title : "", 200) || "Take away what is written there", lines: shown, ...(room < 0 && { more: true }) };
+}
+
 /**
  * What the assistant tells `file` by, or the app where it shows none: the same on each device and day, another for each person, and
  * nothing that names or opens the file. "" with nobody signed in, who has no assistant, and for a file that began in its page and isn't
@@ -111,11 +132,11 @@ export function frameOffers({ app, file, started, post, tell, open, over }: { ap
   let key: string | undefined;
   /** Counts the page's words, as each waits for the app's record. */
   let turn = 0;
-  const running = new Map<string, { done(output: unknown): void; fail(e: Error): void }>();
+  const running = new Map<string, { done(output: unknown): void; fail(e: Error): void; losing(loss: unknown): void }>();
   let last: Promise<unknown> = Promise.resolve();
   let readAt = -Infinity;
 
-  const one = (tool: string, input: unknown, signal: AbortSignal) =>
+  const one = (...[tool, input, turn, signal, may]: Parameters<AppOffer["call"]>) =>
     new Promise<unknown>((resolve, reject) => {
       if (signal.aborted) return reject(GONE());
       const call = crypto.randomUUID();
@@ -127,10 +148,23 @@ export function frameOffers({ app, file, started, post, tell, open, over }: { ap
       };
       const giveUp = (e: Error) => end(() => (post({ type: "alto:experimental-assistant", stop: call }), reject(e)));
       const stop = () => giveUp(GONE());
-      const late = setTimeout(() => giveUp(new OfferError("failed", "The app took too long to answer. What it was asked to do may still have happened.")), CALL_MS);
-      running.set(call, { done: (output) => end(() => resolve(output)), fail: (e) => end(() => reject(e)) });
+      const wait = () => setTimeout(() => giveUp(new OfferError("failed", "The app took too long to answer. What it was asked to do may still have happened.")), CALL_MS);
+      let late = wait();
+      let asked = false;
+      /** The person takes their time over it, and the app then has all of its own. Once for each call. */
+      const losing = async (loss: unknown) => {
+        if (asked) return;
+        asked = true;
+        clearTimeout(late);
+        const no = await may(readLoss(loss)).catch(() => CANT_CHECK);
+        if (!running.has(call)) return;
+        if (no) return giveUp(new OfferError("denied", no));
+        late = wait();
+        post({ type: "alto:experimental-assistant", allowed: call });
+      };
+      running.set(call, { done: (output) => end(() => resolve(output)), fail: (e) => end(() => reject(e)), losing: (loss) => void losing(loss) });
       signal.addEventListener("abort", stop);
-      post({ type: "alto:experimental-assistant", call, tool, input });
+      post({ type: "alto:experimental-assistant", call, tool, input, turn });
     });
   /** What this page said is over, with what runs in it. */
   const newPage = () => {
@@ -161,7 +195,7 @@ export function frameOffers({ app, file, started, post, tell, open, over }: { ap
     void tellReady();
   };
   return {
-    async hear(m: Partial<Record<"offer" | "answer" | "output" | "error" | "open" | "listen", unknown>> | FromOffering) {
+    async hear(m: Partial<Record<"offer" | "answer" | "output" | "error" | "losing" | "loss" | "open" | "listen", unknown>> | FromOffering) {
       if ("open" in m) return open(m.open === "toggle");
       if ("listen" in m) return follow();
       if ("answer" in m) {
@@ -171,6 +205,7 @@ export function frameOffers({ app, file, started, post, tell, open, over }: { ap
         if ((JSON.stringify(m.output ?? null)).length > OUTPUT_MAX) return call.fail(new OfferError("failed", `That is over ${OUTPUT_MAX.toLocaleString("en-US")} characters. Ask for less.`));
         return call.done(m.output ?? null);
       }
+      if ("losing" in m) return typeof m.losing === "string" ? running.get(m.losing)?.losing(m.loss) : undefined;
       if (!("offer" in m)) return;
       const mine = ++turn;
       if (m.offer === null) return tell(null);
@@ -184,8 +219,8 @@ export function frameOffers({ app, file, started, post, tell, open, over }: { ap
       try {
         const offer = readOffer(m.offer);
         // One at a time: a tool may change what the next one reads.
-        const call = (tool: string, input: unknown, signal: AbortSignal) => {
-          const next = last.then(() => one(tool, input, signal));
+        const call: AppOffer["call"] = (...what) => {
+          const next = last.then(() => one(...what));
           last = next.catch(() => {});
           return next;
         };
@@ -210,12 +245,14 @@ export interface Turn {
   calls: number;
   said: Said;
 }
-/** What the person was asked for one message of theirs, by either kind of question (file-access.ts), and what they said. */
+/** What the person was asked for one message of theirs (file-access.ts), and what they said. */
 export interface Said {
-  /** A question was asked: one for each message. */
+  /** Whether it may work there, or make an app, was asked: one of those for each message. */
   asked?: true;
   /** And the person said no: nothing more until their next message. */
   no?: true;
+  /** They allow all that this message takes away, in the file they were asked about: its offer's id. */
+  loses?: string;
 }
 /** How many messages' answers are remembered: more than a page writes at once. */
 const SAID_MAX = 50;
@@ -297,7 +334,7 @@ export function frameUses(front: Front | undefined, app: InstalledApp, post: (m:
       // The person may have taken a while: whatever is in front by now is another matter.
       if (!here()) throw GONE();
       if (no) throw new OfferError("denied", no);
-      const output = await offer.call(what.name, input, stop.signal);
+      const output = await offer.call(what.name, input, String(by), stop.signal, (loss) => mayLose(offer, mine, loss, stop.signal));
       if (!here()) throw GONE();
       say({ done: id, output });
     } catch (e) {

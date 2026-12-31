@@ -100,7 +100,7 @@ export const skillOf = (monitor: string | undefined) => (monitor?.startsWith("on
  * - Codex: its Stop hook hands the session its news as each turn ends: `already` "turn-end" (wake "mcp").
  */
 export function hearingOf(o: { harness: string; env: Record<string, string | undefined>; wake?: Wake; streaming: boolean; plugin?: PluginSeen; pluginStream?: boolean; fromSkill?: boolean }): { wake: Wake; already?: Hearing; skill?: string } {
-  if (o.env.BOARD_MONITOR !== "off" && o.env.BOARD_CHANNEL !== "on") {
+  if (o.env.BOARD_MONITOR !== "off" && o.env.INBOX_CHANNEL !== "on") {
     const claude = o.harness === "claude-code";
     const monitor = claude && o.plugin?.harness === "claude-code" ? o.plugin.monitor : undefined;
     // BOARD_MONITOR=on: `board agent`'s board-monitor runs from the session's start.
@@ -110,7 +110,7 @@ export function hearingOf(o: { harness: string; env: Record<string, string | und
     if (!o.streaming && o.harness === "codex" && o.plugin?.harness === "codex") return { wake: "mcp", already: "turn-end" };
   }
   const already: Hearing | undefined =
-    o.env.BOARD_MONITOR === "off" ? "host" : o.env.BOARD_CHANNEL === "on" ? "channel" : o.streaming ? (o.wake === "monitor" || o.wake === "app-server" ? o.wake : "stream") : undefined;
+    o.env.BOARD_MONITOR === "off" ? "host" : o.env.INBOX_CHANNEL === "on" ? "channel" : o.streaming ? (o.wake === "monitor" || o.wake === "app-server" ? o.wake : "stream") : undefined;
   const wake: Wake = already && already !== "stream" && o.wake ? o.wake : o.harness === "claude-code" ? "stream" : "mcp";
   return { wake, ...(already && { already }) };
 }

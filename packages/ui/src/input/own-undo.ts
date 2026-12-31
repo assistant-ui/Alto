@@ -125,6 +125,7 @@ class Field<El extends HTMLElement = any> {
   forget() {
     for (const steps of [undos, redos]) steps.splice(0, Infinity, ...steps.filter((step) => step.field !== this));
     if (run?.field === this) run = undefined;
+    this.text = this.words.read(this.el);
   }
 
   /** This person changed it, by an input event of type `how`. */
@@ -235,7 +236,23 @@ function listen() {
   // While a word is composed Undo is the browser's, which takes that word back.
   let composes = false;
   window.addEventListener("compositionstart", () => void (composes = true), true);
-  window.addEventListener("compositionend", () => void (composes = false), true);
+  window.addEventListener(
+    "compositionend",
+    (e) => {
+      composes = false;
+      // Firefox sends the last input after this, and the page may put in somebody else's words at once.
+      fields.get(e.target!)?.typed("insertCompositionText");
+    },
+    true,
+  );
+  /** What was written in, the last one last: also what has an Undo of its own, such as the page in Pages. */
+  let written: HTMLElement[] = [];
+  const write = ({ target }: Event) => {
+    const el = target as HTMLElement;
+    // Only what holds text: a checkbox, a slider and a select send input events too.
+    if (el !== written.at(-1) && el.matches(":read-write")) written = [...written.filter((one) => one !== el && one.isConnected), el];
+  };
+  for (const type of ["beforeinput", "input"]) window.addEventListener(type, write, true);
   const key = (e: KeyboardEvent) => {
     if (e.defaultPrevented || composes || composing(e) || e.altKey || !(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return;
     const pressed = shortcutKey(e);
@@ -244,7 +261,14 @@ function listen() {
     const here = fields.has(el);
     // With the focus in no field it goes on in the last one: Firefox starts no Undo of its own there. Another field has its own.
     if (!here && (el.isContentEditable || el.matches?.("input, textarea"))) return;
-    if (press(pressed === "z" && !e.shiftKey) || here) e.preventDefault();
+    const back = pressed === "z" && !e.shiftKey;
+    const last = written.findLast((one) => one.getClientRects().length);
+    if (!here && last && !fields.has(last)) {
+      // Asked as a browser asks: Safari and Firefox don't by themselves.
+      if (!last.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: back ? "historyUndo" : "historyRedo" }))) e.preventDefault();
+      return;
+    }
+    if (press(back) || here) e.preventDefault();
   };
   // After the page's own keys, which may have an Undo of their own (Design's canvas): put last at each key, as a page may add its later.
   window.addEventListener(

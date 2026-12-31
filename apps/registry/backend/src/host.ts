@@ -9,7 +9,9 @@ import { Once } from "alto-ui/once-host";
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
 import { tool, useMcpServer } from "statewire/mcp";
 import { elsewhere } from "../../../shared/mcp";
-import { draftOf, EXAMPLE, MAX, nameFor, sizeOf, type Component, type Draft } from "../../shared/item";
+import { draftOf, EXAMPLE, lostNote, MAX, nameFor, sizeOf, type Component, type Draft } from "../../shared/item";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 export type State = { components: Component[] };
 export type Commands = {
@@ -76,13 +78,14 @@ const FIELDS = {
   },
 } as const;
 
-const RegistryHost = resource((store: Store) => {
-  const [state] = useStatewireState<State>(() => ({ components: store.all() }));
+const RegistryHost = resource((file: { store: Store; atomic: Atomic }) => {
+  const { store } = file;
+  const [state, ctl] = useStatewireState<State>(() => ({ components: store.all() }));
   const room = (files: Draft["files"], but?: string) => {
     if (state.components.reduce((sum, c) => sum + (c.id === but ? 0 : sizeOf(c.files)), sizeOf(files)) > MAX.all) throw refuse("This registry is full. Remove a component first, or start another registry.", "full");
   };
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     add(id: string, draft: Draft, n?: number) {
       if (!canWrite(this)) throw refuse("Only the registry's owner and editors add components.", "forbidden");
       if (typeof id !== "string" || !/^[\w-]{1,64}$/.test(id)) throw refuse("A component's id is 1 to 64 letters, digits, - or _.", "bad-component");
@@ -133,7 +136,7 @@ const RegistryHost = resource((store: Store) => {
       state.components = state.components.filter((c) => c.id !== id);
       return { removed: id };
     },
-  });
+  }));
 
   const named = (name: unknown) => {
     const found = state.components.find((c) => c.name === name);
@@ -160,19 +163,27 @@ const RegistryHost = resource((store: Store) => {
         },
       }),
       add: elsewhere({ name: "The title makes the name. To change a component that is here, use save.", version: "add always adds a component. save changes one that is here." }, tool({
-        description: "Adds a component. Answers the name it installs as, made from its title, and its version.",
+        description: "Adds a component. Answers the name it installs as, made from its title, and its version. A note names any import missing from its files.",
         parameters: { type: "object", properties: FIELDS, required: ["title", "files"], additionalProperties: false },
-        execute: ({ title, about, files }, { caller }) => commands.as(caller).add(crypto.randomUUID(), { title, about: about ?? "", files: files as Draft["files"] }),
+        execute: async ({ title, about, files }, { caller }) => {
+          const draft = { title, about: about ?? "", files: files as Draft["files"] };
+          const added = await commands.as(caller).add(crypto.randomUUID(), draft);
+          const note = lostNote(draft.files);
+          return note ? { ...added, note } : added;
+        },
       })),
       save: tool({
-        description: "Replaces a component's title, note and all its files. Send the version read gave you: it is refused where somebody saved it since. Answers the new version. Its name stays.",
+        description: "Replaces a component's title, note and all its files. Send the version read gave you: it is refused where somebody saved it since. Answers the new version. Its name stays. A note names any import missing from its files.",
         parameters: { type: "object", properties: { name: { type: "string" }, version: { type: "integer" }, ...FIELDS }, required: ["name", "version", "title", "files"], additionalProperties: false },
         annotations: { idempotentHint: true },
-        execute: ({ name, version, title, about, files }, { caller }) => {
+        execute: async ({ name, version, title, about, files }, { caller }) => {
           const was = named(name);
           // Without its note a save is of the note there is, so only over the version that was read: not even one sent again.
           if (about === undefined && version !== was.version) throw refuse("Somebody else saved this component. Read it again, then save.", "stale");
-          return commands.as(caller).save(was.id, version, { title, about: about ?? was.about, files: files as Draft["files"] });
+          const draft = { title, about: about ?? was.about, files: files as Draft["files"] };
+          const saved = await commands.as(caller).save(was.id, version, draft);
+          const note = lostNote(draft.files);
+          return note ? { ...saved, note } : saved;
         },
       }),
       remove: tool({
@@ -194,4 +205,4 @@ const RegistryHost = resource((store: Store) => {
   return { state, commands, mcp };
 });
 
-export const registryHost = (store: Store, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => RegistryHost(store), env, sql);
+export const registryHost = (file: { store: Store; atomic: Atomic }, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => RegistryHost(file), env, sql);

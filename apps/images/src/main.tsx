@@ -6,7 +6,7 @@ import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AskAlto } from "alto-ui/ask-alto";
-import { mayRestart } from "alto-ui/restart";
+import { mayRestart, onRestart } from "alto-ui/restart";
 import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
 import { shownInside, useHere, useProfiles } from "alto-ui/here";
@@ -14,13 +14,13 @@ import { IconButton, kept, ShimmerText, Skeleton, SkeletonReveal, Toasts, Waitin
 import { useCanWrite } from "alto-ui/live";
 import { PART } from "alto-ui/original";
 import { templateOnCard } from "alto-ui/templates";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { StatewireSendError, useStatewire } from "statewire";
 import { openAppFile } from "../../shared/open-file";
 import type { Commands, State } from "../backend/src/host";
 import { drawnAs } from "../shared/agent";
-import { at, measure, PLAIN, scaleOf, type Look, type Mark, type MarkEdit, type Stroke, type Thread } from "../shared/picture";
+import { at, carried, markKept, measure, PLAIN, scaleOf, type Look, type Mark, type MarkEdit, type Size, type Stroke, type Thread } from "../shared/picture";
 import { Arriving, Empty, useArrive } from "./arrive";
 import { PictureAssistant } from "./assistant";
 import { ImageBar } from "./bar";
@@ -35,7 +35,7 @@ import { glance } from "./render";
 import { Stage, useStage } from "./stage";
 import { TemplateArt, templateNamed, type Template } from "./templates";
 import { ToolDock } from "./tool-dock";
-import { editsOf, optimistic, shownOf } from "./wire";
+import { editsOf, optimistic } from "./wire";
 
 // Inside another page (a widget on Home, a card in Library) it is the picture alone (:root[data-shown]).
 alto.onSelection(() => document.documentElement.setAttribute("data-shown", ""));
@@ -59,10 +59,13 @@ function Images({ worker }: { worker: LiveWorker }) {
   const say = (toast: Omit<Toast, "id">) => {
     const id = Date.now() + Math.random();
     const close = () => setToasts((all) => all.filter((one) => one.id !== id));
-    setToasts((all) => [...all.filter((one) => one.text !== toast.text), { id, ...toast }]);
-    setTimeout(close, toast.problem ? 8000 : 5000);
+    setToasts((all) => [...all.filter((one) => one.action?.stays || one.text !== toast.text), { id, ...toast }]);
+    if (!toast.action?.stays) setTimeout(close, toast.problem ? 8000 : 5000);
     return close;
   };
+  // What such a toast holds is only on this page.
+  const held = toasts.some((one) => one.action?.stays);
+  useEffect(() => (held ? onRestart(() => false) : undefined), [held]);
   // Their no to a question of Alto's is no problem.
   const problem = (e: unknown) => void (e instanceof CloudError && e.code === "cancelled" ? 0 : say({ text: errorText(e), problem: true }));
   /** Whether it worked. If not, the page says why. */
@@ -93,12 +96,25 @@ function Images({ worker }: { worker: LiveWorker }) {
   const stage = useStage(picture ? size : undefined, tool === "make");
   const { frame, zoom, room } = stage;
   const unit = unitOf(size, matrix);
+  // Words being written when another picture is shown go on that one, in the same place: in the text they were where it is there too, else as a new one.
+  const last = useRef<{ id: string; look: Look; full: Size }>(undefined);
+  useLayoutEffect(() => {
+    if (!picture) return;
+    const was = last.current;
+    last.current = { id: picture.id, look, full: { w: picture.w, h: picture.h } };
+    if (!was || was.id === picture.id) return;
+    const says = (one: Mark) => JSON.stringify(markKept({ ...one, id: "" }));
+    tools.setWriting((one) => {
+      const now = one && carried(was.look, was.full, picture, look).mark(one);
+      return now && { ...now, id: marks.find((there) => says(there) === says(now))?.id ?? crypto.randomUUID() };
+    });
+  });
   const clear = (!!look.cut || strokes.some(({ kind }) => kind === "erase")) && !look.behind;
 
   // What is kept, each a step to go back
 
   const wire = { getState, commands };
-  const { changeLook, paint, unpaint, mark, changeMark, unmark, toOriginal, swapped } = editsOf(wire, history);
+  const { changeLook, paint, unpaint, mark, changeMark, unmark, toOriginal, show, swapped } = editsOf(wire, history);
   const done = () => {
     if (draft) void run(() => changeLook(draft));
     leave();
@@ -159,7 +175,7 @@ function Images({ worker }: { worker: LiveWorker }) {
   assistant.desk = {
     picture: picture && state ? { name: picture.name, look: state.look, full: { w: picture.w, h: picture.h }, strokes, marks, threads } : undefined,
     look: shown && (() => glance(shown.painted, look, shown.full, marks)),
-    does: canEdit ? { edit: changeLook, paint, unpaint, mark, unmark, make: async (words, change, shape) => generate({ words, from: change ? toChange() : undefined, ...(shape && { shape: shapeOf(shape) }) }), comment: (where, text) => commands.comment(where, crypto.randomUUID(), text, true) } : undefined,
+    does: canEdit ? { edit: changeLook, paint, unpaint, mark, unmark, make: async (words, change, shape) => generate({ words, from: change ? toChange() : undefined, ...(shape && { shape: shapeOf(shape) }) }), comment: (where, text) => commands.comment(where, crypto.randomUUID(), text, true, wire.getState()!.picture!.id) } : undefined,
   };
 
   // What was written to a thread or a note that was deleted goes with it, and all of a version that is gone. Another version's threads aren't known here.
@@ -217,7 +233,7 @@ function Images({ worker }: { worker: LiveWorker }) {
             matrix={matrix}
             press={handy ? press : undefined}
             cursor={tool === "erase" ? brush.size * unit * scaleOf(matrix) * (frame?.scale ?? 1) : pen.hand === "text" && tool === "markup" ? "text" : pen.hand === "select" && tool === "markup" ? "default" : "crosshair"}
-            over={place && beside && room && frame && <NewComment picture={picture.id} x={frame.left + beside[0] * frame.scale} y={frame.top + beside[1] * frame.scale} room={room} me={(me && names[me]) || {}} readOnly={!canEdit} onSend={(text) => (tools.setPlace(undefined), void run(() => commands.comment(place, crypto.randomUUID(), text)))} onCancel={() => tools.setPlace(undefined)} />}
+            over={place && beside && room && frame && <NewComment picture={picture.id} x={frame.left + beside[0] * frame.scale} y={frame.top + beside[1] * frame.scale} room={room} me={(me && names[me]) || {}} readOnly={!canEdit} onSend={(text) => (tools.setPlace(undefined), void run(() => commands.comment(place, crypto.randomUUID(), text, false, picture.id)))} onCancel={() => tools.setPlace(undefined)} />}
           >
             <SkeletonReveal loading={!shown} skeleton={<Skeleton width="100%" height="100%" radius={16} />}>
               {shown && frame && <Picture shown={shown} look={look} size={size} scale={frame.scale} label={picture.name} />}
@@ -226,7 +242,6 @@ function Images({ worker }: { worker: LiveWorker }) {
             {shown && frame && (
               <>
                 <Marks marks={drawn} live={live && drawn === marks ? live : undefined} brush={[...waits.map((one) => ({ ...one, waits: true })), ...(stroke ? [stroke] : [])]} matrix={matrix} size={size} scale={frame.scale} picks={tool === "markup" && (pen.hand === "select" || pen.hand === "text")} picked={picked} hidden={writing?.id} />
-                {writing && <Writing key={writing.id} mark={writing} matrix={matrix} scale={frame.scale} onDone={(text) => wrote(writing, text)} />}
                 {part && <Part place={part} matrix={matrix} size={size} drawn />}
                 {place && <Part place={place} matrix={matrix} size={size} drawn />}
                 <Pins
@@ -251,6 +266,8 @@ function Images({ worker }: { worker: LiveWorker }) {
                 />
               </>
             )}
+            {/* Out of what waits for a picture to open: another one may be put here meanwhile, and the words stay in hand. */}
+            {writing && frame && <Writing mark={writing} matrix={matrix} scale={frame.scale} onDone={(text) => wrote(writing, text)} />}
           </Stage>
           {making?.change && (
             <div className="pill is-words changing" role="status">
@@ -308,7 +325,7 @@ function Images({ worker }: { worker: LiveWorker }) {
         onPins={tools.setPins}
         onReplace={() => picker.current?.click()}
         onOriginal={() => (leave(), void run(toOriginal))}
-        onVersion={(id) => (leave(), void run(async () => (await shownOf(wire, own).to(id), swapped(own, picture!.id, id))))}
+        onVersion={(id) => (leave(), void run(() => show(own, id)))}
         onForget={(saw) => void run(async () => (await commands.forget(saw), history.clear()))}
         run={run}
         say={say}

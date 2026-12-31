@@ -5,10 +5,11 @@ import { errorText } from "alto-ui/error-text";
 import { IconButton, Segments } from "alto-ui/kit";
 import { Code } from "alto-ui/kit/code";
 import { CopyButton } from "alto-ui/kit/copy-button";
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { extensionOf } from "alto-ui/file-kinds";
-import { encodingOf } from "alto-ui/file-text";
-import { Tools, type ViewerProps } from "../viewer";
+import { keepScroll } from "alto-ui/places";
+import { encodingOf, wordsOf } from "alto-ui/file-text";
+import { NotUtf8, Tools, type ViewerProps } from "../viewer";
 
 /** What is shown at most, and what is colored or read as Markdown at most, in bytes: past these the page slows down. */
 const MOST = 2 * 1024 * 1024;
@@ -20,6 +21,7 @@ export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
   const { size } = reader.original;
   const language = extensionOf(name) || name.toLowerCase();
   const [text, setText] = useState<string>();
+  const [clean, setClean] = useState(true);
   const [Document, setDocument] = useState<ComponentType<{ text: string }>>();
   const [view, setView] = useState<"read" | "source">("read");
   const markdown = MARKDOWN.has(extensionOf(name)) && size <= COLORED;
@@ -35,17 +37,21 @@ export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
       ([bytes, document]) => {
         if (!here) return;
         setDocument(() => document?.default);
-        setText(new TextDecoder(encodingOf(bytes)).decode(bytes));
+        const words = wordsOf(bytes, encodingOf(bytes), false, size > MOST);
+        setText(words.text);
+        setClean(words.clean);
         tell.current.onReady();
       },
       (e: unknown) => here && tell.current.onFail(errorText(e)),
     );
     return () => void (here = false);
   }, [reader, size, markdown]);
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => (text === undefined ? undefined : keepScroll(reader.original.id, scroller.current!)), [reader, text === undefined]);
   const reading = !!Document && view === "read";
   return (
     <div className="text">
-      <div className="text-scroll" data-wrap={wrap || reading || undefined}>
+      <div ref={scroller} className="text-scroll" data-wrap={wrap || reading || undefined}>
         {text !== undefined && (Document && reading ? <Document text={text} /> : <Code bare code={text} language={size <= COLORED ? language : ""} title={name} />)}
         {size > MOST && <p className="quiet">This is its first 2 MB. Download it for the rest.</p>}
       </div>
@@ -62,9 +68,11 @@ export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
               onChange={setView}
             />
           )}
+          {!clean && <NotUtf8 />}
           {!reading && (
             <>
-              <span className="fact">{size > MOST && "First "}{(text.split("\n").length - (text.endsWith("\n") ? 1 : 0)).toLocaleString()} lines</span>
+              {/* On a phone there is no room for both this and what is said above. */}
+              {clean && <span className="fact">{size > MOST && "First "}{(text.split("\n").length - (text.endsWith("\n") ? 1 : 0)).toLocaleString()} lines</span>}
               <span className="pill-line" />
               <IconButton icon={TextWrapIcon} label="Wrap lines" side="top" on={wrap} onClick={() => setWraps(!wrap)} />
             </>

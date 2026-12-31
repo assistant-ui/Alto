@@ -297,9 +297,6 @@ export class AgentSession extends DurableObject<Env> {
   cliGrant(user: string, device: string | undefined) {
     return this.#core.cliGrant(user, device);
   }
-  message(user: string, text: string) {
-    return this.#core.message(user, text);
-  }
   setChannel(user: string, aliases: string[] | string | null) {
     return this.#core.setChannel(user, aliases);
   }

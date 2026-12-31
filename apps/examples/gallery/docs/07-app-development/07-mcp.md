@@ -63,6 +63,7 @@ export function useArrivalTools(state, commands, events) {
           type: "object",
           properties: { id: { type: "string" } },
           required: ["id"],
+          additionalProperties: false,
         },
         annotations: { idempotentHint: true },
         execute: ({ id }, { caller }) => commands.as(caller).add(id),
@@ -176,9 +177,9 @@ alto door get_count --json
 
 ## Let an agent wait for a change
 
-In a client, call `wait_for_events` with `{"names":["guest_added"]}`. While it waits, use **Add guest** from another session. Look for a `guest_added` event with the new total and a cursor. This tells the agent the count changed without exposing anyone’s name.
+In a client, call `wait_for_events` with `{"names":["guest_added"]}`. It returns at once with a `cursor`: read what you need now, such as `get_count`, so nothing is missed in between. Call it again with that cursor. While it waits, use **Add guest** from another session. Look for a `guest_added` event with the new total and a cursor. This tells the agent the count changed without exposing anyone’s name.
 
-The first call waits for new changes. On the next call, pass the returned `cursor`, even if `events` was empty. If you get `truncated: true`, read `get_count` again to catch up. Disconnect the client when you’re done.
+On every later call, pass the newest `cursor`, even if `events` was empty. An event with `maybeYours: true` came from a call with the agent's own sign-in, so it may be the change the agent just made. If you get `truncated: true`, read `get_count` again to catch up. Disconnect the client when you’re done.
 
 **Adding another event?** Use the same name in `events.emit`, `events.attach` and the `events` map in `useMcpServer`. Attach all the emitters together. Keep `eventStore: events.store` so [the file remembers recent events](#/statewire-api/fileevents) across restarts.
 

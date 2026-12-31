@@ -77,14 +77,16 @@ export const PROVIDER_NAMES: Readonly<Record<string, string>> = { claude: "Claud
 export const isProvider = (name: unknown): name is string => typeof name === "string" && Object.hasOwn(PROVIDER_NAMES, name);
 
 /** What a host said of itself in its last hello, as far as it decides what it starts (agentbase.ts Hello). */
-type HostSays = { platform?: string; providers?: { kind: string; installed: boolean }[]; confirms?: true; asksNew?: true; asks?: "terminal" | "agentbase"; choices?: true; runs?: string[] };
+type HostSays = { platform?: string; providers?: { kind: string; installed: boolean }[]; confirms?: true; asksNew?: true; asks?: "terminal"; choices?: true; runs?: string[] };
 /** The program on a host that runs its agents, by the name its person knows. Alto Agent Host: a server's, or a Mac's without Alto's window. */
-export const appOn = (hello: HostSays | undefined) => (hello?.asks === "terminal" && hello.asksNew ? "Alto Agent Host" : hello?.confirms && !hello.asks ? "Alto" : "Agentbase");
-/** The one to open on these computers, by their last hellos: each by name for some of each, and Alto and Agentbase for one never heard from. */
+export const appOn = (hello: HostSays | undefined) => (hello?.asks === "terminal" ? "Alto Agent Host" : "Alto");
+/** The one to open on these computers, by their last hellos: each by name for some of each, and both for one never heard from. */
 export const appsOn = (...hosts: readonly { hello?: HostSays }[]) => {
-  const apps = new Set(hosts.flatMap((h) => (h.hello ? [appOn(h.hello)] : ["Alto", "Agentbase"])));
+  const apps = new Set(hosts.flatMap((h) => (h.hello ? [appOn(h.hello)] : ["Alto", "Alto Agent Host"])));
   return [...apps].join(" or ");
 };
+/** To the person of a host whose program is too old to be used here, and so isn't let in: it may be the old Agentbase, so this gets Alto's, or its newest version, whichever is there. */
+export const tooOld = ({ name, platform }: { name: string; platform: string }) => `Alto’s program on ${name} is too old. ${platform === "linux" ? "Run this there: curl -fsSL https://alto-os.com/linux | sh" : "Install Alto there, from alto-os.com/mac"}`;
 /**
  * Why a host wouldn't start this agent, or not as asked; undefined: it does. An older one would start another agent, or
  * on another model, and say nothing.
@@ -247,9 +249,8 @@ export const SESSION_EVENTS: Record<string, string> = {
   "session.file.opened": "A file was opened in the session: { file: <alias>, id, name, app, role, aud, by }. id names the file, whatever its address (alto/source's id); aud is the file's stable MCP URL, which its signed events name. by is who opened it: { kind: \"person\", name?: <their handle> } or { kind: \"agent\", name }. Its tools are <alias>.<tool>.",
   "session.file.closed": "A file was closed: { file: <alias> }. Its tools are gone and none of its events follow.",
   "session.ended": "The session ended: every grant on it is revoked and every file closed.",
-  "session.message": "The person wrote to the session's agent from its page: { text }.",
   channel:
-    "The session's channel, as its page picks it: session.message, session.file.opened and session.ended, and either every open file's events (file.event) or one open file's (<alias>.<event>). Each comes under its own name.",
+    "The session's channel, as its page picks it: session.file.opened and session.ended, and either every open file's events (file.event) or one open file's (<alias>.<event>). Each comes under its own name.",
   // No arguments in it: every agent in the session hears it, and arguments can hold private text (the owner's log has them).
   "session.called": "A call the session relayed, to a file or a connection: { id, at, file: <alias>, tool, by: { name, grant }, ok, ms }. Its arguments are in the owner's log only.",
 };
@@ -284,10 +285,10 @@ export interface LaneRow {
  * channel (some open files' aliases, or none: every file) passes it on under the row's own name.
  */
 export function occurrenceFor(name: string, row: LaneRow, epoch: string, channel?: readonly string[]): { eventId: string; name: string; timestamp: string; data: unknown; _meta?: unknown } | undefined {
-  // The channel: the person's messages, a file opened and the end always, then the session's files or the ones it names
+  // The channel: a file opened and the end always, then the session's files or the ones it names
   // (`channel`).
   if (name === "channel") {
-    if (row.name === "session.message" || row.name === "session.file.opened" || row.name === "session.ended") return occurrenceFor(row.name, row, epoch);
+    if (row.name === "session.file.opened" || row.name === "session.ended") return occurrenceFor(row.name, row, epoch);
     if (row.name !== "file.event" || row.alias === null) return undefined;
     if (channel === undefined) return occurrenceFor("file.event", row, epoch);
     return channel.includes(row.alias) ? occurrenceFor(`${row.alias}.${row.event}`, row, epoch) : undefined;

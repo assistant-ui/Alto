@@ -1,10 +1,10 @@
-// The screen currently shown in Blueprints and the routes opened onto it, kept drafts of replies and notes (alto-ui/own-kept), and live
+// The screen currently shown in Blueprints and the routes opened onto it, kept drafts of replies, notes and constraints (alto-ui/own-kept), and live
 // refreshes when the file changes: rows that come in above keep the one you're reading in place (keepPlace), and nothing replaces the screen
 // while you write or an action is on its way.
 import { errorText } from "alto-ui/error-text";
 import { ownKept, type Own } from "alto-ui/own-kept";
-import { keepPlace, onNavigate } from "./page";
-import { liveRead, load, routeOf, type Asking, type BlueprintShown, type HistoryShown, type Shown } from "./routes";
+import { isOwner, keepPlace, onNavigate } from "./page";
+import { liveRead, load, routeOf, type Asking, type BlueprintShown, type HistoryShown, type Rule, type Shown } from "./routes";
 
 /** The one screen there is: App draws it, and what changes it goes through setShown. */
 let shown: Shown | undefined;
@@ -67,7 +67,7 @@ export function openRoutes() {
   void show();
 }
 
-/** The file open here, and the person's own (alto-ui/own-kept), for what's kept of a reply, by proposal, and of a note on a hunch. */
+/** The file open here, and the person's own (alto-ui/own-kept), for what's kept of a reply, by proposal, of a constraint, by blueprint, and of a note on a hunch. */
 let fileId = "";
 let own!: Own;
 const askKey = (proposal: number) => `blueprints:ask:${fileId}:${proposal}`;
@@ -75,6 +75,21 @@ export function clearAsk(proposal: number, sent: Asking | undefined) {
   const key = askKey(proposal);
   const draft = own.kept<Asking>(key);
   if (draft && draft.kind === sent?.kind && draft.text === sent.text) own.keep(key, undefined);
+}
+
+const ruleKey = (blueprint: string) => `blueprints:rule:${fileId}:${blueprint}`;
+const keepRule = (blueprint: string, rule?: Rule) => own.keep(ruleKey(blueprint), rule?.text.trim() && rule.text !== rule.was ? rule : undefined, rule ? undefined : "now");
+/** The constraint shown as it was kept: until it's typed in here, it may be another window's. */
+let offered: Rule | undefined;
+/** A constraint on its way isn't offered again, so it can't be added twice. Answers how to keep it after all, when it wasn't saved. */
+export function sendRule(blueprint: string, sent: Rule | undefined) {
+  const kept = () => own.kept<Rule>(ruleKey(blueprint));
+  if (kept()?.text === sent?.text) keepRule(blueprint);
+  return () => {
+    if (!kept()) keepRule(blueprint, sent);
+    // Its blueprint opened again meanwhile: it is back in its field there, unless another one is being written.
+    if (shown?.name === "blueprint" && shown.page.id === blueprint && !shown.rule?.text.trim() && kept()) setShown(withKept({ ...shown, rule: undefined }));
+  };
 }
 
 /** A note typed on a hunch and not saved, by its review and `at` (noteOf). Nobody typed one that is `carried`, from the answer before, or `replaced`, saved with this answer until the other one was given: a note saved with this answer since comes first. */
@@ -96,19 +111,26 @@ export function initKept(id: string) {
   own = ownKept({
     left: () => {
       signOuts++;
-      if (shown?.name === "blueprint") setShown(withKept({ ...shown, asking: undefined }));
+      if (shown?.name === "blueprint") setShown(withKept({ ...shown, asking: undefined, rule: undefined }));
       if (shown?.name === "review") setShown({ ...shown });
     },
     known: (_, now) => {
-      if (shown?.name === "blueprint" && shown.front && !now.has(askKey(shown.front.proposal.id)) && own.kept(askKey(shown.front.proposal.id)) !== undefined) setShown(withKept({ ...shown, asking: undefined }));
+      if (shown?.name === "blueprint") {
+        const key = shown.front ? askKey(shown.front.proposal.id) : ruleKey(shown.page.id);
+        if (!now.has(key) && own.kept(key) !== undefined) setShown(withKept({ ...shown, asking: undefined, rule: undefined }));
+      }
       if (shown?.name === "review") setShown({ ...shown });
     },
   });
 }
 
-/** `s` with the reply kept for its change in front, when it still takes one: what was typed before the tab slept. */
+/** `s` with the reply kept for its change in front, when it still takes one, or the constraint kept for the blueprint: what was typed before the tab slept. */
 export function withKept(s: Shown): Shown {
-  if (s.name !== "blueprint" || !s.front || s.asking) return s;
+  if (s.name !== "blueprint" || s.asking || s.rule) return s;
+  if (!s.front) {
+    offered = isOwner() && !s.page.removed ? own.kept<Rule>(ruleKey(s.page.id)) : undefined;
+    return offered ? { ...s, rule: offered } : s;
+  }
   const p = s.front.proposal;
   const asking = own.kept<Asking>(askKey(p.id));
   const open = p.status === "pending" || (p.edit && p.status === "applied" && asking?.kind === "comment");
@@ -118,8 +140,9 @@ export function withKept(s: Shown): Shown {
 /** The blueprint on screen, changed by `patch` (the review bar's field, a constraint, an action, its failure). */
 export function patch(p: Partial<BlueprintShown>) {
   if (shown?.name !== "blueprint") return;
-  // What's typed to send back or reject with is kept until it's sent or cancelled: Alto may put the tab to sleep.
+  // What's typed to send back or reject with, or as a constraint, is kept until it's sent or cancelled: Alto may put the tab to sleep.
   if ("asking" in p && shown.front) own.keep(askKey(shown.front.proposal.id), p.asking?.text.trim() ? p.asking : undefined);
+  if ("rule" in p) keepRule(shown.page.id, p.rule);
   setShown({ ...shown, ...p });
 }
 
@@ -138,6 +161,8 @@ let reading = false;
 const holding = (s: Shown) => s.name === "problem" || (s.name === "blueprint" && !!(s.busy || s.asking || s.rule)) || (s.name === "history" && !!(s.busy || s.removing));
 export function refresh() {
   behind = true;
+  // Added or cancelled in the window that wrote it: it isn't offered here any more.
+  if (shown?.name === "blueprint" && shown.rule && shown.rule === offered && !shown.busy && !own.kept(ruleKey(shown.page.id))) return setShown({ ...shown, rule: undefined });
   void catchUp();
 }
 async function catchUp() {

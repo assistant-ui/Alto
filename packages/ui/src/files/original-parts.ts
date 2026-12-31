@@ -1,6 +1,7 @@
 // The original's bytes, to and from the file: parts of at most 1 MB (PART), several at a time, each
 // tried again when it doesn't get through.
 import type { LiveWorker } from "@alto-os/sdk";
+import { askAgain } from "./ask-again";
 import { PART, partsOf, type Original } from "./original";
 
 type Worker = Pick<LiveWorker, "fetch">;
@@ -9,25 +10,12 @@ const AT_ONCE = 4;
 /** Parts kept for a viewer that reads here and there. A PDF asks for the same part many times over. */
 const KEPT = 48;
 
-const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
-
-/** One part's request, again after a failure that may pass. The file's own refusal is final, in its words. */
+/** One part's request (askAgain). A refusal throws, in the file's own words. */
 async function ask(worker: Worker, path: string, init: RequestInit): Promise<Response> {
-  for (let tries = 0; ; tries++) {
-    let problem: unknown;
-    try {
-      const res = await worker.fetch(path, init);
-      if (res.ok) return res;
-      const said = ((await res.json().catch(() => undefined)) as { message?: string } | undefined)?.message;
-      problem = new Error(said ?? `The file's host answered ${res.status}.`);
-      if (res.status < 500 || res.status === 507) throw Object.assign(problem as Error, { final: true });
-    } catch (e) {
-      if (init.signal?.aborted || (e as { final?: boolean }).final) throw e;
-      problem = e;
-    }
-    if (tries === 3) throw problem;
-    await wait(500 * 2 ** tries);
-  }
+  const res = await askAgain(() => worker.fetch(path, init), init.signal);
+  if (res.ok) return res;
+  const said = (await res.json().catch(() => undefined)) as { message?: string } | undefined;
+  throw new Error(said?.message ?? `The file's host answered ${res.status}.`);
 }
 
 /** Runs `work` for 0 up to `count`, a few at a time. */

@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { EMOJI } from "./emoji";
-import { Dialog, dialogActions } from "./dialog";
+import { Dialog, dialogActions, useHeld } from "./dialog";
 import { Icon } from "./icon";
-import { createAppGrid, nameField, sheetLook } from "./looks";
+import { failed } from "../shell/panels/say";
+import { appFieldError, createAppGrid, nameField, sheetLook } from "./looks";
 
 /**
  * A file's emoji and the rest of its name. The emoji is the start of the name ("🎨 Sketches"), so every place that
@@ -17,29 +18,49 @@ const emojiOf = (name: string) => {
 
 /**
  * Rename, for a file, wherever its menu is (a start page's card, the sidebar): the name, and an emoji to start it
- * with, picked under it. The one chosen again takes it off. `onRename`: the new name, when it isn't the one it has.
+ * with, picked under it. The one chosen again takes it off. `onRename`: the new name, when it isn't the one it has. The
+ * dialog stays while it can't be given, and says why.
  */
-export function RenameDialog({ name, onClose, onRename }: { name: string; onClose: () => void; onRename: (name: string) => void }) {
+export function RenameDialog({ name, onClose, onRename }: { name: string; onClose: () => void; onRename: (name: string) => Promise<unknown> }) {
+  const dialog = useRef<HTMLDialogElement>(null);
   const [now, setNow] = useState(() => emojiOf(name));
+  const [busy, setBusy] = useState(false);
+  const held = useHeld(busy);
+  const [error, setError] = useState<string>();
   return (
-    <Dialog className={sheetLook} dismissOnBackdrop onClose={onClose} heading="Rename">
+    <Dialog ref={dialog} className={sheetLook} dismissOnBackdrop busy={held} running={busy} onClose={onClose} heading="Rename">
       <form
         onSubmit={(e) => {
           e.preventDefault();
           const typed = now.name.trim();
           const next = [now.emoji, typed].filter(Boolean).join(" ");
-          onClose();
-          if (typed && next !== name) onRename(next);
+          if (!typed || busy) return;
+          if (next === name) return onClose();
+          setBusy(true);
+          setError(undefined);
+          onRename(next).then(
+            () => dialog.current?.open && onClose(),
+            (e: unknown) => {
+              if (!dialog.current?.open) return failed(e);
+              setError(e instanceof Error ? e.message : String(e));
+              setBusy(false);
+            },
+          );
         }}
       >
         <div className="flex items-center gap-2.5">
           <span className="flex-none grid place-items-center size-9 rounded-full bg-muted text-[length:18px] leading-none text-muted-foreground" aria-hidden>
             {now.emoji || <Icon name="file-01" />}
           </span>
-          <label className={nameField}>
-            <input type="text" autoFocus aria-label="Name" maxLength={110} value={now.name} onChange={(e) => setNow({ ...now, name: e.target.value })} onFocus={(e) => e.currentTarget.select()} />
+          <label className={nameField} data-invalid={error ? "" : undefined}>
+            <input type="text" autoFocus aria-label="Name" aria-invalid={!!error} maxLength={110} readOnly={busy} value={now.name} onChange={(e) => (setNow({ ...now, name: e.target.value }), setError(undefined))} onFocus={(e) => e.currentTarget.select()} />
           </label>
         </div>
+        {error && (
+          <p className={appFieldError} role="alert">
+            {error}
+          </p>
+        )}
         <div className={`${createAppGrid} mt-3`} role="group" aria-label="Emoji">
           {EMOJI.map((e) => (
             <button
@@ -57,10 +78,10 @@ export function RenameDialog({ name, onClose, onRename }: { name: string; onClos
           ))}
         </div>
         <div className={dialogActions}>
-          <button type="button" className="ghost" onClick={onClose}>
+          <button type="button" className="ghost" disabled={held} onClick={onClose}>
             Cancel
           </button>
-          <button disabled={!now.name.trim()}>Rename</button>
+          <button disabled={!now.name.trim() || busy}>Rename</button>
         </div>
       </form>
     </Dialog>

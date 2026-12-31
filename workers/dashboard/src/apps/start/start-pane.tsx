@@ -18,7 +18,9 @@ import { ago } from "alto-ui/ago";
 import { Strip } from "alto-ui/kit/strip";
 import { escapes } from "alto-ui/keys";
 import { nameMatch } from "alto-ui/find";
+import { each } from "alto-ui/named";
 import { chooses, choosesAll, useMarquee } from "alto-ui/marquee";
+import { useMinute } from "alto-ui/use-minute";
 import { asQueued, isDevBuild, type InstalledApp } from "../records/model";
 import { getApp, onAppsChanged } from "../records/store";
 import { loadOwnFiles, ownFolders, startLists, type Own, type OwnFiles } from "../../files/app-scope";
@@ -121,6 +123,7 @@ const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
  * have their files' names in place of the files, which would each run.
  */
 export function StartPane({ id, active, side, drawn, onPick }: { id: string; active: boolean; side?: boolean; drawn?: boolean; onPick?: (file: string) => void }) {
+  useMinute();
   const appId = startAppId(id);
   const [app, setApp] = useState<InstalledApp | null | undefined>(undefined);
   const [own, setOwn] = useState<Own[] | undefined>(undefined);
@@ -207,6 +210,8 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
   // A late Store icon changes the record, but the same build still lists the same files.
   const build = app?.bundleHash ?? app;
   const user = account.status === "signed-in" ? account.user.id : account.status;
+  /** Several files are being moved or deleted: each change overtakes the reading of the list, and the files are listed again after the last. */
+  const changing = useRef(false);
   useEffect(() => {
     if (!app) return;
     let run = 0;
@@ -214,7 +219,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
       const mine = ++run;
       // The files on the hosts that answered open while another is asked, and when it doesn't answer; the page says so.
       const show = ({ own: files, missing, loading }: OwnFiles) => {
-        if (mine !== run) return;
+        if (mine !== run || (changing.current && missing.length)) return;
         // What an earlier list had from a host still being asked stays meanwhile.
         setOwn((now) => [...files, ...(now ?? []).filter((o) => loading.includes(o.file.host))]);
         setWaiting(loading);
@@ -409,7 +414,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
   const change = (o: Own, op: "rename" | "move" | "delete" | "share", more: Record<string, unknown> = {}) => changeFile(o.file, op, more);
   const act = (jobs: Promise<unknown>) => {
     setFailed(null);
-    void jobs.catch((e: unknown) => setFailed(why(e))).then(() => setRelist((n) => n + 1));
+    return jobs.catch((e: unknown) => setFailed(why(e))).then(() => setRelist((n) => n + 1));
   };
   // Only what is there to see: nothing is moved or deleted with the others that Search or Filter has put out of sight.
   const chosen = shown.filter((o) => picked.has(o.entry.address));
@@ -437,8 +442,11 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [active, side]);
-  /** The selected files, one after another; the first that fails says why. */
-  const each = (job: (o: Own) => Promise<unknown>) => act(chosen.reduce((done, o) => done.then(() => job(o)), Promise.resolve<unknown>(undefined)));
+  /** These files, one after another, the rest though one fails: those that did alone stay selected, unless something else was selected meanwhile. */
+  const changeAll = (files: Own[], job: (o: Own) => Promise<unknown>) => {
+    changing.current = true;
+    return each(files, (o) => o.entry.name, job, (undone) => setPicked((now) => (now === picked ? new Set(undone.map((o) => o.entry.address)) : now))).finally(() => (changing.current = false));
+  };
   const openOne = (a: InstalledApp) =>
     run(async () => {
       const picked = await pickFiles(a, { multiple: a.multiple === true });
@@ -800,7 +808,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
                 )}
                 {renaming && (
                   <LazyPart name="rename" title="The dialog" onFail={() => setRenaming(null)}>
-                    <RenameDialog name={renaming.entry.name} onClose={() => setRenaming(null)} onRename={(name) => act(change(renaming, "rename", { name }))} />
+                    <RenameDialog name={renaming.entry.name} onClose={() => setRenaming(null)} onRename={(name) => (setFailed(null), change(renaming, "rename", { name }).finally(() => setRelist((n) => n + 1)))} />
                   </LazyPart>
                 )}
                 {menu?.file && (
@@ -841,20 +849,12 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
                     {...deleteAsk(deleting.map((o) => o.file))}
                     busy="Deleting…"
                     onClose={() => setDeleting(null)}
-                    onConfirm={() =>
-                      deleting
-                        .reduce((done, o) => done.then(() => change(o, "delete", deleteGuards(o.file))), Promise.resolve<unknown>(undefined))
-                        .catch((e: unknown) => setFailed(why(e)))
-                        .then(() => {
-                          setDeleting((now) => (now === deleting ? null : now));
-                          setRelist((n) => n + 1);
-                        })
-                    }
+                    onConfirm={() => act(changeAll(deleting, (o) => change(o, "delete", deleteGuards(o.file)))).then(() => setDeleting((now) => (now === deleting ? null : now)))}
                   />
                 )}
                 {menu && !menu.file && (
                   <Menu label="Move to folder" anchor={menu.anchor} onClose={() => setMenu(null)}>
-                    {places((folder) => each((o) => change(o, "move", { folder })))}
+                    {places((folder) => act(changeAll(chosen, (o) => change(o, "move", { folder }))))}
                   </Menu>
                 )}
               </section>

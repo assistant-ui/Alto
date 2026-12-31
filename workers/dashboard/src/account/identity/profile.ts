@@ -1,7 +1,8 @@
 import type { StorageUse } from "../../../../cloud/files/storage/person-storage";
 import { cloudJson, readSoon } from "../../platform/cloud/request";
+import { lostAnswer } from "../../platform/cloud/refusal";
 import { dropCloudTreeCache } from "../../files/listing/cloud-cache";
-import { likeAnId } from "../../../../../packages/protocol/src/handles";
+import { cleanHandle, likeAnId } from "../../../../../packages/protocol/src/handles";
 
 /** The person's handle, claimed the first time; null signed out. */
 export async function myHandle(): Promise<string | null> {
@@ -9,9 +10,16 @@ export async function myHandle(): Promise<string | null> {
 }
 
 export async function setMyHandle(handle: string): Promise<string> {
-  const next = (await cloudJson<{ handle: string }>("/me/handle", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ handle }) })).handle;
-  dropCloudTreeCache();
-  return next;
+  try {
+    return (await cloudJson<{ handle: string }>("/me/handle", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ handle }) })).handle;
+  } catch (e) {
+    // It may be changed with only the answer lost: the account says.
+    const now = lostAnswer(e) ? await readSoon<{ handle?: string }>("/me").catch(() => undefined) : undefined;
+    if (!now?.handle || now.handle !== cleanHandle(handle)) throw e;
+    return now.handle;
+  } finally {
+    dropCloudTreeCache();
+  }
 }
 
 /** What to know before a handle in the form of an id is changed: nobody can take it again, its own person neither. Undefined for any other. */

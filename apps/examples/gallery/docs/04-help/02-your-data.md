@@ -29,7 +29,7 @@ An app can learn your name, picture and handle when you add it or interact with 
 
 If your sign-in ends without you signing out, because it ran out or you ended the session from another device, nothing is cleared at that moment. The clean-up happens when an Alto page next opens in that browser. Copies of files go at once. What you wrote and didn’t send stays for a day, so it’s still there if you sign in again in that browser, and is removed after that. It goes sooner if someone else signs out in that browser or opens the same app there.
 
-In [Stickies](../02-projects/00-stickies.md), new guest notes can move into the next person’s empty private board. If you chose **Keep them here**, the notes stay in this browser until someone agrees to move them. Anyone using the same profile can make that choice.
+A draft made without an account in Canvas or [Stickies](../02-projects/00-stickies.md) stays open to anyone using the same browser until it’s deleted. The next person who signs in can add it to their account. If you have older notes in Stickies and chose **Keep them here**, the notes stay in this browser until someone agrees to move them. Anyone using the same profile can make that choice.
 
 A private cloud file still needs your account to open it. When you sign out, its name leaves the tabs, the sidebar, search and Home. This browser keeps it for when you sign in again.
 

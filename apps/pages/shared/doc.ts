@@ -21,11 +21,11 @@
 // words, the first row its headings: [["Name","Due"],["Ana","4 March"]]. Its cells are plain too.
 import { pathProblem, SANDBOX, type SandboxFile } from "../../shared/sandbox/files";
 import { revsAfter, unreadBlocks } from "alto-ui/agent-blocks";
-import { markOf, mayGo, type Unread } from "alto-ui/as-seen";
+import { markOf, revsOfParts, unreadParts, type Unread } from "alto-ui/as-seen";
 import { REACTIONS, TABLE } from "alto-ui/file-rules";
 import { lay, layLine } from "alto-ui/lay";
 import { isOneLine, oneLine } from "alto-ui/one-line";
-import { bothCells, eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
+import { bothCells, cellsApart, eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
 import { hunksOf, lineHunks, type Hunk } from "alto-ui/line-hunks";
 import { rebase, stretch, wordsOf } from "alto-ui/rebase";
 import { BIT, colorOf, fromMarkdown, isTag, MARKS, plain, toMarkdown, type Run } from "./inline";
@@ -77,6 +77,8 @@ export type Block = {
   checked?: true;
   /** How far in a list's row is set, from 1. Left out at the edge. */
   indent?: number;
+  /** The number a list starts at where this row is its first (number). Left out where that is 1. A row after the first counts on, whatever it has. */
+  start?: number;
   /**
    * A callout's look: the color of its ground (color), the color of its words and its mark (ink), and its icon, one
    * emoji or a glyph as a page's. Each is left out for the plain one: the sunken ground, the page's ink, a note's mark.
@@ -177,6 +179,8 @@ export type Edit = {
   /** Where blocks go, one after another: after that block, or first (null). One whose `after` is gone stays where it is. */
   place?: { id: string; after: string | null }[];
   remove?: string[];
+  /** A paragraph was split or joined: the words of `from` from its place on are in `to` now, from that place on. Places count the plain text. Comments on them go along. */
+  words?: { from: { id: string; at: number }; to: { id: string; at: number } };
   /**
    * The blocks of `put` and `remove` as they were where the change was made. What somebody else changed in one since
    * stays (apply); without it, the change wins whole.
@@ -389,7 +393,8 @@ export const sandboxText = (files: SandboxFile[]): string => JSON.stringify([...
 export const MEDIA = { bytes: 100 * 1024 * 1024, part: 1024 * 1024 };
 /**
  * The file a media block shows: a picture, a video, a sound, or any other. Its bytes are the page's (backend/src/media.ts),
- * by its id. `w`, `h`: how large a picture or a video is, in pixels; without them it is shown as a file.
+ * by its id. `w`, `h`: how large a picture or a video is, in pixels; without them a PNG, JPEG, GIF or WebP
+ * is measured as it is drawn, and any other is shown as a file.
  */
 export type Media = { id: string; name: string; type: string; size: number; w?: number; h?: number };
 /** A media block's text from its file: how the page keeps it. */
@@ -433,6 +438,22 @@ export function gridRows(text: string): Cell[][] {
 /** A grid's text from its rows: how the page keeps it, with no empty row. A name is one line, with no backtick, as a fence says it in Markdown (src/clip.ts). */
 export const gridText = (rows: readonly (readonly Cell[])[]): string => JSON.stringify(rows.filter((row) => row.length).map((row) => row.map((c) => [gridName(c.name).slice(0, GRID.name), c.html])));
 
+/** A list's first number as its block keeps it: 0 to 999,999,999. None for 1, and for what is no such number. */
+export const startOf = (n: unknown): number | undefined => (Number.isInteger(n) && (n as number) >= 0 && (n as number) < 1e9 && n !== 1 ? (n as number) : undefined);
+/** The number each numbered row shows (`n`), and the one its list starts at (`from`). Rows count on until a block that is no list's row, a row less far in, or one of another kind at their depth. */
+export function numbered(blocks: readonly Omit<Block, "id">[]): ({ n: number; from: number } | undefined)[] {
+  /** The last number at each depth, in the lists that are open. */
+  const open: ({ n: number; from: number } | undefined)[] = [];
+  return blocks.map((b) => {
+    const depth = b.indent ?? 0;
+    open.length = LISTS.includes(b.kind) ? Math.min(open.length, b.kind === "number" ? depth + 1 : depth) : 0;
+    if (b.kind !== "number") return undefined;
+    const last = open[depth];
+    const from = last?.from ?? b.start ?? 1;
+    return (open[depth] = { n: last ? last.n + 1 : from, from });
+  });
+}
+
 /** A block as the page keeps it, from what a caller sent: only what its kind holds, so two that look alike are alike. */
 export function block(input: unknown): Block {
   const b = (typeof input === "object" && input ? input : {}) as { [K in keyof Block]?: unknown };
@@ -448,10 +469,12 @@ export function block(input: unknown): Block {
   // What is kept can be longer than what was sent: JSON's quotes and escapes.
   if (text.length > MAX.text) throw new Error(`A block holds at most ${MAX.text.toLocaleString("en-US")} characters.`);
   const indent = LISTS.includes(kind) && Number.isInteger(b.indent) ? Math.min(Math.max(b.indent as number, 0), MAX.indent) : 0;
+  const start = kind === "number" ? startOf(b.start) : undefined;
+  if (kind === "number" && typeof b.start === "number" && b.start !== 1 && start === undefined) throw new Error("A list starts at a whole number from 0 to 999,999,999.");
   const color = kind === "callout" ? COLORS.find((c) => c === b.color) : undefined;
   const ink = kind === "callout" ? COLORS.find((c) => c === b.ink) : undefined;
   const icon = kind === "callout" && typeof b.icon === "string" && (EMOJI.test(b.icon) || GLYPH.test(b.icon)) ? b.icon : undefined;
-  return { id: id(b.id), kind, text, ...(kind === "todo" && b.checked === true && { checked: true as const }), ...(indent > 0 && { indent }), ...(color && { color }), ...(ink && { ink }), ...(icon && { icon }) };
+  return { id: id(b.id), kind, text, ...(kind === "todo" && b.checked === true && { checked: true as const }), ...(indent > 0 && { indent }), ...(start !== undefined && { start }), ...(color && { color }), ...(ink && { ink }), ...(icon && { icon }) };
 }
 
 /** A block kept by an older page, also when sent back as the base of an edit. */
@@ -483,20 +506,14 @@ export const revOf = (b: Block): string => {
   }
 };
 /** The same of each of the page's files, by its path. */
-export const fileRevs = (files: Readonly<Record<string, string>>): Record<string, string> => Object.fromEntries(Object.entries(files).map(([path, text]) => [path, markOf(text)]));
+export const fileRevs = revsOfParts;
 
 /**
  * What an agent's `edit` of the page would write over or take away without having read it as it is: blocks, and files, whose
  * revs it sends as `fileRevs`. `edit` is what was made of what it `sent` (readEdit).
  */
 export function unreadIn(page: Pick<Page, "blocks" | "files">, edit: Edit, sent: unknown): Unread[] {
-  const named = ((sent as { fileRevs?: unknown } | null)?.fileRevs ?? {}) as Record<string, unknown>;
-  const files = Object.entries(edit.files ?? {}).flatMap(([path, to]): Unread[] => {
-    if (!Object.hasOwn(page.files, path)) return to !== null && named[path] !== undefined ? [{ what: `File ${path}`, named: named[path], text: "", gone: true }] : [];
-    const text = page.files[path]!;
-    const now = markOf(text);
-    return mayGo({ text, rev: now }, named[path], to ?? undefined) ? [] : [{ what: `File ${path}`, named: named[path], now, text }];
-  });
+  const files = unreadParts(page.files, edit.files ?? {}, (sent as { fileRevs?: unknown } | null)?.fileRevs, (path) => `File ${path}`);
   return [...unreadBlocks(page.blocks, edit, sent as { put?: unknown; revs?: unknown }, { revOf, says: BLOCKS.says }), ...files];
 }
 /** The revs of what an edit put there, for its answer. */
@@ -507,7 +524,7 @@ export function revsOf(page: Pick<Page, "blocks" | "files">, edit: Edit): { revs
 }
 
 /** Whether two blocks hold the same. */
-export const same = (a: Block | undefined, b: Block | undefined): boolean => a === b || (!!a && !!b && a.id === b.id && a.kind === b.kind && a.text === b.text && a.checked === b.checked && a.indent === b.indent && sameLook(a, b));
+export const same = (a: Block | undefined, b: Block | undefined): boolean => a === b || (!!a && !!b && a.id === b.id && a.kind === b.kind && a.text === b.text && a.checked === b.checked && a.indent === b.indent && a.start === b.start && sameLook(a, b));
 
 /** What changes in how a page is set, read from what a caller sent. false is as good as null: the plain one. */
 function readLook(input: unknown): NonNullable<Edit["look"]> {
@@ -613,6 +630,15 @@ export function readEdit(input: unknown, page: Page): Edit {
   if (put.length) edit.put = put;
   if (place.length) edit.place = place;
   if (remove.length) edit.remove = remove;
+  if (e.words !== undefined) {
+    const point = (p: unknown) => {
+      const { id: which, at } = (p ?? {}) as { id?: unknown; at?: unknown };
+      if (typeof at !== "number" || !Number.isInteger(at) || at < 0 || at > MAX.text) throw new Error(`A place in a block is a whole number from 0 to ${MAX.text}.`);
+      return { id: id(which), at };
+    };
+    const words = e.words as { from?: unknown; to?: unknown } | null;
+    edit.words = { from: point(words?.from), to: point(words?.to) };
+  }
   // Only compared with, never kept: one that is no block is as good as none.
   const named = new Set([...put.map((b) => b.id), ...remove]);
   const from = (Array.isArray(e.from) ? (e.from as (Block | null)[]) : []).filter((b): b is Block => !!b && named.has(b.id) && KINDS.includes(b.kind) && typeof b.text === "string" && b.text.length <= MAX.text);
@@ -873,6 +899,13 @@ function both(kind: Kind, from: string, mine: string, now: string): string | und
     default:
       return kind satisfies never;
   }
+}
+
+/** The table `mine`, changed from `from`, without what can't stand beside `now` (cellsApart). Undefined where one of them is no table, or both changed its shape. */
+export function tableApart(from: Block | undefined, mine: Block, now: Block): Block | undefined {
+  if (!from || [from, mine, now].some((b) => b.kind !== "table")) return undefined;
+  const cells = cellsApart(tableRows(from.text), tableRows(mine.text), tableRows(now.text));
+  return cells && { ...mine, text: tableText(cells) };
 }
 
 /** How two people's changes to one block are laid together (alto-ui/lay-blocks). */

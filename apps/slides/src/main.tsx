@@ -1,19 +1,22 @@
 // Slides' page: the file's deck, live for everyone on the file. The deck and the commands are the file's Statewire
 // host's, over cloudTransport; a slide an agent adds shows the moment it is added. Three views:
 // the deck (every slide, small), Edit (the Markdown beside the slide the caret is in) and Present (one slide filling
-// the frame). Drawn with alto-ui, as the Baseline is: quiet, no spinners, nothing moves.
+// the frame). Drawn with alto-ui, as the Baseline is: quiet.
 import "./styles.css";
 import type { LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AppName } from "alto-ui/app-name";
+import { ErrorLine } from "alto-ui/kit/error-line";
+import { Toasts } from "alto-ui/kit/toasts";
 import { Button } from "alto-ui";
-import { Offline, useCanWrite, Waiting } from "alto-ui/live";
+import { useCanWrite, Waiting } from "alto-ui/live";
+import { keepScroll } from "alto-ui/places";
 import { Unsaved } from "alto-ui/unsaved";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import { openAppFile } from "../../shared/open-file";
-import { titleOf } from "../shared/deck";
+import { startOf, titleOf } from "../shared/deck";
 import type { Commands, State } from "../backend/src/host";
 import { Present, Slide } from "./present";
 import { useDeckEditor } from "./use-deck-editor";
@@ -51,6 +54,9 @@ function Deck({ worker }: { worker: LiveWorker }) {
   useEffect(() => {
     if (!ed.slides.length) setPresenting(undefined);
   }, [ed.slides.length]);
+
+  const listed = !!state && !editing && presenting === undefined;
+  useLayoutEffect(() => (listed ? keepScroll(worker.id) : undefined), [listed]);
 
   useLayoutEffect(() => {
     const at = focusOnExit.current;
@@ -138,7 +144,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
   // Not once the file has the draft after all, as another window or a save whose answer was lost left it.
   const unsaved = ed.refusal && ed.draft !== undefined && ed.draft !== ed.known && (
     <div className="px-gutter pt-3">
-      <Unsaved why={ed.refusal} text={ed.getText} name={`${titleOf(ed.text) || "Deck"}.md`} next={canEdit} />
+      <Unsaved why={ed.refusal} text={ed.getText} name={`${titleOf(ed.text.slice(startOf(ed.text))) || "Deck"}.md`} next={canEdit} />
     </div>
   );
 
@@ -147,8 +153,8 @@ function Deck({ worker }: { worker: LiveWorker }) {
       <div className="flex h-dvh flex-col text-body">
         {header}
         {unsaved}
-        <Offline connection={connection} unsaved={canEdit} className="px-gutter pt-2" />
-        {ed.problem && <p className="px-gutter pt-2 text-meta text-destructive">{ed.problem}</p>}
+        <Toasts connection={connection} canEdit={canEdit} />
+        {ed.problem && <ErrorLine className="px-gutter pt-2 text-meta">{ed.problem}</ErrorLine>}
         {notice}
         {agentNotice}
         <main className="grid min-h-0 flex-1 grid-rows-[auto_1fr] gap-3 p-gutter md:grid-cols-2 md:grid-rows-1">
@@ -184,8 +190,8 @@ function Deck({ worker }: { worker: LiveWorker }) {
         {agentNotice}
       </div>
       <main className="mx-auto max-w-6xl px-gutter pb-8">
-        <Offline connection={connection} unsaved={canEdit} className="pt-3" />
-        {ed.problem && <p className="pt-3 text-meta text-destructive">{ed.problem}</p>}
+        <Toasts connection={connection} canEdit={canEdit} />
+        {ed.problem && <ErrorLine className="pt-3 text-meta">{ed.problem}</ErrorLine>}
         {ed.slides.length ? (
           <ol ref={thumbnails} className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-4 gap-y-5 py-4">
             {ed.slides.map((slide, i) => (

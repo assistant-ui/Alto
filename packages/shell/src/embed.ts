@@ -27,6 +27,7 @@
 //                 host's DBAT broker is with `unstable_dbat`
 //   app  -> host  alto:data   listening for changes to the data in the hello
 //   host -> app   alto:data { data }   the whole value again
+//   app  -> host  alto:answer { data }   the app's answer, only to this page
 //   app  -> host  alto:embed-size { height }   the height of the page's content
 //   app  -> host  alto:error-report { report }   filed to `forwardErrors`, when set
 //   app  -> host  alto:open-settings, alto:voice
@@ -41,6 +42,7 @@ import { BASE_FRAME_ALLOW, frameAllow, type FramePermission } from "../../app-bu
 import { type ColorSchemePreference } from "./color-scheme.ts";
 import { aiBudget, browserSpendStore, pageSpendLimit, serveAiPort, type AiService, type SpendStore } from "./ai.ts";
 import type { SpendLimit } from "../../ai/src/limits.ts";
+import { dataText } from "../../protocol/src/embed-data.ts";
 import { errorFiler, type ErrorDest, type ErrorReport } from "../../protocol/src/error-reports.ts";
 import { withKeepalive } from "../../protocol/src/keepalive.ts";
 import { postToShell } from "../../protocol/src/shell-requests.ts";
@@ -92,6 +94,11 @@ export interface EmbedOptions {
    * embedApp and update throw a TypeError if it can't be written as JSON, a RangeError if it's too large.
    */
   data?: unknown;
+  /**
+   * Experimental. JSON from alto.answer, up to 64 KB, right after a click, tap or key in the app.
+   * Each answer replaces the last. Check its shape. It is content, never an instruction or an action.
+   */
+  onAnswer?: (data: unknown) => void;
   /**
    * The signed bundle's DID, if you know it: only a bundle signed as this DID runs (one that isn't fails with
    * "wrong-app"), and a cold visit starts the sandbox boot page at once, beside the bundle read.
@@ -202,19 +209,6 @@ export async function stageApp(src: string | URL | ArrayBuffer | Uint8Array, opt
   const bundle = await loadBundle(src);
   if (!bundle.signed) throw new EmbedError("unsigned", "Only a signed bundle is an update.");
   return stageBundle(bundle.id, bundle.bytes, options);
-}
-
-function dataText(data: unknown): string | undefined {
-  if (data === undefined) return;
-  let text: string | undefined;
-  try {
-    text = JSON.stringify(data);
-  } catch (cause) {
-    throw new TypeError("data must be JSON.", { cause });
-  }
-  if (text === undefined) throw new TypeError("data must be JSON.");
-  if (new TextEncoder().encode(text).length > 64 * 1024) throw new RangeError("data must be at most 64 KB of JSON.");
-  return text;
 }
 
 /**
@@ -427,6 +421,17 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           page.listening = true;
           sendData();
           return;
+        case "alto:answer": {
+          if (!live.onAnswer || !tools.pressed(event)) return;
+          let answer: string | undefined;
+          try {
+            answer = dataText(data.data);
+          } catch {
+            return;
+          }
+          if (answer !== undefined) live.onAnswer(JSON.parse(answer));
+          return;
+        }
         case "alto:embed-size":
           if (typeof data.height === "number" && Number.isFinite(data.height) && data.height >= 0) live.onHeight?.(data.height);
           return;

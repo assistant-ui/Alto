@@ -22,6 +22,73 @@ const PARTS = ["DocEditor.tsx", "DocTopBar.tsx", "DocOutline.tsx"];
 // Base changed there, so look again at what Docs needs.
 const KEYS = ["from 'react';\n", "from 'react';\nimport { commitFirst, composing, escapes } from 'alto-ui/keys';\n"];
 const COMPOSING = ["if (event.nativeEvent.isComposing) return;", "if (composing(event)) return;"];
+// A row of Base's DocEditor, but for its "/" menu, and that menu.
+const ROW = `                const marks = (block.marks ?? []).map((mark) => \`is-\${mark}\`);
+                const text = isText(block.type) ? (
+                  <DocEditable
+                    as={TAGS[block.type as keyof typeof TAGS]}
+                    className={cx('os-doc-editor-text', ...marks)}
+                    value={block.text ?? ''}
+                    placeholder={PLACEHOLDERS[block.type]}
+                    readOnly={readOnly}
+                    innerRef={(el) => {
+                      if (el) {
+                        el.dataset.docBlock = block.id;
+                        elements.current.set(block.id, el);
+                      } else elements.current.delete(block.id);
+                    }}
+                    onChange={(next) => onText(block, next)}
+                    onKeyDown={onKeyDown(block, index)}
+                    onBlur={() => {
+                      if (slash?.id === block.id) setSlash(null);
+                    }}
+                  />
+                ) : null;
+                return (
+                  <div key={block.id} className={cx('os-doc-editor-row', \`is-\${block.type}\`, block.checked && 'is-checked', blocks.length === 1 && 'is-only')}>
+                    {readOnly ? null : (
+                      <DocBlockHandle
+                        blockType={block.type}
+                        onInsertBelow={() => insertAfter(index, createDocBlock(isList(block.type) ? block.type : 'paragraph'))}
+                        onTurnInto={(type) => turnInto(index, type)}
+                        onDuplicate={() => insertAfter(index, { ...block, id: createDocBlock().id, rows: block.rows?.map((row) => [...row]) }, 'end')}
+                        onCopyLink={onCopyLink ? () => onCopyLink(block.id) : undefined}
+                        onMoveUp={index > 0 ? () => move(index, -1) : undefined}
+                        onMoveDown={index < blocks.length - 1 ? () => move(index, 1) : undefined}
+                        onDelete={() => remove(index)}
+                      />
+                    )}
+                    {block.type === 'divider' ? <hr className="os-doc-editor-rule" /> : null}
+                    {block.type === 'table' ? <DocTable value={block.rows ?? []} readOnly={readOnly} onChange={(rows) => update(block.id, { rows })} /> : null}
+                    {block.type === 'check' ? (
+                      <input
+                        type="checkbox"
+                        className="os-doc-editor-check"
+                        checked={!!block.checked}
+                        disabled={readOnly}
+                        aria-label={block.text ? \`Done: \${block.text}\` : 'Done'}
+                        onChange={(event) => update(block.id, { checked: event.target.checked })}
+                      />
+                    ) : null}
+                    {block.type === 'bullet' ? <span className="os-doc-editor-marker" aria-hidden="true">•</span> : null}
+                    {block.type === 'numbered' ? <span className="os-doc-editor-marker" aria-hidden="true">{number}.</span> : null}
+                    {block.type === 'callout' ? <Icon name="information-circle" size={18} className="os-doc-editor-callout-icon" /> : null}
+                    {text}
+`;
+const MENU = `                    {slash?.id === block.id && slashQuery != null ? (
+                      <DocSlashMenu
+                        className="os-doc-editor-slash"
+                        items={slashItems}
+                        query={slashQuery}
+                        highlighted={Math.min(slash.index, Math.max(0, slashRows.length - 1))}
+                        onHighlightChange={(next) => setSlash({ id: block.id, index: next })}
+                        onPick={pick}
+                      />
+                    ) : null}
+`;
+const ROW_END = `                  </div>
+                );
+`;
 const ALTO = {
   "DocEditor.tsx": [
     KEYS,
@@ -39,6 +106,11 @@ const ALTO = {
      waiting from the draw before would look for it too early. */
   useLayoutEffect(`,
     ],
+    // At the end of the page nothing moves or is drawn: the caret kept for that draw would go there at a later key, typed elsewhere.
+    [
+      "      move(index, event.key === 'ArrowUp' ? -1 : 1);\n",
+      "      const by = event.key === 'ArrowUp' ? -1 : 1;\n      if (!blocks[index + by]) return;\n      move(index, by);\n",
+    ],
     // Enter replaces a selection inside one block. Keep Base's single cut when the selection extends outside it.
     ["import { DocEditable, placeCaret }", "import { caretIn, DocEditable, placeCaret }"],
     [
@@ -47,6 +119,91 @@ const ALTO = {
     ],
     ["text.slice(offset)", "text.slice(end)"],
     ["text.slice(0, offset)", "text.slice(0, start)"],
+    // A row is a component of its own, drawn again only when what it is given changes.
+    [
+      `${ROW}${MENU}${ROW_END}`,
+`                return (
+                  <DocRow
+                    key={block.id}
+                    {...{ block, index, number, readOnly, elements, setSlash, latest }}
+                    last={index === blocks.length - 1}
+                    only={blocks.length === 1}
+                    canCopyLink={!!onCopyLink}
+                    menu={
+${MENU.replace("{slash", "slash").replace(/}\n$/, "\n").replace(/^/gm, "  ").trimEnd()}
+                    }
+                  />
+                );
+`,
+    ],
+    [
+`/** The page of a document: an icon`,
+`/** What a row calls. */
+interface RowCalls {
+  update(id: string, patch: Partial<DocBlock>): void;
+  insertAfter(index: number, block: DocBlock, at?: 'start' | 'end'): void;
+  turnInto(index: number, type: DocBlockType): void;
+  remove(index: number): void;
+  move(index: number, by: -1 | 1): void;
+  onText(block: DocBlock, text: string): void;
+  onKeyDown(block: DocBlock, index: number): (event: KeyboardEvent<HTMLElement>) => void;
+  onCopyLink?(blockId: string): void;
+}
+
+interface DocRowProps {
+  block: DocBlock;
+  index: number;
+  last: boolean;
+  only: boolean;
+  /** Its number in a numbered list. */
+  number: number;
+  readOnly?: boolean;
+  canCopyLink: boolean;
+  /** The "/" menu, while it is open in this row. */
+  menu: ReactNode;
+  elements: RefObject<Map<string, HTMLElement>>;
+  setSlash: Dispatch<SetStateAction<{ id: string; index: number } | null>>;
+  /** As of the last render: a row drawn long ago would call with the blocks of then. */
+  latest: RefObject<RowCalls>;
+}
+
+/* One block of the page. It is drawn again only when what it is given changes: drawing all of a long page at every key is slow.
+   It isn't made inside DocEditor, as a function made there keeps that whole render in memory for as long as the row stays. */
+const DocRow = memo(function DocRow({ block, index, last, only, number, readOnly, canCopyLink, menu, elements, setSlash, latest }: DocRowProps) {
+${`${ROW}                    {menu}\n${ROW_END}`.replace(/^ {14}/gm, "")}});
+
+/** The page of a document: an icon`,
+    ],
+    [
+`  let number = 0;
+
+  return (
+`,
+`  const now = { update, insertAfter, turnInto, remove, move, onText, onKeyDown, onCopyLink };
+  const latest = useRef<RowCalls>(now);
+  useLayoutEffect(() => {
+    latest.current = now;
+  });
+
+  let number = 0;
+
+  return (
+`,
+    ],
+    ["import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode }", "import { memo, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction }"],
+    ["blocks.length === 1 && 'is-only'", "only && 'is-only'"],
+    ["if (slash?.id === block.id) setSlash(null);", "setSlash((at) => (at?.id === block.id ? null : at));"],
+    ["=> onText(block, next)}", "=> latest.current.onText(block, next)}"],
+    ["onKeyDown={onKeyDown(block, index)}", "onKeyDown={(event) => latest.current.onKeyDown(block, index)(event)}"],
+    ["onInsertBelow={() => insertAfter(", "onInsertBelow={() => latest.current.insertAfter("],
+    ["onTurnInto={(type) => turnInto(index, type)}", "onTurnInto={(type) => latest.current.turnInto(index, type)}"],
+    ["onDuplicate={() => insertAfter(", "onDuplicate={() => latest.current.insertAfter("],
+    ["onCopyLink ? () => onCopyLink(block.id)", "canCopyLink ? () => latest.current.onCopyLink?.(block.id)"],
+    ["() => move(index, -1)", "() => latest.current.move(index, -1)"],
+    ["index < blocks.length - 1 ? () => move(index, 1) : undefined", "last ? undefined : () => latest.current.move(index, 1)"],
+    ["onDelete={() => remove(index)}", "onDelete={() => latest.current.remove(index)}"],
+    ["=> update(block.id, { rows })}", "=> latest.current.update(block.id, { rows })}"],
+    ["=> update(block.id, { checked:", "=> latest.current.update(block.id, { checked:"],
   ],
   "DocTopBar.tsx": [
     KEYS,
@@ -63,24 +220,23 @@ const ALTO = {
 `import { useLayoutEffect, useRef, useState } from 'react';
 import { carried } from 'alto-ui/lay';
 import { movedCell } from 'alto-ui/lay-blocks';
-import { actedIds, carriedIds, freshIds, type Ids } from '../table-ids';
+import { actedRows, carriedIds, freshIds, type TableIds } from '../table-ids';
 `,
     ],
     [
 `  const run = (action: DocTableAction, index: number) => setRows(applyDocTableAction(rows, action, index));
 `,
 `  /* Each row and column has an id for as long as it is there, so a cell keeps its element, and with it its Undo, wherever it goes. */
-  const [ids] = useState(() => ({ of: rows, now: freshIds(rows), next: null as { of: string; now: Ids } | null }));
-  if (JSON.stringify(ids.of) !== JSON.stringify(rows)) {
-    ids.now = ids.next?.of === JSON.stringify(rows) ? ids.next.now : carriedIds(ids.of, rows, ids.now);
+  const [ids] = useState<TableIds>(() => ({ of: rows, now: freshIds(rows), next: null }));
+  const grid = JSON.stringify(rows);
+  const local = ids.next?.of === grid ? ids.next.now : null;
+  if (JSON.stringify(ids.of) !== grid) {
+    ids.now = local ?? carriedIds(ids.of, rows, ids.now);
     ids.next = null;
     ids.of = rows;
   }
   const run = (action: DocTableAction, index: number) => {
-    const act = (grid: string[][]) => applyDocTableAction(grid, action, index);
-    /* Made here, it is known what goes where. */
-    ids.next = { of: JSON.stringify(act(rows)), now: actedIds(ids.now, act) };
-    setRows(act(rows));
+    setRows(actedRows(ids, index, (grid) => applyDocTableAction(grid, action, index)));
   };
 
   /* Someone else put in, took out or moved a row or a column: the keyboard goes along with the cell it is in. Looked at before this draw. */
@@ -90,7 +246,8 @@ import { actedIds, carriedIds, freshIds, type Ids } from '../table-ids';
   useLayoutEffect(() => {
     const was = drawn.current;
     drawn.current = rows;
-    if (!held || JSON.stringify(was) === JSON.stringify(rows)) return;
+    /* A menu action and its Undo keep the focused element. Text alone cannot tell identical cells apart. */
+    if (!held || local || JSON.stringify(was) === grid) return;
     const to = movedCell(was, rows, held);
     const cell = to && cellAt(root.current, to);
     if (cell && cell === document.activeElement) return;
@@ -102,7 +259,13 @@ import { actedIds, carriedIds, freshIds, type Ids } from '../table-ids';
 `,
     ],
     ['<tr key={r} className="os-doc-table-row">', '<tr key={ids.now.rows[r]} className="os-doc-table-row">'],
-    ['<Cell key={c} scope=', '<Cell key={ids.now.columns[c]} scope='],
+    // Changing td to th when the first row goes would unmount the surviving cells and lose their typing history.
+    ["const Cell = header && r === 0 ? 'th' : 'td';", "const heading = header && r === 0;"],
+    [
+      `<Cell key={c} scope={Cell === 'th' ? 'col' : undefined} className={cx('os-doc-table-cell', Cell === 'th' && 'is-header')}`,
+      `<td key={ids.now.columns[c]} role={heading ? 'columnheader' : undefined} className={cx('os-doc-table-cell', heading && 'is-header')}`,
+    ],
+    ["</Cell>", "</td>"],
     [
 `<div className={cx('os-doc-table', readOnly && 'is-readonly', className)} onPointerLeave`,
 `<div ref={root} className={cx('os-doc-table', readOnly && 'is-readonly', className)} onPointerLeave`,
@@ -162,13 +325,13 @@ import { ownUndo } from 'alto-ui/own-undo';
     if (places) window.getSelection()?.setBaseAndExtent(words, places[0]!, words, places[1]!);
     undo.current?.heard();
   };
-  /* Another kind of block is another element: what is written into the old one goes on in the new one, with the caret where it was. */
+  /* Another kind of block is another element, but not under a word being composed, which would break. What is written into the old one goes on in the new one, with the caret where it was. */
   const held = useRef<[number, number] | null>(null);
   const tag = useRef(as);
+  const now = composing.current ? tag.current : as;
   useLayoutEffect(() => {
-    const at = tag.current === as ? null : held.current;
-    if (tag.current !== as) composing.current = false;
-    tag.current = as;
+    const at = tag.current === now ? null : held.current;
+    tag.current = now;
     held.current = null;
     const was = shown.current;
     show();
@@ -177,9 +340,10 @@ import { ownUndo } from 'alto-ui/own-undo';
     el.focus({ preventScroll: true });
     const words = el.firstChild ?? el;
     window.getSelection()?.setBaseAndExtent(words, carried(was, value, at[0]), words, carried(was, value, at[1]));
-  }, [value, as, again]);
+  }, [value, now, again]);
 `,
     ],
+    ["return createElement(as, {", "return createElement(now, {"],
     ["onInput: (event: { currentTarget: HTMLElement }) => {", "onInput: (event: { currentTarget: HTMLElement; nativeEvent: InputEvent }) => {"],
     ["const text = el.textContent ?? '';", "const text = wordsIn(el);"],
     [
@@ -196,7 +360,7 @@ import { ownUndo } from 'alto-ui/own-undo';
     onCompositionEnd: () => {
       composing.current = false;
       /* Firefox tells of the last of it only after this, by an input event. */
-      if (ref.current && wordsIn(ref.current) === shown.current) show();
+      if (ref.current && wordsIn(ref.current) === shown.current) as === now ? show() : showAgain((n) => n + 1);
     },
 `,
     ],

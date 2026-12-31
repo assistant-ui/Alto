@@ -3,7 +3,7 @@
 // and a reload or a copied link lands on the same run.
 import type { useStatewire } from "statewire";
 import type { useOnce } from "alto-ui/once";
-import { goTo, usePlace as usePlaceAt } from "../../shared/place";
+import { goTo, openPage, usePlace as usePlaceAt } from "../../shared/place";
 import type { Commands, State } from "../backend/src/host";
 import { baseOfQuery, type Base } from "./compare";
 
@@ -17,5 +17,11 @@ export const placeOf = (path: string, search: string): Place => {
   const base = baseOfQuery(search);
   return { run: Number(m[1]), output: !!m[2], ...(base !== undefined && { base }) };
 };
-export const go = (place: Place) => goTo(place.run === undefined ? "/" : `/runs/${place.run}${place.output ? "/output" : ""}${place.base === undefined ? "" : `?base=${place.base}`}`);
+const urlOf = (place: Place) => (place.run === undefined ? "/" : `/runs/${place.run}${place.output ? "/output" : ""}${place.base === undefined ? "" : `?base=${place.base}`}`);
+/** Shows another part of the page that is open, where it is scrolled to. */
+export const go = (place: Place) => goTo(urlOf(place));
+/** Opens another page, at its top. */
+export const openPlace = (place: Place) => openPage(urlOf(place));
+/** Whether the page is still on `run`: an answer that comes late moves no other page. */
+export const isOn = (run: number) => placeOf(location.pathname, location.search).run === run;
 export const usePlace = (): Place => usePlaceAt(placeOf);
