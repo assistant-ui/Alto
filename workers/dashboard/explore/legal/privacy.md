@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated January 1, 2027
+Last updated December 31, 2026
 
 Alto is made by AgentbaseAI Inc., a Delaware company in San Francisco. This page says what Alto keeps about you, who else gets it, and what you can do about it. It covers alto-os.com, Alto for Mac, the Alto cloud and Alto's command line tools. Questions: [privacy@assistant-ui.com](mailto:privacy@assistant-ui.com).
 

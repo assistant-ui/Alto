@@ -27,7 +27,7 @@ Sign in to your own account **in the browser and profile where you started**. An
 
 **A draft in Canvas or Stickies.** The draft open in the tab where you choose **Sign in** goes to your account by itself. If this browser has other drafts, Alto names them and asks: **Add it**, **Delete it** or **Not now**. After **Not now** a draft stays in this browser and is deleted 24 hours after it was last open.
 
-**A board under This device.** Boards you made signed out before January 1, 2027 are in this browser only:
+**A board under This device.** Boards you made signed out before December 31, 2026 are in this browser only:
 
 1. While online, reopen the original **Canvas** board or open **Stickies**. Canvas moves one board at a time. Stickies collects the notes from this profile into your one board. On the first move, an empty board you own can take the items without asking if the app sees no other readers.
 2. If the app asks to move items, check the account, the board name and who can see it. Choose **Move them in** to add them to that board, or **Keep them here** to leave them on this device. If you keep them here, the app will ask again before moving them, even if someone else signs in. To move them later, choose **Move them in** on the reminder. For one item, the buttons say **Move it in** and **Keep it here**.

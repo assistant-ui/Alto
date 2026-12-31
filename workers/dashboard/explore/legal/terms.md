@@ -1,6 +1,6 @@
 # Terms of service
 
-Last updated January 1, 2027
+Last updated December 31, 2026
 
 These terms are the agreement between you and AgentbaseAI Inc. ("we"), a Delaware company, for using Alto: alto-os.com, the Alto cloud, and Alto's own apps and command line tools. By using Alto, you agree to them. If you use Alto for a company, you agree for it, and confirm that you may.
 

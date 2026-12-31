@@ -27,6 +27,6 @@ Stickies keeps changes as you type. Close the Alto tab, then open **Stickies** o
 
 A signed-out list is a draft, deleted 24 hours after it was last open. Sign in to keep it. Clearing site data or leaving a private window loses it.
 
-To take the list to another device, [sign in from Stickies here](../01-start-here/02-sign-in.md#bring-a-board-with-you). For notes from before January 1, 2027, reopen Stickies while online. If asked, check the account and board before choosing **Move them in**. Once the move finishes, Stickies removes the local copy.
+To take the list to another device, [sign in from Stickies here](../01-start-here/02-sign-in.md#bring-a-board-with-you). For notes from before December 31, 2026, reopen Stickies while online. If asked, check the account and board before choosing **Move them in**. Once the move finishes, Stickies removes the local copy.
 
 **Keep them here** leaves the notes in this browser profile. Someone using the profile can still read them or choose to move them. If you change your mind, reopen the board and choose **Move them in** on the reminder.
