@@ -98,10 +98,8 @@ function show(p) {
   for (const k of p.keys) console.log(`  ${k.did}: ${!k.owner ? "someone else's; they no longer sign with it" : k.passes ? `PASSES to ${k.passes}, as they asked` : k.members.length ? `has NO OWNER then. ${k.members.join(", ")} still sign its builds; nobody can share, move or remove it. To pass it on: ask with --pass=${k.did}=@<one of them>` : "DELETED: nobody can publish this app as them again. Copies people have keep running"}`);
   const shared = p.apps.reduce((s, a) => s + a.shared, 0);
   if (shared) console.log(`\nThey leave ${n(shared, "file")} of other people. What they wrote there stays, without their name from Alto.`);
-  for (const { store, apps } of p.published) {
-    console.log(`\nTheir apps in the store ${store} stay, as other people's files may run on them:`);
-    for (const a of apps) console.log(`  ${a.slug}: ${a.listed ? "listed, taken out of the store with --unlist. ASK THEM FIRST" : "out of the store already"}${a.offered ? "" : ", never in production"}`);
-  }
+  if (p.published.length) console.log("\nTheir apps in the store alto.town stay, as other people's files may run on them:");
+  for (const a of p.published) console.log(`  ${a.slug}: ${a.listed ? "listed, taken out of the store with --unlist. ASK THEM FIRST" : "out of the store already"}${a.offered ? "" : ", never in production"}`);
   console.log("\nNot here, see the runbook: the sign-in account, server logs (7 days), error reports, Cloudflare's recovery history (30 days), files on hosts of their own, link files with no owner.");
 }
 /** Sign-ins no provider said it ended, from the cloud's record: it has those of every run, and of one that stopped. */
@@ -111,7 +109,7 @@ const notEnded = (c) => {
   for (const [place, why] of left) console.log(`  ${place}: ${why}`);
 };
 /** What has to be decided first: the cloud refuses it too, before anything is deleted. */
-const undecided = (p) => p.published.some((s) => s.apps.some((a) => a.listed)) && !flags.has("--unlist");
+const undecided = (p) => p.published.some((a) => a.listed) && !flags.has("--unlist");
 
 try {
   const { closings } = await ready();
