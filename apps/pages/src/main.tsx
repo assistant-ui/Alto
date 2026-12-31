@@ -117,7 +117,7 @@ import { isSeen, type Named, type Seen } from "../shared/named";
 import { GLYPHS } from "../shared/glyphs";
 import { wordList } from "./words";
 import { assistantOf } from "./assistant";
-import { blockWords, filesOf, fromText, gridIn, mediaIn, rowsOf, toDocument, toPlain, toText } from "./clip";
+import { blockWords, filesOf, fromText, gridIn, mediaIn, rowsOf, skillIn, toDocument, toPlain, toText } from "./clip";
 import { Editor } from "./editor";
 import { drawn, GLYPH, glyphOf, PageIcon, PageMark } from "./glyphs";
 import { IconPicker } from "./icon-picker";
@@ -1984,15 +1984,18 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     // The limit counts characters, and one takes at most three bytes, with a mark of three before them all.
     const text = picked.size > 3 * MAX.chars + 3 ? undefined : await textOf(picked);
     if (text === undefined || text.length > MAX.chars) return say("That file is too long for one page.");
-    const made = fromText(text);
+    const skill = skillIn(text);
+    const made = fromText(skill?.under ?? text);
     if (!made.length) return say("That file has no writing in it.");
     const anew = fresh.current || !blank || !canEdit;
     const first = made[0]!.kind === "h1" ? titleOf(made[0]!.text) : undefined;
-    const headed = first !== undefined && (anew || !state.title) && made.length > 1;
-    const title = headed ? first : cut(oneLine(picked.name.replace(/\.[^.]+$/, "")), MAX.title);
+    // A skill's name is its title's (skillName): a heading that would give it another stays in the writing.
+    const headed = first !== undefined && (anew || !state.title) && made.length > 1 && (!skill || skillName(first) === skill.name);
+    const title = headed ? first : cut(oneLine(skill?.name ?? picked.name.replace(/\.[^.]+$/, "")), MAX.title);
+    const about = skill && { skill: skill.skill };
     const written = headed ? made.slice(1) : made;
-    if (anew) return onMake({ title, ...diff([], written.map((b) => ({ id: newId(), ...b }))) });
-    editor?.fill(written, state.title ? {} : { title });
+    if (anew) return onMake({ title, ...about, ...diff([], written.map((b) => ({ id: newId(), ...b }))) });
+    editor?.fill(written, { ...(!state.title && { title }), ...about });
   }
   /**
    * Starts a page from a template: a new one when that was asked for (the menu's New page), else this one while nothing is written on it (with the template's name and icon where

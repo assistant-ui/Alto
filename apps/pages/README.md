@@ -175,6 +175,8 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   and when to use it, agents that read the page are told, and it downloads as a
   `SKILL.md`. An agent follows it only when its person asks for it: anyone who
   edits the page can write one. The Make an Alto app template is one.
+  Import reads a `SKILL.md` back as a skill if its top has just a one-line name
+  and description. With more there, all of it stays in the page's words.
 - **Ask Pages**, the assistant in the corner (`alto-ui/ask-alto`), answers, writes
   and edits through `alto.LanguageModel`, with the page's own read and edit
   tools (`src/assistant.ts`). Pictures, text files and the person's other pages

@@ -1,6 +1,7 @@
 // Blocks in and out as text: lines of Markdown pasted alone read as blocks, and blocks written as Markdown and as HTML,
 // for a copy of whole blocks and for Copy as Markdown. What is pasted with its HTML is Lexical's to read (editor.ts).
 import { TABLE } from "alto-ui/file-rules";
+import { isOneLine } from "alto-ui/one-line";
 import { withoutBom } from "../../shared/bom";
 import { columns } from "../../shared/columns";
 import { formatRows } from "../../shared/format-rows";
@@ -351,6 +352,15 @@ function trimParagraph(text: string) {
   while (start < end && /[^\S\uFEFF]/.test(text[start]!)) start++;
   while (start < end && /[^\S\uFEFF]/.test(text[end - 1]!)) end--;
   return text.slice(start, end);
+}
+
+/** A SKILL.md, as a skill's page downloads: its name, what it is for, and the Markdown under them. Undefined where its top says more, so it stays as words. */
+export function skillIn(text: string): { name: string; skill: string; under: string } | undefined {
+  const all = lineBreaks(text);
+  const [top, name, said] = /^---\nname: (.+)\ndescription: ("(?:[^"\\]|\\["\\t])*"|[\p{L}\p{N}].*)\n---\n\s*(?=\S)/u.exec(all) ?? [];
+  if (!top) return undefined;
+  const skill: string = said!.startsWith('"') ? JSON.parse(said!) : said!.trim();
+  return skill.length > MAX.skill || !isOneLine(skill) ? undefined : { name: name!.trim(), skill, under: all.slice(top.length) };
 }
 
 /** Read pasted, imported or template Markdown as blocks. Report the source line if a block cannot be saved. */
