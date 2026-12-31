@@ -40,15 +40,23 @@ export interface FilePerson {
   image?: string;
 }
 
-const soon = <T,>(kind: "read" | "change", path: string, init?: RequestInit): Promise<T> => {
+/** `ended`: runs as the request ends, and before that when it is given up on. */
+const soon = <T,>(kind: "read" | "change", path: string, init?: RequestInit, ended = () => {}): Promise<T> => {
   const online = navigator.onLine;
-  return limited(kind, () => new CloudError("unreachable", kind === "read" ? "The Alto cloud didn't answer. Try again." : "The Alto cloud didn't answer. It may be done all the same: look before you try again."), (signal, heard) =>
+  const late = () => {
+    ended();
+    return new CloudError("unreachable", kind === "read" ? "The Alto cloud didn't answer. Try again." : "The Alto cloud didn't answer. It may be done all the same: look before you try again.");
+  };
+  return limited(kind, late, (signal, heard) =>
     cloudJson<T>(path, { ...init, signal })
       .catch((e: unknown) => {
         // Out of reach: fetch's own words differ by browser.
         throw e instanceof TypeError ? new CloudError("unreachable", noAnswer(kind === "change" && online ? "once" : "repeatable")) : e;
       })
-      .finally(heard),
+      .finally(() => {
+        heard();
+        ended();
+      }),
   );
 };
 
@@ -75,17 +83,14 @@ export async function lookHandOver(f: Pick<OwnedFile, "app" | "file">): Promise<
   return look;
 }
 
-/** Something was pressed of a hand-over, whatever was heard of it: Home reads again what this person is asked. */
+/** Something was pressed of a hand-over, whatever was heard of it and however late: Home reads again what this person is asked. */
 export const HAND_OVER_PRESSED = "alto:hand-over-pressed";
-async function press<T>(f: Pick<OwnedFile, "app" | "file">, body: object): Promise<T> {
-  try {
-    return await soon<T>("change", "/hand-overs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, app: f.app, file: f.file }) });
-  } finally {
+const press = <T,>(f: Pick<OwnedFile, "app" | "file">, body: object): Promise<T> =>
+  soon<T>("change", "/hand-overs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, app: f.app, file: f.file }) }, () => {
     // Whose it is may have changed: the next listing says.
     dropCloudTreeCache();
     window.dispatchEvent(new Event(HAND_OVER_PRESSED));
-  }
-}
+  });
 export const askHandOver = (f: OwnedFile, to: string) => press<{ id: string; expiresAt: number }>(f, { op: "ask", to });
 export const takeBackHandOver = (f: OwnedFile, id: string) => press<{ ok: true }>(f, { op: "back", id });
 export const declineHandOver = (a: HandOverAsk) => press<{ ok: true }>(a, { op: "decline", id: a.id });
