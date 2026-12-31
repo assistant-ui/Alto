@@ -245,8 +245,9 @@ async function guest(phone: boolean) {
   const closeMenu = async () => {
     if (phone && (await button("Close menu").count())) await button("Close menu").click();
   };
-  // Named before the first change: the cloud refuses a guest's Rename of a draft, and a board still in its page keeps the name.
+  // Named before the first change: a guest's draft has no Rename, and a board still in its page keeps the name.
   await more("Canvas");
+  await take("rename", { Rename: item("Rename") });
   await item("Rename").click();
   await rest();
   await page.keyboard.press("ControlOrMeta+A");
@@ -257,12 +258,6 @@ async function guest(phone: boolean) {
   const board = await draw(alto);
   const tool = (name: string) => board.getByRole("button", { name, exact: true });
   await take("route", { "Sticky note": tool("Sticky note"), Arrow: tool("Arrow"), Select: tool("Select"), Share: tool("Share") });
-
-  await more("Saturday route");
-  await take("rename", { Rename: item("Rename") });
-  await page.keyboard.press("Escape");
-  await rest();
-  await closeMenu();
 
   await size("library");
   await go("Library");

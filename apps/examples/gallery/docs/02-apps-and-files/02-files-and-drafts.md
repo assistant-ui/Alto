@@ -5,8 +5,8 @@ A file is one thing you can open again, such as a Canvas board or a Pages docume
 ## Create and name a file
 
 1. On Home, open the menu for an app such as **Canvas** with a right-click or a long press. Choose **New file**. If Canvas isn’t there, [add it from Explore](01-apps.md#pick-an-app).
-2. Make a change. A draft has a bar over it that says it isn’t in a folder yet: choose **Save** there. You can also press **⌘S** or **Ctrl+S**. Enter *Saturday route*, choose a folder and save.
-3. If the file already has a name and there’s no **Save** button, find it under **Files** in the sidebar, choose **… → Rename** and call it *Saturday route*.
+2. If you’re signed out, name a blank Canvas or Stickies board before your first change: find it under **Files** in the sidebar, choose **… → Rename** and call it *Saturday route*. Once you make a change, it becomes a guest draft and renaming or saving it takes an account.
+3. Make a change. Signed in, a draft has a bar over it that says it isn’t in a folder yet: choose **Save** there, or press **⌘S** or **Ctrl+S**, enter *Saturday route*, choose a folder and save. If you’re signed in and there’s no **Save** button, find it under **Files** in the sidebar, choose **… → Rename** and call it *Saturday route*.
 4. Open **Library**, choose **Search** and type *Saturday route*. Double-click the result or tap it on a phone. If it opens beside Library, choose **Open here** for the full window.
 
 ![In Library, Canvas is an app. Saturday route.canvas is a board made with it. This device and Alto cloud are separate locations.](../screens/library.png)
@@ -23,7 +23,7 @@ Open an app that keeps files, such as **Canvas** or **Pages**, from Home or **Ap
 
 ## Find an unnamed draft
 
-In Alto cloud, a new document can already be keeping changes before you choose a name and folder. Look under **Files** in the sidebar or in **Library** for the app’s name or *Untitled*. A draft is marked **Draft**. Open it and use **Save**, or choose **Move to…** in its menu and pick a folder. Sharing a draft also asks you to save it.
+In Alto cloud, a new document can already be keeping changes before you choose a name and folder. Look under **Files** in the sidebar or in **Library** for the app’s name or *Untitled*. A draft is marked **Draft**. Signed in, open it and use **Save**, or choose **Move to…** in its menu and pick a folder; sharing a draft also asks you to save it. Signed out, open the draft and choose **Sign in to keep it** in its bar to move it into your account.
 
 **App drafts** in Library are **apps you’re building**. To see only those, choose the **Drafts** tab. Your document drafts are among your files.
 

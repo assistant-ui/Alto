@@ -20,8 +20,8 @@ export async function changeFile(f: HomeFile, op: "rename" | "move" | "delete" |
   await filesChange(f.app.bundleId, { op, key: f.key, from: f.title, ...more }, { erase: eraseAppData, share: openShare, open: () => {}, askFork: async () => false, askGone: async () => true, askFolder: async () => undefined }, true);
 }
 
-/** Whether the person may put it in another folder: their own file in the cloud, the one host with folders. */
-export const canMove = (f: HomeFile) => !f.workspace && !!f.liveWorker && f.host === CLOUD && f.role === "owner";
+/** Whether the person may put it in another folder: their own file in the cloud, the one host with folders. Not a draft made without an account: nobody has it in a folder. */
+export const canMove = (f: HomeFile) => !f.workspace && !!f.liveWorker && f.host === CLOUD && f.role === "owner" && !f.liveFile?.guest;
 
 /** Deletes a folder of the cloud: one that isn't empty once the person said which of its files go with it. A no changes nothing. */
 export const dropFolder = (id: string) =>
@@ -42,4 +42,4 @@ export async function newFileIn(folder: string): Promise<string | undefined> {
 }
 
 /** Whether the person may rename it, as the Files app's rename has it: a file on this device, or their own in the cloud. */
-export const canRename = (f: HomeFile) => !f.workspace && (f.liveWorker ? f.host === CLOUD && f.role === "owner" : !!f.liveFile);
+export const canRename = (f: HomeFile) => !f.workspace && (f.liveWorker ? canMove(f) : !!f.liveFile);

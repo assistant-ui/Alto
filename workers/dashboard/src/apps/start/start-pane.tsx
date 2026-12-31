@@ -24,7 +24,7 @@ import { useMinute } from "alto-ui/use-minute";
 import { asQueued, isDevBuild, type InstalledApp } from "../records/model";
 import { getApp, onAppsChanged } from "../records/store";
 import { loadOwnFiles, ownFolders, startLists, type Own, type OwnFiles } from "../../files/app-scope";
-import { canRename, changeFile } from "../../files/change-file";
+import { canMove, canRename, changeFile } from "../../files/change-file";
 import { useAccount } from "../../account/session";
 import { useKept } from "../../platform/storage/use-kept";
 import { openApp } from "../../files/opening/open-app";
@@ -418,6 +418,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
   };
   // Only what is there to see: nothing is moved or deleted with the others that Search or Filter has put out of sight.
   const chosen = shown.filter((o) => picked.has(o.entry.address));
+  const canMoveChosen = chosen.length > 0 && chosen.every((o) => canMove(o.file));
   /** Takes one in, or lets it go. */
   const choose = (address: string) => setPicked((now) => new Set(now.has(address) ? [...now].filter((x) => x !== address) : [...now, address]));
   // As on Home: a mouse drag from the ground selects the cards it crosses, and a click there lets them go.
@@ -797,10 +798,12 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
                       {chosen.length} selected
                     </span>
                     <span className={selectLine} />
-                    <button type="button" className={selectAct} aria-label="Move" aria-haspopup="menu" onClick={(e) => setMenu(menu && !menu.file ? null : { anchor: e.currentTarget })}>
-                      <Icon name="folder-01" />
-                      <span>Move</span>
-                    </button>
+                    {canMoveChosen && (
+                      <button type="button" className={selectAct} aria-label="Move" aria-haspopup="menu" onClick={(e) => setMenu(menu && !menu.file ? null : { anchor: e.currentTarget })}>
+                        <Icon name="folder-01" />
+                        <span>Move</span>
+                      </button>
+                    )}
                     <IconButton label="Delete" tip="Delete" icon="delete-02" className="danger" onClick={() => setDeleting(chosen)} />
                     <span className={selectLine} />
                     <IconButton label="Deselect" tip="Deselect" icon="cancel-01" onClick={() => setPicked(new Set())} />
@@ -813,7 +816,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
                 )}
                 {menu?.file && (
                   <Menu label={menu.file.entry.name} anchor={menu.anchor} align="end" onClose={() => setMenu(null)}>
-                    {menu.file.file.draft && menu.file.file.liveWorker && (
+                    {menu.file.file.draft && canMove(menu.file.file) && (
                       <MenuItem
                         icon="folder-01"
                         onClick={() => {
@@ -835,9 +838,11 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
                         Rename
                       </MenuItem>
                     )}
-                    <MenuSub icon="folder-01" label="Move to folder">
-                      {places((folder) => act(change(menu.file!, "move", { folder })), menu.file.file.draft ? undefined : menu.file.entry.folder)}
-                    </MenuSub>
+                    {canMove(menu.file.file) && (
+                      <MenuSub icon="folder-01" label="Move to folder">
+                        {places((folder) => act(change(menu.file!, "move", { folder })), menu.file.file.draft ? undefined : menu.file.entry.folder)}
+                      </MenuSub>
+                    )}
                     <MenuSeparator />
                     <MenuItem icon="delete-02" danger onClick={() => setDeleting([menu.file!])}>
                       Delete
@@ -852,9 +857,12 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
                     onConfirm={() => act(changeAll(deleting, (o) => change(o, "delete", deleteGuards(o.file)))).then(() => setDeleting((now) => (now === deleting ? null : now)))}
                   />
                 )}
-                {menu && !menu.file && (
+                {menu && !menu.file && canMoveChosen && (
                   <Menu label="Move to folder" anchor={menu.anchor} onClose={() => setMenu(null)}>
-                    {places((folder) => act(changeAll(chosen, (o) => change(o, "move", { folder }))))}
+                    {places((folder) => {
+                      if (!canMoveChosen) return;
+                      act(changeAll(chosen, (o) => change(o, "move", { folder })));
+                    })}
                   </Menu>
                 )}
               </section>

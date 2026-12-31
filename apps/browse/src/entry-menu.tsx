@@ -167,7 +167,7 @@ function EntryItems({ entry }: { entry: Entry }) {
       {f.forks?.map((fork) => (
         <Item key={fork.did} icon={GitForkIcon} onSelect={() => b.fork(f, fork.did)}>Fork into {fork.name}…</Item>
       ))}
-      {(shares || f.url || f.openWeb) && <Line />}
+      {(b.canRename(entry) || f.forks) && (shares || f.url || f.openWeb) && <Line />}
       {shares && <Item icon={UserAdd01Icon} onSelect={() => b.share(f)}>Share…</Item>}
       {f.url && <Item icon={Link01Icon} onSelect={() => b.copyLink(f)}>Copy file address</Item>}
       {f.openWeb && <Item icon={SquareLock02Icon} onSelect={() => b.closeWeb(f)}>Close to the web</Item>}
