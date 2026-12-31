@@ -227,7 +227,8 @@ the words before the place keeps its id. The words after it keep their own where
 If you paste at the start of a block with nothing selected, its words keep their id even when they join the last
 pasted line. Comments move with the original words, even if that line repeats them. Undo and Redo move the marks
 with them too. A block left with no words gives its id to the first block that takes its place. Rich text that
-holds no words and no block puts nothing in, and what is selected stays.
+holds no words and no block puts nothing in, and what is selected stays. Pictures in rich text aren't pasted, and
+the page says how many there were.
 
 | The place is in | One piece of words | Several lines of words | List rows | Other blocks (table, rule, picture, heading, code, …) |
 |---|---|---|---|---|
