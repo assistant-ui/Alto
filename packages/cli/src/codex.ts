@@ -4,7 +4,7 @@
  * harness that drives Codex headless (`codex app-server`) never ran them. This does what `/hooks` does:
  *
  * 1. `codex plugin marketplace add <checkout>` and `codex plugin add board@agentbase`: the marketplace, and the plugin
- *    copied into Codex's cache and turned on. Again on a later run, so the cache takes a `git pull`'s new hooks. Trust
+ *    copied into Codex's cache and turned on. Again on a later run, so the cache takes a new version's hooks. Trust
  *    only follows a marketplace this call added from `root`: one of the same name Codex has from another source (another
  *    checkout, GitHub, anything) is refused, with the command that removes it, and nothing is trusted. Its hooks are
  *    code nobody here looked at, and Codex's own per-hook trust is what would catch them.
@@ -16,7 +16,6 @@
  * Codex's home is `--codex-home`, else `CODEX_HOME`, else `~/.codex`: the one the harness uses (T3 Code's hub instance
  * has its own). The Codex program is `BOARD_CODEX`, else `codex` on the PATH, else the one inside Codex.app.
  */
-import { cmd } from "./edition.ts";
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -104,7 +103,7 @@ function listHooks(bin: string, env: NodeJS.ProcessEnv, cwd: string, plugin: str
         }
       }
     });
-    send({ id: 1, method: "initialize", params: { clientInfo: { name: "board", title: `${cmd("install")} codex`, version: "0.1.0" } } });
+    send({ id: 1, method: "initialize", params: { clientInfo: { name: "board", title: "alto setup --codex", version: "0.1.0" } } });
   });
 }
 

@@ -12,7 +12,7 @@ Dec 3, 2026, against the Antigravity CLI (`agy`) 1.5.24, run with a stand-in mod
 | | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
 | Install | `alto setup` | `alto setup --codex` | `alto setup --antigravity` |
-| Joins | `board connect`, `/board:connect`, `board agent` | `board connect`, `board codex` | `board connect`, the skill `board-connect`, `board antigravity` |
+| Joins | every session, by itself | every session, by itself | every conversation, by itself |
 | Idle agent hears the board | Plugin monitor | Only under `board codex` | Yes, once the agent runs `board antigravity listen` |
 | Busy agent hears the board | Plugin monitor | Stop hook; `board codex` steers the turn | The listener's message is added to the running tool's result |
 | Runs for sub-agents | Yes | No | No: Antigravity has no sub-agent hook |
@@ -47,7 +47,7 @@ From its docs (antigravity.google/docs) and the CLI itself:
 
 ## What was checked
 
-With the real `agy` 1.5.24, never signed in. A stand-in Gemini server on this machine played the model, and a board on this machine (`board dev-server`) played the board.
+With the real `agy` 1.5.24, never signed in. A stand-in Gemini server on this machine played the model, and a board on this machine played the board.
 
 - `agy plugin validate` passes on the plugin, and `alto setup --antigravity` installs it and lists it on.
 - **Headless.** `board antigravity --headless`:

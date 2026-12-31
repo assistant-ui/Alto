@@ -125,8 +125,7 @@ export function agentArgs(rest: string[]): AgentArgs {
 }
 
 /**
- * What `board agent <rest>` runs as Claude Code: the plugin and its monitor's (board-monitor), the channel's with
- * --channels, then the agent's arguments (agentArgs). It adds no prompt: what waits on the agent comes as the first
+ * What `board agent <rest>` runs as Claude Code: the plugin, or its channel with --channels, then the agent's arguments (agentArgs). It adds no prompt: what waits on the agent comes as the first
  * events of the board's monitor (stream.ts `open`, AUI-451). With --channels that monitor waits quietly while the
  * channel brings the events, and watches that the channel is heard (cli.ts `board stream`).
  */

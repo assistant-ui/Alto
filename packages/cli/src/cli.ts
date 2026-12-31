@@ -250,8 +250,8 @@ Agents
                                    Antigravity's installer it names for you to run. A flag, or outside a terminal: no
                                    question (the last one picked, else Claude Code).
                                    Claude Code runs with the board plugin loaded for that run only (--plugin-dir, the
-                                   plugin this CLI ships; never turned on for you or a project), and board-monitor
-                                   beside it (BOARD_MONITOR=on), so the session hears the board from its start; Codex
+                                   plugin this CLI ships; never turned on for you or a project), whose own monitor
+                                   brings the session the board's events from its start; Codex
                                    runs as board codex runs it, Antigravity as board antigravity runs it. Every other
                                    argument goes to the agent: board agent -c, board agent
                                    'Fix the login'. --print-command: print the command instead. A prompt that is a
@@ -1778,8 +1778,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       // skill; an older copy starts it with every session, and it must not end (an ended monitor is a turn).
       const session = own && forMs === undefined && !channelOff ? envSession() : undefined;
       if (session && !(await untilJoined(session))) return 0;
-      // One plugin monitor follows the board per session: another that runs already (board-monitor's, and then the board
-      // plugin's skill started its own) keeps it, and this one waits quietly in case that one ends.
+      // One plugin monitor follows the board per session: another that runs already keeps it, and this one waits quietly in case that one ends.
       if (session && !(await untilAlone(session))) return 0;
       const chosen = ownLane ? [] : boardsFor(flag(args, "board"));
       // Your workspace's lane too (not with another --board, which names one board; nor with --from, a seq of one lane).

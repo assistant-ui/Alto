@@ -83,8 +83,8 @@ export const skillOf = (monitor: string | undefined) => (monitor?.startsWith("on
  * `streaming`: a stream of this session's runs on this machine (listening.ts streamAlive); `wake`: its state's.
  *
  * With the board plugin in the session (`plugin`, AUI-489), its monitor or Stop hook brings the events instead:
- * - Claude Code, its monitor runs (`pluginStream`), starts with the session (an older plugin's; `board agent`'s
- *   board-monitor, BOARD_MONITOR=on), or this is its skill starting it (`fromSkill`, `board connect --monitor`):
+ * - Claude Code, its monitor runs (`pluginStream`), starts with the session (the alto plugin's; BOARD_MONITOR=on,
+ *   as `board agent` sets it), or this is its skill starting it (`fromSkill`, `board connect --monitor`):
  *   `already` "monitor".
  * - Claude Code, its monitor waits for its skill: `skill`, which the session invokes to start it (wake "monitor").
  * - Codex: its Stop hook hands the session its news as each turn ends: `already` "turn-end" (wake "mcp").
@@ -93,7 +93,7 @@ export function hearingOf(o: { harness: string; env: Record<string, string | und
   if (o.env.BOARD_MONITOR !== "off" && o.env.INBOX_CHANNEL !== "on") {
     const claude = o.harness === "claude-code";
     const monitor = claude && o.plugin?.harness === "claude-code" ? o.plugin.monitor : undefined;
-    // BOARD_MONITOR=on: `board agent`'s board-monitor runs from the session's start.
+    // BOARD_MONITOR=on (`board agent`): the plugin's monitor runs from the session's start.
     if (claude && (o.fromSkill || o.pluginStream || monitor === "always" || o.env.BOARD_MONITOR === "on")) return { wake: "monitor", already: "monitor" };
     const skill = o.streaming ? undefined : skillOf(monitor);
     if (skill) return { wake: "monitor", skill };
@@ -132,7 +132,7 @@ export const SKILL_STARTED =
 
 /** What a pasted prompt doesn't give, said once and plainly (AUI-487: "don't fake it"). */
 const PLUGIN_ONLY = `Not through this: your permission prompts reaching the Board, and a session that starts on the board by itself. Those need the board plugin (\`${cmd("agent")}\` starts Claude Code with it).`;
-const PLUGIN_ONLY_CODEX = `Not through this: being woken while idle, your permission prompts reaching the Board, and a session that starts on the board by itself. \`${cmd("codex")}\` (Codex with the board's events in its thread) or the board plugin (\`${cmd("install")} codex\`) gives those.`;
+const PLUGIN_ONLY_CODEX = `Not through this: being woken while idle, your permission prompts reaching the Board, and a session that starts on the board by itself. \`${cmd("codex")}\` (Codex with the board's events in its thread) or the board plugin (\`alto setup --codex\`) gives those.`;
 
 /**
  * How this session keeps hearing the board, the CLI's own words (no board serves them): what `board connect` prints in

@@ -147,7 +147,7 @@ const HOOK_FILES = ["hooks.json", "run.sh"];
 
 /**
  * `alto setup --antigravity`: the board plugin in Antigravity, on. `agy plugin install <folder>` copies the plugin into
- * `~/.gemini/config/plugins/board` (shared by the Antigravity app, IDE and CLI), so it runs again after a `git pull`.
+ * `~/.gemini/config/plugins/board` (shared by the Antigravity app, IDE and CLI), so it runs again after an update.
  * Then, in this order: the installed copy's hooks are checked against `root`'s (Antigravity asks no one to trust a
  * hook), and only when they are the same does `agy plugin enable` turn it on, in case it was off. A plugin of that name
  * from elsewhere whose hooks differ is never turned on: it is turned off, and refused. `agy plugin list` must then list

@@ -844,7 +844,7 @@ export async function pluginHook(event: string, input: HookInput, options: HookO
     tidy();
     return { code: 0 };
   }
-  // Not when another monitor brings the events (board agent's board-monitor: BOARD_MONITOR=on), a host does (off), or
+  // Not when another monitor brings the events (BOARD_MONITOR=on, as board agent sets it), a host does (off), or
   // the board channel (INBOX_CHANNEL=on).
   const elsewhere = env.BOARD_MONITOR === "on" || env.BOARD_MONITOR === "off" || env.INBOX_CHANNEL === "on";
   const skill = harness === "claude-code" && !elsewhere && loaded?.harness === "claude-code" ? skillOf(loaded.monitor) : undefined;

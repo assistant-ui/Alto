@@ -45,7 +45,7 @@ The plugin path is unchanged. The only shared edit is a fourth wake mode in `hoo
 
 ## Checked with the real Codex
 
-codex-cli 0.142.5 ran with a temporary `CODEX_HOME`, a local stand-in for the OpenAI Responses API (so turns ran with no account) and a board on this machine (`board dev-server`). No real board was involved.
+codex-cli 0.142.5 ran with a temporary `CODEX_HOME`, a local stand-in for the OpenAI Responses API (so turns ran with no account) and a board on this machine. No real board was involved.
 
 - **Headless.** The session registered and its first turn was the guide. A task handed to it (`board start CX-1 --agent <thread>`) started a new turn. Codex ran `board note CX-1 …` with its own shell tool, and the note showed on the board as the agent's. A message sent while a slow turn ran went into that same turn (`turn/steer`). SIGTERM marked the agent gone and stopped the app server.
 - **TUI** (under a pseudo-terminal). The TUI starts its thread at launch; `board codex` found it, registered it, and woke it with a task. The terminal showed the board's turns and the agent's command. Stopping it stopped the TUI and the server.
