@@ -171,6 +171,11 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
     state,
     send,
     me,
+    canPostIn: (stream) => {
+      const inThread = state.threads.find((t) => t.id === stream);
+      const at = state.channels.find((c) => c.id === (inThread?.channel ?? stream));
+      return canEdit && (isAdmin || !(at?.adminsOnly || inThread?.locked));
+    },
     problem,
     onNotice: (text) => setToasts([{ id: Date.now(), text, problem: true }]),
     onStreamDeleted: (id) => setEditing((e) => (e?.what === "post" && e.channel.id === id ? undefined : e)),

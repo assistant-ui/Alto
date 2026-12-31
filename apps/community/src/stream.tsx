@@ -9,7 +9,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { happened, type Agent, type Member, type Message, type State, type Thread } from "../shared/community";
 import { answering } from "./agents";
 import { Composer, type Pending, type Place } from "./composer";
-import { MessageFiles, type Upload } from "./files";
+import { MessageFiles, UploadTray, type Upload } from "./files";
 import { useStream, type Documents } from "./history";
 import type { Send } from "./main";
 import { type Mentionable } from "./mentions";
@@ -459,6 +459,12 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
           onSend(text, replying);
           setReplying(undefined);
         }} />
+      ) : uploads.length ? (
+        // Attached before they couldn't post any more: still here to take off.
+        <div className="composer">
+          <UploadTray uploads={uploads} onRetry={onRetryUpload} onRemove={onRemoveUpload} />
+          <p className="composer-note">{cannotPost ?? "You can't post here any more."}</p>
+        </div>
       ) : (
         cannotPost && <p className="composer-note">{cannotPost}</p>
       )}

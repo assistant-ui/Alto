@@ -137,7 +137,7 @@ export type Words = { text?: string; over?: { message: Message; at?: number }; t
 export const unsent = {
   /** The messages on their way. */
   sending: [] as { stream: string; text: string }[],
-  /** There are files attached to a message not sent, or words whose place is gone, till their notice is closed. */
+  /** There are files attached to a message that can still be sent, or words whose place is gone, till their notice is closed. Whatever counts is on the page, with a way to send it or take it off. */
   held: false,
   /** What a message is being changed to; nothing once it was saved or given up. */
   type(stream: string, words?: Words) {
