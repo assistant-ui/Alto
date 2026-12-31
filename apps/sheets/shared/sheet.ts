@@ -920,6 +920,26 @@ function fixedRows(input: string, own?: Range): Set<number> {
 }
 
 /**
+ * `shown`, a formula somebody is typing, with its references as in `moved`, the same formula after rows moved, and where
+ * the places `at` in it (the caret, a selection's ends) are then. A reference with one of them inside it stays as shown.
+ */
+export function typingAfter(shown: string, moved: string, at: number[]): { text: string; at: number[] } {
+  if (shown === moved) return { text: shown, at };
+  const [was, now] = [tokenize(shown.slice(1)), tokenize(moved.slice(1))];
+  let text = "=";
+  let from = 1;
+  const to = [...at];
+  was.forEach((t, i) => {
+    const [s, e] = [t.s + 1, t.e + 1];
+    const next = at.some((p) => p > s && p < e) ? shown.slice(s, e) : moved.slice(now[i]!.s + 1, now[i]!.e + 1);
+    text += shown.slice(from, s) + next;
+    from = e;
+    at.forEach((p, j) => p >= e && (to[j]! += next.length - (e - s)));
+  });
+  return { text: text + shown.slice(from), at: to };
+}
+
+/**
  * The cells of a change or a snapshot after `since`: each at its address now (keysAfter), and each formula reading
  * the cells it read. Undefined when one can't be followed.
  */
