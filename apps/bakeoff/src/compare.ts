@@ -45,8 +45,8 @@ export function baseOfQuery(search: string): Base | undefined {
 export type Change = "added" | "changed" | "removed" | "same";
 
 /**
- * A file of the run or of its base, and how it changed. Its line diff isn't here: a page makes that only for a file it
- * shows (lineDiff), so a run of many files, or a big one, costs nothing until it's opened.
+ * A file of the run or of its base, and how it changed. The rows of its line diff aren't here: a page makes them only for
+ * a file it shows (lineDiff). Its line counts are, by a diff within lineCounter's limits.
  */
 export interface Compared {
   path: string;
