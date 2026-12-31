@@ -71,7 +71,7 @@ const own = ownKept({
     if (chosen) setAssistantLook({ permission: chosen });
   },
 });
-/** What was chosen here before it was known who it is: it is theirs once it is. */
+/** A choice made while waiting belongs to whoever signs in, or just this page if nobody does. */
 let early: AssistantLook["permission"] | undefined;
 /** Who is signed in, as a mark; null for nobody, undefined until it is known. */
 function chooser(): string | null | undefined {
@@ -79,32 +79,39 @@ function chooser(): string | null | undefined {
   if (signIn.pending || who === undefined) return undefined;
   return who === "nobody" ? null : markOf(who);
 }
-function lookKept(): AssistantLook {
+function lookKept(guest?: AssistantLook["permission"]): AssistantLook {
   const { asks, approvals, permission = asks ? "ask" : "safe", ...was } = kept<Look>(KEY) ?? {};
   const mark = chooser();
   // A word this build doesn't know asks.
   const known = (word: unknown) => PERMISSIONS.find((p) => p.value === word)?.value ?? "ask";
   // Not known yet, they may be anybody who chose here.
   const strict = known(permission) === "ask" || (mark === undefined && Object.values(approvals ?? {}).some((word) => known(word) === "ask"));
+  const chosen = mark === null ? guest : mark && approvals?.[mark];
   return {
     ...was,
     model: MODELS.find((m) => m.id === modelNow(was.model ?? ""))?.id ?? "claude-sonnet-5-6",
     // A word this build doesn't know: it thinks as long as it does by itself.
     thinking: THINKING.find((t) => t.value === was.thinking)?.value,
-    permission: strict ? "ask" : known((mark && approvals?.[mark]) ?? "safe"),
+    permission: strict ? "ask" : known(chosen ?? "safe"),
   };
 }
 let look = lookKept();
 const hear = new Set<() => void>();
 // Set in another window, it holds here too, for the next change of an answer that is under way. Where the card is stays each window's.
-function again() {
-  const { model, thinking, permission } = lookKept();
+function again(guest?: AssistantLook["permission"]) {
+  const { model, thinking, permission } = lookKept(guest);
   look = { ...look, model, thinking, permission };
   for (const fn of [...hear]) fn();
 }
 const over = () => ((early = undefined), again());
 addEventListener("storage", (e: StorageEvent) => void (e.key === KEPT + KEY && e.newValue !== null && again()));
-signIn.changed = over;
+signIn.started = over;
+signIn.stillNobody = () => {
+  // The choice was already written. Writing it again could replace a later choice from another window.
+  const chosen = early;
+  early = undefined;
+  again(chosen);
+};
 
 export const assistantLook = (): AssistantLook => look;
 export function setAssistantLook(to: Partial<AssistantLook>) {

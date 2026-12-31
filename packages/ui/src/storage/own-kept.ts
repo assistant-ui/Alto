@@ -134,7 +134,7 @@ function open() {
     const pending = signIn.pending;
     signIn.pending = false;
     if (place === at) {
-      if (pending) signIn.changed?.();
+      if (pending) signIn.stillNobody?.();
       return;
     }
     const has = [...(at ? [...touched].map((key) => [key, kept<unknown>(at + key)] as const) : []), ...here];
@@ -189,7 +189,7 @@ function open() {
         void ask();
       } else settle(NOBODY);
     }
-    if (said === "alto:signed-in") signIn.changed?.();
+    if (said === "alto:signed-in") signIn.started?.();
   });
   void ask();
   return { own, following };
