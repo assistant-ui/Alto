@@ -1,7 +1,7 @@
 import { markOf, notDone, type Unread } from "alto-ui/as-seen";
 import { losing } from "alto-ui/gone";
-import { Assistant, tagged, tooling, WHOLE, type Change, type Job, type OwnTool, type Part, type Turn } from "alto-ui/assistant";
-import { apply, duplicate, layers, locate, lockedBy, uid, type Design, type Layer, type Op } from "../shared/model";
+import { Assistant, tagged, tooling, WHOLE, type Change, type Job, type May, type OwnTool, type Part, type Turn } from "alto-ui/assistant";
+import { apply, duplicate, hasText, layers, locate, lockedBy, shownText, uid, type Design, type Layer, type Op } from "../shared/model";
 import { parseSource, prepare, syntax } from "../shared/jsx";
 import { importedBoard } from "../shared/paper-layout";
 import { importPicture } from "./pictures";
@@ -13,12 +13,19 @@ type Action = { type: "artboard"; name: string; width?: number; height?: number;
 /** What an action of these types takes: any other name in it is refused. The rest are the page's own changes, which are checked as they are made. */
 const TAKES: Record<string, string[]> = { artboard: ["type", "name", "width", "height", "jsx"], append: ["type", "id", "jsx"], duplicate: ["type", "ids"], remove: ["type", "id", "all"] };
 
+/** As text: the same however its fields came to be ordered. */
 const stable = (value: unknown) => JSON.stringify(value, (_, v) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1)) : v);
 /** A layer without what is in it, and with it. */
 const saysOf = ({ children, ...own }: Layer) => stable(own);
 const allOf = (page: string, layer: Layer) => markOf([page, stable(layer)]);
+/** Whether a layer was read as it is now, with its place and all that is in it, which go with it. */
 const mayRemove = (page: string, layer: Layer, named: string[] | undefined, now: string[], all: unknown) =>
   named?.join(".") === now.join(".") && (!layer.children.length || all === allOf(page, layer));
+/** Refuses removals beside anything else: what the same call puts into a layer would go with it, and nobody was asked about that. */
+const removals = (actions: Action[]) => {
+  const count = actions.filter((action) => action?.type === "remove").length;
+  if (count && count < actions.length) throw new Error("Nothing was done. Send what you remove in a call of its own.");
+};
 /** Where a layer is: the layer it is in, and the one before it there. Null for none. */
 type Place = { in: string | null; after: string | null };
 /** A layer's rev, in two halves, both of the page it is on, as a copied page has the same ids: of its own fields, which set, style and convert write over, and of its place, which move does. */
@@ -61,16 +68,17 @@ export class DesignAssistant extends Assistant {
       input: tagged("design", page.slice(0, SHOWN))
         + (page.length > SHOWN ? "\nThe page is long, so it is cut short above. read_design gives one of its artboards by id, and without an id the page's tokens, data and fonts. Read a layer before you change it where you don't see its rev here. These are all its artboards: " + tagged("artboards", JSON.stringify(listed(desk.doc.boards))) : "")
         + "\nPage: " + desk.page + "\nSelected ID: " + (desk.selected ?? "none") + "\nRequest: " + words,
-      tools: toolsOf(here, did, (url) => importPicture(url)),
+      tools: toolsOf(here, did, (url) => importPicture(url), async (change) => !change.loses || this.may(change)),
     };
   }
 }
 
 /**
  * The page's tools, for its own assistant and for Alto's (offer.ts). `picture`: gets one that new JSX names by its address on another site.
+ * `may`: the person's word on a change; without it Alto has that.
  */
-export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (url: string) => Promise<string>): OwnTool[] {
-  const tool = tooling(did, "Read a smaller selection.");
+export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (url: string) => Promise<string>, may?: (change: Change) => Promise<May>): OwnTool[] {
+  const tool = tooling(did, "Read a smaller selection.", may);
   /** The design as the last edit made here left it, which the page can be a moment behind. */
   let own: Pick<Desk, "page" | "doc" | "revision"> | undefined;
   const latest = () => {
@@ -85,20 +93,26 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (u
     if (of !== page) return undefined;
     const [named, there] = [revsOf(revs), new Map(revsIn(page, doc.boards))];
     if (Array.isArray(actions) && actions.some((action) => action?.type === "remove")) {
-      const lines: { was: string }[] = [];
-      for (const action of actions) {
-        if (action?.type !== "remove") return undefined;
-        const { id, all } = action;
+      const gone: Layer[] = [];
+      for (const { id, all } of actions as { id: string; all?: unknown }[]) {
         const now = there.get(id);
-        if (!now) return undefined;
-        const { node, lock } = locate(doc, id);
-        if (lock || !mayRemove(page, node, named.get(id), now, all)) return undefined;
-        const inside = layers([node]);
-        if (inside.some((layer) => layer.locked)) return undefined;
-        const words = inside.flatMap(({ text }) => text ? [{ was: text }] : []);
-        lines.push(...(words.length ? words : [{ was: node.name }]));
+        const node = now && locate(doc, id).node;
+        if (!node || !mayRemove(page, node, named.get(id), now, all)) return undefined;
+        gone.push(node);
       }
-      return { title: "Remove " + actions.length + (actions.length === 1 ? " layer" : " layers"), lines, loses: true };
+      // As act does it. What fails here (locked, a component in use, one inside another) fails there, on the same design.
+      try {
+        removals(actions);
+        apply(doc, gone.map(({ id }) => ({ type: "remove", id })));
+      } catch {
+        return undefined;
+      }
+      const inside = layers(gone).length - gone.length;
+      return {
+        title: "Delete " + gone.length + (gone.length === 1 ? " layer" : " layers") + (inside ? " and the " + inside + " inside" : ""),
+        lines: gone.flatMap((node) => [node.name, ...layers([node]).flatMap((n) => hasText(doc, n) && shownText(doc, n) || [])].map((was) => ({ was }))),
+        loses: true,
+      };
     }
     /** What each layer says after all of it. */
     const to = new Map<string, string>();
@@ -123,7 +137,7 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (u
         const { page, doc, revision } = latest();
         // What only adds has no rev to tell by, and a copied page has the same ids.
         if (of !== page) throw new Error("Nothing was done: another page is open now than the one you read. Ask the person to go back to that one, or read this one with read_design if they mean it.");
-        if (actions.some((action) => action?.type === "remove") && !actions.every((action) => action?.type === "remove")) throw new Error("Nothing was done. Send what you remove in a call of its own.");
+        removals(actions);
         const named = revsOf(sent);
         const there = new Map(revsIn(page, doc.boards));
         /** The halves of revs it has as they are now: those it named rightly, and those its actions make. */
@@ -140,7 +154,7 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (u
             const { node } = locate(doc, action.id);
             if (mayRemove(page, node, named.get(action.id), now, action.all)) continue;
             if (node.children.length) {
-              unread.set(action.id, { ...one, text: "", why: `To remove layer ${action.id}, send the rev from read_design({id:"${action.id}"}) and include its "all" on the remove action.` });
+              unread.set(action.id, { ...one, text: "", why: `To remove layer ${action.id}, read it whole with read_design by its id. Then send its rev, and its "all" with the action. One too long to come whole: remove what is in it first.` });
               continue;
             }
           } else if (named.get(action.id)?.[half] === now[half]) {
