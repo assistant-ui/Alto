@@ -7,7 +7,6 @@ import type { LiveWorker } from "@alto-os/sdk";
 import { askAgain } from "alto-ui/ask-again";
 import { Dialog, Icon, IconButton } from "alto-ui/kit";
 import { formatSize } from "alto-ui/files";
-import { firstPress } from "alto-ui/first-press";
 import { useEffect, useRef, useState } from "react";
 import { fileName, LIMITS, type Attachment } from "../shared/community";
 
@@ -152,7 +151,7 @@ export function UploadTray({ uploads, onRetry, onRemove }: { uploads: Upload[]; 
               <small>{u.status === "done" ? formatSize(u.size) : "Uploading"}</small>
             )}
           </span>
-          <IconButton icon={Cancel01Icon} label="Remove" size={16} onClick={firstPress(() => onRemove(u))} />
+          <IconButton icon={Cancel01Icon} label="Remove" size={16} onClick={() => onRemove(u)} />
         </li>
       ))}
     </ul>

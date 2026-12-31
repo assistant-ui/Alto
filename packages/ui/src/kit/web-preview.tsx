@@ -199,6 +199,7 @@ function AllTabs({ tabs, tab, leaving, picture, onPick, onCloseTab, onGone }: {
                 <IconButton
                   icon="close"
                   size={12}
+                  data-many
                   label={`Close ${t.label}`}
                   onClick={() => {
                     root.current!.focus({ preventScroll: true });

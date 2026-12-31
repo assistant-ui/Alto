@@ -19,7 +19,6 @@
 // What the person writes in the cell themselves takes its slider along (wrote). Cells are followed when rows move, and
 // one that is deleted, sorted away or no longer a plain number says so in its place.
 import { Cancel01Icon, MoreHorizontalIcon } from "@hugeicons/core-free-icons";
-import { firstPress } from "alto-ui/first-press";
 import { composing, escapes } from "alto-ui/keys";
 import { Field, Fold, IconButton, Panel, Scrubber, selectAll, TextField } from "alto-ui/kit";
 import { useDeferredValue, useEffect, useMemo, useReducer, useRef, useState, type FocusEvent } from "react";
@@ -446,7 +445,7 @@ export function TryPanel({ trial, cells, values, active, canEdit, onKeep, onBack
             return (
               <div key={num.id} className="try-gone">
                 <p className="panel-none">{num.said ?? num.key}: its cell was deleted or sorted, or isn't a plain number any more.</p>
-                <IconButton icon={Cancel01Icon} label="Take off" onClick={firstPress(() => trial.drop(num))} />
+                <IconButton icon={Cancel01Icon} label="Take off" onClick={() => trial.drop(num)} />
               </div>
             );
           const cell = cells[key]!;
@@ -507,7 +506,7 @@ export function TryPanel({ trial, cells, values, active, canEdit, onKeep, onBack
                   <output className={now instanceof SheetError ? "sheet-error" : undefined}>{display(cell, now, signOf(key))}</output>
                   <small>{key}</small>
                   <small>{change(cell, was.has(key) ? was.get(key)! : values(key), now, signOf(key))}</small>
-                  <IconButton icon={Cancel01Icon} label={`Take ${key} off`} onClick={firstPress(() => trial.follow(results.filter((other) => other !== key)))} />
+                  <IconButton icon={Cancel01Icon} label={`Take ${key} off`} onClick={() => trial.follow(results.filter((other) => other !== key))} />
                 </li>
               );
             })}

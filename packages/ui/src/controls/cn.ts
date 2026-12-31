@@ -1,4 +1,5 @@
 import { createCn } from "cn/config";
+import "../input/first-press";
 
 /**
  * Class names joined, later Tailwind classes winning. The theme's text-11, text-13 and type tokens (text-caption, -meta,

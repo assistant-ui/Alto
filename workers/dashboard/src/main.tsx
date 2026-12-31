@@ -46,6 +46,7 @@ import { LINGER_MS, goWithoutFrames, leaveFrame } from "./runtime/sandbox/leave-
 import { quietApps } from "./runtime/sandbox/sandbox";
 import { reportMessage } from "../../../packages/protocol/src/error-reports";
 import { dbcrReturn } from "./runtime/dbat/dbcr";
+import "alto-ui/first-press";
 import "./tailwind.css";
 import { appMessage, pageWait } from "./components/looks";
 import type { PageName } from "../../../packages/protocol/src/shell-pages";

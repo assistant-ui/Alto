@@ -9,6 +9,7 @@
     "./src/storage/kept.ts",
     "./src/kit/mark-space.ts",
     "./src/input/caret-in-sight.ts",
+    "./src/input/first-press.ts",
     "./src/kit/theme.tsx"
   ],
   "exports": {

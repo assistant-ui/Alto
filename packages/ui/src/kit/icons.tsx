@@ -2,6 +2,7 @@
 // the kit itself uses, on a 20 by 20 grid. Add none: take a Hugeicons one.
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { useId, type ReactElement } from "react";
+import "../input/first-press";
 
 // A glyph is one stroked path, or a stroke and a filled part with the line weight when it is not the usual 1.32.
 type Glyph = string | { d?: string; fill?: string; w?: number };
