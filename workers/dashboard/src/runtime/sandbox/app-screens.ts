@@ -7,7 +7,7 @@ import { openPage } from "../../../../../packages/shell/src/external-link";
 import { onAccount, personNow, signOutUnderWay } from "../../account/session";
 import { publisherLabel } from "../../apps/catalog/publisher";
 import type { AppSummary, InstalledApp } from "../../apps/records/model";
-import { getApp, listApps, onAppsChanged } from "../../apps/records/store";
+import { getApp, invalidateApps, listApps, onAppsChanged } from "../../apps/records/store";
 import { ghostButton, pillButton } from "../../components/button";
 import { iconTile, monogramTile } from "../../components/looks";
 import { choiceKey, chooseScreen, chosen, installKey, onChoiceChanged } from "../../apps/records/screen-choices";
@@ -52,14 +52,14 @@ const pressToUse = "Press to use";
 const STEADY_MS = 600;
 
 /** The showing app controls the slot's position, clipping and other slots. Check again in the click itself. */
-function steady(box: HTMLElement) {
+function steady(box: HTMLElement, scroll: (dy: number) => void) {
   let seen: DOMRectReadOnly | undefined;
   let slotY = 0;
   let since = Infinity;
   let lastRevealPress = -Infinity;
   let last = "";
   let frame = 0;
-  const check = (button?: HTMLButtonElement, reveal?: (dy: number) => void) => {
+  const check = (button?: HTMLButtonElement, revealCover?: (dy: number) => void) => {
     if (!box.isConnected) return false;
     const r = box.getBoundingClientRect();
     const layer = box.parentElement!;
@@ -94,7 +94,7 @@ function steady(box: HTMLElement) {
     if (visible) for (const el of box.querySelectorAll("button")) {
       const a = el.getBoundingClientRect();
       positions.push(a.x, a.y, a.width, a.height);
-      if (el === button) shown = (reveal && (tall || !eligible) ? a.bottom > top && a.top < bottom : whole(a)) &&
+      if (el === button) shown = (!eligible || (tall && revealCover) ? a.bottom > top && a.top < bottom : whole(a)) &&
         el.contains(document.elementFromPoint((Math.max(left, a.left) + Math.min(right, a.right)) / 2, (Math.max(top, a.top) + Math.min(bottom, a.bottom)) / 2));
     }
     const key = visible ? positions.join() : "";
@@ -102,9 +102,9 @@ function steady(box: HTMLElement) {
       last = key;
       since = key ? performance.now() : Infinity;
     }
-    if (!shown) return false;
+    if (!button || !shown) return false;
     const now = performance.now();
-    if (!reveal || tall) return eligible && now - since >= STEADY_MS;
+    if (tall) return now - since >= STEADY_MS;
     // A burst of clicks can outlast the scroll and its steady check.
     if (now - lastRevealPress < STEADY_MS) {
       lastRevealPress = now;
@@ -118,6 +118,8 @@ function steady(box: HTMLElement) {
     if (above > 0 || (below > 0 && r.height <= bottom - hostTop)) {
       lastRevealPress = now;
       reset();
+      button.onkeydown = (e) => { if (e.key === "Enter" && e.repeat) e.preventDefault(); };
+      const reveal = revealCover ?? scroll;
       reveal(above > 0 ? -Math.ceil(above) : Math.ceil(below));
     }
     return false;
@@ -166,7 +168,8 @@ type Slot = NonNullable<EmbedShell<InstalledApp>["slot"]>;
 export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
   return (box, by, post) => {
     box.classList.add("z-10", "overflow-hidden", "bg-kit-surface", "text-kit-ink", "text-ui");
-    const guard = steady(box);
+    const scroll = (dy: number) => post({ type: "alto:embed-scroll", dy });
+    const guard = steady(box, scroll);
     by = { did: by.did, name: nameOf(by) };
     let height: number | null = null;
     const size = (next: number | null) => {
@@ -178,7 +181,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
     // Each panel or screen belongs to one generation. Clearing a slot also cancels pending opens.
     let type: ScreenType | undefined;
     let requested: ScreenAction = "view";
-    let opened: ScreenAction = "view";
+    let opened: ScreenAction | undefined;
     let wish: string | undefined;
     let data: unknown;
     let revision: number | undefined;
@@ -188,11 +191,13 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
     let viewing: { app: AppSummary; path: string } | undefined;
     let update: (() => void) | undefined;
     const stops = new Set<() => void>();
-    const accountKey = () => type ? choiceKey(by.did, type, opened) : "";
-    const reset = () => {
+    const accountKey = () => type ? choiceKey(by.did, type, opened ?? requested) : "";
+    const sameScreen = (app: AppSummary) => viewing && type && opened &&
+      installKey(app) === installKey(viewing.app) && screenFor(app, type, opened, viewing.path);
+    const reset = (next?: typeof viewing) => {
       generation++;
       update = undefined;
-      viewing = undefined;
+      viewing = next;
       for (const stop of stops) stop();
       stops.clear();
       box.replaceChildren();
@@ -217,25 +222,28 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
     const button = (text: string, act: () => void, classes = ghostButton) => {
       const el = part("button", classes, text);
       el.onclick = (e) => {
-        if (e.isTrusted && guard.check(el) && key === accountKey() && !signOutUnderWay()) act();
+        if (e.isTrusted && key === accountKey() && !signOutUnderWay() && guard.check(el)) act();
       };
       return el;
     };
     const open = async (asked: AppSummary, choose: boolean) => {
-      const offered = type && screenFor(asked, type, opened);
+      if (!type || !opened) return;
+      const offered = screenFor(asked, type, opened);
       if (!offered) return refresh(true);
+      viewing = { app: asked, path: offered.path };
       const turn = ++generation;
       const app = await getApp(asked.id).catch(() => null);
       if (generation !== turn || key !== accountKey() || signOutUnderWay()) return;
       if (app === null) return failed();
-      if (!app) return refresh(true);
-      const screen = type && screenFor(app, type, opened, offered.path);
-      if (!screen || !("type" in screen) || installKey(app) !== installKey(asked) || app.hash !== asked.hash) return refresh(true);
+      const screen = app && sameScreen(app);
+      if (!app || !screen || !("type" in screen) || (opened !== requested && screenFor(app, type, requested))) {
+        invalidateApps();
+        return refresh(true);
+      }
       if (choose) chooseScreen(key, app);
       if (chosen(key) !== installKey(app)) return refresh(true);
-      reset();
+      reset({ app, path: screen.path });
       asking = false;
-      viewing = { app, path: screen.path };
       const session = generation;
       const current = () => session === generation && key === accountKey() && !signOutUnderWay() && chosen(key) === installKey(app);
       const line = part("div", "flex h-7 items-center gap-1.5 px-2 text-caption whitespace-nowrap");
@@ -265,7 +273,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
         const before = pages.scrollTop;
         pages.scrollTop += dy;
         const rest = dy - (pages.scrollTop - before);
-        if (rest) post({ type: "alto:embed-scroll", dy: rest });
+        if (rest) scroll(rest);
       });
       let quietAt = 0;
       let timer = 0;
@@ -334,7 +342,11 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
           role: viewer ? "viewer" : undefined,
           screen: {
             type: screen.type, action: screen.action, current: live,
-            changed() { if (live()) refresh(true); },
+            changed() {
+              if (!live()) return;
+              invalidateApps();
+              refresh();
+            },
             hello() {
               if (!live()) return;
               sent = data;
@@ -365,9 +377,8 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
           cover.onpointerenter = cover.onpointerdown = cover.onfocus = () => { status.textContent = pressToUse; };
           cover.onpointerleave = cover.onblur = () => { status.textContent = locked; };
           const reveal = (dy: number) => {
-            cover.onkeydown = (e) => { if (e.key === "Enter" && e.repeat) e.preventDefault(); };
             const top = box.getBoundingClientRect().top;
-            post({ type: "alto:embed-scroll", dy });
+            scroll(dy);
             window.setTimeout(() => {
               if (!live() || quietAt || box.getBoundingClientRect().top !== top) return;
               status.textContent = "Scroll to see all of it";
@@ -428,9 +439,10 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
       void start();
     };
 
+    // refresh(true) asks for a press here. refresh() follows the choice for this key unless already asking or the screen changed.
     const refresh = (menu = asking) => {
       asking = menu;
-      reset();
+      reset(asking ? undefined : viewing);
       if (!type) {
         box.style.visibility = "visible";
         panelInBox().textContent = nothing;
@@ -442,19 +454,22 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
       const turn = generation;
       void listApps().then((all) => {
         if (turn !== generation || key !== accountKey() || signOutUnderWay()) return;
-        opened = requested;
-        let apps = all.filter(a => screenFor(a, name, opened));
-        if (!apps.length && opened !== "view") {
-          opened = "view";
-          apps = all.filter(a => screenFor(a, name, opened));
+        let action = requested;
+        let apps = all.filter(a => screenFor(a, name, action));
+        if (!apps.length && action !== "view") {
+          action = "view";
+          apps = all.filter(a => screenFor(a, name, action));
         }
+        if (opened && opened !== action) asking = true;
+        opened = action;
         key = accountKey();
         const kept = chosen(key);
         const picked = apps.find((a) => installKey(a) === kept);
-        if (kept && !picked) chooseScreen(key);
         box.style.visibility = "visible";
-        if (picked && !menu) return open(picked, false);
-        asking = true;
+        if (viewing && (!picked || !sameScreen(picked))) asking = true;
+        if (picked && !asking) return open(picked, false);
+        viewing = undefined;
+        if (kept && !picked) chooseScreen(key);
         guard.reset();
         const panel = panelInBox();
         if (!apps.length) {
@@ -484,13 +499,15 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
       void listApps().then((apps) => {
         if (viewing !== was) return;
         const now = apps.find(a => a.id === was.app.id);
-        if (!now || installKey(now) !== installKey(was.app) || !screenFor(now, name, opened, was.path) ||
-            (opened !== requested && apps.some(a => screenFor(a, name, requested)))) return refresh(true);
+        if (!now || !sameScreen(now) || (opened !== requested && apps.some(a => screenFor(a, name, requested)))) return refresh(true);
         if (now.hash !== was.app.hash) refresh();
       }, () => { if (viewing === was) failed(); });
     });
     const offChoice = onChoiceChanged(() => {
-      if (viewing && chosen(key) !== installKey(viewing.app)) refresh(true);
+      if (!opened || key !== accountKey() || signOutUnderWay()) return;
+      if (viewing) {
+        if (chosen(key) !== installKey(viewing.app)) refresh(true);
+      } else if (!asking && chosen(key)) refresh();
     });
     const offAccount = onAccount(() => {
       // Never hand an entry left over from another account to this person's choice.
@@ -507,6 +524,10 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
         const value = json(msg.data);
         const request = namedScreen(screenType(msg.screenType), msg.action);
         const same = type === request?.type && requested === request?.action && wish === msg.app;
+        if (!same) {
+          opened = undefined;
+          viewing = undefined;
+        }
         type = value !== undefined ? request?.type : undefined;
         requested = request?.action ?? "view";
         wish = typeof msg.app === "string" ? msg.app : undefined;

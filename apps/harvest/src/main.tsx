@@ -39,6 +39,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 type Field = Omit<Asking, "note">;
 /** What is typed under an item: a reason, and Fixed's link. */
 type Typed = { reason?: string; link?: string };
+const listsOf = ({ open, back, parked }: Dashboard) => [open, back, parked];
 const fieldOf = (to: State) => (to === "fixed" ? "link" : "reason");
 
 function Harvest({ startProblem }: { startProblem?: string }) {
@@ -67,6 +68,11 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   /** Items whose triage is on its way: one at a time each, so a later choice never lands before an earlier one. */
   const sending = useRef(new Set<string>());
   const [, setSent] = useState(0);
+  /** The lists on screen as last read, and whose field is open: for a read that answers later. */
+  const drawn = useRef<{ readFor?: string; lists: Item[][]; id?: string }>({ lists: [] });
+  drawn.current = { readFor, lists: readFor?.endsWith(" overview") ? (board ? listsOf(board) : []) : page ? [page.items] : [], id: asking?.id };
+  /** The item whose row is there only for its field (stay). */
+  const stayed = useRef<string>(undefined);
   // Without a file (opening failed) no items load, so no row asks.
   const canEdit = useCanWrite(worker);
 
@@ -83,11 +89,24 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   /** A state's items of a source: most severe first for errors and perf, newest first for review. */
   const itemsPath = (s: Source, state: State, before?: number) => `/items?state=${state}&source=${s}${s === "review" ? "" : "&sort=severity"}${before !== undefined ? `&before=${before}` : ""}`;
 
+  /** An item that left the lists while a reason is typed under it keeps its row, as it is by now, until its field closes. */
+  async function stay(readFor: string, lists: Item[][]) {
+    const { id, ...was } = drawn.current;
+    const its = (item: Item) => item.id === id;
+    const from = was.lists.findIndex((list) => list.some(its));
+    if (was.readFor !== readFor || from < 0 || lists.some((list) => list.some(its))) return;
+    const at = was.lists[from]!.findIndex(its);
+    const item = await call<Item>(`/items/${encodeURIComponent(id!)}`).catch(() => was.lists[from]![at]!);
+    lists[from]!.splice(at, 0, item);
+    stayed.current = id;
+  }
+
   /** Reads the tab again, every page wanted. Only this clears `problem`: then all that shows is as it is now. */
   async function load(s: Source, v: View) {
     const n = ++loads.current;
     if (v === "overview") {
       const d = await call<Dashboard>(`/dashboard?source=${s}`);
+      await stay(`${s} ${v}`, listsOf(d));
       if (n !== loads.current || shown.current.source !== s || shown.current.view !== v) return;
       setBoard(d);
     } else {
@@ -96,6 +115,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
         const more = await call<Page>(itemsPath(s, v, p.next));
         p = { ...more, items: [...p.items, ...more.items], read: p.read + 1 };
       }
+      await stay(`${s} ${v}`, [p.items]);
       if (n !== loads.current || shown.current.source !== s || shown.current.view !== v) return;
       setPage(p);
     }
@@ -121,6 +141,13 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   useEffect(() => {
     if (worker) void show(start.source, start.view);
   }, []);
+
+  const reload = () => void load(shown.current.source, shown.current.view).catch((e: unknown) => setProblem(errorText(e)));
+  useEffect(() => {
+    if (!stayed.current || stayed.current === asking?.id) return;
+    stayed.current = undefined;
+    reload();
+  }, [asking?.id]);
 
   async function older() {
     if (page?.next === undefined || view === "overview") return;
@@ -248,7 +275,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   return (
     <div className="text-body">
       <ViewHeader source={source} view={view} counts={counts} sources={sources} onShow={(s, v) => void show(s, v)}>
-        {worker && <Live worker={worker} onChange={() => void load(shown.current.source, shown.current.view).catch((e: unknown) => setProblem(errorText(e)))} />}
+        {worker && <Live worker={worker} onChange={reload} />}
       </ViewHeader>
       <main aria-live="polite" className="mx-auto max-w-3xl px-gutter pt-1 pb-6">
         {problem && body && readFor === `${source} ${view}` && note(problem)}

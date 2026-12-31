@@ -71,8 +71,10 @@ export function readAnswer(type: ScreenType, data: unknown, value: unknown) {
   if (type === "candidate" && typeof step === "string" && Object.hasOwn(steps, step)) {
     return result({ step }, steps[step as keyof typeof steps], entry?.id, entry?.name);
   }
-  if (type === "calendar-invite" && typeof start === "string" && realTime(start) && typeof answer === "string" && Object.hasOwn(replies, answer)) {
-    const invite = record(entry?.invite);
+  const invite = record(entry?.invite);
+  // The start says which time was answered. Another one than the entry's isn't what the person read.
+  if (type === "calendar-invite" && typeof start === "string" && realTime(start) && Date.parse(start) === Date.parse(String(invite?.start)) &&
+      typeof answer === "string" && Object.hasOwn(replies, answer)) {
     return result({ start, answer }, replies[answer as keyof typeof replies], invite?.id, invite?.title);
   }
 }

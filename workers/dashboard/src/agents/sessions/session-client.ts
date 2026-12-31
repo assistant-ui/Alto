@@ -4,7 +4,7 @@
 // log comes back here (readTrace).
 import type { BesideFile, ToolAccess } from "../../../../cloud/agents/sessions/protocol";
 import type { SessionPair } from "../../../../cloud/agents/sessions/session-core";
-import { readRefusal } from "../../platform/cloud/refusal";
+import { brokeOff, readRefusal } from "../../platform/cloud/refusal";
 import { CLOUD, SIGN_IN_ENDED, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { limited, type Asked } from "../../platform/cloud/answer-limit";
 import { hostSessionCall } from "../../runtime/live-workers/saved-hosts";
@@ -134,6 +134,8 @@ export class SessionError extends ShellError {
   constructor(
     readonly code: string,
     message: string,
+    /** No answer said what became of a change (lostAnswer). */
+    readonly lost = false,
   ) {
     super(message);
   }
@@ -149,8 +151,8 @@ export type Where = string | undefined;
 
 type Init = { method?: string; body?: unknown; as?: string; asked?: Asked };
 /** What a server that didn't answer, or whose answer broke off, is said to have done. What is added by a POST may be there all the same, and twice if sent again. */
-const noAnswer = (where: Where, { method, asked }: Init) =>
-  new SessionError("try-again", `${where ?? "The Alto cloud"} didn't answer. ${method === "POST" && asked !== "closing" ? "It may be done all the same: look before you try again." : "Try again."}`);
+const noAnswer = (where: Where, { method, asked }: Init, online = true) =>
+  new SessionError("try-again", `${where ?? "The Alto cloud"} didn't answer. ${method === "POST" && asked !== "closing" ? "It may be done all the same: look before you try again." : "Try again."}`, online && method !== undefined);
 /** Limited as answer-limit.ts has it: a read, or a change, unless it says what else it is (`asked`). */
 const call = <T>(where: Where, path: string, init: Init = {}): Promise<T> =>
   limited(init.asked ?? (init.method === undefined ? "read" : "change"), () => noAnswer(where, init), (signal, heard) => ask<T>(where, path, init, signal, heard));
@@ -175,9 +177,10 @@ async function ask<T>(where: Where, path: string, init: Init, signal: AbortSigna
         signal,
         ...(init.body !== undefined && { body: JSON.stringify(init.body), headers: { "content-type": "application/json" } }),
       });
+  const online = navigator.onLine;
   // Out of reach, or the connection was lost: no answer either.
   const res = await sent.catch(() => {
-    throw noAnswer(where, init);
+    throw noAnswer(where, init, online);
   });
   heard();
   const text = await textOf(res, heard).catch(() => {
@@ -193,7 +196,7 @@ async function ask<T>(where: Where, path: string, init: Init, signal: AbortSigna
     if (where && (body as { error?: unknown } | null)?.error === SIGN_IN_ENDED) throw new SessionError(SIGN_IN_ENDED, `You're signed out of ${where}.`);
     // "try-again" is what apps are told an agent call that got no answer says (the SDK's alto.agents).
     const { code, message } = readRefusal(res.status, body ?? { message: `${where ?? "The Alto cloud"} answered ${res.status}.` }, "try-again");
-    throw new SessionError(code, message);
+    throw new SessionError(code, message, init.method !== undefined && brokeOff(res.status, body as { error?: unknown } | null));
   }
   const { session, sessions } = body as { session?: Listing; sessions?: Listing[] };
   for (const l of [...(session ? [session] : []), ...(sessions ?? [])]) if (l.files) l.files = l.files.filter((f) => f.kind || parseLiveWorkerId(f.lw)?.host === (where ?? CLOUD));

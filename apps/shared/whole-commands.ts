@@ -6,7 +6,8 @@ import type { Atomic } from "./statewire-app";
  * A file's commands, each kept whole or not at all. The host refuses a write there is no room for wherever a command is
  * by then: its rows from before that go back (`atomic`), and so does the state, so whoever sends it again starts from
  * what the file has. Its events never go out (statewire/mcp). `back`: what the host shows beside the state is read again.
- * A command's own refusal (StatewireReject) keeps what it did before it. Of an async command only what comes before its
+ * A command's own refusal (StatewireReject) keeps what it did before it. What a command cleans up as it throws anything
+ * else goes back too: that waits for the command to be over (a microtask). Of an async command only what comes before its
  * first await is in here, and a refusal there is its promise's: it wraps the rows that belong together in `atomic`.
  */
 export function wholeCommands<T extends Statewire.Commands>(file: { atomic: Atomic }, ctl: StatewireHost.StateCtl, commands: T & ThisType<StatewireHost.Ctx>, back?: () => void): T {

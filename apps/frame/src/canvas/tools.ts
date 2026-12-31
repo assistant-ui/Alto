@@ -125,12 +125,12 @@ export function commitTextEdit(editor: Editor, content?: string) {
     textEdit.goes.kept = true;
     return;
   }
-  const node = isNew ? newLayer(doc, textEdit) : (current as TextNode);
+  const node = isNew ? newLayer(doc, { ...textEdit, node: sized(textEdit.node, text) }) : (current as TextNode);
   // What someone else wrote in it meanwhile is measured with it.
   const both = isNew ? text : lay(textEdit.node.content, text, node.content).text;
   const size = measureText({ ...node, content: both });
   if (isNew) {
-    if (text.trim()) editor.commit([{ type: "create", node: { ...node, content: text, name: cut(text, NAME_CHARS), ...size } }], [node.id]);
+    if (text.trim()) editor.commit([{ type: "create", node: { ...node, name: cut(text, NAME_CHARS) } }], [node.id]);
     editor.setTool("move");
     return;
   }
@@ -177,10 +177,12 @@ function housed<T extends SceneNode>(doc: Doc, { node: was, place }: { node: T; 
   return { ...was, ...at, parentId, index: topIndex(doc, parentId) };
 }
 
+/** `node` with `text` and the size that takes: a turned layer turns about its middle, so it is put in place (housed) at that size. */
+const sized = (node: TextNode, text: string): TextNode => ({ ...node, content: text, ...measureText({ ...node, content: text }) });
+
 /** A layer someone else deleted while this person wrote in it, as a new one with `text`. */
 function keepAsNew(editor: Editor, edit: Written, text: string) {
-  const was = housed(editor.getState().doc, edit);
-  const node = { ...was, id: newId(), content: text, ...measureText({ ...was, content: text }) };
+  const node = { ...housed(editor.getState().doc, { ...edit, node: sized(edit.node, text) }), id: newId() };
   void editor.commit([{ type: "create", node }], [node.id]);
   editor.set({ notice: "Someone else deleted that text layer while you wrote in it. Your text is kept as a new layer." });
 }

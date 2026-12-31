@@ -8,6 +8,7 @@ import { useDark } from "alto-ui/kit/theme";
 import { mergeLines } from "alto-ui/merge-lines";
 import type { useOnce } from "alto-ui/once";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { useStatewire } from "statewire";
 import { SANDBOX } from "../../shared/sandbox/files";
 import { FileEditor } from "../../shared/sandbox/file-editor";
@@ -93,7 +94,8 @@ export function Editor({ component: opened, icon, components, commands, once, co
     setDraft(made);
   };
   if (own.current && own.current === JSON.stringify(plain(draft))) own.current = undefined;
-  useLayoutEffect(() => onDraw({ name: component?.name, draft: base.version || dirty ? draft : { ...draft, files: [] }, write: (made) => (setProblem(undefined), others(plain(made))) }));
+  // What the assistant writes is drawn at once: its next write is made from it.
+  useLayoutEffect(() => onDraw({ name: component?.name, draft: base.version || dirty ? draft : { ...draft, files: [] }, write: (made) => flushSync(() => (setProblem(undefined), others(plain(made)))) }));
   useLayoutEffect(() => () => onDraw(undefined), []);
   const [ran, setRan] = useState<{ files: SandboxFile[]; runs: number }>();
   const [asking, setAsking] = useState<"leave" | "remove">();

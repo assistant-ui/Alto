@@ -120,24 +120,44 @@ export class Blueprints extends DurableObject<Env> {
     const sql = ctx.storage.sql;
     this.#events = fileEvents(sql);
     const run: Sql = (query, ...bindings) => sql.exec(query, ...bindings).toArray();
-    this.#store = new Store(
-      run,
-      (change) => {
-        const event = eventOf(change);
-        if (event) this.#events.emit(event, forAgent(change) as unknown as Record<string, unknown>, callerNow());
-        for (const l of this.#changed) l(change);
-      },
-    );
+    this.#store = new Store(run, (change) => void (this.#untold ? this.#untold.push(change) : this.#tell(change)));
     // A method of these writes several rows: all of them, or none where the file has no room for one.
     const whole = <T extends object>(of: T): T =>
       new Proxy(of, {
-        get(_, name) {
+        get: (_, name) => {
           const method = Reflect.get(of, name) as (...args: unknown[]) => unknown;
-          return (...args: unknown[]) => ctx.storage.transactionSync(() => method.apply(of, args));
+          return (...args: unknown[]) => this.#whole(() => method.apply(of, args));
         },
       });
     this.#proposals = whole(new Proposals(this.#store, run));
     this.#reviews = whole(new Reviews(this.#store, run));
+  }
+
+  #tell(change: Change): void {
+    const event = eventOf(change);
+    if (event) this.#events.emit(event, forAgent(change) as unknown as Record<string, unknown>, callerNow());
+    for (const l of this.#changed) l(change);
+  }
+
+  /** What `#whole` has recorded so far: nobody hears of it before it is kept. */
+  #untold: Change[] | undefined;
+  #whole<T>(work: () => T): T {
+    if (this.#untold) return work();
+    const untold: Change[] = (this.#untold = []);
+    let out: T;
+    try {
+      out = this.ctx.storage.transactionSync(work);
+    } finally {
+      this.#untold = undefined;
+    }
+    for (const change of untold) {
+      try {
+        this.#tell(change);
+      } catch (e) {
+        console.error("blueprints: telling of a change failed", e);
+      }
+    }
+    return out;
   }
 
   /** The file's name in Alto's Open sheet. */
@@ -273,7 +293,7 @@ export class Blueprints extends DurableObject<Env> {
         if (method !== "POST") return fail(405, "method", "POST.");
         simon();
         const name = await this.#ownerName(who.user);
-        return json(this.ctx.storage.transactionSync(() => store.restore(id, name)));
+        return json(this.#whole(() => store.restore(id, name)));
       }
       if (bp[2]) {
         if (method !== "POST") return fail(405, "method", "POST.");

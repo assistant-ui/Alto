@@ -5,18 +5,21 @@ import { StatewireReject, useStatewireCommands, useStatewireState } from "statew
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { applyEdit, change, edited, type Edit } from "../../shared/edit";
 import { shortcut, type Library } from "../../shared/model";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 interface ShortcutFile {
   read(): Library;
   write(library: Library): void;
   events: FileEvents;
+  atomic: Atomic;
 }
 
 const REV = { type: "integer", description: "The revision returned by list. If it changed, read the file again." } as const;
 const DEFINITION: Record<string, unknown> = shortcut.toJSONSchema();
 
 export const ShortcutsHost = resource((file: ShortcutFile) => {
-  const [state] = useStatewireState<Library>(() => file.read());
+  const [state, ctl] = useStatewireState<Library>(() => file.read());
   const changed = useMcpEvent({
     description: "The library changed. Use list to read the new definitions.",
     // Not the new revision: save and remove would take it for having read the library (alto-ui/as-seen).
@@ -25,7 +28,7 @@ export const ShortcutsHost = resource((file: ShortcutFile) => {
   const { emit } = changed;
   useEffect(() => file.events.attach({ changed: emit }), [file, emit]);
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     edit(input: Edit) {
       if (!canWrite(this)) throw new StatewireReject("Only owners and editors can change shortcuts.", { code: "forbidden" });
       if (input?.kind === "moveIn" && !(this.caller.claims as AltoClaims).roles.includes("owner"))
@@ -44,7 +47,7 @@ export const ShortcutsHost = resource((file: ShortcutFile) => {
       }
       return { rev: next.rev };
     },
-  });
+  }));
 
   function current(id: string, rev: number) {
     if (rev !== state.rev) throw new StatewireReject("The library changed. Call list and review the latest shortcut first.", { code: "stale" });

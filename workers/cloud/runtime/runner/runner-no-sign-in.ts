@@ -2,15 +2,12 @@ import type { Meta } from "./app-runner";
 import { NO_STORE, fail } from "../../answers";
 import type { Deployed } from "../../apps/deployment/deploy";
 import { timingSafeEqual } from "../../b64";
-import { BodyTooSlow, type cappedStream, readRequestCapped, readTextStart } from "../../platform/bodies";
+import { type cappedStream, readRequestCapped, readTextStart } from "../../platform/bodies";
 import { LIMITS } from "../../platform/config";
 import { log } from "../../platform/log";
 import { appAnswer, appHeaders, signedOut, type Call } from "../requests";
 import { FileGone, Unreached } from "./runner-errors";
 import { DELIVERY_BACK, RUNNER_RESET, isRestart, resetAnswer } from "./runner-reset";
-
-/** The longest a webhook delivery's body may take to come: its sender has shown a key, and no person is behind it. */
-const DELIVERY_BODY_MS = 15_000;
 
 type BodyStream = ReturnType<typeof cappedStream>;
 
@@ -24,6 +21,8 @@ interface WebFile {
   deliverSessionEvents(): Promise<void>;
   /** The app's fetch(); Unreached for what never got to it. */
   fetch(request: () => Request): Promise<Response>;
+  /** The same for a webhook delivery, which an update waits for a moment. */
+  deliver(request: () => Request): Promise<Response>;
   webAnswer(res: Response, at: number, until?: number): Response;
   measure(): Promise<void>;
   streamIn(request: Request, limit: number): Promise<BodyStream | null | "over">;
@@ -79,11 +78,7 @@ export class RunnerNoSignIn {
     if (!meta || meta.deleted !== undefined || !want || !timingSafeEqual(key, want) || !this.#file.running()) return none();
     if (!(await this.#file.openWebGrant())) return none();
     if (this.#file.over("hook-rate", 60_000, LIMITS.webhooksPerMinute)) return fail("rate-limited", "Too many webhook deliveries; try again in a minute.", 429, {});
-    const body = await readRequestCapped(request, LIMITS.requestBytes, DELIVERY_BODY_MS).catch((e: unknown) => {
-      if (e instanceof BodyTooSlow) return "slow" as const;
-      throw e;
-    });
-    if (body === "slow") return fail("too-slow", `A webhook's body has ${DELIVERY_BODY_MS / 1000} seconds to arrive.`, 408);
+    const body = await readRequestCapped(request, LIMITS.requestBytes);
     if (!body) return fail("too-big", "Webhook bodies are capped at 1 MB.", 413);
     const headers = appHeaders(request.headers);
     headers.delete("content-length");
@@ -91,7 +86,7 @@ export class RunnerNoSignIn {
     const started = Date.now();
     let res: Response;
     try {
-      res = await this.#file.fetch(() =>
+      res = await this.#file.deliver(() =>
         new Request(`https://actor.invalid/_webhook${new URL(request.url).search}`, { method: "POST", headers, body, redirect: "manual" }),
       );
     } catch (thrown) {

@@ -95,10 +95,11 @@ export async function limitedCall<T>(did: string, id: string, kind: "read" | "ch
   const from = hostOf(id);
   const asked = still ? "closing" : kind;
   const late = () => (still ? unsure(maybeStill(from, still)) : noWord(id, kind));
+  const online = navigator.onLine;
   return limited(asked, late, async (signal, heard) => {
     const res = await send(signal).catch((e: unknown) => {
-      // Out of reach: fetch's own words differ by browser.
-      throw !(e instanceof TypeError) ? e : still ? late() : new CloudError("unreachable", noAnswer());
+      // Out of reach: fetch's own words differ by browser. A change may be in all the same, unless this device was offline before.
+      throw !(e instanceof TypeError) ? e : still ? late() : new CloudError("unreachable", noAnswer(), {}, false, online && kind === "change");
     });
     heard();
     // Closing to the web, members, links, room: the person's own change, so the file list is read again.

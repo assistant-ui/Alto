@@ -3,7 +3,7 @@
 // works on that instead, in what they haven't saved. It can't remove one: that is gone for everyone, so it stays the person's.
 import { alto } from "@alto-os/sdk";
 import type { Offer, OfferedTool } from "../../../packages/sdk/src/experimental-assistant";
-import { AFTER_ADD, byPath, codeGuide, COMMANDS, listed, toolsOf, type Desk } from "./assistant";
+import { AFTER_ADD, byPath, codeGuide, COMMANDS, listed, partsOf, toolsOf, type Desk } from "./assistant";
 import { ALL } from "./kit";
 
 /** What the person can do here now. */
@@ -25,43 +25,20 @@ export function offerComponents(desk: () => Desk, mode: Mode): () => void {
   /** The version of each component it has read: what it changes is a change to that one. */
   const seen = new Map<string, number>();
   /** The person's draft as it read it last: what they typed since stays. */
-  let draft: string | undefined;
-  /** What it wrote in the editor last. */
-  let wrote: string | undefined;
-  const page = (): Desk => {
-    const { open, ...rest } = desk();
-    return { ...rest, ...(open && { open: { ...open, write: (made) => ((wrote = JSON.stringify({ title: made.title, about: made.about, files: made.files })), open.write(made)) } }) };
-  };
+  const saw: Parameters<typeof toolsOf>[3] = {};
   const now = () => {
     const { open } = desk();
     if (!open) throw new Error("They closed the editor.");
     return open;
   };
   const guide = mode === "read" ? "" : codeGuide();
-  const own = toolsOf(page, seen, () => {}).map(({ name, description = "", inputSchema, execute }): OfferedTool => {
-    const about = {
-      name: NAMES[name]!,
-      ...(name === "read" && { writes: "nothing" as const }),
-      inputSchema: inputSchema as Record<string, unknown>,
-      description: name === "add" ? `${description} They all have it at once, and there is no undo. ${AFTER_ADD} You can't see or run one.\n${guide}` : name === "save" ? `${description} They all have it at once, and there is no undo. Alto's own can't be changed: for one like that, add a new one. A component can't be removed here: the person does that, with Edit on it and then Remove.` : name === "write" ? `${description} Read it with read_draft first.\n${guide}` : description,
-    };
-    if (name !== "write") return { ...about, execute };
-    return {
-      ...about,
-      execute: async (input: unknown) => {
-        if (draft === undefined) throw new Error("Read it with read_draft first.");
-        if (JSON.stringify(now().draft) !== draft) throw new Error("They changed it since you read it. Read it again with read_draft, and keep what they wrote.");
-        const answer = await execute(input as never);
-        // Known again once the editor has drawn just that. Where the person typed meanwhile it never does, so it is read again.
-        draft = undefined;
-        for (let tries = 0; draft === undefined && tries < 50; tries++) {
-          await new Promise((done) => setTimeout(done, 20));
-          if (JSON.stringify(desk().open?.draft) === wrote) draft = wrote;
-        }
-        return answer;
-      },
-    };
-  });
+  const own = toolsOf(desk, seen, () => {}, saw).map(({ name, description = "", inputSchema, execute }): OfferedTool => ({
+    name: NAMES[name]!,
+    ...(name === "read" && { writes: "nothing" as const }),
+    inputSchema: inputSchema as Record<string, unknown>,
+    description: name === "add" ? `${description} They all have it at once, and there is no undo. ${AFTER_ADD} You can't see or run one.\n${guide}` : name === "save" ? `${description} They all have it at once, and there is no undo. Alto's own can't be changed: for one like that, add a new one. A component can't be removed here: the person does that, with Edit on it and then Remove.` : name === "write" ? `${description} Read it with read_draft first.\n${guide}` : description,
+    execute,
+  }));
   const tools: OfferedTool[] = [
     {
       name: "list_components",
@@ -80,7 +57,7 @@ export function offerComponents(desk: () => Desk, mode: Mode): () => void {
       inputSchema: NOTHING,
       execute: () => {
         const open = now();
-        draft = JSON.stringify(open.draft);
+        saw.parts = partsOf(open.draft);
         return { ...(open.name ? { name: open.name } : { new: true }), title: open.draft.title, about: open.draft.about, files: byPath(open.draft.files) };
       },
     });

@@ -32,7 +32,7 @@ import { say } from "../../shell/panels/say";
 import { hostsThat, useFiles } from "../../files/listing/use-files";
 import { useOpenApp } from "../../files/opening/use-open-app";
 import { startWork } from "../../shell/tabs/work";
-import { Dialog, dialogActions } from "../../components/dialog";
+import { Dialog, dialogActions, useHeld } from "../../components/dialog";
 import { ConfirmDialog } from "../../components/home-sheets";
 import { appFieldError, nameField, sheetLook } from "../../components/looks";
 import { usePlaceGone } from "../updates/place-gone-notice";
@@ -179,6 +179,7 @@ function AskDialog({ ask, onClose }: { ask: Asked; onClose: () => void }) {
   const [value, setValue] = useState(ask.value);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const held = useHeld(busy);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!value.trim() || busy) return;
@@ -186,7 +187,7 @@ function AskDialog({ ask, onClose }: { ask: Asked; onClose: () => void }) {
     ask.done(value.trim()).then(onClose, (why: unknown) => (setError(words(why)), setBusy(false)));
   };
   return (
-    <Dialog className={sheetLook} dismissOnBackdrop onClose={onClose} heading={ask.title} description={ask.text}>
+    <Dialog className={sheetLook} dismissOnBackdrop busy={held} onClose={onClose} heading={ask.title} description={ask.text}>
       <form className="mt-4" noValidate onSubmit={submit}>
         <label className={nameField} data-invalid={error ? "" : undefined}>
           <input type="text" autoFocus aria-label={ask.label} aria-invalid={!!error} placeholder={ask.like} inputMode={ask.dollars ? "decimal" : "url"} autoCapitalize="off" autoComplete="off" spellCheck={false} maxLength={2048} value={value} onChange={(e) => (setValue(e.target.value), setError(undefined))} onFocus={(e) => e.currentTarget.select()} />
@@ -197,7 +198,7 @@ function AskDialog({ ask, onClose }: { ask: Asked; onClose: () => void }) {
           </p>
         )}
         <div className={dialogActions}>
-          <button type="button" className="ghost" onClick={onClose}>
+          <button type="button" className="ghost" disabled={held} onClick={onClose}>
             Cancel
           </button>
           <button type="submit" disabled={!value.trim() || busy}>

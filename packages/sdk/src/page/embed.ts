@@ -239,7 +239,8 @@ function* inFlow(el: Element): Generator<Element> {
  */
 function reportHeight() {
   let last: { height: number; frame: number; width: number } | undefined;
-  let followed = 0;
+  let quiet = 0;
+  let asked = false;
   const send = () => {
     const { body, documentElement: html } = document;
     if (!body) return;
@@ -255,11 +256,17 @@ function reportHeight() {
     const more = height - (last?.height ?? 0);
     const grew = last?.width === width ? frame - last.frame : 0;
     last = { height, frame, width };
-    if (!more) return;
-    // Telling a page's height that only follows the frame's (100vh) makes both grow without end. Within a pixel, for zoom.
-    // One that changed by more may have new contents as well: it counts as following (two parts of 100vh) from the second time.
-    followed = grew && more * Math.sign(grew) >= Math.abs(grew) - 1 ? followed + 1 : 0;
-    if (followed > 1 || (followed && Math.abs(more - grew) <= 1)) return;
+    if (!more) {
+      if (grew) asked = false;
+      return;
+    }
+    clearTimeout(quiet);
+    // A page that grows with its frame (100vh) would make both grow without end. New contents can also come just as the
+    // frame takes the last height: once it's quiet, that height is told, and only a page that follows again gets no more.
+    if (grew && more * Math.sign(grew) >= Math.abs(grew) - 1) {
+      if (!asked) quiet = window.setTimeout(() => ((asked = true), tell("alto:embed-size", { height })), 100);
+      return;
+    }
     tell("alto:embed-size", { height });
   };
   const watch = () => {

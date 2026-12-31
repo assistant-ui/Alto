@@ -20,6 +20,8 @@ import { elsewhere } from "../../../shared/mcp";
 
 import { asSeen, markOf, mayGo, notDone } from "alto-ui/as-seen";
 import { COLORS, FAR, MAX_CHARS, MAX_NOTES, TOP, freeSpot, place, written, type Color, type Note, type State } from "../../shared/board";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 export type { State };
 export type Commands = {
@@ -75,6 +77,7 @@ interface StickiesFile {
   notes: Store;
   /** The file's events (@alto-os/sdk/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
+  atomic: Atomic;
 }
 
 const NOTE = {
@@ -93,7 +96,7 @@ const NOTE = {
 const isColor = (color: unknown): color is Color => COLORS.includes(color as Color);
 
 const StickiesHost = resource((file: StickiesFile) => {
-  const [state] = useStatewireState<State>(() => ({ notes: file.notes.all() }));
+  const [state, ctl] = useStatewireState<State>(() => ({ notes: file.notes.all() }));
   const added = useMcpEvent({ description: "A new sticky, added on the page or by an agent.", payload: NOTE });
   const { emit } = added;
   useEffect(() => file.events.attach({ added: emit }), [file, emit]);
@@ -116,7 +119,7 @@ const StickiesHost = resource((file: StickiesFile) => {
     return place(x, y);
   };
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     add(id: string, color: Color, x: number, y: number, text = "") {
       if (!canWrite(this)) throw new StatewireReject("Only the board's owner and editors add stickies.", { code: "forbidden" });
       if (typeof id !== "string" || !ID.test(id)) throw new StatewireReject("A sticky's id is 1 to 40 letters, digits, dashes or underscores.", { code: "bad-id" });
@@ -170,7 +173,7 @@ const StickiesHost = resource((file: StickiesFile) => {
       state.notes = state.notes.filter((n) => n.id !== id);
       return { removed: id };
     },
-  });
+  }));
 
   /** An agent's change of a sticky's words, or its removal: only over the words it read (`rev`). `to`: what it writes; words that are there already are its own call, sent again. */
   const asRead = (id: string, rev: string | undefined, to?: string) => {
