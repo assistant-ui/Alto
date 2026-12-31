@@ -286,10 +286,9 @@ export class BoardClient {
   protected readonly mcpArea: string = "board";
 
   /**
-   * One JSON-RPC request to the actor's MCP server, signed in as every request here, with `headers` beside (the MCP
-   * client's own): its response as it came. A 401: once more with a new token. A refusal before MCP answered (the
-   * board's JSON refusal: not on the board, an agent not yours): Refused, after once more as the sign-in's sub-agent or
-   * at the workspace's new place, as the events lane does.
+   * Sends a JSON-RPC request to the actor's MCP server with the usual sign-in and the MCP client's own `headers`.
+   * Retries once with a new token on a 401 or as a sub-agent if the board names the sign-in's agent.
+   * Throws Refused for a JSON refusal from the board before MCP answers. Returns the MCP response unchanged.
    */
   async mcp(body: unknown, headers: Record<string, string>, signal?: AbortSignal, retried = false): Promise<Response> {
     const url = `${this.entry.url.replace(/\/$/, "")}/api/${this.mcpArea}/mcp`;
@@ -371,7 +370,7 @@ export class BoardClient {
     const parsed = parseJson(text);
     if (!response.ok) {
       const refused = refusedOf(response.status, parsed, text);
-      // Once: as the sign-in's sub-agent, or at the workspace's new place (a write keeps its Idempotency-Key).
+      // Retry once as the sign-in's sub-agent. A write keeps its Idempotency-Key.
       if (!retried && this.learnSignIn(refused)) return this.request(method, path, body, true, key, signal);
       throw refused;
     }
@@ -650,7 +649,7 @@ export class BoardClient {
         refusal = JSON.parse(text) as Partial<Refusal>;
       } catch {}
       const refused = new Refused({ code: refusal?.code ?? refusal?.error ?? `http_${response.status}`, status: response.status, message: refusal?.message ?? `The events lane answered ${response.status}.`, ...(refusal?.data && { data: refusal.data }) }, typeof refusal?.code !== "string");
-      // Once: as the sign-in's sub-agent, or the moved workspace's lane at its new place (its seqs are the same there).
+      // Retry once as the sign-in's sub-agent from the same position in the events lane.
       if (!retried && this.learnSignIn(refused)) return this.#follow(from, handlers, signal, open, copy, true);
       throw refused;
     }

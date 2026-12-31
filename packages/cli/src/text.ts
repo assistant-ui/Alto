@@ -128,7 +128,7 @@ const TITLE_VERBS = new Set(
 /** What to do next after a refusal, by its code (KEY: the command's task key), as the CLI and the board's own commands say it. */
 export const NEXT: Record<string, string> = {
   not_set_up: `Set it up: ${cmd("setup")} --name '<name>' --prefix <PREFIX>`,
-  claimed_by_other: `It is someone's claim. Work on something else, or its claimant releases it (a person may take it over: ${cmd("takeover KEY")} --reason '…').`,
+  claimed_by_other: "Work on something else.",
   not_claimant: `Only its claimant changes it. You can add a note: ${cmd("note KEY")} '…'`,
   reason_required: "Say why in a few words: --note '…' on a finish, --why '…' on a move or a start, --result '…' on a step.",
   agent_not_yours: `Use one of the claimant's agents: ${cmd("agent list")}`,

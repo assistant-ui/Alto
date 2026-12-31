@@ -51,12 +51,12 @@ function entryOf(file: McpFile): BoardEntry {
   return { url: file.url, name: file.command, ...(dev !== undefined && { dev }) };
 }
 
-/** Each file's client, one for the whole command: what one request learned (the workspace moved, this agent's name there) holds for the next. */
+/** One client per file for the whole command, so later requests use the agent name learned from the host. */
 const clients = new Map<string, BoardClient>();
 
 /**
- * How a file's MCP requests go out: as every other request of this CLI to it (BoardClient.mcp): its sign-in, a refused
- * token renewed once, this session's agent under the name the host's sign-in gives it, a workspace that moved followed.
+ * MCP requests use the file's usual sign-in. BoardClient.mcp retries once with a new token or with this
+ * session's agent named under the host's sign-in.
  */
 function clientFor(file: McpFile): BoardClient {
   const workspace = personalTriage();
