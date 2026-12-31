@@ -59,7 +59,7 @@ function Images({ worker }: { worker: LiveWorker }) {
   const say = (toast: Omit<Toast, "id">) => {
     const id = Date.now() + Math.random();
     const close = () => setToasts((all) => all.filter((one) => one.id !== id));
-    setToasts((all) => [...all.filter((one) => one.text !== toast.text), { id, ...toast }]);
+    setToasts((all) => [...all.filter((one) => one.action?.stays || one.text !== toast.text), { id, ...toast }]);
     if (!toast.action?.stays) setTimeout(close, toast.problem ? 8000 : 5000);
     return close;
   };

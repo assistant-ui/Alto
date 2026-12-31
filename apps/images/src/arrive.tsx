@@ -25,10 +25,10 @@ const startOf = ({ prompt, shape }: Template): Start => ({ words: prompt, shape:
 
 type Sending = { url: string; name: string; share: number; stop?: () => void };
 type Making = { words: string; ratio: string; change: boolean; stop: () => void };
-/** Try again needs the original pair of ids for Undo, even after the page shows the new picture. */
+/** `saw`: only while the file may have the picture already, which showed that one before it. Else it goes in place of the one there now. */
 type Retry = {
   id: string;
-  saw: string;
+  saw?: string;
   taken: Awaited<ReturnType<typeof takeIn>>;
   finish: boolean;
 };
@@ -132,8 +132,10 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") return false;
       if (!made || !url || !taken) return problem(e), false;
-      const unsure = checking || carriedOut(e) === "maybe";
-      const next = { id, saw, taken, finish: checking || (finishing && unsure) };
+      const unsure = carriedOut(e) === "maybe";
+      // "changed" is the file's word that it doesn't have this picture.
+      const finish = refusedAs(e) !== "changed" && (checking || (finishing && unsure));
+      const next = { id, saw: finish ? saw : undefined, taken, finish };
       let tried = false;
       const again = () => {
         if (going.current || tried) return;
@@ -142,8 +144,8 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
         void bring(given, { ...made, stopping: new AbortController(), retry: next });
       };
       const close = say({
-        text: unsure ? "The picture is made" : "The picture is made, but it isn't in the file yet",
-        detail: errorText(e),
+        text: finish || unsure ? "The picture is made" : "The picture is made, but it isn't in the file yet",
+        detail: `${bare(given.name)}: ${errorText(e)}`,
         problem: true,
         action: { label: "Try again", stays: true, run: again },
       });
