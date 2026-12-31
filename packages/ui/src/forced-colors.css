@@ -13,7 +13,11 @@
     [role="menuitemradio"][aria-checked="true"],
     [role="radio"][aria-checked="true"],
     label:has(> input.opacity-0:checked),
-    .calendar td[data-selected] > span
+    .calendar td[data-selected] > span,
+    :is(a, button)[aria-current]:not([aria-current="false"]),
+    [role="treeitem"][data-current] > .file-row,
+    .color-swatch[data-selected],
+    [data-picked]
   ) {
     outline: 2px solid !important;
     outline-offset: -2px !important;
