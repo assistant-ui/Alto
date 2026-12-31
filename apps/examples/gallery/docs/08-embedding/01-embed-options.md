@@ -56,18 +56,11 @@ The app reports its content height to `onHeight` in CSS pixels. Let the body fit
 
 ## Reuse one screen
 
-[Try Mail’s screens](#/screens). The same bundle opens as Mail on its own or as one draft editor in Inbox. The downloaded project uses the published packages. The site gives each frame a `readScreen` [tool](../03-embed-an-app.md#offer-the-app-your-own-data) with a request like this one.
+[Try Mail](#/screens). Inbox requests a reply with a thread ID. Mail’s adapter chooses its editor page, binds a save to the draft and returns a promise for the outcome. Save one draft and cancel the other.
 
-```json
-{
-  "screen": "Compose",
-  "input": { "to": "Sam", "subject": "Friday", "body": "See you at ten." }
-}
-```
+In the workspace, [the shell](#/shell-api/choose-a-screen) opens `/reply.html` with the message as `data`. Mail [checks the input and renders its composer](#/app-sdk/open-a-screen). Its `saveDraft` action is available when Inbox allows it for that path and offers the `writeBody` and `finishReply` tools. The saved list is a separate page that takes only summaries.
 
-Mail defines these names and checks the input. To let an agent choose a screen, give it the schema printed by `npm --prefix app run --silent screens` in the downloaded project. Keep the bundle and the tools under your site’s control. Here the editor can return only the text through `saveDraft`. The site already knows which draft to update.
-
-In the unreleased [screen API](#/shell-api/choose-a-screen), the site passes `unstable_screen={{ request, allow: ["saveDraft"] }}` to the editor. The list gets `{ request }` alone. Mail [declares its actions](#/app-sdk/open-a-screen) once and keeps using the same components on its own.
+The Code tab and download use published packages. They read the page request once through a site tool called `readView`. Run `npm --prefix app run --silent screens` to see the schemas.
 
 ## Handle permissions
 

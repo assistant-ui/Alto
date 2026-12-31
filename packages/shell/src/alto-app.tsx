@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   embedApp,
-  screenText,
   type Capability,
   type Embed,
-  type EmbedError,
+  EmbedError,
   type EmbedOptions,
   type EmbeddedApp,
   type PermissionRequest,
@@ -45,10 +44,9 @@ const srcKey = (src: EmbedOptions["src"]) =>
  * "system") is the app's light or dark; pass the site's theme to have the
  * app follow it. Changing `data`, `services`, `colorScheme` or callbacks
  * such as `onHeight` doesn't reload the app. Taking away a clipboard grant can.
- * Changing `src`, `did`, `sandbox`, `salt`, `unstable_network` or the contents of `unstable_screen` does.
+ * Changing `src`, `path`, `did`, `sandbox`, `salt` or `unstable_network` does.
  */
-export function AltoApp({ src, did, sandbox, salt, unstable_network, unstable_screen, className, style, title, ...live }: AltoAppProps) {
-  const screen = screenText(unstable_screen);
+export function AltoApp({ src, path, did, sandbox, salt, unstable_network, className, style, title, ...live }: AltoAppProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const embed = useRef<Embed | null>(null);
   const [app, setApp] = useState<EmbeddedApp>();
@@ -100,8 +98,20 @@ export function AltoApp({ src, did, sandbox, salt, unstable_network, unstable_sc
   const latest = useRef(liveOptions);
   latest.current = liveOptions;
 
+  const invalidOptions = (cause: unknown) => {
+    if (!(cause instanceof TypeError || cause instanceof RangeError)) throw cause;
+    setLoaded(false);
+    latest.current.onError(new EmbedError("invalid-options", cause.message));
+  };
   useEffect(() => {
-    embed.current?.update(latest.current);
+    try {
+      embed.current?.update(latest.current);
+    } catch (cause) {
+      // An invalid replacement must not leave the previous site's tools callable.
+      embed.current?.destroy();
+      embed.current = null;
+      invalidOptions(cause);
+    }
   });
 
   useEffect(() => {
@@ -111,10 +121,13 @@ export function AltoApp({ src, did, sandbox, salt, unstable_network, unstable_sc
     setApp(undefined);
     setLoaded(false);
     setError(undefined);
-    const e = embedApp(iframe, { ...latest.current, src, did, sandbox, salt, unstable_network, unstable_screen });
-    embed.current = e;
+    try {
+      embed.current = embedApp(iframe, { ...latest.current, src, path, did, sandbox, salt, unstable_network });
+    } catch (cause) {
+      invalidOptions(cause);
+    }
     return () => {
-      e.destroy();
+      embed.current?.destroy();
       embed.current = null;
       setPrompt((p) => {
         p?.answer(false);
@@ -122,7 +135,7 @@ export function AltoApp({ src, did, sandbox, salt, unstable_network, unstable_sc
       });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a URL or an app from a URL by what it names, not the object
-  }, [srcKey(src), did, sandbox, salt, unstable_network, screen, tries]);
+  }, [srcKey(src), path, did, sandbox, salt, unstable_network, tries]);
 
   const answer = (yes: boolean) => {
     prompt?.answer(yes);
@@ -137,7 +150,7 @@ export function AltoApp({ src, did, sandbox, salt, unstable_network, unstable_sc
       data-alto-app={app?.id}
     >
       <iframe
-        key={screen}
+        key={typeof path === "string" ? path : undefined}
         ref={frame}
         title={title ?? app?.name ?? "Alto app"}
         // Until the app is shown its frame can't be seen or reached, but it is painted: the app is shown at its first

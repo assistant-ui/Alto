@@ -10,7 +10,22 @@
 // Whatever an app sends is untrusted. It reaches a tool's code only as `inputSchema` let it through, and what that code
 // answers reaches the app only as `outputSchema` let it through. A tool runs in the site's page, as the person there.
 
-import type { After, Before, Checked, Issue, Schema } from "../../protocol/src/standard-schema.ts";
+/** What zod, Valibot, ArkType and others share: https://standardschema.dev. */
+interface Schema<In = any, Out = any> {
+  readonly "~standard": {
+    readonly version: 1;
+    readonly vendor: string;
+    validate(value: unknown): Checked<Out> | Promise<Checked<Out>>;
+    readonly types?: { readonly input: In; readonly output: Out } | undefined;
+  };
+}
+type Checked<Out> = { readonly value: Out; readonly issues?: undefined } | { readonly issues: readonly Issue[] };
+interface Issue {
+  readonly message: string;
+  readonly path?: readonly (PropertyKey | { readonly key: PropertyKey })[] | undefined;
+}
+type Before<S> = S extends Schema<infer In> ? In : void;
+type After<S> = S extends Schema<any, infer Out> ? Out : undefined;
 
 interface ToolContext {
   /**
@@ -18,7 +33,7 @@ interface ToolContext {
    * refuses what isn't in here. It starts empty, is this embed's alone, and ends when the app's page is loaded again.
    */
   shown: Set<string>;
-  /** Aborted when the page goes or this screen tool is withdrawn. Stop then. A running tool keeps its place among the 20 concurrent calls. */
+  /** Aborted when the page goes or a site withdraws this view's tool. An unfinished call still counts toward the limit of 20. */
   signal: AbortSignal;
 }
 
@@ -86,8 +101,7 @@ function pressedIn(iframe: HTMLIFrameElement, event: MessageEvent, ownPress: num
 }
 
 /** Answers one embed's app with what its site offers now (`offered`). */
-export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | undefined, allow?: readonly string[]) {
-  const allowed = allow && new Set(allow);
+export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | undefined, view = false) {
   const pending = new Set<() => void>();
   const start = () => ({ shown: new Set<string>(), gone: new AbortController() });
   let page = start();
@@ -99,71 +113,62 @@ export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | und
 
   const find = (name: unknown) => {
     const tools = offered();
-    return tools && typeof name === "string" && (!allowed || allowed.has(name)) && Object.hasOwn(tools, name) ? tools[name] : undefined;
+    return tools && typeof name === "string" && Object.hasOwn(tools, name) ? tools[name] : undefined;
   };
   const notOffered = () => new ToolError("not-offered", "This site doesn't offer that to this app.");
-  const run = async (tool: Tools[string], data: Record<string, unknown>, event: MessageEvent, context: ToolContext) => {
+  const run = async (data: Record<string, unknown>, event: MessageEvent, { shown, gone }: typeof page) => {
+    const tool = find(data.tool);
+    if (!tool) throw notOffered();
     if (tool.needsPress && !pressedIn(iframe, event, ownPress)) throw new ToolError("needs-user-gesture", "This needs your press in the app first.");
     if (running >= MAX_RUNNING) throw new ToolError("rate-limited", "The app asks this site for too much at once.");
+    // Replacing a function during validation retires it. After dispatch, an inline React tool
+    // may have re-rendered as a result of its own write. Only a withdrawal revokes that call.
+    let dispatched = false;
+    const revoked = view ? new AbortController() : undefined;
+    const signal = revoked ? AbortSignal.any([gone.signal, revoked.signal]) : gone.signal;
+    const recheck = () => {
+      const current = find(data.tool);
+      if (!current || (!dispatched && current !== tool)) revoked?.abort();
+    };
+    if (view) pending.add(recheck);
     running++;
     try {
       const input = await check(tool.inputSchema, data.input);
-      if (input.issues) throw new ToolError("invalid-input", input.issues.map(inWords).join("\n").slice(0, 2000));
       const current = find(data.tool);
-      if (context.signal.aborted || !current || (allowed && current !== tool)) throw notOffered();
-      const result = await tool.execute(input.value, context);
-      if (context.signal.aborted) throw notOffered();
-      const output = await check(tool.outputSchema, result);
+      if (signal.aborted || !current || (view && current !== tool)) throw notOffered();
+      if (input.issues) throw new ToolError("invalid-input", input.issues.map(inWords).join("\n").slice(0, 2000));
+      dispatched = true;
+      const output = await check(tool.outputSchema, await tool.execute(input.value, { shown, signal }));
       if (output.issues) throw new TypeError(`What the tool "${String(data.tool)}" answered isn't what its outputSchema says:\n${output.issues.map(inWords).join("\n")}`);
+      if (signal.aborted || !find(data.tool)) throw notOffered();
       return output.value;
+    } catch (error) {
+      throw revoked?.signal.aborted ? notOffered() : error;
     } finally {
       running--;
+      pending.delete(recheck);
     }
   };
 
   return {
-    /** Retire in-flight screen calls whose handler the site removed or replaced. */
     recheck() {
       for (const check of pending) check();
     },
     /** One message of the app's. */
     async hear(data: Record<string, unknown>, event: MessageEvent, reply: (body: Record<string, unknown>) => void): Promise<void> {
       if (data.op === "list") {
-        const tools = Object.entries(offered() ?? {})
-          .filter(([name]) => !allowed || allowed.has(name))
-          .map(([name, { description, needsPress }]) => ({ name, ...(description && { description }), ...(needsPress && { needsPress }) }));
-        reply({ tools });
+        reply({ tools: Object.entries(offered() ?? {}).map(([name, { description, needsPress }]) => ({ name, ...(description && { description }), ...(needsPress && { needsPress }) })) });
         return;
       }
-      const tool = data.op === "call" && find(data.tool);
-      if (!tool) {
-        const { code, message } = notOffered();
-        reply({ refused: { code, message } });
-        return;
-      }
-      const { shown, gone } = page;
-      // A screen grant belongs to this handler. Check every update so withdrawing and re-offering
-      // it during validation cannot revive an old call, even if the site reuses the very same tool.
-      const revoked = allowed && new AbortController();
-      const signal = revoked ? AbortSignal.any([gone.signal, revoked.signal]) : gone.signal;
-      const recheck = () => {
-        if (find(data.tool) !== tool) revoked?.abort();
-      };
-      if (revoked) pending.add(recheck);
+      const { signal } = page.gone;
       try {
-        const output = await run(tool, data, event, { shown, signal });
-        if (gone.signal.aborted) return;
-        const current = find(data.tool);
-        if (signal.aborted || !current || (allowed && current !== tool)) throw notOffered();
-        reply({ output });
+        const output = await run(data, event, page);
+        if (!signal.aborted) reply({ output });
       } catch (e) {
-        if (gone.signal.aborted) return;
-        const error = signal.aborted || (allowed && find(data.tool) !== tool) ? notOffered() : e;
-        if (!(error instanceof ToolError)) console.error(error);
-        const { code, message } = error instanceof ToolError ? error : new ToolError("failed", "The site couldn't do that.");
+        if (signal.aborted) return;
+        if (!(e instanceof ToolError)) console.error(e);
+        const { code, message } = e instanceof ToolError ? e : new ToolError("failed", "The site couldn't do that.");
         reply({ refused: { code, message } });
-      } finally {
-        if (revoked) pending.delete(recheck);
       }
     },
     /** The app's page went: its calls end, and what it was shown is forgotten. */

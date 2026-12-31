@@ -28,7 +28,7 @@ export function Counter() {
 }
 ```
 
-Use a client component. Changes to `src`, `did`, `salt`, `sandbox`, `unstable_network` or the JSON in `unstable_screen` start a new embed. The component compares a URL by its text, a remote by its URL and start path, and bytes by object identity. Keep byte arrays stable across renders. To change either store, remount the component with a different React `key`.
+Use a client component. Changes to `src`, `did`, `salt`, `sandbox`, `unstable_network` or `path` start a new embed. The component compares a URL by its text, a remote by its URL and start path, and bytes by object identity. Keep byte arrays stable across renders. To change either store, remount the component with a different React `key`.
 
 ## embedApp
 
@@ -71,7 +71,7 @@ These settings belong to one embed. To change them, destroy it and create anothe
 | `sandbox` | Sandbox origin template containing `{key}`. Most sites can omit it. |
 | `salt` | A stable private value for a signed copy. See [copy origins](02-shell-loader.md#copyorigin). |
 | `unstable_network` | Experimental. `"none"` [keeps the app from other servers](#/embed-an-app/keep-the-app-from-other-servers), or doesn’t open it. |
-| `unstable_screen` | Experimental, unreleased. A [screen request and allowed actions](#choose-a-screen) for this instance, up to 64 KB of JSON. |
+| `path` | Experimental, unreleased. [Open a page](#choose-a-screen) at an exact app pathname. Omit to open the start page. |
 | `trustStore` | Where the site remembers app identity and update history. See [trust](02-shell-loader.md#trust). |
 | `spendStore` | Where the page keeps AI usage estimates. See [spending](03-shell-services.md#spending). |
 
@@ -79,16 +79,24 @@ These settings belong to one embed. To change them, destroy it and create anothe
 
 ## Choose a screen
 
-**Experimental, unreleased.** Choose a bundle that implements the [requested view](../03-app-sdk/01-app-sdk.md#open-a-screen). A person or agent can suggest `request`. Choose `allow` in trusted site code and keep it separate.
+**Experimental, unreleased.** Open a page at its path in the app. [Inspect the bundle](02-shell-loader.md#loadbundle) to find declared pages without running the app. Let a person or agent suggest an operation such as replying to a thread. Look up the authorized thread and choose the bundle, page, input, actions and tools in trusted code.
 
 ```tsx
-const request = { screen: "Issue", input: { issueId: "AUI-123" } };
-<AltoApp src="/issues.wbn" unstable_screen={{ request, allow: ["comment"] }} />
+<AltoApp
+  key={threadId}
+  src="/mail.wbn"
+  path="/reply.html"
+  data={draft}
+  unstable_actions={{ "/reply.html": ["saveDraft"] }}
+  services={{ unstable_tools: { writeBody, finishReply } }}
+/>
 ```
 
-Only requested actions declared by the app reach the view. Omitting `allow` or passing `[]` gives it none. If you also supply `services.unstable_tools`, the shell lists and accepts only tools with allowed names. An app calling a hidden tool directly gets `not-offered`. Use a dedicated set of tools for each task. Capture the authorized record in each handler and validate what the app sends. Other services and the app’s own network access are independent.
+This asks Mail to show its `saveDraft` action on that page only. An omitted list offers no app actions. It leaves site tools, the app’s backend, AI and network access unchanged. To revoke a site tool, remove it from `services.unstable_tools`. Anyone running in the frame can call the tools you offer directly. Check their inputs and bind writes to the authorized record on your side.
 
-`embedApp` snapshots the request and names at startup. Use a new embed for another task or person. In React, key each task separately and keep its tools stable across renders. Removing or replacing a screen tool with `update` aborts its signal and drops its pending result. A handler that already started must observe `signal` before writing. A completed write stays done.
+[Mail’s reply page](../03-app-sdk/01-app-sdk.md#open-a-screen) returns a receipt or cancellation to the `finishReply` tool. The site checks that the draft was saved before accepting the receipt. Settle any waiting caller on teardown too.
+
+Keep the embed mounted while someone edits. Changing the names or the data updates the running page. Use a fresh embed for a new task, record or person. Frames of the same app on a site share an origin by default. Use distinct [salts](02-shell-loader.md#copyorigin) for separate copies.
 
 ## Live options
 
@@ -96,6 +104,7 @@ Only requested actions declared by the app reach the view. Omitting `allow` or p
 | --- | --- |
 | `colorScheme` | `ColorSchemePreference`, either `"system"` (default) or a `ColorScheme` of `"light"` or `"dark"` |
 | `data` | Experimental. JSON for [`alto.onData`](../03-app-sdk/01-app-sdk.md#receive-data), at most 64 KB in UTF-8. Each change replaces the whole value without reloading the app. |
+| `unstable_actions` | Experimental, unreleased. App action names by exact path. A change reaches the running page with its data. |
 | `onHeight(height)` | Experimental. A page given `data` reports its content height in CSS pixels, once and as it changes. |
 | `services` | `Services`: an optional `ai` function, and the experimental `unstable_tools`, [your own data and actions](#/embed-an-app/offer-the-app-your-own-data) made with `unstable_tool`, which refuse with an `unstable_ToolError`. A website supplies its own. |
 | `permissions` | How the page answers capability requests |
@@ -105,9 +114,9 @@ Only requested actions declared by the app reach the view. Omitting `allow` or p
 | `forwardErrors` | A string or `URL` for batched [error reports](03-shell-services.md#error-reports). Off by default. |
 | `unstable_dbat` | Experimental [sign-in broker](02-shell-loader.md#experimental-sign-in). Omit for ordinary embeds. |
 
-The first `data` arrives before the app’s first paint if it calls `alto.onData` as its script starts. The same JSON text sends nothing. Omitting `data` leaves the current page alone and gives the next page nothing. To clear a value, send `null`.
+The first `data` arrives before the app’s first paint if it calls `alto.onData` as its script starts. Changing only the order of action or tool names sends nothing. Pass `null` if the page needs the names alone. Omitting `data` leaves the current page alone and gives the next page nothing. To clear a value, send `null`.
 
-`embedApp` and `update` throw a `TypeError` if `JSON.stringify` can’t produce JSON and a `RangeError` if the text is too large. [Try changing the data](#/without-react).
+`embedApp` and `update` throw a `TypeError` if `JSON.stringify` can’t produce JSON and a `RangeError` if the text is too large. The React component reports invalid options through `onError` with code `invalid-options`. Correct the options and choose **Try again**. [Try changing the data](#/without-react).
 
 ## Permission prompts
 

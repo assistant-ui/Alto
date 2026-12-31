@@ -23,6 +23,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Plugin, ResolvedConfig } from "vite";
 import { manifestPath } from "../../app-bundle/src/swbn/manifest.ts";
+import { isViewRecord, type ViewSchema } from "../../protocol/src/views.ts";
 import { ApiUses } from "./build/apis.ts";
 import { uncommented } from "./build/apis-gate.ts";
 import { bundleBackend } from "./build/backend-build.ts";
@@ -59,6 +60,8 @@ export interface AltoPluginOptions {
    * serves nothing: Alto requires a linked manifest, so the app then links its own.
    */
   manifest?: boolean;
+  /** Experimental. The JSON Schemas for built HTML pages, by exact app path. Written to alto.views. */
+  views?: Record<string, ViewSchema>;
   /**
    * The app's server, as withAlto makes one of a Next app's route handlers. `main`, relative to the Vite root, is a
    * module whose default export is `{ fetch(request, env) }` (a WinterTC module; it may use import.meta.glob and the
@@ -76,7 +79,7 @@ export interface AltoPluginOptions {
  * written it, and links (and, for an app without one, writes) a
  * web app manifest when index.html links none.
  */
-export function alto({ out, manifest: writeManifest = true, server }: AltoPluginOptions = {}): Plugin {
+export function alto({ out, manifest: writeManifest = true, views, server }: AltoPluginOptions = {}): Plugin {
   if (server && (!server.main || !Array.isArray(server.routes) || !server.routes.length)) {
     throw new Error('alto(): server must be { main: "server.ts", routes: ["/api/chat"] }.');
   }
@@ -183,6 +186,22 @@ export function alto({ out, manifest: writeManifest = true, server }: AltoPlugin
       await buildActors(config, outDir);
       // The APIs the code calls, in the manifest's alto.apis: what it adds, said.
       const manifestFile = linkedManifest(outDir);
+      if (views !== undefined) {
+        if (!manifestFile) throw new Error("alto(): link a web app manifest from index.html to declare views.");
+        const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
+        refuseOldKey(manifest, manifestFile);
+        const existing = manifest.alto?.views;
+        if (!isViewRecord(views) || (existing !== undefined && !isViewRecord(existing))) {
+          throw new Error('alto(): give views an object keyed by page path, e.g. "/reply.html".');
+        }
+        for (const path of Object.keys(views)) {
+          if (existing && Object.hasOwn(existing, path)) {
+            throw new Error(`alto(): ${manifestFile} already declares ${path}. Declare each view in one place.`);
+          }
+        }
+        manifest.alto = { ...manifest.alto, views: { ...existing, ...views } };
+        writeFileSync(manifestFile, JSON.stringify(manifest));
+      }
       const said = manifestFile && (await uses?.declare(manifestFile, outDir));
       if (said) config.logger.warn(`alto: ${said}`);
       const r = await packApp({ dir: outDir, out: target }, false).catch((e: Error & { notes?: string[] }) => {

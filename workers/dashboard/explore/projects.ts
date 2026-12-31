@@ -20,7 +20,7 @@ export function archive(slug: string, files: Project) {
 // Explicit names because the gallery tree can contain private working files, generated output and dependencies.
 const APP = [
   ".gitignore", "package.json", "tsconfig.json", "index.html", "vite.config.ts", "next.config.ts",
-  "main.js", "style.css", "main.tsx", "main.ts", "mail.tsx", "open.tsx", "screens.ts", "use-match-media.ts", "public/icon.svg", "public/manifest.webmanifest",
+  "main.js", "style.css", "main.tsx", "main.ts", "mail.tsx", "open.tsx", "screens.ts", "reply.html", "drafts.html", "use-match-media.ts", "public/icon.svg", "public/manifest.webmanifest",
   "backend/index.ts", "src/main.tsx", "src/app/layout.tsx", "src/app/page.tsx",
 ];
 const HOST = [

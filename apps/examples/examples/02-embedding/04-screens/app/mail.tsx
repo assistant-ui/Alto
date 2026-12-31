@@ -1,16 +1,15 @@
 import { useState } from "react";
 import type { Message, Summary } from "./screens";
 
-export function Compose({ input, save }: { input: Message; save?: (body: string) => Promise<void> }) {
+export function Compose({ input, save, cancel }: { input: Message; save?: (body: string) => Promise<void>; cancel?: () => Promise<void> }) {
   const [body, setBody] = useState(input.body);
   const [saved, setSaved] = useState(input.body);
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "failed">("idle");
 
-  async function submit() {
-    if (!save) return;
+  async function submit(action: () => Promise<void>) {
     setStatus("saving");
     try {
-      await save(body);
+      await action();
       setSaved(body);
       setStatus("saved");
     } catch {
@@ -36,23 +35,30 @@ export function Compose({ input, save }: { input: Message; save?: (body: string)
           setStatus("idle");
         }}
       />
-      {save ? (
-        <footer className="flex items-center justify-between gap-2 text-sm">
-          <span role="status">
-            {status === "failed" ? "Couldn’t save. Try again." : status === "saved" ? "Saved" : body !== saved ? "Unsaved changes" : ""}
-          </span>
-          <button
-            type="button"
-            disabled={body === saved || status === "saving"}
-            onClick={submit}
-            className="min-h-11 shrink-0 rounded-full bg-neutral-900 px-4 font-medium text-white disabled:opacity-50 dark:bg-white dark:text-black"
-          >
-            {status === "saving" ? "Saving…" : "Save draft"}
+      <footer className="flex items-center gap-2 text-sm">
+        {save ? (
+          <>
+            <span className="mr-auto" role="status">
+              {status === "failed" ? "Couldn’t save. Try again." : status === "saved" ? "Saved" : body !== saved ? "Unsaved changes" : ""}
+            </span>
+            <button
+              type="button"
+              disabled={body === saved || status === "saving"}
+              onClick={() => submit(() => save(body))}
+              className="min-h-11 shrink-0 rounded-full bg-neutral-900 px-4 font-medium text-white disabled:opacity-50 dark:bg-white dark:text-black"
+            >
+              {status === "saving" ? "Saving…" : "Save draft"}
+            </button>
+          </>
+        ) : (
+          <p className="mr-auto text-neutral-500 dark:text-neutral-400">Read only</p>
+        )}
+        {cancel && (
+          <button type="button" className="min-h-11 px-2" disabled={status === "saving"} onClick={() => submit(cancel)}>
+            Cancel
           </button>
-        </footer>
-      ) : (
-        <p className="text-sm text-neutral-500 dark:text-neutral-400">Read only</p>
-      )}
+        )}
+      </footer>
     </article>
   );
 }

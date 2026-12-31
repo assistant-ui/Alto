@@ -33,6 +33,7 @@ The result is a `LoadedBundle`. Import the type from `@alto-os/shell/loader`.
 | `id`, `signed` | A signed app’s DID or an unsigned app’s URL, and whether the bundle was signed |
 | `name`, `icon?` | Display name and optional icon data URL |
 | `permissions?`, `release?` | Declared frame permissions and release metadata, when available |
+| `views?` | Experimental, unreleased. [Declared page schemas](#/manifest/view-schemas) by exact path. For example, `bundle.views?.["/reply.html"]?.inputSchema` describes what to pass to that page. |
 | `hash` | SHA-256 of the whole file, in hex. Used for storage. |
 | `build` | For a signed bundle, the build hash from the release feed (SHA-256 of the integrity section). For an unsigned bundle, SHA-512 of the file. Both are hex. |
 

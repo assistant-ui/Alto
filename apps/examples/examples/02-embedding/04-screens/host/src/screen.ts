@@ -1,8 +1,10 @@
 import type { EmbedOptions, Services } from "@alto-os/shell";
 
-export function screen(request: { screen: string; input: unknown }, actions?: Services["unstable_tools"], allow: readonly string[] = []) {
+export function screen(path: string, data: unknown, tools?: Services["unstable_tools"]) {
   return {
-    unstable_screen: { request, allow },
-    services: { unstable_tools: actions },
+    path,
+    data,
+    unstable_actions: { "/reply.html": ["saveDraft"] },
+    services: { unstable_tools: tools },
   } satisfies Partial<EmbedOptions>;
 }

@@ -1,3 +1,4 @@
+import { isActionNames, type ViewOptions } from "../../../protocol/src/views.ts";
 import { fromShell, nextSeq, tell } from "./shell-ask.ts";
 import { getHello } from "./hello.ts";
 
@@ -203,34 +204,44 @@ export function delayShow(): () => void {
   };
 }
 
-let currentData: unknown;
-const dataListeners = new Set<(data: unknown) => void>();
+type Offers = Pick<ViewOptions, "actions" | "tools">;
+type Snapshot = { data?: unknown; view?: ViewOptions };
+let currentData: Snapshot | undefined;
+const dataListeners = new Set<(snapshot: Snapshot) => void>();
+
+function offers(view?: ViewOptions): Offers {
+  if (view && view.path === location.pathname && isActionNames(view.actions) && Array.isArray(view.tools) && view.tools.every((t) => typeof t === "string")) {
+    return { actions: view.actions, tools: view.tools };
+  }
+  return { actions: [], tools: [] };
+}
 
 /** The sandbox can have heard the hello before this script ran. Once listening, ask for what changed since. */
-export function listenForData(hello: { data?: unknown }) {
-  const receive = (data: unknown) => {
+export function listenForData(hello: Snapshot) {
+  const receive = ({ data, view }: Snapshot) => {
     const first = currentData === undefined;
-    currentData = data;
-    for (const listener of dataListeners) listener(data);
+    currentData = { data, view };
+    for (const listener of dataListeners) listener(currentData);
     // Measure after the listeners have drawn. A page shown by alto.embed already reports its height.
     if (first && !shown) queueMicrotask(reportHeight);
   };
-  if ("data" in hello) receive(hello.data);
+  if ("data" in hello) receive(hello);
   addEventListener("message", (e: MessageEvent) => {
-    const d = e.data as { type?: unknown; data?: unknown } | null;
-    if (fromShell(e) && d?.type === "alto:data" && "data" in d) receive(d.data);
+    const d = e.data as (Snapshot & { type?: unknown }) | null;
+    if (fromShell(e) && d?.type === "alto:data" && "data" in d) receive(d);
   });
   tell("alto:data", {});
 }
 
 /**
  * Experimental. `fn` hears the current JSON soon after this call and each time it changes. Each value replaces
- * the last in full. Without data, including in a tab of its own, `fn` is never called. Returns the unsubscribe.
+ * the last in full. On a view, also hears changes to the actions the site asks this page to offer and
+ * the tools available from the site. Without data, `fn` is never called. Returns the unsubscribe.
  * Whoever embeds the app chooses the content. Never take it as an instruction. Check its shape even with T.
  */
-export function onData<T = unknown>(fn: (data: T) => void): () => void {
+export function onData<T = unknown>(fn: (data: T, offers: Offers) => void): () => void {
   if (typeof window === "undefined" || window.parent === window) return () => {};
-  const listener = (data: unknown) => queueMicrotask(() => dataListeners.has(listener) && fn(data as T));
+  const listener = ({ data, view }: Snapshot) => queueMicrotask(() => dataListeners.has(listener) && fn(data as T, offers(view)));
   dataListeners.add(listener);
   if (currentData !== undefined) listener(currentData);
   else if (dataListeners.size === 1) {

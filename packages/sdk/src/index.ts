@@ -30,7 +30,6 @@ import { cliInstallLine } from "./page/cli-line.ts";
 import { LanguageModel } from "./page/language-model.ts";
 import { experimentalHosts } from "./experimental-hosts.ts";
 import { experimentalAssistant } from "./experimental-assistant.ts";
-import { experimentalScreen, openScreen } from "./page/experimental-screen.ts";
 import { experimentalSite } from "./page/experimental-site.ts";
 import { directSocket } from "./page/dbat.ts";
 import { controlCall } from "../../protocol/src/shell-calls.ts";
@@ -365,10 +364,6 @@ interface Experimental {
   assistant: ReturnType<typeof experimentalAssistant>;
   /** What the website that embeds this app offers it. */
   site: typeof experimentalSite;
-  /** Declare a view and bind its actions to checked input. */
-  screen: typeof experimentalScreen;
-  /** Open the view this embed requested, or run the ordinary app. */
-  openScreen: typeof openScreen;
 }
 
 export const alto = {
@@ -830,8 +825,6 @@ export const alto = {
     hosts: experimentalHosts(hostsLine, capError),
     assistant: experimentalAssistant(assistantLine, capError),
     site: experimentalSite,
-    screen: experimentalScreen,
-    openScreen,
   } as Experimental,
 };
 

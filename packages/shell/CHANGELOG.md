@@ -7,8 +7,9 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
-- Experimental. `unstable_screen` on `embedApp` and `<AltoApp>` selects one view. Its `allow` list limits
-  which site tools the frame can discover and call. It starts empty.
+- Experimental. Inspect an app’s page schemas with `loadBundle` and open a page with `path`. Change
+  `unstable_actions` by path without reloading the frame. Site tools stay separate. The React component
+  reports invalid options to `onError`.
 - Experimental. `<AltoApp>` and `embedApp` take `data` (up to 64 KB of JSON) and `onHeight`. Change the data without
   reloading the app and follow the height of its content.
 - When one app embeds another, the outer app asks its shell to open the inner app's links. Pages such as GitHub

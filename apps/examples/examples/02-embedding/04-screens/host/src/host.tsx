@@ -1,28 +1,46 @@
-import { useState } from "react";
-import type { Services } from "@alto-os/shell";
+import { useEffect, useState } from "react";
 import { AltoApp } from "@alto-os/shell/react";
-import { useMail } from "./mail";
-import { screen } from "./screen";
+import { type Outcome, useMail } from "./mail";
 
 const src = "/apps/screens.wbn";
+type Reply = ReturnType<typeof useMail>["reply"];
 
-function Screen<T extends NonNullable<Services["unstable_tools"]>>({
-  title,
-  request,
-  actions,
-  allow,
-}: {
-  title: string;
-  request: { screen: string; input: unknown };
-  actions?: T;
-  allow?: readonly (keyof NoInfer<T> & string)[];
-}) {
+function ReplyEditor({ threadId, reply }: { threadId: string; reply: Reply }) {
+  const [task, setTask] = useState<ReturnType<Reply>>();
+  const [result, setResult] = useState<Outcome>();
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    const request = reply({ threadId });
+    setTask(request);
+    setResult(undefined);
+    void request.result.then((answer) => {
+      if (active) setResult(answer);
+    });
+    return () => {
+      active = false;
+      request.cancel();
+    };
+  }, [threadId, reply, attempt]);
+
+  if (!task) return null;
+  const { to, page } = task;
   return (
     <section style={{ minWidth: 0 }}>
-      <AltoApp src={src} title={title} {...screen(request, actions, allow)} style={{ height: "19rem" }} />
+      {result ? (
+        <div style={{ padding: 16 }}>
+          <p role="status">{result.status === "completed" ? `Saved draft for ${to}` : `Cancelled reply to ${to}`}</p>
+          <button type="button" onClick={() => setAttempt((n) => n + 1)}>
+            Reply again
+          </button>
+        </div>
+      ) : (
+        <AltoApp src={src} title={`Draft for ${to}`} {...page} style={{ height: "19rem" }} />
+      )}
       <details style={{ paddingInline: 16 }}>
-        <summary style={{ cursor: "pointer", lineHeight: "44px" }}>View {request.screen} request</summary>
-        <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(request, null, 2)}</pre>
+        <summary style={{ cursor: "pointer", lineHeight: "44px" }}>View reply {result ? "result" : "request"}</summary>
+        <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(result ?? { threadId }, null, 2)}</pre>
       </details>
     </section>
   );
@@ -32,7 +50,7 @@ const views = ["Inbox", "Saved drafts", "Full Mail app"] as const;
 
 export default function Host() {
   const [view, setView] = useState<(typeof views)[number]>("Inbox");
-  const { editors, summaries } = useMail();
+  const { reply, threads, list } = useMail();
   return (
     <>
       <div className="toolbar">
@@ -46,14 +64,14 @@ export default function Host() {
       </div>
       <div hidden={view !== "Inbox"} style={{ overflow: "auto" }}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 19rem), 1fr))" }}>
-          {editors.map(({ id, input, actions }) => (
-            <Screen key={id} title={`Draft for ${input.to}`} request={{ screen: "Compose", input }} actions={actions} allow={["saveDraft"]} />
+          {threads.map((id) => (
+            <ReplyEditor key={id} threadId={id} reply={reply} />
           ))}
         </div>
       </div>
       {view === "Saved drafts" && (
         <div style={{ overflow: "auto" }}>
-          <Screen title="Saved drafts" request={{ screen: "EmailList", input: summaries }} />
+          <AltoApp src={src} title="Saved drafts" {...list} style={{ height: "19rem" }} />
         </div>
       )}
       <AltoApp src={src} title="Mail" style={{ flex: 1, display: view === "Full Mail app" ? "block" : "none" }} />

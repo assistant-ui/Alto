@@ -82,27 +82,23 @@ Whoever embeds the app chooses the content. Never take it as an instruction. The
 
 ## Open a screen
 
-**Experimental, unreleased.** Use this when a [website embeds one view](../04-shell-api/01-shell-api.md#choose-a-screen) of your app. Keep the ordinary components and give the views that other people can request a name.
+**Experimental, unreleased.** A screen is a page of your app. Build the page as usual. Give it a [schema in the manifest](#/manifest/view-schemas) so a site can see what it takes before opening it. The [site chooses the path](../04-shell-api/01-shell-api.md#choose-a-screen) and passes the input as `data`.
+
+Mail uses the same composer on its own and in Inbox. Here’s how its reply page decides whether to show Save.
 
 ```tsx
-const { screen, openScreen } = alto.experimental;
-const Issue = screen({
-  input: z.strictObject({ issueId: z.string() }),
-  actions: {
-    comment: ({ issueId }, body: string) => issues.comment(issueId, body),
-    resolve: ({ issueId }) => issues.resolve(issueId),
-  },
-  render: ({ input, actions }) => <IssueView id={input.issueId} onComment={actions.comment} onResolve={actions.resolve} />,
-});
+const stop = alto.onData((data, { actions, tools }) => {
+  const draft = message.safeParse(data);
+  if (!draft.success) return root.render(<p role="alert">Check the draft.</p>);
 
-const page = await openScreen({ Issue }, () => <IssueTracker />);
+  const canSave = actions.includes("saveDraft") && tools.includes("writeBody");
+  root.render(<Compose input={draft.data} save={canSave ? saveDraft : undefined} />);
+});
 ```
 
-Here `issues` is the app’s own client. The SDK checks the input with [Standard Schema](https://standardschema.dev), including async validators. Each action receives the checked value first. If the site allows only `comment`, this copy of `IssueView` receives `onComment(body)` and `onResolve` is undefined. Omit unavailable controls. The render function returns a value for your framework to mount.
+`message` is Mail’s validator. `saveDraft(body)` calls the site’s `writeBody` tool. The site already knows which draft it can change. Mail reports the outcome through another site tool, `finishReply`. The site checks the result before resolving the caller’s promise. [Try Mail](#/screens).
 
-With no request, `openScreen` calls the second function. A bad request rejects with `CloudError` (`unknown-screen` or `invalid-input`). Show the error instead of opening the full app. Screen and action names are case-sensitive and can’t be blank or names from `Object.prototype`.
-
-Any site can choose the input and ask for an action. Your backend still checks who can change that issue. For data supplied by the site, call the corresponding [site tool](#/embed-an-app/offer-the-app-your-own-data) and handle refusal even after the view opens.
+On an explicitly opened page, `actions` lists app controls the site wants to offer and `tools` lists the site tools available to the frame. These lists are independent. Both are empty on a different path. A change to either list repeats the current data. Render into the same root to keep local edits, and call `stop()` when the page is done. The callback waits for the first value. Pass `null` for a page that needs no input.
 
 ## Selection and context
 

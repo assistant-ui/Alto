@@ -1,4 +1,4 @@
-import type { Screen } from "../../../protocol/src/screens.ts";
+import type { ViewOptions } from "../../../protocol/src/views.ts";
 import { type BrokerInfo } from "./dbat.ts";
 import { ask, tell } from "./shell-ask.ts";
 import { type LiveFile } from "./files.ts";
@@ -27,8 +27,8 @@ export interface Hello {
   selection?: EmbeddedSelection | null;
   /** A site runs this frame (@alto-os/shell's embed), not Alto (alto.onSite). */
   site?: true;
-  /** One view for this embed, fixed for the life of the frame. */
-  screen?: Screen;
+  /** Actions offered for this exact page alongside its data. */
+  view?: ViewOptions;
   /** JSON the page embedding this app gave it (alto.onData). */
   data?: unknown;
   /** Where the host's DBAT broker is (backend.token()): its frame name in the shell and the host's origin. */

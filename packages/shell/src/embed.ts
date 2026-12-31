@@ -24,9 +24,9 @@
 // first paint); what is here is the embed's half, its answers to the app:
 //   app  -> host  alto:ai [port], alto:permission { id, cap, request? }, alto:log …
 //   app  -> host  alto:hello   answered with the app and `site: true` (no file, no shell chrome), and where the
-//                 host's DBAT broker is with `unstable_dbat`, and a fixed `screen` for a requested view
+//                 host's DBAT broker is with `unstable_dbat`
 //   app  -> host  alto:data   listening for changes to the data in the hello
-//   host -> app   alto:data { data }   the whole value again
+//   host -> app   alto:data { data, view? }   the whole value again, with the actions available here
 //   app  -> host  alto:embed-size { height }   the height of the page's content
 //   app  -> host  alto:error-report { report }   filed to `forwardErrors`, when set
 //   app  -> host  alto:open-settings, alto:voice
@@ -43,7 +43,7 @@ import { aiBudget, browserSpendStore, pageSpendLimit, serveAiPort, type AiServic
 import type { SpendLimit } from "../../ai/src/limits.ts";
 import { errorFiler, type ErrorDest, type ErrorReport } from "../../protocol/src/error-reports.ts";
 import { withKeepalive } from "../../protocol/src/keepalive.ts";
-import { isScreen, type Screen } from "../../protocol/src/screens.ts";
+import { isViewPath, isActionNames, type ViewOptions } from "../../protocol/src/views.ts";
 import { postToShell } from "../../protocol/src/shell-requests.ts";
 import { brokerHello, type BrokerHello, type DbatBroker } from "./dbat.ts";
 import { serveTools, type Tools } from "./tools.ts";
@@ -93,12 +93,13 @@ export interface EmbedOptions {
    * embedApp and update throw a TypeError if it can't be written as JSON, a RangeError if it's too large.
    */
   data?: unknown;
+  /** The app page to open, e.g. "/reply.html". Omit to open the app's start page. */
+  path?: string;
   /**
-   * Experimental. Open one of the app's screens. Supply the request and choose `allow` yourself.
-   * The screen gets only those actions and only site tools with those names. Missing means no actions.
-   * One snapshot, up to 64 KB of JSON. Start another embed for a different request or allow list.
+   * Experimental. The actions the app should show on this page, keyed by exact path. Changes go
+   * with data, without reloading. Omit for none. Grant site tools separately in services.
    */
-  unstable_screen?: Screen;
+  unstable_actions?: Readonly<Record<string, readonly string[]>>;
   /**
    * The signed bundle's DID, if you know it: only a bundle signed as this DID runs (one that isn't fails with
    * "wrong-app"), and a cold visit starts the sandbox boot page at once, beside the bundle read.
@@ -184,7 +185,7 @@ export interface EmbedOptions {
 }
 
 /** What embedApp's handle can change without reloading the app. */
-export type LiveOptions = Omit<EmbedOptions, "src" | "did" | "sandbox" | "spendStore" | "trustStore" | "salt" | "unstable_network" | "unstable_screen">;
+export type LiveOptions = Omit<EmbedOptions, "src" | "did" | "sandbox" | "spendStore" | "trustStore" | "salt" | "unstable_network" | "path">;
 
 export interface Embed {
   /** Replaces the live options, including data and callbacks. */
@@ -211,27 +212,31 @@ export async function stageApp(src: string | URL | ArrayBuffer | Uint8Array, opt
   return stageBundle(bundle.id, bundle.bytes, options);
 }
 
-function dataText(data: unknown, key = "data"): string | undefined {
+function dataText(data: unknown): string | undefined {
   if (data === undefined) return;
   let text: string | undefined;
   try {
     text = JSON.stringify(data);
   } catch (cause) {
-    throw new TypeError(`${key} must be JSON.`, { cause });
+    throw new TypeError("data must be JSON.", { cause });
   }
-  if (text === undefined) throw new TypeError(`${key} must be JSON.`);
-  if (new TextEncoder().encode(text).length > 64 * 1024) throw new RangeError(`${key} must be at most 64 KB of JSON.`);
+  if (text === undefined) throw new TypeError("data must be JSON.");
+  if (new TextEncoder().encode(text).length > 64 * 1024) throw new RangeError("data must be at most 64 KB of JSON.");
   return text;
 }
 
-/** Copy the request separately. Extra fields from a suggested request never become embed options. */
-export function screenText(screen: Screen | undefined) {
-  if (screen === undefined) return;
-  if (!isScreen(screen)) throw new TypeError("Set unstable_screen.request to { screen, input } and allow to a list of action names.");
-  const { request, allow = [] } = screen;
-  const text = dataText({ request: { screen: request.screen, input: request.input }, allow: [...allow] }, "unstable_screen")!;
-  if (!isScreen(JSON.parse(text))) throw new TypeError("Set unstable_screen.request.input to a JSON value.");
-  return text;
+/** Only this path's choices travel. A change in order doesn't change what the person can do. */
+function viewText(path: string | undefined, { unstable_actions: actions, services }: LiveOptions) {
+  if (actions !== undefined) {
+    if (!path || !actions || typeof actions !== "object" || Array.isArray(actions) ||
+        !Object.entries(actions).every(([key, names]) => isViewPath(key) && isActionNames(names))) {
+      throw new TypeError('Set path and give unstable_actions a list of action names per path, e.g. { "/reply.html": ["saveDraft"] }.');
+    }
+  }
+  if (!path) return;
+  const allow = actions && Object.hasOwn(actions, path) ? actions[path] : [];
+  const view: ViewOptions = { path, actions: [...new Set(allow)].sort(), tools: Object.keys(services?.unstable_tools ?? {}).sort() };
+  return dataText(view);
 }
 
 /**
@@ -240,11 +245,11 @@ export function screenText(screen: Screen | undefined) {
  */
 export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embed {
   let live: LiveOptions = options;
-  // Check the options before anything starts, as in update().
+  const { path } = options;
+  if (path !== undefined && !isViewPath(path)) throw new TypeError('Set path to a page in the app, e.g. "/reply.html".');
+  let view = viewText(path, options);
   let spendLimit = pageSpendLimit(options.spendLimit);
   let text = dataText(options.data);
-  const snapshot = screenText(options.unstable_screen);
-  const screen: Screen | undefined = snapshot === undefined ? undefined : JSON.parse(snapshot);
   const sealed = options.unstable_network === "none";
   if (options.unstable_network !== undefined && !sealed) throw new TypeError('unstable_network is "none", or left out.');
   const cleanups = new Set<() => void>();
@@ -256,13 +261,18 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   const answered = new Map<Capability, boolean>();
   const asking = new Map<Capability, Promise<boolean>>();
   let destroyed = false;
-  const tools = serveTools(iframe, () => live.services?.unstable_tools, screen ? screen.allow ?? [] : undefined);
+  const tools = serveTools(iframe, () => live.services?.unstable_tools, path !== undefined);
   // The sandbox can get the hello before the SDK listens. Keep what this page got until it says it's listening.
-  let page: { sent?: string; listening?: boolean } = {};
+  let page: { sent?: string; view?: string; listening?: boolean } = {};
+  const snapshot = (value: string | undefined) =>
+    value === undefined ? {} : { data: JSON.parse(value), ...(view !== undefined && { view: JSON.parse(view) }) };
   const sendData = () => {
-    if (!page.listening || text === undefined || text === page.sent || destroyed) return;
-    loader.post({ type: "alto:data", data: JSON.parse(text) });
-    page.sent = text;
+    // A site can change actions while leaving the open page’s last value in place.
+    const value = text ?? page.sent;
+    if (!page.listening || destroyed || value === undefined || (value === page.sent && view === page.view)) return;
+    loader.post({ type: "alto:data", ...snapshot(value) });
+    page.view = view;
+    page.sent = value;
   };
   /** The app's page went: its calls end. */
   const left = () => {
@@ -409,6 +419,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
 
   const loader = loadApp(iframe, {
     bundle,
+    path,
     trustStore: options.trustStore,
     sandbox: options.sandbox,
     salt: options.salt,
@@ -432,7 +443,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           const askedBy = page;
           const answer = (dbat?: BrokerHello) => {
             if (destroyed || askedBy !== page) return;
-            post({ ...reply, ...(screen && { screen }), ...(dbat && { dbat }), ...(text !== undefined && { data: JSON.parse(text) }) });
+            post({ ...reply, ...(dbat && { dbat }), ...snapshot(text) });
+            page.view = view;
             page.sent = text;
           };
           // An app on this page's own app (nested) has no broker here: its token is its shell's to give, above.
@@ -517,8 +529,10 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   return {
     update(next) {
       const nextText = dataText(next.data);
+      const nextView = viewText(path, next);
       spendLimit = pageSpendLimit(next.spendLimit);
       text = nextText;
+      view = nextView;
       live = next;
       tools.recheck();
       loader.setColorScheme(next.colorScheme ?? "system");

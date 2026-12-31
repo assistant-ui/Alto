@@ -34,10 +34,12 @@
 // "alto.movesIn": true says this build moves in what its frame kept for a file on this device, so the shell may move
 // such a file to a host (workers/dashboard/src/files/move-to-host.ts moveToHost). Without it the file stays on the device.
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
+import { isViewPath, isViewRecord, isViewSchema, type ViewSchema } from "../../../protocol/src/views.ts";
 import { bootManifestInfo, findManifestAt, findWbnManifest, type BootManifestInfo, type ManifestJson } from "./boot-manifest.ts";
 import { parseRoles, type RoleName } from "../app-roles.ts";
 import { platformFields } from "./platform-key.ts";
 import { mcpListingError, mcpListingPath } from "./mcp-listing.ts";
+import { bundlePaths } from "./range-response.ts";
 import { wbnText, type WbnReader } from "./wbn.ts";
 import { parseApis, parsePermissions, type Api, type FramePermission } from "./permissions.ts";
 
@@ -96,6 +98,8 @@ export interface ManifestInfo extends BootManifestInfo {
   permissions?: FramePermission[];
   /** alto.embeddable: the pages of the app other apps may show inside theirs (alto.embed), by path. */
   embeddable?: string[];
+  /** The inputs an app takes on particular pages. Separate from which pages another installed app may embed. */
+  views?: Record<string, ViewSchema>;
   /**
    * alto.startPage: true, a file-based app draws its own start page: opened without a file it runs, and lists its
    * files itself (alto.files.list(), open(address), alto.newLiveFile()), where the shell would draw its own page.
@@ -473,6 +477,13 @@ export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
     if (permissions) out.permissions = permissions;
     const embeddable = parseEmbeddable(fields.embeddable);
     if (embeddable) out.embeddable = embeddable;
+    if (isViewRecord(fields.views)) {
+      const views: Record<string, ViewSchema> = {};
+      for (const [path, view] of Object.entries(fields.views)) {
+        if (isViewPath(path) && isViewSchema(view)) views[path] = view;
+      }
+      if (Object.keys(views).length) out.views = views;
+    }
     if (fields.embeddableFiles === true) out.embeddableFiles = true;
     if (fields.movesIn === true) out.movesIn = true;
     if (fields.startPage === true) out.startPage = true;
@@ -503,12 +514,26 @@ export function manifestModules({ backend, server }: Pick<ManifestInfo, "backend
   return [...(backend ? [{ field: "alto.actors", main: backend.main }] : []), ...(server ? [{ field: "alto.server", main: server.main }] : [])];
 }
 
-/** A packed app needs the modules its manifest names and a valid MCP listing if it names one. */
+/** Check the modules, pages and MCP listing the manifest names against the files that actually shipped. */
 export function packedBundleError(reader: WbnReader): string | undefined {
   const read = wbnText(reader);
   const found = findManifestAt(read, reader.primary ?? "/");
   const missing = manifestModules(manifestInfo(found?.manifest)).find(({ main }) => !reader.byPath.has(`/${main}`));
   if (missing) return `${missing.field} names ${missing.main}, and the bundle has no ${missing.main}. Build it into the folder first, or correct "main" in the manifest.`;
+  const views = platformFields(found?.manifest)?.views;
+  if (views !== undefined) {
+    if (!isViewRecord(views)) return 'Give "alto.views" an object keyed by page path, e.g. "/reply.html".';
+    for (const [path, view] of Object.entries(views)) {
+      const key = `alto.views[${JSON.stringify(path)}]`;
+      if (!isViewPath(path)) return `${key} needs a page path in the app, e.g. "/reply.html".`;
+      if (!isViewSchema(view)) return `Give ${key} an inputSchema object, optional outputSchema object and a list of action names if needed.`;
+      // Use the same clean URLs as the sandbox, without falling back to the app's start page for a missing view.
+      const file = bundlePaths(path, false, undefined).find((name) => reader.byPath.has(name));
+      if (!file || !/^text\/html(?:;|$)/i.test(reader.byPath.get(file)?.headers["content-type"] ?? "")) {
+        return `${key} needs an HTML page in the bundle. Build that page or correct the path.`;
+      }
+    }
+  }
   return mcpListingError(read, found);
 }
 
