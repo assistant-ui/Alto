@@ -1670,42 +1670,25 @@ function pmt(rate: number, periods: number, pv: number, fv: number, early: boole
   if (fv === 0 && periods === (early ? 1 : -1)) return -pv * periods;
   // Reversing the periods exchanges the starting and ending balances.
   if (periods < 0) [pv, fv] = [-fv, -pv];
-  const timing = early ? 1 + rate : 1;
-  const adjusted = rate / timing;
+  const adjusted = rate / (early ? 1 + rate : 1);
   if (pv === -fv) return -pv * adjusted;
   const n = Math.abs(periods);
-  if (n === 1 && rate > 0) {
-    // Add the interest before discounting, since 110 / 1.1 falls just short of 100.
-    const payment = difference(-fv, pv + pv * rate);
-    if (Number.isFinite(payment)) return payment / timing;
-  }
   const scale = Number.isFinite(pv + fv) ? 1 : 2;
   const log = Math.log1p(rate);
   const power = n * log;
   if (power === 0) return (-(pv / scale + fv / scale) / n) * scale;
   const growth = -Math.expm1(-Math.abs(power));
   // Combine the amounts before dividing, at whichever end keeps the balances from growing.
-  let near = (rate > 0 ? pv : fv) / scale;
+  const near = (rate > 0 ? pv : fv) / scale;
   const far = (rate > 0 ? fv : pv) / scale;
-  let multiplier = Math.abs(adjusted);
+  const multiplier = Math.abs(adjusted);
   // Subtract in whole decimal units when the balances can cancel. Otherwise 1 - 92% falls short of 0.08.
   const units = rate * 1e15;
   const canCancel = Math.sign(near) === -Math.sign(far);
   const base = rate < 0 && canCancel && Number.isInteger(units) ? (1e15 + units) / 1e15 : 1 + rate;
-  const factor = 1 + rate - 1 === rate ? base ** n : Math.exp(power);
-  let discounted = rate > 0 ? far / factor : far * factor;
-  const normal = 2 ** -1022;
-  if (Math.abs(power) > 1 && far !== 0 && (factor < normal || Math.abs(discounted) < normal)) {
-    // Fold the rate into the discount if rounding a tiny balance first could lose the payment.
-    const weight = Math.abs(near) < normal && (growth === 1 || multiplier > 1) ? multiplier : 1;
-    const bits = n * (Math.abs(log) / Math.LN2) - Math.log2(weight);
-    // Move the excess exponent onto the amount as an exact power of two, down to 2^-1074.
-    const shift = Math.min(1074, Math.max(0, Math.ceil(bits) - 1022));
-    discounted = far * 2 ** -shift * 2 ** (shift - bits);
-    near *= weight;
-    multiplier /= weight;
-  }
-  const balance = difference(-discounted, near);
+  // The discount and not the growth, which can be too large for a number.
+  const discount = 1 + rate - 1 === rate ? base ** (rate > 0 ? -n : n) : Math.exp(-Math.abs(power));
+  const balance = difference(-far * discount, near);
   // Divide the smaller factor first, so the quotient fits even at a tiny rate or payment count.
   return (Math.abs(balance) < multiplier ? (balance / growth) * multiplier : balance * (multiplier / growth)) * scale;
 }
