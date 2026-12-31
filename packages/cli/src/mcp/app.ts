@@ -391,6 +391,7 @@ async function spanTools(span: Span, o: SpanOptions, fresh = false): Promise<{ t
   const flag = listed?.flag ?? span.flag;
   let partTools: Tool[] = [];
   let instructions = rootListed?.instructions;
+  let refusal: unknown;
   for (const part of parts) {
     try {
       const listed = await toolsOf(part, o);
@@ -398,7 +399,8 @@ async function spanTools(span: Span, o: SpanOptions, fresh = false): Promise<{ t
       instructions ??= listed.instructions;
       break;
     } catch (error) {
-      if (part === parts.at(-1)) throw error;
+      if (error instanceof SignedOut || refusalIn(error)) refusal = error;
+      if (part === parts.at(-1)) throw refusal ?? error;
     }
   }
   // A tool both have (attachment.get) routes as the files' says (alto/across), the root's description and schema kept.
@@ -433,15 +435,15 @@ export function toolNamed<T extends { name: string }>(argv: readonly string[], t
   return undefined;
 }
 
-/** The names of a span's tools (to tell its commands from the rest of a command's), or undefined when it can't list them. */
+/** Listing a span's tools throws on sign-out or refusal and returns undefined for a minute after other failures. */
 export async function spanToolNames(span: Span, o: SpanOptions): Promise<Set<string> | undefined> {
-  // A listing that failed (offline, a server down, no MCP there yet) is kept a minute: no command tries again before.
   const failed = cacheFile(`${span.root?.endpoint ?? span.parts.map((p) => p.endpoint).join(" ")}#failed`);
   const at = readJson<{ at?: number }>(failed, {}).at;
   if (typeof at === "number" && Date.now() - at < FAILED_KEPT_MS) return undefined;
   try {
     return new Set((await spanTools(span, o)).tools.map((t) => t.name));
-  } catch {
+  } catch (error) {
+    if (error instanceof SignedOut || refusalIn(error)) throw error;
     try {
       writeJson(failed, { at: Date.now() });
     } catch {}

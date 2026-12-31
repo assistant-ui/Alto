@@ -186,9 +186,14 @@ export async function boardCommand(argv: string[], io: Out): Promise<number> {
     return runSpan(COMMAND, span, textFromStdin(argv), io, OPTIONS);
   }
   if (!span.root && !span.parts.length) return boardModule(argv, io);
-  let tools = await spanToolNames(span, OPTIONS);
+  let workspaceError: unknown;
+  let tools = await spanToolNames(span, OPTIONS).catch((error) => {
+    if (!span.root) throw error;
+    workspaceError = error;
+  });
   if (!tools && span.root && Object.keys(boards()).length) tools = await spanToolNames((span = boardSpan(true)), OPTIONS);
   if (!tools) {
+    if (workspaceError) throw workspaceError;
     io.err("None of your inboxes can be reached now, so nothing was sent. Try again in a minute.");
     return 1;
   }

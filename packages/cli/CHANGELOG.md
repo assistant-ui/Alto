@@ -8,6 +8,7 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 - `alto inbox reply` is the inboxes' own command now. A message's id is found in every inbox, however old it is, and the
   reply goes to that one alone. `--reply-to` names the message a reply on a task answers.
 - `alto inbox find <message id>` says where a message is.
+- Signed out, an inbox command says how to sign in again. It said that no inbox can be reached.
 - While your workspace can't be reached, commands go to the inboxes attached on this computer.
 - `alto inbox run start` and `agent list` and `assign` are the inboxes' own commands now, with the same answers.
 - `alto inbox members --json`, `presence --json` and `agent list --json` answer one list with an entry per inbox. With
