@@ -8,9 +8,8 @@ const ALSO: Readonly<Record<string, string>> = {
   stickies: "sticky notes",
 };
 
-/** What search matches for the app `did`: its name, then what else it is looked for by on a line of its own. */
-export function searchName(name: string, did: string | undefined): string {
+/** What else the app `did` is looked for by. */
+export function otherWords(did: string | undefined): string | undefined {
   const app = did && (newApp(did) ?? oldApp(did));
-  const also = app && Object.hasOwn(ALSO, app) ? ALSO[app] : undefined;
-  return also ? `${name}\n${also}` : name;
+  return app && Object.hasOwn(ALSO, app) ? ALSO[app] : undefined;
 }
