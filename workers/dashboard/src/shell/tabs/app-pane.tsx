@@ -510,7 +510,7 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
             setGeneration((g) => g + 1);
           }),
       },
-      { startPath, liveFile, early, paints: true, covers: true, hold: () => holdAwake(id), looked: () => isShowing.current && document.visibilityState === "visible", seen: seenNow() },
+      { startPath, liveFile, early, paints: true, covers: true, hold: (kind) => holdAwake(id, kind), looked: () => isShowing.current && document.visibilityState === "visible", seen: seenNow() },
     );
     return () => {
       // The frame goes first: its pagehide handler flushes pending writes while launch() drains its data ports.

@@ -1,4 +1,5 @@
 import { frameBoot } from "./frame-boot";
+import type { Hold } from "./frame-build";
 import { frameVisibility } from "./frame-visibility";
 import { drawsWith, keyboardIn, leavesKeyboard, NOT_DRAWN, NOT_IN_PICTURE, PICTURE_FLAGS } from "./picture";
 import { openSettings } from "../../shell/settings/open";
@@ -200,7 +201,7 @@ export interface LaunchOptions {
   /** The frame is the assistant's, in its panel: what it hears of what is in front. No other frame has it. */
   front?: Front;
   /** Keeps the hosting tab awake while background work (AI stream, voice capture, prompts/pickers) runs. */
-  hold?: () => () => void;
+  hold?: Hold;
   /** Whether the person can see the frame now. Default: whenever the window shows. */
   looked?: () => boolean;
   /**

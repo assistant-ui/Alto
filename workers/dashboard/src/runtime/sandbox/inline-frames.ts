@@ -16,7 +16,7 @@ import type { Front } from "../../agents/assistant/assistant";
 import { pushLog } from "./logs";
 import { appForLaunch } from "../../apps/updates/open";
 import { firstPress, pressedInAlto } from "../permissions/first-open";
-import { keepOnBuild } from "./frame-build";
+import { keepOnBuild, type Hold } from "./frame-build";
 import { newTryFile, triedInCloud } from "../../files/trying/try-files";
 import { alreadyOffered } from "../../apps/install/offered";
 import { PRODUCT_NAME } from "../../name";
@@ -162,7 +162,7 @@ const TRY = "try:";
  * its DID, as Home is, so it asks the file's app nothing and can't be the app whose trick a click is.
  * A page that didn't show goes to `app`'s log.
  */
-export async function embedShell(app: InstalledApp, hold?: () => () => void): Promise<EmbedShell<InstalledApp>> {
+export async function embedShell(app: InstalledApp, hold?: Hold): Promise<EmbedShell<InstalledApp>> {
   /** What `show` starts in `box`, which says it when the person's place in it is gone. */
   const shownIn = async <On extends Omit<InBox, "placeGone">>(box: HTMLElement, show: (on: On & InBox) => Promise<() => void>, on: On) => {
     const place = placeGoneIn(box);

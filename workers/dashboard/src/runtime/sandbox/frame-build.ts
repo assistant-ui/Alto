@@ -6,7 +6,7 @@ import { holds } from "../../apps/updates/release-app-tabs";
 import { leaveFrame } from "./leave-frame";
 
 type Running = { frame: HTMLIFrameElement; stop(): void };
-type Hold = () => () => void;
+export type Hold = (kind?: "ai") => () => void;
 
 /** Embedded frames wait for a quiet moment to switch builds. A DID move can also pause and resume them. */
 export async function keepOnBuild(
@@ -15,8 +15,8 @@ export async function keepOnBuild(
   on: { current?(app: InstalledApp): boolean; changed?(): void; hold?: Hold; gone(): void; failed(error: unknown): void; placeGone?(name: string): void; shows: boolean },
 ): Promise<() => void> {
   let work = 0;
-  const counted = () => {
-    const release = on.hold?.();
+  const counted: Hold = (kind) => {
+    const release = on.hold?.(kind);
     let held = true;
     work++;
     return () => {

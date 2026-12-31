@@ -167,7 +167,8 @@ let visiblePinned = new Set<string>();
 /** Panes currently opening behind the view, protected from eviction. */
 let openingPinned = new Set<string>();
 /** In-flight background work (`alto:ai`, `alto:voice`, prompts/pickers) per tab id, one token per hold. */
-const awakeHolds = new Map<string, Set<object>>();
+type AwakeHold = { kind?: "ai" };
+const awakeHolds = new Map<string, Set<AwakeHold>>();
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
 function emitAwake() {
@@ -311,11 +312,11 @@ export function appsInUse(): boolean {
  * Keeps `id` awake while background work is in flight (AI streaming, voice capture, file/permission dialogs).
  * Releasing stamps `used` so the tab gets a normal idle window afterward.
  */
-export function holdAwake(id: string): () => void {
+export function holdAwake(id: string, kind?: AwakeHold["kind"]): () => void {
   if (!id || isBuiltinId(id)) return () => {};
   // A hold from a frame of a tab since closed (and maybe reopened) ends only itself: closing forgets the tab's set.
-  const token = {};
-  const holds = awakeHolds.get(id) ?? new Set<object>();
+  const token = { kind };
+  const holds = awakeHolds.get(id) ?? new Set<AwakeHold>();
   holds.add(token);
   awakeHolds.set(id, holds);
   const endWork = startWork();
@@ -333,14 +334,18 @@ export function holdAwake(id: string): () => void {
   };
 }
 
-/** Whether background work of `id`'s frame is in flight (holdAwake). */
-export const isHeld = (id: string): boolean => (awakeHolds.get(id)?.size ?? 0) > 0;
+/** Sleep and updates wait for every hold. Closing asks about AI calls alone. */
+export function isHeld(id: string, kind?: AwakeHold["kind"]): boolean {
+  const holds = awakeHolds.get(id);
+  if (!holds) return false;
+  return kind ? [...holds].some((hold) => hold.kind === kind) : holds.size > 0;
+}
 
 /**
  * The holds of a tab closed while its frame still lingers (AppView's LINGER_MS): reopened in time, that same frame is
  * its pane again, and what it still has in flight holds it awake again (frameKept). Its frame gone, they end with it.
  */
-const lingeringHolds = new Map<string, Set<object>>();
+const lingeringHolds = new Map<string, Set<AwakeHold>>();
 
 /** A tab's lingering frame is its pane again: its holds (work still in flight there) keep it awake again. */
 export function frameKept(id: string) {

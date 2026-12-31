@@ -20,6 +20,8 @@ Some grants change what a new frame can do. Save before `alto.restart()`. An emb
 
 Use `alto.LanguageModel` or import `LanguageModel` from `@alto-os/sdk`. A session keeps its conversation. Start a separate one for each independent task. A paid provider can charge for every call, including calls made while a tool loop runs.
 
+While an AI call is running, Alto asks before closing the app’s tab, even if the app has no [`alto.onRestart` listener](01-app-sdk.md#updates-and-restarts). Use that listener for work that continues between calls or after the last reply, such as saving the result.
+
 ```js
 import { LanguageModel } from "@alto-os/sdk";
 
