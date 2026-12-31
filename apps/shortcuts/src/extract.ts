@@ -266,7 +266,8 @@ const rangeDash = `[–${hyphenChars}]`;
 const rangeSeparator = `(?:–${priceSign}|${rangeDash})`;
 const dateStart = String.raw`\d{4}[${hyphenChars}]\d{2}[${hyphenChars}]`;
 const isoDate = String.raw`${dateStart}\d{2}`;
-const listDate = String.raw`(?:${isoDate}|\d{4}/${monthNumber}/${day}|(?:${monthNumber}/${day}|${day}/${monthNumber})/\d{4}|${day}\.${monthNumber}\.\d{4})`;
+const yearLastDate = String.raw`(?:(?:${monthNumber}/${day}|${day}/${monthNumber})/\d{4}|${day}\.${monthNumber}\.\d{4})`;
+const listDate = String.raw`(?:${isoDate}|\d{4}/${monthNumber}/${day}|${yearLastDate})`;
 const hours = String.raw`(?:[01]?\d|2[0-3])`;
 const minutes = String.raw`[0-5]\d`;
 const minutesAndSeconds = String.raw`${minutes}(?::[0-5]\d(?:[.,]\d+)?)?`;
@@ -288,10 +289,12 @@ const phoneSeparator = `[${spaceChars}()./${hyphenChars}]`;
 const localSeparator = `[${spaceChars}${hyphenChars}]`;
 // In “045 2026-12-29” a date follows the number. “0151 2345-67-89” is a phone number: there is no month 67.
 const yearFirstDate = String.raw`(?:19|20)\d{2}(?:[${hyphenChars}]${monthNumber}[${hyphenChars}]|/${monthNumber}/)${day}(?!\d)`;
+// A phone number ends before a full date, as in “030 123 4567 2026-12-29”.
+const notDate = String.raw`(?!${space}{1,2}(?:${yearFirstDate}|${yearLastDate}(?!\d)))`;
 const phones = [
   String.raw`\+\d(?:(?!${space}{1,2}${listDate}(?!\d))${phoneSeparator}{0,2}\d){6,14}`,
-  String.raw`\(\d{2,5}\)${space}?\d{2,}(?:${localSeparator}\d{2,})*`,
-  String.raw`0\d{2,4}(?!${space}${yearFirstDate})${space}\d{3,}(?:${localSeparator}\d{2,})*`,
+  String.raw`\(\d{2,5}\)${notDate}${space}?\d{2,}(?:${notDate}${localSeparator}\d{2,})*`,
+  String.raw`0\d{2,4}${notDate}${space}\d{3,}(?:${notDate}${localSeparator}\d{2,})*`,
   String.raw`(?:1[${hyphenChars}])?\d{3}[${hyphenChars}]\d{3}[${hyphenChars}]\d{4}`,
 ];
 const phone = String.raw`${notAdding}${phones[0]}(?!\d)|${phones[1]}|(?<![\p{L}\p{N}_.]|\d,)(?:${phones[2]}|${phones[3]}(?=,\d))`;
@@ -321,7 +324,7 @@ const exponent = String.raw`[eE]${priceSign}?\d+`;
 const endsInExponent = new RegExp(`${exponent}$`);
 const numberSuffix = String.raw`(?:${exponent}|,${rangeDash}{1,2}(?![\p{L}\p{N}]))?`;
 // Leave a following area code with “030 123 4567”, while still accepting “€1 000 000”.
-const areaCode = String.raw`0[1-9]\d${space}(?!${isoDate})(?:\d{3}${localSeparator})?\d{4}`;
+const areaCode = String.raw`0[1-9]\d${space}(?!${yearFirstDate})(?:\d{3}${localSeparator})?\d{4}`;
 // The fraction belongs to “1–2 1/2”, but stands alone after a date or phone number like “2026-02-12” or “555-123-4567”.
 const rangeEnd = String.raw`(?:${exponent})?${rangeSeparator}(?:(?<!\d${rangeDash}\d+${rangeDash})${mixed}|\.?${digit}+)`;
 const numberEnd = String.raw`(?:${rangeEnd}|[.,:/\u2044'’]${digit}+|[\u00a0\u202f](?!${areaCode})\d{3}${groupEnd})*${numberSuffix}`;
