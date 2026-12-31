@@ -68,6 +68,12 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - A background tab now stays awake while its app plays an `<audio>` or `<video>` with sound, records, or has a `fetch`
   other than GET or HEAD running, which sleep used to cut off. Sound outside the document (`new Audio()`) counts too, and
   an update of the app or of Alto waits for it as well; no app needs a new build for this.
+- What an app sends with `XMLHttpRequest`, as axios, jQuery and most uploads that show their progress do, now counts like
+  a `fetch`. While one other than GET or HEAD runs, an update of the app or of Alto and the sleep of a background tab wait
+  for it, for up to ten minutes. Before, they cut it off. Once it is answered with a 2xx, the text it carried counts as
+  saved. Before, a page that went on showing that text looked unsaved, and each update waited for the person. With
+  either, text sent as `FormData`, `URLSearchParams`, form-encoded or in a `Blob` now counts as saved too; in a `Request`
+  object it isn't seen. This holds for every app, whatever version it is built with, and needs no new build.
 
 ## 0.0.19
 

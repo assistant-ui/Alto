@@ -7,7 +7,7 @@
  *   typing     a key's composition, or a frame of the app's own has the keyboard (nothing in it is seen from here)
  *   drag       a pointer is down, or something is dragged
  *   text       a field the person was in holds text not known to be saved
- *   call       a request that changes something, or a streamed answer, still running
+ *   call       a fetch or XMLHttpRequest other than GET or HEAD is running, or a streamed answer to one
  *   unsent     the person did something while the file's host was out of reach or didn't take their sign-in, or a socket
  *              hasn't sent all it has
  *   recording  a microphone, camera or screen track is live
@@ -214,12 +214,18 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
   /** A call's body, on its way: what to call once it got there; undefined when it can hold none of the person's text. */
   const carries = (body: unknown): (() => void) | undefined => {
     if (!fields.size && !gone.size) return undefined;
+    const at = performance.now();
+    // Reading one takes a moment: that is done once it got there.
+    if (body instanceof Blob) return body.size <= CARRIED_MAX ? () => void body.text().then((sent) => settle(sent, at), () => {}) : undefined;
     let whole: string | undefined;
-    if (typeof body === "string") whole = body;
+    if (typeof body === "string" && body.length <= CARRIED_MAX) whole = body;
     else if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) whole = body.byteLength <= CARRIED_MAX ? new TextDecoder().decode(body as BufferSource) : undefined;
+    // A form's values, as JSON. One sent as text has a "=" and no space or quote. So may an address they wrote: the whole
+    // stays beside the values. jQuery's serialize() ends a line with \r\n, a field with \n.
+    if (body instanceof FormData || body instanceof URLSearchParams || (whole?.includes("=") && !/[\s"]/.test(whole)))
+      whole = JSON.stringify([whole, ...new URLSearchParams(whole ?? (body as URLSearchParams)).values()].map((value) => value?.replace(/\r\n/g, "\n")));
     if (!whole || whole.length > CARRIED_MAX) return undefined;
     const sent = whole;
-    const at = performance.now();
     return () => settle(sent, at);
   };
   /**
@@ -367,7 +373,7 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
   };
 
   // Calls. The answers themselves are untouched, but for Statewire's stream (readAnswers): the browser's own record of a
-  // load says when a streamed one ended.
+  // load says when a streamed one ended. An XMLHttpRequest says that itself.
   type Load = { url: string; at: number; over?: true; signal?: AbortSignal | null; aborted?: () => void };
   const calls = new Set<Load>();
   /**
@@ -531,14 +537,59 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
       return source;
     },
   });
+  /**
+   * What an XMLHttpRequest was last opened for. If that changes something: `load` from send() to its end, and `arrived`
+   * (carries) until it is answered.
+   */
+  type Asked = { method: string; load?: Load; arrived?: () => void };
+  const asked = new WeakMap<XMLHttpRequest, Asked>();
+  const over = (its: Asked) => {
+    if (its.load) ended(its.load);
+    its.load = its.arrived = undefined;
+  };
+  /** By its state, whatever the event: a listener of the app's may have aborted it by now (0), or used it again. */
+  const howFar = ({ currentTarget }: Event) => {
+    const xhr = currentTarget as XMLHttpRequest;
+    const its = asked.get(xhr)!;
+    if (xhr.status >= 200 && xhr.status < 300) {
+      its.arrived?.();
+      its.arrived = undefined;
+    }
+    if (xhr.readyState === 4 || xhr.readyState === 0) over(its);
+  };
+  XMLHttpRequest.prototype.open = new Proxy(XMLHttpRequest.prototype.open, {
+    apply(target, xhr: XMLHttpRequest, args: Parameters<XMLHttpRequest["open"]>) {
+      const before = asked.get(xhr);
+      // First: a listener of the event this brings may send.
+      asked.set(xhr, { method: args[0] });
+      try {
+        Reflect.apply(target, xhr, args);
+      } catch (error) {
+        if (before) asked.set(xhr, before);
+        throw error;
+      }
+      // One that still ran is over, and no event says so.
+      if (before) over(before);
+    },
+  });
   const send = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function (this: XMLHttpRequest, ...args: Parameters<typeof send>) {
     waitFor(this);
     if (awaited.has(this)) this.addEventListener("loadend", () => awaited.delete(this), { once: true });
+    const its = asked.get(this);
+    // The browser refuses a second while one runs, and that one goes on.
+    const starts = its && !its.load && !/^(get|head)$/i.test(its.method);
+    if (starts) {
+      // The second for an app that keeps the first from others.
+      for (const type of ["readystatechange", "loadend"]) listen.call(this, type, howFar);
+      its.arrived = carries(args[0]);
+      calls.add((its.load = { url: "", at: performance.now() }));
+    }
     try {
       send.apply(this, args);
     } catch (error) {
       awaited.delete(this);
+      if (starts) over(its);
       throw error;
     }
   };
