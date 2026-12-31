@@ -37,8 +37,8 @@ export function useKeyboard(editor: Editor) {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (isTyping(e.target)) return;
-      // Focused controls keep the keys they use (Space and Enter on buttons, arrows in a select).
-      const control = CONTROL_KEYS.has(e.key) && (e.target as HTMLElement).closest?.("button, select, a, [role=radio], [role=menuitem]");
+      // Focused controls keep the keys they use (Space and Enter on buttons).
+      const control = CONTROL_KEYS.has(e.key) && (e.target as HTMLElement).closest?.("button, a, [role=radio], [role=menuitem]");
       const mod = e.metaKey || e.ctrlKey;
       if (control) {
         // Held on a button that is not in a menu, Space also pans a drag on the canvas. Let go without one, it presses the button.
