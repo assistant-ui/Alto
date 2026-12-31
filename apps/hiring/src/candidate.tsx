@@ -18,8 +18,12 @@ import { DECIDE, STEPS, type Step } from "../shared/application";
 
 /** The file on this device. While the card is locked it answers `application` and nothing else. */
 let worker: LiveWorker | undefined;
-/** What the app around the card keeps with the answer: it outlives the application, which can be deleted for good. So nothing about the person, not even a name. */
-type Kept = { uid: string };
+/**
+ * What goes to the app around the card with the answer. Inbox compares it with what its card says, to catch one that names
+ * one person and points at another, and keeps none of it: a copy would outlive the application, which can be deleted for
+ * good. So nothing that isn't compared.
+ */
+type Shown = { uid: string; title: string };
 /** When this page told the app around it. The answered card takes this one's place at once: still here after a while, the answer didn't arrive. */
 let toldAt = -Infinity;
 const ARRIVES_MS = 10_000;
@@ -108,14 +112,14 @@ const say = (words: string) => root.render(<main><p className="role">{words}</p>
 /** Reads the application, and draws it. */
 let read: (() => Promise<Card | null | undefined>) | undefined;
 
-alto.card<"candidate", Kept | null, { step?: Step }>({
+alto.card<"candidate", Shown | null, { step?: Step }>({
   live(entry, show, card) {
     read = async () => {
       try {
         const actor = (await alto.liveFile())?.actor;
         worker ??= actor ? await alto.liveWorkers.open(actor) : undefined;
         const one = worker ? await worker.call<Card | null>("application", entry?.id) : null;
-        show(one && { uid: one.uid });
+        show(one && { uid: one.uid, title: one.title });
         if (one) root.render(<Application card={one} id={card?.id} />);
         else say("Open this application in Hiring first.");
         return one;
