@@ -801,7 +801,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       fail(new EmbedError(typeof d.code === "string" ? d.code : "sandbox", String(d.message ?? "The sandbox refused the app.")));
     },
     onEmpty: () => {
-      // Direct open found nothing stored (or Firefox lacks ancestorOrigins): clear cached primaryPath and boot normally.
+      // Direct open found nothing stored (or Firefox, whose ancestorOrigins doesn't name this page): clear cached primaryPath and boot normally.
       resetReveal();
       directTarget = undefined;
       if (cacheKey) setEmbedPrimaryPath(cacheKey, undefined);

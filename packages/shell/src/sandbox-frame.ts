@@ -150,8 +150,8 @@ export interface SandboxFrameOptions {
   /** Boot page reported an error (alto:error). */
   onBootError: (data: BootErrorData, post: FramePost) => void;
   /**
-   * Direct open found nothing stored (or Firefox without ancestorOrigins); fall back to booting. The MAX_EMPTY-th time in
-   * a row, with no word from the app between, it is onStuck instead: booting again would go on for ever.
+   * Direct open found nothing stored (or Firefox, whose ancestorOrigins doesn't name this page); fall back to booting. The
+   * MAX_EMPTY-th time in a row, with no word from the app between, it is onStuck instead: booting again would go on for ever.
    */
   onEmpty?: () => void;
   onStuck: (error: BootErrorData & { code: StuckCode }, reason: EmptyReason | "unknown") => void;

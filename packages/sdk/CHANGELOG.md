@@ -8,6 +8,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- In Firefox 148 and later, an app that a site serves itself and frames with `referrerpolicy="no-referrer"` reaches that page
+  again. Before, its messages failed with a `SyntaxError`.
 - Experimental. `alto.canEmbedData()` resolves to `true` if the shell opens screens for this page and `false` otherwise,
   including on older shells.
 - Experimental. `liveWorker.oauth(client)` signed out can have the `error` `"refused"`: the provider doesn't accept the
