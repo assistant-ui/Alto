@@ -1,7 +1,7 @@
 // Finds words on the page, in the bar: the kit's ConversationSearch over the page's blocks as they are drawn now. What it
 // finds is marked where it stands (the CSS Custom Highlight API, find.css), which changes nothing in the editor's text.
 import { ConversationSearch, type SearchHit } from "alto-ui/kit";
-import { kept } from "alto-ui/rebase";
+import { kept, stretch } from "alto-ui/rebase";
 import { useEffect, useRef, useState } from "react";
 import type { Block } from "../shared/doc";
 import { usePlaced } from "./placed";
@@ -106,6 +106,22 @@ function watching(root: HTMLElement) {
 const sameHit = (a: SearchHit, b: SearchHit) => a.id === b.id && a.at === b.at && a.before === b.before && a.match === b.match && a.after === b.after;
 const same = <T,>(a: T[], b: T[], like = (x: T, y: T) => x === y) => a.length === b.length && a.every((x, i) => like(x, b[i]!));
 
+/** By a sign or a line's end, with or without a space between: where an item or a sentence is cut. */
+const BY_SIGN = /(?<=(?:^|[\p{P}\p{S}])\s*)|(?=\s*(?:$|[\p{P}\p{S}]))/muy;
+
+/** Where a match starts once `long` characters are taken out of its block, as late as at `last`. Undefined when it went with them. */
+function afterCut({ text, start, end }: Occurrence, last: number, long: number) {
+  const bySign = (at: number) => ((BY_SIGN.lastIndex = at), BY_SIGN.test(text) ? 1 : 0);
+  // "red apple, green apple." is "red apple." without ", green apple" and without "apple, green ": of the cuts that
+  // leave the same text it is the one with most ends by a sign, or the last of these.
+  let [from, most] = [last, -1];
+  for (let at = last; at === last || (at >= 0 && text[at] === text[at + long]); at--) {
+    const signs = bySign(at) + bySign(at + long);
+    if (signs > most) [from, most] = [at, signs];
+  }
+  return end <= from ? start : start >= from + long ? start - long : undefined;
+}
+
 /** A match's number in its block can change when somebody edits the words before it. */
 function findOccurrence(was: Occurrence | undefined, next: Occurrence[]) {
   if (!was) return -1;
@@ -114,8 +130,10 @@ function findOccurrence(was: Occurrence | undefined, next: Occurrence[]) {
   // Appending or cutting at the end leaves earlier matches in place, even when the block ends in another copy.
   let start: number | undefined = was.start;
   if (!text.startsWith(was.text) && !was.text.startsWith(text)) {
+    const { from, to, toB } = stretch(was.text, text);
+    if (toB === from) start = afterCut(was, from, to - from);
     // An earlier copy can share the match's opening words, hiding where the edit began.
-    start = text.endsWith(was.text.slice(was.start)) ? was.start + text.length - was.text.length : kept(was.text, text, was.start, was.end)?.[0];
+    else start = text.endsWith(was.text.slice(was.start)) ? was.start + text.length - was.text.length : kept(was.text, text, was.start, was.end)?.[0];
   }
   return next.findIndex((hit) => hit.block === was.block && hit.start === start);
 }
