@@ -165,9 +165,10 @@ async function readAccount(): Promise<Account> {
     const res = await (globalThis.window?.altoHome?.session ?? signedInFetch("/api/auth/session", { cache: "no-store" }, SESSION_ANSWER_MS));
     const type = res.headers.get("content-type") ?? "";
     if (!res.ok || !type.includes("json")) {
-      // A server error is a moment's (a deploy); anything else means there's no sign-in here.
-      const configured = (await res.clone().json().catch(() => null))?.error !== "sign-in-not-configured";
-      return res.status >= 500 && configured ? { status: "unavailable", unreachable: true } : { status: "unavailable" };
+      // No sign-in here: the server says so, or has nothing (404) or a page of its own at that address. Any other error is a
+      // moment's (a deploy, too many requests) and says nothing of who is signed in.
+      const none = res.ok || res.status === 404 || (await res.clone().json().catch(() => null))?.error === "sign-in-not-configured";
+      return none ? { status: "unavailable" } : { status: "unavailable", unreachable: true };
     }
     const body = (await res.json()) as { user: AccountUser | null };
     const guest = res.headers.get(GUEST_ID_HEADER) ?? undefined;
