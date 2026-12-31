@@ -445,10 +445,8 @@ function $rows(): { key: NodeKey; block: Loose }[] {
     const kind = listKind(node);
     for (const item of node.getChildren()) {
       if (!$isListItemNode(item)) continue;
-      const inner = item.getChildren().filter($isListNode);
-      // An item that holds only a list is how Lexical sets rows in: no row of its own.
-      if (!inner.length || item.getChildrenSize() > inner.length) rows.push({ key: item.getKey(), block: $row(item, kind, depth) });
-      for (const under of inner) list(under, depth + 1);
+      if (!$setsIn(item)) rows.push({ key: item.getKey(), block: $row(item, kind, depth) });
+      for (const under of item.getChildren().filter($isListNode)) list(under, depth + 1);
     }
   };
   for (const node of $getRoot().getChildren()) {
@@ -495,6 +493,8 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
   return out;
 }
 
+/** Whether a list item holds lists and nothing else, which is how Lexical sets rows in: it is no row and takes no number. */
+const $setsIn = (item: ListItemNode) => !item.isEmpty() && item.getChildren().every($isListNode);
 /** Whether a node stands as a block of its own: not words, a link or a break in a row. */
 const $stands = (node: LexicalNode) => ($isElementNode(node) || $isDecoratorNode(node)) && !node.isInline();
 /** Whether such a block is in it: Lexical puts a pasted table or rule from inside a div in a paragraph, and one from inside a link in the link, as if it was words. */
@@ -576,8 +576,7 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
       if ($isListItemNode(item)) {
         // All rows from one item share its number.
         apart(item, (runs) => $row(item, kind, depth, runs, n), depth, depth + 1);
-        // An item that holds only lists has no number: it is how Lexical sets rows in.
-        if (item.isEmpty() || !item.getChildren().every($isListNode)) n++;
+        if (!$setsIn(item)) n++;
       } else stand(item, depth);
     }
   };
