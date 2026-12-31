@@ -7,6 +7,7 @@ import type { HerePerson } from "alto-ui/here";
 import { Confirm, CreateTiles, Dialog, FileInput, IconButton, Item, Line, Menu, Sub, useNarrow } from "alto-ui/kit";
 import { Code } from "alto-ui/kit/code";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { Viewport } from "../../shared/viewport";
 import type { PageEdit } from "../backend/src/store";
 import type { State } from "../backend/src/host";
@@ -113,6 +114,16 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   function inspect(on: boolean) {
     showRight(on);
     if (on && !split) showLayers(false);
+  }
+  function toText() {
+    const field = document.querySelector<HTMLTextAreaElement>(".panel textarea");
+    field?.focus();
+    field?.select();
+  }
+  /** A layer pressed twice: what is typed next is its text, not shortcuts that add layers. */
+  function openText() {
+    flushSync(() => inspect(true));
+    if (selected?.kind !== "image") toText();
   }
   function toggleLayers() {
     if (!split) showRight(false);
@@ -234,9 +245,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   useEffect(() => {
     if (!selected || focusText.current !== selected.id || !properties) return;
     focusText.current = undefined;
-    const field = document.querySelector<HTMLTextAreaElement>(".panel textarea");
-    field?.focus();
-    field?.select();
+    toText();
   }, [selected?.id, properties]);
   useEffect(() => {
     const change = () => resize(innerWidth);
@@ -332,7 +341,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
         <CreateTiles label="New artboard" tiles={sizes.map((s) => ({ label: s.name, icon: s.icon, color: s.color, sketch: s.sketch, onClick: () => create(s) }))} />
         <button type="button" className="muted-btn" onClick={() => open({ kind: "jsx" })}>Insert JSX</button>
       </>}
-    </div> : <Canvas {...{ state, views, people, selected, edit, focus }} canEdit={canEdit} extra={ids.slice(1)} hand={hand || space} left={leftRoom} right={rightRoom} select={press} inspect={() => inspect(true)} />}
+    </div> : <Canvas {...{ state, views, people, selected, edit, focus }} canEdit={canEdit} extra={ids.slice(1)} hand={hand || space} left={leftRoom} right={rightRoom} select={press} inspect={openText} />}
     <FileBar open={{ file: worker.id, people, canEdit, run, items: () => <Item icon={Download01Icon} onSelect={backup}>Download design</Item> }}
       left={<>
         {canEdit && (board || undo || redo) && <div className="pill design-history">
