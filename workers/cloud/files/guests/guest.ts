@@ -39,6 +39,8 @@ interface Draft {
   once: string;
   made: number;
   opened: number;
+  /** When its page last came to it while it was closed for the day: whether that counts as opening it, #maybeDrop says. */
+  came?: number;
   bytes: number;
   /** "making": its file may not be there yet. "going": being deleted. */
   state: "making" | "live" | "going";
@@ -221,6 +223,10 @@ export class Guest extends DurableObject<Env> {
   seen(id: string, at: number): void {
     if (this.#state()) this.#set(id, (d) => (d.opened = Math.max(d.opened, at)));
   }
+  /** The edge: its page came to it then, and was told that it is closed for the day. */
+  came(id: string, at: number): void {
+    if (this.#state()) this.#set(id, (d) => (d.came = at));
+  }
   /** Their person starts to sign in: as if they had opened each. */
   touch(): void {
     if (this.list().length) this.#change((s) => s.drafts.forEach((d) => (d.opened = Date.now())));
@@ -390,8 +396,11 @@ export class Guest extends DurableObject<Env> {
     if (d.state === "live") {
       if (now < d.opened + GUEST.keepMs) return;
       // Its runner knows of an opening this never heard of, and whether a page has it open now.
-      const use: { opened: number; open: boolean } | null = await within(this.#runner(d).platformGuestUse());
+      const use: { opened: number; open: boolean; changed?: number } | null = await within(this.#runner(d).platformGuestUse());
       if (use) this.seen(id, use.open ? Date.now() : use.opened);
+      // One left open comes back by itself, for good: that counts for GUEST.tabMs, as a page does while the draft is open.
+      const came = draft()?.came;
+      if (use && came !== undefined) this.seen(id, Math.min(came, (use.changed ?? d.made) + GUEST.tabMs));
       d = draft();
       if (!d || Date.now() < d.opened + GUEST.keepMs) return;
     }

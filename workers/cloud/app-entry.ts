@@ -62,7 +62,7 @@ const ownIds = new Map<string, string>();
 
 /** Guests' drafts their runners closed, until when they aren't asked again, what they need to open, when that day ends, and when their guest was last noted to have come: by guest and file. */
 const shutUntil = new Map<string, { until: number; needs: number; day: number; seen: number }>();
-/** Coming to a closed draft counts as opening it, noted this often at most. */
+/** Coming to a closed draft is noted this often at most (#guestCame). */
 const SHUT_SEEN_MS = 10 * 60_000;
 /** When the count is asked again that didn't answer. */
 const COUNT_SILENT_MS = 30_000;
@@ -87,9 +87,9 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     return withoutCookies(await leaving(request, answer, () => wasStreamed(request)));
   }
 
-  /** A guest came to a draft of theirs that is closed for the day: it isn't deleted for having been left. */
+  /** A guest came to a draft of theirs that is closed for the day: it isn't deleted for having been left, unless the page is a forgotten one (Guest). */
   #guestCame(guest: string, { className, name }: InstanceTarget): void {
-    this.ctx.waitUntil(this.ctx.exports.Guest.getByName(guest).seen(liveWorkerId({ host: "cloud", name: className, key: name }), Date.now()).catch(() => {}));
+    this.ctx.waitUntil(this.ctx.exports.Guest.getByName(guest).came(liveWorkerId({ host: "cloud", name: className, key: name }), Date.now()).catch(() => {}));
   }
 
   async #answer(request: Request): Promise<Response> {
