@@ -55,6 +55,8 @@ import { dropOld, hereOld, idOf, listOld, mayDrop, moveOld, originalHere, readOl
 import { inAccount, keepOriginal, originalFile, originalHas, originalOf, placeFor, type Found } from "./original";
 
 const newId = () => crypto.randomUUID();
+/** The end of an answer whose page closed. */
+const CLOSED: Stop = { code: "closed", message: "Chat closed before this was answered." };
 type Answer = Extract<Message, { from: "assistant" }>;
 type Step = Extract<Part, { type: "step" }>;
 
@@ -553,9 +555,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     const early = await beforehand().finally(() => (askingKey.current = false));
     if (early) return then(early);
   };
-  /** The last answer again, in its place; or one where a page closed before there was any. */
-  const retry = async (early: Early | undefined) => {
-    const turn = early?.turn ?? asking(open!);
+  /** The conversation as the account has it now; undefined where its last message is being answered, or isn't the one shown any more. */
+  const lastSeen = async () => {
     const was = JSON.stringify(shown!.messages.at(-1));
     const all = (await read(open!, head?.rev ?? 0).catch(problem))?.messages;
     const last = all?.at(-1);
@@ -563,10 +564,39 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     if (last && (await isBusy(open!, last.id))) return;
     // Another device went on with it meanwhile, or finished that answer: now it shows, and nothing is written over it.
     if (!all || !last || JSON.stringify(last) !== was) return;
+    return all;
+  };
+  /** The last answer again, in its place; or one where a page closed before there was any. */
+  const retry = async (early: Early | undefined) => {
+    const turn = early?.turn ?? asking(open!);
+    const all = await lastSeen();
+    if (!all) return;
+    const last = all.at(-1)!;
     const before = last.from === "assistant" ? all.slice(0, -1) : all;
     if (last.from === "assistant") setHeld((h) => ({ ...h, [open!]: { ...h[open!]!, messages: before } }));
     if (last.from === "assistant") void run(open!, before, last.id, turn, head?.made, last);
     else void run(open!, before, newId(), turn, head?.made);
+  };
+  /** Goes on from the last answer. One another device left unfinished is ended first, so that device stops should it still write. */
+  const goOn = async (early: Early | undefined) => {
+    const given = early ?? { chat: open!, turn: asking(open!) };
+    const seen = shown?.messages.at(-1);
+    if (seen?.from === "assistant" && seen.going) {
+      const last = (await lastSeen())?.at(-1);
+      if (last?.from !== "assistant") return;
+      const { going: _, ...answer } = last;
+      const closed = { ...answer, stop: CLOSED };
+      const chat = open!;
+      try {
+        await save(chat, closed, { run: newId(), over: markOf(last) });
+      } catch (e) {
+        if (refusedAs(e) === "changed") setHeld((all) => (all[chat] ? { ...all, [chat]: { ...all[chat], rev: -1 } } : all));
+        else problem(e);
+        return;
+      }
+      put(chat, closed);
+    }
+    return ask("Go on", [], [], given);
   };
 
   async function remove(chat: Head) {
@@ -1008,7 +1038,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
               at={head?.at ?? Date.now()}
               canEdit={canEdit}
               onRetry={() => void withKey(retry)}
-              onGoOn={() => void withKey((early) => ask("Go on", [], [], early))}
+              onGoOn={() => void withKey(goOn)}
               onReload={() => (setHeld((all) => ({ ...all, [open!]: { ...all[open!]!, rev: -1, failed: undefined } })), setAgain((n) => n + 1))}
             />
           )}
@@ -1366,7 +1396,7 @@ function Thread({ chat, held, original, running, made, onProblem, onLink, at, pa
           {going && !quiet && <li><ShimmerText>{going === DEVICE ? "Answering in another window" : "Answering on another device"}</ShimmerText></li>}
           {/* A notice is read out by itself, once. */}
           {!running && last?.from === "assistant" && last.stop && <li aria-live="off"><Why stop={last.stop} onRetry={canEdit ? onRetry : undefined} onGoOn={goOn} /></li>}
-          {quiet && <li aria-live="off"><Why stop={{ code: "closed", message: "Chat closed before this was answered." }} onRetry={canEdit ? onRetry : undefined} onGoOn={goOn} /></li>}
+          {quiet && <li aria-live="off"><Why stop={CLOSED} onRetry={canEdit ? onRetry : undefined} onGoOn={goOn} /></li>}
         </ol></div>}
       </SkeletonReveal>
     </div>
