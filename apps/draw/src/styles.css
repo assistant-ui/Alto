@@ -47,6 +47,11 @@
   border-radius: 999px;
   background: currentColor;
 }
+@media (forced-colors: active) {
+  .pen-size > span {
+    background: ButtonText;
+  }
+}
 /* The pen on a phone, behind its color: its two rows under each other. */
 .pen-pop {
   display: grid;

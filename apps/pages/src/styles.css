@@ -1631,6 +1631,11 @@ button.callout-icon:is(:hover, :focus-visible, [data-open]) svg :is([opacity], [
 .color[aria-pressed="true"] {
   box-shadow: inset 0 0 0 1.5px var(--ink);
 }
+@media (forced-colors: active) {
+  .color {
+    forced-color-adjust: none;
+  }
+}
 /* What is highlighted, as under a marker's stroke: Lexical's own element for it. */
 .doc mark {
   border-radius: 3px;
