@@ -3,11 +3,10 @@ import { ArrowLeft01Icon, Attachment01Icon } from "@hugeicons/core-free-icons";
 import { ago } from "alto-ui/ago";
 import { shortDay } from "alto-ui/by-day";
 import { Boundary } from "alto-ui/boundary";
-import { errorText } from "alto-ui/error-text";
 import { ErrorLine, Icon } from "alto-ui/kit";
 import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { callDirect } from "../../shared/direct";
+import { callDirect, problemOf, type Problem } from "../../shared/direct";
 import type { InnerMessage, Kept, Late, MailBody, MailMessage, MailPart, MailSummary } from "../backend/src/index";
 import { keptGet, keptPut } from "./kept";
 import { safeMailHtml } from "./safe-html";
@@ -226,7 +225,8 @@ function MessageBody({ message }: { message: MailMessage }) {
 
 function useMessage(worker: LiveWorker, id: string | undefined) {
   const [shown, setShown] = useState<{ id: string; message: MailMessage; late?: Late }>();
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<Problem>();
+  const [again, setAgain] = useState(0);
   useEffect(() => {
     if (!id) return;
     let live = true;
@@ -238,17 +238,19 @@ function useMessage(worker: LiveWorker, id: string | undefined) {
         setShown({ id, message: r.message, ...(r.late && { late: r.late }) });
         void keptPut(worker.id, `message:${id}`, { message: r.message });
       })
-      .catch((e) => live && setProblem(errorText(e)));
+      .catch((e) => live && setProblem(problemOf(e)));
     return () => {
       live = false;
     };
-  }, [worker, id]);
-  return { message: shown?.id === id ? shown : undefined, problem };
+  }, [worker, id, again]);
+  // The line goes at the press, so a second one can't send the read twice.
+  const retry = () => (setProblem(undefined), setAgain((n) => n + 1));
+  return { message: shown?.id === id ? shown : undefined, problem, retry };
 }
 
 export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id: string; onOpen: (id: string) => void; onBack: () => void }) {
   useMinute();
-  const { message: shown, problem } = useMessage(worker, id);
+  const { message: shown, problem, retry } = useMessage(worker, id);
   const m = shown?.message;
   const page = useRef<HTMLElement>(null);
   // What was pressed to open it is gone: a row of the list, where there is room for one of the two, or of the thread before.
@@ -257,7 +259,7 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
     if (at === document.body || !at?.checkVisibility()) page.current!.focus();
   }, [id]);
   // Nothing at all came: what is shown is this browser's copy.
-  const late = shown?.late ?? (problem ? { why: problem } : undefined);
+  const late = shown?.late ?? (problem ? { why: problem.text } : undefined);
   return (
     <article ref={page} tabIndex={-1} aria-label="Message" className="mail-reader">
       <div className="mail-back">
@@ -266,7 +268,17 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
           Back
         </button>
       </div>
-      {!m && <p role={problem ? "alert" : undefined} className="mail-status">{problem ?? "Opening…"}</p>}
+      {!m && (
+        <div className="mail-status">
+          <p role={problem ? "alert" : undefined}>{problem?.text ?? "Opening…"}</p>
+          {/* Pressing its row again reads nothing. The button goes with the press, so the focus moves off it first. */}
+          {problem && (
+            <button className={problem.signIn ? "solid-btn" : "muted-btn"} onClick={() => (page.current!.focus(), retry())}>
+              {problem.signIn ? "Sign in" : "Try again"}
+            </button>
+          )}
+        </div>
+      )}
       {m && (
         <>
           <h2>{m.subject || "(No subject)"}</h2>
