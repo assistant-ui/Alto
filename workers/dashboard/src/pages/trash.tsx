@@ -67,6 +67,12 @@ export function Trash() {
   }, [again]);
   const changed = () => setAgain((n) => n + 1);
   const list = Array.isArray(files) ? files : [];
+  // Its row goes at once: pressed again while the list is read anew, a session would be refused, though it is back.
+  const putBack = (file: TrashFile) =>
+    void restoreFile(file).then(() => {
+      setFiles((had) => (Array.isArray(had) ? had.filter((t) => t.key !== file.key) : had));
+      changed();
+    }, failed);
   const guest = useAccount().status === "signed-out";
   return (
     // A column down the middle, as Explore's is.
@@ -112,7 +118,7 @@ export function Trash() {
                         <span className="text-body leading-body font-medium">{t.session ? <Link className="text-inherit no-underline hover:underline" to={`/agents/${t.key}`}><Name>{t.title}</Name></Link> : <FileName name={t.title} ext={extOf(t)} />}</span>
                         <span className="text-ui leading-ui text-muted-foreground">{`${t.app.name}${t.why ? ` · Ended: ${endedWhy(t.why)}` : ""} · ${daysLeft(purgeAt(t.deleted))} left`}</span>
                       </span>
-                      <More file={t} onRestore={() => void restoreFile(t).then(changed, failed)} onPurge={() => setAsking({ files: [t], all: false })} />
+                      <More file={t} onRestore={() => putBack(t)} onPurge={() => setAsking({ files: [t], all: false })} />
                       {again && <p className="m-0 basis-full pl-13 text-ui leading-ui text-muted-foreground text-pretty">{again}</p>}
                     </li>
                   );
