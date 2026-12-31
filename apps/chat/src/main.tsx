@@ -463,7 +463,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     return undefined;
   }
   /** Sends a message, with what is `quoted` in it. One that can't be sent is back in its box, but for the quote, and this says false. */
-  async function ask(text: string, own: Attached[] = [], quoted: Attached[] = [], early?: Early): Promise<boolean> {
+  async function ask(text: string, own: Attached[] = [], quoted: Attached[] = [], early: Early | undefined): Promise<boolean> {
     const box = fresh ? "new" : open!;
     const again = sentFrom(box);
     const { id, chat } = again ?? { id: newId(), chat: early?.chat ?? (fresh ? newId() : open!) };
@@ -494,7 +494,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       if (refusedAs(e) === "went-on") {
         // What is there under this name stays, and this is a message of its own.
         note(id);
-        return ask(text, own, quoted);
+        return ask(text, own, quoted, undefined);
       }
       if (refusedAs(e) === "gone") {
         // Deleted somewhere else since: the words are kept for a new conversation.
@@ -544,10 +544,17 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     void run(chat, messages, newId(), turn, made);
     return true;
   }
+  const askingKey = useRef(false);
+  /** Asks for an answer by a button, with what `beforehand` gives while no AI key is there. Where the person says no, nothing is asked, and a second press meanwhile does nothing. */
+  const withKey = async (then: (early: Early | undefined) => unknown) => {
+    if (!needsKey) return then(undefined);
+    if (askingKey.current) return;
+    askingKey.current = true;
+    const early = await beforehand().finally(() => (askingKey.current = false));
+    if (early) return then(early);
+  };
   /** The last answer again, in its place; or one where a page closed before there was any. */
-  const retry = async () => {
-    const early = needsKey ? await beforehand() : undefined;
-    if (needsKey && !early) return;
+  const retry = async (early: Early | undefined) => {
     const turn = early?.turn ?? asking(open!);
     const was = JSON.stringify(shown!.messages.at(-1));
     const all = (await read(open!, head?.rev ?? 0).catch(problem))?.messages;
@@ -1000,8 +1007,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
               onLink={(link) => (link.kind !== "chat" ? void alto.openExternal(link.to).catch(problem) : loading || state.chats.some((c) => c.id === link.to) ? go(link.to) : setToasts([{ id: Date.now(), text: "That conversation was deleted." }]))}
               at={head?.at ?? Date.now()}
               canEdit={canEdit}
-              onRetry={() => void retry()}
-              onGoOn={() => void ask("Go on")}
+              onRetry={() => void withKey(retry)}
+              onGoOn={() => void withKey((early) => ask("Go on", [], [], early))}
               onReload={() => (setHeld((all) => ({ ...all, [open!]: { ...all[open!]!, rev: -1, failed: undefined } })), setAgain((n) => n + 1))}
             />
           )}
