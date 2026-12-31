@@ -268,7 +268,8 @@ const rangeDash = `[–${hyphenChars}]`;
 const rangeSeparator = `(?:–${priceSign}|${rangeDash})`;
 const dateStart = String.raw`\d{4}[${hyphenChars}]\d{2}[${hyphenChars}]`;
 const isoDate = String.raw`${dateStart}\d{2}`;
-const yearLastDate = String.raw`(?:(?:${monthNumber}/${day}|${day}/${monthNumber})/\d{4}|${day}\.${monthNumber}\.\d{4})`;
+const dayAndMonth = `(?:${monthNumber}/${day}|${day}/${monthNumber})`;
+const yearLastDate = String.raw`(?:${dayAndMonth}/\d{4}|${day}\.${monthNumber}\.\d{4})`;
 const listDate = String.raw`(?:${isoDate}|\d{4}/${monthNumber}/${day}|${yearLastDate})`;
 const hours = String.raw`(?:[01]?\d|2[0-3])`;
 const minutes = String.raw`[0-5]\d`;
@@ -291,7 +292,6 @@ const phoneSeparator = `[${spaceChars}()./${hyphenChars}]`;
 const localSeparator = `[${spaceChars}${hyphenChars}]`;
 // In “045 2026-12-29” a date follows the number. “0151 2345-67-89” is a phone number: there is no month 67.
 const yearFirstDate = String.raw`(?:19|20)\d{2}(?:[${hyphenChars}]${monthNumber}[${hyphenChars}]|/${monthNumber}/)${day}(?!\d)`;
-const dayAndMonth = `(?:${monthNumber}/${day}|${day}/${monthNumber})`;
 // A phone number ends before a full date, as in “030 123 4567 2026-12-29” and “(555) 123-4567 12/29/26”.
 const notDate = String.raw`(?!${space}{1,2}(?:${yearFirstDate}|(?:${yearLastDate}|${dayAndMonth}/\d\d)(?!\d)))`;
 const phones = [
