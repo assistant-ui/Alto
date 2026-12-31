@@ -16,6 +16,7 @@
 
 import { AI_REFUSED_HEADER, AI_SINCE_HEADER } from "../../../../../packages/protocol/src/cloud-headers";
 import type { BackendApp } from "./app";
+import { CloudError } from "../../platform/cloud/request";
 import { aiRefusedSince, type Access, accessOf, seen, type Seen } from "./access";
 import { frameRequest, type FrameRequest } from "./requests";
 import { socketRelay, type SocketMessage } from "./socket";
@@ -85,7 +86,7 @@ export function serveBackend(port: MessagePort, frame: BackendFrame): () => void
         void aiRefusedSince(app.did, since).then((r) => r && onAiRefused(r));
       }
     } catch (e) {
-      if (!abort.signal.aborted) send({ op: "error", id: m.id, code: "network", message: e instanceof Error ? e.message : String(e) });
+      if (!abort.signal.aborted) send({ op: "error", id: m.id, code: e instanceof CloudError && e.code === "read-only" ? e.code : "network", message: e instanceof Error ? e.message : String(e) });
     } finally {
       aborts.delete(m.id);
     }

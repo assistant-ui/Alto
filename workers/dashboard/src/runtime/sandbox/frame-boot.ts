@@ -23,7 +23,7 @@ function isPrivateOrigin(origin: string, key: string) {
   return new URL(origin).hostname.split(".")[0] === key;
 }
 
-/** The moves to a gone build's newest going on now (frameBoot's moveOn), by app and build. */
+/** Moves to a newer build in progress, by app, build and whether the move is quiet. */
 const movesGoing = new Map<string, Promise<boolean>>();
 
 const installing = new Map<string, Promise<void>>();
@@ -172,7 +172,7 @@ export function frameBoot(
     if (!move) {
       // Frames of one app that find its build gone at once (two of its files) share one move: a second ask would be
       // within updateNow's wait, answer none, and fail its frame.
-      const key = `${app.id} ${from}`;
+      const key = `${app.id} ${from} ${options.viewer}`;
       move = movesGoing.get(key);
       if (!move) {
         move = isHosted(app) && !app.followsUrl ? updateNow(app.id, { quiet: options.viewer }).then(async (r) => r.status === "updated" && (await getApp(app.id))?.bundleHash !== from, () => false) : Promise.resolve(false);

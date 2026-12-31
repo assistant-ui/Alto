@@ -50,7 +50,12 @@ const READ_ONLY_REPLY = { error: "read-only", message: READ_ONLY } as const;
  */
 export const quietAnswer = (msg: Record<string, unknown>): Record<string, unknown> | undefined => (msg.type === "alto:set-title" ? {} : undefined);
 /** A shown file has no connections. A picture also stays on its build. */
-const quietHere = (msg: Record<string, unknown>) => quietAnswer(msg) ?? (msg.type === "alto:check-update" ? { status: "none" } : msg.type === "alto:connections" && msg.op === "list" ? { connections: [] } : undefined);
+function quietHere(msg: Record<string, unknown>, picture: boolean) {
+  if (!picture && msg.type === "alto:dbat-connect") return { connected: false };
+  if (msg.type === "alto:check-update") return { status: "none" };
+  if (msg.type === "alto:connections" && msg.op === "list") return { connections: [] };
+  return quietAnswer(msg);
+}
 
 /** Whether a shown file's message goes on to the shell. Otherwise answer here where its page waits for an answer. */
 export function drawsWith(type: string, data: Record<string, unknown>, ports: readonly MessagePort[], post: (message: unknown) => void, picture: boolean): boolean {
@@ -62,7 +67,7 @@ export function drawsWith(type: string, data: Record<string, unknown>, ports: re
     ports[0]?.postMessage({ event: "error", code, message });
     ports[0]?.postMessage({ event: "end" });
   } else if (typeof data.id === "string") {
-    const answer = type === "alto:permission" && !data.request ? { state: "prompt" } : quietHere({ ...data, type });
+    const answer = type === "alto:permission" && !data.request ? { state: "prompt" } : quietHere({ ...data, type }, picture);
     post({ type: `${type}:reply`, id: data.id, ...(answer ?? refused) });
   } else if (!picture && type === "alto:experimental-hosts" && typeof data.line === "string") {
     post({ type, line: data.line, closed: { code, message }, ended: true });

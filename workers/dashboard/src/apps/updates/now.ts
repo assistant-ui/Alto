@@ -19,7 +19,7 @@ import { checkForUpdate } from "./check";
 import { askHeld, askIfHeld, installHeld } from "./held";
 
 /** Installs the update App info offers ("ask" mode or a manual check). */
-export async function installUpdate(id: string): Promise<CheckResult> {
+export async function installUpdate(id: string, { quiet = false } = {}): Promise<CheckResult> {
   await idle(id);
   // The check waited for may have queued the build itself (auto mode): applied now, as asked.
   const queued = (await getApp(id))?.updates;
@@ -33,7 +33,7 @@ export async function installUpdate(id: string): Promise<CheckResult> {
     } catch (error) {
       return recordFailure(id, error);
     }
-  }).then(askIfHeld(id));
+  }).then(quiet ? undefined : askIfHeld(id));
 }
 
 /** The URL is only a hint. Check the signed release and pinned hash again before moving to it. */
@@ -110,9 +110,8 @@ export async function updateNow(id: string, { asked = false, quiet = false } = {
   // Applied as found, not queued and then applied: a build downloaded whole is staged once.
   const result = await checkForUpdate(id, { manual: true, install: true });
   if (result.status === "ready") return applyPending(id);
-  if (quiet) return result;
-  if (result.status === "available") return installUpdate(id);
-  return askIfHeld(id)(result);
+  if (result.status === "available") return installUpdate(id, { quiet });
+  return quiet ? result : askIfHeld(id)(result);
 }
 
 /**

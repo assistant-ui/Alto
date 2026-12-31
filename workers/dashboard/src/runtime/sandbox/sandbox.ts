@@ -1,6 +1,6 @@
 import { frameBoot } from "./frame-boot";
 import { frameVisibility } from "./frame-visibility";
-import { drawsWith, keyboardIn, leavesKeyboard, NOT_IN_PICTURE, PICTURE_FLAGS } from "./picture";
+import { drawsWith, keyboardIn, leavesKeyboard, NOT_DRAWN, NOT_IN_PICTURE, PICTURE_FLAGS } from "./picture";
 import { openSettings } from "../../shell/settings/open";
 import { getApp, onAppsChanged, updateApp } from "../../apps/records/store";
 import type { InstalledApp, VerifiedSummary } from "../../apps/records/model";
@@ -277,12 +277,18 @@ export function launch(
   const pressed = waiting ? Promise.race([firstPress(presses, app, abort.signal), new Promise<void>((done) => (saidYes = done))]) : Promise.resolve();
   pressed.catch(() => {});
   /**
-   * The one way to wait for that press. In a browser that doesn't say where a press was, one here may not be sure (another
-   * app is in sight too): then Alto asks, so that no wait is without an end the person can see. After a no, a press asks
-   * again a minute later at the earliest.
+   * Each wait has an end the person can see. Where the browser can't say which frame they pressed, Alto asks in
+   * the app itself. A shown file directs them there instead. A picture waits for no press in any browser.
    */
   const started = (): Promise<void> => {
-    if (waiting && !onlyShows && !TELLS_PRESS && !settled && !disposed) unsure ??= setInterval(askStarted, 500);
+    if (waiting && !settled && !disposed && (picture || !TELLS_PRESS)) {
+      if (onlyShows) {
+        const message = "Open this file in its app once, then try again here.";
+        visibility.startRefused(picture, () => onError(picture ? NOT_DRAWN : message));
+        return Promise.reject(new CloudError("read-only", message));
+      }
+      unsure ??= setInterval(askStarted, 500);
+    }
     return pressed;
   };
   let unsure: ReturnType<typeof setInterval> | undefined;
@@ -451,8 +457,6 @@ export function launch(
     const msg = event.data as { type: string; id?: unknown } & Record<string, unknown>;
     const reply = (body: Record<string, unknown>) =>
       post({ type: `${msg.type}:reply`, id: typeof msg.id === "string" ? msg.id : "", ...body });
-    // A shown file uses an existing connection and answers before any wait for a press.
-    if (viewer && msg.type === "alto:dbat-connect") return reply({ connected: false });
     if (msg.type === "alto:store-rows" && isExploreApp(app.bundleId)) {
       onDrawn?.(true);
       // A page that just loaded beside a panel that is open.
@@ -519,7 +523,8 @@ export function launch(
       if (request?.wantsFile) void wantsFile();
       try {
         await started();
-      } catch {
+      } catch (e) {
+        if (!disposed) reply(told(e));
         return;
       }
     }
