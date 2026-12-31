@@ -4,6 +4,7 @@ import { build, defineConfig, type Connect, type Plugin } from "vite";
 import { altoUiFonts } from "alto-ui/vite";
 import { handleApi } from "./api.ts";
 import { ASSETS_PREFIX, BOOT_HASH_PATH, BOOT_PATH, CARRY_PATH, ERASE_PATH, sealedHost } from "./src/config.ts";
+import { fromFirefoxWorker } from "./src/downloads.ts";
 import { seal } from "./src/sealed.ts";
 
 // The sandbox origin. In dev it is served by `vite preview` on port 10032,
@@ -31,7 +32,15 @@ function sandboxApi(): Plugin {
       ),
     });
     const answer = handleApi(request);
-    if (!answer) return next();
+    if (!answer) {
+      // As worker.ts does: Vite sends the page with a 200, or a 304.
+      if (fromFirefoxWorker(request, new URL(request.url).pathname)) {
+        delete req.headers["if-none-match"];
+        const writeHead = res.writeHead.bind(res) as (status: number, ...rest: unknown[]) => typeof res;
+        res.writeHead = (status: number, ...rest: unknown[]) => writeHead(status === 200 ? 404 : status, ...rest);
+      }
+      return next();
+    }
     answer.then(
       async (r) => {
         res.writeHead(r.status, Object.fromEntries(r.headers));

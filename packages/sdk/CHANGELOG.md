@@ -15,6 +15,13 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   the SDK. Such a page now hears what became of up to 4,096 changes it made meanwhile, not only of the newest 256.
 - `alto.github.permission` and `env.alto.github.permission` throw when GitHub's rate limit was reached. Before, a limit
   that GitHub answered with a 403 came back as `null`, as if the person had no access to the repository.
+- In Firefox, a page listed in `alto.companion` opens every time. Before, it opened only the first time: from then on
+  its frame showed "This file could not be saved", because Alto mistook the page's request for a download's. For the
+  same reason, removing such an app took ten seconds and left behind what its companion page had stored, and an app
+  that deletes all its IndexedDB databases and reloads showed that text for good. Now removing an app takes its
+  companion page's data too, and an app that deleted its databases starts again, as in Chrome and Safari. Firefox's
+  network log lists these pages with a 404, and they open all the same. This holds for every app, whatever version it
+  is built with, and needs no new build.
 
 ## 0.0.17
 

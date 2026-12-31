@@ -195,3 +195,5 @@ Keep these paths out of app routes. The sandbox handles the entire `/__alto/` pr
 | `/__alto/companion` and `/__alto/companion-relay.js` | Start a companion and forward its bundle |
 | `/__alto/carry.html` | Transfer a copy’s data during a move |
 | `/__alto/erase.html` and `/__alto/clear` | Remove a copy and clear site data |
+
+In Firefox, a trace also shows a 404 for a companion page from its second opening on, and for an app that deleted its own stored copy and reloads. Both still load. Once a service worker passes a request on, Firefox sends the same headers for a page and for a download. The 404 keeps such a download from saving the page.

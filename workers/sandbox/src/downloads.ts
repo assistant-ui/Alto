@@ -212,17 +212,28 @@ export function dispositionName(header: string | null): string | undefined {
 }
 
 /**
- * Whether the sandbox's server may answer a request for `pathname` with its "no app here" page: a navigation, or the
- * service worker keeping its own copy of that page (keepCompanionPages). Never a download: Chromium's says it
- * navigates but accepts no HTML, WebKit's carries no Sec-Fetch-Mode. (Firefox's looks like a navigation; it goes
- * through the service worker.) The sandbox's own paths answer for themselves.
+ * Whether the sandbox's server may answer a request for `pathname` with its "no app here" page: a navigation, also as
+ * Firefox's service worker hands it on (fromFirefoxWorker), or the service worker keeping its own copy of that page
+ * (keepCompanionPages). Never a download: Chromium's says it navigates but accepts no HTML, WebKit's carries no
+ * Sec-Fetch-Mode. (Firefox's looks like a navigation; it goes through the service worker, and what that hands on gets
+ * the page with a 404.) The sandbox's own paths answer for themselves.
  */
 export function mayAnswerPage(request: Request, pathname: string): boolean {
   if (pathname === NOT_SAVED_PATH || pathname.startsWith(HANDED_PREFIX)) return false;
   if (pathname.startsWith(RESERVED_PREFIX)) return true;
   const mode = request.headers.get("sec-fetch-mode");
   if (mode === "navigate") return !!request.headers.get("accept")?.includes("text/html");
-  return mode !== null && pathname === "/index.html";
+  return (mode !== null && pathname === "/index.html") || fromFirefoxWorker(request, pathname);
+}
+
+/**
+ * Whether a request for `pathname`, where the server has no file, is a navigation that Firefox's service worker hands
+ * on (`fetch(event.request)`): it says same-origin by then, where Chromium's and WebKit's still say navigate. A download
+ * handed on looks the same, so the server gives its page with a 404: Firefox shows it in a frame, and saves nothing.
+ */
+export function fromFirefoxWorker(request: Request, pathname: string): boolean {
+  if (pathname === "/index.html" || pathname.startsWith(RESERVED_PREFIX)) return false;
+  return request.headers.get("sec-fetch-mode") === "same-origin" && !!request.headers.get("accept")?.includes("text/html");
 }
 
 /** The server's 404 for a file it doesn't have. WebKit saves a failed download's body: under a name of its own, never the file's. */
