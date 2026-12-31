@@ -1862,7 +1862,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
 
   /** The block level with the pointer gets the grip, beside its first line. */
   function hover(e: ReactPointerEvent) {
-    if (!canEdit || coding || coarse.matches || narrow.matches || gripOpen || drop || e.buttons) return;
+    if (!canEdit || coding || e.pointerType === "touch" || narrow.matches || gripOpen || drop || e.buttons) return;
     const page = root.current!.getBoundingClientRect();
     // A table, an equation and a sandbox are drawn over their blocks: the pointer finds what is drawn, which says whose it is.
     const hit = document.elementFromPoint(page.left + 4, e.clientY);
