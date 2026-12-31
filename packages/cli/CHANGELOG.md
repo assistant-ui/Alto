@@ -5,6 +5,7 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 
 ## 0.1.6, built from Dec 27, 2026
 
+- `alto inbox <command>` runs what `alto board <command>` does. `alto inbox` alone still lists what waits on the agent.
 - What came in and is on no task yet is called Triage: `alto board triage` lists it, and `alto board thread TRIAGE` shows
   the board's, and `--board TRIAGE` names your workspace. It was called Inbox; `alto board inbox` and `INBOX` go on working.
 - `alto pack`, `sign`, `push`, `publish` and `dev` stop for a site built for a sub-path, such as `/repo/` on GitHub

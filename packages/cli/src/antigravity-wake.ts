@@ -58,7 +58,7 @@ const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
 
 /**
  * agy's settings for a headless run (`--settings`, this run only): what its agent runs without asking, the commands a
- * task is worked with, as the guide and each event's `next` name them (`board …`; in the Alto CLI `alto board …`, and
+ * task is worked with, as the guide and each event's `next` name them (`board …`; in the Alto CLI `alto board …` or `alto inbox …`, and
  * `alto …` for the ones it has at its top level). Everything else asks, so headless it is denied: a new command or flag
  * too, until it is added here. What a command takes only from stdin or a file has a form that takes it as text, which
  * BOARD_PLAIN_COMMANDS has the events name (text.ts plainCommands): a session's notes (`--set`). A file comes only with
@@ -69,7 +69,7 @@ const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
  * the name and the shell has nothing to expand. Checked with Antigravity CLI 1.6.6.
  */
 const headlessSettings = () => {
-  const board = alto() ? "(?:alto )?board" : "board";
+  const board = alto() ? "(?:(?:alto )?board|alto inbox)" : "board";
   const commands = [
     `${board} (?:${TASK_COMMANDS})${WORDS}`,
     `${board} (?:--help|(?:triage|inbox|session)${LISTING})`,
