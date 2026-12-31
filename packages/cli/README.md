@@ -92,6 +92,9 @@ the other inboxes your workspace links. Use `--board <PREFIX>` to ask just one i
 your workspace. You don't need to attach a linked inbox to download its files.
 If every lookup fails, the CLI shows the first request to sign in (exit 2) or update (exit 3). If neither is
 required, you see the original error for a single failure or a list of the inboxes that failed and why.
+If every inbox returns a final 4xx with an error code, the CLI exits 2 and shows the first code and any hint,
+including with `--json`. A failed connection, a response without a code or an inconclusive status (408, 425, 429 or
+5xx) in that list makes the command exit 1.
 
 ## Your files
 

@@ -7,6 +7,7 @@ import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
 import { SignedOut } from "./auth.ts";
 import { NONE, attached, sameBoardUrl, type Attached } from "./boards.ts";
+import { Refused, refusedByCaller } from "./client.ts";
 import { identityOf } from "./identity.ts";
 import { isTriage } from "./text.ts";
 import { TRIAGE_LANE } from "./triage.ts";
@@ -106,7 +107,15 @@ export async function findPlace<P extends { prefix: string }, T>(
 }
 
 type Failure = { place: { prefix: string }; error: unknown };
-const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+function said(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const { cause, message } = error;
+  // A connection refused on several addresses can have a code but no cause message.
+  const why = cause instanceof Error && (cause.message || ("code" in cause && cause.code));
+  return why ? `${message}: ${why}` : message;
+}
+
 export const placeName = ({ prefix }: { prefix: string }) => (prefix === TRIAGE_LANE ? "your workspace" : prefix);
 /** The places that couldn't be asked, each with why. */
 export const failures = (failed: Failure[]) => failed.map(({ place, error }) => `${placeName(place)} couldn't be asked (${said(error)})`).join("; ");
@@ -116,5 +125,14 @@ function allFailed(failed: Failure[], discovery?: unknown) {
   const refusal = failed.find(({ error }) => needsAction(error));
   if (refusal) return refusal.error;
   if (needsAction(discovery)) return discovery;
-  return failed.length === 1 ? failed[0]!.error : new Error(failures(failed));
+  const first = failed[0]!.error;
+  if (failed.length === 1) return first;
+  const message = failures(failed);
+  const allRefused = failed.every(
+    ({ error }) => error instanceof Refused && refusedByCaller(error),
+  );
+  if (allRefused && first instanceof Refused) {
+    return new Refused({ code: first.code, status: first.status, message });
+  }
+  return new Error(message);
 }
