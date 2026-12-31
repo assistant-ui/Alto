@@ -16,9 +16,11 @@
 //     couldn't tell or was still loading: dbatToken's `temporary`): the connection needs the token too;
 //   - one page holds a place at a time (Web Locks), as a file's host knows a page by its id: a second tab on the same
 //     file gets a place of its own, and a place whose page is gone is taken by the next that opens the file;
+//   - a page only shown inside another (a card in Library) takes no place: it could send nothing;
 //   - where storage is full or blocked it stays in the page, as without this.
 // The file's host lets a page's id be used by the person it belongs to alone, and runs no number twice (statewire.ts).
 import { KeyValueSessionStorage } from "statewire/storage";
+import { shownInside } from "../../../ui/src/files/here.ts";
 import { KEPT, OWN, UNSENT_COMMANDS, UNSENT_MS } from "../../../ui/src/storage/kept-names.ts";
 import { followSignOut, heldFrom, signedOutSince } from "../../../ui/src/storage/signed-out.ts";
 import { dbatToken, shellIsHome } from "../page/backend-direct.ts";
@@ -71,6 +73,8 @@ const hold = (name: string) =>
 /** Where this page keeps what the file hasn't answered; undefined: in the page only. */
 async function place(liveWorker: LiveWorker): Promise<string | undefined> {
   if (typeof navigator === "undefined" || !navigator.locks) return undefined;
+  // One only shown inside another reads the file, whoever looks at it: what it took over would be refused.
+  if (shownInside()) return undefined;
   const who = await person(liveWorker.path);
   if (!who || left || signedOutSince()) return undefined;
   const [host] = who.split(" ");
