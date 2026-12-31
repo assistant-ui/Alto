@@ -1943,6 +1943,9 @@ export class Editor {
       // All of it as its plain text then, as if there were nothing else.
       const words = this.#held.text;
       if (!words) return this.#opts.onProblem(new Error(`This table is too big for a page: ${TABLE.rows} rows, ${TABLE.columns} columns and ${MAX.text.toLocaleString("en-US")} characters at most.`)), true;
+      // Pictures that would have gone in are none of its words.
+      const pictures = blocks.filter((b) => b.kind === "media").length;
+      if (pictures) this.#opts.onProblem(leftOut(this.#lost + pictures));
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", words);
       const e = new ClipboardEvent("paste", { clipboardData, cancelable: true });
