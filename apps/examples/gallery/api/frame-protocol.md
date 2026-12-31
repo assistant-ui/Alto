@@ -60,6 +60,8 @@ The page can paint before a hosted file connects. Use [`alto.ready()`](#/app-sdk
 | `alto:navigate` | The parent requests an app path and can supply history state, a scroll position and whether the page has to load. This is for paths inside the app. |
 | `alto:open-external` and `alto:open-external:reply` | Ask the parent to handle a link. Check for refusal and leave a usable fallback. |
 | `alto:pressed` | The frame reports input. The parent still checks browser activation where required. |
+| `alto:focus` | In WebKit, Alto’s script tells the parent when a shown file’s window gains focus. |
+| `alto:restore-caret` | When the parent returns focus to a frame, it asks Alto’s script to restore the caret in the field the person just left. |
 | `alto:save-key` | Pass an unhandled Command-S or Ctrl-S to the shell’s save action. |
 | `alto:assistant-key` | Pass an unhandled Command-period or Ctrl-period to the shell’s assistant action. |
 | `alto:pinch-in` | The parent forwards a trackpad gesture into the frame for the app to handle as a wheel event. |

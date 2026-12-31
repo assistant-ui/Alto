@@ -62,6 +62,8 @@ Both methods take an HTML element as the slot. Call the returned handle’s `rem
 | `alto.embed(slot, did, path)` | An app page listed in that app’s `alto.embeddable`. The slot follows its content height. |
 | `alto.embedFile(slot, address)` | A shared file in its own app, read-only even for an owner. The app must allow `embeddableFiles`. Give the slot a height. Errors appear inside the slot. |
 
+A shown file takes the keyboard only after the person presses in it, and in Safari this depends on Alto’s script in the file’s page.
+
 Each embedded app keeps its own access and storage. The surrounding page gets no file contents. Outside the shell these methods can leave the slot empty. To embed in a regular website, use [`@alto-os/shell`](#/embed-an-app).
 
 ## Receive data

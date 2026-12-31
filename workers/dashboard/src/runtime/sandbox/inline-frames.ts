@@ -64,7 +64,7 @@ function frameIn(
     const frame = document.createElement("iframe");
     frame.referrerPolicy = "no-referrer";
     frame.title = picture && opts.liveFile ? liveFileTitle(opts.liveFile, target) : target.name;
-    if (picture) frame.tabIndex = -1;
+    if (picture || embed?.role === "viewer") frame.tabIndex = -1;
     frame.allow = picture ? LEAVE_FOCUS : frameAllowFor(target.permissions, embed ? { ...grants, clipboard: undefined } : grants, target.apis);
     if (!picture && embed?.role === "viewer") frame.allow += `; ${LEAVE_FOCUS}`;
     box.append(frame);
