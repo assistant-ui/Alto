@@ -1561,7 +1561,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const blocks = state.order.flatMap((id) => state.blocks[id] ?? []);
   const editor = held.current;
   const flagged = canEdit ? editor?.flagged : undefined;
-  const find = <Find root={root} blocks={blocks} el={(id) => editor?.el(id)} onClose={() => setSeeking(false)} />;
+  const find = <Find root={root} blocks={blocks} el={(id) => editor?.el(id)} mine={() => editor?.mine} onClose={() => setSeeking(false)} />;
   /** A sandbox page's files, the same list for as long as they hold the same. */
   const code = JSON.stringify(state.files);
   const files = useMemo(() => Object.entries(state.files).map(([path, text]) => ({ path, text })), [code]);

@@ -672,6 +672,8 @@ export class Editor {
   slash: Slash | undefined;
   /** The blocks picked whole, in the page's order: by a band dragged over them (main.tsx), or ⌘A while some are. */
   picks: string[] = [];
+  /** What was drawn last is this person's own change, not the file's. */
+  mine = false;
   readonly #root: HTMLElement;
   readonly #opts: EditorOptions;
   readonly #editor: LexicalEditor;
@@ -923,6 +925,7 @@ export class Editor {
     });
     const was = this.#last;
     if (this.#at) this.#last = this.#at;
+    if (changed) this.mine = !tags.has(REMOTE);
     if (changed) this.#dress();
     if (changed && !tags.has(REMOTE)) this.#mine(prev, was, tags.has(UNDOING));
     this.#slashed(prev);
