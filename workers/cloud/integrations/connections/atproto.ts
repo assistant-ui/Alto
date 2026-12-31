@@ -41,10 +41,12 @@ const refusal = (code: RefusalCode, message = REFUSALS[code]) => new Refusal(cod
 /** The repo's writes, and the actions each needs of a repo scope: putRecord makes the record when there is none. */
 const WRITES = { "com.atproto.repo.createRecord": ["create"], "com.atproto.repo.putRecord": ["create", "update"], "com.atproto.repo.deleteRecord": ["delete"] } as const;
 /**
- * Methods the person's server runs itself for whichever service a call names (Bluesky's preferences), checking the
- * sign-in's grant at its own service: an app holds each service the sign-in has it at, or it would use another app's.
+ * Methods the person's server runs itself, checking the sign-in's grant at a service other than the one the call names
+ * (registerPush: its body's serviceDid) or writing its own data whatever it names (the preferences): an app holds
+ * each service the sign-in has the method at, or it would use another app's. The server's routes ignore case, so
+ * these are spelled only as they are.
  */
-const RUN_BY_PDS = new Set(["app.bsky.actor.getPreferences", "app.bsky.actor.putPreferences"]);
+const RUN_BY_PDS = ["app.bsky.actor.getPreferences", "app.bsky.actor.putPreferences", "app.bsky.notification.registerPush", "app.bsky.notification.unregisterPush"];
 const UPLOAD = "com.atproto.repo.uploadBlob";
 const XRPC = /^\/xrpc\/([a-zA-Z][a-zA-Z0-9.-]{2,316})$/;
 const ANSWER_HEADERS = ["content-type", "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset", "retry-after"];
@@ -121,7 +123,9 @@ async function checkRequest(req: unknown, scopes: readonly string[], who: Who, f
   const proxy = headerOf(r.headers, "atproto-proxy") ?? (services.length === 1 ? services[0] : undefined);
   if (!proxy) throw refusal(services.length ? "bad-request" : "scope", services.length ? `This app may call ${nsid} at more than one service: name one in atproto-proxy.` : `This app may not call ${nsid.slice(0, 120)}: it declares no rpc:${nsid.slice(0, 120)}?aud=<service> in alto.connections.atproto, or the user allowed it before it did.`);
   allowed((p) => p.allowsRpc({ lxm: nsid as never, aud: proxy as never }), `rpc:${nsid}?aud=${proxy}`);
-  if (RUN_BY_PDS.has(nsid)) {
+  const byPds = RUN_BY_PDS.find((m) => m.toLowerCase() === nsid.toLowerCase());
+  if (byPds && byPds !== nsid) throw refusal("bad-request", `Spell it ${byPds}.`);
+  if (byPds) {
     const elsewhere = servicesOf(held.scopes, nsid).filter((aud) => aud === "*" || !app.allowsRpc({ lxm: nsid as never, aud: aud as never }));
     if (elsewhere.length) throw refusal("scope", `${nsid} runs on the account's own server, where the sign-in has it for another app too (${elsewhere[0]!.slice(0, 120)}). This app may call it only where it declares every service the sign-in has it at.`);
   }
