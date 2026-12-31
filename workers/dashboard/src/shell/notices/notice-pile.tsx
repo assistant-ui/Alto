@@ -3,7 +3,6 @@ import { Skeleton, Suggestions, type Suggestion } from "alto-ui/kit";
 import { Icon as KitIcon } from "alto-ui/kit/icons";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { dropLiveWorkersCache } from "../../runtime/live-workers/cache";
 import { answerInvite } from "../../files/sharing/invitations";
 import { dismissNotice, loadNotices, type Note } from "./use-notices";
 import { failed } from "../panels/say";
@@ -58,7 +57,6 @@ function useItems(notes: Note[] | undefined, update: Update, close: () => void) 
     try {
       await answerInvite(invite, accept);
       if (!accept) return;
-      dropLiveWorkersCache(invite.app);
       // Not over a person who went elsewhere meanwhile.
       if (still()) go(`/a/${encodeURIComponent(n.app)}/${encodeURIComponent(invite.id)}`);
     } catch (e) {
