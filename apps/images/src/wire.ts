@@ -105,6 +105,7 @@ const there = (all: { id: string }[], ids?: string[]) => all.map(({ id }) => id)
 export const shownOf = ({ getState, commands }: Live, own: { current?: string }): Piece<string | undefined> => ({
   now: () => getState()?.picture?.id,
   to: (id) => ((own.current = id), commands.show(id!)),
+  under: true,
 });
 
 /** History-tracked mutations on the file. Each is sent as the file keeps it (lookKept, strokeKept, markKept), which is what its step goes back from. */
@@ -122,6 +123,8 @@ export function editsOf(wire: Live, history: History) {
       const { picture, strokes, marks } = wire.getState()!;
       return history.does([...looksOf(wire, lookKept(PLAIN, picture!)), change(strokesOf(wire, there(strokes)), []), change(marksOf(wire, there(marks)), [])]);
     },
+    /** Shows another version. */
+    show: (own: { current?: string }, id: string) => history.does([change(shownOf(wire, own), id)]),
     /** Another picture is shown: a step like the others. Undo shows the one before again. */
     swapped: (own: { current?: string }, before: string, after: string) => history.did(shownOf(wire, own), before, after),
   };
