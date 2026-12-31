@@ -43,17 +43,17 @@ import { NOT_REGISTERED, aborted, ended, eventsInto, serial, stop as stopChild, 
 export const EVENTS_LEAD = `Board events (from ${LISTEN_COMMAND}). Act on each one (its "next" is the command to run):`;
 /** The board commands a task is worked with, each taking words and FLAGS. Reads and task writes alone. */
 const TASK_COMMANDS =
-  "help|skill|events|tasks|show|log|thread|boards|bosun|feedback|presence|add|start|note|reply|place|step|run|claim|finish|move|ending|snooze|rank|edit|ack|watch|unwatch|session (?:show|list|say)|agent (?:adopt|inbox|list|beat|idle)";
+  "help|skill|events|tasks|show|log|thread|boards|bosun|feedback|presence|add|start|note|reply|place|step|run|claim|finish|move|ending|snooze|rank|edit|ack|watch|unwatch|session (?:show|list|say)|agent (?:inbox|list|beat|idle)";
 /** The flags they take there: none names a file, a folder, a program or a sign-in. */
 const FLAGS =
-  "after|agent|all|alone|at|back|backlog|before|board|burn|category|checklist|description|detail|due|end|event-id|everyone|expect|expires|follow-up|help|into|json|kind|link|merger|message|mine|multi|new|no-session|note|of|options|party|re|reason|recommended|ref|reply-to|result|review|reviewer|run|running|save|session|since|start|summary|target|text|title|top|type|until|user-text|wait|when-done|who|why|with";
+  "after|agent|all|at|backlog|before|board|burn|category|checklist|description|detail|due|end|event-id|everyone|expect|expires|follow-up|help|into|json|kind|link|merger|message|mine|multi|new|no-session|note|of|options|party|re|reason|recommended|ref|reply-to|result|review|reviewer|run|running|save|session|since|start|summary|target|text|title|top|type|until|user-text|wait|when-done|who|why|with";
 /** What a shell takes as plain text, inside a word: quoted text it changes nothing in, or plain characters. */
 const PLAIN = String.raw`(?:'[^']*'|"(?:[^"\\$\x60]|\\["\\$\x60])*"|[\w.,:/@%+=#-]|\\['"])`;
 /** The start of a word that is no flag and no `-` (stdin). */
 const FIRST = String.raw`(?:'(?:[^'-]|- )[^']*'|"(?:[^"\\$\x60-]|- |\\["\\$\x60])(?:[^"\\$\x60]|\\["\\$\x60])*"|[\w.,:/@%+]|\\['"])`;
 const TEXT = `${FIRST}${PLAIN}*`;
 const WORDS = `(?: --(?:${FLAGS})(?:=${PLAIN}*)?| ${TEXT})*`;
-/** The flags of a command whose words could name another one (`triage attach`): each with its own value alone. */
+/** The flags of a command whose words could name another one (`session end`): each with its own value alone. */
 const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
 
 /**
@@ -72,14 +72,14 @@ const headlessSettings = () => {
   const board = alto() ? "(?:(?:alto )?board|alto inbox)" : "board";
   const commands = [
     `${board} (?:${TASK_COMMANDS})${WORDS}`,
-    `${board} (?:--help|(?:triage|inbox|session)${LISTING})`,
+    `${board} (?:--help|(?:triage|session)${LISTING})`,
     // The categories, read alone: its other words (set, rename, assign, clear) change the board's settings.
     `${board} lanes(?: show)?(?: --json| --board[ =]\\w+)*`,
     `${board} session doc(?: s_\\w+)?(?: --json| --(?:session|base|rev)[ =]\\w+| --text[ =]${TEXT})*`,
     `${board} session end --session \\w+ --digest ${TEXT}`,
     `${board} attachment get \\w+ --temp(?: --board \\w+)?`,
     `${board} antigravity listen`,
-    ...(alto() ? [`alto (?:help|skill|events|dismiss|agent (?:adopt|inbox|list|beat|idle))${WORDS}`, `alto (?:--help|inbox${LISTING})`] : []),
+    ...(alto() ? [`alto (?:help|skill|events|dismiss|agent (?:inbox|list|beat|idle))${WORDS}`, `alto (?:--help|inbox${LISTING})`] : []),
   ];
   const one = `(?:${commands.join("|")})(?: 2>&1)?`;
   return { permissions: { allow: [`command(regex:^${one}(?: && ${one})*$)`] } };

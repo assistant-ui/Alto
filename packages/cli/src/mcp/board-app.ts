@@ -5,7 +5,7 @@
  * (`tasks`) runs on each. No workspace here: the boards attached here (boards.json).
  *
  * What isn't a tool yet runs in the Board module as before: the commands it has itself (its LOCAL: stream,
- * hook, session, thread, triage, agent, routing, …) and `add --message`, told from their words alone, so they
+ * hook, session, thread, triage, agent, …) and `add --message`, told from their words alone, so they
  * never touch the network to be routed. While the workspace can't be reached (kept a minute, spanToolNames) the inboxes
  * attached here are asked directly. `alto inbox` alone lists the tools.
  *
@@ -158,7 +158,7 @@ function moduleOnly(argv: readonly string[]): boolean {
   return first === "add" && argv.some((a) => a === "--message" || a.startsWith("--message="));
 }
 
-const FOOTER = "\nOn this machine too: alto board help lists every command, the ones that aren't tools yet (stream, hook, session, thread, triage, agent, routing, …) with them.";
+const FOOTER = "\nOn this machine too: alto board help lists every command, the ones that aren't tools yet (stream, hook, session, thread, triage, agent, …) with them.";
 
 const UNREACHABLE = "None of your inboxes can be reached now, so nothing was sent. Try again in a minute.";
 

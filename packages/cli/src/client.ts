@@ -192,7 +192,7 @@ function toolOf(command: string, args: Record<string, unknown>): [string, Record
   return undefined;
 }
 /** The workspace's tools that tell its boards themselves (apps/inbox/src/statewire/workspace-mcp.ts): no protocol command's. */
-const WORKSPACE_TOOLS = new Set(["dates.set", "dates.remove", "triage.place"]);
+const WORKSPACE_TOOLS = new Set(["dates.set", "dates.remove"]);
 /** The board's hook tools that write (apps/inbox/src/statewire/mcp.ts hookTools): each takes its `once` key. */
 const HOOK_WRITES = new Set(["hook.register", "hook.run", "hook.run.end", "hook.run.beat", "agent.inbox.handle"]);
 /** The protocol commands of an agent's own that are the board's tools as they are (its MCP server's agentTools). */
@@ -210,7 +210,7 @@ const isParts = (v: unknown): v is Part[] => Array.isArray(v) && v.every((p) => 
 const textsOf = <T extends Record<string, unknown>>(v: unknown): Partial<T> =>
   v && typeof v === "object" ? (Object.fromEntries(Object.entries(v).filter(([, t]) => typeof t === "string")) as Partial<T>) : {};
 /**
- * What an agent's requests to its owner's workspace and Triage say of it beside its name (BoardClient.says): the computer
+ * What an agent's requests to its owner's workspace say of it beside its name (BoardClient.says): the computer
  * it runs on (x-board-host), and, from its launcher (BOARD_STATE: signed-out, stuck, or ok), whether it can answer
  * (x-board-state). A name no header takes is left out. Never sent to a board, which may be on another person's host.
  */
@@ -259,7 +259,7 @@ export class BoardClient {
     return true;
   }
 
-  /** Headers of this client's own on every request: the workspace's and Triage's clients add agentSays. */
+  /** Headers of this client's own on every request: the workspace's clients add agentSays. */
   protected says(): Record<string, string> {
     return {};
   }
@@ -280,7 +280,7 @@ export class BoardClient {
     };
   }
 
-  /** Where the actor's routes are: `/api/board/` (a person's Triage: `/api/triage/`, triage.ts). */
+  /** Where the actor's routes are: `/api/board/` (a workspace's lane and files: `/api/triage/`, triage.ts). */
   protected readonly area: string = "board";
   /** Where its MCP server is, under `/api/`: the board's (a person's workspace: `workspace`, triage.ts). */
   protected readonly mcpArea: string = "board";

@@ -1,11 +1,11 @@
 /**
  * A person's board workspace (apps/inbox/src/actor/workspace.ts): one actor that links the boards they work across and
- * holds their Triage. Attaching it here attaches its Triage (inbox.json, as `board triage attach` does) and every board it
+ * holds their sessions. Attaching it here (inbox.json, triage.ts) attaches every board it
  * links that isn't attached yet, so one URL brings the whole workspace to an agent. `board attach <board url>` attaches
- * the person's own workspace too, where the host lists it (findWorkspace), so its Triage and sessions reach the agent.
+ * the person's own workspace too, where the host lists it (findWorkspace), so its sessions reach the agent.
  *
- *   board workspace attach <url>      the workspace, its Triage and its boards (each signs in like any board)
- *   board workspace                   its boards (which are attached here) and how many Triage entries wait
+ *   board workspace attach <url>      the workspace and its boards (each signs in like any board)
+ *   board workspace                   its boards and which are attached here
  *   board workspace link <PREFIX>     an attached board into the workspace; unlink <PREFIX> takes it out
  */
 import { cmd } from "./edition.ts";
@@ -20,12 +20,9 @@ import type { Session, SessionCommandResult, SessionView } from "./session.ts";
 export type LinkedBoard = { prefix: string; name?: string; url: string; actor?: string; linkedAt: number };
 /** What the workspace's dates.set and dates.remove answer (apps/inbox/src/actor/workspace.ts dateFanOut). */
 export type DateToolAnswer = { date?: NamedDate; was?: NamedDate; removed?: NamedDate; changed: boolean; dates: NamedDate[]; done: { board: string; moved: Moved[] }[]; pending: { board: string; why: string }[]; unreached: { board: string; why: string }[] };
-export type WorkspaceInfo = { kind: string; protocol: string; boards: LinkedBoard[]; head: number; unplaced: number; };
+export type WorkspaceInfo = { kind: string; protocol: string; boards: LinkedBoard[]; head: number };
 
-/** Its owner's own settings (apps/inbox/src/actor/workspace.ts WorkspaceMe). */
-export type WorkspaceMe = { github?: string | null; agentName?: string };
-
-/** The workspace over HTTP: its own routes under `/api/workspace/` (its Triage's, under `/api/triage/`, are TriageClient's). */
+/** The workspace over HTTP: its own routes under `/api/workspace/` (those under `/api/triage/` are TriageClient's). */
 export class WorkspaceClient extends BoardClient {
   protected override readonly area: string = "workspace";
   protected override readonly mcpArea: string = "workspace";
@@ -34,10 +31,6 @@ export class WorkspaceClient extends BoardClient {
   }
 
   workspaceInfo = () => this.request<WorkspaceInfo>("GET", "info");
-  /** Its owner's own settings: their GitHub login, and what they call their own agent (AUI-1065). */
-  me = () => this.request<WorkspaceMe>("GET", "me");
-  /** Each field given replaces its own (null clears it); one not given stays. */
-  setMe = (patch: { github?: string | null; agentName?: string | null }) => this.request<WorkspaceMe>("PUT", "me", patch);
   workspaceCommand = (command: "workspace.link" | "workspace.unlink", args: Record<string, unknown>) => this.request<{ board?: LinkedBoard; changed: boolean }>("POST", "commands", { command, args });
   /** The named dates (dates.ts, AUI-565). */
   dates = () => this.request<{ dates: NamedDate[] }>("GET", "dates").then((r) => r.dates);
@@ -113,7 +106,6 @@ export function workspaceText(info: WorkspaceInfo, attachedHere: Record<string, 
     const mark = !here ? `  (not attached here: ${cmd("workspace")} attach adds it)` : sameBoardUrl(here.url, b.url) ? "" : "  (another board is attached here under this prefix)";
     return `  ${b.prefix}  ${b.name ?? ""}${mark}`;
   });
-  const triage = info.unplaced === 1 ? "1 entry waits in its Triage" : `${info.unplaced} entries wait in its Triage`;
-  if (!lines.length) return `Your workspace links no board yet (${cmd("workspace")} link <PREFIX>). ${triage}.`;
-  return [`Your workspace (${info.boards.length === 1 ? "1 board" : `${info.boards.length} boards`}; ${triage}):`, ...lines].join("\n");
+  if (!lines.length) return `Your workspace links no board yet (${cmd("workspace")} link <PREFIX>).`;
+  return [`Your workspace (${info.boards.length === 1 ? "1 board" : `${info.boards.length} boards`}):`, ...lines].join("\n");
 }

@@ -589,7 +589,7 @@ export async function register(session: string, state: SessionState | undefined,
   const first = registered[0]?.agent;
   if (!first) return undefined;
   const hooks = registered.find((r) => r.served)?.served?.hooks;
-  // Its owner's workspace too (their Triage, their session): a first registration reads that lane from here on, so
+  // Its owner's workspace too (their session): a first registration reads that lane from here on, so
   // what they write before its first look (board stream, board events, the Stop hook) still reaches it.
   const triage = triageClient({ agent: id, session });
   if (triage && position(TRIAGE_LANE, id) === undefined) await newEvents([], { waitMs: 0, triage });

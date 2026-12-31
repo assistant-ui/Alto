@@ -9,7 +9,6 @@
  *   board session                       the open one: title, its tasks and its thread
  *   board session start|say|rename|doc|attach|detach|reopen|end   the workspace's own tools (mcp/board-app.ts)
  *   board session list                  the latest sessions
- *   board place <message id> --session  one of the owner's messages on a task into an open one (cli.ts placeInSession)
  *   board add '<title>' --message <id>  a task started from one of his session messages, citing it (cli.ts addFromSession);
  *                                       his messages in a session never move to a task (AUI-480)
  *
@@ -38,7 +37,7 @@ export type SessionMove = { board: string; task: string; copy: string; at: numbe
 export type SessionNote = { via: "pebble" | "phone" | "voice"; recordedAt?: number; voice?: { verified?: boolean; status?: string; score?: number; transcribedBy?: string; confirmed?: boolean }; recording?: { board: string; message: string; file: string } };
 /** A task his agent started from one of the owner's messages (AUI-480): on the agent's reply under it (`of`). */
 export type SessionStarted = { board: string; task: string; title?: string; of: string };
-/** Where one of the owner's messages came in from (board place --session): a task's conversation (no task: the board's Triage). */
+/** Where one of the owner's messages came in from, moved into it: a task's conversation (no task: the board's Triage). */
 export type SessionFrom = { board: string; task?: string; title?: string; at: number; by?: string };
 /** `sig`: his device's signature as the workspace handed it over (trust.ts checks it); `editedAt`, `redactedAt`: ms. */
 export type SessionMessage = { id: string; session: string; at: number; text: string; by?: string; mode?: MessageMode; files?: SessionFile[]; moved?: SessionMove; from?: SessionFrom; note?: SessionNote; editedAt?: number; redactedAt?: number; sig?: unknown; replyTo?: string; started?: SessionStarted };
@@ -76,7 +75,7 @@ export const sessionName = (s: Pick<Session, "title">) => (s.title ? `"${s.title
  * (prompts.ts GUIDE, AUI-715). `session`: the flag that names its session.
  */
 const SESSION_MESSAGE_RULE = (id: string, session: string) =>
-  `It stays in the session. Answer here: ${cmd("session")} say ${session} '<reply>' (${shellFlag("reply-to", id)} puts it under that message). If it asks for work, start a task from it: ${cmd("add")} '<title>' ${shellFlag("message", id)} ${session}; the session shows it started. Never move it (${cmd("session")} move and ${cmd("place")} refuse it).`;
+  `It stays in the session. Answer here: ${cmd("session")} say ${session} '<reply>' (${shellFlag("reply-to", id)} puts it under that message). If it asks for work, start a task from it: ${cmd("add")} '<title>' ${shellFlag("message", id)} ${session}; the session shows it started. Never move it (${cmd("place")} refuses it).`;
 
 /**
  * The one command that launches a session agent (AUI-719): harness-launcher (harness-sdk, packages/harnessd/
@@ -89,7 +88,7 @@ export const SESSION_AGENT_KINDS: Record<string, string> = { claude: "Claude Cod
 /** The command that answers in a session, under one of its messages when `id` names it: a session event's `next`. */
 const SESSION_SAY = (sid: string, id?: string) => `${cmd("session")} say --session ${sid}${id ? ` --reply-to ${id}` : ""} '<reply>'`;
 
-/** The refusal of a move of one of the owner's session messages (board session move, board place): nothing moved. */
+/** The refusal of a move of one of the owner's session messages (board place): nothing moved. */
 export const STAYS_IN_SESSION = (id: string, sid?: string) =>
   `${id} was sent in your owner's session ${sid ?? "<session id>"}, so it stays there: nothing was moved. ${SESSION_MESSAGE_RULE(id, sid === undefined ? "--session <session id>" : shellFlag("session", sid))}`;
 
@@ -213,7 +212,7 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
   }
   // The owner's answer to a start (session.decided) is news already: the task's board sends its ack, move or drop.
   if (event.type === "session.moved" || event.type === "session.decided") return undefined;
-  // One of his messages on a task, moved into the session (board place --session): by his agent, its own doing; by him
+  // One of his messages on a task, moved into the session: by his agent, its own doing; by him
   // in person, his words there, as a message he wrote in it.
   if (event.type === "session.taken" && event.message.from?.by) return undefined;
   if (event.type === "session.message" || event.type === "session.taken") {

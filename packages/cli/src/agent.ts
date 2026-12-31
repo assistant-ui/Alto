@@ -48,7 +48,7 @@ import { envSession } from "./identity.ts";
 import { TASK_KEY_PATTERN } from "./protocol.ts";
 
 /** The `board agent` subcommands that are the CLI's own; any other first argument launches a coding agent. */
-export const AGENT_SUBCOMMANDS = ["register", "list", "beat", "idle", "gone", "adopt", "assign", "name", "inbox"];
+export const AGENT_SUBCOMMANDS = ["register", "list", "beat", "idle", "gone", "assign", "inbox"];
 
 /** The Claude Code plugin where this CLI is installed (update.ts CLI_DIR): packages/cli/plugin in a checkout, the package's plugin/ once installed. */
 export const PLUGIN_DIR = join(CLI_DIR, "plugin");

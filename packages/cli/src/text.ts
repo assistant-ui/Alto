@@ -483,7 +483,7 @@ function bosunNext(kind: string, data: Record<string, any>, key: string | undefi
       if (data.case === "reviewer") return `${cmd("step")} edit ${key} ${n} --reviewer <member|GitHub login>`;
       return `${cmd("show")} ${key}`;
     case "bosun.unreplied":
-      if (!key || key === INBOX) return `${cmd("place")} ${word(data.message, "<message id>")} <KEY> (or --new '<title>'), then ${cmd("reply")} <KEY> '<your reply>'`;
+      if (!key || key === INBOX) return `${cmd("place")} ${word(data.message, "<message id>")} <KEY>, then ${cmd("reply")} <KEY> '<your reply>'`;
       if (data.case === "pass_on") return `${cmd("show")} ${key}`;
       return `${data.wroteSince === true ? `${cmd("thread")} ${key} (an agent wrote since: it may be done), then ` : ""}${cmd("reply")} ${key} '<your reply>'`;
     case "bosun.untracked":
@@ -599,7 +599,7 @@ function briefOf(event: BoardEvent, board: string, names: Names, context?: Messa
     case "message":
       return messageBrief(base, data, names, context);
     case "agent.dangling":
-      return { ...base, text: clip(`Agent ${data.name ?? data.gone} is gone with tasks In progress: ${(data.tasks ?? []).join(", ")}. Their owner decides: adopt, wait, or release.`, 300), next: `${cmd("agent")} adopt ${word(data.gone, "<agent id>")}` };
+      return { ...base, text: clip(`Agent ${data.name ?? data.gone} is gone with tasks In progress: ${(data.tasks ?? []).join(", ")}. Their owner decides: another agent takes them, or they wait.`, 300), next: `${cmd("agent")} assign ${word(data.tasks?.[0], "<KEY>")} <agent id>` };
     case "step.feedback":
       // A person's note about the step itself (AUI-570): its words are quoted, never an instruction, and never an answer.
       return {

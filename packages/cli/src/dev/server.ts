@@ -4,7 +4,7 @@
  * `Authorization: Bearer dev:<member id>` names the person, where the cloud verifies a sign-in. The first caller is
  * the board's owner; every later one is an editor at once (who is on a board is Alto's, and a dev board has no Alto).
  *
- * Beside the board, its owner's workspace with their Triage (apps/inbox/src/actor/workspace.ts, triage.ts) at
+ * Beside the board, its owner's workspace (apps/inbox/src/actor/workspace.ts, triage.ts) at
  * `<url>/inbox`: in the cloud each person's workspace is an actor of its own; here the board's owner has one, and anyone
  * else is refused, as the cloud's.
  */
@@ -130,7 +130,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
     ...(options.now && { now: options.now }),
   }, options.floor ? { floor: options.floor } : {});
   let handler = make();
-  // The owner's workspace and Triage: its own storage (a file beside the board's when the board has one).
+  // The owner's workspace: its own storage (a file beside the board's when the board has one).
   const triage = new app.WorkspaceHandler(await sqlite(options.file && `${options.file}.inbox`), { blobs: memoryBlobs(), ...(options.now && { now: options.now }) });
 
   const toRequest = (request: IncomingMessage, abort: AbortSignal): Request => {

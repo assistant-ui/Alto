@@ -1,9 +1,8 @@
 /**
  * A board's routing rule: which new work it takes. The templates a new board can start from (`board attach` and `board
- * setup --routing-template <name>`, `board routing set --template <name>`), and each attached board's rule as `board
+ * setup --routing-template <name>`), and each attached board's rule as `board
  * routing` shows it. The guide that tells an agent how to read the rules is the board's own (apps/inbox/src/prompts.ts).
  */
-import type { DocumentResponse } from "./protocol.ts";
 
 /** Routing rule templates a new board can start from. The owner edits the text. */
 export const ROUTING_TEMPLATES: Record<string, string> = {
@@ -17,9 +16,3 @@ export const ROUTING_TEMPLATES: Record<string, string> = {
 
 export const DEFAULT_ROUTING = "No rule set. File here only what its owner says belongs here.";
 
-/** `board routing`: each board, personal or shared, and its rule under it. */
-export function rulesText(boards: { prefix: string; doc: DocumentResponse }[]): string {
-  return boards
-    .map(({ prefix, doc }) => [`${prefix} (${doc.board?.name ?? "not set up"}${doc.board?.claims === "implicit" ? ", personal" : ", shared"}):`, ...(doc.board?.routing ?? DEFAULT_ROUTING).split("\n").map((l) => `  ${l}`)].join("\n"))
-    .join("\n\n");
-}
