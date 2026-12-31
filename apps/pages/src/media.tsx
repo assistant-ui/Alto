@@ -21,6 +21,10 @@ export const TAKES = { image: "image/*", video: "video/*", audio: "audio/*", fil
 /** A file as this page has it. `share`: how much of it is uploaded, until all of it is. `coming`: it is read from the page it was copied in. `problem`: why it isn't here, or not in the page's file. */
 type Held = { url?: string; blob?: Blob; share?: number; coming?: true; problem?: string };
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+/** Files read from another page at once: each comes whole into memory. */
+const AT_ONCE = 3;
+/** How long one that doesn't answer keeps the next one waiting. */
+const STALLED_MS = 60_000;
 
 /**
  * Files copied on a page, as this device keeps them for the person: which page (its LiveWorker), which files, and when.
@@ -47,6 +51,11 @@ export class PageFiles {
   readonly #coming = new Set<string>();
   /** Whether the person may put files here, as last heard. */
   canEdit = false;
+  /** Whether a block shows a file now. A pasted one that none does, as after Undo, isn't read until one does again. */
+  shows = (_id: string): boolean => false;
+  /** The pasted files whose turn to be read is still to come, and how many have theirs. */
+  readonly #waiting = new Map<string, () => void>();
+  #busy = 0;
 
   constructor(worker: LiveWorker) {
     this.#worker = worker;
@@ -60,6 +69,32 @@ export class PageFiles {
     const note = noted(this.#key(id));
     if (!note) throw new Error("The file stays in the page it was copied from. Copy it there again to bring it along.");
     return note;
+  }
+  /** Lets the next pasted files be read, as one is done or what the page shows has changed. */
+  next() {
+    for (const [id, go] of this.#waiting) {
+      if (this.#busy === AT_ONCE) return;
+      if (!this.shows(id)) continue;
+      this.#waiting.delete(id);
+      this.#busy++;
+      go();
+    }
+  }
+  /** Waits for a pasted file's turn to be read. Returns what ends it. */
+  async #turn(id: string): Promise<() => void> {
+    await new Promise<void>((go) => {
+      this.#waiting.set(id, go);
+      this.next();
+    });
+    let on = true;
+    const done = () => {
+      if (!on) return;
+      on = false;
+      this.#busy--;
+      this.next();
+    };
+    setTimeout(done, STALLED_MS);
+    return done;
   }
   #set(id: string, to: Held) {
     this.#held.set(id, to);
@@ -116,13 +151,16 @@ export class PageFiles {
   async #load(media: Media, coming?: true): Promise<Blob> {
     if (coming) this.#coming.add(media.id);
     this.#set(media.id, { coming });
+    let done: (() => void) | undefined;
     try {
       for (let tries = 0; ; tries++) {
+        if (coming) done = await this.#turn(media.id);
         const note = coming && this.#from(media.id);
         const worker = note ? await other(note.page) : this.#worker;
         if (note) this.#from(media.id);
         const res = await worker?.fetch(`/media/${note ? note.files[0]!.id : media.id}`).catch(() => undefined);
         const bytes = res?.ok ? await res.arrayBuffer().catch(() => undefined) : undefined;
+        done?.();
         if (note) this.#from(media.id);
         if (bytes) {
           const blob = new Blob([bytes], { type: media.type });
@@ -136,6 +174,7 @@ export class PageFiles {
         await wait(3000);
       }
     } catch (e) {
+      done?.();
       this.#set(media.id, { problem: errorText(e) });
       throw e;
     }
@@ -150,20 +189,24 @@ export class PageFiles {
   }
   /**
    * Files as they are pasted here, by their media blocks' texts: the texts to put. One that the note `id` has of another
-   * page is a file of its own here, read there as the person and then uploaded. Any other stays as it is, and `say` hears
+   * page is a file of its own here, one for all its blocks, read there as the person and then uploaded. Any other stays as it is, and `say` hears
    * of those this page doesn't have.
    */
   bring(texts: string[], id: string, say: (e: Error) => void): string[] {
     const note = noted(COPY + id);
     const rest: Media[] = [];
+    const made = new Map<string, Media>();
     const put = texts.map((text) => {
       const media = mediaIn(text);
       const from = note?.files.find((file) => file.id === media?.id);
       if (!from && media && !this.#held.get(media.id)?.blob) rest.push(media);
       if (!from || note!.page === this.#worker.id) return text;
-      const here = { ...from, id: crypto.randomUUID() };
-      own.keep(this.#key(here.id), { ...note!, files: [from] } satisfies Note);
-      void this.#load(here, true).catch(() => {});
+      let here = made.get(from.id);
+      if (!here) {
+        made.set(from.id, (here = { ...from, id: crypto.randomUUID() }));
+        own.keep(this.#key(here.id), { ...note!, files: [from] } satisfies Note);
+        void this.#load(here, true).catch(() => {});
+      }
       return mediaText(here);
     });
     void Promise.all(

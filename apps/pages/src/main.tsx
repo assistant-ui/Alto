@@ -2858,6 +2858,8 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   const editor = useRef<Editor>(undefined);
   const page = useRef(state);
   page.current = state;
+  files.shows = (id) => Object.values(page.current?.blocks ?? {}).some((b) => b.kind === "media" && b.text.includes(id));
+  useLayoutEffect(() => files.next(), [files, state?.blocks]);
   // Every edit goes to the file as it is made: the page restarts once none is on its way.
   const [sending] = useState(() => new Sending());
   /** Its files that this person took away last, not brought back since. */

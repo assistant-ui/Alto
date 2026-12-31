@@ -156,9 +156,11 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   ever taken from a note on this device, the person's own (`alto-ui/own-kept`), of
   which page and which files were copied; the copy has that note's id. Only a
   paste, and Try again on its block, read the first page: the files in that note,
-  for an hour, while the person may edit this page. Duplicate takes a file that
-  was brought so once it is in this page's own. Without a note the block comes
-  alone, and Pages says that the file stays in the other page.
+  for an hour, while the person may edit this page. They come three at a time,
+  each once per paste however many blocks show it, and none while no block does.
+  Duplicate takes a file that was brought so once it is in this page's own.
+  Without a note the block comes alone, and Pages says that the file stays in the
+  other page.
 - **Comments** are beside the page, not in it (`src/comments.tsx`): about some
   words, which stay marked, or a whole block, in threads with replies and
   reactions. A comment's words may run over a line break and over several blocks.
