@@ -20,7 +20,7 @@ import { channelWatch } from "./channel-check.ts";
 import { AGENT_SUBCOMMANDS, launches, mistaken, runAgent, type Setup } from "./agent.ts";
 import { inboxOf, inboxText as waitingText, unreadWhy } from "./agent-inbox.ts";
 import { leave, rename } from "./presence.ts";
-import { addressOf, keepByCliUrl, pageCliUrl, resolveAddress } from "./address.ts";
+import { addressOf, bareUrl, keepByCliUrl, pageCliUrl, resolveAddress } from "./address.ts";
 import { AntigravityError, antigravityHearing, installAntigravity } from "./antigravity.ts";
 import { runAntigravity, runListen } from "./antigravity-wake.ts";
 import { CodexError, installCodex, type CodexInstall } from "./codex.ts";
@@ -602,7 +602,7 @@ async function attach(io: Out, args: Args, human = true, closing = true): Promis
   // The board's file address (`<host>/<handle>/<folders>/<name>`) is looked up as its CLI URL, signed in, and the CLI
   // URL is what's kept: a rename or a move changes the address, never the CLI URL (address.ts). The board page's own
   // URL (`<host>/a/<DID>/<id>`, the address bar's) is its CLI URL at once.
-  const given = pageCliUrl(parsed) ?? raw.replace(/\/(api\/board\/?)?$/, "");
+  const given = pageCliUrl(parsed) ?? bareUrl(raw);
   const named = addressOf(parsed) ? await signingIn(io, parsed.origin, () => resolveAddress(parsed), human) : given;
   // Attached here already, by the site's other address too: it stays at the URL it has, with that sign-in.
   const url = Object.values(boards()).find((b) => sameBoardUrl(b.url, named))?.url ?? named;
@@ -715,7 +715,7 @@ async function triageCommand(io: Out, args: Args): Promise<number> {
     throw new Usage(`"${raw}" is not a URL.`);
   }
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback(raw))) throw new Usage("A Triage's URL is https (http only on this machine).");
-  const url = raw.replace(/\/(api\/(triage|inbox)\/?)?$/, "");
+  const url = bareUrl(raw);
   const local = isLoopback(url) && !parsed.pathname.startsWith("/api/cloud/cli/");
   const dev = flag(args, "dev-user") ?? (local ? devUser() : undefined);
   const entry = { url, name: "Inbox", ...(dev !== undefined && { dev }) };
@@ -751,7 +751,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
       throw new Usage(`"${raw}" is not a URL.`);
     }
     if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback(raw))) throw new Usage("A workspace's URL is https (http only on this machine).");
-    const url = raw.replace(/\/(api\/(workspace|triage|inbox)\/?)?$/, "");
+    const url = bareUrl(raw);
     const local = isLoopback(url) && !parsed.pathname.startsWith("/api/cloud/cli/");
     const dev = flag(args, "dev-user") ?? kept?.dev ?? (local ? devUser() : undefined);
     const entry = { url, name: "Workspace", ...(dev !== undefined && { dev }) };
@@ -1893,7 +1893,7 @@ function attachedAt(raw: string): boolean {
   } catch {
     return false;
   }
-  const given = pageCliUrl(parsed) ?? raw.replace(/\/(api\/board\/?)?$/, "");
+  const given = pageCliUrl(parsed) ?? bareUrl(raw);
   return Object.values(boards()).some((entry) => sameBoardUrl(entry.url, given));
 }
 
