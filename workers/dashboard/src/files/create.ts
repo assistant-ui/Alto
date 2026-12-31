@@ -28,11 +28,11 @@ import { quotedName } from "../../../../packages/protocol/src/shown-name";
 export const keepsFilesOnHosts = (app: InstalledApp): boolean => !app.remote && !app.movesIn && !!firstClass(app);
 
 /**
- * Whether the cloud was never asked for a new file, so made none: who is signed in, or the app's token, couldn't be read
- * (said before the call went out: calls.ts refusal's `unsent`), or this browser has no network at all. A call that went out
- * and got no answer may have made one.
+ * Whether the cloud was never asked for a new file, so made none: who is signed in, or the app's token, couldn't be read, or
+ * its build didn't go up (said before the call went out: calls.ts refusal's `unsent`), or this browser has no network at
+ * all. A call that went out and got no answer may have made one.
  */
-const unasked = (e: unknown): boolean => e instanceof CloudError && ((e.code === "unreachable" && e.details.unsent === true) || (e.code === "cloud-unavailable" && !navigator.onLine));
+const unasked = (e: unknown): boolean => e instanceof CloudError && ((e.details.unsent === true && (e.code === "unreachable" || e.code === "cloud-unavailable")) || (e.code === "cloud-unavailable" && !navigator.onLine));
 
 /**
  * The new file the cloud couldn't be asked for (`e`), for an app whose files begin in their page (beginsInPage): it
