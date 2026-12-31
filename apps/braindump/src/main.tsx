@@ -5,6 +5,8 @@
 import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
+import { Toasts } from "alto-ui/kit/toasts";
+import { useKeepUnsent } from "../../shared/use-keep-unsent";
 import { dropDeleted, openBoard, type BoardFile } from "../../shared/board-file";
 import { AppName } from "alto-ui/app-name";
 import { Button, cn, confirm } from "alto-ui";
@@ -56,8 +58,10 @@ const DEMOS: { name: string; text: string }[] = [
 
 /** The file's own dump, live for everyone on it. `moveIn`: where this browser kept dumps, to move into it (moveOf). */
 function LiveDump({ worker, moveIn = [] }: { worker: LiveWorker; moveIn?: string[] }) {
-  const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, getState, commands, invoke, connection, outbox } = useStatewire<State | undefined, Commands>({ transport });
+  // Its text goes in whole, over the one it was changed from alone: else the answer has the one that is there.
+  const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => (method === "write" && (!answer || "text" in (answer as object)) ? { dump: params[0] } : answer ? undefined : {}));
+  const [transport] = useState(() => cloudTransport<State, Commands>(worker, { onFlush: kept.onFlush }));
+  const { state, getState, commands, invoke, connection, outbox } = useStatewire<State | undefined, Commands>({ transport, ...kept.keeps });
   const sendMove = useMoveSend({ invoke, outbox, connection });
   const canEdit = useCanWrite(worker);
   /** What came of copying a dump too long to move: its notice says it, and stays, as the dump is only here. */
@@ -74,6 +78,7 @@ function LiveDump({ worker, moveIn = [] }: { worker: LiveWorker; moveIn?: string
   return (
     <>
       <MoveNotes moved={{ ...moved, toast }} connection={connection} canEdit={canEdit} />
+      {kept.toasts.length > 0 && <Toasts toasts={kept.toasts} onClose={kept.close} />}
       <Dump file={worker.id} state={state} commands={commands} outbox={outbox} canEdit={canEdit} />
     </>
   );
