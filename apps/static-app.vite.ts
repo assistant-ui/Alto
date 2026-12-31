@@ -17,6 +17,7 @@ import { defineConfig, type Plugin } from "vite";
 import { ApiUses } from "../packages/sdk/src/build/apis.ts";
 import { apisGate, uncommented } from "../packages/sdk/src/build/apis-gate.ts";
 import { bundleBackend } from "../packages/sdk/src/build/backend-build.ts";
+import { checkScreenMethods } from "../packages/sdk/src/build/screens.ts";
 import { serveScreens, viteScreens, type ViteScreen } from "../packages/sdk/src/build/vite-screens.ts";
 import { startupAssets } from "../packages/sdk/src/build/startup.ts";
 import { afterBuild } from "../scripts/build/after-build.ts";
@@ -68,7 +69,9 @@ export function staticApp(root: string, port: number, { startup = [], csp = {}, 
         serveScreens(server, pages, (path) => path === "manifest.webmanifest" ? text() : undefined);
       },
       writeBundle() {
-        pages?.write(outDir, resolve(outDir, "manifest.webmanifest"));
+        const file = resolve(outDir, "manifest.webmanifest");
+        pages?.write(outDir, file);
+        if (!entry && pages) return checkScreenMethods(outDir, file);
       },
       generateBundle() {
         this.emitFile({ type: "asset", fileName: "manifest.webmanifest", source: text() });
@@ -84,6 +87,7 @@ export function staticApp(root: string, port: number, { startup = [], csp = {}, 
     const fileName = "backend.js";
     return afterBuild(`${name}-${fileName}`, async () => {
       await bundleBackend({ root, entry, outDir, fileName, shimIn: inBackendPackage, plugins: [dependencies.plugin()] });
+      await checkScreenMethods(outDir, resolve(outDir, "manifest.webmanifest"));
       const uses = new ApiUses(root, uncommented);
       await uses.scanBuilt(outDir, fileName, "actor");
       uses.check(check.manifest, check.listed());

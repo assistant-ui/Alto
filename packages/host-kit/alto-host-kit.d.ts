@@ -60,6 +60,8 @@ export interface Deployed {
   home?: true;
   /** alto.embeddable: the pages of the app other apps may show inside theirs (alto.embed), by path. */
   embeddable?: string[];
+  /** alto.screens: the methods each registered screen lists in `calls`. A screen that lists none is left out. */
+  screens?: { type: string; action: string; calls: string[] }[];
   /**
    * alto.connections: the person's accounts at other services through env.alto.connections (their GitHub with these
    * scopes; their Atmosphere account, to publish records of these collections; servers they choose). A host without

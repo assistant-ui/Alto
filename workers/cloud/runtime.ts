@@ -4,6 +4,7 @@
 // requests with the caller the supervisor verified, and adds the
 // __alto* methods only the supervisor calls (the facet's stub is never
 // handed to anyone else).
+import { RESERVED_METHODS } from "../../packages/protocol/src/screen-calls";
 import { AGENT_NAME } from "./identity/auth/auth";
 import { BLOB_LIMITS } from "./files/storage/blobs";
 import { FIRST_ORIGIN, KEPT_HEADERS } from "./runtime/network/egress";
@@ -20,22 +21,7 @@ export const COMPATIBILITY_DATE = "2026-12-01";
 /** The compatibility flags an app's backend and its server run with: alto.js and alto-context.js import node:async_hooks (AsyncLocalStorage). */
 export const COMPATIBILITY_FLAGS: readonly string[] = ["nodejs_als"];
 
-/** Lifecycle and platform names a client may never call over _rpc. */
-export const RESERVED_METHODS = [
-  "constructor",
-  "fetch",
-  "alarm",
-  "webSocketMessage",
-  "webSocketClose",
-  "webSocketError",
-  "onSchedule",
-  "onUpgrade",
-  "onWebhook",
-  "onAccess",
-  "onSessionEnded",
-  "onTurnEnded",
-  "onMcp",
-];
+export { RESERVED_METHODS };
 
 /**
  * What a facet answers, before any app code runs, when a call reaches it with nothing attached (`attachFirst`): the

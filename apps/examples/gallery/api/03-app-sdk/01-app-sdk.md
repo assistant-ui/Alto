@@ -78,7 +78,7 @@ import { alto } from "@alto-os/sdk/vite";
 export default {
   plugins: [alto({ screens: [
     { html: "list/index.html", type: "candidate" },
-    { html: "review.html", type: "candidate", action: "respond" },
+    { html: "review.html", type: "candidate", action: "respond", calls: ["candidate"] },
     { html: "compose.html", type: "mail", action: "edit" },
   ] })],
 };
@@ -106,6 +106,10 @@ Check incoming values before using them. Alto leaves validation to the receiver.
 
 The file’s URL identifies the screen. For example, `list/index.html` opens at `/list/` with title “List” and `compose.html` at `/compose.html` with title “Compose”. Set `title` to choose another name. Give the file relative to the Vite root. The plugin builds it alongside `index.html` and your other entries, or uses the copy in `public/`. Only the root `index.html` needs a manifest link. An app can have up to 16 screens and one per type and action. Listing a screen grants no `alto.embed` access.
 
+List the LiveWorker methods the screen needs while viewing or locked in `calls`. For example, `calls: ["candidate"]` lets the screen read a candidate with `worker.call("candidate", id)`. Opening the current file with `alto.liveWorkers.open` reads its info automatically. Omit `calls` or use `[]` if the screen needs no methods. Alto will hold a viewing or locked screen to this list.
+
+Use up to 16 method names, each starting with a letter and containing up to 64 ASCII letters, digits or underscores. Lifecycle and platform methods are reserved. The plugin checks names against the LiveWorker when it can read the class.
+
 For your own data shape, use `{ html: "compose.html", input: message, output: draft }`. The optional `output` describes the answer. Use any Standard Schema that provides JSON Schema for draft 2020-12, such as Zod 4. The plugin reads the schemas from the config and bundles the JSON under `_alto/screens/`. It never runs your page. In the page, import just the type.
 
 ```ts
@@ -116,7 +120,7 @@ import type { message } from "./schemas.ts";
 alto.onData<z.infer<typeof message>>(data => showDraft(data));
 ```
 
-Apps without the plugin can write `alto.screens` by hand as an array of `{ path, title, type, action }` or `{ path, title, input, output? }` entries, with a URL path for the page and bundled JSON file paths for the schemas.
+Apps without the plugin can write `alto.screens` by hand as an array of `{ path, title, type, action, calls? }` or `{ path, title, input, output?, calls? }` entries, with a URL path for the page and bundled JSON file paths for the schemas.
 
 <!-- app-screens -->
 

@@ -28,6 +28,8 @@ export const BUNDLE_PART_BYTES = 16 * 1024 * 1024;
 export interface Deployed extends Pick<ManifestInfo, "backend" | "update" | "heritage" | "openWeb" | "mcp" | "storage" | "home" | "embeddable" | "connections" | "roles" | "apis"> {
   did: string;
   label: string;
+  /** The methods its registered screens list (alto.screens calls). Unset where the record is from before they were kept. */
+  screens?: { type: string; action: string; calls: string[] }[];
   /** The bundle's hash, hex (verify.ts bundleHash): its id everywhere in the cloud. */
   bundleHash: string;
   /** Display version ("0" if none). */
@@ -283,6 +285,7 @@ async function deployed(
       ...(manifest.mcp ? { mcp: true as const } : {}),
       ...(manifest.storage ? { storage: true as const } : {}),
       ...(manifest.home ? { home: true as const } : {}),
+      ...(manifest.screens && { screens: manifest.screens.flatMap(s => "type" in s && s.calls?.length ? [{ type: s.type, action: s.action, calls: s.calls }] : []) }),
       ...(manifest.embeddable ? { embeddable: manifest.embeddable } : {}),
       ...(manifest.connections ? { connections: manifest.connections } : {}),
       ...(manifest.roles ? { roles: manifest.roles } : {}),

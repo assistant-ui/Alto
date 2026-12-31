@@ -35,6 +35,7 @@
 // such a file to a host (workers/dashboard/src/files/move-to-host.ts moveToHost). Without it the file stays on the device.
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
 import { bootManifestInfo, findManifestAt, findWbnManifest, type BootManifestInfo, type ManifestJson } from "./boot-manifest.ts";
+import { RESERVED_METHODS } from "../../../protocol/src/screen-calls.ts";
 import { actionsFor, screenType, type ScreenAction, type ScreenType } from "../../../protocol/src/screen-types.ts";
 import { parseRoles, type RoleName } from "../app-roles.ts";
 import { platformFields } from "./platform-key.ts";
@@ -231,8 +232,14 @@ function parseEmbeddable(v: unknown): string[] | undefined {
 declare const __ALTO_APP_SCREENS__: boolean;
 
 export const MAX_SCREENS = 16;
+export const MAX_SCREEN_CALLS = 16;
+export function validScreenCalls(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= MAX_SCREEN_CALLS &&
+    Array.from(value).every(name => typeof name === "string" && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name) && !RESERVED_METHODS.includes(name));
+}
+
 type NamedScreen = { type: ScreenType; action: ScreenAction };
-export type AppScreen = { path: string; title: string } & (NamedScreen | { input: string; output?: string });
+export type AppScreen = { path: string; title: string; calls?: string[] } & (NamedScreen | { input: string; output?: string });
 
 /** Only entries from outside Alto accept legacy names. Manifests and configs use the registry spelling. */
 export function namedScreen(type: unknown, action: unknown = "view"): NamedScreen | undefined {
@@ -253,9 +260,9 @@ export function screenPathError(path: string): string | undefined {
 }
 
 function readScreen(value: unknown): AppScreen | undefined {
-  const { path, title, type, action, input, output } = (value ?? {}) as Record<string, unknown>;
+  const { path, title, type, action, input, output, calls } = (value ?? {}) as Record<string, unknown>;
   if (typeof title !== "string" || !title.trim() || typeof path !== "string" || screenPathError(path)) return;
-  const page = { path, title: title.trim().slice(0, 64) };
+  const page = { path, title: title.trim().slice(0, 64), ...(validScreenCalls(calls) && { calls }) };
   if (type !== undefined) {
     const named = namedScreen(type, action);
     if (named && input === undefined && output === undefined) return { ...page, ...named };
