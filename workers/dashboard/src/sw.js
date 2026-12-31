@@ -34,6 +34,14 @@ const INDEX = "/";
 const GIVEN = "alto-own-pages";
 const ownPage = (path) => /^\/app\/[a-z0-9-]+\//.exec(path)?.[0];
 
+// The navigation preload's answer; undefined without a preload. When the server can't be reached, Firefox resolves it with a
+// Response of type "error", where others reject: handed on, that is Firefox's own error page, never the page kept here.
+async function preloaded(event) {
+  const res = await event.preloadResponse;
+  if (res?.type === "error") throw new TypeError("The server can't be reached");
+  return res;
+}
+
 /** The page of an app by itself: kept, with the server asked meanwhile, or undefined. */
 async function keptOwnPage(event, page) {
   if (event.request.cache === "reload" || event.request.cache === "no-cache" || !LAZY.includes(page)) return undefined;
@@ -43,7 +51,7 @@ async function keptOwnPage(event, page) {
   if (!(await filled())) return undefined;
   const kept = await caches.match(page, { cacheName: CACHE, ignoreVary: true });
   if (!kept) return undefined;
-  event.waitUntil(Promise.resolve(event.preloadResponse).then((asked) => asked && noteOwnPage(page, asked), () => {}));
+  event.waitUntil(preloaded(event).then((asked) => asked && noteOwnPage(page, asked), () => {}));
   return kept;
 }
 async function noteOwnPage(page, res) {
@@ -182,7 +190,7 @@ self.addEventListener("fetch", (event) => {
         const kept = own && (await keptOwnPage(event, own));
         if (kept) return kept;
         try {
-          const res = (await event.preloadResponse) ?? (await fetch(request));
+          const res = (await preloaded(event)) ?? (await fetch(request));
           if (own) event.waitUntil(noteOwnPage(own, res));
           return res;
         } catch (error) {
