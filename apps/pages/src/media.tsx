@@ -46,7 +46,7 @@ export class PageFiles {
     void this.send(media.id);
     return { ...media, ...size };
   }
-  /** The same at once, not sent yet, and without how large a picture is: that shows once it is drawn. */
+  /** The same at once, not sent yet, and without how large it is. */
   hold(file: File): Media {
     if (!file.size) throw new Error(`${file.name} is empty.`);
     if (file.size > MEDIA.bytes) throw new Error(`${file.name} is ${formatSize(file.size)}. A file on a page is at most ${MEDIA.bytes >> 20} MB.`);
@@ -147,6 +147,50 @@ async function sides(type: string, url: string): Promise<{ w?: number; h?: numbe
   });
 }
 
+/**
+ * How large a picture is, at once: from the head of a PNG, JPEG, GIF or WebP, on its side where its EXIF says so. Nothing
+ * for bytes that don't say. A WebP's EXIF isn't read, as Chromium doesn't turn one.
+ */
+export function sidesIn(bytes: Uint8Array): { w?: number; h?: number } {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  const word = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  let [w, h, exif] = [0, 0, 0];
+  try {
+    if (word(0) === "GIF8") [w, h] = [v.getUint16(6, true), v.getUint16(8, true)];
+    else if (word(8) === "WEBP") {
+      const kind = word(12);
+      if (kind === "VP8X") [w, h] = [(v.getUint32(24, true) & 0xffffff) + 1, (v.getUint32(26, true) >>> 8) + 1];
+      else if (kind === "VP8L") [w, h] = [(v.getUint32(21, true) & 0x3fff) + 1, ((v.getUint32(21, true) >>> 14) & 0x3fff) + 1];
+      else [w, h] = [v.getUint16(26, true) & 0x3fff, v.getUint16(28, true) & 0x3fff];
+    } else if (word(1) === "PNG\r") {
+      [w, h] = [v.getUint32(16), v.getUint32(20)];
+      for (let at = 8; at < v.byteLength && !exif; at += 12 + v.getUint32(at)) if (word(at + 4) === "eXIf") exif = at + 8;
+    } else if (v.getUint16(0) === 0xffd8) {
+      for (let at = 2; !w; at += 2 + v.getUint16(at + 2)) {
+        if (word(at + 4) === "Exif") exif = at + 10;
+        // The frame's own part: C0 to CF, but for C4, C8 and CC.
+        if (/^\xff[\xc0-\xc3\xc5-\xc7\xc9-\xcb\xcd-\xcf]/.test(word(at))) [h, w] = [v.getUint16(at + 5), v.getUint16(at + 7)];
+        else if (bytes[at] !== 0xff) return {};
+      }
+    }
+  } catch {
+    // It ends too soon: what was read by then stands.
+  }
+  return w && h ? (exif && turned(v, exif) ? { w: h, h: w } : { w, h }) : {};
+}
+
+/** Whether EXIF, from `at` on, says that a picture lies on its side (an orientation of 5 to 8). */
+function turned(v: DataView, at: number): boolean {
+  try {
+    const little = v.getUint16(at) === 0x4949;
+    const list = at + v.getUint32(at + 4, little);
+    for (let i = 0; i < v.getUint16(list, little); i++) if (v.getUint16(list + 2 + 12 * i, little) === 0x0112) return v.getUint16(list + 10 + 12 * i, little) > 4;
+  } catch {
+    // Its list ends too soon.
+  }
+  return false;
+}
+
 export const Files = createContext<PageFiles | undefined>(undefined);
 
 /** A media block, drawn over its row: a picture, a video or a sound that plays, and any other file as a row to download. */
@@ -158,7 +202,7 @@ export function MediaBlock({ id, text, canEdit, place, onProblem }: { id: string
   /** What it is turned out not to play here. */
   const [plain, setPlain] = useState(false);
   const family = media?.type.split("/")[0];
-  /** How large a picture is: one pasted in text doesn't say, until it is drawn. */
+  /** How large a picture is whose block doesn't say, once it is drawn. */
   const [drawn, setDrawn] = useState<{ w: number; h: number }>();
   const { w, h } = media?.w ? media : (drawn ?? {});
   // Why it didn't load is said on the block (held).

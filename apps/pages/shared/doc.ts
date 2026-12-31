@@ -389,7 +389,8 @@ export const sandboxText = (files: SandboxFile[]): string => JSON.stringify([...
 export const MEDIA = { bytes: 100 * 1024 * 1024, part: 1024 * 1024 };
 /**
  * The file a media block shows: a picture, a video, a sound, or any other. Its bytes are the page's (backend/src/media.ts),
- * by its id. `w`, `h`: how large a picture or a video is, in pixels; without them it is shown as a file.
+ * by its id. `w`, `h`: how large a picture or a video is, in pixels; without them a PNG, JPEG, GIF or WebP
+ * is measured as it is drawn, and any other is shown as a file.
  */
 export type Media = { id: string; name: string; type: string; size: number; w?: number; h?: number };
 /** A media block's text from its file: how the page keeps it. */

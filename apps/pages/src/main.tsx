@@ -145,7 +145,7 @@ import { sayDay, TagMenu, useOffers, useTags, type Tag, type TagSources } from "
 import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, pageOf, plain, type Color, type Mark } from "../shared/inline";
 import { applyWithComments } from "../shared/comments";
 import { AppPage } from "./app";
-import { Files, MediaBlock, PageFiles, TAKES } from "./media";
+import { Files, MediaBlock, PageFiles, sidesIn, TAKES } from "./media";
 import { DocGrid } from "./grid";
 import { templateBlocks, TEMPLATES, type Template } from "./templates";
 import { drawnAs, paper, shapeKey, type Shape } from "./wait";
@@ -1727,7 +1727,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
         for (let i = 0; i < read.length; i++) bytes[i] = read.charCodeAt(i);
         const media = pageFiles.hold(new File([bytes], `Picture.${type.slice(6)}`, { type }));
         void pageFiles.send(media.id);
-        return mediaText(media);
+        return mediaText({ ...media, ...sidesIn(bytes) });
       },
       onProblem: (e) => latest.current.problem(e),
       onSelect: redraw,
