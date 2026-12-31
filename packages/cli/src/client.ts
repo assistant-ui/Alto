@@ -302,7 +302,7 @@ export class BoardClient {
     };
   }
 
-  /** Where the actor's routes are: `/api/board/` (a person's Triage: `/api/inbox/`, triage.ts). */
+  /** Where the actor's routes are: `/api/board/` (a person's Triage: `/api/triage/`, triage.ts). */
   protected readonly area: string = "board";
   /** Where its MCP server is, under `/api/`: the board's (a person's workspace: `workspace`, triage.ts). */
   protected readonly mcpArea: string = "board";

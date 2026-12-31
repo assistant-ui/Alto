@@ -76,9 +76,9 @@ export function followPersonal(entry: BoardEntry, to: { url?: string }): BoardEn
   return next;
 }
 
-/** Triage over HTTP: the same requests, sign-in and retries as a board's, under `/api/inbox/`. */
+/** Triage over HTTP: the same requests, sign-in and retries as a board's, under `/api/triage/`. */
 export class TriageClient extends BoardClient {
-  protected override readonly area: string = "inbox";
+  protected override readonly area: string = "triage";
   protected override readonly mcpArea: string = "workspace";
   protected override says() {
     return agentSays(this.identity.agent);
