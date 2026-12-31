@@ -3221,7 +3221,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /** The links. Each key is derived (#linkKeyOf), read only by the Share sheet (GET _links, the shell's alone). */
   async #links(): Promise<Record<string, Link>> {
-    return { ...(this.#kv.get<Record<string, Link>>("links") ?? {}) };
+    return byPerson(this.#kv.get<Record<string, Link>>("links"));
   }
 
   /** Keeps the links, and tells the app's index until when one works: its owner's file list shows that. */

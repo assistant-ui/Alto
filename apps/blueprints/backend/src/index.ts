@@ -128,7 +128,13 @@ export class Blueprints extends DurableObject<Env> {
         for (const l of this.#changed) l(change);
       },
     );
-    this.#proposals = new Proposals(this.#store, run);
+    // Each of its methods writes several rows: all of them, or none where the file has no room for one.
+    this.#proposals = new Proxy(new Proposals(this.#store, run), {
+      get(of, name) {
+        const method = Reflect.get(of, name) as (...args: unknown[]) => unknown;
+        return (...args: unknown[]) => ctx.storage.transactionSync(() => method.apply(of, args));
+      },
+    });
     this.#reviews = new Reviews(this.#store, run);
   }
 
@@ -264,7 +270,8 @@ export class Blueprints extends DurableObject<Env> {
       if (bp[2] === "restore") {
         if (method !== "POST") return fail(405, "method", "POST.");
         simon();
-        return json(store.restore(id, await this.#ownerName(who.user)));
+        const name = await this.#ownerName(who.user);
+        return json(this.ctx.storage.transactionSync(() => store.restore(id, name)));
       }
       if (bp[2]) {
         if (method !== "POST") return fail(405, "method", "POST.");

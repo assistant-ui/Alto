@@ -69,9 +69,10 @@ export async function leaving(request: Request, answer: () => Promise<Response>,
 
 /**
  * A request's body as bytes, at most `max` of them: an empty one without a body, undefined past `max` (its
- * Content-Length says more, or more came), once the rest is read and dropped.
+ * Content-Length says more, or more came), once the rest is read and dropped. Past `ms`, if given, this
+ * throws BodyTooSlow and reads no more; the answer ends it (a cancel would race that).
  */
-export async function readRequestCapped(request: Request, max: number): Promise<Uint8Array<ArrayBuffer> | undefined> {
+export async function readRequestCapped(request: Request, max: number, ms?: number): Promise<Uint8Array<ArrayBuffer> | undefined> {
   const body = request.body;
   if (!body) return new Uint8Array();
   const declared = Number(request.headers.get("content-length"));
@@ -83,15 +84,25 @@ export async function readRequestCapped(request: Request, max: number): Promise<
   }
   const chunks: Uint8Array[] = [];
   let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > max) {
-      await drainReader(reader, size);
-      return undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = ms === undefined ? undefined : new Promise<never>((_, fail) => (timer = setTimeout(() => fail(new BodyTooSlow()), ms)));
+  try {
+    for (;;) {
+      const next = reader.read();
+      // Given up on, it fails once the answer is out.
+      next.catch(() => {});
+      const { done, value } = await (late ? Promise.race([next, late]) : next);
+      if (done) break;
+      size += value.byteLength;
+      if (size > max) {
+        clearTimeout(timer);
+        await drainReader(reader, size);
+        return undefined;
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    clearTimeout(timer);
   }
   const out = new Uint8Array(size);
   let at = 0;
@@ -133,6 +144,7 @@ export async function readTextStart(body: ReadableStream<Uint8Array> | null, cha
 }
 
 export class BodyTooBig extends Error {}
+export class BodyTooSlow extends Error {}
 
 /** A JSON object body of at most `max` bytes: throws BodyTooBig past it, SyntaxError for anything not an object. */
 export async function objectBody(request: Request, max: number): Promise<Record<string, unknown>> {

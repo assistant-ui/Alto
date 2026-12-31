@@ -3,6 +3,7 @@ import { type AssistantLine } from "../experimental-assistant.ts";
 import { NO_CHECKED_PARENT, parentOrigin } from "./parent-origin.ts";
 import { CloudError } from "./cloud-error.ts";
 import { fromShell } from "./shell-ask.ts";
+import { onAbort } from "./on-abort.ts";
 import { postToShell } from "../../../protocol/src/shell-requests.ts";
 
 // --- Shell capabilities: permissions, AI, voice (workers/dashboard/src/runtime/capabilities)
@@ -80,32 +81,32 @@ export type StreamPart = { type: string; [k: string]: unknown };
 export function aiCall(options: Record<string, unknown>, model?: string, signal?: AbortSignal): ReadableStream<StreamPart> {
   const port = shellPort("alto:ai");
   let ended = false;
+  /** Stops listening for the caller's abort. */
+  let over = () => {};
   const stop = () => {
     if (ended) return;
     ended = true;
-    signal?.removeEventListener("abort", onAbort);
+    over();
     postPlain(port, { op: "abort" });
     port.close();
   };
-  let onAbort = () => {};
   return new ReadableStream<StreamPart>({
     start(controller) {
-      // An abort ends the stream with the signal's reason, so a reader that doesn't cancel itself isn't left waiting.
-      onAbort = () => {
-        if (ended) return;
-        stop();
-        controller.error(signal?.reason);
-      };
       if (signal?.aborted) {
         ended = true;
         port.close();
         controller.error(signal.reason);
         return;
       }
-      signal?.addEventListener("abort", onAbort, { once: true });
+      // An abort ends the stream with the signal's reason, so a reader that doesn't cancel itself isn't left waiting.
+      over = onAbort(signal, () => {
+        if (ended) return;
+        stop();
+        controller.error(signal?.reason);
+      });
       const finish = () => {
         ended = true;
-        signal?.removeEventListener("abort", onAbort);
+        over();
         port.close();
       };
       port.onmessage = (e: MessageEvent) => {

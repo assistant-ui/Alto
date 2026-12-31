@@ -570,17 +570,22 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     scrollBack(d.scroll);
   });
   // The page's first contentful paint: the shell shows the frame then rather than waiting on slow subresources at
-  // window.load. Sent only once DOMContentLoaded has run so startup module scripts calling alto.delayShow() queue
-  // their alto:hold message first (workers/dashboard/src/runtime/sandbox/sandbox.ts launch).
+  // window.load. Sent only once DOMContentLoaded has run so startup module and deferred scripts calling
+  // alto.delayShow() queue their alto:hold message first (workers/dashboard/src/runtime/sandbox/sandbox.ts launch), in
+  // a frame in view a second after the paint at the latest. "interactive" isn't enough: they run in that state. Each
+  // wait adds a listener of its own, which runs after those the page added before, so a hold taken in one of them
+  // counts too; a promise would settle ahead of them. A page that stops its own loading never fires the event: it goes
+  // straight to "complete".
+  let started = false;
   const afterDomReady = (fn: () => void) => {
-    if (document.readyState === "loading") window.addEventListener("DOMContentLoaded", fn, { once: true });
-    else fn();
+    if (started || document.readyState === "complete") fn();
+    else window.addEventListener("DOMContentLoaded", fn, { once: true });
   };
-  // Where the shell keeps the frame out of sight till then (alto:unseen), the word waits until those scripts have run,
-  // which "interactive" doesn't say, and then goes `later` twice, a frame's time each: for a hold taken in the first
-  // render they ask for, or in its effects (React's come after DOMContentLoaded).
+  afterDomReady(() => (started = true));
+  // Where the shell keeps the frame out of sight till then (alto:unseen), the word then goes `later` twice, a frame's
+  // time each: for a hold taken in the first render those scripts ask for, or in its effects (React's come after
+  // DOMContentLoaded).
   let unseen = false;
-  const started = new Promise<void>((done) => window.addEventListener("DOMContentLoaded", () => done(), { once: true }));
   const later = (then: () => void) => window.setTimeout(then, 16);
   const reportsPaint = globalThis.PerformanceObserver?.supportedEntryTypes?.includes("paint");
   let paintSent = false;
@@ -594,8 +599,11 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       const paints = new PerformanceObserver((list) => {
         if (!list.getEntries().some((e) => e.name === "first-contentful-paint")) return;
         paints.disconnect();
-        if (unseen) void started.then(() => later(() => later(painted)));
-        else afterDomReady(painted);
+        afterDomReady(unseen ? () => later(() => later(painted)) : painted);
+        // The event waits for every such script, also one whose server hangs, and Firefox never fires it after
+        // document.open(). A second is enough for 1.5 MB of the app's own: that has run 0.1 to 0.3 s after the paint on
+        // a laptop, and within 0.5 s in Chrome slowed down six times, like a slow phone. A hold taken later is missed.
+        if (!unseen) window.setTimeout(painted, 1000);
       });
       paints.observe({ type: "paint", buffered: true });
     } catch {
@@ -653,7 +661,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     const d = e.data as { type?: unknown; load?: unknown } | null;
     if (unseen || wrongParent(e) || d?.type !== "alto:unseen" || (!reportsPaint && innerWidth)) return;
     unseen = true;
-    void started.then(() => lookForContent(later));
+    lookForContent(later);
     if (d.load !== true) return;
     const loaded = () => later(() => later(() => post({ type: "alto:painted" })));
     if (document.readyState === "complete") loaded();

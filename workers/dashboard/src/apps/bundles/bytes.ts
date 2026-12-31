@@ -1,6 +1,7 @@
 import type { InstalledApp } from "../records/model";
 import { bundleHash, bytesHash } from "../../../../../packages/app-bundle/src/swbn/verify";
 import { isSigned, parseSignedBundle, verifySignatures } from "../../../../../packages/app-bundle/src/swbn/integrity";
+import { BundleRangeError } from "../../../../../packages/app-bundle/src/swbn/range";
 import { limited } from "../../platform/cloud/answer-limit";
 import { noAnswer } from "../../platform/cloud/refusal";
 import { hostSilent } from "../../../../../packages/shell/src/read-hosted";
@@ -54,10 +55,14 @@ export function appBytes(app: Pick<InstalledApp, "bundleId" | "bundleUrl" | "bun
 export async function fetchBundle(url: string): Promise<ArrayBuffer> {
   // As long as it comes: a large one takes its time on a slow line, a host that says nothing doesn't get it.
   return limited("log", hostSilent, async (signal, heard) => {
-    const res = await fetch(url, { signal });
+    // Out of reach is an outage too, as hostSilent is; fetch's own words differ by browser.
+    const lost = (e: unknown): never => {
+      throw e instanceof TypeError ? new BundleRangeError(noAnswer("repeatable", new URL(url, location.href).host), "fetch", { cause: e }) : e;
+    };
+    const res = await fetch(url, { signal }).catch(lost);
     if (!res.ok) throw new Error(`Fetch failed: ${res.status} ${res.statusText}`);
     heard();
     const counted = res.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform: (part, to) => (heard(), to.enqueue(part)) }));
-    return new Response(counted).arrayBuffer();
+    return new Response(counted).arrayBuffer().catch(lost);
   });
 }

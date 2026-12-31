@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Membership } from "../auth/auth";
 import { Directory as HandleDirectory, type About, type Holder, type Standing } from "./handles";
-import { DiscordLinks } from "../../integrations/discord";
+import { discordAccess, DiscordLinks, type DiscordAccess } from "../../integrations/discord";
 import { Closings, type Closing } from "./closing";
 import { AdminChanges, type AdminChange } from "./admin-changes";
 import { HandleError } from "../../../../packages/protocol/src/handles";
@@ -112,6 +112,16 @@ export class Directory extends DurableObject<Env> {
     return this.#dir.userByEmail(email);
   }
   // The Discord gate's links and flows (discord.ts).
+  /** The looks under way, by person. */
+  #discordLooks = new Map<string, Promise<DiscordAccess>>();
+  discordAccess(user: string, pressed = false): Promise<DiscordAccess> {
+    let look = this.#discordLooks.get(user);
+    if (!look) {
+      look = discordAccess(this, this.env, user, log, pressed).finally(() => this.#discordLooks.delete(user));
+      this.#discordLooks.set(user, look);
+    }
+    return look;
+  }
   discordLinkOf(user: string) {
     return this.#discord.linkOf(user);
   }

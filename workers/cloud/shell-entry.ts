@@ -17,7 +17,7 @@ import { DISCORD_GATE, DISCORD_GATE_LISTED, discordAccess, discordBegin, discord
 import { liveFileRoute } from "./files/live/livefile";
 import { relayRoute } from "./agents/relay/relay";
 import { RESTORING } from "./identity/recovery/restore";
-import { cutAnswer, isRestart, toRunner, toWebhook } from "./runtime/runner/runner-reset";
+import { cutAnswer, isOldObject, isRestart, toRunner, toWebhook } from "./runtime/runner/runner-reset";
 import { leaving, objectBody, readJson, readRequestCapped } from "./platform/bodies";
 import { aiRoute } from "./ai/routes";
 import { pickHolder } from "./roles";
@@ -286,7 +286,11 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
 
   async #discordAccess(user: string, pressed = false): Promise<DiscordAccess> {
     if ((discordSeen.get(user) ?? 0) > Date.now()) return "member";
-    const access = await discordAccess(this.#discordStore(), this.env, user, log, pressed);
+    const access: DiscordAccess = await this.ctx.exports.Directory.getByName("all").discordAccess(user, pressed).catch((e: unknown) => {
+      // A Directory a deploy behind, or cut off by one: asked from here.
+      if (!isOldObject(e) && !isRestart(e)) throw e;
+      return discordAccess(this.#discordStore(), this.env, user, log, pressed);
+    });
     if (access !== "member") discordSeen.delete(user);
     else {
       if (discordSeen.size >= 10_000) discordSeen.clear();

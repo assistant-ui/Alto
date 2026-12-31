@@ -106,6 +106,11 @@ const ALTO = {
      waiting from the draw before would look for it too early. */
   useLayoutEffect(`,
     ],
+    // At the end of the page nothing moves or is drawn: the caret kept for that draw would go there at a later key, typed elsewhere.
+    [
+      "      move(index, event.key === 'ArrowUp' ? -1 : 1);\n",
+      "      const by = event.key === 'ArrowUp' ? -1 : 1;\n      if (!blocks[index + by]) return;\n      move(index, by);\n",
+    ],
     // Enter replaces a selection inside one block. Keep Base's single cut when the selection extends outside it.
     ["import { DocEditable, placeCaret }", "import { caretIn, DocEditable, placeCaret }"],
     [
