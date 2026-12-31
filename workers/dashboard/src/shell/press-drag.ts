@@ -34,8 +34,8 @@ interface Steps<P extends Press> {
 /**
  * The press-hold-drag rule the tab strip (useReorder), the cards of all tabs (AllTabs) and Home's icons (useHomeDrag) share: a mouse drag starts after a
  * few pixels; a touch has to hold still for LIFT_MS first, so a swipe still scrolls and a tap still opens; once an item
- * is up, a moving finger drags it instead of scrolling; and the click that ends a lift or a drag doesn't open it. Each
- * caller keeps its own placing and moving (`steps`), and its own fields on the press (`make`).
+ * is up, a moving finger drags it instead of scrolling; and the click that ends a lift, a drag or a press for a menu
+ * doesn't open it. Each caller keeps its own placing and moving (`steps`), and its own fields on the press (`make`).
  */
 export function pressDrag<P extends Press>(steps: Steps<P>, make: (press: Press) => P) {
   let press: P | null = null;
@@ -78,8 +78,12 @@ export function pressDrag<P extends Press>(steps: Steps<P>, make: (press: Press)
     if (press && e.pointerId === press.pointerId) finish(true);
   }
 
-  /** A mouse press that asks for a menu drags nothing: a Mac's Control-click, which is button 0 as a plain one is. */
+  /**
+   * A mouse press that asks for a menu drags nothing: a Mac's Control-click, which is button 0 as a plain one is. It opens
+   * nothing either: Safari ends it with a click, which can come before the menu is up.
+   */
   function onMenu() {
+    suppressClick = true;
     finish(false);
   }
 
@@ -120,7 +124,7 @@ export function pressDrag<P extends Press>(steps: Steps<P>, make: (press: Press)
       if (touch) p.timer = window.setTimeout(lift, LIFT_MS);
       listen(true, p);
     },
-    /** True once for a click that ends a lift or a drag; skip opening. A keyboard click (`detail` 0) never ends one. */
+    /** True once for a click that ends a lift, a drag or a press for a menu; skip opening. A keyboard click (`detail` 0) never ends one. */
     consumeClick(detail = 1) {
       const v = suppressClick && detail !== 0;
       suppressClick = false;
