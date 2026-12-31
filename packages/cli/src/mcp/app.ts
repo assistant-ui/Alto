@@ -134,7 +134,9 @@ export type SpanOptions = {
   headers?: (file: McpFile) => Record<string, string>;
   /** How a file's requests go out, in place of the sign-in here and `headers` (connect's `send`). */
   send?: (file: McpFile) => typeof fetch;
-  /** A result's file, written but not yet in its place: refused (a message why) when its bytes' SHA-256 isn't the one expected. */
+  /**
+   * A result's file, written but not yet in its place: refused (a message why) when its bytes' SHA-256
+   * (base64url, as a device signs it) isn't the one expected. */
   checkFile?: (meta: Record<string, unknown> | undefined, sha256: string) => Promise<string | undefined>;
   /** What to do about a refusal of this code, for one that doesn't say (`next`). */
   hint?: (code: string) => string | undefined;
@@ -404,7 +406,7 @@ async function writeFiles(result: Result, from: McpFile, args: Record<string, un
         });
         await pipeline(Readable.fromWeb(res.body.pipeThrough(counted) as never), createWriteStream(partial));
       }
-      const refused = await o.checkFile?.(meta, hash.digest("hex"));
+      const refused = await o.checkFile?.(meta, hash.digest("base64url"));
       if (refused) return { content: [{ type: "text", text: refused }], isError: true, _meta: { "toolport/error": "execution_failed" } };
       renameSync(partial, path);
     } finally {

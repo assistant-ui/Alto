@@ -16,6 +16,8 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 - `alto board install` and `alto board dev-server` are gone: `alto setup --codex` and `alto setup --antigravity` install
   the plugins.
 - Messages can't be forwarded to an agent any more, as in Inbox.
+- `alto inbox attachment get` saves the files on your owner's signed messages again: it refused each as changed. It also
+  saves files over 1 MB again, and says when no signed message vouches for one.
 - A write whose answer was lost, because an inbox restarted or the line broke, is sent again and done once.
 - `alto inbox reply` is the inboxes' own command now. A message's id is found in every inbox, however old it is, and the
   reply goes to that one alone. `--reply-to` names the message a reply on a task answers.

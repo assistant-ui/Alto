@@ -146,7 +146,7 @@ function unbeaten(argv: readonly string[]): string | undefined {
 
 /**
  * Whether a command line is the module's whatever the Board's files serve: one of its own commands (LOCAL: hook,
- * stream, session, thread, …; but `attachment get`, a tool now, without --temp), `add --message` (addFromSession), help.
+ * stream, session, thread, attachment get, …), `add --message` (addFromSession), help.
  * Told from the words alone, so those commands never touch the network to be routed.
  */
 function moduleOnly(argv: readonly string[]): boolean {
@@ -155,8 +155,7 @@ function moduleOnly(argv: readonly string[]): boolean {
   if (!first || first.startsWith("-")) return false;
   if (first === "session" && second && SESSION_TOOLS.has(second)) return false;
   if (first === "agent" && second && AGENT_TOOLS.has(second)) return false;
-  if (LOCAL.has(first)) return !(first === "attachment" && second === "get") || argv.includes("--temp");
-  return first === "add" && argv.some((a) => a === "--message" || a.startsWith("--message="));
+  return LOCAL.has(first) || (first === "add" && argv.some((a) => a === "--message" || a.startsWith("--message=")));
 }
 
 const FOOTER = "\nOn this machine too: alto board help lists every command, the ones that aren't tools yet (stream, hook, session, thread, triage, agent, …) with them.";
