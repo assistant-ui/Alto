@@ -74,7 +74,7 @@ async function writable(host: string): Promise<AgentbaseHostView> {
   const h = (await listHosts()).find((x) => x.id === host);
   if (!h) throw new CallError("offline", "This host isn't connected to Alto any more.");
   if (!h.online) throw new CallError("offline", `${h.name} is offline.`);
-  if (!h.hello?.signs || !h.hello.ids) throw new CallError("needs-update", `${h.name} can't be written to from here yet. Update Alto's program on it.`);
+  if (!h.hello?.ids) throw new CallError("needs-update", `${h.name} can't be written to from here yet. Update Alto's program on it.`);
   return h;
 }
 /** How a person puts this browser on a computer's list, which only they can, there: never the code itself, which Alto's Agents page alone shows. */
@@ -211,7 +211,7 @@ async function command(host: string, thread: unknown, what: Extract<Own, { event
   const mayWrite = (h: AgentbaseHostView, s: HostSessionView) => !!h.hello?.devices?.includes(kid) || s.writer === key;
   // As this page knows it, with no request, where it can be; else as it is now, so that every no is of now.
   const fits = (h: AgentbaseHostView) => {
-    const s = h.online && h.hello?.signs && h.hello.ids ? sessionOf(h) : undefined;
+    const s = h.online && h.hello?.ids ? sessionOf(h) : undefined;
     return !!s && mayWrite(h, s);
   };
   const h = knownHosts().find((one) => one.id === host && fits(one)) ?? (await writable(host));

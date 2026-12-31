@@ -3,7 +3,7 @@
 // agent's tools and events. Or a session whose agent runs on one of their hosts:
 // the hosts strip shows each, and its page shows the agent's log live (AgentTranscript), with a composer for the
 // person's messages and the channel the agent hears (the session's events, or some open files'). A host is a Mac running
-// Alto (harness-sdk's alto-desktop app) or Agentbase (its agentbase-desktop app). GetMacApp offers Alto once it is out.
+// Alto (harness-sdk's alto-desktop app) or a server with Alto Agent Host. GetMacApp offers Alto once it is out.
 import { openSettings } from "../shell/settings/open";
 import { stillHere } from "../shell/tabs/navigation/still-here";
 import { ALTO_INSTALL } from "../../../../packages/cli/src/connect.ts";
@@ -62,8 +62,7 @@ import {
   told,
   type Picked,
   addLine,
-  whereToAdd,
-  sendMessage,
+  WHERE_TO_ADD,
   setChannel,
   endedWhy,
   channelOf,
@@ -624,7 +623,7 @@ function OwnCode({ host, lead, where, shown, children }: { host: AgentbaseHostVi
   const line = addLine(host.hello, shown);
   return (
     <>
-      <p className="m-0">{lead} {line ? "Run this in a terminal on that host:" : (where ?? `${whereToAdd(host.hello)}, and type this code:`)}</p>
+      <p className="m-0">{lead} {line ? "Run this in a terminal on that host:" : (where ?? `${WHERE_TO_ADD}, and type this code:`)}</p>
       <p className={`my-1 font-mono ${line ? "select-all [overflow-wrap:anywhere]" : "select-text text-[length:18px]"}`}>{line ?? shown}</p>
       <p className="m-0 text-muted-foreground">{children} {CODE_WARNING}</p>
     </>
@@ -732,7 +731,7 @@ function CodeToCompare({ id, host }: { id: string; host: AgentbaseHostView }) {
             <OwnCode host={host} lead="A yes is for this start alone." shown={code.shown}>Then this browser starts agents in the folders you allowed there without asking.</OwnCode>
           </div>
         ) : (
-          <p className="mt-1 mb-0 text-muted-foreground">A yes is for this start alone. {whereToAdd(host.hello)}, and type this code: then this browser starts agents in the folders you allowed there without asking. {CODE_WARNING}</p>
+          <p className="mt-1 mb-0 text-muted-foreground">A yes is for this start alone. {WHERE_TO_ADD}, and type this code: then this browser starts agents in the folders you allowed there without asking. {CODE_WARNING}</p>
         ))}
     </div>
   );
@@ -845,7 +844,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
   const apps = useAppsByDid();
   /** Why opening a file or connection failed: shown under the list, next to what it is about. */
   const [fileError, setFileError] = useState<string>();
-  /** `ids`: what the person picked, which its agent's computer is told signed, when it takes nothing else. */
+  /** `ids`: what the person picked, which its agent's computer is told, signed. */
   const openWith = (f: () => Promise<AgentSessionView>, picked: Picked) => {
     setOpening(false);
     setFileError(undefined);
@@ -853,7 +852,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
       .then(async (v) => {
         show(v);
         // After what its computer is still being told: a file closed and opened again is open.
-        if (signs) await told(id).then(() => signOpened(signs, v, picked));
+        if (agentOn) await told(id).then(() => signOpened(agentOn, v, picked));
       })
       .catch((e: Error) => setFileError(e.message));
   };
@@ -883,7 +882,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
   const goFromHere = useGoFromHere();
   const { now: agentbase } = useRead(listHosts, (hosts) => placements(hosts).get(id)?.session.state === "starting");
   const onHost = where ? undefined : placements(agentbase).get(id);
-  const signs = onHost?.host.hello?.signs ? { id, host: onHost.host.id } : undefined;
+  const agentOn = onHost && { id, host: onHost.host.id };
   useEffect(() => {
     let dead = false;
     // The session (with its log's count) and, while the log is open, its rows refresh together.
@@ -1022,7 +1021,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
             {fileError}
           </p>
         )}
-        {signs && !ended && <RefusedOpens on={signs} host={onHost!.host} files={s.files} />}
+        {agentOn && !ended && <RefusedOpens on={agentOn} host={onHost!.host} files={s.files} />}
         {other && !ended && !other.session.agents.some((a) => a.connected) && (
           <p className={agentsHint} data-other>
             No agent is connected {inPlace(other.where)} yet, so none can use what is open there. <Link className="text-inherit" to={sessionPath(other)}>Connect one</Link>
@@ -1184,7 +1183,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
             <AgentTranscript id={id} />
           </Suspense>
           {onHost && !ended && <AgentChannel s={s} other={other} onChange={(aliases) => act(() => setChannel(id, aliases))} />}
-          {onHost && !ended && (signs ? <SignedComposer on={signs} host={onHost.host} session={onHost.session} /> : <Composer id={id} />)}
+          {onHost && !ended && <SignedComposer on={{ id, host: onHost.host.id }} host={onHost.host} session={onHost.session} />}
         </section>
           ) : (
             <>
@@ -1388,47 +1387,6 @@ function useWords(session: string) {
     setText((was) => (was === words ? "" : was));
   };
   return { text, setText, sent, readOnly: key === undefined };
-}
-
-/** Words to a host session's agent: they reach it through its channel (session.message), as it works or once it is idle. */
-function Composer({ id }: { id: string }) {
-  const { text, setText, sent: wordsSent, readOnly } = useWords(id);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const send = async (e?: FormEvent) => {
-    e?.preventDefault();
-    if (!text.trim() || busy) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      await sendMessage(id, text);
-      wordsSent(text);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-    setBusy(false);
-  };
-  return (
-    <form className={`${agentsStart} agents-composer`} onSubmit={send}>
-      <textarea
-        aria-label="Message to the agent"
-        placeholder="Message the agent"
-        value={text}
-        readOnly={readOnly}
-        rows={2}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !composing(e) && !commitFirst(e)) void send(e);
-        }}
-      />
-      <div className={agentsNew}>
-        <Button icon="arrow-up-02" type="submit" disabled={busy || !text.trim()}>
-          Send
-        </Button>
-      </div>
-      {error && <p className={agentsError} role="alert">{error}</p>}
-    </form>
-  );
 }
 
 /** What became of a message, for the person. Alto passes the answer on, and could say so of one it kept. */

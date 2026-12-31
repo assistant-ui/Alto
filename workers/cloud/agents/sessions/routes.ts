@@ -62,7 +62,6 @@
 //                                           the folder and as the agent of the session that ended in it. Always signed
 //   GET    /agents/<id>/trace?after=<seq>   { rows, more }: its agent's log, the chunks after `after`, to fold here
 //   POST   /agents/<id>/end                 also stops its agent on its host
-//   POST   /agents/<id>/messages { text }   the person's words to its agent: session.message, which its channel carries
 //   PATCH  /agents/<id> { channel }         what its agent's channel carries: open files' aliases (or one), or null for every file's
 // A session on a host starts with agents opening files off. Starting one, every change to one (ending it, messages,
 // files, grants) and removing a host take the person's browser session: a CLI's device login (/cli/agents), which any
@@ -75,7 +74,7 @@ import { log } from "../../platform/log";
 import { formatSecret } from "../../identity/oauth/oauth";
 import { DESKTOP_APP } from "../../../../packages/protocol/src/cloud-headers";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
-import { MESSAGE_MAX, MAX_FILES, SESSION_APP, SESSION_ID, filesBeside, pairOf, sessionPath, startAsSent, appsOn } from "./protocol";
+import { MAX_FILES, SESSION_APP, SESSION_ID, filesBeside, pairOf, sessionPath, startAsSent, appsOn } from "./protocol";
 import { fileToOpen, type FileAsk } from "./open-file";
 import { askBeside } from "./agent-session";
 import { lineRoute } from "./assistant-line";
@@ -316,7 +315,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     if (!ended) return fail("no-session", "No such session.", 404);
     return json({ ended: true });
   }
-  // What a person sends an agent on a computer that takes it signed alone (agentbase.ts Hello.signs).
+  // What a person sends an agent, signed: its computer takes nothing else (agentbase.ts Hello.signs).
   if (rest === "/commands") {
     if (cli) return browserOnly();
     const placed = await exports.AgentTrace.getByName(id).placement(user);
@@ -351,20 +350,6 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     const counted = await exports.AgentbaseHost.getByName(placed.host).approve(user, id, said);
     if (counted === undefined) return fail("no-answer", "The server didn't answer. Look at the session's page.", 504);
     return json({ counted });
-  }
-  if (rest === "/messages" && request.method === "POST") {
-    // Unsigned words reach no agent that takes signed ones alone, and none that no computer of theirs checks.
-    const placed = await exports.AgentTrace.getByName(id).placement(user);
-    const view = placed && (await exports.AgentbaseHost.getByName(placed.host).view(user));
-    if (!placed) return fail("no-computer", "Alto passes messages only to an agent on a host of yours.", 409);
-    if (view?.hello?.signs) return fail("unsigned", "This host takes only what your browser signs. Reload Alto, then send it again.", 409);
-    const body = (await jsonBody(request)) as { text?: unknown } | null;
-    const text = typeof body?.text === "string" ? body.text.trim() : "";
-    if (!text || text.length > MESSAGE_MAX) return fail("bad-request", `Send { text }: 1 to ${MESSAGE_MAX} characters.`, 400);
-    // The session object may run the build before messages for a few minutes after a deploy.
-    const sent = await stub.message(user, text).catch(() => undefined);
-    if (sent === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
-    return sent ? json({ sent: true }) : fail("no-session", "No such session, or it ended.", 404);
   }
   if (rest === "/trace" && request.method === "GET") {
     const after = Number(new URL(request.url).searchParams.get("after") ?? 0);
