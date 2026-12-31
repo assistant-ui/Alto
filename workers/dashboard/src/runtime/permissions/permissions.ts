@@ -144,12 +144,12 @@ const KEY = "permissions";
  * through the outbox (src/runtime/permissions/grant-outbox.ts), so a change on one device holds on every other. This device's copy is
  * used signed out; what was made signed out moves into the outbox at the next sign-in (moveSignedOutGrants).
  */
-export const inAccount = (cap: Capability): cap is AccountCap => isCapability(cap) && PERMISSIONS[cap].kept === "account";
+const inAccount = (cap: Capability): cap is AccountCap => isCapability(cap) && PERMISSIONS[cap].kept === "account";
 
 const ACCOUNT_CAPS = (Object.keys(CAPABILITIES) as Capability[]).filter(inAccount);
 
 /** This device's grants, as it keeps them (all of them signed out; signed in, the ones the account doesn't hold). */
-export async function deviceGrants(): Promise<Record<string, Kept>> {
+async function deviceGrants(): Promise<Record<string, Kept>> {
   return ((await req((await store("readonly", META)).get(KEY))) as Record<string, Kept> | undefined) ?? {};
 }
 
@@ -263,7 +263,7 @@ const SCOPES_KEY = "permission-scopes";
 export type GrantedScopes = Record<string, Partial<Record<ProviderCapability, string[]>>>;
 
 /** This device's scopes, by app and provider. */
-export async function deviceScopes(): Promise<GrantedScopes> {
+async function deviceScopes(): Promise<GrantedScopes> {
   return ((await req((await store("readonly", META)).get(SCOPES_KEY))) as GrantedScopes | undefined) ?? {};
 }
 
@@ -380,7 +380,7 @@ export async function moveSignedOutGrants(userId: string): Promise<void> {
 }
 
 /** Drops one of this device's AI or provider grants (with its scopes, and AI's limit): the account holds it now. */
-export async function clearDeviceGrant(did: string, cap: Capability): Promise<void> {
+async function clearDeviceGrant(did: string, cap: Capability): Promise<void> {
   await setDeviceGrant(did, cap, undefined, Date.now());
   if (cap === "ai") await clearLimit(did);
 }

@@ -3,6 +3,7 @@ import { alto, type IndexedFile } from "@alto-os/sdk";
 import { Button, cn } from "alto-ui";
 import { nameParts } from "alto-ui/file-kinds";
 import { dropMoves, sharedHow } from "alto-ui/files";
+import { firstLetter } from "alto-ui/first-letter";
 import { Cloud, Ellipsis, Folder, Monitor, Server, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { getShown, openMenu, run, selectEntry, setOver, type Item } from "./state";
@@ -54,7 +55,7 @@ export function AppIcon({ name, icon }: { name: string; icon?: string }) {
   if (icon) return <img className={cn(ICON, "rounded-md object-cover group-data-[layout=grid]/pane:rounded-surface")} src={icon} alt="" />;
   return (
     <span aria-hidden className={cn(ICON, "grid place-items-center rounded-md bg-muted-foreground text-11 text-background group-data-[layout=grid]/pane:rounded-surface group-data-[layout=grid]/pane:text-xl")}>
-      {name.slice(0, 1).toUpperCase()}
+      {firstLetter(name)}
     </span>
   );
 }

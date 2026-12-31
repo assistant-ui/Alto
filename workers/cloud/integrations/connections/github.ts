@@ -238,8 +238,11 @@ async function tokenCall(app: OAuthApp, form: Record<string, string>, unanswered
       method: "POST",
       headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded", "user-agent": "Alto" },
       body: new URLSearchParams({ client_id: app.clientId, client_secret: app.clientSecret, ...form }),
+      // Never on to where a redirect points: it would get the body, and such an answer is none.
+      redirect: "manual",
       signal: AbortSignal.timeout(SIGN_IN_MS),
     });
+    if (res.status >= 300 && res.status < 400) throw new Error("redirected");
     text = await res.text();
   } catch {
     throw refusal("unavailable", unanswered);
@@ -272,6 +275,7 @@ async function revokeGrant(app: OAuthApp, access: string, signal: AbortSignal): 
       "user-agent": "Alto",
     },
     body: JSON.stringify({ access_token: access }),
+    redirect: "manual",
     signal,
   }).catch(() => undefined);
   if (!res) return "unreachable";
@@ -279,11 +283,17 @@ async function revokeGrant(app: OAuthApp, access: string, signal: AbortSignal): 
   return res.status === 204 ? undefined : `status ${res.status}`;
 }
 
-/** Who the token signs in as: their login, id and avatar (never an email). */
+/**
+ * Who the token signs in as: their login, id and avatar (never an email). Throws "reconnect" when GitHub refuses the
+ * token, "unavailable" when it can't say.
+ */
 async function whoIs(_app: OAuthApp, access: string): Promise<{ login: string; id: number; avatar?: string }> {
   const headers = withCredential(new URL(`${GITHUB_API}/user`), HOSTS, outgoingHeaders({}), access);
-  const res = await fetch(`${GITHUB_API}/user`, { headers, signal: AbortSignal.timeout(SIGN_IN_MS) }).catch(() => undefined);
-  if (!res?.ok) throw refusal(res?.status === 401 ? "reconnect" : "unavailable");
+  const res = await fetch(`${GITHUB_API}/user`, { headers, redirect: "manual", signal: AbortSignal.timeout(SIGN_IN_MS) }).catch(() => undefined);
+  if (!res?.ok) {
+    await res?.body?.cancel().catch(() => {});
+    throw refusal(res?.status === 401 ? "reconnect" : "unavailable");
+  }
   const u = (await res.json().catch(() => null)) as { login?: unknown; id?: unknown; avatar_url?: unknown } | null;
   if (typeof u?.login !== "string" || typeof u.id !== "number") throw refusal("unavailable");
   return { login: u.login, id: u.id, ...(typeof u.avatar_url === "string" && u.avatar_url.startsWith("https://") ? { avatar: u.avatar_url } : {}) };
@@ -329,6 +339,16 @@ function githubSession(store: SessionStore, env: ProviderEnv): ProviderSession |
     if (store.row("token") !== row) return access();
     return (await renewed(t, row)).access;
   };
+  /**
+   * Whether a call's 401 means the sign-in is over: GitHub's /user refuses its `token` too, and nothing newer is kept in
+   * place of `row`. A renewal ends the token before it at GitHub, so one under way is waited for. Not while GitHub can't
+   * say: forgetting a sign-in can't be undone.
+   */
+  const signInOver = async (token: string, row: string | undefined): Promise<boolean> => {
+    const refused = await whoIs(app, token).then(() => false, (e: unknown) => e instanceof Refusal && e.code === "reconnect");
+    if (refused) await refreshing?.catch(() => {});
+    return refused && [row, undefined].includes(store.row("token"));
+  };
   return {
     async start(redirectUri) {
       const state = randomId(24);
@@ -350,7 +370,9 @@ function githubSession(store: SessionStore, env: ProviderEnv): ProviderSession |
       return { login: who.login, id: who.id, ...(who.avatar ? { avatar: who.avatar } : {}) };
     },
     async send(req) {
-      const headers = withCredential(req.url, HOSTS, req.headers, await access());
+      const token = await access();
+      const row = store.row("token");
+      const headers = withCredential(req.url, HOSTS, req.headers, token);
       let res: Response;
       try {
         // The request's own path, at GitHub's API.
@@ -358,8 +380,9 @@ function githubSession(store: SessionStore, env: ProviderEnv): ProviderSession |
       } catch {
         throw noAnswer(req.method);
       }
-      // GitHub's 401 means the sign-in is gone: the user connects again.
-      if (res.status === 401) {
+      // An endpoint that takes only a GitHub App's own token answers a good sign-in with 401 too: the app gets that, as any
+      // answer. When the sign-in is over, the user connects again.
+      if (res.status === 401 && (await signInOver(token, row))) {
         await res.body?.cancel().catch(() => {});
         throw refuse("reconnect");
       }

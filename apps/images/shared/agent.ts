@@ -10,7 +10,17 @@ type Pair = [number, number];
 const SHARE = { type: "number", minimum: 0, maximum: 1 } as const;
 const TONE = { type: "integer", minimum: -100, maximum: 100 } as const;
 const COLORS = `${Object.keys(INKS).join(", ")}, or #rrggbb`;
+const BRUSH = { type: "number", minimum: 0.001, maximum: 1 } as const;
 const POINTS = { type: "array", minItems: 1, maxItems: 2000, items: { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } } } as const;
+
+/** Refuses a number outside of the range its schema gives it, which toolport doesn't check: a brush of 5 would be five pictures wide. */
+function check(schema: object, sent: object, of = "") {
+  for (const [name, n] of Object.entries(sent)) {
+    const { minimum, maximum = Infinity } = (schema as Record<string, { minimum?: number; maximum?: number } | undefined>)[name] ?? {};
+    // To four places, as agents are told them: 1 - 0.7 - 0.3 is a little under 0.
+    if (minimum !== undefined && n !== null && !(share(n) >= minimum && share(n) <= maximum)) throw new Error(`${of}${name} is ${maximum === Infinity ? `at least ${minimum}` : `from ${minimum} to ${maximum}`}, not ${n}.`);
+  }
+}
 
 export const WHERE = "Places and sizes are shares of the picture as it shows now, 0 to 1 from its top left corner.";
 export const EDIT = {
@@ -19,7 +29,7 @@ export const EDIT = {
     type: "object",
     properties: {
       original: { type: "boolean", description: "True: first back to the original, without crop, turn, size, colors or a background taken away." },
-      crop: { type: ["object", "null"] as string[], description: "The part to keep. null: all of the picture again.", properties: { x: SHARE, y: SHARE, width: SHARE, height: SHARE }, required: ["x", "y", "width", "height"] },
+      crop: { type: ["object", "null"] as string[], description: "The part to keep. null: all of the picture again.", properties: { x: SHARE, y: SHARE, width: SHARE, height: SHARE }, required: ["x", "y", "width", "height"], additionalProperties: false },
       turn: { type: "integer", enum: [90, 180, 270], description: "To the right, in degrees." },
       flip: { type: "string", enum: ["sideways", "down"] },
       width: { type: "integer", minimum: 1, description: "In pixels. With only one of width and height the other follows." },
@@ -33,17 +43,20 @@ export const EDIT = {
       inside: { type: "boolean", description: "With background remove: also where the subject closes around it, as in a ring or an o." },
       behind: { type: ["string", "null"] as string[], description: `A color under what is see-through: ${COLORS}. null for none.` },
     },
+    additionalProperties: false,
   },
 } as const;
 export type EditAsk = { original?: boolean; crop?: { x: number; y: number; width: number; height: number } | null; turn?: 90 | 180 | 270; flip?: "sideways" | "down"; width?: number; height?: number; background?: "keep" | "remove"; reach?: number; inside?: boolean; behind?: string | null } & Partial<Color>;
 
 /** What an edit changes of the look. */
 export function editOf(ask: EditAsk, { look: now, full }: Picture): Partial<Look> {
+  check(EDIT.schema.properties, ask);
   let look = ask.original ? PLAIN : now;
   if (ask.crop === null) look = { ...look, ...placed(look, full, { crop: null }) };
   else if (ask.crop) {
     const { size, matrix } = measure(look, full);
     const { x, y, width, height } = ask.crop;
+    check(EDIT.schema.properties.crop.properties, { x, y, width, height }, "crop.");
     look = { ...look, ...placed(look, full, { crop: backTo(matrix, { x: x * size.w, y: y * size.h, w: width * size.w, h: height * size.h }) }) };
   }
   if (ask.turn) look = { ...look, ...placed(look, full, turned(look, (ask.turn / 90) as 1 | 2 | 3)) };
@@ -81,10 +94,12 @@ export const DRAW = {
             text: { type: "string", description: "Only for text: the words." },
           },
           required: ["kind", "points"],
+          additionalProperties: false,
         },
       },
     },
     required: ["marks"],
+    additionalProperties: false,
   },
 } as const;
 export type DrawAsk = { kind: Mark["kind"]; points: Pair[]; color?: string; size?: number; text?: string };
@@ -93,27 +108,35 @@ const back = (points: Pair[], { look, full }: Picture) => {
   const to = inverse(matrix);
   return { points: points.flatMap(([x, y]) => at(to, x * size.w, y * size.h)), long: (share: number) => (share * size.w) / scaleOf(matrix) };
 };
-export function drawnOf({ kind, points, color = "red", size, text }: DrawAsk, picture: Picture, id: string): Mark {
+export function drawnOf({ kind, points, color = "red", size = kind === "text" ? 0.045 : 0.005, text }: DrawAsk, picture: Picture, id: string): Mark {
+  if (kind !== "text" && text?.trim()) throw new Error(`A mark of kind ${kind} has no words, and nothing was drawn. Send its text as a mark of its own, of kind text.`);
   const { points: to, long } = back(points, picture);
-  return { id, kind, color, size: Math.max(0.5, long(size ?? (kind === "text" ? 0.045 : 0.005))), points: to, ...(kind === "text" && { text: text ?? "" }) };
+  const { properties } = DRAW.schema.properties.marks.items;
+  // After a crop or a turn info can list a larger share than that: it is still no more than that of the original.
+  if (long(size) > properties.size.maximum * Math.max(picture.full.w, picture.full.h)) check(properties, { size });
+  return { id, kind, color, size: Math.max(0.5, long(size)), points: to, ...(kind === "text" && { text: text ?? "" }) };
 }
 
 export const TOUCH = {
   description: `Paints over a part of the picture with a round brush, along points. fill: takes a thing out and closes the picture over it, from what is around it: cover all of the thing, its shadow too, and little else. erase: see-through there. restore: the original back there. ${WHERE} Answers its id, which untouch takes.`,
   schema: {
     type: "object",
-    properties: { kind: { type: "string", enum: STROKES }, points: POINTS, size: { type: "number", minimum: 0.001, maximum: 1, description: "How wide the brush is, as a share of the picture's width." } },
+    properties: { kind: { type: "string", enum: STROKES }, points: POINTS, size: { ...BRUSH, description: "How wide the brush is, as a share of the picture's width." } },
     required: ["kind", "points", "size"],
+    additionalProperties: false,
   },
 } as const;
 export type TouchAsk = { kind: Stroke["kind"]; points: Pair[]; size: number };
 export function touchOf({ kind, points, size }: TouchAsk, picture: Picture, id: string): Stroke {
+  check(TOUCH.schema.properties, { size });
   const { points: to, long } = back(points, picture);
   return { id, kind, size: Math.max(0.5, long(size)), points: to };
 }
 
 export const PLACE = { x: SHARE, y: SHARE, width: { ...SHARE, description: "With height: it is about this part of the picture, not a point." }, height: SHARE } as const;
 export function placeIn({ x, y, width = 0, height = 0 }: { x: number; y: number; width?: number; height?: number }, { look, full }: Picture): Rect {
+  // After a crop comments can list an area that goes over the edges.
+  if (x > 1 || y > 1 || x + width < 0 || y + height < 0) check(PLACE, { x, y, width, height });
   const { size, matrix } = measure(look, full);
   return backTo(matrix, { x: x * size.w, y: y * size.h, w: width * size.w, h: height * size.h });
 }

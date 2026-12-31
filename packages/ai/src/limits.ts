@@ -86,9 +86,10 @@ export function parseLimit(v: unknown): SpendLimit | undefined {
 
 export const limitMicros = (limit: SpendLimit) => (limit === null ? Infinity : Math.round(limit * 1_000_000));
 
-/** "$5", "$2.50", "$0.004". */
+/** "$5", "$2.50", "$0.004", "<$0.001". */
 function formatUsd(dollars: number): string {
   if (dollars === 0) return "$0";
+  if (dollars < 0.001) return "<$0.001";
   if (dollars < 0.01) return `$${dollars.toFixed(3)}`;
   return Number.isInteger(dollars) ? `$${dollars}` : `$${dollars.toFixed(2)}`;
 }
@@ -101,6 +102,52 @@ export function formatLimit(limit: SpendLimit): string {
 
 /** Limits are per UTC day, on every path. */
 export const utcDay = () => new Date().toISOString().slice(0, 10);
+
+/** What each app spent on one UTC day, in micro-dollars, as a browser keeps it. */
+export interface DaySpend {
+  day: string;
+  apps: Record<string, number>;
+}
+
+const today = (s: DaySpend | undefined): Record<string, number> => (s?.day === utcDay() ? s.apps : {});
+const plus = (s: DaySpend | undefined, more: Record<string, number>): DaySpend => {
+  const apps = { ...today(s) };
+  for (const app in more) apps[app] = (apps[app] ?? 0) + more[app]!;
+  return { day: utcDay(), apps };
+};
+
+export type SpendCounter = ReturnType<typeof spendCounter>;
+
+/**
+ * What calls cost today that one store hasn't kept yet, on this page. One per store: what a store couldn't keep is
+ * written to that store alone.
+ */
+export function spendCounter() {
+  let unkept: DaySpend | undefined;
+  /** What each app spent today: what the browser `stored` (a DaySpend, if today's), and what no write has kept yet. */
+  const spent = (stored: unknown): DaySpend => plus(stored as DaySpend | undefined, today(unkept));
+  return {
+    spent,
+    /** Counts what a call of `app` cost, at once: it is part of `spent` whether or not a write keeps it. */
+    count(app: string, micros: number): void {
+      unkept = plus(unkept, { [app]: micros });
+    },
+    /** Whether spend of today waits for a write: whoever reads the store next tries one. */
+    waits: (): boolean => Object.values(today(unkept)).some((n) => n > 0),
+    /** Today's spend to write over `stored`, and `kept`, to call once the store holds it: what it carried waits no longer. */
+    toKeep(stored: unknown): { spend: DaySpend; kept: () => void } {
+      const was = unkept;
+      const carried = today(was);
+      return {
+        spend: spent(stored),
+        kept: () => {
+          // What was counted since stays, and so does all of a day that began since.
+          if (unkept && unkept.day === was?.day) for (const app in carried) unkept.apps[app]! -= carried[app]!;
+        },
+      };
+    },
+  };
+}
 
 /** Whether what an app spent today (micro-dollars) used up its limit. */
 export const limitUsedUp = (limit: SpendLimit, spent: number) => spent >= limitMicros(limit);

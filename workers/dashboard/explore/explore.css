@@ -148,7 +148,6 @@ main {
 
 /* The directory, in the design system's Explore layout: a head with search, then sections of catalog rows. */
 .ex-explore {
-  --ex-pad: var(--space-24);
   box-sizing: border-box;
   container-type: inline-size;
   display: flex;
@@ -204,6 +203,15 @@ main {
   font-size: 14px;
   line-height: 20px;
   font-weight: 500;
+}
+/* Cards beside each other at the page's foot, each half of it, and one under another where two don't fit. */
+.ex-foot {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: var(--space-16);
+}
+.ex-foot > * {
+  min-width: 0;
 }
 /* Apps under a heading, in rows as the kit's list row is, two across where there is room. */
 .ex-rows {
@@ -346,7 +354,6 @@ main {
 }
 @media (max-width: 360px) {
   .ex-explore {
-    --ex-pad: var(--space-16);
     padding-inline: var(--space-16);
   }
   /* The tabs closer together too: with their longest words (Spanish, French) the search button after them still fits. */

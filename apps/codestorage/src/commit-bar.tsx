@@ -6,8 +6,9 @@ import { OBJECT_MAX } from "../shared/git";
 import { tooBig } from "./there";
 import { Boundary } from "alto-ui/boundary";
 import { showMarks } from "alto-ui/hidden-marks";
+import { named } from "alto-ui/named";
 import { Avatar } from "./ui";
-import { askDiscard, changes, commit, committing, draftSoon, message, named, oneLine, readAuthor, setComposingIn, setMessage, there, undo } from "./changes";
+import { askDiscard, changes, commit, committing, draftSoon, message, oneLine, readAuthor, setComposingIn, setMessage, there, undo } from "./changes";
 import { openWeb } from "./clone-view";
 import { baseName, statusOf } from "./committed";
 import { download } from "./import-export";
@@ -43,7 +44,9 @@ export function CommitBar({ items }: { items: { path: string; status: Status }[]
   const email = useRef<HTMLInputElement>(null);
   const author = readAuthor();
   const asking = !author || editingAuthor;
-  const run = () => void commit(asking ? { name: name.current!, email: email.current! } : undefined);
+  /** The branch the button names: the page may be at another before this is drawn again. */
+  const on = branch;
+  const run = () => void commit(on, asking ? { name: name.current!, email: email.current! } : undefined);
   const enter = (e: React.KeyboardEvent) => {
     // Enter while an input method composes is its own.
     if (e.key === "Enter" && !composing(e) && !commitFirst(e)) {
@@ -137,7 +140,7 @@ export function CommitBar({ items }: { items: { path: string; status: Status }[]
               >
                 Discard
               </Button>
-              <Button size="lg" className="max-sm:flex-1" disabled={committing} onClick={run}>{showMarks(`Commit to ${branch}`)}</Button>
+              <Button size="lg" className="max-sm:flex-1" disabled={committing} onClick={run}>{showMarks(`Commit to ${on}`)}</Button>
             </span>
           </div>
         ) : (

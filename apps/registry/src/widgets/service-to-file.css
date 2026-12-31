@@ -24,14 +24,24 @@
   font-weight: 400;
   line-height: 40px;
 }
-.service-to-file h2 .text-swap {
-  color: var(--ink-3);
-  transition:
-    width 250ms var(--ease),
-    color 400ms ease-out;
+.service-to-file-words > small {
+  margin-bottom: 4px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 20px;
 }
-.service-to-file[data-file] h2 .text-swap {
+/* What it was is crossed out, and what it is comes after it. */
+.service-to-file h2 > s {
+  background: linear-gradient(currentColor, currentColor) 0 58% / calc(var(--out) * 100%) 2px no-repeat;
+  color: color-mix(in srgb, var(--ink), var(--ink-3) calc(var(--out) * 100%));
+  text-decoration: none;
+}
+.service-to-file h2 > b {
+  display: inline-block;
   color: var(--file);
+  font-weight: inherit;
+  opacity: var(--in);
+  translate: calc((1 - var(--in)) * -0.4em) 0;
 }
 .service-to-file-words > p {
   display: grid;

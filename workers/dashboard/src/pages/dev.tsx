@@ -10,6 +10,7 @@ import { Panels } from "../components/panels";
 import { getApp, listApps, onAppsChanged } from "../apps/records/store";
 import type { AppSummary, InstalledApp } from "../apps/records/model";
 import { loadCatalog, loadUnpublished, useStoreAccess, useUnpublishedAccess, type CatalogApp } from "../apps/catalog/catalog";
+import { say } from "../shell/panels/say";
 import { setTabInfo } from "../shell/tabs/tabs";
 import { createDevApp, forkToDraft, zipToDraft } from "../developer/dev-apps";
 import { newFile } from "../files/create";
@@ -145,17 +146,32 @@ export function Dev() {
     if (!app) throw new Error("The app is no longer here.");
     return newFile(app);
   };
+  /** How a draft being made ends, from the press on: it opens, or a toast says so with another page or app open by then. */
+  const ending = () => {
+    const at = window.location.pathname;
+    return (text: string, draft: { id: string }) => (window.location.pathname === at ? navigate(`/dev/${draft.id}`) : say(text));
+  };
   const homeFork = async (app: AppSummary) => {
-    const at = window.location.href;
-    setStatus(`Forking ${app.name}…`);
+    const end = ending();
+    const forking = `Forking ${app.name}…`;
+    setStatus(forking);
     try {
       const whole = await getApp(app.id);
       if (!whole) throw new Error("The app is no longer here.");
       const draft = await forkToDraft(await appBytes(whole), { did: app.bundleId, name: app.name, version: app.version, build: app.build });
-      if (window.location.href === at) navigate(`/dev/${draft.id}`);
-      else setStatus(`Forked ${app.name} into App drafts`);
+      end(`Forked ${app.name} into App drafts`, draft);
     } catch (e) {
-      setStatus(`Could not fork ${app.name}: ${e instanceof Error ? e.message : String(e)}`);
+      setStatus((now) => (now === forking ? null : now));
+      say(`Could not fork ${app.name}: ${e instanceof Error ? e.message : String(e)}`, true);
+    }
+  };
+  const zipDraft = async (file: File) => {
+    const end = ending();
+    try {
+      const draft = await zipToDraft(file);
+      end(`Added ${draft.name} to App drafts`, draft);
+    } catch (e) {
+      say(`Could not add ${file.name}: ${(e as Error).message}`, true);
     }
   };
   const infoApp = info && homeApps.find((a) => a.id === info);
@@ -242,7 +258,7 @@ export function Dev() {
           <Menu label={menuHome.name} anchor={menu.anchor} align="end" onClose={() => setMenu(null)}>
             <MenuItem icon="arrow-up-right-01" onClick={() => void launch(menuHome.id)}>Open</MenuItem>
             <MenuItem icon="information-circle" onClick={() => setInfo(menuHome.id)}>App info</MenuItem>
-            <AppFileItems app={menuHome} fork="Fork to App drafts" onDownload={() => void downloadApp(menuHome.id).catch((e: Error) => setStatus(`Could not save ${menuHome.name}: ${e.message}`))} onFork={() => void homeFork(menuHome)} />
+            <AppFileItems app={menuHome} fork="Fork to App drafts" onDownload={() => void downloadApp(menuHome.id)} onFork={() => void homeFork(menuHome)} />
           </Menu>
         )}
         {infoApp && (
@@ -279,7 +295,7 @@ export function Dev() {
             <AppFileDialog
               kind="zip"
               onClose={() => setZipping(false)}
-              onFile={(file) => void zipToDraft(file).then((draft) => navigate(`/dev/${draft.id}`), (e: Error) => setStatus(`Could not add ${file.name}: ${e.message}`))}
+              onFile={(file) => void zipDraft(file)}
             />
           </LazyPart>
         )}

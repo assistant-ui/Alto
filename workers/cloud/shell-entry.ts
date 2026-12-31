@@ -17,15 +17,13 @@ import { DISCORD_GATE, DISCORD_GATE_LISTED, discordAccess, discordBegin, discord
 import { liveFileRoute } from "./files/live/livefile";
 import { relayRoute } from "./agents/relay/relay";
 import { RESTORING } from "./identity/recovery/restore";
-import { cutAnswer, isRestart, toRunner } from "./runtime/runner/runner-reset";
+import { cutAnswer, isRestart, toRunner, toWebhook } from "./runtime/runner/runner-reset";
 import { leaving, objectBody, readJson, readRequestCapped } from "./platform/bodies";
 import { aiRoute } from "./ai/routes";
 import { pickHolder } from "./roles";
 import { endLines } from "./agents/sessions/assistant-line";
 import { adminRoute } from "./identity/accounts/admin-changes";
-import { mintOrigin, mintPublic } from "./identity/did/documents";
 import { mintRoute, publishRoute } from "./apps/publishing/routes";
-import { parseMintPath } from "./apps/publishing/mint-core";
 import { connectionsRoute } from "./integrations/connections/routes";
 import { MAX_UPLOAD_BYTES, SECRETS_TOO_BIG } from "./apps/deployment/secrets";
 import { fromBase64 } from "../../packages/app-bundle/src/swbn/keys";
@@ -33,7 +31,7 @@ import { ROOT, fileAtAddress, filesOnceAt } from "./files/drive/tree";
 import { filePeople } from "./files/drive/people";
 import { filesAsTheyCome, listFiles } from "./files/drive/list";
 import { homeWrites } from "./files/drive/home-layout";
-import { cleanHandle } from "../../packages/protocol/src/handles";
+import { typedHandle } from "../../packages/protocol/src/handles";
 import { errorReports, perfReports, shellTimings } from "./platform/reports";
 import { TOKEN_LIFETIME_S, importSigningKey, isJkt, mintAppToken, type SigningKey } from "./identity/auth/token";
 import { DBAT_TOKEN_S, closeBroker, cloudDbatStore, mintDbatToken, mintFor, openBroker, parseBrokerCookie, parseRefreshCookie, type MintResult, type Requester } from "./identity/auth/dbat";
@@ -250,7 +248,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       log("dbat-error", { error: e instanceof Error ? e.message.slice(0, 200) : String(e) });
       r = { ok: false, error: "no_refresh" };
     }
-    if (r.ok) log("dbat-token", { via: input.via, kind: "client_id" in input.requester ? "shell" : "app" });
+    if (r.ok) log("dbat-token", { via: input.via, kind: "client_id" in input.requester ? "shell" : "app", ...("cap" in input.requester && input.requester.cap ? { cap: input.requester.cap } : {}) });
     else log("dbat-refused", { via: input.via, error: r.error });
     return r;
   }
@@ -270,8 +268,9 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     const app = await storageDid(this.ctx.exports, requester.did);
     if (!(await this.ctx.exports.Guest.getByName(known.guest).has(app))) return no;
     const sub = ((await appStore(this.ctx.exports, app).peopleOf([known.guest])) as Record<string, AppPerson>)[known.guest]!.id;
-    const token = await mintDbatToken((await this.#dbatKey()).signing, { iss: issuer, aud: requester.did, sub, origin: requester.origin, scope: "app", own: true });
-    log("dbat-token", { via: "guest", kind: "app" });
+    const { cap } = requester;
+    const token = await mintDbatToken((await this.#dbatKey()).signing, { iss: issuer, aud: requester.did, sub, origin: requester.origin, scope: "app", own: true, ...(cap ? { cap } : {}) });
+    log("dbat-token", { via: "guest", kind: "app", ...(cap ? { cap } : {}) });
     return { ok: true, token, expires_in: DBAT_TOKEN_S, ...(known.old ? { set: await guestCookie(signing, known.guest) } : {}) };
   }
 
@@ -611,17 +610,6 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       const hashes = a < 0 || b < 0 ? undefined : await (logPath[1] === "inclusion" ? recovery.inclusion(a, b) : recovery.consistency(a, b));
       return hashes ? json({ hashes }, 200, open) : fail("bad-request", "The log has no such tree or entry.", 400);
     }
-    // Mint's public files (MintStore): its apps' DID documents and feeds, and each store's catalog. Public like
-    // bundles by hash: the sandbox resolves the DIDs, Alto reads the feeds; a store's catalog is
-    // there for whoever is given its link (Mint's page and CLI print it), and nothing in Alto reads it.
-    // On the host their DIDs name alone, never alto-os.com.
-    const mintFile = (request.method === "GET" || request.method === "HEAD") && url.origin === mintOrigin(this.env) ? parseMintPath(path) : undefined;
-    if (mintFile) {
-      const doc = await mintPublic(this.ctx.exports, mintFile.store, mintFile.app, mintFile.file);
-      if (!doc) return fail("not-found", "Mint has nothing here.", 404);
-      const type = mintFile.file === "did.json" ? "application/did+json" : "application/json";
-      return new Response(JSON.stringify(doc), { headers: { "Content-Type": type, "Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*", "X-Content-Type-Options": "nosniff" } });
-    }
     // A bundle over 32 MB, in parts (AppStore.beginParts, putParts): POST its first bytes with ?size, PUT each part
     // (?hash&upload&part, straight into the R2 upload, which only its id opens), POST the parts' etags (?hash&upload).
     // /bundles/<DID>/parts from a signed-in person, /store/<DID>/parts into the App Store, on the signature alone.
@@ -779,16 +767,19 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       headers.delete("x-alto-call");
       headers.set("x-alto-hook", hook[3]);
       const kept = await storageDid(this.ctx.exports, did);
-      return toRunner(
-        () => appRunner(this.ctx.exports, kept, target),
-        () => new Request("https://runner.invalid/_hook", { method: "POST", headers, body: request.body }),
-        { whole: false },
-      );
+      const send = (headers: Headers, body: BodyInit | null) =>
+        toRunner(
+          () => appRunner(this.ctx.exports, kept, target),
+          () => new Request(`https://runner.invalid/_hook${url.search}`, { method: "POST", headers, body }),
+          { whole: false },
+        );
+      return toWebhook(send, request, headers);
     }
     // Alto as the OAuth server for agents (workers/cloud/identity/oauth/routes.ts): the public endpoints need no
     // sign-in; the consent page's calls check it themselves.
     const oauth = await oauthRoute(request, path, {
       origin: shellOrigins(this.env)[0] ?? "",
+      origins: shellOrigins(this.env),
       exports: this.ctx.exports,
       keys: () => platformKeys(this.ctx.exports),
       accounts: accountsMembership(this.env, log),
@@ -882,7 +873,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       // that one public (handles.ts confirm) or ask themselves. To anyone else it is one nobody has.
       let handle: string;
       try {
-        handle = cleanHandle(decodeURIComponent(who[1]));
+        // A person's page is at a handle; an invite says so with "@" (typedHandle).
+        handle = typedHandle(decodeURIComponent(who[1]), new URL(request.url).searchParams.has("past"));
       } catch {
         return fail("no-person", "No one has that handle.", 404);
       }
@@ -989,10 +981,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     }
     // An admin of Alto's changes for someone else (admin-changes.ts).
     if (/^(\/cli)?\/admin\//.test(path)) return adminRoute(request, path, user, this.env, this.ctx.exports);
-    if (path === "/assistant-files") {
-      if (!named(this.env.ALTO_ASSISTANT_FILES, user)) return fail("unavailable", "This isn't switched on.", 403);
-      return assistantFilesRoute(request, user, this.ctx.exports, () => objectBody(request, 4096));
-    }
+    if (path === "/assistant-files") return assistantFilesRoute(request, user, this.ctx.exports, () => objectBody(request, 32_768), named(this.env.ALTO_ASSISTANT_FILES, user));
     if (path === "/roles") return rolesRoute(request, user, this.env, this.ctx.exports);
     if (path === "/connections" || path.startsWith("/connections/")) return connectionsRoute(request, path, user, this.env, this.ctx.exports);
     if (path === "/push" || path.startsWith("/push/")) return pushRoute(request, path, user, this.env, this.ctx.exports);

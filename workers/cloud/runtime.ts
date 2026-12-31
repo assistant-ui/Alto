@@ -7,16 +7,17 @@
 import { AGENT_NAME } from "./identity/auth/auth";
 import { BLOB_LIMITS } from "./files/storage/blobs";
 import { FIRST_ORIGIN, KEPT_HEADERS } from "./runtime/network/egress";
-import { CLIENT_ID_NAME, CLIENT_SECRET_NAME } from "./identity/oauth/sign-in";
 import { FACET_RESTARTED } from "./runtime/runner/runner-reset";
 import { OAUTH } from "./runtime/facet/oauth";
 import { STORAGE } from "./runtime/facet/storage";
 import { ENVIRONMENT } from "./runtime/facet/environment";
 import { PLATFORM } from "./runtime/facet/platform";
 import { PRIMS } from "./runtime/facet/primordials";
+import { overlap } from "./runtime/overlap";
+import { GUEST } from "./files/guests/guest-id";
 
 export const COMPATIBILITY_DATE = "2026-12-01";
-/** The compatibility flags an app backend runs with: alto.js imports node:async_hooks (AsyncLocalStorage). */
+/** The compatibility flags an app's backend and its server run with: alto.js and alto-context.js import node:async_hooks (AsyncLocalStorage). */
 export const COMPATIBILITY_FLAGS: readonly string[] = ["nodejs_als"];
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -78,7 +79,7 @@ export const noMethod = (answer: unknown): string | undefined => {
 const PRELUDE = String.raw`
 import { AsyncLocalStorage } from "node:async_hooks";
 import { DurableObject } from "cloudflare:workers";
-import { OBJECT_PROTO, ITERATOR_PROTO, ITERATOR_TO_ARRAY, SYMBOL_ITERATOR, SYMBOL_DISPOSE, PROMISE, REJECT, ERROR, ALS_GET, ALS_RUN, IS_ARRAY, JSON_PARSE, JSON_STRINGIFY, DATE_NOW, SLICE, STARTS_WITH, WS_CLOSE, WS_LISTEN, WS_STATE, HEADERS_GET, REQUEST_HEADERS, STRING_SPLIT, REGEXP_EXEC, RPC_THEN, SET_TIMEOUT, CLEAR_TIMEOUT, acceptedSockets, onAccepted, apply, construct, create, defineProperty, freeze, getOwnPropertyDescriptor, getPrototypeOf, hasOwn, ownKeys, setPrototypeOf } from "./alto-prims.js";
+import { OBJECT_PROTO, ITERATOR_PROTO, ITERATOR_TO_ARRAY, SYMBOL_ITERATOR, SYMBOL_DISPOSE, PROMISE, REJECT, ERROR, ALS_GET, ALS_RUN, IS_ARRAY, JSON_PARSE, JSON_STRINGIFY, DATE_NOW, SLICE, STARTS_WITH, WS_CLOSE, WS_LISTEN, WS_STATE, HEADERS_GET, REQUEST_HEADERS, STRING_SPLIT, REGEXP_EXEC, RPC_THEN, SET_TIMEOUT, CLEAR_TIMEOUT, WM, WM_GET, WM_SET, acceptedSockets, onAccepted, onFull, onListen, until, apply, construct, create, defineProperty, freeze, getOwnPropertyDescriptor, getPrototypeOf, hasOwn, ownKeys, setPrototypeOf } from "./alto-prims.js";
 import * as app from "./app.js";
 
 const RESERVED = new Set(__RESERVED__);
@@ -127,10 +128,22 @@ globalThis.fetch = function fetch(input, init) {
 };
 `.replace("__FIRST_ORIGIN__", FIRST_ORIGIN).replace("__KEPT__", JSON.stringify([...KEPT_HEADERS, "authorization"]));
 
-/** An app server's modules: alto-server.js, the main one, answers as the app's own (server.js) once alto-fetch.js ran. */
+/**
+ * An app server's modules: alto-server.js, the main one, answers as the app's own (server.js) once alto-fetch.js and
+ * alto-context.js ran. alto-context.js gives the app two globals, where a framework looks for them: AsyncLocalStorage, in
+ * which the Next.js adapter's next/headers keeps each request (packages/sdk/src/next/request.ts), and what Next asks a
+ * platform for, a waitUntil for the request that calls it, with which the adapter's after() holds its work (server.ts there).
+ */
 export const serverModules = (code: string): Record<string, { js: string }> => ({
-  "alto-server.js": { js: `import "./alto-fetch.js";\nexport * from "./server.js";\nexport { default } from "./server.js";\n` },
+  "alto-server.js": { js: `import "./alto-fetch.js";\nimport "./alto-context.js";\nexport * from "./server.js";\nexport { default } from "./server.js";\n` },
   "alto-fetch.js": { js: FETCH },
+  "alto-context.js": {
+    js: `import { AsyncLocalStorage } from "node:async_hooks";
+import { waitUntil } from "cloudflare:workers";
+globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
+globalThis[Symbol.for("@next/request-context")] ??= { get: () => ({ waitUntil }) };
+`,
+  },
   "server.js": { js: code },
 });
 
@@ -186,9 +199,9 @@ export function backendModules(code: string, classes: string[], options: { attac
         .replace("__STORAGE_BYTES__", JSON.stringify(options.storageBytes ?? null))
         .replace("__GUEST_FULL__", JSON.stringify(GUEST_FULL))
         .replace("__GUEST_SPARE_ROWS__", String(GUEST_SPARE_ROWS))
+        .replace("__GUEST_PAGES__", String(GUEST.pages))
+        .replace("__OVERLAP__", () => String(overlap))
         .replace("__FACET_AGAIN__", JSON.stringify(FACET_RESTARTED))
-        .replace("__CLIENT_ID_NAME__", () => String(CLIENT_ID_NAME))
-        .replace("__CLIENT_SECRET_NAME__", () => String(CLIENT_SECRET_NAME))
         // A function, so a `$` in a class name is the name's own, not a replacement pattern.
         .replace("__EXPORTS__", () => exports),
     },

@@ -4,14 +4,20 @@
 // for it, the deploy either. It checks out the commit in a folder of its own, installs and builds there, so what happens
 // in the lander's worktree meanwhile, or to it, doesn't matter.
 //
-// Three answers, each in the lander's terminal, when there is one:
+// The look needs the live site, so a tab that doesn't open says nothing yet of whose fault it is: an outage, the app's
+// own release and a fault older than this landing look the same. A comparison tells: main as it was before the landing
+// is built and looked at too, by the landed commit's check, and then the landed shell once more. Its answers, each in
+// the lander's terminal, when there is one:
 //   it opens
-//   it doesn't: with the command that takes the landing back, and a line in the log of Alto's health check (infra/health:
-//     "… alto health: …"), which nomOS's error sources read, with whose commit it is: most landings have no terminal. The
-//     next landed shell that has the commit in it and opens says the same after "over: "
-//   it couldn't look (no browser, an install that fails): what is missing, and nothing against the landing. In the log
-//     once, till a later look runs, which says it's over. Not there: no network (the health check keeps quiet then too),
-//     and a shell that doesn't build, which the deploy says.
+//   it doesn't, and main before it does, twice over: this landing's fault. With the command that takes it back, and a
+//     line in the log of Alto's health check (infra/health: "… alto health: …"), which nomOS's error sources read, with
+//     whose commit it is: most landings have no terminal. The next landed shell that has the commit in it and opens an
+//     app says the same after "over: "
+//   it doesn't, and main before it doesn't either: not this landing. Said, with what the look saw; no command, no line
+//   it didn't, main before it does, and at the second look it does: a fault that passed. Said; no command, no line
+//   it couldn't look (no browser, an install that fails, a check that crashes, main before it that doesn't build): what is missing, and nothing
+//     against the landing. In the log once, till a later look runs, which says it's over. Not there: a landed shell that
+//     doesn't build, which the deploy says.
 //   node scripts/checks/check-landed-shell.mjs <main before> <landed commit> [<run>]
 import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeSync } from "node:fs";
@@ -74,41 +80,56 @@ const over = (lines) => lines.forEach((text) => note(`over: ${text}`));
 /** It couldn't look: said, and in the log unless a line there says so already. */
 function blind(why, logged = true) {
   tell(`\nland: ${short} is on main, and its shell wasn't looked at: ${why}`);
-  const first = why.split("\n").find((l) => /[a-z]/i.test(l))?.trim().slice(0, 200);
+  // Its reason: the line that names an error, where there is one (a script that crashed begins with where, not why).
+  const lines = why.split("\n");
+  const first = (lines.find((l) => /\b\w*Error\b.*[:\]]/.test(l)) ?? lines.find((l) => /[a-z]/i.test(l)))?.trim().slice(0, 200);
   if (logged && !open(BLIND).length) note(`${BLIND}(${first})`);
 }
 
-/** Whether an app's tab opened, told and logged. */
-async function look() {
-  try {
-    const { stdout } = await here("node", "scripts/checks/check-shell-load.mjs");
-    tell(`land: ${short}: ${stdout.trim()}`);
-    over(open(BLIND));
-    // Those whose commit this one has in it.
-    for (const text of open(SHUT)) if (await git("merge-base", "--is-ancestor", text.slice(SHUT.length).split(" ")[0], sha).then(() => true, () => false)) over([text]);
-  } catch (e) {
-    const why = words(e);
-    // Its own word for a tab that doesn't open; anything else (it crashed, it was killed) is a look that didn't come off.
-    if (e.code !== 3) return blind(why, !/didn't answer/.test(why));
-    over(open(BLIND));
-    tell(`\n${"!".repeat(72)}\nland: ${short} is on main, and no app's tab opens in its shell:\n${why}\nThis takes it back:\n  ${await takeBack()}\n${"!".repeat(72)}`);
-    const [author, subject] = (await git("log", "-1", "--format=%an%x00%s", sha)).stdout.trim().split("\0");
-    note(`${SHUT}${short} (${(why.split("\n")[1] ?? why).trim()}; "${subject}" by ${author}${run ? `, run ${run}` : ""}; it goes back with git revert ${base.slice(0, 9)}..${short})`);
-  }
+/** This shell opens an app's tab: the lines that said a look couldn't be made, or that a shell this one has in it doesn't, are over. */
+async function opens() {
+  over(open(BLIND));
+  for (const text of open(SHUT)) if (await git("merge-base", "--is-ancestor", text.slice(SHUT.length).split(" ")[0], sha).then(() => true, () => false)) over([text]);
 }
 
 const dir = mkdtempSync(join(tmpdir(), "alto-landed-"));
 const tree = join(dir, "alto");
-const here = at(tree);
+const before = join(dir, "before");
+/** `commit` checked out in `to`, installed and its shell built; what the build said when it failed. */
+async function built(commit, to) {
+  await git("worktree", "add", "--detach", "--quiet", to, commit);
+  await at(to)("pnpm", "install", "--frozen-lockfile", "--prefer-offline", "--ignore-scripts");
+  return at(to)("pnpm", "dashboard:build:shell").then(() => undefined, words);
+}
+/** The landed commit's check on the shell built in `of`: its exit code (check-shell-load.mjs: 0 an app opened, 3 it didn't, anything else no look, a check that crashes too) and its words. */
+const check = (of) => at(tree)("node", "scripts/checks/check-shell-load.mjs", join(of, "workers/dashboard/dist")).then(({ stdout }) => ({ code: 0, said: stdout.trim() }), (e) => ({ code: e.code, said: words(e) }));
+
+/** Whether an app's tab opened, and whose fault it is when it didn't: told and logged. */
+async function look() {
+  const first = await check(tree);
+  if (first.code === 0) return tell(`land: ${short}: ${first.said}`), opens();
+  if (first.code !== 3) return blind(first.said);
+  // It doesn't open. Main before the landing says whether that is the landing's.
+  const failed = await built(base, before);
+  const was = failed ? { said: `it doesn't build here:\n${whatFailed(failed)}` } : await check(before);
+  if (was.code === 3) return tell(`\nland: ${short} is on main, and no app's tab opens in its shell, nor in the shell of main before it (${base.slice(0, 9)}): not this landing's.\n${first.said}`);
+  if (was.code !== 0) return blind(`no app's tab opens in its shell, and main before it (${base.slice(0, 9)}) couldn't be looked at for comparison: ${was.said}\n${first.said}`);
+  const again = await check(tree);
+  if (again.code === 0) return tell(`\nland: ${short} is on main. No app's tab opened in its shell at first, and one does now, as in main before it: a fault that passed.\n${first.said}`), opens();
+  if (again.code !== 3) return blind(again.said);
+  over(open(BLIND));
+  tell(`\n${"!".repeat(72)}\nland: ${short} is on main, and no app's tab opens in its shell, twice, while one does in main before it (${base.slice(0, 9)}):\n${again.said}\nThis takes it back:\n  ${await takeBack()}\n${"!".repeat(72)}`);
+  const [author, subject] = (await git("log", "-1", "--format=%an%x00%s", sha)).stdout.trim().split("\0");
+  note(`${SHUT}${short} (${(again.said.split("\n")[1] ?? again.said).trim().slice(0, 200)}; "${subject}" by ${author}${run ? `, run ${run}` : ""}; it goes back with git revert ${base.slice(0, 9)}..${short})`);
+}
+
 try {
-  await git("worktree", "add", "--detach", "--quiet", tree, sha);
-  await here("pnpm", "install", "--frozen-lockfile", "--prefer-offline", "--ignore-scripts");
-  const failed = await here("pnpm", "dashboard:build:shell").then(() => undefined, words);
+  const failed = await built(sha, tree);
   if (failed) blind(`it doesn't build here:\n${whatFailed(failed)}`, false);
   else await look();
 } catch (e) {
   blind(whatFailed(words(e)));
 } finally {
-  await git("worktree", "remove", "--force", tree).catch(() => {});
+  for (const made of [tree, before]) await git("worktree", "remove", "--force", made).catch(() => {});
   rmSync(dir, { recursive: true, force: true });
 }

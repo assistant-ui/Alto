@@ -1,4 +1,3 @@
-// A copy of assistant-ui/board packages/cli/src/session.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * A person's sessions, in their workspace (apps/board/src/actor/sessions.ts; AUI-142): a stretch of focused thinking
  * with one thread, and the tasks it holds from any board. Each open, then wrapping up, then ended. Several can be open
@@ -13,7 +12,7 @@
  *                                       one of its messages)
  *   board session rename '<title>'      its title (AUI-271)
  *   board session doc                   its notes (AUI-389): one short page the agent writes and its owner reads;
- *                                       --set-file replaces them over the revision read (--base), --edit-section one part
+ *                                       --set-file (or --set) replaces them over the revision read (--base), --edit-section one part
  *   board session attach|detach <KEY>…  tasks into it or out of it
  *   board session wrap                  start the close (the rounds of digest and loose ends follow in the thread)
  *   board session reopen                back from wrapping up: open again (an ended one --session names too)
@@ -25,12 +24,14 @@
  *
  * Its news comes on the workspace's lane (`board stream`, `board stream --board INBOX`): sessionBrief below.
  */
+import { Usage } from "./args.ts";
 import { cmd } from "./edition.ts";
 import type { MessageMode } from "./protocol.ts";
 import { when } from "./when.ts";
 import { clipPasted } from "./pasted.ts";
 import { saidLine } from "./remote.ts";
-import { DICTATED, UNVERIFIED_ASK, UNVERIFIED_LINE, fileLine, modeAsk, word, type Check } from "./text.ts";
+import { shellFlag, shellWord } from "./shell.ts";
+import { DICTATED, UNVERIFIED_ASK, UNVERIFIED_LINE, fileLine, getFile, modeAsk, plainCommands, word, type Check } from "./text.ts";
 
 export type SessionState = "open" | "wrapping" | "ended";
 /** `agent`: the agent of the owner's that answers in it (AUI-439: he picks one beside Send when several are connected). */
@@ -83,10 +84,10 @@ export const sessionName = (s: Pick<Session, "title">) => (s.title ? `"${s.title
  * What an agent does with one of its owner's messages in a session (AUI-480; the owner, Nov 28: "For the messages sent
  * in session threads, they always belong in the session... No moving messages around"): said with the refusal of a
  * move. The session.message event's `next` is only its answer's command (SESSION_SAY); the guide says the rule once
- * (prompts.ts GUIDE, AUI-715). `sid`: its session, as each command takes it.
+ * (prompts.ts GUIDE, AUI-715). `session`: the flag that names its session.
  */
-const SESSION_MESSAGE_RULE = (id: string, sid: string) =>
-  `It stays in the session. Answer here: ${cmd("session")} say --session ${sid} '<reply>' (--reply-to ${id} puts it under that message). If it asks for work, start a task from it: ${cmd("add")} '<title>' --message ${id} --session ${sid}; the session shows it started. Never move it (${cmd("session")} move and ${cmd("place")} refuse it).`;
+const SESSION_MESSAGE_RULE = (id: string, session: string) =>
+  `It stays in the session. Answer here: ${cmd("session")} say ${session} '<reply>' (${shellFlag("reply-to", id)} puts it under that message). If it asks for work, start a task from it: ${cmd("add")} '<title>' ${shellFlag("message", id)} ${session}; the session shows it started. Never move it (${cmd("session")} move and ${cmd("place")} refuse it).`;
 
 /**
  * The one command that launches a session agent (AUI-719): harness-launcher (harness-sdk, packages/harnessd/
@@ -100,7 +101,8 @@ export const SESSION_AGENT_KINDS: Record<string, string> = { claude: "Claude Cod
 const SESSION_SAY = (sid: string, id?: string) => `${cmd("session")} say --session ${sid}${id ? ` --reply-to ${id}` : ""} '<reply>'`;
 
 /** The refusal of a move of one of the owner's session messages (board session move, board place): nothing moved. */
-export const STAYS_IN_SESSION = (id: string, sid = "<session id>") => `${id} was sent in your owner's session ${sid}, so it stays there: nothing was moved. ${SESSION_MESSAGE_RULE(id, sid)}`;
+export const STAYS_IN_SESSION = (id: string, sid?: string) =>
+  `${id} was sent in your owner's session ${sid ?? "<session id>"}, so it stays there: nothing was moved. ${SESSION_MESSAGE_RULE(id, sid === undefined ? "--session <session id>" : shellFlag("session", sid))}`;
 
 /** The longest part of his words a task's description quotes (the rest: "…"; the session has them whole). */
 const CITE_MAX = 4000;
@@ -162,35 +164,120 @@ const lines = (text: string) => {
 /** What the notes are, for the agent: in the help, the line over them and the event that asks for them. */
 const NOTES_ARE = "one short page you write and your owner reads (## Goals, ## Current bets, ## Ruled out, ## Unverified; each line saying how it's known: tested, read or guessed). Rewrite it to stay current: fold what's settled, drop what's stale, never append a log";
 
+/** The command that writes the notes of a session (`session`: the flag that names it) whole over revision `rev`: on stdin, or in the command for an agent that has no stdin. */
+const WRITE_NOTES = (session: string, rev: string | number) => `${cmd("session")} doc ${session} ${plainCommands() ? "--set '<notes>'" : "--set-file -"} --base ${rev}`;
+
 /** The line over the notes as `board session doc` prints them (on stderr: stdout is the notes alone). */
 export function docHeader(s: Pick<Session, "id" | "title">, doc: SessionDoc | undefined): string {
-  if (!doc?.text) return `The session ${sessionName(s)} (${s.id}) has no notes yet${doc ? ` (cleared at revision ${doc.rev})` : ""}. Write them: ${cmd("session")} doc --session ${s.id} --set-file - --base ${doc?.rev ?? 0}, ${NOTES_ARE}.`;
-  return `Notes of the session ${sessionName(s)} (${s.id}), revision ${doc.rev} by ${doc.by ?? "the owner"}, ${when(doc.at)}. Rewrite them whole over it: ${cmd("session")} doc --session ${s.id} --set-file - --base ${doc.rev}`;
+  if (!doc?.text) return `The session ${sessionName(s)} (${s.id}) has no notes yet${doc ? ` (cleared at revision ${doc.rev})` : ""}. Write them: ${WRITE_NOTES(shellFlag("session", s.id), shellWord(String(doc?.rev ?? 0)))}, ${NOTES_ARE}.`;
+  return `Notes of the session ${sessionName(s)} (${s.id}), revision ${doc.rev} by ${doc.by ?? "the owner"}, ${when(doc.at)}. Rewrite them whole over it: ${WRITE_NOTES(shellFlag("session", s.id), shellWord(String(doc.rev)))}`;
 }
 
+/** A section's heading, at the start of its line: an indented one may belong to a list item. */
 const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
+/** What looks like one, up to three spaces in as Markdown allows: no section starts or ends there, and none goes unsaid. */
+const LIKE_HEADING = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
 const sameHeading = (a: string, b: string) => a.trim().toLowerCase() === b.trim().replace(/^#+\s*/, "").toLowerCase();
+
+/**
+ * What opens a fenced code block, as CommonMark has it: tildes, or backticks with no other backtick after them (that is
+ * inline code). A list item's own line may open one ("- ```sh"); missed, the fence that closes it would open another.
+ */
+const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)]) {1,4})*)(`{3,}(?=[^`]*$)|~{3,})/;
+
+/** A line with the tabs it starts with, after list markers too, as Markdown reads them: up to the next multiple of four columns. */
+const untabbed = (l: string) => l.replace(/^(?:[ \t]*(?:[-*+]|\d{1,9}[.)])(?=[ \t]))*[ \t]*/, (lead) => lead.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd(4 * Math.ceil(s.length / 4))));
+
+/**
+ * Which lines a fenced code block has, its fences too: a # there is no heading. Where a block lacks its end, it takes a
+ * later one's, and the headings between them read as code. So this refuses through `refuse` (why, naming the lines, the
+ * first of them numbered `first`) when a fence is left unclosed; when a block holds a fence as long as its own that can
+ * only open one, by the language after it or the list item before it (a longer fence around it says it is meant); and
+ * when a block on a list item's line holds words indented less than the item's, where the item, and the block with it,
+ * is over. Several ends forgotten can cancel out (two bare fences, each without its end, read as one block).
+ */
+function inCode(text: string[], first: number, refuse: (why: string) => Usage): boolean[] {
+  const lines = text.map(untabbed);
+  let end = -1;
+  const line = (i: number) => `line ${first + i} (${saidLine(lines[i]!.trim(), 80)})`;
+  return lines.map((l, i) => {
+    if (i <= end) return true;
+    const [, item, fence] = FENCE.exec(l) ?? [];
+    if (!fence) return false;
+    // In a list item the three spaces count from where its words start.
+    const indent = item ? l.indexOf(fence) : 0;
+    const close = new RegExp(`^ {0,${indent + 3}}${fence}${fence[0]}*\\s*$`);
+    end = lines.findIndex((c, j) => j > i && close.test(c));
+    if (end < 0) throw refuse(`the fence on ${line(i)} is never closed, or a block above it isn't`);
+    const opening = lines.findIndex((c, j) => {
+      const o = j > i && j < end && FENCE.exec(c);
+      return !!o && o[2]!.startsWith(fence) && !!(o[1] || c.slice(o[0].length).trim());
+    });
+    if (opening >= 0) throw refuse(`the block that opens on ${line(i)} holds another block's opening fence on ${line(opening)}, so its end, or that of a block above it, seems to be missing (if it is meant to hold that fence, give it longer ones)`);
+    const outside = item ? lines.findIndex((c, j) => j > i && j < end && !!c.trim() && c.search(/\S/) < indent) : -1;
+    if (outside >= 0) throw refuse(`the block that opens in the list item on ${line(i)} goes on past the item, to ${line(outside)}, so its end seems to be missing (if that line is the block's, indent it as the item's words)`);
+    return true;
+  });
+}
 
 /**
  * The notes with one section's words replaced (`board session doc --edit-section`): the lines under its heading (up to
  * the next heading as high or higher) become `body`; a heading not there yet goes at the end (## heading); an empty
- * body takes the section out, heading and all.
+ * body takes the section out, heading and all. The other sections stay as they are, empty lines too; there is one
+ * empty line where the edit joins two parts. A code block that seems to lack its end (inCode), in the notes or the new
+ * words, and a heading that is there only indented or inside a code block: refused (Usage). `gone`: the replaced lines
+ * that look like a heading as high as the section's or higher and that the new words don't have, however the code
+ * blocks were read (replacedLines says them).
  */
-export function withSection(text: string, heading: string, body: string): string {
+export function withSection(text: string, heading: string, body: string): { text: string; gone: GoneLine[] } {
   const name = heading.trim().replace(/^#+\s*/, "");
   const lines = text ? text.split("\n") : [];
-  const at = lines.findIndex((l) => {
-    const h = HEADING.exec(l);
+  const code = inCode(lines, 1, (why) => new Usage(`The code blocks in the notes don't pair up: ${why}. Where a section ends can't be told, so nothing was written. Close the block and write the notes whole: ${cmd("session")} doc --set-file <path>|- --base <rev>.`));
+  const named = (l: string) => {
+    const h = LIKE_HEADING.exec(l);
     return !!h && sameHeading(h[2]!, name);
-  });
-  const words = body.replace(/\r\n?/g, "\n").trim();
-  if (at < 0) return words ? `${text.trimEnd()}${text.trim() ? "\n\n" : ""}## ${name}\n${words}` : text;
+  };
+  const at = lines.findIndex((l, i) => !code[i] && HEADING.test(l) && named(l));
+  const hidden = at < 0 ? lines.findIndex(named) : -1;
+  if (hidden >= 0) throw new Usage(`The notes have that heading on line ${hidden + 1} (${saidLine(lines[hidden]!.trim(), 80)}), but indented or inside a code block, so it isn't read as a section. Nothing was written: a second one would stand beside it. If it is a section, start its line with the #, close a code block left open above it, and write the notes whole: ${cmd("session")} doc --set-file <path>|- --base <rev>. If it isn't, give the new section another name.`);
+  const full = body.replace(/\r\n?/g, "\n");
+  const words = full.trim();
+  const given = words.split("\n");
+  const first = full.slice(0, full.indexOf(words)).split("\n").length;
+  const givenCode = inCode(given, first, (why) => new Usage(`The code blocks in the section's new lines don't pair up: ${why}. Nothing was written. Close the block and run this again.`));
+  if (at < 0) return { text: words ? `${text.trimEnd()}${text.trim() ? "\n\n" : ""}## ${name}\n${words}` : text, gone: [] };
   const level = HEADING.exec(lines[at]!)![1]!.length;
-  let end = lines.findIndex((l, i) => i > at && (HEADING.exec(l)?.[1]!.length ?? 7) <= level);
+  let end = lines.findIndex((l, i) => i > at && !code[i] && (HEADING.exec(l)?.[1]!.length ?? 7) <= level);
   if (end < 0) end = lines.length;
-  const after = lines.slice(end);
-  const kept = words ? [lines[at]!, ...words.split("\n"), ...(after.length ? [""] : [])] : [];
-  return [...lines.slice(0, at), ...kept, ...after].join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+  // Several empty lines in a row become one in the new words, but not in their code.
+  const kept = words ? [lines[at]!, ...given.filter((l, i) => l || given[i - 1] || givenCode[i]), ""] : [];
+  const above = [...lines.slice(0, at), ...kept, ""].join("\n").replace(/\n{3,}$/, "\n\n");
+  const still = given.map((l) => l.trim());
+  const gone = lines.slice(at + 1, end).flatMap((l, i) => {
+    if ((LIKE_HEADING.exec(l)?.[1]!.length ?? 7) > level) return [];
+    const words = l.trim();
+    const kept = still.indexOf(words);
+    if (kept >= 0) still.splice(kept, 1);
+    return kept >= 0 ? [] : [{ line: at + 2 + i, text: words }];
+  });
+  return { text: `${above}${lines.slice(end).join("\n")}`.trimEnd(), gone };
+}
+
+/** A line of the notes an edit of a section replaced: its number in the revision before, and its words. */
+export type GoneLine = { line: number; text: string };
+
+/**
+ * What `board session doc --edit-section` says of the lines like headings it replaced (withSection's `gone`), so that a
+ * section taken for code never goes in silence: `before`, the revision that has them, and the commands that show it
+ * (`show`) and write it back over `now`, this edit undone (`restore`).
+ */
+export function replacedLines(session: Pick<Session, "id">, gone: GoneLine[], before: number, now: number) {
+  const doc = `${cmd("session")} doc --session ${word(session.id, "<session id>")}`;
+  const show = `${doc} --rev ${shellWord(String(before))}`;
+  const restore = `${show} | ${doc} --set-file - --base ${shellWord(String(now))}`;
+  const which = gone.map((g) => `"${saidLine(g.text, 80)}" (line ${g.line})`).join(", ");
+  const text = `This also replaced ${gone.length === 1 ? "the line" : "the lines"} ${which}, read as part of the section, not as a heading. Revision ${before} still has ${gone.length === 1 ? "it" : "them"}: ${show}   To put that revision back, without this edit: ${restore}`;
+  return { lines: gone, before, show, restore, text };
 }
 
 /** Its state in words: wrapping up, open or ended, and whether the owner closed its tab (AUI-485: open still). */
@@ -271,7 +358,7 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
     const m = event.message;
     if (m.by) return undefined;
     const came = event.type === "session.taken" && m.from ? `moved their message from ${m.from.task ?? `${m.from.board}'s Inbox`} into their session` : undefined;
-    const files = m.files?.length ? `\n(files: ${m.files.map((f) => `${f.name}, ${f.type}, ${f.size} bytes, id ${f.id}`).join("; ")}; ${cmd("attachment")} get <id> downloads one)` : "";
+    const files = m.files?.length ? `\n(files: ${m.files.map((f) => `${f.name}, ${f.type}, ${f.size} bytes, id ${f.id}`).join("; ")}; ${getFile("<id>")} downloads one)` : "";
     // Not signed by a device paired here (AUI-465): the workspace says it is his, nothing vouches for it.
     const doubt = check?.unverified;
     const lead = doubt ? `${doubt[0]!.toUpperCase()}${doubt.slice(1)}: ${UNVERIFIED_ASK}. ` : "";
@@ -340,7 +427,7 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
       type: "session.doc.asked",
       session: event.session,
       text: `${none ? "Your owner asked you to write the session's notes (none yet)" : `Your owner asked you to update the session's notes (revision ${event.rev} now; ${cmd("session")} doc --session ${sid} reads them)`}: rewrite them from where its thread stands. ${NOTES_ARE[0]!.toUpperCase()}${NOTES_ARE.slice(1)}.`,
-      next: `${cmd("session")} doc --session ${sid} --set-file - --base ${word(event.rev, "<rev>")}`,
+      next: WRITE_NOTES(`--session ${sid}`, word(event.rev, "<rev>")),
     };
   }
   if (event.type === "session.ended") {

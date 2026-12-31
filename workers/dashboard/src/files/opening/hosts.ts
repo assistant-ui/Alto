@@ -1,10 +1,10 @@
 import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { OPEN_LIVE_FILE } from "../../shell/shell-actions";
 import { signedOutOf } from "../../runtime/live-workers/saved-hosts";
-import { askHostsAgain, homeIn, liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry } from "../../runtime/live-workers/hosts";
+import { askHostsAgain, homeIn, defaultLiveWorkerHost, type LiveWorkerEntry } from "../../runtime/live-workers/hosts";
 import type { InstalledApp } from "../../apps/records/model";
 import { backendApp } from "../../runtime/backend/app";
-import { liveWorkersByHost, type HostList } from "../../runtime/live-workers/listing";
+import { liveWorkersByHost, workersOnHost, type HostList } from "../../runtime/live-workers/listing";
 import { loadAccount } from "../../account/session";
 import { getLiveFile, liveFilesOf, updateLiveFile } from "../livefile/records";
 import { appsOnHosts } from "../livefile/hosts";
@@ -62,7 +62,7 @@ export function askHosts(app: InstalledApp): Asking {
     again: () => {
       const silent = [...answers].flatMap(([host, said]) => (said ? [] : [host]));
       askHostsAgain();
-      ask(liveWorkersByHost(backendApp(app), liveWorkerHosts().filter((h) => silent.includes(h.id))).filter((l) => silent.includes(l.host)));
+      ask(liveWorkersByHost(backendApp(app), silent));
     },
   };
 }
@@ -177,7 +177,7 @@ export async function sayOther(app: InstalledApp, opened: string): Promise<void>
   try {
     for (const g of await liveFilesOf(app.id)) {
       for (const host of g.without ?? []) {
-        const list = await liveWorkersByHost(backendApp(app), liveWorkerHosts().filter((h) => h.id === host)).find((l) => l.host === host)?.entries;
+        const list = await workersOnHost(backendApp(app), host);
         if (!list) continue;
         const there = homeIn(list) ?? (app.home ? undefined : list[0]?.id);
         const now = await getLiveFile(opened);

@@ -1,9 +1,10 @@
-import { baseName, moveTo, parentDir } from "./committed";
+import { baseName, going, parentDir, show } from "./committed";
 import { listing } from "./folder-view";
 import { render } from "./render";
-import { id, repo } from "./repository";
+import { id } from "./repository";
 import { say } from "./say";
-import { branch, setCreating, setEditing, setIsFile, setPath, setRaw, setShownBranch, setShownCommit, setSource, setView, type View } from "./state";
+import { branchKey } from "./store";
+import { branch, setCreating, setEditing, setIsFile, setPath, setRaw, setShownCommit, setSource, setView, type View } from "./state";
 
 /** The file or folder Commits lists the history of. */
 export let historyPath: string | undefined;
@@ -33,11 +34,11 @@ export function openPath(p: string, file: boolean) {
   });
 }
 
-/** A path from a link: a folder or a file, whichever the repository has there. */
 /** The section a followed link named, for the Markdown at its path (or its folder's README) to scroll to once shown. */
 export let linkedSection: { path: string; section: string } | undefined;
 export const setLinkedSection = (next: typeof linkedSection) => void (linkedSection = next);
 
+/** A path from a link: a folder or a file, whichever the repository has there. */
 export async function openLinked(p: string, section?: string) {
   linkedSection = section === undefined ? undefined : { path: p, section };
   if (!p) return openPath("", false);
@@ -73,20 +74,23 @@ export function openView(v: View) {
   });
 }
 
-/** Shows the branch `next` from now on, and when the repository opens again (with the draft, which commits to it). */
-export function setBranch(next: string) {
-  setShownBranch(next);
+/** Shows the branch `next`, now and when the repository opens again (with the draft, which commits to it). */
+export async function goTo(next: string) {
+  await show(next);
+  if (branch !== next) return;
   try {
-    localStorage.setItem(`codestorage:branch:${id}`, branch);
+    localStorage.setItem(branchKey(id), next);
   } catch {
     /* remembered for this visit only */
   }
 }
 
+/** Reads the head again: of the branch shown, or of the one the page is on its way to. */
+export const showAgain = () => (going === branch ? show(branch) : goTo(going));
+
 export async function switchBranch(next: string) {
-  setBranch(next);
   setShownCommit(undefined);
   setEditing(false);
-  moveTo(await repo.head(branch));
+  await goTo(next);
   await render();
 }

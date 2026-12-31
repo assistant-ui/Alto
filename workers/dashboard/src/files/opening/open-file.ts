@@ -1,6 +1,7 @@
 import type { AppSummary, InstalledApp } from "../../apps/records/model";
 import { openedHere } from "../../apps/install/opened";
 import { addedByPerson, pressedInAlto } from "../../runtime/permissions/first-open";
+import { personHere } from "../../account/person-here";
 import { findOrCreateLiveFile } from "../livefile/create";
 import type { LiveFile } from "../livefile/records";
 import { looksUp } from "../../platform/telemetry/timing-watch";
@@ -9,16 +10,16 @@ import type { HomeFile } from "../listing/entries";
 import { installRef } from "../file-app";
 
 /** This device's live file for a LiveWorker file: the one it has, or a new one. Returns the live file's id to open. */
-export async function liveFileForLiveWorker(app: Pick<InstalledApp, "id" | "bundleId" | "name">, liveWorker: string, from: LiveFile["from"] = "home", title?: string): Promise<string> {
+export async function liveFileForLiveWorker(app: Pick<InstalledApp, "id" | "bundleId" | "name">, liveWorker: string, from: LiveFile["from"] = "home", title?: string, who?: string | null): Promise<string> {
   // Found or made in one go: two presses at once open one.
-  return (await findOrCreateLiveFile(app, (files) => files.find((g) => g.kind === "cloud" && g.actor === liveWorker), { kind: "cloud", actor: liveWorker, from, ...(title ? { title } : {}) })).id;
+  return (await findOrCreateLiveFile(app, (files) => files.find((g) => g.kind === "cloud" && g.actor === liveWorker), { kind: "cloud", actor: liveWorker, from, who, ...(title ? { title } : {}) })).id;
 }
 
 /**
  * Opens a Home file: the live file id to navigate to. Someone else's file brings an app the person didn't add, which
- * this press counts for; a file of their own, one they had.
+ * this press counts for; a file of their own, one they had. `who`: whose list it is from, if that was read before (create.ts mustBeHere).
  */
-export async function openHomeFile(f: HomeFile): Promise<string> {
+export async function openHomeFile(f: HomeFile, who = personHere()): Promise<string> {
   if (f.liveFile) return f.liveFile.id;
   const found = looksUp();
   const app = f.install ? await installRef(f.install, f.role === "owner" ? undefined : "link") : f.app;
@@ -26,7 +27,7 @@ export async function openHomeFile(f: HomeFile): Promise<string> {
   else if (f.role && f.role !== "owner") await openedHere(app.id, "link");
   // Its picture alone brought the app here (fileShown), or a try of it: with a file of theirs opened, it is one they have.
   else if (f.role === "owner" && f.app.brought?.as === "try") await addedByPerson(app.id);
-  return found(await liveFileForLiveWorker(app, f.liveWorker!, "home", f.saved !== app.name ? f.saved : undefined));
+  return found(await liveFileForLiveWorker(app, f.liveWorker!, "home", f.saved !== app.name ? f.saved : undefined, who));
 }
 
 /**

@@ -8,10 +8,9 @@ import { AppName } from "alto-ui/app-name";
 import { errorText } from "alto-ui/error-text";
 import { onPageBack } from "alto-ui/on-page-away";
 import { Button } from "alto-ui";
-import { GoogleSetup, type GoogleWords } from "../../shared/google/sign-in";
+import { openGoogleApp } from "../../shared/google/sign-in";
 import { googleCalendar } from "../../shared/google/clients";
 import { callDirect, problemOf, type Problem } from "../../shared/direct";
-import { openAppFile } from "../../shared/open-file";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CalendarEvent } from "../backend/src/index";
@@ -111,10 +110,10 @@ function EventRow({ worker, event, onRead }: { worker: LiveWorker; event: Calend
     <div className="border-b py-2.5" data-event={event.id}>
       <button type="button" className="flex w-full items-baseline gap-3 text-left" onClick={() => void toggle()}>
         <span className="w-20 shrink-0 text-meta text-muted-foreground">{event.allDay ? "All day" : time(event.start)}</span>
-        <span className="min-w-0 flex-1 truncate">{event.summary}</span>
+        <span className={`min-w-0 flex-1 ${open ? "wrap-anywhere" : "truncate"}`}>{event.summary}</span>
       </button>
       {open && (
-        <div className="pt-1.5 pl-23 text-meta text-muted-foreground">
+        <div className="pt-1.5 pl-23 text-meta wrap-anywhere text-muted-foreground">
           {span(event) && <p>{span(event)}</p>}
           {event.location && <p>{event.location}</p>}
           {event.description && <p className="whitespace-pre-wrap">{event.description}</p>}
@@ -242,83 +241,23 @@ function Events({ worker }: { worker: LiveWorker }) {
 
 // ---- Signing in: Google Calendar, through the publisher's Google OAuth client or your own
 
-const WORDS: GoogleWords = { app: "Calendar", service: "Google Calendar", api: "Google Calendar API", scope: "calendar.readonly", yours: "your calendar" };
-
-function Accounts({ worker, google, problem, onChange, onDone }: { worker: LiveWorker; google: Status; problem?: string; onChange: () => void; onDone?: () => void }) {
-  return (
-    <div className="text-body">
-      <header className="flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title"><AppName /></h1>
-        {onDone && (
-          <Button className="ml-auto" variant="ghost" size="sm" onClick={onDone}>
-            Done
-          </Button>
-        )}
-      </header>
-      <main className="mx-auto max-w-2xl px-gutter py-4">
-        <p>Calendar shows your primary Google Calendar's events, read-only. It never creates, edits or RSVPs to events.</p>
-        <GoogleSetup worker={worker} client={googleCalendar} {...(google.account && { account: google.account })} {...(problem && { problem })} words={WORDS} onChange={onChange} />
-      </main>
-    </div>
-  );
-}
-
-// ---- The app
-
-function App({ worker }: { worker: LiveWorker }) {
-  const [google, setGoogle] = useState<Status>();
-  const [problem, setProblem] = useState<Problem>();
-  const [settings, setSettings] = useState(false);
-  const refresh = useCallback(() => {
-    callDirect<Status>(worker, "status").then(
-      (s) => {
-        setGoogle(s);
-        setProblem(undefined);
-      },
-      (e) => setProblem(problemOf(e)),
-    );
-  }, [worker]);
-  useEffect(() => refresh(), [refresh]);
-
-  if (!google && !problem) return <Message text="Opening…" />;
-  // The host wants its sign-in first: nothing on the page works until then.
-  if (!google && problem?.signIn) return <Message text={problem.text} action={{ label: "Sign in", run: refresh }} />;
-  // A status Google refused (or a refresh failed) still offers Disconnect, Use another and Try again.
-  if (!google?.account || settings)
-    return <Accounts worker={worker} google={google ?? {}} {...(problem && { problem: problem.text })} onChange={refresh} {...(google?.account && { onDone: () => setSettings(false) })} />;
-  return (
+void openGoogleApp<Status>({
+  client: googleCalendar,
+  words: { app: "Calendar", service: "Google Calendar", api: "Google Calendar API", scope: "calendar.readonly", yours: "your calendar" },
+  description: "Calendar shows your primary Google Calendar's events, read-only. It never creates, edits or RSVPs to events.",
+  account: (status) => status.account || undefined,
+  content: (worker, { account }, onSettings) => account ? (
     <div className="text-body">
       <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">
         <h1 className="text-title"><AppName /></h1>
-        <Button className="ml-auto" variant="ghost" size="sm" onClick={() => setSettings(true)}>
+        <Button className="ml-auto" variant="ghost" size="sm" onClick={onSettings}>
           Account
         </Button>
       </header>
       <main className="mx-auto max-w-3xl px-gutter pb-8">
         <Events worker={worker} />
-        <p className="pt-6 text-meta text-muted-foreground">{google.account}, primary calendar, read-only.</p>
+        <p className="pt-6 text-meta text-muted-foreground">{account}, primary calendar, read-only.</p>
       </main>
     </div>
-  );
-}
-
-/** A page of words, with its way on when it's a problem (`action`). */
-function Message({ text, action }: { text: string; action?: { label: string; run: () => void } }) {
-  return (
-    <div className="text-body">
-      <header className="flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title"><AppName /></h1>
-      </header>
-      <p className="px-gutter py-6 text-center text-muted-foreground">{text}</p>
-      {action && (
-        <div className="flex justify-center">
-          <Button onClick={action.run}>{action.label}</Button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-void openAppFile("Calendar", "Open Calendar from Alto's Home.").then((shown) =>
-  createRoot(document.getElementById("root")!).render(shown.worker ? <App worker={shown.worker} /> : <Message text={shown.problem ?? ""} action={{ label: "Try again", run: () => location.reload() }} />),
-);
+  ) : null,
+}).then((app) => createRoot(document.getElementById("root")!).render(app));

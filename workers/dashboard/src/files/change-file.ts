@@ -4,7 +4,6 @@ import type { FolderLook } from "alto-ui/folder";
 import { CLOUD } from "../../../../packages/protocol/src/live-workers";
 import { createAnyFile } from "./picker/picker";
 import { driveChange } from "./listing/cloud-cache";
-import { notifyLiveFilesChanged } from "./livefile/records";
 import { liveFileForLiveWorker } from "./opening/open-file";
 import { filesChange } from "./library";
 import type { HomeFile } from "./listing/entries";
@@ -30,17 +29,16 @@ export const dropFolder = (id: string) =>
     if (!(e instanceof CloudError && e.code === "cancelled")) throw e;
   });
 
-/** One change to the person's folders in the cloud: a new one, or another name, look or place for one. Every list is read again. */
+/** One change to the person's folders in the cloud: a new one, or another name, look or place for one. */
 export async function changeFolder(op: ({ op: "mkdir"; name: string; parent: string } | { op: "folder"; id: string; name?: string; parent?: string }) & FolderLook) {
   const { folder } = await driveChange({ ...op });
-  notifyLiveFilesChanged();
   return folder;
 }
 
 /** The New dialog at a folder of the cloud ("" its top), where the person picks the app and the name: the live file made there, or undefined when they cancelled. */
 export async function newFileIn(folder: string): Promise<string | undefined> {
   const made = await createAnyFile({ host: CLOUD, folder });
-  return made ? liveFileForLiveWorker(made.app, made.id, "new", made.title) : undefined;
+  return made ? liveFileForLiveWorker(made.app, made.id, "new", made.title, made.who) : undefined;
 }
 
 /** Whether the person may rename it, as the Files app's rename has it: a file on this device, or their own in the cloud. */

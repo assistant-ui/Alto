@@ -135,6 +135,10 @@ const hushKey = (key: string) => `moving:${key}:told`;
  * another file. While it is kept, whatever the file, only a yes lets the work go.
  */
 const askedKey = (key: string) => `moving:${key}:asked`;
+/** Forgets the move of what this browser kept under `key`: it is over, or the person deleted what was kept. */
+export function forgetMove(key: string) {
+  for (const name of [recordKey(key), hushKey(key), askedKey(key)]) localStorage.removeItem(name);
+}
 
 function remembered<T extends { to: string }>(name: string): T | undefined {
   try {
@@ -251,7 +255,7 @@ export function moveIn(m: MoveIn, left: (n: number) => void = () => {}, yes?: Au
           continue;
         }
         const asked = remembered<Audience>(askedKey(m.key));
-        for (const name of [recordKey(m.key), hushKey(m.key), askedKey(m.key)]) localStorage.removeItem(name);
+        forgetMove(m.key);
         return now && went && !asked ? { went, into: who } : undefined;
       }
       const cant = parts.length ? await m.cant?.() : undefined;

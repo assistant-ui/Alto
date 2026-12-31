@@ -72,6 +72,8 @@ interface Caller {
   liveWorker?: string;
   /** With liveWorker: the person whose request the call is for, counted on a custom connection's uses (#noteUse). */
   by?: { id: string; name?: string };
+  /** An agent session's: the agent whose call it is (CustomCaller). */
+  agent?: { session: string; grant: string };
 }
 
 export type { CustomInput } from "./custom";
@@ -84,6 +86,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     open: (bound, sealed) => this.#open(bound, sealed, this.#customPlace(bound)),
     configured: () => !!aiKeysSecret(this.env),
     egress: (url, init) => this.#egress(url, init),
+    connected: ({ session, grant }) => this.ctx.exports.AgentSession.getByName(session).connected(grant),
   });
   /** Each provider's sign-in (workers/cloud/integrations/connections/connections.ts ProviderSession), over this account's rows. */
   #sessions = new Map<string, ProviderSession>();

@@ -37,6 +37,7 @@ import { dirname, join } from "node:path";
 import { agentFiles } from "@assistant-ui/trajectory/convert";
 import { SignedOut, auth, hostOf, signIn, signInAt, userName } from "../../../packages/cli/src/auth.ts";
 import { localDay } from "../../../packages/cli/src/local-day.ts";
+import { shellWord } from "../../../packages/cli/src/shell.ts";
 import { lookupFile } from "../../../packages/cli/src/surface.ts";
 import { count } from "../shared/words.ts";
 import { FileSignedOut, fileHost, signInToFile, signedInToFile } from "./file-grant.ts";
@@ -65,7 +66,7 @@ function die(message: string, code = 1): never {
   process.exit(code);
 }
 
-const signInFirst = (url: string) => `Not signed in to this Tracelake file. Sign in again: tracelake login ${url}`;
+const signInFirst = (url: string) => `Not signed in to this Tracelake file. Sign in again: tracelake login ${shellWord(url)}`;
 
 /** A file's address on its host: a path of a handle and a name at least, outside /api/ and the page's /a/ and /apps/. */
 const addressIn = (url: URL) => {

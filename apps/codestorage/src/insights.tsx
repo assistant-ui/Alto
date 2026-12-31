@@ -70,7 +70,10 @@ const FARTHEST = 100 * 365;
 
 /** Commits per day, week, month or year, whichever gives a readable number of columns from the first commit to now. */
 function bucketize(all: [number, number][]): { unit: Unit; buckets: Bucket[]; cut: boolean } {
-  const today = Math.floor(Date.now() / DAY);
+  const now = new Date();
+  let today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / DAY;
+  // Made where it is tomorrow already.
+  if (all.some(([d]) => d === today + 1)) today++;
   const days = all.filter(([d]) => d >= today - FARTHEST);
   const first = Math.min(days[0]?.[0] ?? today, today);
   const span = today - first + 1;

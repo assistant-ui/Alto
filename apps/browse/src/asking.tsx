@@ -1,3 +1,4 @@
+import { showMarks } from "alto-ui/hidden-marks";
 import { ChoiceField, Confirm, Dialog, ErrorShake } from "alto-ui/kit";
 import { useId, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { type FolderLook } from "alto-ui/folder";
@@ -58,7 +59,7 @@ function NameDialog({ ask, open, onClose }: { ask: AskOf<"name">; open: boolean;
     <Dialog
       open={open}
       onOpenChange={(next) => next || onClose()}
-      title={ask.title}
+      title={showMarks(ask.title)}
       foot={
         <>
           <button type="button" className="outline-btn" onClick={onClose}>
@@ -90,7 +91,7 @@ function MoveDialog({ ask, open, onClose }: { ask: AskOf<"move">; open: boolean;
     <Dialog
       open={open}
       onOpenChange={(next) => next || onClose()}
-      title={ask.title}
+      title={showMarks(ask.title)}
       foot={
         <>
           <button type="button" className="outline-btn" onClick={onClose}>
@@ -121,8 +122,8 @@ export function Asking({ ask, onClose }: { ask: Ask | undefined; onClose: () => 
       {name && <NameDialog key={name.n} ask={name} open={ask === name} onClose={onClose} />}
       {move && <MoveDialog key={move.n} ask={move} open={ask === move} onClose={onClose} />}
       {confirm && (
-        <Confirm key={confirm.n} open={ask === confirm} onOpenChange={(next) => next || onClose()} title={confirm.title} action={confirm.action} harmless={confirm.harmless} onAction={confirm.done}>
-          {confirm.text}
+        <Confirm key={confirm.n} open={ask === confirm} onOpenChange={(next) => next || onClose()} title={showMarks(confirm.title)} action={confirm.action} harmless={confirm.harmless} onAction={confirm.done}>
+          {showMarks(confirm.text)}
         </Confirm>
       )}
     </>

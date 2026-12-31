@@ -57,5 +57,7 @@
   ],
   // Sign-in proves this Worker's origin to accounts with its Cloudflare OIDC token: no key to rotate.
   "oidc_tokens": [{ "binding": "ACCOUNTS_OIDC", "audience": "https://accounts.assistant-ui.com" }],
-  "observability": { "enabled": true }
+  // The door writes its own log lines only: Cloudflare's line per request is off, and a request that failed gets one
+  // from the Worker itself (worker.ts noted).
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
 }

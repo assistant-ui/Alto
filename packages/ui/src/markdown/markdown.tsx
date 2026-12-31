@@ -3,6 +3,7 @@
 // shows as a link to it (as text inside a link); an image from the app's own origin shows.
 import { createContext, useContext, useMemo, type ComponentProps, type MouseEvent, type ReactElement } from "react";
 import ReactMarkdown, { type Options } from "react-markdown";
+import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import remarkGfm from "remark-gfm";
 import { Boundary } from "../controls/boundary";
 import { cn } from "../controls/cn";
@@ -58,7 +59,7 @@ type Read = { text: string; tree?: Tree };
 const Drawn = ({ read: { text, tree }, pre, rehype }: Omit<Props, "text"> & { read: Read }) => (
   <div className={cn("prose", unkerned(text))}>
     <ReactMarkdown
-      remarkPlugins={tree ? [] : [remarkGfm, addressed]}
+      remarkPlugins={tree ? [] : [remarkGfm, remarkCjkFriendly, addressed]}
       // An app's steps change the tree they get, and React may draw more than once.
       rehypePlugins={[tree ? () => () => (rehype?.length ? structuredClone(tree) : tree) as never : bounded, ...(rehype ?? [])]}
       components={{ a: Link, img: Image, ...(pre && { pre }) }}

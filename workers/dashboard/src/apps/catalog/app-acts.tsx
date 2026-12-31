@@ -62,7 +62,7 @@ export function useAppActs(apps: readonly AppSummary[], acts: Acts): { items: (a
           <MenuItem icon="information-circle" onClick={() => (acts.showInfo ? acts.showInfo(app) : setInfo(app.id))}>
             App info
           </MenuItem>
-          <AppFileItems app={app} onDownload={() => void downloadApp(app.id).catch(acts.fail)} onFork={() => fork(app)} />
+          <AppFileItems app={app} onDownload={() => void downloadApp(app.id)} onFork={() => fork(app)} />
           <MenuSeparator />
           <MenuItem icon="delete-02" danger onClick={() => void remove(app).catch(acts.fail)}>
             Remove

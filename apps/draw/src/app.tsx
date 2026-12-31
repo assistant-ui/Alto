@@ -10,12 +10,20 @@ import { errorText } from "alto-ui/error-text";
 import { Bar, Confirm, Icon, IconButton, Pop, Tip, Toasts, Waiting, useNarrow, type Toast } from "alto-ui/kit";
 import { radioKeys } from "alto-ui/keys";
 import { useCanWrite } from "alto-ui/live";
-import { useMoveIn, useMoveSend } from "alto-ui/move-in";
+import { forgetMove, useMoveIn, useMoveSend } from "alto-ui/move-in";
 import { MoveQuestion } from "alto-ui/move-question";
 import { clear, commit, undo, COLORS, EDGE, MAX_POINTS, PEN_COLORS, PEN_SIZES, SIZES, type BoardCommands, type BoardState, type Stroke } from "../shared/board";
 import { MOVE_WORDS, moveOf, type OldBoard } from "./move";
 
 const BOARD_KEY = "draw:board";
+
+// The files on this device that the person deleted in Alto: which board each showed. The boards stay in their account.
+alto.onLiveFileRemoved((ids) => {
+  for (const id of ids) {
+    localStorage.removeItem(`${BOARD_KEY}:${id}`);
+    forgetMove(`${BOARD_KEY}:${id}`);
+  }
+});
 
 type Phase =
   | { kind: "connecting" }
@@ -149,7 +157,7 @@ function Pen({ color, size, onColor, onSize }: { color: string; size: number; on
   );
 }
 
-/** The strokes drawn in this page, by id, and who that is, once a stroke of theirs came back from the board. */
+/** The strokes drawn in this page, by id, and who that is, once the board said so or a stroke of theirs came back from it. */
 const drawn = new Set<string>();
 let me: string | undefined;
 
@@ -175,6 +183,7 @@ function optimistic(draft: BoardState, command: Statewire.Command<BoardCommands>
     // Live strokes are painted locally while drawing, and moved-in boards apply once the host answers.
     case "draw":
     case "takeIn":
+    case "me":
       return;
     default: {
       const _: never = command;
@@ -196,6 +205,11 @@ function trace(g: CanvasRenderingContext2D, s: Stroke, k: number, ink: string, f
 function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
   const [transport] = useState(() => cloudTransport<BoardState, BoardCommands>(board));
   const { state, getState, commands, invoke, outbox, connection } = useStatewire<BoardState | undefined, BoardCommands>({ transport, optimistic });
+  // Not on an empty board: a command marks the file as used, and New hands out a draft only while it is blank.
+  const inked = !!state?.strokes.length;
+  useEffect(() => {
+    if (inked && !me) void commands.me().then((id) => (me = id), () => {});
+  }, [inked, commands]);
   const sendMove = useMoveSend({ invoke, outbox, connection });
   // The board kept for this file moves into it, into the person's own file only.
   const moved = useMoveIn(!!state && !!kept && board.roles.includes("owner"), () => [moveOf(kept!, board.id, () => getState()!.strokes, (strokes) => sendMove("takeIn", strokes))], MOVE_WORDS);
@@ -207,7 +221,8 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
   // A viewer watches: only the owner and editors draw (the backend refuses the rest).
   const writer = useCanWrite(board);
   // Clear takes every stroke, everyone's, and Undo can't bring them back: it asks first.
-  const [clearing, setClearing] = useState(false);
+  /** The strokes on the board as Clear asked: only those go, not one drawn while it asks. */
+  const [clearing, setClearing] = useState<string[]>();
   /** The strokes on the board as it shows, by id. */
   const seen = () => getState()?.strokes.map((s) => s.id);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -375,7 +390,7 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
               // Only over a board that shows: one still on its way isn't what they'd undo or clear.
               <div className="pill">
                 <IconButton icon={Undo02Icon} label="Undo" disabled={!state} onClick={() => void commands.undo(seen()).catch((e: unknown) => flash(errorText(e)))} />
-                <IconButton icon={Delete02Icon} label="Clear" disabled={!state} onClick={() => setClearing(true)} />
+                <IconButton icon={Delete02Icon} label="Clear" disabled={!state} onClick={() => setClearing(seen())} />
               </div>
             ) : (
               <p className="pill is-words">
@@ -391,7 +406,7 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
           </>
         }
       />
-      <Confirm open={clearing} onOpenChange={setClearing} title="Clear the board?" action="Clear" onAction={() => void commands.clear(seen()).catch((e: unknown) => flash(errorText(e)))}>
+      <Confirm open={!!clearing} onOpenChange={(open) => !open && setClearing(undefined)} title="Clear the board?" action="Clear" onAction={() => void commands.clear(clearing).catch((e: unknown) => flash(errorText(e)))}>
         Every stroke is gone for everyone on it, and Undo can't bring them back.
       </Confirm>
       <Toasts connection={connection} canEdit={writer} toasts={shownToasts} onClose={(id) => (moved.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />

@@ -5,6 +5,7 @@ import { IconButton } from "alto-ui/kit/icon-button";
 import { Icon } from "alto-ui/kit/icons";
 import { NumberPop } from "alto-ui/kit/number-pop";
 import { Tip } from "alto-ui/kit/tip";
+import { typedDollars } from "alto-ui/typed-number";
 import { useState, type FormEvent } from "react";
 import "./split.css";
 
@@ -20,6 +21,8 @@ const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 export default function Split() {
   const [file, save] = useState({ costs: FIRST });
   const [said, setSaid] = useState("");
+  /** The cost being typed, as it is typed: "12." is on its way to 12.50. */
+  const [typing, setTyping] = useState<{ id: number; text: string }>();
   const { costs } = file;
   const set = (id: number, to: Partial<(typeof FIRST)[number]>) => save({ costs: costs.map((c) => (c.id === id ? { ...c, ...to } : c)) });
 
@@ -27,12 +30,19 @@ export default function Split() {
   const paid = PEOPLE.map((_, i) => costs.reduce((sum, c) => sum + (c.by === i ? c.cost : 0), 0));
   const debts = settle(paid.map((p) => p - total / PEOPLE.length));
 
-  /** "Taxi 24": the last number is what it cost. */
+  const type = (id: number, text: string) => {
+    if (!/^[\d,]{0,11}(\.\d{0,2})?$/.test(text)) return;
+    setTyping({ id, text });
+    // 1,000,0 on its way to 1,000,000 is no amount: the last one stays.
+    const cost = typedDollars(text);
+    if (!Number.isNaN(cost)) set(id, { cost });
+  };
+  /** "Taxi 24": the amount at its end is what it cost. */
   const add = (e: FormEvent) => {
     e.preventDefault();
-    const [, what, cost] = /^(.*?)[\s$]*(\d+(?:\.\d{1,2})?)?\s*$/.exec(said.trim())!;
+    const [, what, cost] = /^(.*?)[\s$]*(?:(?<!\d|(?:^|[\d\s])[.,])([1-9]\d{0,2}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:[.,]\d{1,2})?))?\s*$/.exec(said.trim())!;
     if (!what && !cost) return;
-    save({ costs: [...costs, { id: Math.max(0, ...costs.map((c) => c.id)) + 1, what: what || "Something", cost: Number(cost ?? 0), by: 0 }] });
+    save({ costs: [...costs, { id: Math.max(0, ...costs.map((c) => c.id)) + 1, what: what || "Something", cost: typedDollars(cost ?? ""), by: 0 }] });
     setSaid("");
   };
 
@@ -54,7 +64,7 @@ export default function Split() {
                 ))}
               </span>
               <label className="split-cost">
-                $<input aria-label={`Cost of ${what}`} inputMode="decimal" value={cost || ""} placeholder="0" onChange={(e) => /^\d{0,5}(\.\d{0,2})?$/.test(e.target.value) && set(id, { cost: Number(e.target.value) })} />
+                $<input aria-label={`Cost of ${what}`} inputMode="decimal" value={typing?.id === id ? typing.text : cost ? money(cost).slice(1) : ""} placeholder="0" onChange={(e) => type(id, e.target.value)} onBlur={() => setTyping(undefined)} />
               </label>
               <IconButton icon={Cancel01Icon} size={16} label="Remove" onClick={() => save({ costs: costs.filter((c) => c.id !== id) })} />
             </li>

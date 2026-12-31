@@ -3,9 +3,11 @@
 // each change is drawn at once, marked as the assistant's until they accept it (flagged.tsx), and is theirs to undo.
 import type { LanguageModelTool, LiveWorkerProfile } from "@alto-os/sdk";
 import { Assistant, tagged, tooling, WHOLE, type Change, type Job, type May, type Part, type Turn } from "alto-ui/assistant";
+import { missingIn, strayField } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
 import { apply, fileRevs, metadataOf, readEdit, revOf, revsOf, same, SOLIDS, unreadIn, type Block, type Comment, type Edit, type Page, type PageLook } from "../shared/doc";
 import { EDIT, GUIDE, READ } from "../shared/tools";
+import { wordList } from "./words";
 import type { Editor } from "./editor";
 
 /**
@@ -110,8 +112,10 @@ function saidOf(edit: Edit, before: Page, made = true): string {
 
 /** An edit it sent, over the page as it is now: it reads what is there first, so nothing of it is laid together with an older one. */
 function ownEdit(input: unknown, page: Page): Edit {
-  const { from, filesFrom, ...sent } = (typeof input === "object" && input ? input : {}) as Record<string, unknown>;
-  return readEdit(sent, page);
+  const edit = readEdit(input, page);
+  const stray = strayField(input as Edit, edit, EDIT.parameters.properties);
+  if (stray) throw new Error(stray);
+  return edit;
 }
 
 /** `loses` has to be said of each: false for a setting, which is as easily set back. */
@@ -119,7 +123,7 @@ type Asked = Required<Pick<Change, "lines" | "loses">> & Pick<Change, "partial">
 /** A line about something beside the blocks, where it changes. What stands for none must read as no value can. */
 const line = ([was, now]: [string, string], loses: boolean): Asked => ({ lines: was === now ? [] : [{ was, now }], loses });
 /** A text's lines, or the words of one that is a single line. */
-const piecesOf = (text: string, single: boolean): string[] => (single ? [...new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)].flatMap((s) => (s.isWordLike ? s.segment : [])) : text.split("\n").filter((l) => l.trim()));
+const piecesOf = (text: string, single: boolean): string[] => (single ? wordList(text) : text.split("\n").filter((l) => l.trim()));
 /** Whether words somebody wrote (a file, a block, the title, the skill) are lost, from what is there to what will be: all of it, more than half its length, or more than half of its lines. */
 function losing(was: string | undefined, now: string | undefined): boolean {
   if (was === undefined || was === now) return false;
@@ -171,6 +175,7 @@ const ASKED: { [K in keyof Required<Edit>]: (to: Required<Edit>[K], before: Page
   // Not in an edit of its own (ownEdit).
   from: () => ({ lines: [], loses: false }),
   filesFrom: () => ({ lines: [], loses: false }),
+  titleFrom: () => ({ lines: [], loses: false }),
 };
 const both = ([before, after]: [Page, Page], said: (page: Page) => string): [string, string] => [said(before), said(after)];
 
@@ -200,6 +205,7 @@ function toolsOf(desk: () => Desk, did: (part: Part) => void, may: (change: Chan
         files: { type: "array", items: { type: "string" }, description: "Only these files, by path, and no blocks but the ones named." },
         comments: { type: "boolean", description: "true: the comments too. With ids, only the threads about those blocks, or with no id in it ([]) those about no block; else all of them. false: no comments. Without it, a read that names blocks or files has none. A read that names nothing gives the whole page, with its comments unless this is false." },
       },
+      additionalProperties: false,
     },
     act: ({ ids, files, comments }: { ids?: unknown; files?: unknown; comments?: unknown }) => {
       const page = pageOf(desk());
@@ -254,7 +260,7 @@ function toolsOf(desk: () => Desk, did: (part: Part) => void, may: (change: Chan
         if (unread.length) throw new Error(notDone(...unread));
         editor.edit(edit, before, seen);
         const after = Object.fromEntries(editor.held.map((b) => [b.id, b]));
-        return { said: saidOf(edit, before), answer: { blocks: editor.held.length, ...revsOf({ blocks: after, files: { ...before.files, ...edit.files } as Record<string, string> }, { put: edit.put, files: Object.fromEntries(Object.entries(edit.files ?? {}).filter(([, text]) => text !== null)) }) } };
+        return { said: saidOf(edit, before), answer: { blocks: editor.held.length, ...missingIn(before.blocks, edit), ...revsOf({ blocks: after, files: { ...before.files, ...edit.files } as Record<string, string> }, { put: edit.put, files: Object.fromEntries(Object.entries(edit.files ?? {}).filter(([, text]) => text !== null)) }) } };
       } catch (e) {
         did({ did: "Couldn't change the page", failed: true });
         throw e;

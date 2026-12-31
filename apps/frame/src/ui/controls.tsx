@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { commitFirst, composing, escapes, radioKeys } from "alto-ui/keys";
 import { Select } from "alto-ui";
+import { typedNumber } from "alto-ui/typed-number";
 
 export function IconButton({
   icon,
@@ -13,7 +14,7 @@ export function IconButton({
 }: {
   icon: IconName;
   label: string;
-  onClick: () => void;
+  onClick: (e: MouseEvent) => void;
   pressed?: boolean;
   disabled?: boolean;
   className?: string;
@@ -33,14 +34,19 @@ export function IconButton({
   );
 }
 
-export function Section({ title, action, children }: { title: string; action?: ReactNode; children?: ReactNode }) {
+/** `disabled` turns off every control in it: the fields are only read. */
+export function Section({ title, action, disabled, children }: { title: string; action?: ReactNode; disabled?: boolean; children?: ReactNode }) {
   return (
     <section className="border-b border-line px-3 py-2.5" aria-label={title}>
       <div className="mb-1.5 flex h-7 items-center justify-between">
         <h3 className="text-[11px] font-semibold text-fg">{title}</h3>
         {action}
       </div>
-      {children && <div className="flex flex-col gap-1.5">{children}</div>}
+      {children && (
+        <fieldset disabled={disabled} className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
+          {children}
+        </fieldset>
+      )}
     </section>
   );
 }
@@ -93,7 +99,7 @@ export function NumberField({
       cancelled.current = false;
       return;
     }
-    const parsed = Number.parseFloat(typed);
+    const parsed = Number.parseFloat(typedNumber(typed));
     if (typed !== shown.current && Number.isFinite(parsed) && parsed !== value) onCommit(clamp(parsed));
   };
 
@@ -122,7 +128,7 @@ export function NumberField({
   };
 
   return (
-    <label className="flex h-7 min-w-0 items-center rounded-md bg-field text-[11px] focus-within:outline-2 focus-within:outline-mark hover:outline hover:outline-line">
+    <label className="flex h-7 min-w-0 items-center rounded-md bg-field text-[11px] focus-within:outline-2 focus-within:outline-mark hover:outline hover:outline-line has-disabled:pointer-events-none">
       <span onPointerDown={scrub} className="flex h-full w-6 shrink-0 cursor-ew-resize items-center justify-center text-dim select-none" aria-hidden="true">
         {short}
       </span>
@@ -164,7 +170,7 @@ export function NumberField({
  * A native color picker whose live changes preview and whose final pick commits once. It stays the same input through a
  * pick: its preview changes `color`, and an input made anew for it would leave the pick's final change on the old one.
  */
-export function ColorSwatch({ label, color, onPreview, onCommit }: { label: string; color: string; onPreview: (color: string) => void; onCommit: (color: string) => void }) {
+export function ColorSwatch({ label, color, disabled, onPreview, onCommit }: { label: string; color: string; disabled?: boolean; onPreview: (color: string) => void; onCommit: (color: string) => void }) {
   const ref = useRef<HTMLInputElement>(null);
   const handlers = useRef({ onPreview, onCommit });
   handlers.current = { onPreview, onCommit };
@@ -188,18 +194,22 @@ export function ColorSwatch({ label, color, onPreview, onCommit }: { label: stri
     <input
       ref={ref}
       type="color"
+      disabled={disabled}
       aria-label={label}
       defaultValue={color}
-      className="size-5 shrink-0 cursor-pointer rounded-sm border border-line bg-transparent p-0 [&::-moz-color-swatch]:rounded-sm [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0"
+      className="size-5 shrink-0 cursor-pointer disabled:pointer-events-none rounded-sm border border-line bg-transparent p-0 [&::-moz-color-swatch]:rounded-sm [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0"
     />
   );
 }
 
 /** Hex text input; commits a valid #rrggbb on Enter or blur. */
-export function HexField({ label, color, onCommit }: { label: string; color: string; onCommit: (color: string) => void }) {
+export function HexField({ label, color, readOnly, onCommit }: { label: string; color: string; readOnly?: boolean; onCommit: (color: string) => void }) {
   const shown = color.replace("#", "").toUpperCase();
   const [draft, setDraft] = useState<string | null>(null);
+  /** As the field was entered: left as it was, it puts nothing over a color somebody picked meanwhile. */
+  const from = useRef(shown);
   const commit = () => {
+    if (draft === from.current) return setDraft(null);
     const hex = (draft ?? "").trim().replace(/^#/, "");
     setDraft(null);
     const full = /^[0-9a-f]{3}$/i.test(hex) ? hex.replace(/./g, "$&$&") : hex;
@@ -209,8 +219,9 @@ export function HexField({ label, color, onCommit }: { label: string; color: str
     <input
       aria-label={label}
       value={draft ?? shown}
+      readOnly={readOnly}
       onFocus={(e) => {
-        setDraft(shown);
+        setDraft((from.current = shown));
         e.currentTarget.select();
       }}
       onChange={(e) => setDraft(e.target.value)}
@@ -259,7 +270,7 @@ export function Segmented<T extends string>({ label, value, options, onChange }:
           aria-label={o.label}
           title={o.label}
           onClick={() => onChange(o.value)}
-          className="flex flex-1 items-center justify-center rounded-[5px] text-dim hover:text-fg aria-checked:bg-panel aria-checked:text-fg aria-checked:shadow-sm"
+          className="flex flex-1 items-center justify-center rounded-[5px] text-dim hover:text-fg disabled:pointer-events-none aria-checked:bg-panel aria-checked:text-fg aria-checked:shadow-sm"
         >
           <Icon name={o.icon} />
         </button>

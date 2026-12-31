@@ -5,9 +5,10 @@
  * In an app's page:
  *   const stop = alto.experimental.assistant.offer({
  *     starters: ["Sum up my notes"],
- *     tools: [{ name: "list", description: "The file's notes.", inputSchema: { type: "object", properties: {} }, execute: () => ({ notes }) }],
+ *     tools: [{ name: "list", description: "The file's notes.", inputSchema: { type: "object", properties: {} }, writes: "nothing", execute: () => ({ notes }) }],
  *   });
  *   button.onclick = () => alto.experimental.assistant.open();
+ *   alto.experimental.assistant.onReady((ready) => …);       // whether the assistant can work here at all
  *
  * In the assistant's page:
  *   alto.experimental.assistant.onOffer((offer) => …);   // of the app in front, or null
@@ -29,6 +30,13 @@ export interface AssistantTool {
    * then asks the person each time and shows them what is sent to it. A tool that does such a thing must say so.
    */
   outside?: true;
+  /**
+   * What it writes in the file: "nothing", it only reads; "words", text that the app shows as text and never as anything else. Left out, it
+   * counts as code: HTML, styles, a component or a picture's address can send what is around it anywhere, some without being run. Before such a
+   * tool writes, Alto asks the person about every other file the conversation has read, also where both are only theirs. Offer one only
+   * while onReady says yes: an Alto from before knows nothing of this and wouldn't ask.
+   */
+  writes?: "nothing" | "words";
 }
 /** What the tool does with `input`, which nobody checked: its answer, as JSON. `signal`: the person stopped it. */
 export type OfferedTool = AssistantTool & { execute(input: any, how: { signal: AbortSignal }): unknown };
@@ -39,10 +47,10 @@ export interface Offer {
 }
 
 type Refusal = { code: string; message: string };
-/** An app's page to Alto. `offer` null: nothing any more. `answer`: what call `id` came to. `open`: the person pressed for the panel. */
-export type FromOffering = { offer: { tools: AssistantTool[]; starters: string[] } | null } | { answer: string; output?: unknown; error?: string } | { open: true };
-/** Alto to an app's page: a call of one of its tools, or that one is over. */
-export type ToOffering = { call: string; tool: string; input: unknown } | { stop: string };
+/** An app's page to Alto. `offer` null: nothing any more. `answer`: what call `id` came to. `open`: the person pressed for the panel, "toggle" to close it again where it is open. `listen`: it waits for `ready`. */
+export type FromOffering = { offer: { tools: AssistantTool[]; starters: string[] } | null } | { answer: string; output?: unknown; error?: string } | { open: true | "toggle" } | { listen: true };
+/** Alto to an app's page: a call of one of its tools, or that one is over. `ready`: whether the person's assistant works with what this page offers. */
+export type ToOffering = { call: string; tool: string; input: unknown } | { stop: string } | { ready: boolean };
 /** What Alto tells the assistant's page is in front. `id` is Alto's own, one for as long as the app's page runs on its file: what is offered there may change under it. `app`, `file`: their names, of the same tab as the rest. `key`: which file it is, for this person alone: the same each time it is open, and neither its address nor a way to it. */
 export type OfferInFront = { id: string; key: string; app: string; file?: string; tools: AssistantTool[]; starters: string[] };
 /** The assistant's page to Alto. */
@@ -54,17 +62,17 @@ type Worked = { worked?: boolean };
 /** Alto to the assistant's page. */
 export type ToAssistant = { front: OfferInFront | null } | { done: string; output?: unknown; error?: Refusal } | { begun: string; ok: boolean };
 
-/** To Alto, and what it says back, over the window alone. `press`: with the browser's word on whether the person just pressed here. */
+/** To Alto, and what it says back, over the window alone. */
 export interface AssistantLine {
-  say(m: FromOffering | FromAssistant, press?: true): void;
+  say(m: FromOffering | FromAssistant): void;
   hear(fn: (m: ToOffering | ToAssistant) => void): void;
 }
 
 /** A browser counts presses within 6 s as one, so a turn begun by a second one only holds after: until then it is asked for again. */
 const PRESS_AGAIN_MS = 700;
 const PRESS_TRIES = 11;
-/** How long Alto has to say what is in front. One that never does is from before this, or another shell: it lets the assistant work in no file. */
-const SHELL_MS = 3_000;
+/** How long Alto has to answer the assistant's page at all. One that never does is from before this, or another shell. */
+const SHELL_MS = 10_000;
 
 const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -79,9 +87,12 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
   const beginning = new Map<string, (ok: boolean) => void>();
   let front: FrontOffer | null | undefined;
   let hearing = false;
+  let ready = false;
+  const readers = new Set<(ready: boolean) => void>();
+  let waiting = false;
 
   const tell = () => {
-    const offer = offered && { tools: (offered.tools ?? []).map(({ name, description, inputSchema, outside }) => ({ name, description, inputSchema, ...(outside && { outside }) })), starters: offered.starters ?? [] };
+    const offer = offered && { tools: (offered.tools ?? []).map(({ name, description, inputSchema, outside, writes }) => ({ name, description, inputSchema, ...(outside && { outside }), ...(writes && { writes }) })), starters: offered.starters ?? [] };
     const now = JSON.stringify(offer ?? null);
     if (now === told) return;
     told = now;
@@ -118,25 +129,17 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
       listen();
       line.say(say(id));
     });
-  /** Whether Alto answers here at all: asked once. */
-  let answering: Promise<boolean> | undefined;
-  const answers = () => {
-    if (front !== undefined) return Promise.resolve(true);
-    return (answering ??= new Promise<boolean>((ok) => {
-      const end = (heard: boolean) => (watchers.delete(yes), clearTimeout(late), ok(heard));
-      const yes = () => end(true);
-      const late = setTimeout(() => end(false), SHELL_MS);
+  /** Alto answers here, which it did once it said what is in front. Where it doesn't in time, late or never, nobody can ask the person, so a conversation goes no further. */
+  const answered = () =>
+    new Promise<void>((resolve, reject) => {
+      if (front !== undefined) return resolve();
+      const end = (then: () => void) => (watchers.delete(yes), clearTimeout(late), then());
+      const yes = () => end(resolve);
+      const late = setTimeout(() => end(() => reject(refused({ code: "unavailable", message: "Alto didn't answer whether this conversation may go on to that. Try again, with it open in Alto." }))), SHELL_MS);
       watchers.add(yes);
       listen();
       line.say({ watch: true });
-    }));
-  };
-  /** Whether Alto is there to ask. Where it isn't, a conversation that worked in files, or may have, goes no further: nobody can ask the person. */
-  const here = async (worked: boolean | undefined) => {
-    if (await answers()) return true;
-    if (worked) throw refused({ code: "unavailable", message: "Alto can't be asked here what this conversation has read. Open it in Alto to go on." });
-    return false;
-  };
+    });
   const inFront = ({ id: of, key, app, file, tools, starters }: OfferInFront): FrontOffer => ({
     key,
     app,
@@ -148,7 +151,7 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
       const once = () =>
         new Promise<boolean>((ok) => {
           beginning.set(turn, ok);
-          line.say({ begin: turn, of, chat, ...(worked && { worked }), ...(message && { message }) }, true);
+          line.say({ begin: turn, of, chat, ...(worked && { worked }), ...(message && { message }) });
         });
       const begun = (async () => {
         for (let tries = PRESS_TRIES; !(await once()) && tries > 1; tries--) await new Promise((done) => setTimeout(done, PRESS_AGAIN_MS));
@@ -165,6 +168,11 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
     line.hear((m) => {
       if ("call" in m) void run(m.call, m.tool, m.input);
       else if ("stop" in m) running.get(m.stop)?.abort();
+      else if ("ready" in m) {
+        if (m.ready === ready) return;
+        ready = m.ready;
+        for (const fn of [...readers]) fn(ready);
+      }
       else if ("front" in m) {
         front = m.front && inFront(m.front);
         for (const fn of [...watchers]) fn(front);
@@ -195,9 +203,22 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
         tell();
       };
     },
-    /** Opens the assistant's panel beside this page, right at the person's press here. Say what is selected with alto.setSelection. */
-    open(): void {
-      line.say({ open: true }, true);
+    /** Opens the assistant's panel beside this page, right at the person's press here. `toggle`: closes it where it is open, as Alto's own button does. Say what is selected with alto.setSelection. */
+    open({ toggle }: { toggle?: boolean } = {}): void {
+      line.say({ open: toggle ? "toggle" : true });
+    },
+    /**
+     * Whether the person's assistant works in this file, as Alto says it: `fn` hears at once how it stands, which is no until Alto says yes, and then each change, also before
+     * this page offers anything. Until Alto says so it doesn't, as in a page that isn't shown in a tab, for a person who picked another assistant, or in an app that isn't Alto's own. Returns the unsubscribe.
+     */
+    onReady(fn: (ready: boolean) => void): () => void {
+      listen();
+      // Alto tells a page that waits for it, and one from before this tells nobody: then it stays no.
+      if (!waiting) line.say({ listen: true });
+      waiting = true;
+      readers.add(fn);
+      fn(ready);
+      return () => void readers.delete(fn);
     },
     /** For the assistant's page in Alto's panel: what the app in front offers, now and as it changes, null for nothing. Never called anywhere else. Returns the unsubscribe. */
     onOffer(fn: (offer: FrontOffer | null) => void): () => void {
@@ -211,12 +232,12 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
     },
     /**
      * For the assistant, each time before a conversation makes or changes an app (alto.drafts): an app can send what is in it anywhere, so
-     * where the conversation called a tool in a file, Alto asks the person, once for what was read by then. Rejects as they said no.
+     * where the conversation called a tool in a file, Alto asks the person, once for what was read by then. Rejects as they said no, and where Alto doesn't answer.
      * `message`: the assistant's name for the answer it is writing, the same as it gave begin(): a no holds for all of that answer.
      */
-    making: async (chat: string, { signal, worked, message }: { signal?: AbortSignal } & Worked & For = {}): Promise<void> => void ((await here(worked)) && (await ask((id) => ({ making: id, chat, ...(worked && { worked }), ...(message && { message }) }), signal))),
-    /** For the assistant, each time before what was said in a conversation goes to another, as its copy or linked there: that one has then read what the first had. `worked`: of the first; `toWorked`: of the other. Telling the same again changes nothing. */
-    copied: async (from: string, to: string, { worked, toWorked }: Worked & { toWorked?: boolean } = {}): Promise<void> => void ((await here(worked || toWorked)) && (await ask((id) => ({ copied: id, from, to, ...(worked && { worked }), ...(toWorked && { toWorked }) })))),
+    making: async (chat: string, { signal, worked, message }: { signal?: AbortSignal } & Worked & For = {}): Promise<void> => (await answered(), void (await ask((id) => ({ making: id, chat, ...(worked && { worked }), ...(message && { message }) }), signal))),
+    /** For the assistant, each time before what was said in a conversation goes to another, as its copy or linked there: that one has then read what the first had. `worked`: of the first; `toWorked`: of the other. Telling the same again changes nothing. Rejects where Alto doesn't answer: then what was said goes nowhere. */
+    copied: async (from: string, to: string, { worked, toWorked }: Worked & { toWorked?: boolean } = {}): Promise<void> => (await answered(), void (await ask((id) => ({ copied: id, from, to, ...(worked && { worked }), ...(toWorked && { toWorked }) })))),
   };
 };
 

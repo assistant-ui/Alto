@@ -1,6 +1,6 @@
 // The App Store, as `pnpm app publish` uses it (scripts/app-publish.mjs): the
 // newest build the cloud holds of an app, which the next build goes above, and the release of a built one: packed, signed
-// by Mint and uploaded, live once that answers. The Board's release (assistant-ui/board apps/board/scripts/publish.mjs)
+// by Mint and uploaded, live once that answers. The Board's release (assistant-ui/inbox apps/board/scripts/publish.mjs)
 // calls these too, from a checkout of this repository at main. The publisher's signature over the upload (partsProof) is its only credential (the Worker's storeUpload); the dashboard then
 // serves it at the app's feed and file paths (workers/dashboard/store-uploads.ts), so installed copies update.
 import { execFileSync } from "node:child_process";
@@ -10,12 +10,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { committedApps } from "./committed-apps.mjs";
 import { keyedDid, newDid, oldDid } from "../../workers/dashboard/app-moves.ts";
+import { STORE_ORIGIN } from "../../packages/protocol/src/bundle-url.ts";
 import { uploadParts } from "../../packages/app-bundle/src/swbn/parts.ts";
 import { hex } from "../../packages/app-bundle/src/swbn/digest.ts";
 import { parseAppBundle } from "../../packages/app-bundle/src/swbn/sections.ts";
 import { BUNDLE_MAX_BYTES } from "../../packages/app-bundle/src/swbn/updates.ts";
 
-const CLOUD = "https://appos.assistant-ui.workers.dev/api/cloud";
+const CLOUD = `${STORE_ORIGIN}/api/cloud`;
 
 /**
  * The newest build of the app the cloud holds, as { version, build }; undefined for none. Its hash isn't asked for: the

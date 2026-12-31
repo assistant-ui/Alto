@@ -27,6 +27,8 @@ An app can learn your name, picture and handle when you add it or interact with 
 
 **New chat** in [Pages](../02-projects/02-pages-comments.md#ask-pages-to-edit-the-page) clears past messages and keeps your unsent draft. Signing out clears both, even if you closed Pages earlier, and also what Pages kept here under another host’s sign-in. Leave Alto open for a moment after you sign out so it can finish. If you close it right away, or an app can’t be reached, Alto clears the rest the next time it opens in this browser. Someone who signs in with a different account won’t see your conversation in Pages.
 
+If your sign-in ends without you signing out, because it ran out or you ended the session from another device, nothing is cleared at that moment. The clean-up happens when an Alto page next opens in that browser. Copies of files go at once. What you wrote and didn’t send stays for a day, so it’s still there if you sign in again in that browser, and is removed after that. It goes sooner if someone else signs out in that browser or opens the same app there.
+
 In [Stickies](../02-projects/00-stickies.md), new guest notes can move into the next person’s empty private board. If you chose **Keep them here**, the notes stay in this browser until someone agrees to move them. Anyone using the same profile can make that choice.
 
 A private cloud file still needs your account to open it. When you sign out, its name leaves the tabs, the sidebar, search and Home. This browser keeps it for when you sign in again.
@@ -49,11 +51,11 @@ To keep working on another device, [sign in to the same account](../01-start-her
 
 ## Close your account
 
-Alto deletes your account **30 days after you ask**. You can change your mind until then. When the account goes, **everyone loses the files you own**. People keep what you wrote in their files and any copies they saved separately, such as downloaded PDFs.
+Alto deletes your account **30 days after you ask**. You can change your mind until then. When the account goes, **the files you own are deleted, except shared ones that pass to someone on them**. People keep what you wrote in their files and any copies they saved separately, such as downloaded PDFs.
 
 Before you ask for closure, check three things.
 
-- **Shared work.** You can’t transfer ownership. If others still need the work, [help them set up a file they own](../02-apps-and-files/03-sharing.md#leave-a-shared-file).
+- **Shared work.** Under **Close account** you see the shared files you own, and what becomes of each. Choose **Hand over** to pick who gets one; [they have to accept](../02-apps-and-files/03-sharing.md#hand-a-file-over). Otherwise it goes to an editor who can take it: people you added first, then people who joined by a link, whoever has been on it longest. Choose **Delete instead** for a file nobody should keep. An editor who declined the file is left out. A file no editor can take, in Trash, or one that can’t be handed over is deleted.
 - **Your records.** [Check what you can keep outside Alto](../02-apps-and-files/04-copies-and-trash.md#keep-a-copy-outside-alto) and save your local app drafts. An export is an archive. Uploading it won’t restore a shared file.
 - **Published apps.** [Take down any public page](../05-building-apps/02-publish-an-app.md#take-the-page-down) you want removed. You can do this from Mint even if you lost the draft. People keep their copies. Alto keeps published builds so their files can still run.
 

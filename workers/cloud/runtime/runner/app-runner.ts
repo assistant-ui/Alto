@@ -1,7 +1,7 @@
 // AppRunner: the Durable Object that runs one LiveWorker (a file of an app): its version gate, facet, sharing,
 // no-sign-in paths, connections, agents, blobs and storage. Moved out of worker.ts as it was.
 import { cut } from "../../../../packages/protocol/src/cut";
-import { GUEST_READ_MOST, GUEST_READING_ROWS, guestBudget, guestExit, guestFacet, guestRows, guestRequest, guestUnheard, type GuestAccount } from "../../files/guests/account";
+import { GUEST_READ_MOST, GUEST_READING_ROWS, guestBudget, guestExit, guestFacet, guestRows, guestRequest, guestTaken, guestUnheard, guestUnsaidCpu, type GuestAccount, type GuestEnded } from "../../files/guests/account";
 import { pendingIndex, type Entry } from "../../files/drive/pending-index";
 import { appRunner, appStore, keptDid, publicDid, storageDid, type StorageDid } from "../../identity/did/did-alias";
 import { SESSION_ID } from "../../agents/sessions/protocol";
@@ -10,10 +10,12 @@ import { firstSecret } from "../../ai-keys";
 import { DurableObject, type DurableObjectState, type FacetStub } from "cloudflare:workers";
 import { releaseLess, releaseOf, type Deployed, storedDeployed } from "../../apps/deployment/deploy";
 import { sha256Hex } from "../../../../packages/app-bundle/src/swbn/digest";
+import { KEYS_RECHECK_MS } from "../../../../packages/app-bundle/src/swbn/identity";
+import { DBAT_TOKEN_S } from "../../identity/auth/dbat-record";
 import { fileName } from "../../../../packages/protocol/src/shown-name";
 import { instanceName } from "../../routing";
 import { declares } from "../../../../packages/app-bundle/src/swbn/manifest";
-import { GrantError, liveWorkerId, parseLiveWorkerId, applyGrant, grantsFrom, isGrantRole, rolesOf, trashExpired, type GrantRole, type Grants, type Role } from "../../../../packages/protocol/src/live-workers";
+import { GrantError, liveWorkerId, parseLiveWorkerId, applyGrant, byPerson, grantsFrom, isGrantRole, rolesOf, trashExpired, type GrantRole, type Grants, type Role } from "../../../../packages/protocol/src/live-workers";
 import { AgentGrants, PREFIX as AGENT_PREFIX, isRefusal, type AgentGrant, type AgentView, type Refusal as AgentRefusal } from "../../files/sharing/agent-grants";
 import { capRole, clientHeader, type ClientKind, type Via as OAuthVia } from "../../identity/oauth/oauth";
 import { LIMITS_ACL, addedByName, linkForKey, linkKey, linkState, linkUntil, liveLinks, makeLink, type AccessEvent, type AccessType, type Link, type Via } from "../../files/sharing/acl";
@@ -22,34 +24,36 @@ import { CLOUD_BACKEND, COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, FACET_ATTACHER,
 import { NotReached, SCHEDULE_LIMITS, Schedules } from "../schedules/schedules";
 import { GUEST, GUEST_COST, GUEST_NO_MS, GUEST_SLICE_MS, askAgainAt, isGuest, nextDay } from "../../files/guests/guest-id";
 import { refusedNoticeKey, storageNoticeKey } from "../../files/storage/storage-warning";
-import { DAY_OVER } from "../../../../packages/protocol/src/guest-calls";
-import { HAND_OVER, HOLDS_KEYS, NO_ASK, NOT_ASKED, NOT_LEFT, STILL, acceptedNotice, agentsNotice, declinedNotice, handedNotice, leftNotice, no, stoppedNotice, tookBackNotice, willingNotice, yoursNotice, type Declined, type HandOver, type HandOverLook, type Handed, type Left, type No } from "../../files/sharing/hand-over";
+import { overlap } from "../overlap";
+import { DAY_OVER, DRAFT_PAGES_FULL } from "../../../../packages/protocol/src/guest-calls";
+import { HAND_OVER, HOLDS_KEYS, NO_ASK, NOT_ASKED, NOT_LEFT, OFF, STILL, acceptedNotice, agentsNotice, declinedNotice, handOverOn, handedNotice, leftNotice, no, stoppedNotice, tookBackNotice, willingNotice, yoursNotice, type Declined, type HandOver, type HandOverLook, type Handed, type Left, type No } from "../../files/sharing/hand-over";
 import { appNoticeKey, noticeRecipient, noticeText } from "../../push";
 import { CHANGED_SINCE, withMade, type AdminLook, type AdminMade, type AdminRefusal, type AdminRole, type AdminSet } from "../../identity/accounts/admin-changes";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
 import { LOAD_MS, isUnread, loadAsked, loadFailed, loadId, loadPendingOrFailed, loadWorked, startFailed, unread } from "./loads";
-import { RunnerCallerLinks } from "./runner-caller-links";
+import { fetchFile } from "./runner-caller-links";
 import { CallUnrun, FACET_RESTARTED, FACET_UPGRADED, isOldObject, isRestart, resetAnswer } from "./runner-reset";
 import { type cappedStream, leaving, readRequestCapped } from "../../platform/bodies";
 import { MAX_AI_REQUEST } from "../../../../packages/protocol/src/ai-call";
 import { OWNER_FULL, amount, fileKey, type StorageUse } from "../../files/storage/person-storage";
 import { BLOB_LIMITS, Blobs, deleteAllUnder, r2Objects, type BlobInfo } from "../../files/storage/blobs";
-import { mintCall } from "../../apps/publishing/mint";
+import { mintCall, mintReads } from "../../apps/publishing/mint";
 import { MintError } from "../../apps/publishing/mint-core";
 import { CUSTOM_REFUSALS, MAX_CUSTOM_PER_FILE, textAnswer, type ConnectionInfo, type ConnectionResult, type RefusalCode } from "../../integrations/connections/connections";
 import { providerOf } from "../../integrations/connections/providers";
 import { ROOT, type DriveFile } from "../../files/drive/tree";
 import { addressPath } from "../../../../packages/protocol/src/address";
-import { appSealKey } from "../../apps/deployment/seal-key";
-import type { Flow, KeptClient } from "../../identity/oauth/sign-in";
+import { appSealKey, signInKey } from "../../apps/deployment/seal-key";
+import { keptSignIns, type SignInRow } from "../../identity/oauth/kept-sign-ins";
+import type { Flow } from "../../identity/oauth/sign-in";
 import { RunnerOAuth } from "./runner-oauth";
 import { SIG_PARAM, canonicalPath, signPath, signedUrlLifetime } from "../../identity/auth/signed-url";
 import { drop, endable, isLongLived } from "../../platform/streams";
 import { cleanImage, cleanName } from "../../identity/auth/token";
-import { fail, json } from "../../answers";
+import { draftFail, fail, json } from "../../answers";
 import { shellOnlyCall } from "../../../../packages/protocol/src/shell-calls";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
-import { FileGone } from "./runner-errors";
+import { FileGone, Unreached, type AppFailed } from "./runner-errors";
 import { RunnerStorage } from "./runner-storage";
 import { RunnerBlobs } from "./runner-blobs";
 import { RunnerExport } from "./runner-export";
@@ -61,6 +65,7 @@ import { LIMITS, shellOrigins, type Env } from "../../platform/config";
 import { getPublic, readFeeds, trustedFeeds } from "../../apps/store/bundles";
 import {
   CALLER_TICKET_MS,
+  SHOWN_ONLY,
   agentRefused,
   bodyBytes,
   bodyStream,
@@ -69,6 +74,7 @@ import {
   isAgentCall,
   isMcpPath,
   jsonBody,
+  readsOnly,
   signedOut,
   storageFull,
   withRole,
@@ -78,14 +84,15 @@ import {
 } from "../requests";
 import { didFetcher } from "../../identity/did/documents";
 import { inviteNoticeKey, type Invite, type Notice, type Profile } from "../../files/sharing/inbox";
+import { cleanHandle } from "../../../../packages/protocol/src/handles";
 import { log } from "../../platform/log";
 import { overFiles } from "../../platform/quota";
 import { urlKey } from "../../identity/keys";
 import { RunnerUpgrades } from "./runner-upgrades";
 import { RunnerEvents } from "./runner-events";
 import { RunnerNoSignIn } from "./runner-no-sign-in";
-import { RunnerFork } from "./runner-fork";
-import { RunnerForkBlobs } from "./runner-fork-blobs";
+import { forkFile, type ForkSource } from "./runner-fork";
+import { copyForkBlobs } from "./runner-fork-blobs";
 
 /** How long a file being deleted waits for its sign-ins to end at their providers. */
 const SIGN_OUT_MS = 15_000;
@@ -94,8 +101,14 @@ const SIGN_OUT_MS = 15_000;
 const NOT_OPEN =
   "not-allowed: the file's owner hasn't allowed connections from the open web to it. The app asks with alto.requestOpenWeb() on its page.";
 
-/** The shortest wait before a build's keys are asked about again while a stream is open (AppRunner #watchKeys), or for a wake (alarm). */
+/** The shortest wait before a build's keys are asked about again while a stream or a long-lived socket is open (AppRunner #watchKeys, #closeExpired), or for a wake (alarm). */
 const KEYS_RETRY_MS = 60_000;
+/** How long a file's sockets stay while its build's keys can't be asked about, a look every KEYS_RETRY_MS (AppRunner #closeExpired). */
+const KEYS_UNASKED_MS = 5 * KEYS_RETRY_MS;
+/** How long after its start, or a WebSocket's, an app is looked at (AppRunner #lookLater). */
+const LOOK_LATER_MS = 5_000;
+/** A page's WebSocket is over by then: its token's life, the minute that is taken past its end (facet/environment.ts SKEW_MS), and one for clocks that differ. */
+const PAGE_SOCKET_MS = DBAT_TOKEN_S * 1000 + 2 * 60_000;
 /** How long schedules wait before a build that may not run is asked about again, and at most before one that doesn't start is tried again (alarm). */
 const SCHEDULES_REFUSED_MS = 3600_000;
 /** How often a running facet's secrets are compared with the app's newest (AppStore.secretsRev). */
@@ -119,7 +132,9 @@ class BuildRefused extends Error {
 /** The person's access changed between a call's check and the moment the app would have got it (AppRunner #handle). */
 class AccessChanged extends Error {}
 
-/** The supervisor's rows a restore keeps as they are (platformRewind): whose the file is, who may open it and how, which of an admin's changes were made to that, and what agent sessions told it that waits. */
+/** Where the supervisor keeps the file's sign-ins (#signIns), by name. */
+const SIGN_IN = "sign-in:";
+/** The supervisor's rows a restore keeps as they are (platformRewind): whose the file is, who may open it and how, what they connected to it, which of an admin's changes were made to that, and what agent sessions told it that waits. */
 const KEPT_ROWS = ["meta", "grants", "grant-via", "join-cap", "ever", "unindexed", "link-secret", "links", "invites", "open-web", "hook", "connections", "agreed", "old-people", "profiles", "acl-rev", "ids", "hand-over", "hand-reserved", "handed", "hand-last", "hand-declined", "hand-links", "hand-none", "hand-left", "session-events", "turn-ended-queue", "session-ended-queue", "admin-made", "private"];
 
 /** What an admin of Alto asks a file (platformAdminLook). */
@@ -132,23 +147,6 @@ const SHUT_READ_MS = 1_000;
 class FileRestoring extends Error {
   constructor() {
     super(RESTORING);
-  }
-}
-
-/** Which code of the app's failed before anything was asked of it: its constructor, or its onUpgrade. */
-type AppFailed = "start failed" | "update failed";
-
-/**
- * What was to be asked never got to the app (AppRunner #asked): why. `app`: its own code before that was the reason, the
- * constructor or onUpgrade, which failed, or one of them still "runs". Without it, it is something of ours, and no app code ran.
- */
-class Unreached extends Error {
-  readonly why: unknown;
-  readonly app?: AppFailed | "runs";
-  constructor(why: unknown, app?: AppFailed | "runs") {
-    super(why instanceof Error ? why.message : String(why));
-    this.why = why;
-    this.app = app;
   }
 }
 
@@ -176,8 +174,11 @@ const ROLE_CHANGE_MS = 2_000;
 
 const INVITE_MS = 30 * 86400_000;
 
-/** A file's side of its invites (AppRunner #invites): by person, with what the Share sheet shows of them. */
-type InviteRecords = Record<string, { role: GrantRole; at: number; expiresAt: number; handle?: string; name?: string }>;
+/**
+ * A file's side of its invites (AppRunner #invites): by person, with the handle its owner typed for them (`typed`), if
+ * they typed one. Who the person is, the file never looks up: the owner sees what they typed until it is accepted.
+ */
+type InviteRecord = { role: GrantRole; at: number; expiresAt: number; typed?: string };
 
 /** What a file's grant store answers an agent's token request (AppRunner platformAgentRedeem, platformAgentRefresh). */
 type AgentTokens = { user: string; role: Role; via: OAuthVia; resource: string; refresh: string };
@@ -197,7 +198,7 @@ export interface Meta {
   /** Its deletion for good has begun (#purge): it can't be restored, only the deletion finished. */
   purging?: true;
   /**
-   * A fork still being copied from that file (RunnerFork.call): not a file yet. Nothing reaches it but the copy, no list
+   * A fork still being copied from that file (forkFile): not a file yet. Nothing reaches it but the copy, no list
    * names it, and one left unfinished a day is deleted (alarm). `blobs`: how far the blobs' copy is, `part` parts into `of`.
    */
   forking?: { from: FileName; started: number; blobs?: { after?: { at: number; key: string }; part?: number; of?: { at: number; key: string } } };
@@ -258,6 +259,8 @@ const GUEST_PAY_ROWS = 3;
 /** How long a draft's facet has for saying what it counted, or whether it is open, before it is ended. */
 const GUEST_ANSWER_MS = 5_000;
 const today = () => Math.floor(Date.now() / 86_400_000);
+/** What a draft's facet answers as it is attached: what it counted (nth, rows changed, messages, rows billed, ms its sockets' events ran, since when one runs that isn't in them), and what the one before left, whoever ended it (`overran`: the rows it was billed as it ended itself). */
+type GuestAttached = { counts: [number, number, number, number, number?, number?]; overran?: number; ended?: { busy?: unknown; since?: unknown; nth?: unknown; rows?: unknown; writes?: unknown; heard?: unknown } };
 /** A guest's use of their draft is written down this often at most. */
 const GUEST_SEEN_MS = 10 * 60_000;
 
@@ -311,7 +314,7 @@ export class AppRunner extends DurableObject<Env> {
     trustedFeeds: (running, strict) => trustedFeeds(this.env, this.ctx.exports, running, strict),
     readFeeds: (feeds) => readFeeds(this.env, this.ctx.exports, feeds),
     getPublic: (src, max, timeoutMs) => getPublic(this.env, src, max, timeoutMs),
-    didFetcher: () => didFetcher(this.env, this.ctx.exports),
+    didFetcher: () => didFetcher(this.ctx.exports),
   });
   /** The running build's DID last stood behind it (AppStore keysHold), until `until`: no call asks again before then (#keysHold). */
   #keysHeld?: { hash: string; until: number };
@@ -327,14 +330,6 @@ export class AppRunner extends DurableObject<Env> {
    * flight here (the app's code can read the ticket: it can replace the wrapper's methods). `role` is the request's: an agent's is the capped one #handle sends as x-alto-roles.
    */
   #callerTickets = new Map<string, CallerTicket>();
-  readonly #callerLinks = new RunnerCallerLinks({
-    charge: () => this.#budget.charge(),
-    meta: () => this.#meta(),
-    running: () => this.#running(),
-    ticket: (id) => this.#liveTicket(id),
-    id: (meta) => this.#id(meta),
-    runner: (app, target) => appRunner(this.ctx.exports, app, target),
-  });
   /** Calls into the facet now running (#withFacet). */
   #busy = 0;
   readonly #pendingIndex = pendingIndex(() => this.#kv);
@@ -541,6 +536,10 @@ export class AppRunner extends DurableObject<Env> {
     const meta = this.#meta();
     return grantsFrom(meta?.owner ?? "", this.#kv.get<Record<string, GrantRole>>("grants"));
   }
+  /** A row that has something of each person, by their account (byPerson). */
+  #ofPeople<T>(key: string): Record<string, T> {
+    return byPerson(this.#kv.get<Record<string, T>>(key));
+  }
   #setGrants(g: Grants) {
     this.#kv.put("grants", g.grants);
   }
@@ -582,7 +581,8 @@ export class AppRunner extends DurableObject<Env> {
     const waits = request.method !== "GET" && request.method !== "HEAD" && call.target?.call !== undefined && call.target.call !== "_rpc";
     if (waits && (await shut)) return restoring();
     const hold: Hold = {};
-    const res = await this.#handle(request, call, hold).finally(() => hold.owner && this.#ownerCalls--).catch((e) => {
+    const res = await this.#handle(request, call, hold).finally(() => hold.owner && this.#ownerCalls--).catch((thrown) => {
+      const e: unknown = thrown instanceof Unreached ? thrown.why : thrown;
       if (e instanceof BuildRefused) return fail(e.refusal.error, e.refusal.message, e.refusal.status);
       if (e instanceof FileGone) return fail("no-actor", e.message, 404);
       if (e instanceof FileRestoring) return fail("restoring", e.message, 503);
@@ -590,7 +590,7 @@ export class AppRunner extends DurableObject<Env> {
       // replaced for a new build, mid-request: the edge tries a read again (workers/cloud/runtime/runner/runner-reset.ts). Not an error of the code's.
       if (isRestart(e) || isOldObject(e)) {
         log("runner-cut", { app: call.app, message: (e as Error).message.slice(0, 200) });
-        return resetAnswer(request.method, e instanceof CallUnrun);
+        return resetAnswer(request.method, thrown instanceof Unreached || e instanceof CallUnrun);
       }
       // The app's fetch() or its constructor let the refusal through.
       const full = storageFull(e);
@@ -752,7 +752,7 @@ export class AppRunner extends DurableObject<Env> {
     if (!isMember) {
       // Not on it, and it is in their lists all the same (a leave from before the runner kept what the index hadn't
       // heard, #index): it leaves them.
-      if (target.call === "_members" && request.method === "DELETE") {
+      if (target.call === "_members" && request.method === "DELETE" && !call.shown) {
         const body = (await jsonBody(request)) as { user?: unknown } | null | undefined;
         if ((call.shell ? body?.user : await this.#userOf(body?.user)) === user) {
           await this.#index(meta, { user });
@@ -809,7 +809,7 @@ export class AppRunner extends DurableObject<Env> {
       case "_upgrade":
         return this.#upgrades.upgradeCall(request, meta, isOwner);
       case "_fork":
-        return this.#fork.call(request, meta, call, isOwner);
+        return forkFile(this.#forkSource(), request, meta, call, isOwner);
       case "_export":
         return this.#fileExport.download(request, meta, isOwner);
       case "_blank":
@@ -863,18 +863,19 @@ export class AppRunner extends DurableObject<Env> {
       try {
         await this.#changesFirst();
         const ticket = this.#callerTicket(user, roles[0]!, call);
-        const result = await this.#withFacet((facet) => {
+        const result = await this.#asked((facet) => {
           stillAllowed();
-          return facet.__altoRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user: me, roles, ...(via ? { via } : {}), ...(ticket ? { ticket } : {}) });
+          return this.#guestTimed(() => facet.__altoRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user: me, roles, ...(via ? { via } : {}), ...(ticket ? { ticket } : {}) }));
         }).finally(() => ticket && this.#callerTickets.delete(ticket));
         // A method the class doesn't have: the caller's miss, not the app's error (runtime.ts FACET_NO_METHOD).
         const refused = noMethod(result);
         if (refused !== undefined) return fail("no-method", refused, 404);
         this.#noteChange();
         return json({ result: result === undefined ? null : result });
-      } catch (e) {
+      } catch (thrown) {
+        const e = thrown instanceof Unreached ? thrown.why : thrown;
         if (e instanceof AccessChanged) return access.refused();
-        if (e instanceof UpgradeFailed || e instanceof BuildRefused || isRestart(e)) throw e;
+        if (e instanceof UpgradeFailed || e instanceof BuildRefused || isRestart(e)) throw thrown;
         return storageFull(e) ?? fail("rpc-error", e instanceof Error ? e.message : String(e), 400);
       }
     }
@@ -942,6 +943,9 @@ export class AppRunner extends DurableObject<Env> {
     }
     const write = request.method !== "GET" && request.method !== "HEAD";
     if (write) await this.#changesFirst();
+    // A draft takes a few pages at once: one more waits until one goes.
+    const guestFull = () => isGuest(user) && (this.#guestAccount()?.facet?.sockets ?? 0) + this.#open.size >= GUEST.pages;
+    if (request.headers.get("upgrade") !== null && guestFull() && !(await this.#guestDisplace())) return draftFail("guest-pages", DRAFT_PAGES_FULL, 429);
     let res: Response | "over";
     try {
       res = await this.#fetchIn(url, request.method, headers, body, stillAllowed);
@@ -954,13 +958,17 @@ export class AppRunner extends DurableObject<Env> {
     if (res === "over") return tooBig(pushLimit!);
     // A guest's page writes a few rows as it comes to read, too.
     if (write || isGuest(user)) this.#noteChange();
-    // Hibernatable WebSockets it opened end with its token by a wake (#closeExpired).
+    // WebSockets it opened end with its token by a wake (#closeExpired).
     if (isGuest(user)) {
+      if (isLongLived(res) && res.status !== 101 && guestFull() && !(await this.#guestDisplace())) {
+        drop(res);
+        return draftFail("guest-pages", DRAFT_PAGES_FULL, 429);
+      }
       if (isLongLived(res) && !(await this.#guestPays(Date.now() + GUEST_SLICE_MS))) {
         drop(res);
-        return fail("try-again", "Alto was interrupted. Try again.", 503);
+        return draftFail("try-again", "Alto was interrupted. Try again.", 503);
       }
-    } else if (res.status === 101 && exp) await this.#closeExpired();
+    } else if (res.status === 101) this.#lookLater();
     // An agent's event stream ends when its token does. All it has open ends when the grant is revoked (#agentGone) or
     // the person's access changes (#closeConnections).
     if (isGuest(user) && isLongLived(res)) this.#guestUsed(meta, false);
@@ -968,13 +976,13 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   #streamIn(request: Request, limit: number): Promise<ReturnType<typeof cappedStream> | null | "over"> {
-    return bodyStream(request, limit, () => this.#withFacet((facet) => facet.__altoSize()));
+    return bodyStream(request, limit, () => this.#asked((facet) => facet.__altoSize()));
   }
 
   #fetchIn(url: URL, method: string, headers: Headers, body: BodyInit | ReturnType<typeof cappedStream> | null, before?: () => void): Promise<Response | "over"> {
-    return fetchWithBody(body, (init) => this.#withFacet((facet) => {
+    return fetchWithBody(body, (init) => this.#asked((facet) => {
       before?.();
-      return facet.fetch(new Request(url, { method, headers, body: init, redirect: "manual" }));
+      return this.#guestTimed(() => facet.fetch(new Request(url, { method, headers, body: init, redirect: "manual" })));
     }));
   }
 
@@ -1072,18 +1080,20 @@ export class AppRunner extends DurableObject<Env> {
       if (now) return now;
     }
     const account = this.#guestAccount();
-    if (account?.day !== today()) return fail("try-again", "Alto was interrupted. Try again.", 503);
+    if (account?.day !== today()) return draftFail("try-again", "Alto was interrupted. Try again.", 503);
     if (account.state !== "open") call.cap = "viewer";
     if (account.state === "closed") {
       const { over, least } = guestBudget(account);
       const until = over ? nextDay() : Math.min((account.no ?? Date.now()) + GUEST_NO_MS, nextDay());
-      return fail("guest-day", DAY_OVER, 429, { until: askAgainAt(until), needs: Math.ceil(least) });
+      return draftFail("guest-day", DAY_OVER, 429, { until: askAgainAt(until), needs: Math.ceil(least) });
     }
     // What isn't a page's command has no beginning to be refused at: an agent's call, or one of a method.
     if (account.state === "open" && account.left < guestBudget(account).need && (call.target.call === "_rpc" || (call.target.path === "/mcp" && call.target.call === undefined))) {
-      return fail("guest-fast", GUEST_FAST, 429);
+      return draftFail("guest-fast", GUEST_FAST, 429);
     }
-    return paid ? undefined : fail("try-again", "Alto was interrupted. Try again.", 503);
+    // It computed far more than it holds, and was given no more since (#guestOver): its page waits, and asks again.
+    if (account.state === "open" && account.left < -GUEST_COST.hold) return draftFail("guest-fast", GUEST_FAST, 429);
+    return paid ? undefined : draftFail("try-again", "Alto was interrupted. Try again.", 503);
   }
 
   /** Today's account of the draft, or an earlier day's: kept each time it is given more, and as the draft goes to rest. */
@@ -1203,6 +1213,55 @@ export class AppRunner extends DurableObject<Env> {
     }
     return (this.#guestAccount()?.paid ?? 0) > Date.now();
   }
+  /** The calls into the draft's app that run, and how many ever began. */
+  #guestCalls = overlap(Date.now);
+  #guestBegun = 0;
+  /**
+   * `run`, a call into the app, in a guest's draft: the time from the call to the answer counts, each moment once however
+   * many run (GUEST_COST.cpu). One that ran alone has what a request's price holds already.
+   */
+  async #guestTimed<T>(run: () => Promise<T>): Promise<T> {
+    if (!isGuest(this.#meta()?.owner ?? "")) return run();
+    const others = this.#guestCalls.begin();
+    const nth = ++this.#guestBegun;
+    try {
+      return await run();
+    } finally {
+      const alone = !others && nth === this.#guestBegun;
+      const ms = this.#guestCalls.end() - (alone ? GUEST_COST.requestMs : 0);
+      if (ms > 0) {
+        this.#guestSpend(ms * GUEST_COST.cpu);
+        this.#guestOver();
+      }
+    }
+  }
+  /**
+   * What a draft computed is known only afterwards. One that used far more than it holds, and was given no more meanwhile,
+   * is ended: its page is told to wait (GUEST_FAST), and is let in once there is more (#guestRefused).
+   */
+  #guestOver() {
+    const a = this.#guestAccount();
+    if (a?.state === "open" && a.left < -GUEST_COST.hold && isGuest(this.#meta()?.owner ?? "")) this.#endFacet(FACET_RESTARTED);
+  }
+  /**
+   * A draft has all its pages connected, and one more comes: the newest wins. The socket that has been silent the longest
+   * goes (the facet's __altoDisplace). Only a socket gives its place: its page is told, and doesn't come back by itself; a
+   * stream's would. False: no socket could be taken, and the one that comes waits.
+   */
+  async #guestDisplace(): Promise<boolean> {
+    const a = this.#guestAccount();
+    if (a?.facet?.sockets) {
+      const nth = a.facet.nth;
+      const went: unknown = await this.#asked((facet) => facet.__altoDisplace(), GUEST_ANSWER_MS).catch(() => false);
+      if (went === true) {
+        // As the facet will say too (platformGuestOpen): the place is free for the call that waits.
+        const now = this.#guestAccount();
+        if (now?.facet?.nth === nth && now.facet.sockets > 0) now.facet.sockets--;
+        return true;
+      }
+    }
+    return false;
+  }
   /** Wakes the draft when its paid time is over ("sockets-until"), and at midnight one that is only read. */
   async #guestAlarm(): Promise<void> {
     const a = this.#guestAccount();
@@ -1251,7 +1310,8 @@ export class AppRunner extends DurableObject<Env> {
       last.left -= cost;
       // While something of ours is waited for, only one before it can have used any: cut off, or with a page connected.
       if ((deaf && !this.#codeMissing()) || this.#appRuns() || ((deaf || this.#attaching) && guestUnheard(last.facet))) {
-        const held = Math.max(0, last.left);
+        // One that doesn't answer may have computed all the time since it last did.
+        const held = Math.max(0, last.left, deaf ? guestUnsaidCpu(last.facet) : 0);
         // `asked`, too: it isn't what the draft uses, so it asks for no more because of it.
         Object.assign(last, { spent: last.spent + held, left: last.left - held, asked: last.spent + held });
         log("guest-deaf", { app: meta.app, dollars: held / 1e6 });
@@ -1281,17 +1341,30 @@ export class AppRunner extends DurableObject<Env> {
    * The facet answered as it was attached. Another one than before, which this runner didn't end: that one may have been idle,
    * which is nothing, or it ended itself in the middle of a command that needed more than the draft held. The
    * new one says so (`overran`), unless its isolate went too: then a call that failed with it does, or that it had only just
-   * started. Else, were a page still connected to it, or did a call fail as it went, it wasn't idle, and what it wrote last
-   * isn't known (#guestUnsaid).
+   * started. Else, were a page still connected to it, or did a call fail as it went, it wasn't idle. Where its isolate is
+   * still there and says that no socket event ran in it, it was taken from outside, and what it had counted is known
+   * (guestTaken). Where not, what it wrote last isn't known (#guestUnsaid).
    */
-  async #guestAttached({ counts, overran }: { counts: [number, number, number, number]; overran?: number }): Promise<void> {
-    const [nth, writes, heard, billed] = counts;
+  async #guestAttached({ counts, overran, ended }: GuestAttached): Promise<void> {
+    const [nth, writes, heard, billed, busy, since] = counts;
     // Just made, it has no account yet, and its first rows are the making's (GUEST_COST.make).
-    const a = (this.#guestAccountNow ??= this.#guestAccount() ?? { day: 0, state: "open", spent: 0, left: 0, asked: 0, items: writes });
+    let a = (this.#guestAccountNow ??= this.#guestAccount() ?? { day: 0, state: "open", spent: 0, left: 0, asked: 0, items: writes });
     const was = a.facet;
     if (was?.nth !== nth) {
+      // What the one before left in the app's isolate, and how it ended: looked at while it is still the one counted.
+      const num = (v: unknown) => (typeof v === "number" ? v : undefined);
+      const left: GuestEnded | undefined = typeof ended?.busy === "number" ? { busy: ended.busy, since: num(ended.since), nth: num(ended.nth), rows: num(ended.rows), writes: num(ended.writes), heard: num(ended.heard) } : undefined;
+      const exit = guestExit(a, was, overran, this.env.VERSION?.id);
+      // It ended in the middle of something: what it computed last, it never said. A deploy's is nobody's.
+      const unsaid = exit && exit.kind !== "restarted" ? guestUnsaidCpu(was, left) : 0;
+      // Ended with no socket event running, and its isolate says what it had counted: it was taken from under its page,
+      // which is not the visitor's doing. Its last word is counted as any other, and it is no loss.
+      const taken = exit?.kind === "unreported" && guestTaken(was, left);
+      if (taken) this.#guestWrote(was!.nth, left!.writes, left!.heard, left!.rows, left!.busy);
+      // As it is now: that may have closed it.
+      a = this.#guestAccount() ?? a;
       a.facet = guestFacet(nth, this.env.VERSION?.id);
-      if (!a.day) Object.assign(a.facet, { writes, heard, billed });
+      if (!a.day) Object.assign(a.facet, { writes, heard, billed, busy });
       // Time nobody paid for counts from now. One started without a page's call has as long as a call's.
       let woken: Promise<void> | undefined;
       if ((a.paid ?? 0) <= Date.now()) {
@@ -1301,13 +1374,18 @@ export class AppRunner extends DurableObject<Env> {
         woken = this.#wakeForSockets();
         woken.catch(() => {});
       }
-      this.#guestWrote(nth, writes, heard, billed);
-      const exit = guestExit(a, was, overran, this.env.VERSION?.id);
-      if (exit?.kind === "large") await this.#guestLarge(exit.rows);
+      this.#guestWrote(nth, writes, heard, billed, busy, since);
+      if (exit?.kind === "large") await this.#guestLarge(exit.rows, unsaid);
       else if (exit?.kind === "restarted") log("guest-restarted", { app: this.#meta()?.app, deploy: exit.deploy });
-      else if (exit?.kind === "unreported") await this.#guestUnsaid();
+      else if (taken) {
+        // No loss, so it isn't in what raises that alert: it has its own, once a day for each draft.
+        const now = this.#guestAccount()!;
+        now.taken = (now.taken ?? 0) + 1;
+        log("guest-taken", { app: this.#meta()?.app, taken: now.taken });
+        if (now.taken === GUEST_COST.losses + 1) log("guest-taken-error", { message: `A draft of somebody without an account had its inner object taken from under its page more than ${GUEST_COST.losses} times a day: something of ours or of Cloudflare's ends it` });
+      } else if (exit?.kind === "unreported") await this.#guestUnsaid(unsaid);
       await woken;
-    } else this.#guestWrote(nth, writes, heard, billed);
+    } else this.#guestWrote(nth, writes, heard, billed, busy, since);
     this.#kv.put("guest-account", this.#guestAccount()!);
   }
   /** A call into the facet failed: "cut", with the error it ends itself with. Another may be the app's own: whether it is still there is asked at once. */
@@ -1319,17 +1397,19 @@ export class AppRunner extends DurableObject<Env> {
     if (gone === "failed") void this.#guestCounted().catch(() => {});
   }
   /**
-   * What the draft held may all have been used, so none of it is given back: the day has it counted. The first
-   * GUEST_COST.losses times it isn't the draft's own spending: something of ours may have gone wrong. It holds no more for it.
+   * What the draft held may all have been used, so none of it is given back: it counts as spent, for the day and for the
+   * draft. More than GUEST_COST.losses a day, and we hear of it. It holds no more for it.
+   * `computed`: what it may have computed and not said, if that is more.
    */
-  async #guestUnsaid(): Promise<void> {
+  async #guestUnsaid(computed = 0): Promise<void> {
     const a = this.#guestAccount();
     if (!a || !isGuest(this.#meta()?.owner ?? "")) return;
     // Only read, it holds nothing to write with, but a few rows it may (guestRows).
-    if (a.state !== "open") return this.#guestSpend(GUEST_READ_MOST * GUEST_COST.row);
-    const held = Math.max(0, a.left);
+    if (a.state !== "open") return this.#guestSpend(Math.max(GUEST_READ_MOST * GUEST_COST.row, computed));
+    const held = Math.max(0, a.left, computed);
     const lost = (a.lost ?? 0) + 1;
-    this.#guestAccountNow = { ...a, spent: a.spent + (lost > GUEST_COST.losses ? held : 0), left: a.left - held, lost };
+    // `asked`, too: it isn't what the draft uses, so it asks for no more because of it.
+    this.#guestAccountNow = { ...a, spent: a.spent + held, left: a.left - held, asked: a.asked + held, lost };
     log("guest-lost", { app: this.#meta()?.app, lost, dollars: held / 1e6 });
     // Once a day for each draft; its name makes it a case of nomOS's, one for all.
     if (lost === GUEST_COST.losses + 1) log("guest-lost-error", { message: `Drafts of people without an account lose their inner object more than ${GUEST_COST.losses} times a day with a page connected and no word why: somebody means to, or something of ours ends it` });
@@ -1338,13 +1418,14 @@ export class AppRunner extends DurableObject<Env> {
   }
   /**
    * A command needed more than the draft held, and nothing of it is kept: what it was billed counts as spent (`rows`; not
-   * known, all the draft held), and the draft holds far more for the page's next try.
+   * known, all the draft held), and the draft holds far more for the page's next try. `computed`: what it had computed and
+   * not said; with the rows not known, what it may have, if that is more than it held.
    */
-  async #guestLarge(rows?: number): Promise<void> {
+  async #guestLarge(rows?: number, computed = 0): Promise<void> {
     const a = this.#guestAccount();
     if (!a || !isGuest(this.#meta()?.owner ?? "")) return;
-    if (a.state !== "open") return this.#guestSpend((rows ?? GUEST_READ_MOST) * GUEST_COST.row);
-    const cost = rows === undefined ? Math.max(0, a.left) : rows * GUEST_COST.row;
+    if (a.state !== "open") return this.#guestSpend(rows === undefined ? Math.max(GUEST_READ_MOST * GUEST_COST.row, computed) : rows * GUEST_COST.row + computed);
+    const cost = rows === undefined ? Math.max(0, a.left, computed) : rows * GUEST_COST.row + computed;
     this.#guestAccountNow = { ...a, spent: a.spent + cost, left: a.left - cost, more: a.more ? GUEST_COST.holdMost : GUEST_COST.holdMore };
     log("guest-command-large", { app: this.#meta()?.app, rows });
     // One it asked before this was for less.
@@ -1363,8 +1444,8 @@ export class AppRunner extends DurableObject<Env> {
     this.ctx.waitUntil(this.ctx.exports.Guest.getByName(meta.owner).seen(this.#id(meta), now).catch(() => {}));
   }
 
-  /** What the facet `nth` counted since it started: the rows it changed, the messages it heard, and the rows Cloudflare bills. It says so on more than one way: one that comes late adds nothing, nor does one of a facet before. Whether it is the one that is counted. */
-  #guestWrote(nth: unknown, writes = 0, heard = 0, billed = 0): boolean {
+  /** What the facet `nth` counted since it started: the rows it changed, the messages it heard, the rows Cloudflare bills, and the ms its sockets' events ran. It says so on more than one way: one that comes late adds nothing, nor does one of a facet before. Whether it is the one that is counted. */
+  #guestWrote(nth: unknown, writes = 0, heard = 0, billed = 0, busy?: number, running?: number): boolean {
     const meta = this.#meta();
     const a = this.#guestAccount();
     if (!meta || !isGuest(meta.owner) || !a?.facet || nth !== a.facet.nth) return false;
@@ -1372,24 +1453,31 @@ export class AppRunner extends DurableObject<Env> {
     const since = (now: number, was: number) => Math.max(0, now - was);
     const rows = since(writes, f.writes);
     const more = since(billed, f.billed);
-    const cost = more * GUEST_COST.row + since(heard, f.heard) * GUEST_COST.message;
+    const messages = since(heard, f.heard);
+    const ran = since(busy ?? 0, f.busy ?? 0);
+    const computed = Math.max(0, ran - messages * GUEST_COST.messageMs) * GUEST_COST.cpu;
+    const cost = more * GUEST_COST.row + messages * GUEST_COST.message;
     f.writes += rows;
-    f.heard += since(heard, f.heard);
+    f.heard += messages;
     f.billed += more;
+    if (ran) f.busy = (f.busy ?? 0) + ran;
+    // An event that still runs isn't in what it said: it has said all only up to when that began.
+    if (busy !== undefined) f.said = Math.min(Date.now(), running ?? Infinity);
     // One row is no change: a page that comes back says so once a day (@alto-os/sdk's statewire-serve.ts). A command writes two.
     if (rows > 1) this.#guestUsed(meta, true);
     // Each thing on a board was a row it wrote once.
     a.items += rows;
     a.rows = (a.rows ?? 0) + more;
     // And the row that keeps this.
-    if (cost) this.#guestSpend(cost + GUEST_COST.row);
+    if (cost || computed) this.#guestSpend(cost + computed + GUEST_COST.row);
+    if (computed) this.#guestOver();
     return true;
   }
   /** Counts what requests wrote, which no message tells of: after each, since a facet that ends takes its count with it. How many rows the facet changed. */
   async #guestCounted(ms?: number): Promise<number> {
     const was = this.#guestAccount()?.facet;
     const gone = was?.gone && was.nth;
-    const counts: [number, number, number, number] = await this.#asked((facet) => facet.__altoBilled(), ms);
+    const counts: GuestAttached["counts"] = await this.#asked((facet) => facet.__altoBilled(), ms);
     // Asked after it was taken for gone, it answers: it is still there, whatever the app's error said.
     const a = this.#guestAccount();
     if (gone && a?.facet?.nth === gone) {
@@ -1429,7 +1517,7 @@ export class AppRunner extends DurableObject<Env> {
       const meta = this.#meta();
       if (!meta || meta.purging) return false;
       if (meta.owner === from) {
-        const { [from]: _, ...ids } = this.#kv.get<Record<string, string>>("ids") ?? {};
+        const { [from]: _, ...ids } = this.#ofPeople<string>("ids");
         this.#kv.put("ids", { ...ids, [to]: id });
         this.#kv.put("meta", { ...meta, owner: to });
         // What the draft didn't use of the day.
@@ -1541,7 +1629,7 @@ export class AppRunner extends DurableObject<Env> {
     let knew = false;
     const links = Object.entries(this.#kv.get<Record<string, Link>>("links") ?? {});
     if (links.some(([, l]) => l.by === user)) this.#kv.put("links", Object.fromEntries(links.map(([id, l]) => [id, l.by === user ? { ...l, by: "" } : l])));
-    if (user in (this.#kv.get<InviteRecords>("invites") ?? {})) {
+    if (user in this.#ofPeople("invites")) {
       await this.#endInvite(meta, user);
       knew = true;
     }
@@ -1555,7 +1643,7 @@ export class AppRunner extends DurableObject<Env> {
     // They can save nothing more by now.
     if (await this.#forgetPrivate(user)) knew = true;
     for (const key of ["profiles", "profile-lookups", "ever", "grant-via", "join-cap", "ids", "hand-links", "hand-declined"]) {
-      const { [user]: was, ...rest } = this.#kv.get<Record<string, unknown>>(key) ?? {};
+      const { [user]: was, ...rest } = this.#ofPeople<unknown>(key);
       if (was === undefined) continue;
       this.#kv.put(key, rest);
       knew = true;
@@ -1616,7 +1704,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /** The id in the app of everybody the app ever heard of here, by account: one from before apps had ids of their own has the account's. Nobody is looked up. */
   #appIds(): Record<string, string> {
-    return { ...Object.fromEntries((this.#kv.get<string[]>("old-people") ?? []).map((u) => [u, u])), ...this.#kv.get<Record<string, string>>("ids") };
+    return byPerson({ ...Object.fromEntries((this.#kv.get<string[]>("old-people") ?? []).map((u) => [u, u])), ...this.#kv.get<Record<string, string>>("ids") });
   }
 
   async #forgetRows(forget: (copier: CopierStub) => Promise<{ rows: number; left: number }>): Promise<number> {
@@ -1649,8 +1737,11 @@ export class AppRunner extends DurableObject<Env> {
     this.#signingOut = true;
     try {
       // Not #withFacet: a newer build's onUpgrade has nothing to do in a file about to go.
-      const ending = this.#facet().then((facet) => facet.__altoOAuth("sign-out-all", null, {})) as Promise<{ ended?: number; failed?: number }>;
-      const { ended, failed = 0 } = await Promise.race([ending, late]);
+      const ending = this.#facet().then(async (facet) => {
+        if (isUnattached(await facet.__altoSignInsMoved())) throw new FacetUnattached();
+        return this.#signIns.signOutAll();
+      });
+      const { ended, failed } = await Promise.race([ending, late]);
       if (ended || failed) log("signed-out-all", { app: running.did, ended, ...(failed ? { failed } : {}) });
       return failed;
     } catch (e) {
@@ -1902,6 +1993,7 @@ export class AppRunner extends DurableObject<Env> {
   #stopFacet() {
     this.#endFacet("deleted");
     this.#facetBuild = undefined;
+    this.#secretsRev = undefined;
   }
 
   /** Ends the running facet, and the streams it answered (#cutStreams). */
@@ -2076,28 +2168,30 @@ export class AppRunner extends DurableObject<Env> {
     }
   }
 
-  /** Another file: of this app (meta.app), or of the app a fork goes to, mapped in RunnerFork.call (did-alias.ts). */
+  /** Another file: of this app (meta.app), or of the app a fork goes to, mapped in forkFile (did-alias.ts). */
   #runner(file: FileName & { app: StorageDid }) {
     return appRunner(this.ctx.exports, file.app, file);
   }
 
-  readonly #fork = new RunnerFork({
-    storageDid: (did) => storageDid(this.ctx.exports, did),
-    running: () => this.#running(),
-    store: (app) => this.#store(app),
-    overFiles: (owner) => overFiles(this.ctx.exports, owner),
-    workspace: (owner) => this.ctx.exports.Workspace.getByName(owner),
-    stored: () => this.#stored(),
-    target: (file) => this.#runner(file),
-    idsOf: (users) => this.#idsOf(users),
-    ever: () => this.#ever(),
-    oldPeople: () => this.#kv.get<string[]>("old-people"),
-    ran: () => this.#kv.get<Ran>("ran"),
-    blobs: () => this.#blobs(),
-    size: () => this.#kv.get<number>("size"),
-    copy: (sink) => this.#asCopier((mine) => copyDatabase(mine, sink)),
-    named: (meta) => this.#named(meta),
-  });
+  #forkSource(): ForkSource {
+    return {
+      storageDid: (did) => storageDid(this.ctx.exports, did),
+      running: () => this.#running(),
+      store: (app) => this.#store(app),
+      overFiles: (owner) => overFiles(this.ctx.exports, owner),
+      workspace: (owner) => this.ctx.exports.Workspace.getByName(owner),
+      stored: () => this.#stored(),
+      target: (file) => this.#runner(file),
+      idsOf: (users) => this.#idsOf(users),
+      ever: () => this.#ever(),
+      oldPeople: () => this.#kv.get<string[]>("old-people"),
+      ran: () => this.#kv.get<Ran>("ran"),
+      blobs: () => this.#blobs(),
+      size: () => this.#kv.get<number>("size"),
+      copy: (sink) => this.#asCopier((mine) => copyDatabase(mine, sink)),
+      named: (meta) => this.#named(meta),
+    };
+  }
 
   /** A fork's first step, on the new file's runner: it is `to`, `owner`'s, on the build `record`, with the room and the "ran" build of the file it is copied from. False if a file is here already. */
   async platformForkBegin(to: FileName, owner: string, record: Deployed, from: FileName, ran: Ran | null, room: number, ids: Record<string, string> = {}, size?: number): Promise<boolean> {
@@ -2108,7 +2202,7 @@ export class AppRunner extends DurableObject<Env> {
     // app its owner alone (people.ts).
     this.#kv.put("ids", ids);
     this.#kv.put("old-people", []);
-    // The forking runner mapped it (RunnerFork.call); mapped again here, as any DID this runner is handed.
+    // The forking runner mapped it (forkFile); mapped again here, as any DID this runner is handed.
     this.#kv.put("meta", { ...to, app: await storageDid(this.ctx.exports, to.app), owner, forking: { from, started: Date.now() } } satisfies Meta);
     this.#kv.put("running", record);
     // The build its data last ran on: the fork's first call runs the app's onUpgrade from there, as an update would.
@@ -2151,18 +2245,16 @@ export class AppRunner extends DurableObject<Env> {
     return blobs.list({ after, limit }).map((info) => ({ ...info, first: blobs.partName(info, 0) }));
   }
 
-  readonly #forkBlobs = new RunnerForkBlobs({
-    forking: (from) => this.#forking(from),
-    storageDid: (did) => storageDid(this.ctx.exports, did),
-    source: (file) => this.#runner(file),
-    bucket: () => this.env.BLOBS,
-    blobs: () => this.#blobs(),
-    keep: (meta, after, part, of) => this.#kv.put("meta", { ...this.#meta()!, forking: { ...meta.forking!, blobs: { ...(after ? { after } : {}), ...(part ? { part, of } : {}) } } }),
-    purging: () => this.#meta()!.purging,
-  });
-
   platformForkBlobs(from: FileName, budget: number): Promise<{ done: boolean } | null> {
-    return this.#forkBlobs.copy(from, budget);
+    return copyForkBlobs({
+      forking: (from) => this.#forking(from),
+      storageDid: (did) => storageDid(this.ctx.exports, did),
+      source: (file) => this.#runner(file),
+      bucket: () => this.env.BLOBS,
+      blobs: () => this.#blobs(),
+      keep: (meta, after, part, of) => this.#kv.put("meta", { ...this.#meta()!, forking: { ...meta.forking!, blobs: { ...(after ? { after } : {}), ...(part ? { part, of } : {}) } } }),
+      purging: () => this.#meta()!.purging,
+    }, from, budget);
   }
 
   /**
@@ -2284,28 +2376,40 @@ export class AppRunner extends DurableObject<Env> {
     return { hash: running.bundleHash, at: Date.now(), read };
   }
 
-  /** Ends the running facet when it is near its subrequest cap or its secrets were set again: the next call starts one. */
-  async #restartDue() {
-    if (!this.#attached) return;
+  /**
+   * Ends the running facet when it is near its subrequest cap or its secrets were set again: the next call starts one.
+   * A facet this object hasn't attached may still be running, started under the instance before this one (#facetBuild):
+   * its secrets are compared all the same, with the ones `early` already asked for when there are any.
+   */
+  async #restartDue(early?: EarlySecrets) {
+    const attached = this.#attached;
+    if (!attached && (this.#facetBuild === undefined || this.#loadOpen || this.#attaching)) return;
+    const ended = this.#ended;
+    // Still the facet looked at: not ended, not starting again, and attached if it was.
+    const same = () => this.#ended === ended && !this.#loadOpen && (!attached || this.#attached);
+    const started = this.#secretsRev;
     if (this.#budget.restartDue(this.#busy)) {
       // Near or over its subrequest cap: a new facet, which ends the streams the old one was charging.
       log("facet-restarted", { app: this.#meta()!.app, calls: this.#budget.calls });
       this.#endFacet(FACET_RESTARTED);
-    } else if (this.#secretsRev !== undefined && Date.now() - this.#secretsChecked > SECRETS_RECHECK_MS) {
+    } else if (started !== undefined && Date.now() - this.#secretsChecked > SECRETS_RECHECK_MS) {
       const now = (this.#secretsChecked = Date.now());
       const store = this.#store(this.#meta()!.app);
-      if (this.#secretsRev < 0) {
+      // The read this call already made of them (#secretsEarly), which either branch takes before a trip of its own.
+      const asked = early?.read;
+      if (started < 0) {
         // Secrets that didn't open are read again here, the facet left running: only once they open does a new facet
         // start with them. Their revision is compared every minute, and secrets set again (the fix for ones that
         // can't open) are tried at once; the same ones again only after a wait that doubles each time, up to an hour.
-        const rev: number | undefined = await store.secretsRev().catch(() => undefined);
+        // A read already made is that try, with no other trip: it says nothing of the revision, so the wait stays as it is.
+        const rev: number | undefined = asked ? undefined : await store.secretsRev().catch(() => undefined);
         const moved = rev !== undefined && rev !== this.#secretsTriedRev;
-        if (moved || now >= this.#secretsRetryAt) {
-          const opened = await store.secrets().then(() => true, () => false);
-          if (opened && this.#attached && this.#secretsRev < 0) {
+        if (asked || moved || now >= this.#secretsRetryAt) {
+          const opened = await (asked ?? store.secrets()).then(() => true, () => false);
+          if (opened && same() && this.#secretsRev === started) {
             log("facet-restarted", { app: this.#meta()!.app, why: "secrets" });
             this.#endFacet(FACET_RESTARTED);
-          } else if (!opened) {
+          } else if (!opened && !asked) {
             if (moved) this.#secretsTriedRev = rev;
             this.#secretsRetryWait = moved ? SECRETS_RECHECK_MS : Math.min(this.#secretsRetryWait * 2, SECRETS_RETRY_MAX_MS);
             this.#secretsRetryAt = now + this.#secretsRetryWait;
@@ -2313,8 +2417,8 @@ export class AppRunner extends DurableObject<Env> {
         }
       } else {
         // The publisher set new secrets (`alto secrets`): a new facet, with them, within a minute.
-        const rev = await store.secretsRev().catch(() => this.#secretsRev);
-        if (rev !== this.#secretsRev && this.#attached) {
+        const rev: number = await (asked ? asked.then((secrets) => secrets.rev) : store.secretsRev()).catch(() => started);
+        if (rev !== started && same() && this.#secretsRev === started) {
           log("facet-restarted", { app: this.#meta()!.app, why: "secrets" });
           this.#endFacet(FACET_RESTARTED);
         }
@@ -2354,7 +2458,7 @@ export class AppRunner extends DurableObject<Env> {
     const build = `${configVersion(config(""))}:${running.bundleHash}`;
     if (this.#facetBuild && this.#facetBuild !== build) {
       this.#endFacet(FACET_UPGRADED);
-    } else await this.#restartDue();
+    } else await this.#restartDue(early);
     // Again after the waits above: the file may have gone to Trash meanwhile, or the copier may have started.
     this.#mayRun();
     if (this.#copying) return this.#facet();
@@ -2381,6 +2485,7 @@ export class AppRunner extends DurableObject<Env> {
           return { rev: -1, values: {} };
         });
       this.#secretsRev = secrets.rev;
+      this.#facetConfig = secrets.values;
       this.#secretsChecked = checked;
       if (secrets.rev >= 0) {
         this.#secretsTriedRev = undefined;
@@ -2439,8 +2544,24 @@ export class AppRunner extends DurableObject<Env> {
   /** No line of the app has run in the facet that starts, or was to: nothing it may have done is counted (#guestDue). */
   #codeMissing = () => this.#loadOpen || (!!this.#load && loadPendingOrFailed(this.#load.name, this.#load.id));
 
-  /** The secrets' revision the facet started with (-1: they didn't open), and when it was last compared with the store's. */
-  #secretsRev?: number;
+  /**
+   * The secrets' revision the facet started with (-1: they didn't open), kept in storage too ("facet-secrets"), as its
+   * build is (#facetBuild): a facet can outlive this instance of its supervisor, and is still ended for newer secrets.
+   * #secretsChecked: when it was last compared with the store's, by this instance.
+   */
+  #secretsRevMemo?: number | null;
+  get #secretsRev(): number | undefined {
+    if (this.#secretsRevMemo === undefined) this.#secretsRevMemo = this.#kv.get<number>("facet-secrets") ?? null;
+    return this.#secretsRevMemo ?? undefined;
+  }
+  set #secretsRev(rev: number | undefined) {
+    if (rev === this.#secretsRev) return;
+    this.#secretsRevMemo = rev ?? null;
+    if (rev === undefined) this.#kv.delete("facet-secrets");
+    else this.#kv.put("facet-secrets", rev);
+  }
+  /** The app's configuration as that facet got it, in its env. */
+  #facetConfig?: Record<string, string>;
   #secretsChecked = 0;
   /** Secrets that didn't open: the revision last tried, the wait before trying it again, and when that is. */
   #secretsTriedRev?: number;
@@ -2474,7 +2595,7 @@ export class AppRunner extends DurableObject<Env> {
           full: this.#kv.get<string>("stored-full"),
           ...(isGuest(meta.owner) ? this.#guestInfo() : {}),
         };
-        let answer: true | { counts: [number, number, number, number]; overran?: number };
+        let answer: true | GuestAttached;
         try {
           this.#appStarts = ended;
           answer = await facet.__altoAttach(this.ctx.exports.InstanceApi({ props: { name: this.#name() } }), info);
@@ -2512,6 +2633,7 @@ export class AppRunner extends DurableObject<Env> {
           if (this.#ended !== ended) return;
         }
         this.#attached = true;
+        if (this.#kv.get("sockets-until") === undefined) this.#lookLater();
         this.#limitsHeard(this.#limits(info));
         this.#sayLimits();
         this.#budget.reset();
@@ -2664,6 +2786,18 @@ export class AppRunner extends DurableObject<Env> {
    * reset 5 minutes later. If the one started here answers unattached too, the object starts anew (#startAnew).
    */
   async #withFacet<T>(fn: (facet: FacetStub) => Promise<T>): Promise<T> {
+    this.#calls++;
+    try {
+      return await this.#withFacetNow(fn);
+    } finally {
+      this.#calls--;
+    }
+  }
+
+  /** Calls into the facet, those still on their way to it too (#busy: the ones it has). Not #closeExpired's looks, which the app can bring about (platformLateSocket). */
+  #calls = 0;
+
+  async #withFacetNow<T>(fn: (facet: FacetStub) => Promise<T>): Promise<T> {
     for (let turn = 0; ; turn++) {
       if (this.#leaving) throw new CallUnrun();
       // The build #facet starts or keeps. One switched to while it started (RunnerUpgrades #upgradeTo) gets a facet of its own on the
@@ -2754,12 +2888,18 @@ export class AppRunner extends DurableObject<Env> {
     // Only the facet running now, never one this would start or restart (#facet): the answer may still be streaming.
     if (!this.#attached || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
     void (async () => {
-      const n: unknown = isGuest(this.#meta()?.owner ?? "") ? await this.#guestCounted() : await this.#withFacet((facet) => facet.__altoWrites());
+      const guest = isGuest(this.#meta()?.owner ?? "");
+      const n: unknown = guest ? await this.#guestCounted() : await this.#withFacet((facet) => facet.__altoWrites());
       if (typeof n !== "number" || n === this.#changes) return;
       const seen = this.#changes;
       this.#changes = n;
       // Unknown before (#changesFirst couldn't read it), or the facet started again with nothing written since.
       if (seen === undefined || (n < seen && n === 0)) return;
+      // The rows that count for the date since the facet last told them (its __altoDatedSince, which keeps that count):
+      // none, and only Statewire's own note of a page's commands was written. A facet from before it has no such
+      // count, and a guest's draft is dated by all it writes: both as ever. For the date alone.
+      const dated: unknown = guest ? undefined : await this.#withFacet((facet) => facet.__altoDatedSince()).catch(() => undefined);
+      if (dated === 0) return;
       this.#changedAt = Date.now();
       this.#tellUpdated();
     })().catch(() => {});
@@ -2770,12 +2910,16 @@ export class AppRunner extends DurableObject<Env> {
    * of theirs passes here. What a running facet has to meet is looked at here as at a call into it (#runsOn), and what
    * changed of its limits is said once this is answered (#sayLimits): the facet that calls is never called back meanwhile.
    */
-  async platformChanged(writes: unknown, heard?: unknown, billed?: unknown, nth?: unknown, size?: unknown): Promise<void> {
+  async platformChanged(writes: unknown, heard?: unknown, billed?: unknown, nth?: unknown, size?: unknown, busy?: unknown, since?: unknown, dated?: unknown): Promise<void> {
     if (typeof writes !== "number" || !this.#deliverable()) return;
-    this.#guestWrote(nth, writes, typeof heard === "number" ? heard : undefined, typeof billed === "number" ? billed : undefined);
+    this.#guestWrote(nth, writes, typeof heard === "number" ? heard : undefined, typeof billed === "number" ? billed : undefined, typeof busy === "number" ? busy : undefined, typeof since === "number" ? since : undefined);
     this.#changes = writes;
-    this.#changedAt = Date.now();
-    this.#tellUpdated();
+    // `dated`: the rows since the facet's last word that count for the file's date (its __altoDated); none, and the file
+    // is as it was. A facet from before it says nothing, and dates as ever. Only the date goes by it: all below runs at every word.
+    if (dated !== 0) {
+      this.#changedAt = Date.now();
+      this.#tellUpdated();
+    }
     this.#reports++;
     try {
       const ended = this.#ended;
@@ -2822,6 +2966,12 @@ export class AppRunner extends DurableObject<Env> {
     if (this.#changes !== undefined) return;
     const n: unknown = await this.#withFacet((facet) => facet.__altoWrites()).catch(() => null);
     if (typeof n === "number") this.#changes = n;
+    // The date's count starts here too. Rows a socket wrote that nobody was told of yet are dated now.
+    const dated: unknown = await this.#withFacet((facet) => facet.__altoDatedSince()).catch(() => null);
+    if (typeof dated === "number" && dated > 0) {
+      this.#changedAt = Date.now();
+      this.#tellUpdated();
+    }
   }
 
   /**
@@ -2862,7 +3012,7 @@ export class AppRunner extends DurableObject<Env> {
     kv: () => this.#kv,
     meta: () => this.#meta(),
     running: () => this.#running(),
-    size: () => this.#withFacet((facet) => facet.__altoSize()),
+    size: () => this.#asked((facet) => facet.__altoSize()),
     store: (app) => this.#store(app),
     tellStored: (options) => this.#tellStored(options),
     id: (meta) => this.#id(meta),
@@ -2952,14 +3102,14 @@ export class AppRunner extends DurableObject<Env> {
     return this.#kv.get<number>("acl-rev") ?? 0;
   }
   #vias() {
-    return this.#kv.get<Record<string, Via>>("grant-via") ?? {};
+    return this.#ofPeople<Via>("grant-via");
   }
   /**
    * Each person the owner removed or lowered: the most a share link gives them back (#join), null for nothing. It
    * stays until the owner makes them an editor, so a key they read while they had more doesn't undo the owner's change.
    */
   #joinCaps() {
-    return this.#kv.get<Record<string, "viewer" | null>>("join-cap") ?? {};
+    return this.#ofPeople<"viewer" | null>("join-cap");
   }
   /**
    * The calls under way that may share the file, each with whom was taken off since it began, on the file or not: a share
@@ -2980,7 +3130,7 @@ export class AppRunner extends DurableObject<Env> {
   }
   /** Everyone who ever held a role here, with when they first did: people() answers for them. The privacy policy names this record: what is kept, who sees it and for how long changes there too. */
   #ever() {
-    return this.#kv.get<Record<string, number>>("ever") ?? {};
+    return this.#ofPeople<number>("ever");
   }
   #linkSecret() {
     let s = this.#kv.get<string>("link-secret");
@@ -3127,12 +3277,12 @@ export class AppRunner extends DurableObject<Env> {
     const { role, via } = given;
     const g = this.#grants();
     const was = g.grants[user];
-    const grants = { ...g.grants };
+    const grants = byPerson(g.grants);
     if (role === null) delete grants[user];
     else grants[user] = role;
     this.#setGrants({ owner: g.owner, grants });
     // In, by whichever way, or taken off: an invite they had waiting is over.
-    const { [user]: invite, ...invites } = this.#kv.get<InviteRecords>("invites") ?? {};
+    const { [user]: invite, ...invites } = this.#ofPeople<InviteRecord>("invites");
     const spent = invite !== undefined;
     if (spent) this.#kv.put("invites", invites);
     // Out: being on it again later doesn't bring the ask back.
@@ -3170,11 +3320,16 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /** The invites waiting on their people (#membersCall), past INVITE_MS left out, and those of people who are on the file. */
-  #invites(): Record<string, { role: GrantRole; at: number; expiresAt: number; handle?: string; name?: string }> {
+  #invites(): Record<string, InviteRecord> {
     const now = Date.now();
-    const all = this.#kv.get<InviteRecords>("invites") ?? {};
+    const all = this.#ofPeople<InviteRecord>("invites");
     const { grants } = this.#grants();
-    return Object.fromEntries(Object.entries(all).filter(([who, i]) => i.expiresAt > now && !(who in grants)));
+    // Field by field: one from before Dec 30, 2026 has the person's name and handle beside these.
+    return byPerson(Object.fromEntries(
+      Object.entries(all)
+        .filter(([who, i]) => i.expiresAt > now && !(who in grants))
+        .map(([who, { role, at, expiresAt, typed }]) => [who, { role, at, expiresAt, ...(typed ? { typed } : {}) }]),
+    ));
   }
 
   /**
@@ -3203,18 +3358,16 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /** Invites `who` as `role` (again: a new role, the same expiry), into their Home's Invited, with a notice the first time. */
-  async #sendInvite(meta: Meta, who: string, role: GrantRole, removed: ReadonlySet<string>): Promise<Response | undefined> {
+  async #sendInvite(meta: Meta, who: string, role: GrantRole, typed: string | undefined, removed: ReadonlySet<string>): Promise<Response | undefined> {
     const all = this.#invites();
     const had = all[who];
     if (!had && Object.keys(this.#grants().grants).length + Object.keys(all).length >= LIMITS.membersPerLiveWorker) return fail("quota", `This file has reached its limit of ${LIMITS.membersPerLiveWorker} people.`, 507);
     if (!(await this.ctx.exports.Inbox.getByName(meta.owner).sendInvite())) return fail("rate-limited", `At most ${LIMITS.invitesPerHour} invites an hour.`, 429);
     const id = this.#id(meta);
     const directory = this.ctx.exports.Directory.getByName("all");
-    const [named, ownerHandle, handle, profile]: [(DriveFile | null)[], string | null, string | null, Profile | null] = await Promise.all([
+    const [named, ownerHandle]: [(DriveFile | null)[], string | null] = await Promise.all([
       this.ctx.exports.Drive.getByName(meta.owner).names([{ app: meta.app, id }]).catch(() => [null]),
       directory.handleOf(meta.owner),
-      directory.handleOf(who),
-      this.ctx.exports.Inbox.getByName(who).profile().catch(() => null),
     ]);
     if (await this.#closed(who)) return refusal(CANT_SHARE);
     const now = Date.now();
@@ -3255,7 +3408,7 @@ export class AppRunner extends DurableObject<Env> {
       if (off) return refusal(TAKEN_OFF);
       return fail("changed", on ? "They joined this file meanwhile, so nothing was changed." : "That invite was answered or withdrawn meanwhile, so nothing was changed.", 409);
     }
-    this.#kv.put("invites", { ...this.#invites(), [who]: { role, at, expiresAt, ...(handle ? { handle } : {}), ...(profile?.name ? { name: profile.name } : {}) } });
+    this.#kv.put("invites", { ...this.#invites(), [who]: { role, at, expiresAt, ...(typed ? { typed } : {}) } });
     if (!had) await inbox.add({ app: meta.app, key: inviteNoticeKey(meta.app, id), title: `${ownerHandle ? `@${ownerHandle}` : "Someone"} invited you to ${fileName(title) ? `“${fileName(title)}”` : "a file"}`, body: "Accept or decline it in Alto Home.", path: "/", at: now } satisfies Notice);
     return undefined;
   }
@@ -3277,7 +3430,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /** Ends every invite of this file, and the ask to take it over, here and in each person's Home: the file was deleted. */
   async #endAllInvites(meta: Meta) {
-    const all = this.#kv.get<InviteRecords>("invites") ?? {};
+    const all = this.#ofPeople<InviteRecord>("invites");
     this.#kv.delete("invites");
     this.#dropHandOver(meta);
     await Promise.all(Object.keys(all).map((who) => this.ctx.exports.Inbox.getByName(who).removeInvite(meta.app, this.#id(meta)).catch(() => {})));
@@ -3290,7 +3443,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /** Ends `who`'s invite on both sides: here and in their Home. */
   async #endInvite(meta: Meta, who: string) {
-    const all = this.#kv.get<InviteRecords>("invites") ?? {};
+    const all = this.#ofPeople<InviteRecord>("invites");
     if (who in all) {
       delete all[who];
       this.#kv.put("invites", all);
@@ -3349,7 +3502,7 @@ export class AppRunner extends DurableObject<Env> {
     };
     if (request.method === "GET") return json(await view());
     if (request.method !== "POST" && request.method !== "DELETE") return fail("method", "GET, POST or DELETE.", 405);
-    const body = (await jsonBody(request)) as { user?: unknown; role?: unknown } | null;
+    const body = (await jsonBody(request)) as { user?: unknown; role?: unknown; typed?: unknown } | null;
     // The app names people by its own ids; one it doesn't know is nobody here.
     if (body && !call.shell) body.user = (await this.#userOf(body.user)) ?? "";
     // DELETE { user: <self> }: anyone but the owner leaves (the file's owner, not isOwner: a cap makes that false for them
@@ -3388,7 +3541,14 @@ export class AppRunner extends DurableObject<Env> {
       return json(await view());
     }
     if (role !== null && !(who in g.grants) && (who in invites || !(await this.#linked(meta, who)))) {
-      const refused = await this.#sendInvite(meta, who, role, removed);
+      // The handle the owner typed for them, kept as typed and never checked: theirs to read back, and nobody else's.
+      let typed: string | undefined;
+      try {
+        typed = body!.typed === undefined ? undefined : cleanHandle(body!.typed);
+      } catch {
+        /* not a handle: the invite shows their id */
+      }
+      const refused = await this.#sendInvite(meta, who, role, typed, removed);
       // pending: who was invited by this call (invited, the owner's view, lists every one).
       return refused ?? json({ ...(await view()), pending: who });
     }
@@ -3420,7 +3580,7 @@ export class AppRunner extends DurableObject<Env> {
     const was = this.#grants().grants[who];
     if (role !== null && !(role === "viewer" && was === "editor")) return [];
     const via = this.#vias()[who]?.via;
-    const seen = this.#kv.get<Record<string, string[]>>("hand-links")?.[who];
+    const seen = this.#ofPeople<string[]>("hand-links")[who];
     return Object.values(this.#kv.get<Record<string, Link>>("links") ?? {}).filter((l) => ((l.id === via && !left) || seen?.includes(l.id)) && l.revokedAt === undefined && (role === null || l.role === "editor"));
   }
 
@@ -3574,7 +3734,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /** Whether `user`, still on the file, declined it less than HAND_OVER.declinedMs ago. */
   #declined(user: string): true | undefined {
-    const at = this.#kv.get<Record<string, number>>("hand-declined")?.[user];
+    const at = this.#ofPeople<number>("hand-declined")[user];
     return at !== undefined && Date.now() < at + HAND_OVER.declinedMs && this.#grants().grants[user] ? true : undefined;
   }
 
@@ -3583,7 +3743,7 @@ export class AppRunner extends DurableObject<Env> {
     if (await this.#shut()) return no("restoring", RESTORING, 503);
     const meta = this.#meta();
     if (!meta || !this.#isHere() || !this.#declined(user)) return NO_ASK;
-    const { [user]: _, ...rest } = this.#kv.get<Record<string, number>>("hand-declined") ?? {};
+    const { [user]: _, ...rest } = this.#ofPeople<number>("hand-declined");
     this.#kv.put("hand-declined", rest);
     await this.#sayHandOver(meta.owner, user, willingNotice);
     return { ok: true };
@@ -3693,9 +3853,10 @@ export class AppRunner extends DurableObject<Env> {
     await Promise.all([this.#sayHandOver(h.from, h.to, (f, who) => stoppedNotice(f, who, "It couldn't be taken over. It's still yours.")), this.#sayHandOver(h.to, h.from, (f, who) => stoppedNotice(f, who, r.message))]);
   }
 
-  /** The ask `id` that `user` accepted is carried out. */
+  /** The ask `id` that `user` accepted is carried out, unless none is any more (OFF): the switch is the way back, also for what was accepted before. */
   #takeOver(user: string, id: string, keepOpen: boolean): Promise<{ ok: true } | No> {
     return this.#give(user, id, keepOpen, () => {
+      if (!handOverOn(this.env)) return OFF;
       const h = this.#handOver();
       return h?.id === id && h.to === user ? this.#cantHandOver() : NO_ASK;
     });
@@ -3759,7 +3920,7 @@ export class AppRunner extends DurableObject<Env> {
    */
   #heirs(not: readonly string[] = []): string[] {
     if (this.#kv.get("hand-none") || this.#cantHandOver()) return [];
-    const declined = this.#kv.get<Record<string, number>>("hand-declined") ?? {};
+    const declined = this.#ofPeople<number>("hand-declined");
     const ever = this.#ever();
     const vias = this.#vias();
     return Object.entries(this.#grants().grants)
@@ -3890,7 +4051,7 @@ export class AppRunner extends DurableObject<Env> {
       ...(left ? { left: left.why } : {}),
       ...(named ? { name: named.name, named: named.named === true } : {}),
       connections: Object.keys(bound).filter((c) => bound[c] === from),
-      invited: Object.keys(kv.get<InviteRecords>("invites") ?? {}),
+      invited: Object.keys(this.#ofPeople("invites")),
       agents: this.#agents().revokeAll(),
     };
     kv.put("handed", [...(kv.get<Handed[]>("handed") ?? []), handed]);
@@ -4171,7 +4332,7 @@ export class AppRunner extends DurableObject<Env> {
     const meta = this.#meta()!;
     const current = await this.#profiles();
     const have = new Set(current.map((p) => p.id));
-    const known = this.#kv.get<Record<string, Profile>>("profiles") ?? {};
+    const known = this.#ofPeople<Profile>("profiles");
     const gone = Object.keys(this.#ever())
       .filter((u) => !have.has(u) && u !== meta.owner)
       .map((id) => ({ id, role: null, ...(known[id]?.name ? { name: known[id].name } : {}), ...(cleanImage(known[id]?.image) ? { image: cleanImage(known[id]?.image) } : {}) }));
@@ -4239,23 +4400,87 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
-   * Closes the hibernatable WebSockets whose token has run out, and wakes the file when the next one's does ("sockets-until").
-   * Statewire's aren't hibernatable, so a file that has only those is never woken for this.
+   * Closes the WebSockets whose token has run out, and wakes the file when the next one's does ("sockets-until"). A wake
+   * set for an earlier end stays, so a socket that ends later writes nothing.
+   * due: that wake has come. "sockets-asleep" says what was open at the last look. Only hibernatable ones: the
+   * nearest's end, and until then only the keys are asked. Otherwise (0: none, null: others too) the app is asked, as any
+   * call asks it, which starts one that is no longer in memory: once, as nobody has used it then, and it is ended again.
+   * There is no asking without that: a start that fails ends an app that runs, where the runtime asks for one anyway.
+   * Such a wake is set while the app is in memory, sockets or none (#lookLater). One that finds the app unused (the
+   * facet's #unusedAt) and nobody on the way to it ends it, as its own timers would keep it there for good: it starts
+   * anew at the next call.
+   * A socket of either kind that stays open longer than a page's does (a command line's, an agent's) wakes the file as the
+   * answer about its build's keys runs out (#keysHeld), as #watchKeys does for a stream: open sockets keep the app's code
+   * in memory, where its own timers run with no call, and the call below asks before it reaches the facet (#facet). A
+   * page's socket ends with its token within PAGE_SOCKET_MS, and the page's next call asks. While the store can't be
+   * asked, the sockets stay and it is asked again in a minute, for KEYS_UNASKED_MS in all ("keys-unasked": since when).
    */
-  async #closeExpired() {
+  async #closeExpired(due = false) {
     const meta = this.#deliverable();
     if (meta && isGuest(meta.owner)) return this.#guestDue();
     let next: unknown = null;
+    const hibernated = due ? this.#kv.get<number | null>("sockets-asleep") : undefined;
+    let asking = false;
+    const ended = this.#ended;
     try {
-      if (meta) next = await this.#withFacet((facet) => facet.__altoCloseExpired());
+      if (meta) {
+        const { running } = this.#mayRun();
+        asking = true;
+        await this.#keysHold(running);
+        asking = false;
+        if (this.#kv.get("keys-unasked") !== undefined) this.#kv.delete("keys-unasked");
+        const look = () => Math.max(this.#keysHeld?.until ?? 0, Date.now() + KEYS_RETRY_MS);
+        if (hibernated && hibernated > Date.now()) next = Math.min(look(), hibernated);
+        else {
+          const [soonest, ofHibernating, unusedAt]: [number | null, number | null, number | null] = await this.#withFacetNow((facet) => facet.__altoCloseExpired(look(), Date.now() + PAGE_SOCKET_MS, this.#calls > 0 || this.#open.size > 0));
+          const now = Date.now();
+          if (unusedAt !== null && unusedAt <= now && this.#ended === ended && !this.#calls && !this.#open.size) {
+            if (unusedAt) log("app-unused", { app: meta.app });
+            this.#endFacet(FACET_RESTARTED);
+          } else if (unusedAt === null) next = soonest ?? now + KEYS_RECHECK_MS;
+          else next = Math.min(soonest ?? Infinity, Math.max(unusedAt, now + KEYS_RETRY_MS));
+          if (this.#kv.get("sockets-asleep") !== ofHibernating) this.#kv.put("sockets-asleep", ofHibernating);
+        }
+      }
     } catch (e) {
-      // Not told which have run out: all of them close, with the facet, and dial again.
+      if (asking && !(e instanceof BuildRefused)) {
+        const now = Date.now();
+        const since = this.#kv.get<number>("keys-unasked");
+        if (since === undefined) this.#kv.put("keys-unasked", now);
+        if (now - (since ?? now) < KEYS_UNASKED_MS) {
+          this.#kv.put("sockets-until", now + KEYS_RETRY_MS);
+          return this.#wakeForSockets();
+        }
+      }
+      this.#kv.delete("keys-unasked");
+      // Not told which have run out: all of them close, with the facet, and dial again. Another look, or a call, may have
+      // ended it already: then the one that runs now isn't it.
       log("socket-close-error", { app: meta!.app, message: e instanceof Error ? e.message : String(e) });
-      this.#endFacet(FACET_RESTARTED);
+      if (this.#ended === ended) this.#endFacet(FACET_RESTARTED);
     }
-    if (typeof next !== "number") return void this.#kv.delete("sockets-until");
-    this.#kv.put("sockets-until", next);
+    const set = this.#kv.get<number>("sockets-until");
+    if (typeof next !== "number") return void (set !== undefined && this.#kv.delete("sockets-until"));
+    if (set === undefined || set <= Date.now() || next < set) this.#kv.put("sockets-until", next);
     await this.#wakeForSockets();
+  }
+
+  /**
+   * A WebSocket was opened, or the app is in memory and no wake is set for it: a look is due (#closeExpired). Not at once:
+   * setting a wake holds this object, and somebody waits for an answer now.
+   */
+  #lookLater() {
+    if (this.#lookTimer !== undefined || isGuest(this.#meta()?.owner ?? "")) return;
+    this.#lookTimer = setTimeout(() => {
+      this.#lookTimer = undefined;
+      if (this.#attached) this.ctx.waitUntil(this.#closeExpired().catch(() => {}));
+    }, LOOK_LATER_MS);
+  }
+  #lookTimer?: ReturnType<typeof setTimeout>;
+
+  /** The app accepted a socket after the request for it was answered, and so after the look that answer had; or a hibernatable one has closed. */
+  platformLateSocket(): void {
+    this.#budget.charge();
+    this.ctx.waitUntil(this.#closeExpired());
   }
 
   /** Wakes the file by "sockets-until" (alarm). Without one it does nothing. */
@@ -4490,10 +4715,11 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * Whether nothing here can be another's words: it is `user`'s, theirs alone and always was, and nothing outside sends
-   * into it (a hook's address, a connection). What an app of its own takes in from outside Alto can't know.
+   * into it (a hook's address, a connection). What an app of its own takes in from outside Alto can't know. "old-people"
+   * has some of a file's from before `ever` did, such as whoever left it.
    */
   async platformAlone(user: string): Promise<boolean> {
-    const others = Object.keys(this.#ever()).some((who) => who !== user);
+    const others = [...Object.keys(this.#ever()), ...(this.#kv.get<string[]>("old-people") ?? [])].some((who) => who !== user);
     return !others && (await this.platformAssistantLook(user))?.alone === true && this.#kv.get("hook") === undefined && !Object.keys(this.#boundConnections()).length;
   }
 
@@ -4522,6 +4748,7 @@ export class AppRunner extends DurableObject<Env> {
       exp: now + CALLER_TICKET_MS,
       ...(call.from ? { from: call.from } : {}),
       ...(isAgentCall(call) ? { agent: true as const } : {}),
+      ...(call.shown ? { shown: true as const } : {}),
       calls: 0,
       running: 0,
       waiting: [],
@@ -4535,7 +4762,14 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   platformFileFetch(ticket: unknown, file: unknown, path: unknown, init: unknown): Promise<Response | { refused: string; message: string }> {
-    return this.#callerLinks.fileFetch(ticket, file, path, init);
+    return fetchFile({
+      charge: () => this.#budget.charge(),
+      meta: () => this.#meta(),
+      running: () => this.#running(),
+      ticket: (id) => this.#liveTicket(id),
+      id: (meta) => this.#id(meta),
+      runner: (app, target) => appRunner(this.ctx.exports, app, target),
+    }, ticket, file, path, init);
   }
 
   /**
@@ -4701,6 +4935,8 @@ export class AppRunner extends DurableObject<Env> {
       return { list: [...mine, ...theirs.flat().filter((c) => Object.hasOwn(bound, c.id))] };
     }
     if (op !== "fetch") return refused("bad-request");
+    // A page that only shows the file: a connection is read for it, and nothing is sent through one.
+    if (held.shown && !readsOnly((i.request as { method?: unknown } | null)?.method)) return refused("scope", SHOWN_ONLY);
     const owner = provider ? held.user : typeof i.id === "string" && Object.hasOwn(bound, i.id) ? bound[i.id] : undefined;
     if (!owner) return refused("not-found");
     const by = { id: held.user, ...(name ? { name } : {}) };
@@ -4728,6 +4964,8 @@ export class AppRunner extends DurableObject<Env> {
     // Mint acts on the person's whole store: an agent's grant on this file, or a session's relay, reaches none of it.
     if (held.agent) return { refused: { code: "agent-grant", message: "Mint acts only for the person themselves, never for an agent on their file." } };
     const p = (payload ?? {}) as { op?: unknown; input?: unknown };
+    // A page that only shows the file reads the store, and changes nothing in it.
+    if (held.shown && !mintReads(p.op)) return { refused: { code: "read-only", message: SHOWN_ONLY } };
     try {
       return { ok: await mintCall(this.ctx.exports, held.user, p.op, p.input) };
     } catch (e) {
@@ -4742,7 +4980,10 @@ export class AppRunner extends DurableObject<Env> {
     running: () => this.#running(),
     shellOrigins: () => shellOrigins(this.env),
     store: (app) => this.#store(app),
-    withOAuth: (run) => this.#withFacet((facet) => run((op, def, input) => facet.__altoOAuth(op, def, input))),
+    signIns: async () => {
+      await this.#withFacet((facet) => facet.__altoSignInsMoved());
+      return this.#signIns;
+    },
     id: (meta) => this.#id(meta),
     storageDid: (app) => storageDid(this.ctx.exports, app),
   });
@@ -4759,14 +5000,52 @@ export class AppRunner extends DurableObject<Env> {
     return this.#oauth.oauthCallback(input);
   }
 
+  #signInKeyOf?: { of: string; key: Promise<CryptoKey> };
   /**
-   * env.alto.oauth(): the client the file's owner gave this app on this host under the config name `name`, with the
-   * token URL and authorize origin it was given for (the runtime uses it for those only).
+   * The file's sign-ins (identity/oauth/kept-sign-ins.ts), held here: in the supervisor's own storage, which the app's
+   * code has no way to, under a key nothing hands out (seal-key.ts signInKey), and at the provider through the app's
+   * own Gateway. The app's configuration is what its facet got; a call that comes with none running reads the store's.
    */
-  async platformOauthClient(name: unknown): Promise<KeptClient | undefined> {
+  readonly #signIns = keptSignIns({
+    rows: {
+      get: (name) => this.#kv.get<SignInRow>(SIGN_IN + name),
+      put: (name, row) => this.#kv.put(SIGN_IN + name, row),
+      delete: (name) => void this.#kv.delete(SIGN_IN + name),
+      names: (prefix) => [...this.#kv.list({ prefix: SIGN_IN + prefix })].map(([key]) => key.slice(SIGN_IN.length)),
+    },
+    key: () => {
+      const meta = this.#meta()!;
+      const of = `${meta.app}\n${meta.owner}`;
+      if (this.#signInKeyOf?.of !== of) {
+        const secret = firstSecret(this.env);
+        if (!secret) throw new Error("unsupported: this host has no sealing secret, so it can't keep a sign-in.");
+        this.#signInKeyOf = { of, key: signInKey(Uint8Array.from(atob(secret), (c) => c.charCodeAt(0)), meta.app, meta.owner) };
+      }
+      return this.#signInKeyOf.key;
+    },
+    config: async () => this.#facetConfig ?? (await this.#store(this.#meta()!.app).secrets()).values,
+    ownClient: (name) => this.#store(this.#meta()!.app).oauthConfig(this.#meta()!.owner, name),
+    fetch: (url, init) => {
+      const running = this.#running()!;
+      // init as the engine made it, its redirect: "manual" above all: a Request follows redirects unless told not to.
+      return this.ctx.exports.Gateway({ props: { allow: running.network, app: running.did } }).fetch(new Request(url, init));
+    },
+  });
+
+  /** env.alto.oauth(def).token(): an access token of the file's sign-in for `def`, none while it has none, or what token() throws. */
+  async platformOauthToken(def: unknown): Promise<{ token?: string } | { refused: string }> {
     this.#budget.charge();
-    const meta = this.#meta()!;
-    return typeof name === "string" ? this.#store(meta.app).oauthConfig(meta.owner, name) : undefined;
+    return this.#signIns.token(def);
+  }
+
+  /**
+   * The runtime's hand-over (facet/oauth.ts) of the sign-ins a build before this one kept in the file's own storage,
+   * sealed with the app's sealing key: they are kept here from now on. Only after this answer does the runtime drop its own.
+   */
+  async platformOauthKeep(rows: unknown): Promise<true> {
+    this.#budget.charge();
+    await this.#signIns.adopt(rows, await this.#sealKey());
+    return true;
   }
 
   /**
@@ -4775,6 +5054,10 @@ export class AppRunner extends DurableObject<Env> {
    */
   async platformSealKey(): Promise<string | undefined> {
     this.#budget.charge();
+    return this.#sealKey();
+  }
+
+  async #sealKey(): Promise<string | undefined> {
     const meta = this.#meta()!;
     const secret = firstSecret(this.env);
     if (!secret) return undefined;
@@ -4856,7 +5139,7 @@ export class AppRunner extends DurableObject<Env> {
     over: (key, ms, limit) => this.#over(key, ms, limit),
     deliverAccess: () => this.#deliverAccess(),
     deliverSessionEvents: () => this.#events.deliver(),
-    fetch: (request) => this.#withFacet((facet) => facet.fetch(request())),
+    fetch: (request) => this.#asked((facet) => facet.fetch(request())),
     webAnswer: (res, at, until) => this.#webAnswer(res, at, until),
     measure: () => this.#fileStorage.measure(),
     streamIn: (request, limit) => this.#streamIn(request, limit),
@@ -5090,7 +5373,7 @@ export class AppRunner extends DurableObject<Env> {
   /** Notes a member's name and avatar from their token, when they changed. */
   #seen(user: string, profile: Profile | undefined) {
     if (!profile) return;
-    const all = this.#kv.get<Record<string, Profile>>("profiles") ?? {};
+    const all = this.#ofPeople<Profile>("profiles");
     const prev = all[user];
     const name = cleanName(profile.name);
     const image = cleanImage(profile.image);
@@ -5121,15 +5404,15 @@ export class AppRunner extends DurableObject<Env> {
     const meta = this.#meta()!;
     const g = this.#grants();
     const ids = [meta.owner, ...Object.keys(g.grants)];
-    let known = this.#kv.get<Record<string, Profile>>("profiles") ?? {};
-    const looked = this.#kv.get<Record<string, number>>("profile-lookups") ?? {};
+    let known = this.#ofPeople<Profile>("profiles");
+    const looked = this.#ofPeople<number>("profile-lookups");
     const now = Date.now();
     const missing = ids.filter((u) => !isGuest(u) && !known[u] && (looked[u] ?? 0) < now - LIMITS.profileLookupMs).slice(0, 20);
     if (missing.length) {
       const found = await Promise.all(
         missing.map((u) => (this.ctx.exports.Inbox.getByName(u).profile() as Promise<Profile | null>).catch(() => null)),
       );
-      known = { ...(this.#kv.get<Record<string, Profile>>("profiles") ?? {}) };
+      known = this.#ofPeople<Profile>("profiles");
       const nextLooked: Record<string, number> = {};
       for (const u of ids) if (looked[u]) nextLooked[u] = looked[u];
       missing.forEach((u, i) => {
@@ -5180,7 +5463,7 @@ export class AppRunner extends DurableObject<Env> {
     if (meta) await this.#pendingIndex.retry((entries) =>
       within(INDEX_SEND_MS, Promise.all(entries.map((what) => this.#indexed(meta, what)))).catch(() => {}),
     );
-    if (Date.now() >= (this.#kv.get<number>("sockets-until") ?? Infinity)) await this.#closeExpired();
+    if (Date.now() >= (this.#kv.get<number>("sockets-until") ?? Infinity)) await this.#closeExpired(true);
     await this.#handOverDue();
     await this.#woken();
     // Whatever wake that left, or none.
@@ -5191,7 +5474,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /** What else the file woke for. */
   async #woken(): Promise<void> {
-    // A fork that was never finished (RunnerFork.call): deleted after a day, nothing else runs for it.
+    // A fork that was never finished (forkFile): deleted after a day, nothing else runs for it.
     const forking = this.#meta()?.forking;
     if (forking) {
       if (Date.now() - forking.started >= FORK_ABANDONED_MS) await this.platformForkAbandon(forking.from);
@@ -5219,9 +5502,10 @@ export class AppRunner extends DurableObject<Env> {
       }
       this.#kv.delete("schedules-held");
     }
-    // A build its publisher no longer signs runs none of them, and loses none: they wait for one that may run.
+    // A build its publisher no longer signs runs none of them, and loses none: they wait for one that may run. With none
+    // waiting nobody is asked, and no wake comes again for it.
     const running = this.#running();
-    if (running && live()) {
+    if (running && live() && this.#schedules.waiting()) {
       try {
         await this.#keysHold(running);
       } catch (e) {
@@ -5249,7 +5533,7 @@ export class AppRunner extends DurableObject<Env> {
                 // As it is asked: on the way here the facet may have been ended for a new one.
                 ended = this.#ended;
                 try {
-                  return await facet.__altoScheduled(id, data, info);
+                  return await this.#guestTimed(() => facet.__altoScheduled(id, data, info));
                 } finally {
                   done = true;
                 }

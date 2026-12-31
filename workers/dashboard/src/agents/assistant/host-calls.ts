@@ -1,9 +1,10 @@
-// What the person's assistant asks of an agent on one of their computers beside reading it (hosts.ts, which checked who asks
-// and that the person pressed): start one, write to it, stop its turn. The app hands over the person's words and gets no key:
+// What the person's assistant asks of an agent on one of their computers beside reading it (hosts.ts, which checked who
+// asks): start one, write to it, stop its turn. The app hands over the person's words and gets no key:
 // this signs, on the chain the Agents page signs on too (agent-commands.ts, one lock for all tabs), and the computer alone checks.
 //
 // An agent acts on its own there, so each is worth a command on that computer. A start is confirmed in Alto's own sheet
-// (start-sheet.tsx), which names the computer and the folder. Words and a stop go at once, one for each press.
+// (start-sheet.tsx), which names the computer and the folder. Words and a stop go at once, with no question and no press:
+// that this browser is on the computer's list, which its person did there once, is enough.
 //
 // Going on in a conversation that ended ("resume") is a start too, with the same sheet: a new agent reads all of that
 // conversation. Which one it is Alto says from its own note of the session that ended in it (the cloud's, never the
@@ -18,7 +19,7 @@ import { say } from "../../shell/panels/say";
 import { cantStart, ENDED_AT, isChoice, MESSAGE_MAX, WORDS_ID } from "../../../../cloud/agents/sessions/protocol";
 import { commandsNow, isOver, sendCommand, type Own, type Sent } from "../sessions/agent-commands";
 import { isConversation } from "../../../../cloud/agents/sessions/hidden";
-import { endedOn, endSession, getSession, hideConversation, listHosts, onSessionsChanged, resumeOnHost, SessionError, startOnHost, type AgentbaseHostView, type HostSessionView } from "../sessions/session-client";
+import { endedOn, endSession, getSession, hideConversation, knownHosts, listHosts, onSessionsChanged, resumeOnHost, SessionError, startOnHost, type AgentbaseHostView, type HostSessionView } from "../sessions/session-client";
 import type { Asker } from "../../files/trash/delete-question";
 import { fromTable } from "alto-ui/from-table";
 
@@ -203,15 +204,24 @@ async function answered(session: string, host: string, sent: Sent, over: AbortSi
   }
 }
 
-/** Signs `what` for the agent of conversation `thread`, and waits until the computer has it. */
-async function command(host: string, thread: unknown, what: Own, over: AbortSignal): Promise<void> {
-  const h = await writable(host);
-  const s: HostSessionView | undefined = h.sessions.find((x) => typeof thread === "string" && x.conversation === thread);
-  if (!s || s.state === "ended" || s.state === "error") throw new CallError("ended", "This conversation has ended.");
+/** Signs `what` for the agent of conversation `thread`, and waits until the computer has it. `went`: Alto has it, so the next may go. */
+async function command(host: string, thread: unknown, what: Own, over: AbortSignal, went: () => void): Promise<void> {
   const { kid, key } = await deviceCode();
-  if (!h.hello!.devices?.includes(kid) && s.writer !== key) throw NOT_PAIRED(h);
+  const sessionOf = (h: AgentbaseHostView): HostSessionView | undefined => h.sessions.find((x) => typeof thread === "string" && x.conversation === thread && x.state !== "ended" && x.state !== "error");
+  const mayWrite = (h: AgentbaseHostView, s: HostSessionView) => !!h.hello?.devices?.includes(kid) || s.writer === key;
+  // As this page knows it, with no request, where it can be; else as it is now, so that every no is of now.
+  const fits = (h: AgentbaseHostView) => {
+    const s = h.online && h.hello?.signs && h.hello.ids ? sessionOf(h) : undefined;
+    return !!s && mayWrite(h, s);
+  };
+  const h = knownHosts().find((one) => one.id === host && fits(one)) ?? (await writable(host));
+  const s = sessionOf(h);
+  if (!s) throw new CallError("ended", "This conversation has ended.");
+  if (!mayWrite(h, s)) throw NOT_PAIRED(h);
   if (over.aborted) throw NO_ACCESS();
-  const now = await answered(s.id, host, await sendCommand(s.id, host, what), over);
+  const sent = await sendCommand(s.id, host, what);
+  went();
+  const now = await answered(s.id, host, sent, over);
   if (now.answer?.state !== "refused") return;
   const { code, text } = now.answer.why;
   if (code === "begin-again") throw new CallError(code, `${h.name} lost its record of what you sent, so it takes nothing more until you start over with it: in Alto's Settings, open Agents, then this conversation, and press "Start over with it".`);
@@ -230,14 +240,15 @@ async function hide(host: string, thread: unknown, over: AbortSignal): Promise<v
   if (there === "late") throw new CallError(there, `${h.name} didn't take it out: the clocks of ${h.name} and this device differ, or it was brought back there. Check this device's time, then try again.`);
 }
 
-/** Does `call` for `app` on the person's computer `host`; `over`: the page that asked may ask no more; `may`: whether the app is still the assistant, asked anew. Throws a CallError, whose message names the computer as the person does. */
-export async function onHost(app: InstalledApp, host: string, call: Call, over: AbortSignal, may: () => Promise<boolean>): Promise<{ thread?: string }> {
+/** Does `call` for `app` on the person's computer `host`; `over`: the page that asked may ask no more; `may`: whether the app is still the assistant, asked anew; `went`: what was asked is on its way, or the person is being asked. Throws a CallError, whose message names the computer as the person does. */
+export async function onHost(app: InstalledApp, host: string, call: Call, over: AbortSignal, may: () => Promise<boolean>, went: () => void): Promise<{ thread?: string }> {
   try {
+    if (call.do !== "send" && call.do !== "interrupt") went();
     if (call.do === "start") return await start(app, host, call.how ?? {}, over, may);
     if (call.do === "resume") return await resume(app, host, call, over, may);
     if (call.do === "hide") return await hide(host, call.thread, over), {};
-    if (call.do === "send") await command(host, call.thread, { event: "message", ...wordsOf(call.message) }, over);
-    else await command(host, call.thread, { event: "interrupt" }, over);
+    if (call.do === "send") await command(host, call.thread, { event: "message", ...wordsOf(call.message) }, over, went);
+    else await command(host, call.thread, { event: "interrupt" }, over, went);
     return {};
   } catch (e) {
     throw e instanceof SessionError ? new CallError(e.code === "device-not-trusted" ? "not-paired" : e.code, e.message) : e;

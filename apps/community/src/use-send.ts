@@ -11,7 +11,7 @@ import { putBack, type Pending } from "./composer";
 import { useUploads } from "./files";
 import type { Send } from "./main";
 import { sent as sentHere } from "./saw";
-import { olderDrafts, onDrafts, unsent } from "./unsent";
+import { olderDrafts, onDrafts, unsent, type Answered } from "./unsent";
 
 export function useSend({
   worker,
@@ -52,7 +52,7 @@ export function useSend({
       setPending((all) => all.map((x) => (x.id === p.id ? { ...x, status: "sent" } : x)));
       setTimeout(() => setPending((all) => all.filter((x) => x.id !== p.id)), 2000);
     };
-    send.send(p.channel, p.id, p.text, p.replyTo, p.files?.map((f) => f.id), p.thread).then(sent, (e: unknown) => {
+    send.send(p.channel, p.id, p.text, p.replyTo?.id, p.files?.map((f) => f.id), p.thread).then(sent, (e: unknown) => {
       if (p.files && e instanceof StatewireSendError && "code" in e.failure && e.failure.code === "no-file") {
         // Its files waited too long and were dropped, so no retry can send it: it goes back to be sent again, with the files uploaded anew.
         setPending((all) => all.filter((x) => x.id !== p.id));
@@ -86,7 +86,7 @@ export function useSend({
     const now = new Map([...state.channels.map((c) => [c.id, `#${c.name}`] as const), ...state.threads.map((t) => [t.id, `“${t.title}”`] as const)]);
     for (const [id, name] of streams.current) {
       if (now.has(id)) continue;
-      const words = unsent.take(id);
+      const words = unsent.take(id, (post) => streams.current.has(post) || now.has(post));
       setPending((all) => (all.some((p) => p.status !== "sent" && (p.thread ?? p.channel) === id) ? all.filter((p) => p.status === "sent" || (p.thread ?? p.channel) !== id) : all));
       onStreamDeleted(id);
       if (words) keepLost(`${name} was deleted.`, words);
@@ -96,7 +96,7 @@ export function useSend({
   const uploads = useUploads(worker, (id) => send.discard(id), problem);
   const hasUnsent = pending.some((p) => p.status !== "sent") || uploads.uploads.length > 0 || lost.length > 0;
 
-  const sendMessage = (channelId: string, streamId: string, text: string, replyTo?: string) => {
+  const sendMessage = (channelId: string, streamId: string, text: string, replyTo?: Answered) => {
     const files = uploads.uploads.filter((u) => u.stream === streamId);
     post({ id: crypto.randomUUID(), channel: channelId, ...(streamId === channelId ? {} : { thread: streamId }), text, ...(replyTo ? { replyTo } : {}), ...(files.length ? { files } : {}), at: Date.now(), status: "sending" });
     uploads.sent(files.map((f) => f.id));

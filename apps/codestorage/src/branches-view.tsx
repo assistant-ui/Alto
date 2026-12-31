@@ -1,20 +1,27 @@
 import { CloudError } from "@alto-os/sdk";
 import { Button, ConfirmButton, confirm, Input } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { isRetryable } from "alto-ui/retry";
 import { GitBranch } from "lucide-react";
 import { type ReactNode } from "react";
-import { madeBy } from "../shared/history";
+import { MovedError } from "../shared/git";
+import { madeBy, madeThere } from "../shared/history";
 import { showMarks } from "alto-ui/hidden-marks";
 import { Avatar, When, whoOf } from "./ui";
-import { head, moveTo } from "./committed";
-import { go, setBranch } from "./navigation";
+import { going, head, showAt } from "./committed";
+import { go, goTo } from "./navigation";
 import { render } from "./render";
-import { repo, server } from "./repository";
-import { fail, say } from "./say";
+import { local, repo, server } from "./repository";
+import { fail, say, waitFor } from "./say";
 import { branch, canWrite, setIsFile, setPath, setView } from "./state";
 import { BADGE, Box, Dot, Empty, Grow, ITEM, LIST, META, PAGE, PAGE_TITLE, summary, TOOLBAR } from "./ui";
 
 // --- Branches
+
+/** No answer came, so the server may have done it or not: what it refuses comes as one of these two. */
+const lost = (e: unknown) => !!server && !(e instanceof MovedError || (e instanceof CloudError && !isRetryable(e)));
+/** After a failure: the branches as they are now. Offline, the page stays as it was. */
+const listAgain = () => repo.branches().then(render, () => {});
 
 export async function branchesView(): Promise<ReactNode> {
   const def = await repo.defaultBranch();
@@ -31,8 +38,7 @@ export async function branchesView(): Promise<ReactNode> {
               title={showMarks(`Show ${b}`)}
               className="max-w-full truncate rounded-md bg-brand/10 px-1.5 py-0.5 font-mono text-meta text-brand outline-none hover:bg-brand/15 focus-visible:ring-2 focus-visible:ring-ring/50"
               onClick={async () => {
-                setBranch(b);
-                moveTo(await repo.head(b));
+                await goTo(b);
                 await go(() => (setView("code"), setPath(""), setIsFile(false)));
               }}
             >
@@ -43,7 +49,7 @@ export async function branchesView(): Promise<ReactNode> {
           {top && a ? (
             <span className={META}>
               <Avatar name={a.name} email={a.email} size={16} />
-              Updated <When ms={a.time} /> {`by ${whoOf(a)}`}
+              Updated <When ms={a.time} there={madeThere(top)} /> {`by ${whoOf(a)}`}
               <Dot />
               <span className="min-w-0 truncate">{summary(top)}</span>
             </span>
@@ -70,24 +76,40 @@ export async function branchesView(): Promise<ReactNode> {
             </Button>
             <ConfirmButton
               ask="Delete?"
-              onConfirm={() =>
+              onConfirm={() => {
+                const answered = waitFor(`delete ${b}`, `Deleting ${b}…`);
+                if (!answered) return;
                 void (async () => {
+                  const here = () => branch === b || going === b;
+                  // Read first: with `b` gone, the page has to be at another.
+                  const tip = here() ? await repo.head(def) : undefined;
+                  let done = `Deleted ${b}.`;
+                  const unlessGone = async (e: unknown) => {
+                    if (!lost(e) || (await server!.headNow(b).catch(() => "unread"))) throw e;
+                    done = `No answer came. ${b} isn't there now.`;
+                  };
                   try {
-                    await repo.deleteBranch(b);
+                    await (server ? server.deleteBranch(b).catch(unlessGone) : local!.deleteBranch(b, top?.oid));
                   } catch (e) {
                     // As git branch -d: commits no other branch or tag has would go with it, and nothing brings them back.
                     if (!(e instanceof CloudError && e.code === "unmerged")) throw e;
-                    if (!(await confirm({ title: showMarks(`Delete ${b}?`), text: "Some of its commits may be on no other branch or tag. Those can't be brought back.", action: "Delete" }))) return;
-                    await server!.deleteBranch(b, true);
+                    if (!(await confirm({ title: showMarks(`Delete ${b}?`), text: "Some of its commits may be on no other branch or tag. Those can't be brought back.", action: "Delete" }))) return say("");
+                    await server!.deleteBranch(b, top?.oid).catch(unlessGone);
                   }
-                  if (branch === b) {
-                    setBranch(def);
-                    moveTo(await repo.head(def));
+                  if (here()) {
+                    showAt(def, tip, b);
+                    if (going === def) await goTo(def);
                   }
-                  say(`Deleted ${b}.`);
+                  say(done);
                   await render();
-                })().catch(fail)
-              }
+                })()
+                  .catch((e) => {
+                    if (e instanceof MovedError) say(`Not deleted: somebody changed ${b} meanwhile.`);
+                    else fail(e);
+                    return listAgain();
+                  })
+                  .finally(answered);
+              }}
             >
               Delete
             </ConfirmButton>
@@ -105,6 +127,8 @@ export async function branchesView(): Promise<ReactNode> {
       </Box>
     ) : null;
   const others = names.filter((b) => b !== def);
+  /** The branch the button names: the page may be at another before this is drawn again. */
+  const on = branch;
   return (
     <section aria-label="Branches" className={PAGE}>
       <div className={TOOLBAR}>
@@ -116,25 +140,29 @@ export async function branchesView(): Promise<ReactNode> {
             onSubmit={async (e) => {
               e.preventDefault();
               const name = (e.currentTarget.elements.namedItem("name") as HTMLInputElement).value.trim();
-              // Taken before the wait: a commit answered or another branch opened meanwhile changes both.
-              const [at, from] = [head, branch];
-              if (!name || !at) return;
+              if (!name || !head) return;
+              if (branch !== on) return say(`Not made: you went to ${branch} meanwhile.`);
+              const answered = waitFor("branch", `Making ${name}…`);
+              if (!answered) return;
               try {
-                await repo.createBranch(name, at);
-                say(`Made ${name} from ${from}.`);
-                setBranch(name);
-                moveTo(at);
+                await repo.createBranch(name, head);
+                say(`Made ${name} from ${on}.`);
+                await goTo(name);
                 await render();
               } catch (e) {
+                const there = lost(e) && (await server!.headNow(name).catch(() => undefined));
                 // The store's reason, in its own words (this page's, or the server's answer).
-                say(errorText(e));
+                say(there ? `No answer came. ${name} is there now.` : errorText(e));
+                await listAgain();
+              } finally {
+                answered();
               }
             }}
           >
             <Input name="name" placeholder="new-branch" aria-label="New branch name" spellCheck={false} className="h-control w-44 font-mono text-meta" />
             <Button type="submit" size="sm" disabled={!head}>
               <GitBranch />
-              {showMarks(`New branch from ${branch}`)}
+              {showMarks(`New branch from ${on}`)}
             </Button>
           </form>
         )}

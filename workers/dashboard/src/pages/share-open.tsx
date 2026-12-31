@@ -29,7 +29,7 @@ import { Name } from "../components/file-name";
 import { Button } from "../components/button";
 import { useArmed } from "../components/use-armed";
 import { Avatar } from "../components/avatar";
-import { shownName } from "../../../../packages/protocol/src/shown-name";
+import { quotedName, shownName } from "../../../../packages/protocol/src/shown-name";
 import { appUrl, cleanAppPath } from "../shell/tabs/navigation/location";
 import { BUNDLE_HASH } from "../../../../packages/app-bundle/src/swbn/integrity";
 import { pageWait, shareOpen } from "../components/looks";
@@ -272,7 +272,7 @@ export function ShareOpen() {
         <div id="share-open-file" className="flex items-center gap-3 w-full max-w-100 min-w-0 py-3 px-4 border border-border rounded-md bg-background text-left">
           <Avatar label={gives.owner.handle ?? "?"} image={gives.owner.image} />
           <span className="grid min-w-0 flex-1">
-            <bdi className="text-ui font-book wrap-anywhere line-clamp-2">{gives.name ? <Name>“{gives.name}”</Name> : "A file"}</bdi>
+            <bdi className="text-ui font-book wrap-anywhere line-clamp-2">{gives.name ? <Name>{quotedName(gives.name, 200)}</Name> : "A file"}</bdi>
             {gives.owner.handle && <span className="text-caption text-muted-foreground wrap-anywhere">Owned by @{gives.owner.handle}</span>}
             {app && <span className="text-caption text-muted-foreground wrap-anywhere">Opens in {app}</span>}
           </span>

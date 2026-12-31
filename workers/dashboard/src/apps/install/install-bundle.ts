@@ -14,6 +14,7 @@ import { type Opened, broughtMarks } from "./opened";
 import { addApp, readApps, appWithBundleId, notifyAppsChanged, getApp } from "../records/store";
 import { getHomeLayout } from "../../shell/home/layout";
 import { showOnHome } from "../../shell/home/actions";
+import { quotedName } from "../../../../../packages/protocol/src/shown-name";
 
 /** Pushes, dev apps and forks are made here; files and URLs come from elsewhere. */
 function madeHere(source: AppSource | undefined): boolean {
@@ -42,7 +43,7 @@ function readMetaOrThrow(bundle: Uint8Array) {
  */
 export async function verifySigned(bytes: Uint8Array): Promise<VerifiedBundle> {
   const did = parseSignedBundle(bytes).did;
-  if (!parseDid(did)) throw new Error(`"${did}" is not a supported DID (did:key, did:web or did:plc).`);
+  if (!parseDid(did)) throw new Error(`${quotedName(did, 200)} is not a supported DID (did:key, did:web or did:plc).`);
   return verifyBundle(bytes);
 }
 

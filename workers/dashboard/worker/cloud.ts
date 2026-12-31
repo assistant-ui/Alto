@@ -3,13 +3,14 @@ import { membersOnly, refusal } from "../members-only";
 import { BUNDLE_BY_HASH, BUNDLE_FILES, bundleUrl } from "../../../packages/protocol/src/bundle-url";
 import { DESKTOP_APP, PERSON_HEADER, GUEST_HEADER, UNSHARED_APPS } from "../../../packages/protocol/src/cloud-headers";
 import { cutAnswer, isRestart } from "../../cloud/runtime/runner/runner-reset";
+import { BEARER_PROTOCOL } from "../../cloud/routing";
 import { batchFiles, HttpRangeSource, readHead } from "../../../packages/app-bundle/src/swbn/range";
 import { hex } from "../../../packages/app-bundle/src/swbn/digest";
 import { guestAnswer, guestIn, takesGuest } from "../guest";
 import { discordRefusal } from "./sign-in/discord-gate";
 import type { Env, Ctx } from "./env";
 import { sessionOf } from "./sign-in/session";
-import { forwardTo, isWrite, pickHeaders, SOCKET_HEADERS, setClientIp, isPageLoad, type Forward } from "./request";
+import { cloudMade, forwardTo, isWrite, pickHeaders, SOCKET_HEADERS, setClientIp, isPageLoad, type Forward } from "./request";
 import { unread, withCookies } from "./answers";
 import { storeOnlyLatest } from "./store/store-files";
 import { toBundle } from "./store/app-files";
@@ -63,7 +64,7 @@ export async function toCloudApp(app: NonNullable<Env["CLOUD_APP"]>, url: URL | 
     if (!isRestart(e)) throw e;
     const method = forward.method ?? "GET";
     console.log(JSON.stringify({ src: "alto", event: "cloud-app-cut", method }));
-    return cutAnswer(method);
+    return cloudMade(cutAnswer(method));
   }
 }
 
@@ -90,6 +91,15 @@ export async function appBackend(request: Request, env: Env, direct: string | un
   headers.delete("cookie");
   setClientIp(headers, request);
   headers.delete(GUEST_HEADER);
+  // A socket's token goes on as a request's does, in Authorization: a browser can only send it as a subprotocol.
+  const protocols = (headers.get("sec-websocket-protocol") ?? "").split(",").map((p) => p.trim());
+  const bearer = protocols.find((p) => p.startsWith(BEARER_PROTOCOL));
+  if (bearer) {
+    if (!headers.has("authorization")) headers.set("authorization", `Bearer ${bearer.slice(BEARER_PROTOCOL.length)}`);
+    const kept = protocols.filter((p) => !p.startsWith(BEARER_PROTOCOL));
+    if (kept.length) headers.set("sec-websocket-protocol", kept.join(", "));
+    else headers.delete("sec-websocket-protocol");
+  }
   const target = new URL(url.pathname.slice("/api/cloud/app".length) + url.search, "https://alto-cloud.internal");
   return toCloudApp(env.CLOUD_APP, target, { method: request.method, headers, body: isWrite(request) ? request.body : undefined });
 }
@@ -166,7 +176,7 @@ export async function cloud(request: Request, env: Env, ctx: Ctx, extra: Record<
     const message = e instanceof Error ? e.message : String(e);
     // The page closed or went elsewhere while its request was on its way: nobody waits for the answer, and nothing failed here.
     if (!request.signal.aborted && !message.includes("because client disconnected")) console.error("cloud", url.pathname, message);
-    res = cutAnswer(request.method);
+    res = cloudMade(cutAnswer(request.method));
   }
   if (res.ok && membersOnly(env) && storeOnlyLatest(url.pathname) && !(session && isStoreMember(session, env.STORE_EXTRA_MEMBERS))) {
     const { version, build, did } = (await res.json()) as { version: string; build?: number; did: string };

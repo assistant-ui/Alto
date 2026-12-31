@@ -1,10 +1,9 @@
-import { lazy, useEffect, useRef, useState } from "react";
+import { lazy, useRef, useState } from "react";
 import { LazyPart } from "../../components/error-boundary";
 import { Tabs } from "../../components/tabs";
 import { PageSkeleton, SkeletonReveal } from "../../components/skeleton-reveal";
 import { type InstalledApp } from "../records/model";
-import { launch } from "../../runtime/sandbox/sandbox";
-import { frameAllowFor, grantsOf } from "../../runtime/permissions/permissions";
+import { useAppFrame } from "../../runtime/sandbox/use-app-frame";
 import { sandboxed, sandboxFile } from "../../files/picker/picker";
 import { aboutSandbox, aboutProblem, useSeen } from "./parts";
 
@@ -70,35 +69,7 @@ export function Sandbox({ app }: { app: InstalledApp }) {
  * (launch never looks it up, so it moves to no host), so what is done there stays there.
  */
 function Try({ app, seen }: { app: InstalledApp; seen: boolean }) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [problem, setProblem] = useState<string>();
-  const build = app.bundleHash ?? app.hash;
-  useEffect(() => {
-    const iframe = frame.current;
-    if (!seen || !iframe) return;
-    setLoaded(false);
-    setProblem(undefined);
-    let gone = false;
-    let stop: (() => void) | undefined;
-    // The frame permissions Home gives it (AppView): its declared ones, and the grants it holds.
-    void grantsOf(app.bundleId).then((grants) => {
-      if (gone) return;
-      iframe.allow = frameAllowFor(app.permissions, grants, app.apis);
-      stop = launch(
-        iframe,
-        app,
-        { onError: setProblem, onAppLoaded: () => setLoaded(true), onHide: () => setLoaded(false) },
-        { liveFile: sandboxFile(app) },
-      );
-    });
-    return () => {
-      gone = true;
-      stop?.();
-    };
-    // The build it runs: an update starts it over.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seen, app.id, build]);
+  const { frame, loaded, problem } = useAppFrame(seen ? app : undefined, () => ({ liveFile: sandboxFile(app) }));
   return (
     <>
       {problem && (

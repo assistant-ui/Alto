@@ -127,6 +127,9 @@ function partedKeys(id: string): string[] {
   }
 }
 
+/** Where the branch of the repository `id` shown last is remembered. */
+export const branchKey = (id: string) => `codestorage:branch:${id}`;
+
 function forgetParted(k: string) {
   localStorage.removeItem(k);
   localStorage.removeItem(PARTED_SAID + k.slice(PARTED.length));
@@ -188,5 +191,11 @@ export async function deleteRepo(id: string, moved = false) {
   t.objectStore("git").delete(range(id));
   if (!moved) t.objectStore("drafts").delete(draftsOf(id));
   await done(t);
-  if (!moved) for (const k of partedKeys(id)) forgetParted(k);
+  if (moved) return;
+  for (const k of partedKeys(id)) forgetParted(k);
+  try {
+    localStorage.removeItem(branchKey(id));
+  } catch {
+    // Storage is blocked: nothing was put there.
+  }
 }

@@ -15,6 +15,11 @@ export function plainName(name: string, max = 40): string {
   return one.length > max ? `${cut(one, max - 1)}…` : one || "This app";
 }
 /**
+ * A name between quotation marks, in a sentence of Alto's that is a plain string (a browser's own question, an error): others may have chosen
+ * it, so no mark in it closes them. What is drawn has it in an element of its own too: QuotedName (dashboard components/file-name.tsx).
+ */
+export const quotedName = (name: string, max?: number): string => `“${plainName(name.replace(/\p{Quotation_Mark}/gu, "'"), max)}”`;
+/**
  * A file's name as Alto shows it, whole: someone else may have given it, so nothing in it hides. Undefined when nothing
  * would show. Only for showing it: whatever saves a file's name, or sends it on to be saved, uses the name as it is.
  */

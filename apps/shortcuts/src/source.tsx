@@ -1,6 +1,7 @@
 import { FileUploadIcon, Note01Icon } from "@hugeicons/core-free-icons";
 import { Confirm, Icon, Notice, Switch, useDraft, type Toast } from "alto-ui/kit";
 import { errorText as message } from "alto-ui/error-text";
+import { textOf } from "alto-ui/file-text";
 import { useRef, useState } from "react";
 import { MAX_INPUT } from "../shared/model";
 import type { Change, Editor } from "./parameters";
@@ -24,11 +25,11 @@ export function Source({ shortcut, change, editable, report, typing }: Editor & 
     try {
       if (!/\.(txt|md|markdown)$/i.test(file.name)) throw new Error("Choose a .txt or .md file.");
       if (file.size > 4 * MAX_INPUT) throw new Error("Choose a note up to 20,000 characters.");
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
-      if (text.length > MAX_INPUT || text.includes("\0")) throw new Error("Choose plain text up to 20,000 characters.");
+      const text = await textOf(file);
+      if (text.length > MAX_INPUT) throw new Error("Choose a note up to 20,000 characters.");
       change({ input: text });
     } catch (e) {
-      report({ id: Date.now(), text: e instanceof TypeError ? "Save the note as UTF-8 text and try again." : message(e), problem: true });
+      report({ id: Date.now(), text: message(e), problem: true });
     } finally {
       setReading(false);
     }

@@ -29,7 +29,7 @@ import { Icon } from "../components/icon";
 import { findOpen, openApp } from "../files/opening/open-app";
 import { StorageBlocked } from "../platform/storage/db";
 import { getTabInfo, openTab, relaunchTab, useTabInfoVersion, useTabs } from "../shell/tabs/tabs";
-import { PIN, getHomeLayout, getHomePins, iconNames, placed, renamed, type HomePin, type SavedHome } from "../shell/home/layout";
+import { PIN, getHomeLayout, getHomePins, homeIcons, placed, renamed, type HomePin, type SavedHome } from "../shell/home/layout";
 import { addHomePin, hideFromHome, removeFromHome, removeHomePins, setHomeLayout, setHomePinView, showOnHome, unwelcomeHome } from "../shell/home/actions";
 import { getApp, listApps, onAppsChanged } from "../apps/records/store";
 import type { AppSummary } from "../apps/records/model";
@@ -37,7 +37,7 @@ import { forkRefusal } from "../apps/fork/fork";
 import { personHere } from "../account/person-here";
 import { canPublish } from "../apps/catalog/publisher";
 import { awayEntry, catalogEntry, loadCatalog, openStoreApp, storeApp, storeAsked, useStoreAccess, type CatalogApp } from "../apps/catalog/catalog";
-import { BROWSE_ENTRY, CHAT_ENTRY, SLOTS, STARTERS, TUCKED, isExploreApp, isOurPlace, mayListFiles, slotKeys, standInKeys } from "../apps/catalog/public-apps";
+import { BROWSE_ENTRY, CHAT_ENTRY, SLOTS, STARTERS, TUCKED, isExploreApp, isOurPlace, mayListFiles, standInKeys } from "../apps/catalog/public-apps";
 import { mine } from "../apps/records/brought";
 import { earlierHome, homeHere, shownPins, tellFull, toldEarlier } from "../shell/home/home-sync";
 import { browseAt, openBrowse } from "../files/browser/open-browse";
@@ -45,7 +45,7 @@ import { pressedInAlto } from "../runtime/permissions/first-open";
 import { alreadyOffered } from "../apps/install/offered";
 import { useFiles } from "../files/listing/use-files";
 import { useOpenApp } from "../files/opening/use-open-app";
-import { copyOf, firstPartyDids } from "../../app-moves";
+import { copiesOf, firstPartyDids } from "../../app-moves";
 import { CloudError } from "../platform/cloud/request";
 import { accountNow, isUnread, useAccount } from "../account/session";
 import { signIn, signingIn } from "../account/sign-in/sign-in";
@@ -81,7 +81,6 @@ const emptyButton = "min-h-9 text-inherit!";
 
 const homeSwap = "home-swap [animation:home-swap_250ms_cubic-bezier(0.4,0,0.2,1)] motion-reduce:[animation:none]!";
 
-/** A menu at a point: Add's, from the ground; an app's, from its icon. */
 /** The menu a right-click or a long press opens: Add's on the ground, or an icon's, by its key. */
 type HomeMenu = { kind: "add"; x: number; y: number } | { kind: "icon"; key: string; x: number; y: number };
 
@@ -509,11 +508,10 @@ export function Dashboard() {
   // Chat is Alto's own, in the corner and the top bar, whether it is here yet or not; the app that is the store has the store's icon.
   const homeApps = mine([...(apps?.values() ?? [])]).filter((a) => !removing.has(a.id) && a.bundleId !== CHAT_ENTRY.id && !isExploreApp(a.bundleId) && !(store && a.bundleId === storePlace.did));
   // The app here each of SLOTS is, by its id: its icon keeps the slot's key, whatever a saved layout calls it.
-  const inSlot = slotKeys(homeApps);
-  const names = iconNames(homeApps);
+  const { copy: homeCopy, slots: inSlot, names } = homeIcons(homeApps);
   const saved = renamed(kept, names);
   /** Whether an app with this DID is being removed: nothing stands in for it meanwhile, and it is off Home once it is gone (removeApp). */
-  const leaving = (did: string) => !!copyOf([...(apps?.values() ?? [])].filter((a) => removing.has(a.id)), did);
+  const leaving = copiesOf([...(apps?.values() ?? [])].filter((a) => removing.has(a.id)));
   // The store's catalog, for the icons of its apps that aren't here (SLOTS).
   useEffect(() => {
     if (!store) return;
@@ -590,7 +588,7 @@ export function Dashboard() {
     // Someone else's that the person can't open now: its place is kept until they can.
     if (!f && liveFiles.some((g) => g.unlisted && (g.actor === pin.id || g.id === pin.id))) continue;
     // Its app: the file's, or until its host lists it the one here or the store's entry, for its name and icon.
-    const app = f?.app ?? (pin.app ? (copyOf(homeApps, pin.app) ?? STARTERS.flatMap((raw) => catalogEntry(raw) ?? []).find((e) => firstPartyDids(e.id).includes(pin.app!))) : undefined);
+    const app = f?.app ?? (pin.app ? (homeCopy(pin.app) ?? STARTERS.flatMap((raw) => catalogEntry(raw) ?? []).find((e) => firstPartyDids(e.id).includes(pin.app!))) : undefined);
     const what = app ? `${app.name} file` : "File";
     icons.set(pin.key, {
       key: pin.key,
@@ -614,7 +612,7 @@ export function Dashboard() {
     icons.set(key, { key, name: entry.name, ours: isOurPlace(entry.id), icon: entry.icon, appKey: entry.id, description: entry.description, open: () => openFromStore(entry) });
   }
   // The apps on the person's Home that only their other devices have: each is added by its first open.
-  const away = new Map((saved.away ?? []).filter(({ app }) => !copyOf(homeApps, app.did) && !leaving(app.did)).map((a) => [a.key, a]));
+  const away = new Map((saved.away ?? []).filter(({ app }) => !homeCopy(app.did) && !leaving(app.did)).map((a) => [a.key, a]));
   for (const [key, { app }] of away) {
     // One of SLOTS has its icon already, once the store's list is in.
     if (key in SLOTS && icons.has(key)) continue;
@@ -835,15 +833,21 @@ export function Dashboard() {
       {/* The files shown as widgets, themselves: each frame over its widget's card. */}
       <FileWidgets widgets={fileWidgets} paused={dragging || !!dragged} onState={onWidgetState} />
       {/* Only with no icon on the page, as aiellie.apps' Apps says it: how one gets
-          here, what makes one, and Browse, which has what was taken off Home. It says an app file
+          here, the store, what makes one, and Browse, which has what was taken off Home. It says an app file
           can be dropped here: the tips' Drop an app file points at it, so it is there for that tip too. */}
       {apps && !waiting && (onPage === 0 || tipShows === "drop") && (
-        // Home with no apps: a line, "Drop an app file here", and Create and Browse under it, in the middle of the
+        // Home with no apps: a line, and the store, Create and Browse under it, in the middle of the
         // whole pane, over it, whatever the grid above takes. Only the row of buttons takes a press, so the ground
         // under the rest is still Home's (a drop, a right-click, the band).
         <div className="home-empty absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-muted-foreground text-ui leading-ui text-center pointer-events-none [animation:home-empty-in_400ms_cubic-bezier(0.215,0.61,0.355,1)_both] [&_p]:m-0 [&>div]:flex [&>div]:flex-wrap [&>div]:justify-center [&>div]:gap-2 [&>div]:pointer-events-auto motion-reduce:[animation:none]!">
-          <p>Drop an app file here</p>
+          <p>
+            Add an app<span className="pointer-coarse:hidden">, or drop an app file here</span>
+          </p>
           <div>
+            {/* Where a guest, whose Home starts empty, finds the first one. */}
+            <Button className="min-h-9" onClick={() => navigate(STORE_PATH)}>
+              <FileName name={storePlace.name} ours={storePlace.ours} />
+            </Button>
             {/* As high as the kit's outline button (.outline-btn). */}
             <Button outlined className={emptyButton} onClick={add.start}>
               Create

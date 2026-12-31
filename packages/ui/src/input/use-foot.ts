@@ -144,7 +144,11 @@ export function useFoot(box: RefObject<HTMLElement | null>, edge: number, { onKe
     watch();
     const others = new MutationObserver(watch);
     others.observe(node, { childList: true });
-    followed.current = { node, end: () => (sizes.disconnect(), others.disconnect()) };
+    // A field outside the list folds for a moment as it is measured or written over, and the browser moves the list up for
+    // it. Put back here, after the page's own handlers, it hasn't moved by the time its scroll event comes.
+    const onInput = (e: Event) => void (!node.contains(e.target as Node) && keep());
+    document.addEventListener("input", onInput);
+    followed.current = { node, end: () => (sizes.disconnect(), others.disconnect(), document.removeEventListener("input", onInput)) };
   });
   useEffect(() => () => (followed.current?.end(), void (followed.current = undefined)), []);
   const settle = (is: boolean) => {

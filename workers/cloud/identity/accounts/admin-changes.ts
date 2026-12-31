@@ -28,7 +28,7 @@ import { shellOrigins, type Env } from "../../platform/config";
 import type { Notice } from "../../files/sharing/inbox";
 import { randomId } from "../../b64";
 import { addressPath } from "../../../../packages/protocol/src/address";
-import { cleanHandle } from "../../../../packages/protocol/src/handles";
+import { typedHandle } from "../../../../packages/protocol/src/handles";
 import { fileName } from "../../../../packages/protocol/src/shown-name";
 import { isGrantRole, liveWorkerId, parseLiveWorkerId, type GrantRole } from "../../../../packages/protocol/src/live-workers";
 import { parseDid } from "../../../../packages/app-bundle/src/swbn/identity";
@@ -308,7 +308,7 @@ async function prepare(request: Request, by: string, origins: string[], exports:
   if (role !== null && role !== "signer" && !isGrantRole(role)) return fail("bad-role", "Name the role: viewer or editor for a file, signer for a key.", 400);
   let handle: string;
   try {
-    handle = cleanHandle(b!.person);
+    handle = typedHandle(b!.person);
   } catch {
     return fail("no-person", "Name the person by their handle (@name).", 400);
   }

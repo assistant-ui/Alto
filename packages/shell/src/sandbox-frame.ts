@@ -8,6 +8,7 @@ import { openExternal } from "./external-link.ts";
 import { BOOT_PATH, BOOT_VERSION, OPEN_PATH, WARM_PATH } from "../../../workers/sandbox/src/config.ts";
 import { forwardFramePinch } from "./frame-pinch.ts";
 import { emptyReason, type EmptyReason } from "../../protocol/src/empty-reason.ts";
+import { STORAGE_BLOCKED, STORAGE_BLOCKED_MESSAGE } from "../../protocol/src/storage-blocked.ts";
 import { HttpRangeSource, KeptSource, rangeHash as rangeHashOf, readHead, verifyHead } from "../../app-bundle/src/swbn/range.ts";
 import { hex } from "../../app-bundle/src/swbn/digest.ts";
 import { checkIdentity, IdentityError, KEYS_RECHECK_MS, type Trust, type VerifiedIdentity } from "../../app-bundle/src/swbn/identity.ts";
@@ -103,6 +104,12 @@ export function warmSandboxOrigin(keepOrigin: string): void {
   root.append(iframe);
 }
 
+/**
+ * How long a document that loaded has to answer as one with Alto's script in it, before it counts as one without
+ * (onPageLeft). The script answers at once, but a page busy with its own start answers when that is done: a call of a
+ * page that is gone ending this much later costs little, one of a live page broken off costs trust.
+ */
+const NO_SCRIPT_MS = 10_000;
 /** How often in a row a frame may answer that its origin holds no app, before it is an error (createSandboxFrame). */
 const MAX_EMPTY = 4;
 /** The error then, in words for any page that frames an app (@alto-os/shell too): the browser's doing only where the files were gone. */
@@ -118,6 +125,7 @@ export interface BootErrorData {
 }
 
 type DocState = "app" | "navigating" | "boot";
+type OpenRefusal = { error: string; message: string };
 
 // The boot page's messages, from any other document (the app's own page, on the same origin and window): ignored.
 // Its alto:ready may come before its load (it waits for it), and so may an error (an origin that can't run apps).
@@ -149,12 +157,19 @@ export interface SandboxFrameOptions {
   onStuck: (error: BootErrorData & { code: StuckCode }, reason: EmptyReason | "unknown") => void;
   /** Fired on every iframe load event (before onAppLoad). */
   onDocumentLoad?: () => void;
+  /**
+   * The page the frame had is gone, and what it had open with this one can end: the next page said so before anything of
+   * the app's ran there (alto:hello with preflight), or a document loaded that has no script of Alto's in it (the app's
+   * own PDF, picture or text file, a page the frame refused): asked at its load, it doesn't answer in NO_SCRIPT_MS. Not
+   * on every load: a page's own calls can start before its load event, and its hello may come after it.
+   */
+  onPageLeft?: () => void;
   /** Fired when the app's own document finishes loading (direct open or after alto:loaded). */
   onAppLoad?: () => void;
   /** Why the app may not open a page now (alto:open-external), asked as its message comes; undefined when it may. */
-  refuseOpen?: () => { error: string; message: string } | undefined;
-  /** Opens the link an app asks for (alto:open-external): true when it opened. Default openExternal. */
-  openExternal?: (url: unknown) => boolean;
+  refuseOpen?: () => OpenRefusal | undefined;
+  /** Opens the link at once (true when opened), or passes it up and waits for a refusal or nothing. */
+  openExternal?: (url: unknown) => boolean | Promise<OpenRefusal | void>;
   /** All app-level messages from this frame's origin (after boot messages and alto:open-external). */
   onMessage?: (type: string, data: Record<string, unknown>, event: MessageEvent, post: FramePost) => void;
 }
@@ -188,6 +203,25 @@ const staleBootPage = (url: string, boot: number | undefined) => new URL(url, lo
 const STALE_RETRY_MS = 1000;
 
 /**
+ * Asked as a secret of the frame's would go to the page in `iframe` (dbat.ts, FrameOf), and only then: whether that
+ * page said, in its first hello, that it passes one on (`secrets`: the sandbox's script does, in a page its service
+ * worker served since it learned to). A page that didn't would keep the secret to itself, and the host's broker hands a
+ * window without one no token: so the frame is loaded once more, as the caller opened it, and the answer (no) waits
+ * until then, so that page asks no broker meanwhile. Once for each frame, whatever its pages send; after that a page
+ * without the word gets no secret at once, and its app says that it can't reach its file.
+ *
+ * The word decides this and nothing else. An app's own code can send that hello too: it gets its own frame's secret,
+ * which says nothing about what its token may do, or leaves it out and gets no token.
+ */
+export const reloadUnlessSecretGoes = (iframe: HTMLIFrameElement): Promise<boolean> => secretAsks.get(iframe)?.() ?? Promise.resolve(false);
+const secretAsks = new WeakMap<HTMLIFrameElement, () => Promise<boolean>>();
+/**
+ * How long after such an ask the frame is loaded again: the origin's service worker has the script that says the word
+ * by then. A browser looks for a newer worker only about a second after a page's load, and takes it a moment later.
+ */
+const SECRETS_RETRY_MS = 4000;
+
+/**
  * Mounts the shared sandbox iframe lifecycle onto `iframe`: sandbox attributes, color-scheme, pinch forwarding,
  * AUI-874 boot-page gating, direct-open + alto:empty fallback, and alto:open-external. A stale boot page's refusal
  * (staleBootPage) isn't the caller's: the frame opens that boot URL once more, and the fresh page's alto:ready calls
@@ -201,10 +235,23 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
   let expectAppLoad = false;
   let disposed = false;
   let empties = 0;
+  /** The document that loaded last was asked whether Alto's script is in it (alto:use, which that answers at once): the ask's id, and its wait, which runs out as onPageLeft. */
+  let asked = "";
+  let asks = 0;
+  let noScript: ReturnType<typeof setTimeout> | undefined;
   /** The boot URL the caller opened last, whether its stale refusal reopened it already, and each open's turn. */
   let bootUrl: string | undefined;
   let staleRetried = false;
   let opens = 0;
+  /** The URL the caller opened straight into the app last (openDirect), when that was its last open. */
+  let directUrl: string | undefined;
+  /**
+   * Whether the document in the frame said `secrets` in its first hello (reloadUnlessSecretGoes): each such hello's own
+   * word, and none once the caller opens something else. And whether the frame was loaded once more for a page that
+   * didn't, which nothing a page sends, and no later open, sets back.
+   */
+  let saysSecrets = false;
+  let loadedAgain = false;
 
   const flags = options.flags ?? SANDBOX_FLAGS;
   iframe.setAttribute("sandbox", flags);
@@ -242,8 +289,51 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     parent?.insertBefore(iframe, next);
   };
 
+  /** The caller points the frame elsewhere: what the page before said or didn't is over, and the caller ends what it held. */
+  const pointed = () => {
+    clearTimeout(noScript);
+    asked = "";
+  };
+
+  /** Opens what the caller opened last once more, `ms` later, unless it opened something else meanwhile or `unless` says so then. */
+  const openAgain = (ms: number, unless?: () => boolean) => {
+    const boot = bootUrl;
+    const url = boot ?? directUrl;
+    const turn = opens;
+    return new Promise<void>((done) =>
+      setTimeout(() => {
+        if (url !== undefined && !disposed && turn === opens && !unless?.()) {
+          saysSecrets = false;
+          doc = boot === undefined ? "app" : "navigating";
+          readyWaits = false;
+          expectAppLoad = boot === undefined;
+          renew(url);
+        }
+        done();
+      }, ms),
+    );
+  };
+  /** reloadUnlessSecretGoes for this frame. While the second load waits, every ask waits with it; a page that said the word meanwhile (the app loaded its own again) stays. */
+  let again: Promise<boolean> | undefined;
+  const asksSecret = (): Promise<boolean> => {
+    if (again) return again;
+    if (disposed || saysSecrets || loadedAgain) return Promise.resolve(!disposed && saysSecrets);
+    loadedAgain = true;
+    const wait = (again = openAgain(SECRETS_RETRY_MS, () => saysSecrets).then(() => !disposed && saysSecrets)).finally(() => (again = undefined));
+    return wait;
+  };
+  secretAsks.set(iframe, asksSecret);
+
   const onLoad = () => {
     if (disposed) return;
+    // A document without Alto's script may have taken the page's place: nothing said so, and nothing will. Not told by
+    // its hello, which comes by another way than its load, before or after it. The boot page is no page of the app's.
+    pointed();
+    if (doc === "app" && options.onPageLeft) {
+      asked = `left-${++asks}`;
+      post({ type: "alto:use", id: asked });
+      noScript = setTimeout(() => ((asked = ""), !disposed && options.onPageLeft?.()), NO_SCRIPT_MS);
+    }
     options.onDocumentLoad?.();
     if (doc === "navigating") {
       doc = "boot";
@@ -297,28 +387,25 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
         case "alto:error":
           if (bootUrl && !staleRetried && staleBootPage(bootUrl, readyBoot)) {
             staleRetried = true;
-            const url = bootUrl;
-            const turn = opens;
-            // Unless the caller opened something else meanwhile.
-            setTimeout(() => {
-              if (disposed || turn !== opens) return;
-              doc = "navigating";
-              readyWaits = false;
-              expectAppLoad = false;
-              renew(url);
-            }, STALE_RETRY_MS);
+            void openAgain(STALE_RETRY_MS);
             return;
           }
-          options.onBootError(
-            {
-              message: typeof data.message === "string" ? data.message : undefined,
-              code: typeof data.code === "string" ? data.code : undefined,
-            },
-            post,
-          );
+          // The browser's refusal in this page's own words: the frame's are the app's to write.
+          if (data.code === STORAGE_BLOCKED) options.onBootError({ message: STORAGE_BLOCKED_MESSAGE, code: STORAGE_BLOCKED }, post);
+          else
+            options.onBootError(
+              {
+                message: typeof data.message === "string" ? data.message : undefined,
+                code: typeof data.code === "string" ? data.code : undefined,
+              },
+              post,
+            );
           return;
       }
     }
+
+    // Alto's script is in the document that loaded: a page of the app's, which said so itself.
+    if (type === "alto:use:reply" && asked && data.id === asked) return pointed();
 
     if (type === "alto:empty") {
       if (doc !== "app") return;
@@ -333,17 +420,30 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     }
 
     if (type === "alto:open-external") {
-      // Synchronous, so the tap that sent it still counts as a gesture.
       const id = typeof data.id === "string" ? data.id : "";
+      const reply = (failure?: OpenRefusal | void) => {
+        if (!disposed && event.source === iframe.contentWindow && event.origin === origin) post({ type: "alto:open-external:reply", id, ...failure });
+      };
       const refused = options.refuseOpen?.();
-      if (refused) post({ type: "alto:open-external:reply", id, ...refused });
-      else if ((options.openExternal ?? openExternal)(data.url)) post({ type: "alto:open-external:reply", id });
-      else post({ type: "alto:open-external:reply", id, error: "bad-request", message: "Only https links with no name or password in front of the host can be opened, and of this page's own origin at most those a link may go to." });
+      if (refused) return reply(refused);
+      // Open here while the tap still counts. Only a link passed up waits for an answer.
+      const opened = (options.openExternal ?? openExternal)(data.url);
+      if (typeof opened !== "boolean") void opened.then(reply, () => reply({ error: "unavailable", message: "The link couldn't be opened." }));
+      else if (opened) reply();
+      else reply({ error: "bad-request", message: "Only https links with no name or password in front of the host can be opened, and of this page's own origin at most those a link may go to." });
       return;
     }
 
     // The app runs.
     empties = 0;
+    // Alto's script says it first on each page of the app's, one the app itself loads again too.
+    if (type === "alto:hello" && data.preflight === true) {
+      // Whether this page passes a secret on: its own word, which an app can send too, so only reloadUnlessSecretGoes reads it.
+      saysSecrets = data.secrets === true;
+      // A page of the app's, by its own word: nothing waits for the answer of the document that loaded before it.
+      pointed();
+      options.onPageLeft?.();
+    }
     options.onMessage?.(type, data, event, post);
   };
 
@@ -369,7 +469,10 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     openDirect(url, opts) {
       if (disposed) return;
       opens++;
+      pointed();
       bootUrl = undefined;
+      directUrl = url;
+      saysSecrets = false;
       doc = "app";
       readyWaits = false;
       expectAppLoad = true;
@@ -381,7 +484,10 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     openBoot(url, opts) {
       if (disposed) return;
       opens++;
+      pointed();
       bootUrl = url;
+      directUrl = undefined;
+      saysSecrets = false;
       staleRetried = false;
       readyBoot = 0;
       doc = "navigating";
@@ -395,7 +501,10 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     clear(src) {
       if (disposed) return;
       opens++;
+      pointed();
       bootUrl = undefined;
+      directUrl = undefined;
+      saysSecrets = false;
       doc = "app";
       readyWaits = false;
       expectAppLoad = false;
@@ -405,6 +514,8 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     dispose() {
       if (disposed) return;
       disposed = true;
+      if (secretAsks.get(iframe) === asksSecret) secretAsks.delete(iframe);
+      clearTimeout(noScript);
       unwatchScheme();
       offPinch();
       window.removeEventListener("message", onMessage);
@@ -414,6 +525,8 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
 }
 
 interface HiddenBootOptions {
+  /** Give a suspended page another turn in view. Probes and moves must time out even while hidden. */
+  inView?: boolean;
   timeoutMs?: number;
   onOther?: (data: Record<string, unknown>) => void;
   makeError?: (code: string, message: string) => Error;
@@ -456,14 +569,16 @@ export function hiddenBootFrame(
     // To a stale page, what `start` would transfer is copied instead: kept here, so the send to the fresh page has it.
     const post: FramePost = (msg, transfer = []) => iframe.contentWindow?.postMessage(msg, origin, stale() ? [] : transfer);
     const finish = (error?: Error, value?: Record<string, unknown>) => {
-      clearTimeout(timer);
+      stopWaiting();
       window.removeEventListener("message", onMessage);
       iframe.removeEventListener("load", onLoad);
       iframe.remove();
       if (error) reject(error);
       else resolve(value!);
     };
-    const timer = setTimeout(() => finish(makeError("no-sandbox", `The sandbox at ${origin} did not answer.`)), timeoutMs);
+    const silent = () => finish(makeError("no-sandbox", `The sandbox at ${origin} did not answer.`));
+    const timer = options.inView ? undefined : setTimeout(silent, timeoutMs);
+    const stopWaiting = options.inView ? watchBoot(timeoutMs, silent) : () => clearTimeout(timer);
     cancel = () => finish(makeError("cancelled", "Cancelled."));
     const onLoad = () => {
       loaded = true;

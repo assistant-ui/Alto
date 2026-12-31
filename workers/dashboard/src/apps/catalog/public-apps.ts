@@ -1,7 +1,7 @@
 // The App Store's entries everyone gets, not only its members (who alone may read public/apps/catalog.json): each word
 // for word as the catalog lists it, which checkCatalog holds them to at build, and before a push to main. And the apps Home
 // has an icon for before the person has them (SLOTS), each of which can be removed as any app can.
-import { copyOf, firstPartyDids } from "../../../app-moves.ts";
+import { firstPartyDids } from "../../../app-moves.ts";
 import { OWN_ASSISTANT } from "../../../../../packages/app-bundle/src/app-roles.ts";
 
 /** Stickies: its folder is public, as every app's this dashboard is the DID host of. */
@@ -86,21 +86,25 @@ export const FOR_EVERYONE = [...FOR_GUESTS, CHAT_ENTRY];
  */
 export const SLOTS: Record<string, string> = {
   browse: BROWSE_ENTRY.id,
-  examples: "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples",
+  examples: "did:web:alto-os.com:apps:examples",
   files: "did:web:appos.assistant-ui.workers.dev:apps:files",
 };
 /** The ones of them that Home has no icon for, whoever is signed in and wherever it runs: Browse alone lists them. A place an older layout saved for one is not used. */
 export const TUCKED = new Set(["files"]);
 /** The key of SLOTS each of these apps that is one of them has on Home, by its id here. */
-export const slotKeys = (apps: readonly { id: string; bundleId?: string }[]): Map<string, string> =>
-  new Map(
+export const slotKeys = (copy: (did: string) => { id: string } | undefined): Map<string, string> => {
+  return new Map(
     Object.entries(SLOTS).flatMap(([key, did]) => {
-      const here = copyOf(apps, did);
+      const here = copy(did);
       return here ? [[here.id, key] as const] : [];
     }),
   );
+};
+/** The key of SLOTS the app with this DID, or another it has had, goes by: slotKeys' for it alone. */
+const slotsByDid = new Map(Object.entries(SLOTS).flatMap(([key, did]) => firstPartyDids(did).map((id) => [id, key] as const)));
+export const slotOf = (did: string | undefined) => did === undefined ? undefined : slotsByDid.get(did);
 /** Whether Home never has an icon for this app here: Chat and Explore are Alto's own places, and those of TUCKED are in Browse alone. */
-export const neverOnHome = (app: { id: string; bundleId?: string }): boolean => app.bundleId === CHAT_ENTRY.id || isExploreApp(app.bundleId) || TUCKED.has(slotKeys([app]).get(app.id) ?? "");
+export const neverOnHome = (app: { id: string; bundleId?: string }): boolean => app.bundleId === CHAT_ENTRY.id || isExploreApp(app.bundleId) || TUCKED.has(slotOf(app.bundleId) ?? "");
 /** What the key of the icon of an app a signed-out Home started with (STARTERS) begins with, before the app's DID. */
 export const STARTER = "starter:";
 /** That key for the app `did`: by the oldest DID it had, so where it was put, and that it was taken off, outlast its move. */
@@ -112,16 +116,15 @@ export function standInKeys(did: string): string[] {
   return [...Object.keys(SLOTS).filter((key) => dids.includes(SLOTS[key]!)), ...STARTERS.filter((e) => dids.includes(e.id)).map((e) => starterKey(e.id))];
 }
 
-/** Whether the app with this DID, or another it has had, is the one of SLOTS `key` names. */
-const isSlot = (key: string, did: string | undefined): boolean => did !== undefined && firstPartyDids(SLOTS[key]!).includes(did);
-export const isBrowseApp = (did: string | undefined): boolean => isSlot("browse", did);
+/** Whether this is Library, including its old DID. */
+export const isBrowseApp = (did: string | undefined): boolean => slotOf(did) === "browse";
 /** Whether an app's name is one of Alto's own places, a word like any other that is translated with the page: Library, wherever its app is named (FileName's `ours`). */
 export const isOurPlace = (did: string | undefined): boolean => isBrowseApp(did);
 /**
  * Whether the app with this DID may list every file (alto.files.all) and open one in its app: Files and Browse. It holds
  * none of them, so removing it touches none, which its removal says.
  */
-export const mayListFiles = (did: string | undefined): boolean => isBrowseApp(did) || isSlot("files", did);
+export const mayListFiles = (did: string | undefined): boolean => isBrowseApp(did) || slotOf(did) === "files";
 
 /** Explore's DID: the one app Alto hands the team's rows, whether or not EXPLORE_ENTRY is set. */
 const EXPLORE_DID = "did:web:alto-os.com:apps:explore";

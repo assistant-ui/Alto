@@ -7,7 +7,7 @@
 //   ]                                           ;   at), 32 bytes per index entry, in index order
 //   signature = [ + [ key: tstr, sig: bstr ] ]  ; a multikey ("z6Mk…") and its signature; absent when unsigned
 //
-// The build hash is the SHA-256 of the integrity section's bytes. Each signature signs SIGNED_LINE + the build hash.
+// The build hash is the SHA-256 of the integrity section's bytes. Each signature signs one of SIGNED_LINES followed by the build hash.
 // Sections come in this order: primary, index, integrity, signature, responses. The head is everything before the
 // responses; index offsets count from the responses section's start. Whatever changes when a signature is added (the
 // section table, the signature section, the total length) is signed by nothing and only says where things are: a
@@ -23,9 +23,12 @@ import { VerifyError } from "./verify-error.ts";
 /** Web Bundle magic "🌐📦" and version "b2": the first 15 bytes of every b2 bundle, this one's included. */
 const WBN_MAGIC = [0xf0, 0x9f, 0x8c, 0x90, 0xf0, 0x9f, 0x93, 0xa6];
 const HEADER = Uint8Array.from([0x85, 0x48, ...WBN_MAGIC, 0x44, 0x62, 0x32, 0x00, 0x00]);
-/** What a signature signs, before the build hash. */
-const SIGNED_LINE = "appos-bundle-integrity\n"; // signed into every bundle, so its "appos" stays
-/** The lines a signature may sign: SIGNED_LINE, and its Alto name, which readers take before signers move to it. */
+/** The line signers use unless they name another. */
+const SIGNED_LINE = "appos-bundle-integrity\n";
+/**
+ * The lines a signature may sign: SIGNED_LINE, and its Alto name, which signers are moving to. Readers take both for good:
+ * a build is never signed again, so stored builds and .wbn files people kept stay signed under the first.
+ */
 export const SIGNED_LINES = [SIGNED_LINE, "alto-bundle-integrity\n"] as const;
 const MAX_SIGNATURES = 8;
 /** The Web Bundle spec's cap on the section table. */

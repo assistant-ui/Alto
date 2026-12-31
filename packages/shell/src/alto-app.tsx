@@ -9,6 +9,7 @@ import {
   type PermissionRequest,
 } from "./embed.ts";
 import { shownName } from "../../protocol/src/shown-name.ts";
+import { STORAGE_BLOCKED, STORAGE_BLOCKED_MESSAGE } from "../../protocol/src/storage-blocked.ts";
 
 export interface AltoAppProps extends Omit<EmbedOptions, "src"> {
   /** The bundle: a signed .wbn (URL or bytes) or an unsigned .wbn URL on this site. A new value reloads the app. */
@@ -20,6 +21,14 @@ export interface AltoAppProps extends Omit<EmbedOptions, "src"> {
 }
 
 const LABELS: Record<Capability, string> = { ai: "use AI", clipboard: "read your clipboard" };
+/** The errors a visitor can do something about, in words for them. */
+const SHOWN: Partial<Record<string, string>> = {
+  [STORAGE_BLOCKED]: STORAGE_BLOCKED_MESSAGE,
+  "network-not-limited": "This browser can't keep this app from other servers, so it isn't opened here. A current Chrome can.",
+  "network-not-checked": "This app couldn't be checked, so it isn't opened. Look at your connection, then try again.",
+  framed: "This app doesn't open inside another site's page. Open this page by itself.",
+  "too-many": "This app is open too often on this site. Close it in another place or tab, then try again.",
+};
 /** How long Allow waits after the question shows, so a click meant for the app can't land on it. */
 const ALLOW_DELAY_MS = 600;
 
@@ -33,15 +42,20 @@ const srcKey = (src: EmbedOptions["src"]) =>
  * missing). Without onPermissionRequest, a "prompt" shows a small built-in
  * question over the frame. `colorScheme` ("light", "dark", default
  * "system") is the app's light or dark; pass the site's theme to have the
- * app follow it. Changing services, permissions, colorScheme or callbacks
- * doesn't reload the app. Changing `src`, `did`, `sandbox` or `salt` does.
+ * app follow it. Changing `data`, `services`, `colorScheme` or callbacks
+ * such as `onHeight` doesn't reload the app. Taking away a clipboard grant can.
+ * Changing `src`, `did`, `sandbox`, `salt` or `unstable_network` does.
  */
-export function AltoApp({ src, did, sandbox, salt, className, style, title, ...live }: AltoAppProps) {
+export function AltoApp({ src, did, sandbox, salt, unstable_network, className, style, title, ...live }: AltoAppProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const embed = useRef<Embed | null>(null);
   const [app, setApp] = useState<EmbeddedApp>();
   const [loaded, setLoaded] = useState(false);
+  /** Set once mounted: a server renders the same markup for every browser. */
+  const [firefox, setFirefox] = useState(false);
   const [error, setError] = useState<EmbedError>();
+  /** How often the person pressed Try again: each starts a new embed. */
+  const [tries, setTries] = useState(0);
   const [prompt, setPrompt] = useState<{ request: PermissionRequest; answer: (yes: boolean) => void }>();
   // Armed for one prompt: a prompt that replaces another starts its own delay, from its first render.
   const [armedFor, setArmedFor] = useState<typeof prompt>();
@@ -91,10 +105,11 @@ export function AltoApp({ src, did, sandbox, salt, className, style, title, ...l
   useEffect(() => {
     const iframe = frame.current;
     if (!iframe) return;
+    setFirefox(navigator.userAgent.includes("Firefox/"));
     setApp(undefined);
     setLoaded(false);
     setError(undefined);
-    const e = embedApp(iframe, { ...latest.current, src, did, sandbox, salt });
+    const e = embedApp(iframe, { ...latest.current, src, did, sandbox, salt, unstable_network });
     embed.current = e;
     return () => {
       e.destroy();
@@ -105,7 +120,7 @@ export function AltoApp({ src, did, sandbox, salt, className, style, title, ...l
       });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a URL or an app from a URL by what it names, not the object
-  }, [srcKey(src), did, sandbox, salt]);
+  }, [srcKey(src), did, sandbox, salt, unstable_network, tries]);
 
   const answer = (yes: boolean) => {
     prompt?.answer(yes);
@@ -122,7 +137,11 @@ export function AltoApp({ src, did, sandbox, salt, className, style, title, ...l
       <iframe
         ref={frame}
         title={title ?? app?.name ?? "Alto app"}
-        style={{ border: 0, width: "100%", height: "100%", display: "block", visibility: loaded ? "visible" : "hidden" }}
+        // Until the app is shown its frame can't be seen or reached, but it is painted: the app is shown at its first
+        // paint, and Chrome reports none for a hidden frame. Firefox lets an app in a painted frame take the focus from
+        // this page, inert or not, so there it is hidden, and the app's page says when it has something to show.
+        inert={!loaded}
+        style={{ border: 0, width: "100%", height: "100%", display: "block", opacity: loaded ? undefined : 0.001, visibility: firefox && !loaded ? "hidden" : undefined }}
       />
       {!loaded && !error && (
         <div role="status" style={overlay}>
@@ -130,8 +149,11 @@ export function AltoApp({ src, did, sandbox, salt, className, style, title, ...l
         </div>
       )}
       {error && (
-        <div role="alert" style={overlay}>
-          <p style={{ maxWidth: 420, margin: 0 }}>This app couldn't load.</p>
+        <div role="alert" style={{ ...overlay, flexDirection: "column", gap: 12 }}>
+          <p style={{ maxWidth: 420, margin: 0 }}>{SHOWN[error.code] ?? "This app couldn't load."}</p>
+          <button type="button" onClick={() => setTries((n) => n + 1)}>
+            Try again
+          </button>
         </div>
       )}
       {prompt && (

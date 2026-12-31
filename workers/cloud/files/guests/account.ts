@@ -1,5 +1,5 @@
 import { randomId } from "../../b64";
-import { GUEST_COST } from "./guest-id";
+import { GUEST_COST, GUEST_SLICE_MS } from "./guest-id";
 import { GUEST_SPARE_ROWS } from "../../runtime";
 
 /** What a guest's draft cost on a day (UTC), and has left of what it was given (GUEST_COST). "reading": nobody writes to it now; "closed": nor reads it. */
@@ -18,6 +18,8 @@ export interface GuestAccount {
   more?: number;
   /** How often its facet ended today with a page connected and nobody said why. */
   lost?: number;
+  /** How often today its facet was taken from under its page with nothing running (guestTaken). */
+  taken?: number;
   /** How often today it ended with its runner's isolate, and no deploy says why. */
   restarted?: number;
   /** When it was last told there is nothing more for it: what reading it may cost is counted since the first time. */
@@ -34,6 +36,9 @@ interface GuestFacet {
   writes: number;
   heard: number;
   billed: number;
+  /** The ms its sockets' events ran, and when it last said so. */
+  busy?: number;
+  said?: number;
   /** The sockets pages have open on it, as it says (#tellOpen). */
   sockets: number;
   /** A call into it failed as if it had ended itself ("cut"), or with another error: it may have gone with it. */
@@ -85,6 +90,35 @@ export function guestUnheard(was: GuestFacet | undefined): boolean {
 }
 
 type Exit = { kind: "large"; rows?: number } | { kind: "restarted"; deploy: boolean } | { kind: "unreported" };
+
+/** What the facet before left in the app's isolate for the next one: the ms it had counted, since when an event ran in it, and, whoever ended it, which it was and the rows it was billed. */
+export interface GuestEnded {
+  busy: number;
+  since?: number;
+  nth?: number;
+  rows?: number;
+  writes?: number;
+  heard?: number;
+}
+/**
+ * Whether a facet that ended with a page connected was taken from outside: no event of a socket ran in it, and its isolate
+ * was kept, so what it had counted is known to the row (`ended`, the same facet's). A call that ran in it then is timed by
+ * the runner, which made it.
+ */
+export const guestTaken = (was: GuestFacet | undefined, ended: GuestEnded | undefined): boolean =>
+  !!was && !!ended && ended.nth === was.nth && ended.rows !== undefined && ended.since === undefined;
+/**
+ * What a facet that ended in the middle of something may have computed and not said. `ended`: what it left for the next one,
+ * whoever ended it, the ms it had counted and since when an event ran. Without that: one thread, for all the time since it
+ * last said anything, and no longer than was paid for.
+ */
+export function guestUnsaidCpu(was: GuestFacet | undefined, ended?: GuestEnded): number {
+  if (!was) return 0;
+  const said = was.said ?? was.at;
+  const flat = (from: number) => Math.min(Math.max(0, Date.now() - from), GUEST_SLICE_MS) * GUEST_COST.cpu;
+  if (!ended) return flat(said);
+  return Math.max(0, ended.busy - (was.busy ?? 0)) * GUEST_COST.cpu + (ended.since === undefined ? 0 : flat(Math.max(ended.since, said)));
+}
 
 /**
  * `version`: the cloud's now. What is known comes first: a facet that ended itself did it for a command that needed more,

@@ -26,13 +26,16 @@ console.log(result.out, result.files, result.size);
 
 **With `[hash]`, an unsigned app starts with empty storage after every change.** Its identity is its URL, so each new name is a new app. Use a stable name like `dist/app.wbn` if the app keeps data. A signed app keeps its identity under any name.
 
-`pack` takes `PackOptions` with required `dir` and `out` strings. `PackResult` contains the absolute output path `out`, full hex `hash`, `size` in bytes, file count `files` and `manifest` when the packer generated one.
+`pack` takes `PackOptions` with required `dir` and `out` strings. `PackResult` contains the absolute output path `out`, full hex `hash`, `size` in bytes, file count `files`, `manifest` when the packer generated one, and `notes`, the sentences about what was left out.
 
 ### What goes in
 
 - `index.html` also serves `/`. Check the web app manifest it links, or provide `manifest.webmanifest` or `manifest.json`. With none, the packer adds a default manifest and reports the name. If your page doesn’t link its manifest, the packer adds the link to the page in the bundle. Your files stay as they are. Use your own [manifest](#/manifest) for permissions and files.
-- The packer skips symlinks, the output bundle, the top-level `node_modules`, dotfiles apart from build metadata, and common credential filenames. It doesn’t inspect every file’s contents.
-- A `package.json` in the input root marks a project. The packer also leaves out package metadata, lockfiles, nested dependency installations and files ignored by its `.gitignore` rules.
+- The packer skips symlinks, the output bundle, the top-level `node_modules`, dotfiles apart from build metadata, and files and folders whose name says keys or secrets, such as `.env`, `*.pem`, `secrets.yaml` or `credentials.json`, whatever a `.gitignore` says. A file that holds a private key stays out too. That check is a net, not a promise: a key written in an unusual way goes through, so look at what you publish.
+- What git ignores stays out of every folder: by the folder’s own `.gitignore` files, those above it in the repository, `.git/info/exclude` and your own ignore file. Without git, only the `.gitignore` files inside the folder count. An ignore file that your git config reaches through `[include]`, or names by a relative path, isn’t read. A folder that a rule above names, such as `dist`, is packed as a build’s output: the rules above it don’t count inside it.
+- `pack()` returns what it left out as `notes`; `alto-sdk pack` prints them. The pack stops when a page’s script or stylesheet tag loads a file that was left out, and when a rule leaves out `index.html`. It also stops when `index.html` was built for a sub-path, such as `/repo/` on GitHub Pages, and names in `notes` any other script or stylesheet that a page loads and the bundle doesn’t have.
+- A `package.json` in the input root marks a project. The packer also leaves out package metadata, lockfiles and nested dependency installations.
+- The packer doesn’t bundle. If your page’s script imports a package by name, such as `@alto-os/sdk`, with no import map, the browser can’t load that script. The packer warns you. Build with the Vite plugin instead.
 - Use a clean, dedicated input directory. Check the resulting app files before publishing. Configuration, test data or source maps under a build directory can be visible to everyone who gets the app.
 
 [Try the plain HTML example](#/pack) or [look inside the bundle](#/file-format).
@@ -60,6 +63,14 @@ export default defineConfig({
 
 `vite build` stages the web files in `node_modules/.alto/dist/`. Normally the output directory ends up containing the bundle alone. A build can empty that output directory first. Keep keys, feeds and previous releases somewhere else.
 
+With `server`, the plugin adds a script to each HTML page before packing. For example, `public/help/index.html` can call the same routes as `index.html` as soon as it loads. The source files stay unchanged. Rebuild with SDK 0.0.16 or newer to include pages copied from `public/`.
+
+The Vite plugin and the Next.js adapter always treat the build’s root `index.html` as a page, even if it starts with `<link>` or `<title>`. Start other pages with `<!doctype html>`, `<html>` or `<head>`. Both tools recognize the compact `<!doctypehtml>` too.
+
+The Vite plugin adds the missing space in `<!doctypehtml>` at the start of any HTML entry, including `about.html` and `help/index.html`. This keeps the doctype ahead of Vite’s scripts and stylesheets. Only the root `index.html` gets an automatic manifest link.
+
+HTML fragments stay unchanged. For example, a `public/part/row.html` containing `<li>partial</li>` goes into the bundle without a page script or manifest link.
+
 If `alto.actors` names a worker source outside the built files, the plugin bundles it, then writes the new module path into the built manifest. A file copied as-is from `public/` must already be runnable. Compare the [single-module worker](#/live-files) with [a worker that imports Statewire](#/statewire).
 
 ## Next.js adapter
@@ -74,7 +85,9 @@ export default withAlto({}, { out: "dist/temperature.wbn" });
 
 `AltoNextOptions` accepts `out` (relative to the project, default `dist/app.wbn`) and `manifest` (default `true`). A custom output path can include `[hash]`. Run `next build`. The unpacked files appear in `<distDir>/alto/`. `next dev` runs the normal site.
 
-Prerendered pages and public assets become bundle files. **Experimental** route handlers become a server module. A working development server doesn’t establish that the bundle can serve every route. [Test a route inside the packaged app](#/nextjs-app/test-the-route).
+Prerendered pages, prerendered `GET` responses with status 200 and public assets become bundle files. The build warns separately about pages, route handlers and metadata files with [time-based revalidation](#/nextjs-app/what-runs-where). Metadata routes must stay static. The build suggests making a handler dynamic only when Alto finds its source file.
+
+Dynamic route handlers run in an **experimental** server module. [Test a route inside the packaged app](#/nextjs-app/test-the-route).
 
 ## Which command to run
 

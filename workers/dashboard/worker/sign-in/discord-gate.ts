@@ -40,9 +40,9 @@ import { cookieOf } from "../../../cloud/identity/auth/cookies";
 import { parseResourcePath } from "../../../cloud/identity/oauth/oauth";
 import { DISCORD_INVITE, DISCORD_REQUIRED, listed, type DiscordAccess, type DiscordFinish, type DiscordFinishError } from "../../../cloud/integrations/discord";
 
-export const DISCORD_START = "/api/auth/discord/start";
-export const DISCORD_CALLBACK = "/api/auth/discord/callback";
-export const DISCORD_CHECK = "/api/auth/discord/check";
+const DISCORD_START = "/api/auth/discord/start";
+const DISCORD_CALLBACK = "/api/auth/discord/callback";
+const DISCORD_CHECK = "/api/auth/discord/check";
 const DISCORD_DONE = "/api/auth/discord/done";
 /** Where Discord sends people back: registered in Alto's Discord application, OAuth2 redirects. Only alto-os.com's. */
 const REDIRECT_ORIGIN = "https://alto-os.com";
@@ -62,7 +62,7 @@ const seen = new Map<string, number>();
 const SEEN_MS = 60_000;
 
 /** Whether a signed-in person passes the gate. When the cloud can't say, they pass (logged): its own checks still stand. */
-export async function discordAccessOf(cloud: DiscordCloud, user: string): Promise<DiscordAccess> {
+async function discordAccessOf(cloud: DiscordCloud, user: string): Promise<DiscordAccess> {
   if ((seen.get(user) ?? 0) > Date.now()) return "member";
   let access: DiscordAccess;
   try {
@@ -243,7 +243,7 @@ export function beforeSignIn(request: Request, env: { ALTO_DISCORD_GATE?: string
 const go = (to: string, status = 302) => new Response(null, { status, headers: { Location: to, "Cache-Control": "no-store" } });
 
 /** To sign in first, then on to `path`. */
-const signInFirst = (path: string) => go(`/api/auth/login?${new URLSearchParams({ return: path })}`);
+export const signInFirst = (path: string) => go(`/api/auth/login?${new URLSearchParams({ return: path })}`);
 
 const PROBLEMS: Record<DiscordFinishError | "not-yet", Problem> = {
   declined: { text: "Discord wasn't connected. Alto is a developer preview, so joining is the way in: come and tell us what breaks." },

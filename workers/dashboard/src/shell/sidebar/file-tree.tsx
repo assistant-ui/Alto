@@ -3,7 +3,7 @@
 // folder of the person's own is dragged into another, or out to the top.
 import { lazy, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { byName, moveTargets } from "alto-ui/files";
-import { folderPicture, type FolderLook } from "alto-ui/folder";
+import { folderChange, folderPicture, type FolderLook } from "alto-ui/folder";
 import { SidebarFolder, SidebarItem, SidebarNote } from "alto-ui/kit/sidebar";
 import { IconButton } from "../../components/button";
 import { LazyPart } from "../../components/error-boundary";
@@ -12,7 +12,6 @@ import { MenuItem, MenuSeparator, MenuSub } from "../../components/menu";
 import { PinItem } from "../../components/pin-button";
 import { canMove, changeFile, changeFolder, dropFolder } from "../../files/change-file";
 import type { HomeFile, HostFolder } from "../../files/listing/entries";
-import { notifyLiveFilesChanged } from "../../files/livefile/records";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
 import { folderPin, setPinned, usePinned } from "./pinned";
 import { failed } from "../panels/say";
@@ -45,7 +44,7 @@ const FolderPicture = ({ look, open }: { look: FolderLook; open: boolean }) => (
 );
 
 /** Puts the file in a folder of the cloud ("" its top). */
-export const moveFile = (file: HomeFile, folder: string) => void changeFile(file, "move", { folder }).then(notifyLiveFilesChanged, failed);
+export const moveFile = (file: HomeFile, folder: string) => void changeFile(file, "move", { folder }).catch(failed);
 
 /** Move to, in a file's menu or a folder's (`except`: itself, which can't go in itself): the top, and every folder by its path. `at`: where it is. */
 export function MoveTo({ folders, at = TOP, except, onPick }: { folders: readonly HostFolder[]; at?: string; except?: string; onPick: (folder: string) => void }) {
@@ -64,7 +63,7 @@ export function MoveTo({ folders, at = TOP, except, onPick }: { folders: readonl
 export function useFolderAsk(folders: readonly HostFolder[], made: (parent: string) => void) {
   const [asked, ask] = useState<{ folder?: HostFolder; parent: string }>();
   const save = (name: string, look: FolderLook) =>
-    asked!.folder ? changeFolder({ op: "folder", id: asked!.folder.id, name, ...look }) : changeFolder({ op: "mkdir", name, parent: asked!.parent, ...look }).then(() => made(asked!.parent));
+    asked!.folder ? changeFolder({ op: "folder", id: asked!.folder.id, ...folderChange(asked!.folder, { name, ...look }) }) : changeFolder({ op: "mkdir", name, parent: asked!.parent, ...look }).then(() => made(asked!.parent));
   return {
     ask,
     dialog: asked && (

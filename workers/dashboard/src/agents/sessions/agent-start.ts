@@ -8,6 +8,8 @@
 //           sheet ("unsupported"), so the app can do without. Start is POST /agents
 //           with the file to open (workers/cloud/agents/sessions/routes.ts): it opens as editor at most, the agent hears
 //           that file (its channel), and the session is the file's (startedBy). Cancel answers null.
+//   canStart  whether the sheet has anything for this person: a host of theirs, online or not, or the right to connect one.
+//           Yes or no alone, never which hosts. It asks for no grant: without one it says neither (sdk-handler.ts).
 //   attach  the file open in one of the person's live sessions (as editor at most), its agent hearing that file as well
 //           as what it heard (its channel, a list). A session that has the file open already joins at once; any other
 //           only through Alto's picker (AgentAttachDialog), which lists all the person's live sessions to the person
@@ -30,10 +32,9 @@
 import { movedFromOf, type InstalledApp } from "../../apps/records/model";
 import { authorLine } from "../../apps/catalog/publisher";
 import { CloudError } from "../../platform/cloud/request";
-import { attachInSession, attachPicked, endSession, listHosts, listSessions, onSessionsChanged, SessionError, startOnHost, type AgentbaseHostView, type SessionBrief, type HostSessionView } from "./session-client";
+import { attachInSession, attachPicked, endSession, listHosts, listSessions, onSessionsChanged, readHosts, SessionError, startOnHost, type AgentbaseHostView, type SessionBrief, type HostSessionView } from "./session-client";
 import { findLiveWorkerLiveFile } from "../../files/livefile/records";
 import { liveFileTitle } from "../../files/livefile/names";
-import { closeFile, tellLeft } from "./session-pair";
 import { promptQueue } from "../../runtime/permissions/prompt-queue";
 import { firstPartyDids } from "../../../app-moves";
 import { shownName } from "../../../../../packages/protocol/src/shown-name";
@@ -301,6 +302,10 @@ export async function agentsCall(app: InstalledApp, file: AgentsFile, msg: Recor
       if (unknown.length) throw new CloudError("try-again", "Alto can't read all your agent sessions right now. Try again in a moment.");
       return { sessions: sessions.map((s) => s.seen) };
     }
+    if (msg.type === "alto:agents-can-start") {
+      const { hosts, mayAdd } = await readHosts();
+      return { can: hosts.length > 0 || mayAdd === true };
+    }
     if (msg.type === "alto:agents-watch") {
       const sessions = await sessionsOf(file);
       frame?.watch(file, sessions);
@@ -337,6 +342,7 @@ export async function agentsCall(app: InstalledApp, file: AgentsFile, msg: Recor
       const open = view?.files.find((f) => isFile(f, file));
       // What stays open on the person's other server they are told, and the app isn't. Its answer doesn't wait for them.
       if (view && open) {
+        const { closeFile, tellLeft } = await import("./session-pair");
         const { left, no } = await closeFile(undefined, view.id, open);
         setTimeout(() => tellLeft(left));
         if (no) throw no;

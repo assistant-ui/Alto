@@ -41,6 +41,7 @@ import {
   FORMATS,
   inRows,
   insertingRows,
+  isFormula,
   KEPT_MOVES,
   MAX_CHARS,
   MAX_COLS,
@@ -97,17 +98,20 @@ export type Commands = {
   insertRows(row: number, count: number | undefined, seen: number): { changed: number; moves: number; row: number };
   /**
    * Deletes `count` (default 1) rows from row `row` (from 1); the cells under them move up. With `ifEmpty` (an insert
-   * taken back), only while nothing is in them. With `expected` (a redo), only while the restored rows still match.
+   * taken back), only while they are empty and no formula breaks without them. With `expected` and `mend` (a redo),
+   * only while the restored rows still match and no formula breaks but those `mend` names.
    * Answers where the rows were (`row`), their cells (`gone`) and the formulas that read them (`mend`).
    */
-  deleteRows(row: number, count: number | undefined, seen: number, ifEmpty?: boolean, expected?: Cells): { changed: number; moves: number; row: number; gone: Cells; mend: Mend };
-  /** Restores the rows deleted at move `seen` and answers their cells as restored, with any references that moved, for redo. */
-  restoreRows(row: number, count: number, gone: Cells, mend: Mend, seen: number): { changed: number; moves: number; row: number; rows: Cells };
+  deleteRows(row: number, count: number | undefined, seen: number, ifEmpty?: boolean, expected?: Cells, mend?: Mend): { changed: number; moves: number; row: number; gone: Cells; mend: Mend };
+  /** Restores the rows deleted at move `seen` and answers their cells and `mend` as restored, with any references that moved, for redo. */
+  restoreRows(row: number, count: number, gone: Cells, mend: Mend, seen: number): { changed: number; moves: number; row: number; rows: Cells; mend: Mend };
   setWidth(column: string, width: number): { width: number };
 };
 
 /** The most cells one read answers: past them, it answers whole rows up to there and where to read on (`next`). */
 const READ_CELLS = 2000;
+/** The most formulas one write says are errors. */
+const ERRORS = 20;
 
 /** Cells changed times cells there are, past which a change is sent as the whole sheet (about 20 ms of a page's time). */
 const WHOLE_SHEET = 200_000;
@@ -229,7 +233,8 @@ function refused<T>(work: () => T): T {
 
 /**
  * What a read needs of the whole sheet: the range its cells are in, the cells of each row in column order, and every
- * computed value. It names cells and doesn't hold them, and is right until one changes: commit() drops the host's.
+ * computed value. It names cells without holding them, so a change of formatting alone keeps it. commit() drops
+ * it when an input changes, a cell appears or goes, or rows move.
  */
 type Reading = { all: Range | undefined; rows: { key: string; c: number }[][]; values: Values };
 
@@ -248,7 +253,7 @@ function readingOf(cells: Cells): Reading {
  * and the text it shows where that differs; an error's code as its value, and why as `error`. Up to READ_CELLS
  * cells, in whole rows; `next` is the rest of the range.
  */
-export function readCells(cells: Cells, range?: string, kept: { reading?: Reading } = {}) {
+function readCells(cells: Cells, range?: string, kept: { reading?: Reading } = {}) {
   const requested = range === undefined ? undefined : refused(() => rangeOf(range));
   const { all, rows, values } = (kept.reading ??= readingOf(cells));
   const g = requested ?? all;
@@ -297,7 +302,7 @@ const SheetsHost = resource((file: SheetsFile) => {
   });
   const { emit } = changed;
   useEffect(() => file.events.attach({ changed: emit }), [file, emit]);
-  /** What the last read worked out, for the next ones until a cell changes. state.cells is the same object after a change, so only commit() can tell. */
+  /** The last Reading. Only commit() knows when to drop it, as state.cells stays the same object. */
   const [kept] = useState((): { reading?: Reading } => ({}));
 
   /**
@@ -333,10 +338,25 @@ const SheetsHost = resource((file: SheetsFile) => {
     return keys.length;
   }
 
+  /** Why each of the formulas at `keys` that shows an error does, by its address. */
+  function errorsAt(keys: string[]): [string, string][] {
+    const formulas = keys.filter((key) => state.cells[key] && isFormula(state.cells[key].input));
+    if (!formulas.length) return [];
+    const { values } = (kept.reading ??= readingOf(state.cells));
+    return formulas.flatMap((key): [string, string][] => {
+      const v = values(key);
+      return v instanceof SheetError ? [[key, `${v.code}: ${v.message}`]] : [];
+    });
+  }
+
   const commands = useStatewireCommands({
-    write(changes: Changes | Record<string, unknown>, expected: Snapshot | undefined, seen: number) {
+    // `tell`: an agent's, which doesn't see the sheet: its answer has `errors`.
+    write(changes: Changes | Record<string, unknown>, expected: Snapshot | undefined, seen: number, tell?: boolean) {
       mustWrite(this);
-      return { changed: commit(this, refused(() => writing(state, changes, expected, seen))), moves: state.moves.n };
+      const plan = refused(() => writing(state, changes, expected, seen));
+      const changed = commit(this, plan);
+      const errors = tell ? errorsAt(Object.keys(plan.changes)) : [];
+      return { changed, moves: state.moves.n, ...(errors.length && { errors: Object.fromEntries(errors.slice(0, ERRORS)), more: errors.length > ERRORS }) };
     },
     clear(range: string, seen: number) {
       mustWrite(this);
@@ -360,9 +380,9 @@ const SheetsHost = resource((file: SheetsFile) => {
       const plan = refused(() => insertingRows(state, row, count, seen));
       return { changed: commit(this, plan), moves: state.moves.n, row: plan.at + 1 };
     },
-    deleteRows(row: number, count: number | undefined, seen: number, ifEmpty?: boolean, expected?: Cells) {
+    deleteRows(row: number, count: number | undefined, seen: number, ifEmpty?: boolean, expected?: Cells, mended?: Mend) {
       mustWrite(this);
-      const plan = refused(() => deletingRows(state, row, count, seen, ifEmpty, expected));
+      const plan = refused(() => deletingRows(state, row, count, seen, ifEmpty, expected, mended));
       const { gone, mend } = deletedRows(state.cells, plan.at, plan.count);
       const cells = copied(gone);
       return { changed: commit(this, plan), moves: state.moves.n, row: plan.at + 1, gone: cells, mend };
@@ -371,7 +391,7 @@ const SheetsHost = resource((file: SheetsFile) => {
       mustWrite(this);
       const plan = refused(() => restoringRows(state, row, count, gone, mend, seen));
       const changed = commit(this, plan);
-      return { changed, moves: state.moves.n, row: plan.at + 1, rows: copied(inRows(state.cells, plan.at, plan.at + plan.count - 1)) };
+      return { changed, moves: state.moves.n, row: plan.at + 1, rows: copied(inRows(state.cells, plan.at, plan.at + plan.count - 1)), mend: plan.mend };
     },
     setWidth(column: string, width: number) {
       mustWrite(this);
@@ -399,40 +419,41 @@ const SheetsHost = resource((file: SheetsFile) => {
 
   const mcp = useMcpServer({
     name: "sheets",
-    instructions: `A spreadsheet: rows 1 to ${MAX_ROWS}, columns A to ${colName(MAX_COLS - 1)}. A cell holds an input: a number (12, 1,234.5, 12%), text, TRUE or FALSE, or a formula starting with =. Formulas use references (B3, $B$3), ranges (A1:B9, A:A, 2:5), + - * / ^ & and = <> < > <= >=, and SUM, AVERAGE, MIN, MAX, COUNT, SUMIF, COUNTIF (criteria such as ">10", "<>done", "a*"), IF, AND, OR, NOT, ABS, ROUND, NPV, IRR, PMT and CONCAT. An error shows in its cell: #REF! (off the sheet, or circular), #DIV/0!, #NAME?, #VALUE!, #NUM!, #N/A, #ERROR!, #CALC! (the sheet's formulas read too many cells, or too much long text, at once: use smaller ranges). read gives each cell's input and what it computes to, as people see it, and \`moves\`, how many times rows have been inserted, deleted or sorted. write sets cells by address and leaves the others as they are, so people can edit other cells meanwhile; clear empties a range; insert_rows and delete_rows move the rows under them, and formulas' references follow. People move rows while you work, and then B7 is another cell than the one you read: pass each of those four the \`moves\` your last read answered, and it is made where your cells are now, or refused with a sentence if they can't be followed (read again then). Each answers the \`moves\` after it, for your next call. A cell holds at most ${MAX_INPUT} characters, and the sheet ${MAX_CHARS} in all. wait_for_events waits for changed.`,
+    instructions: `A spreadsheet: rows 1 to ${MAX_ROWS}, columns A to ${colName(MAX_COLS - 1)}. A cell holds an input: a number (12, 1,234.5, 12%), text, TRUE or FALSE, or a formula starting with =. Formulas use references (B3, $B$3), ranges (A1:B9, A:A, 2:5), + - * / ^ & and = <> < > <= >=, and SUM, AVERAGE, MIN, MAX, COUNT, SUMIF, COUNTIF (criteria such as ">10", "<>done", "a*"), IF, AND, OR, NOT, ABS, ROUND, ROUNDUP, ROUNDDOWN, NPV, IRR, PMT and CONCAT. An error shows in its cell: #REF! (off the sheet, or circular), #DIV/0!, #NAME?, #VALUE!, #NUM!, #N/A, #ERROR!, #CALC! (the sheet's formulas read too many cells, or too much long text, at once: use smaller ranges). read gives each cell's input and what it computes to, as people see it, and \`moves\`, how many times rows have been inserted, deleted or sorted. write sets cells by address and leaves the others as they are, so people can edit other cells meanwhile; clear empties a range; insert_rows and delete_rows move the rows under them, and formulas' references follow. People move rows while you work, and then B7 is another cell than the one you read: pass each of those four the \`moves\` your last read answered, and it is made where your cells are now, or refused with a sentence if they can't be followed (read again then). Each answers the \`moves\` after it, for your next call. A cell holds at most ${MAX_INPUT} characters, and the sheet ${MAX_CHARS} in all. wait_for_events waits for changed.`,
     tools: {
       read: tool({
         description: `The cells in a range (${RANGE_HELP}; left out, every used cell): each one's input, its computed value, the text it shows where that differs, and an error's reason. At most ${READ_CELLS} cells a read, in whole rows: \`next\` is the rest. \`used\` is the range the sheet's cells are in. \`moves\` counts the times rows were inserted, deleted or sorted: pass it to write, clear, insert_rows and delete_rows, so a change meant for the cells you read isn't made on others.`,
-        parameters: { type: "object", properties: { range: { type: "string" } } },
+        parameters: { type: "object", properties: { range: { type: "string" }, moves: { type: "integer", description: "As read gives it. Not used." } }, additionalProperties: false },
         annotations: { readOnlyHint: true },
         execute: ({ range }) => ({ ...readCells(state.cells, range, kept), moves: state.moves.n }),
       }),
       write: tool({
-        description: `Sets cells by address. Each is its input (text such as "Name", "12" or "=SUM(B2:B9)"; a number; true or false; "" or null to empty it), or { input?, bold?, format? } where format is ${FORMATS.map((f) => `"${f}"`).join(", ")} or null. Cells not named are left as they are. Answers how many changed, and \`moves\`.`,
+        description: `Sets cells by address. Each is its input (text such as "Name", "12" or "=SUM(B2:B9)"; a number, one past ${Number.MAX_SAFE_INTEGER} as text; true or false; "" or null to empty it), or { input?, bold?, format? } where format is ${FORMATS.map((f) => `"${f}"`).join(", ")} or null. Cells not named are left as they are. Answers how many changed, \`moves\`, and as \`errors\` why a formula in those cells shows an error (the first ${ERRORS} of them; \`more\` says whether some are left out). It is written all the same: correct it and write it again.`,
         parameters: {
           type: "object",
           properties: {
-            cells: { type: "object", description: 'By address: { "A1": "Item", "B1": "Price", "B4": { "input": "=SUM(B2:B3)", "bold": true, "format": "currency" } }.' },
+            cells: { type: "object", additionalProperties: true, description: 'By address: { "A1": "Item", "B1": "Price", "B4": { "input": "=SUM(B2:B3)", "bold": true, "format": "currency" } }.' },
             moves: MOVES_PARAM,
           },
           required: ["cells"],
+          additionalProperties: false,
         },
-        execute: ({ cells, moves }, { caller }) => commands.as(caller).write(cells as Record<string, unknown>, undefined, seenBy(moves)),
+        execute: ({ cells, moves }, { caller }) => commands.as(caller).write(cells as Record<string, unknown>, undefined, seenBy(moves), true),
       }),
       clear: tool({
         description: `Empties every cell in a range (${RANGE_HELP}): input, bold and format. Answers how many it cleared, and \`moves\`.`,
-        parameters: { type: "object", properties: { range: { type: "string" }, moves: MOVES_PARAM }, required: ["range"] },
+        parameters: { type: "object", properties: { range: { type: "string" }, moves: MOVES_PARAM }, required: ["range"], additionalProperties: false },
         annotations: { destructiveHint: true, idempotentHint: true },
         execute: ({ range, moves }, { caller }) => commands.as(caller).clear(range, seenBy(moves)),
       }),
       insert_rows: tool({
         description: `Inserts empty rows before row \`row\` (1 to ${MAX_ROWS}): \`count\` of them, 1 if left out. The cells from that row down move down, and every formula's references follow the cells they name, as in other spreadsheets. Refused if it would push cells past row ${MAX_ROWS}. Answers how many cells changed, the \`row\` they went in before, and \`moves\`.`,
-        parameters: { type: "object", properties: { row: { type: "integer" }, count: { type: "integer" }, moves: MOVES_PARAM }, required: ["row"] },
+        parameters: { type: "object", properties: { row: { type: "integer" }, count: { type: "integer" }, moves: MOVES_PARAM }, required: ["row"], additionalProperties: false },
         execute: ({ row, count, moves }, { caller }) => commands.as(caller).insertRows(row, count, seenBy(moves)),
       }),
       delete_rows: tool({
         description: `Deletes \`count\` rows (1 if left out) from row \`row\`, their cells with them; the cells under them move up. A formula's reference to a deleted cell becomes #REF!, and a range loses the rows deleted. Answers how many cells changed, the \`row\` they were deleted from, and \`moves\`.`,
-        parameters: { type: "object", properties: { row: { type: "integer" }, count: { type: "integer" }, moves: MOVES_PARAM }, required: ["row"] },
+        parameters: { type: "object", properties: { row: { type: "integer" }, count: { type: "integer" }, moves: MOVES_PARAM }, required: ["row"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ row, count, moves }, { caller }) => {
           // The rows' cells are the page's to keep for its undo; an agent that wants them reads them first.

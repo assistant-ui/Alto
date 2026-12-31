@@ -1,7 +1,6 @@
-// A person's own changes, to undo and redo: what a step keeps, and the one command that takes it back or makes it
-// again. No page state in here (main.tsx keeps the two lists); the file decides whether a step can be replayed, in
-// the same step as it replays it, so nothing is checked here that could be stale by the time the command arrives.
-import type { Statewire } from "statewire";
+// The page keeps each person's changes in command order. The file decides whether a replay still applies.
+import { errorText } from "alto-ui/error-text";
+import { StatewireSendError, type Statewire } from "statewire";
 import type { Commands } from "../backend/src/host";
 import { addrAfter, asChange, bounds, inputAfter, movesSince, parseRange, sameCell, type Cell, type Cells, type Changes, type Mend, type Moves, type Range, type Snapshot } from "../shared/sheet";
 
@@ -12,8 +11,8 @@ import { addrAfter, asChange, bounds, inputAfter, movesSince, parseRange, sameCe
  *            someone changed since, or whose row is gone or was sorted, is left as it is
  *   sort     where the rows are, the cells the sort changed as they were, and every cell in its rows as it left them;
  *            taken back whole or not at all (a sort undone isn't redone: sort again from the menu)
- *   insert   rows put in before `row` (from 1); taken back only while they are empty, and made again by putting
- *            those rows back
+ *   insert   rows put in before `row` (from 1); taken back only while empty and no formula breaks without
+ *            them, and made again by putting those rows back
  *   delete   rows deleted from `row`, with their cells (`gone`) and the formulas that read them (`mend`), which go
  *            back together
  */
@@ -25,14 +24,14 @@ export type Step =
 
 type Send = Statewire.CommandsProxy<Commands>;
 
-/** A replay to send: `run` sends its one command and answers the step for the other list (none: a sort undone), and `select` is what it changes, to show. */
-export type Replay = { run: (commands: Send) => Promise<Step | undefined>; select?: Range };
+/** A replay to send: `run` sends its one command and answers the change's step as it is then (none for a sort undone, which leaves the list), and `select` is what it changes, to show. */
+type Replay = { run: (commands: Send) => Promise<Step | undefined>; select?: Range };
 
 /**
  * How to take `step` back (`back`) or make it again, on the sheet as the page has it; or the sentence why there is
  * nothing to do. The file can still refuse the command: the step then stays where it is.
  */
-export function replaying(step: Step, back: boolean, sheet: { cells: Cells; moves: Moves }): Replay | { problem: string } {
+function replaying(step: Step, back: boolean, sheet: { cells: Cells; moves: Moves }): Replay | { problem: string } {
   const seen = sheet.moves.n;
   if (step.kind === "cells") {
     const since = movesSince(sheet.moves, step.n);
@@ -69,14 +68,129 @@ export function replaying(step: Step, back: boolean, sheet: { cells: Cells; move
       run: async (commands) => {
         const done = await commands.restoreRows(step.row, step.count, step.gone, step.mend, step.n);
         // Rows and formula references may have moved between the delete and its undo.
-        return { ...step, row: done.row, gone: done.rows, n: done.moves };
+        return { ...step, row: done.row, gone: done.rows, mend: done.mend, n: done.moves };
       },
     };
   }
   return {
     run: async (commands) => {
-      const done = await commands.deleteRows(step.row, step.count, step.n, false, step.gone);
+      const done = await commands.deleteRows(step.row, step.count, step.n, false, step.gone, step.mend);
       return { ...step, row: done.row, gone: done.gone, mend: done.mend, n: done.moves };
+    },
+  };
+}
+
+const UNDO_STEPS = 100;
+/** The page as a press needs it, once its turn comes. */
+type Page = {
+  commands: Send;
+  getState: () => { cells: Cells; moves: Moves } | undefined;
+  selectRange: (g: Range) => void;
+  setProblem: (problem: string) => void;
+};
+/**
+ * One change made here. A press of Undo or Redo is for the change it finds as it is pressed, whatever the file answers
+ * to the ones before it: a change that was refused is out of the list, and the presses made for it do nothing.
+ *   n        its place: changes made later have a higher one
+ *   step     what the file made of it, once it has answered
+ *   back     set while the file has it taken back: the latest change there was at that Undo, as one made after it ends its Redo
+ *   undone   the same, as it is once every press so far is answered
+ *   presses  presses for it that wait for their turn
+ */
+type Made = { n: number; step?: Step; back?: number; undone?: number; presses: number };
+
+export function createHistory(redraw: () => void, failed: (e: unknown) => void) {
+  /** In the order they were made. */
+  let list: Made[] = [];
+  let count = 0;
+  let turns: Promise<unknown> = Promise.resolve();
+  let busy = 0;
+
+  const drop = (made: Made) => void (list = list.filter((other) => other !== made));
+  const latest = () => list.at(-1)?.n ?? 0;
+  /** What a press now is for. */
+  const target = (back: boolean) => (back ? list.findLast((made) => made.undone === undefined) : list.find((made) => made.undone !== undefined && made.undone >= latest()));
+
+  function inTurn(work: () => Promise<unknown> | undefined) {
+    busy++;
+    turns = turns
+      .then(work)
+      .catch(failed)
+      .finally(() => {
+        busy--;
+        redraw();
+      });
+    redraw();
+  }
+
+  /** The command is already on its way. Only recording its answer waits for earlier commands. */
+  function track(sent: Promise<Step>) {
+    const made: Made = { n: ++count, presses: 0 };
+    list.push(made);
+    sent.catch(() => undefined);
+    inTurn(() =>
+      sent.then(
+        (step) => {
+          made.step = step;
+          list = list.filter((other) => other.back === undefined || other.back > made.n);
+          if (list.length > UNDO_STEPS && list[0]!.step) list.shift();
+        },
+        (e: unknown) => {
+          drop(made);
+          throw e;
+        },
+      ),
+    );
+  }
+
+  function replay(back: boolean, page: Page) {
+    const made = target(back);
+    if (!made) return;
+    const last = count;
+    made.undone = back ? last : undefined;
+    made.presses++;
+    inTurn(async () => {
+      try {
+        await run(made, back, last, page);
+      } finally {
+        if (!--made.presses) made.undone = made.back;
+      }
+    });
+  }
+
+  async function run(made: Made, back: boolean, last: number, { commands, getState, selectRange, setProblem }: Page) {
+    const sheet = getState();
+    // The file may have refused it, or a press before this one: then a later change still stands, or an earlier one is still undone.
+    const first = list.every((other) => (back ? other.n <= made.n || other.n > last || other.back !== undefined : other.n >= made.n || other.back === undefined));
+    if (!made.step || !list.includes(made) || (made.back !== undefined) === back || !first || !sheet) return;
+    const plan = replaying(made.step, back, sheet);
+    if ("problem" in plan) {
+      drop(made);
+      setProblem(plan.problem);
+      return;
+    }
+    if (plan.select) selectRange(plan.select);
+    try {
+      const next = await plan.run(commands);
+      if (next) [made.step, made.back] = [next, back ? last : undefined];
+      else drop(made);
+    } catch (e) {
+      const code = e instanceof StatewireSendError && e.failure.fate === "rejected" ? e.failure.code : undefined;
+      // It stays for a fresh press.
+      if (made.step.kind === "cells" || (code !== "changed" && code !== "moved")) throw e;
+      drop(made);
+      setProblem(`${errorText(e)} That step is off your ${back ? "undo" : "redo"} list; the ones before it are still there.`);
+    }
+  }
+
+  return {
+    track,
+    replay,
+    get canUndo() {
+      return busy > 0 || !!target(true);
+    },
+    get canRedo() {
+      return busy > 0 || !!target(false);
     },
   };
 }

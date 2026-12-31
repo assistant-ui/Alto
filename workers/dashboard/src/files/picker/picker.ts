@@ -9,10 +9,10 @@
 import { getApp, listApps } from "../../apps/records/store";
 import type { InstalledApp } from "../../apps/records/model";
 import { CLOUD, CLOUD_NAME, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
-import { askHostsAgain, liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry } from "../../runtime/live-workers/hosts";
-import { asTheyCome } from "../listing/partial-results";
+import { askHostsAgain, liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type Sending } from "../../runtime/live-workers/hosts";
 import { backendApp } from "../../runtime/backend/app";
-import { createLiveFile } from "../livefile/create";
+import { onPersonHere, personHere } from "../../account/person-here";
+import { createLiveFile, mustBeHere } from "../livefile/create";
 import { findLiveWorkerLiveFile, liveFilesOf, updateLiveFile, type LiveFile } from "../livefile/records";
 import { appManifest } from "../../apps/bundles/manifest";
 import { mayListFiles } from "../../apps/catalog/public-apps";
@@ -21,13 +21,15 @@ import { CloudError } from "../../platform/cloud/request";
 import { loadAccount } from "../../account/session";
 import { filesUnread } from "../listing/unread";
 import { type CloudFolder, filesOfApp, WHOLE } from "../listing/cloud-tree";
-import { ownCloudFile, ownCloudTree } from "../listing/own-cloud";
+import { appListing, ownCloudFile, ownCloudTree, type AppListing } from "../listing/own-cloud";
 import { driveChange, dropCloudTreeCache } from "../listing/cloud-cache";
-import { listLiveWorkers, liveWorkersByHost } from "../../runtime/live-workers/listing";
+import { workersOnHost } from "../../runtime/live-workers/listing";
 import { fileTitle, newLiveWorker } from "../../runtime/live-workers/files";
 
 export interface PickRequest {
   id: number;
+  /** Whose files it is about: who was here as it was asked (personHere). */
+  who: string | null | undefined;
   /** "open" (the Open dialog, which can switch to New), "new" (New alone), or "save" (place an existing draft on its host). */
   mode: "open" | "new" | "save";
   /** The app whose files these are; none in the Files app's New, where the user picks it. */
@@ -58,8 +60,8 @@ export function onPicks(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
-/** Shows the dialog: the LiveWorker ids the user picked, made or saved, the app they are of and the name, or null when they cancelled. */
-function ask(
+/** Shows the dialog: the LiveWorker ids the user picked, made or saved, the app they are of, the name, and whose they are, or null when they cancelled. Throws "signed-out" when somebody else, or nobody, is here by the answer: it is of no use to them. */
+async function ask(
   app: InstalledApp | undefined,
   {
     multiple = false,
@@ -68,14 +70,26 @@ function ask(
     at,
     save,
   }: { multiple?: boolean; kind?: string; mode?: "open" | "new" | "save"; at?: { host: string; folder: string }; save?: PickRequest["save"] },
-): Promise<{ ids: string[]; app?: InstalledApp; name?: string; made?: true; folder?: string } | null> {
-  return new Promise((resolve) => {
+): Promise<{ ids: string[]; app?: InstalledApp; name?: string; made?: true; folder?: string; who: string | null | undefined } | null> {
+  await loadAccount();
+  const who = personHere();
+  const answer = await new Promise<{ ids: string[]; app?: InstalledApp; name?: string; made?: true; folder?: string } | null>((resolve) => {
     const done = (ids: string[] | null, of?: InstalledApp, name?: string, made?: boolean, folder?: string) =>
       resolve(ids ? { ids, ...(of ? { app: of } : {}), ...(name ? { name } : {}), ...(made ? { made: true as const } : {}), ...(folder !== undefined ? { folder } : {}) } : null);
-    queue.push({ id: ++seq, mode, ...(app ? { app } : {}), ...(at ? { at } : {}), ...(save ? { save } : {}), multiple: multiple && app?.multiple === true, ...(kind ? { kind } : {}), resolve: done });
+    queue.push({ id: ++seq, who, mode, ...(app ? { app } : {}), ...(at ? { at } : {}), ...(save ? { save } : {}), multiple: multiple && app?.multiple === true, ...(kind ? { kind } : {}), resolve: done });
     if (!current) next();
   });
+  mustBeHere(who);
+  return answer && { ...answer, who };
 }
+
+// A dialog shows the files of who asked: it goes with them.
+onPersonHere(() => {
+  for (const pick of queue.splice(0)) pick.who === personHere() ? queue.push(pick) : pick.resolve(null);
+  if (!current || current.who === personHere()) return;
+  current.resolve(null);
+  next();
+});
 
 function next() {
   current = queue.shift();
@@ -132,18 +146,20 @@ function checkKind(app: InstalledApp, kind: string | undefined) {
 
 /**
  * This app's LiveWorkers (of `kind` when given) for the picker, by host: undefined for one that didn't answer, and one
- * still being asked isn't in it. `got` hears those there are when a host takes long, and again as each answers.
+ * still being asked isn't in it. `got` hears the files known so far, even when `showTree` has no names or folders for them.
  */
-export async function pickable(app: InstalledApp, kind: string | undefined, got: (byHost: ReadonlyMap<string, LiveWorkerEntry[] | undefined>) => void): Promise<void> {
-  // The person opened the dialog: a host that just ran out of time is asked again.
+export async function pickable(
+  app: InstalledApp,
+  kind: string | undefined,
+  got: (byHost: ReadonlyMap<string, LiveWorkerEntry[] | undefined>) => void,
+  showTree: (tree: Awaited<ReturnType<typeof pickTree>> | undefined) => void,
+): Promise<void> {
   askHostsAgain();
-  const answered = new Map<string, LiveWorkerEntry[] | undefined>();
-  const say = () => got(new Map(answered));
-  await asTheyCome(
-    liveWorkersByHost(backendApp(app)).map((l) => l.entries.then((all) => void answered.set(l.host, kind ? all?.filter((f) => f.name === kind) : all))),
-    say,
-  );
-  say();
+  const show = ({ tree, answered }: AppListing) => {
+    if (answered.has(CLOUD)) showTree(tree);
+    got(kind ? new Map([...answered].map(([host, entries]) => [host, entries?.filter((f) => f.name === kind)])) : answered);
+  };
+  show(await appListing(backendApp(app), show));
 }
 
 /**
@@ -170,14 +186,14 @@ function marksHome(app: Pick<InstalledApp, "home">, classes: readonly string[], 
   return !!app.home && cls === classes[0] && !files.some((f) => f.home && parseLiveWorkerId(f.id)?.host === host);
 }
 
-/** A new file of the app on `host`: of `kind`, else its first declared LiveWorker class, named and placed when the host keeps names (the cloud). `exact`: a person typed the name, so a taken one is refused, not numbered. */
-export async function newOnHost(app: InstalledApp, host: string, kind?: string, { name, folder, exact, once }: { name?: string; folder?: string; exact?: boolean; once?: string } = {}): Promise<string> {
+/** A new file of the app on `host`: of `kind`, else its first declared LiveWorker class, named and placed when the host keeps names (the cloud). `exact`: a person typed the name, so a taken one is refused, not numbered. `once`: createLiveWorker's. */
+export async function newOnHost(app: InstalledApp, host: string, kind?: string, { name, folder, exact, once, sending }: { name?: string; folder?: string; exact?: boolean; once?: string; sending?: Sending } = {}): Promise<string> {
   const classes = classesOf(app);
   const cls = kind ?? classes[0];
   if (!cls) throw new CloudError("no-class", `${app.name} has no files on hosts.`);
-  const home = app.home ? marksHome(app, classes, cls, host, (await listLiveWorkers(backendApp(app), liveWorkerHosts().filter((h) => h.id === host))).entries) : false;
+  const home = app.home ? marksHome(app, classes, cls, host, (await workersOnHost(backendApp(app), host)) ?? []) : false;
   // New makes a file: never the home file there is, whatever an older list said (home "if-free").
-  return (await newLiveWorker(backendApp(app), cls, { host, ...(home && { home: "if-free" as const }), ...(name ? { title: name } : {}), ...(folder ? { folder } : {}), ...(exact && { exact }), ...(once && { once }) })).id;
+  return (await newLiveWorker(backendApp(app), cls, { host, ...(home && { home: "if-free" as const }), ...(name ? { title: name } : {}), ...(folder ? { folder } : {}), ...(exact && { exact }), ...(once && { once }), sending })).id;
 }
 
 /** What the dialog browses: the cloud's folders and each file's name and folder there; signed out, none (and `signedIn` false). Throws filesUnread while the cloud can't be read. `did`: the one app whose files it is about. */
@@ -287,12 +303,12 @@ export async function canMakeOnHosts(): Promise<boolean> {
 }
 
 /**
- * The Files app's New, at a host and folder: the user picks the app, where and the name. The file made there and its
- * app (the caller opens it in its app), or null when they cancelled.
+ * The Files app's New, at a host and folder: the user picks the app, where and the name. The file made there its
+ * app (the caller opens it in its app) and whose it is, or null when they cancelled.
  */
-export async function createAnyFile(at: { host: string; folder: string }): Promise<{ id: string; app: InstalledApp; title?: string } | null> {
+export async function createAnyFile(at: { host: string; folder: string }): Promise<{ id: string; app: InstalledApp; title?: string; who: string | null | undefined } | null> {
   const made = await ask(undefined, { mode: "new", at });
-  return made?.app ? { id: made.ids[0], app: made.app, ...titled(made.app, made.name) } : null;
+  return made?.app ? { id: made.ids[0], app: made.app, who: made.who, ...titled(made.app, made.name) } : null;
 }
 
 /** The name typed in New as the file's title on this device, so the app sees it (alto.liveFile()); none when it is the app's own. */
@@ -319,7 +335,7 @@ export async function createFile(app: InstalledApp, { kind }: { kind?: string } 
   await mustHaveHosts(app);
   const made = await ask(app, { mode: "new", ...(kind ? { kind } : {}) });
   if (!made) return null;
-  if (!(await findLiveWorkerLiveFile(app.id, made.ids[0]))) await createLiveFile(app, { kind: "cloud", actor: made.ids[0], from: "new", ...titled(app, made.name) });
+  if (!(await findLiveWorkerLiveFile(app.id, made.ids[0]))) await createLiveFile(app, { kind: "cloud", actor: made.ids[0], from: "new", who: made.who, ...titled(app, made.name) });
   return made.ids[0];
 }
 
@@ -335,15 +351,15 @@ export async function pickFiles(app: InstalledApp, { multiple = false, kind }: {
   const { ids } = picked;
   if (ids.length === 1) {
     // Named as the dialog showed it or New named it; only a file New made is numbered when it has no name of its own.
-    if (!(await findLiveWorkerLiveFile(app.id, ids[0]))) await createLiveFile(app, { kind: "cloud", actor: ids[0], from: picked.made ? "new" : "home", ...titled(app, picked.name) });
+    if (!(await findLiveWorkerLiveFile(app.id, ids[0]))) await createLiveFile(app, { kind: "cloud", actor: ids[0], from: picked.made ? "new" : "home", who: picked.who, ...titled(app, picked.name) });
     return { ids };
   }
-  return { ids, workspace: (await saveWorkspace(app, ids)).id };
+  return { ids, workspace: (await saveWorkspace(app, ids, picked.who)).id };
 }
 
 /** A workspace: a file on this device naming several LiveWorkers of the app; the same set reuses the one there is. */
-async function saveWorkspace(app: Pick<InstalledApp, "id" | "bundleId" | "name">, liveWorkers: string[]): Promise<LiveFile> {
+async function saveWorkspace(app: Pick<InstalledApp, "id" | "bundleId" | "name">, liveWorkers: string[], who: string | null | undefined): Promise<LiveFile> {
   const key = [...liveWorkers].sort().join(" ");
   const had = (await liveFilesOf(app.id)).find((g) => g.actors && [...g.actors].sort().join(" ") === key);
-  return had ?? createLiveFile(app, { kind: "cloud", actors: liveWorkers, from: "new", title: `${app.name} workspace` });
+  return had ?? createLiveFile(app, { kind: "cloud", actors: liveWorkers, from: "new", who, title: `${app.name} workspace` });
 }

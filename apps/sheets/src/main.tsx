@@ -25,8 +25,10 @@ import {
   Undo02Icon,
   Upload01Icon,
 } from "@hugeicons/core-free-icons";
+import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
+import { textOf } from "alto-ui/file-text";
 import { useHere } from "alto-ui/here";
 import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { cx, Icon, IconButton, Item, Menu, Toasts, useNarrow, Waiting } from "alto-ui/kit";
@@ -43,8 +45,10 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { StatewireSendError, useStatewire, type Statewire } from "statewire";
+import { formatRows } from "../../shared/format-rows";
 import { openAppFile } from "../../shared/open-file";
 import type { Commands, State } from "../backend/src/host";
 import {
@@ -56,9 +60,11 @@ import {
   clearing,
   clearingRange,
   colName,
+  copiedAfter,
   DEFAULT_WIDTH,
   display,
   calculator,
+  inputAfter,
   MAX_COLS,
   MAX_ROWS,
   MAX_WIDTH,
@@ -66,9 +72,10 @@ import {
   MIN_WIDTH,
   movesSince,
   movingRows,
+  NUMBER,
   parseAddr,
+  picksRows,
   parseRange,
-  pointAfter,
   rangeAfter,
   rangeText,
   Refused,
@@ -79,6 +86,7 @@ import {
   sortArea,
   sorting,
   span,
+  typingAfter,
   used,
   writing,
   type Cell,
@@ -89,11 +97,13 @@ import {
   type Moves,
   type Plan,
   type Range,
+  type RowMove,
   type Snapshot,
   type Values,
 } from "../shared/sheet";
-import { asInput, asText, formatRows, parseRows } from "./csv";
-import { replaying, type Step } from "./history";
+import { asInput, asText, inputsOf, parseRows } from "./csv";
+import { createHistory, type Step } from "./history";
+import { GONE, useRowMoves } from "./rows";
 import { TryPanel, useTrying } from "./try";
 
 /** A row's height, the column letters' row, and the row numbers' column, in CSS pixels. */
@@ -102,8 +112,6 @@ const HEAD_H = 28;
 const HEAD_W = 48;
 /** Rows drawn past the ones in view, each way, so a quick scroll doesn't show them missing. */
 const OVERSCAN = 8;
-/** This person's changes kept to undo. */
-const UNDO_STEPS = 100;
 /** The biggest CSV file an import reads. */
 const MAX_FILE_BYTES = 5_000_000;
 const NONE: Cells = {};
@@ -118,8 +126,6 @@ const FORMAT_NAMES: [Format | "auto", string, string][] = [
 ];
 
 type Pos = { r: number; c: number };
-type Outcome = { accepted: boolean; skipped?: boolean; taken?: boolean };
-type UndoPress = Outcome & { cancel: boolean; cancelled?: boolean };
 /** A key as the grid's key handling reads it: a real one, or one held while rows were on their way. */
 type Key = { key: string; code: string; keyCode: number; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean; preventDefault: () => void };
 /**
@@ -138,8 +144,6 @@ type Waiting =
   | { do: "sort"; descending: boolean }
   | { do: "format"; change: Change }
   | { do: "replay"; back: boolean };
-/** How long the grid waits for the file to answer a row move before it gives up on what was done meanwhile, in milliseconds. */
-const ROWS_WAIT = 5000;
 /**
  * Compare against the input at focus time, since another editor can change the cell while it's open. `pointing` is the
  * reference a click put into a formula being typed (at `at`, `length` long, from `anchor` to the cells `g`): a drag
@@ -155,10 +159,10 @@ type Editing = {
   from: "cell" | "bar";
   /** What the cell showed was typed over, if only with the same: that counts in a cell whose number is being tried (writes). */
   typed?: boolean;
-  pointing?: { at: number; length: number; anchor: Pos; g: Range };
+  pointing?: { at: number; length: number; anchor: Pos; g?: Range };
 };
-/** What this page put on the clipboard last, to paste as cells (formulas, bold, format) rather than as text. */
-type Copied = { id: string; g: Range; cells: (Cell | undefined)[][]; cut: boolean };
+/** What this page put on the clipboard last, to paste as cells (formulas, bold, format) rather than as text. `seen`: how many row moves the sheet had then. */
+type Copied = { id: string; seen: number; g: Range; cells: (Cell | undefined)[][]; cut: boolean };
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const COPY_ID = "application/x-alto-sheets-copy";
@@ -202,11 +206,60 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
   applyChanges(draft.cells, plan.changes);
 }
 
+// Measured once in the page: a canvas knows no tabular digits, and to measure each cell would slow scrolling.
+function numberWidths(weight: number) {
+  const sample = document.createElement("span");
+  sample.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font-size:13px;font-variant-numeric:tabular-nums;font-weight:${weight}`;
+  const chars = [..."0123456789.,$%+-eE…"].map((char) => {
+    const span = document.createElement("span");
+    span.textContent = char;
+    sample.append(span);
+    return span;
+  });
+  document.body.append(sample);
+  const widths = Object.fromEntries(chars.map((span) => [span.textContent, span.getBoundingClientRect().width]));
+  sample.remove();
+  return widths;
+}
+
+/** A number as it fits its column, never cut so that it reads as another: ### when it can't. */
+function fitNumber(text: string, width: number, widths: Record<string, number>) {
+  const room = width - 11; // 4px left, 6px right and the right border.
+  const fits = (part: string) => [...part].reduce((sum, char) => sum + (widths[char] ?? 13), 0) <= room;
+  if (fits(text)) return text;
+  const [, sign, dollar, mantissa, power, percent] = NUMBER.exec(text) ?? [];
+  if (!mantissa) return "###";
+  if (power) {
+    // Read as text: 1e310% is a number, and 1e310 is past the largest there is.
+    const [whole, part = ""] = mantissa.replaceAll(",", "").split(".");
+    const digits = `${whole}${part}`.replace(/^0+/, "");
+    const first = BigInt(power.slice(1)) + BigInt(digits.length - 1 - part.length);
+    for (let n = Math.min(digits.replace(/0+$/, "").length - 1, 13); n >= 0; n--) {
+      // 9.96 becomes 10.0, which is one power more.
+      const [short, more] = Number(`${digits[0]}.${digits.slice(1)}`).toExponential(n).split("e");
+      const to = first + BigInt(more!);
+      const shorter = `${sign}${dollar}${short}e${to < 0n ? "" : "+"}${to}${percent}`;
+      if (fits(shorter)) return shorter;
+    }
+    const zero = `${sign}${dollar}0${percent}`;
+    return !digits && fits(zero) ? zero : "###";
+  }
+  // The styles cut decimals, with an ellipsis. Whole digits and a % at the end can't go.
+  const dot = text.indexOf(".");
+  return dot > 0 && !text.endsWith("%") && fits(`${text.slice(0, dot + 1)}…`) ? text : "###";
+}
+
 /**
  * The rows in view: each cell's text as it shows, a number to the right, an error in red with why in the footer; the row
  * numbers of the selected rows (`on`, first and last) lit.
  */
-const Rows = memo(function Rows({ first, last, cells, values, on }: { first: number; last: number; cells: Cells; values: Values; on: [number, number] }) {
+const Rows = memo(function Rows({ first, last, cells, values, lefts, on }: { first: number; last: number; cells: Cells; values: Values; lefts: number[]; on: [number, number] }) {
+  const [widths, setWidths] = useState<Record<string, number>[]>();
+  useLayoutEffect(() => {
+    const measure = () => setWidths([numberWidths(400), numberWidths(500)]);
+    measure();
+    if (document.fonts.status === "loading") void document.fonts.ready.then(measure);
+  }, []);
   const rows = [];
   for (let r = first; r <= last; r++) {
     const tds = [];
@@ -219,13 +272,14 @@ const Rows = memo(function Rows({ first, last, cells, values, on }: { first: num
       }
       const v = values(key);
       const error = v instanceof SheetError;
+      const text = display(cell, v);
       tds.push(
         <td
           key={c}
           className={cx(typeof v === "number" && "num", (typeof v === "boolean" || error) && "mid", cell.bold && "bold", error && "err")}
           aria-description={error ? v.message : undefined}
         >
-          {display(cell, v)}
+          {typeof v === "number" && widths ? fitNumber(text, lefts[c + 1]! - lefts[c]!, widths[cell.bold ? 1 : 0]) : text}
         </td>,
       );
     }
@@ -264,28 +318,37 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const narrow = useNarrow();
 
   const [active, setActive] = useState<Pos>({ r: 0, c: 0 });
-  const [corner, setCorner] = useState<Pos>({ r: 0, c: 0 });
+  const [corner, followCorner] = useState<Pos>({ r: 0, c: 0 });
+  /** How many times a selection was made or changed here: an Undo or Redo that waited for the file leaves one from since its press alone. */
+  const selections = useRef(0);
+  const setCorner = (to: Pos) => {
+    selections.current++;
+    followCorner(to);
+  };
   const sel = span(active, corner);
   const activeKey = addr(active.r, active.c);
   const [editing, setEditingState] = useState<Editing>();
   /** The edit as a ref: a commit and the blur that follows it see the same one, so it commits once. */
   const editingRef = useRef<Editing>(undefined);
-  const setEditing = (next: Editing | undefined) => {
+  /** The edit as the person last left it: its references follow the rows moved since from there, so one to a row deleted and put back meanwhile reads as it did. That is while the sheet knows the moves since, and the edit's own row is there. */
+  const typedEdit = useRef<Editing>(undefined);
+  const setEditing = (next: Editing | undefined, followed = false) => {
     const was = editingRef.current;
     const e = next && was && !next.text.includes(next.initial) ? { ...next, typed: true } : next;
     editingRef.current = e;
+    if (!followed) typedEdit.current = e;
     // The field is emptied, which ends a composition in it, in Chromium without a word.
-    if (!e) composition.current = undefined;
+    if (!e) (composition.current = undefined), (barComposing.current = false);
     setEditingState(e);
   };
   const [name, setName] = useState<string>();
   const [problem, setProblem] = useState<string>();
+  /** Whether row 1 names the columns, so a sort of the whole table leaves it there. */
+  const [header, setHeader] = useState(true);
   const [resizing, setResizing] = useState<{ c: number; w: number }>();
   const [view, setView] = useState({ top: 0, height: 800 });
   const scroller = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const undos = useRef<Step[]>([]);
-  const redos = useRef<Step[]>([]);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const copied = useRef<Copied>(undefined);
   /** Where a keyboard move went, for the grid to scroll to. */
@@ -297,6 +360,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const pointer = useRef(matchMedia("(pointer: coarse)").matches ? "touch" : "mouse");
   /** A composition under way in the grid's field, and whether it opened the edit it is in. */
   const composition = useRef<{ opened: boolean }>(undefined);
+  /** Whether one is under way in the bar. */
+  const barComposing = useRef(false);
   /** What is being composed in the grid's field while rows are on their way: it is kept apart until it ends, then waits as one text. */
   const [composed, setComposedState] = useState<string>();
   const composedRef = useRef<string>(undefined);
@@ -304,46 +369,13 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     composedRef.current = text;
     setComposedState(text);
   };
-  /** The text boxes an edit happens in (the first is the field that holds the grid's focus), the caret to put in the one in use after a click adds a reference, and whether a drag is changing it. */
+  /** The text boxes an edit happens in (the first is the field that holds the grid's focus), the caret (or selection) to put in the one in use after a click adds a reference or its formula follows moved rows, and whether a drag is changing it. */
   const editorInput = useRef<HTMLTextAreaElement>(null);
   const barInput = useRef<HTMLTextAreaElement>(null);
-  const caret = useRef<number>(undefined);
+  const caret = useRef<[start: number, end: number, direction?: "forward" | "backward" | "none"]>(undefined);
   const pointingDrag = useRef(false);
   /** The sheet's row moves this page has followed. */
   const followed = useRef(moves.n);
-  /**
-   * This page's own insert or delete of rows on its way to the file. Rows move here when the file has moved them, so
-   * until the file has answered where they are (`done`), this page has drawn them and the selection is on them
-   * (column `col`), everything done in the grid waits, keys, clicks and menus alike, in one list in the order it was
-   * done (`waitlist`), and nothing is opened, moved or saved. Only the clipboard and a CSV import don't wait: they are
-   * refused with a line. Then each goes through the ordinary handling, one after
-   * each draw, so it meets the selection and the edit the one before it left. A second row move in the list starts
-   * in its turn, and the rest waits for that one. If the file refuses the move, or doesn't answer within ROWS_WAIT,
-   * the list is dropped and a line says so.
-   */
-  const moving = useRef<{ col: number; done?: { row: number; count: number; moves: number; insert: boolean } }>(undefined);
-  const waitlist = useRef<Waiting[]>([]);
-  /** True while one of the list is done: it goes through, where anything else would join the list. */
-  const handling = useRef(false);
-  /** The selection was put on the rows in this draw: the list starts with the next draw, which has it. */
-  const placed = useRef(false);
-  /** The list was dropped with a refused row move: the line that says why says so too. */
-  const dropped = useRef(false);
-  /** The sheet as this page last drew it. */
-  const drawn = useRef(state);
-  drawn.current = state;
-  /** The changes, undos and redos whose answers are still to come, one behind the other. */
-  const turns = useRef<Promise<unknown>>(Promise.resolve());
-  /** An Undo that finds no step follows the latest unanswered change or Undo. */
-  const pendingOutcome = useRef<Outcome>(undefined);
-  /** Each quick Undo takes one unanswered edit or Redo, even if that change is later refused. */
-  const pendingChanges = useRef<Outcome[]>([]);
-  /** Redo takes the latest unanswered Undo that another Redo hasn't taken. */
-  const pendingUndos = useRef<UndoPress[]>([]);
-  /** Only an immediately following Redo can cancel a cell Undo before it starts. */
-  const queuedUndo = useRef<UndoPress>(undefined);
-  const [refusedSteps] = useState(() => new Set<Step>());
-  const waiting = useRef(0);
 
   /** Whether a restart now would lose something. */
   const unsaved = useRef<() => boolean>(undefined);
@@ -419,14 +451,23 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       // when another row moves after, and finds its cell again if the delete is undone.
       const fromEdit = movesSince(moves, e.seen);
       const key = fromEdit && addrAfter(e.key, fromEdit);
-      if (key) setEditing({ ...e, key, seen: moves.n });
+      if (key) followRows(e, fromEdit, key);
     }
     setActive((a) => ({ ...a, r: rowAfter(a.r, since) ?? a.r }));
-    setCorner((a) => ({ ...a, r: rowAfter(a.r, since) ?? a.r }));
+    followCorner((a) => ({ ...a, r: rowAfter(a.r, since) ?? a.r }));
   }, [moves.n]);
 
-  // This page's own row move has arrived: the selection goes to its rows.
-  useLayoutEffect(() => placeMove(), [moves.n]);
+  const { waits, hold, forget, sendRows, sendSort, dropped } = useRowMoves({
+    moves,
+    commands,
+    selectRange,
+    setProblem,
+    redraw,
+    handle: doWaiting,
+    focus: () => {
+      if (!editingRef.current) focusGrid();
+    },
+  });
 
   // An edit that a key or a click opened, or a reference a click put in: the caret goes after the text.
   useLayoutEffect(() => {
@@ -434,9 +475,37 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const input = (editing?.from === "bar" ? barInput : editorInput).current;
     caret.current = undefined;
     if (at === undefined || !input) return;
-    input.setSelectionRange(at, at);
-    if (at === input.value.length) input.scrollTop = input.scrollHeight;
+    input.setSelectionRange(...at);
+    if (at[1] === input.value.length) input.scrollTop = input.scrollHeight;
   }, [editing]);
+
+  /** Moves the open edit `e` to `key`, and its formula's references with the rows moved `since` it was there. */
+  function followRows(e: Editing, since: RowMove[], key: string) {
+    // A composition would end if its field changed under it.
+    if (composition.current || barComposing.current) return setEditing({ ...e, key, seen: moves.n }, true);
+    const typed = typedEdit.current!;
+    const fromTyped = movesSince(moves, typed.seen);
+    // Typed longer ago than moves are kept: from what it shows, which is then the edit to follow from.
+    const [was, from] = fromTyped ? [typed, fromTyped] : [e, since];
+    const input = (e.from === "bar" ? barInput : editorInput).current;
+    const p = e.pointing;
+    const next = typingAfter(e.text, inputAfter(was.text, from), [input?.selectionStart ?? 0, input?.selectionEnd ?? 0, p?.at ?? 0, p ? p.at + p.length : 0]);
+    const [start, stop, at, end] = next.at as [number, number, number, number];
+    if (input && next.text !== e.text) caret.current = [start, stop, input.selectionDirection];
+    // Its cells deleted, it reads #REF! and has no range. The next click still replaces it, and an undo gives its cells back.
+    const g = p && parseRange(next.text.slice(at, end));
+    const first = was.pointing;
+    const anchor = g && first?.g ? { r: first.anchor.r === first.g.r1 ? g.r1 : g.r2, c: first.anchor.c } : p?.anchor;
+    const pointing = p && anchor && { at, length: end - at, g, anchor };
+    setEditing({ ...e, key, seen: moves.n, initial: inputAfter(was.initial, from), text: next.text, pointing }, !!fromTyped);
+  }
+
+  /** The open edit to save: with every reference where its cell is now, also one that waited for the caret or a composition (followRows). */
+  function settled(): Editing | undefined {
+    const e = editingRef.current;
+    const since = e && movesSince(moves, typedEdit.current!.seen);
+    return since ? { ...e, text: inputAfter(typedEdit.current!.text, since), initial: inputAfter(typedEdit.current!.initial, since) } : e;
+  }
 
   /** What holds the grid's focus: its field, or under a finger the grid itself. */
   const gridFocus = () => (pointer.current === "mouse" ? editorInput : scroller).current;
@@ -461,51 +530,21 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const from = extend ? corner : active;
     select({ r: from.r + dr, c: from.c + dc }, extend);
   };
-  const selectRange = (g: Range, scroll = true) => {
+  function selectRange(g: Range, scroll = true) {
     setActive({ r: g.r1, c: g.c1 });
     setCorner({ r: g.r2, c: g.c2 });
     if (scroll) follow.current = { r: g.r1, c: g.c1 };
     tabFrom.current = undefined;
-  };
-
-  /**
-   * Runs `work` once the file has answered everything sent before it, so the undo and redo lists change only by what
-   * the file accepted, in the order it did: a change it refuses leaves both as they were.
-   */
-  function inTurn(outcome: Outcome, work: () => Promise<unknown> | undefined) {
-    pendingOutcome.current = outcome;
-    if (!("cancel" in outcome)) pendingChanges.current.push(outcome);
-    waiting.current++;
-    turns.current = turns.current
-      .then(work)
-      .catch((e: unknown) => {
-        if (saidInPanel.current.has(e as object)) return;
-        setProblem(`${errorText(e)}${dropped.current ? " What you did after it wasn't done." : ""}`);
-        dropped.current = false;
-      })
-      .finally(() => {
-        if (pendingOutcome.current === outcome) pendingOutcome.current = undefined;
-        if (pendingChanges.current[0] === outcome) pendingChanges.current.shift();
-        waiting.current--;
-        redraw();
-      });
-    redraw();
   }
 
-  /** Keeps the step a change sent just now answers, to undo, once the file has accepted it (`sent` is already on its way). */
-  function track(sent: Promise<Step>) {
-    queuedUndo.current = undefined;
-    const change = { accepted: false };
-    sent.catch(() => undefined);
-    inTurn(change, () =>
-      sent.then((step) => {
-        change.accepted = true;
-        undos.current.push(step);
-        if (undos.current.length > UNDO_STEPS) undos.current.shift();
-        redos.current = [];
-      }),
-    );
-  }
+  const [history] = useState(() =>
+    createHistory(redraw, (e) => {
+      if (saidInPanel.current.has(e as object)) return;
+      setProblem(`${errorText(e)}${dropped.current ? " What you did after it wasn't done." : ""}`);
+      dropped.current = false;
+    }),
+  );
+  const { track } = history;
 
   /** Sends a change of cells, kept to undo, and answers what the file does; nothing when no cell changes. */
   function perform(changes: Changes) {
@@ -528,83 +567,16 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     return sent;
   }
 
-  /**
-   * Undo (back) or redo the latest step, in its turn: one command (history.ts), and the step changes lists when the
-   * file has accepted it. Refused, it stays where it is, and the file's sentence says why.
-   */
   function replay(back: boolean) {
     if (!canEdit || hold({ do: "replay", back }) || !commit()) return;
-    const undo: UndoPress | undefined = back ? { cancel: false, accepted: false } : undefined;
-    const outcome: Outcome = undo ?? { accepted: false };
-    // A queued Redo may turn out to have no step. Only its answer tells whether to skip it.
-    const pending = back ? pendingChanges.current.slice() : undefined;
-    const previous = pendingOutcome.current;
-    const pair = back ? undefined : pendingUndos.current.pop();
-    if (pair && pair === queuedUndo.current) pair.cancel = true;
-    queuedUndo.current = undo;
-    inTurn(outcome, () => {
-      if (queuedUndo.current === undo) queuedUndo.current = undefined;
-      const target = pending?.findLast((change) => !change.taken && !change.skipped);
-      if (target) {
-        target.taken = true;
-        if (!target.accepted) return undefined;
-      }
-      if (pair && !pair.accepted) {
-        outcome.accepted = !!pair.cancelled;
-        outcome.skipped = !pair.cancelled;
-        return undefined;
-      }
-      const [from, to] = back ? [undos, redos] : [redos, undos];
-      const step = from.current.at(-1);
-      if (undo?.cancel && step?.kind === "cells") {
-        undo.cancelled = true;
-        return undefined;
-      }
-      const sheet = getState();
-      if (!sheet) return undefined;
-      if (!step) {
-        // Let Redo through after an extra Undo, unless the file refused what it followed.
-        outcome.accepted = previous?.accepted ?? true;
-        outcome.skipped = !back;
-        return undefined;
-      }
-      if (refusedSteps.has(step)) return undefined;
-      const plan = replaying(step, back, sheet);
-      if ("problem" in plan) {
-        // Nothing of the step is left to replay, now or later.
-        from.current.pop();
-        setProblem(plan.problem);
-        return undefined;
-      }
-      if (plan.select) selectRange(plan.select);
-      return plan.run(commands).then(
-        (next) => {
-          from.current = from.current.filter((s) => s !== step);
-          if (next) to.current.push(next);
-          outcome.accepted = true;
-        },
-        (e: unknown) => {
-          // A sort or a row move that the file refuses because of what happened since will be refused every time:
-          // the step goes, so the ones under it can still be reached. Any other refusal may pass, and the step stays.
-          const code = e instanceof StatewireSendError && e.failure.fate === "rejected" ? e.failure.code : undefined;
-          if (step.kind === "cells" || (code !== "changed" && code !== "moved")) {
-            // A press already waiting could drop this step as stale on the updated sheet. Leave it for a fresh press.
-            refusedSteps.add(step);
-            void turns.current.then(() => refusedSteps.delete(step));
-            throw e;
-          }
-          from.current = from.current.filter((s) => s !== step);
-          setProblem(`${errorText(e)} That step is off your ${back ? "undo" : "redo"} list; the ones before it are still there.`);
-        },
-      );
-    });
-    if (undo) {
-      pendingUndos.current.push(undo);
-      // Answers arrive in order. An Undo that Redo hasn't already taken is first in line.
-      void turns.current.then(() => {
-        if (pendingUndos.current[0] === undo) pendingUndos.current.shift();
-      });
-    }
+    const made = selections.current;
+    const show = (g: Range) => {
+      if (selections.current !== made || editingRef.current) return;
+      selectRange(g);
+      // Its own doesn't count, so the next of several presses shows its cells too.
+      selections.current = made;
+    };
+    history.replay(back, { commands, getState, selectRange: show, setProblem });
   }
 
   function activeEdit(from: Editing["from"], text?: string, arrows = false): Editing {
@@ -617,7 +589,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (editingRef.current) return;
     if (!canEdit) return setProblem("You can view this sheet. Its owner and editors change it.");
     openEdit(text, arrows);
-    caret.current = editingRef.current!.text.length;
+    const end = editingRef.current!.text.length;
+    caret.current = [end, end];
     editorInput.current?.focus();
   }
 
@@ -634,8 +607,10 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       if (composition.current) return setComposed(text);
       setComposed(undefined);
       addText(text);
-    } else if (!e) openEdit(text, true);
-    else if (e.from === "cell") setEditing({ ...e, text, pointing: undefined });
+    } else if (!e) {
+      // Firefox tells of a composition that was cancelled once more, after it closed the edit.
+      if (text) openEdit(text, true);
+    } else if (e.from === "cell") setEditing({ ...e, text, pointing: undefined });
   }
 
   /** Text that came whole: into the open edit, or into a new one in the active cell. */
@@ -646,15 +621,16 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     else startEdit(text, true);
   }
 
-  function onCompositionEnd() {
+  /** `text`: what the field has now. In Firefox the input event for the last of it comes only after this. */
+  function onCompositionEnd(text: string) {
     const opened = composition.current?.opened;
     composition.current = undefined;
-    const text = composedRef.current;
-    if (text !== undefined) {
-      setComposed(undefined);
+    if (composedRef.current !== undefined) {
+      // The field is emptied at once, or that event would add the text again.
+      flushSync(() => setComposed(undefined));
       addText(text);
     } // Cancelled: the edit it opened goes too, or leaving the cell would empty it.
-    else if (opened && editingRef.current?.from === "cell" && !editingRef.current.text) setEditing(undefined);
+    else if (opened && editingRef.current?.from === "cell" && !text) setEditing(undefined);
   }
 
   /** Ends a composition before a click moves the selection, as leaving a text box does: its text stays in its cell. */
@@ -678,7 +654,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   /** Ends the edit, saving its text if it has something to write. */
   function commit() {
-    const e = editingRef.current;
+    const e = settled();
     if (!e) return true;
     // Rows that moved while the edit was open took its cell with them.
     const since = movesSince(moves, e.seen);
@@ -725,15 +701,15 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   }
 
   function sort(descending: boolean) {
-    if (hold({ do: "sort", descending }) || !commit()) return;
-    const g = sortArea(cells, sel, active.c)?.g;
+    if (hold({ do: "sort", descending }, true) || !commit()) return;
+    const g = sortArea(cells, sel, active.c, header)?.g;
     if (!g || !canEdit || !Object.keys(sorting(cells, g, active.c, descending)).length) return;
-    track(commands.sort(rangeText(g), colName(active.c), descending, moves.n).then((done): Step => ({ kind: "sort", range: done.range, before: done.before, rows: done.rows, n: done.moves })));
+    track(sendSort(g, active.c, descending));
   }
 
   /** The rows menu: as many rows as are selected, put in above or below them, or those rows deleted. */
   function rowsAt(where: "above" | "below" | "delete") {
-    if (hold({ do: "rows", where })) return;
+    if (hold({ do: "rows", where }, true, sel)) return;
     const n = sel.r2 - sel.r1 + 1;
     if (where === "above") moveRows(sel.r1, n);
     else if (where === "below") moveRows(sel.r2 + 1, n);
@@ -746,81 +722,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const moved = movingRows(cells, at, count);
     if ("problem" in moved) return setProblem(moved.problem);
     if (!Object.keys(moved.changes).length) return;
-    const held: NonNullable<typeof moving.current> = (moving.current = { col: active.c });
-    const late = setTimeout(() => {
-      if (moving.current !== held) return;
-      // The rows may still come: they then move like anybody else's, and the selection with them.
-      moving.current = undefined;
-      if (waitlist.current.splice(0).length) setProblem(`The file hasn't answered for ${ROWS_WAIT / 1000} seconds, so what you did after moving the rows wasn't done. Do it again once the rows have moved.`);
-      redraw();
-    }, ROWS_WAIT);
-    const landed = (insert: boolean) => (done: { row: number; moves: number }) => {
-      clearTimeout(late);
-      held.done = { row: done.row, count: Math.abs(count), moves: done.moves, insert };
-      placeMove();
-    };
-    const refused = (e: unknown) => {
-      clearTimeout(late);
-      // Nothing moved, so what was done meanwhile was meant for rows that aren't there.
-      if (moving.current === held) {
-        moving.current = undefined;
-        dropped.current = waitlist.current.splice(0).length > 0;
-      }
-      redraw();
-      throw e;
-    };
-    track(
-      count > 0
-        ? commands.insertRows(at + 1, count, moves.n).then((done): Step => (landed(true)(done), { kind: "insert", row: done.row, count, n: done.moves }), refused)
-        : commands
-            .deleteRows(at + 1, -count, moves.n)
-            .then((done): Step => (landed(false)(done), { kind: "delete", row: done.row, count: -count, gone: done.gone, mend: done.mend, n: done.moves }), refused),
-    );
+    track(sendRows(at, count, active.c));
   }
-
-  /** Whether what is done in the grid waits for this page's own rows (see `moving`). */
-  const waits = () => !handling.current && (!!moving.current || waitlist.current.length > 0);
-  /** Keeps `w` for when the rows are here, if the grid waits for them: true then, and the caller does nothing now. */
-  function hold(w: Waiting): boolean {
-    if (!waits()) return false;
-    waitlist.current.push(w);
-    return true;
-  }
-
-  /** Puts the selection on this page's own rows once it has drawn them: the rows put in, or the row that came up where rows were deleted. */
-  function placeMove() {
-    const held = moving.current;
-    const sheet = drawn.current;
-    // Only once the page has drawn the rows and followed them with its selection.
-    if (!held?.done || !sheet || sheet.moves.n < held.done.moves || followed.current < held.done.moves) return;
-    moving.current = undefined;
-    const since = movesSince(sheet.moves, held.done.moves) ?? [];
-    const top = held.done.insert ? rowAfter(held.done.row - 1, since) : pointAfter(held.done.row - 1, since);
-    if (top !== undefined) {
-      const r = Math.min(top, MAX_ROWS - 1);
-      selectRange({ r1: r, c1: held.col, r2: held.done.insert ? Math.min(r + held.done.count - 1, MAX_ROWS - 1) : r, c2: held.col });
-    }
-    placed.current = true;
-    redraw();
-  }
-
-  // What waited for the rows: one after each draw.
-  useEffect(() => {
-    if (placed.current) {
-      placed.current = false;
-      return waitlist.current.length ? redraw() : undefined;
-    }
-    if (!waitlist.current.length || moving.current) return;
-    const w = waitlist.current.shift()!;
-    handling.current = true;
-    try {
-      doWaiting(w);
-    } finally {
-      handling.current = false;
-    }
-    if (!waitlist.current.length && !moving.current && !editingRef.current) focusGrid();
-    redraw();
-  });
 
   function doWaiting(w: Waiting) {
     /** The cell that was at `p` when the page had `n` row moves; undefined when its row is gone. */
@@ -839,17 +742,20 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     } else if (w.do === "text") addText(w.text);
     else if (w.do === "press") {
       const p = here(w.p, w.n);
-      if (p) pressCell(p, w.shift);
+      if (!p) return forget(GONE);
+      pressCell(p, w.shift);
       // The button is long up again.
       dragging.current = pointingDrag.current = false;
     } else if (w.do === "tap") {
       const p = here(w.p, w.n);
-      if (p) tapCell(p);
+      if (!p) return forget(GONE);
+      tapCell(p);
     } else if (w.do === "edit") startEdit();
     else if (w.do === "header") {
       const row = w.at.r === undefined ? undefined : here({ r: w.at.r, c: 0 }, w.n);
       if (w.at.r === undefined) headerCell(w.at, w.shift);
-      else if (row) headerCell({ r: row.r }, w.shift);
+      else if (!row) return forget(GONE);
+      else headerCell({ r: row.r }, w.shift);
     } else if (w.do === "goto") {
       // The range as it was named then: its rows where they are now, if they are still together.
       const since = movesSince(moves, w.n);
@@ -870,7 +776,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     return typeof v === "string" ? asText(text) : text;
   }
 
-  /** The selection, as it shows without numbers being tried, onto the clipboard; a cut empties it. */
+  /** Copy the full formatted values, without numbers being tried. A cut empties the selection. */
   function copyOut(e: ClipboardEvent, cut: boolean) {
     if (waits()) {
       // The selection shown is from before the rows moved: neither the clipboard nor the cells are touched.
@@ -891,13 +797,14 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     e.clipboardData.setData("text/plain", text);
     e.clipboardData.setData(COPY_ID, id);
     e.preventDefault();
-    copied.current = { id, g, cells: block, cut: cut && canEdit };
+    copied.current = { id, seen: moves.n, g, cells: block, cut: cut && canEdit };
     if (cut && canEdit) perform(clearing(cells, g));
   }
 
   /**
    * Text from the clipboard into the cells from the selection's top left (one value fills the whole selection). A
-   * copy from this page goes in as its cells, each formula's references moved by as far as it moved (a cut's stay).
+   * copy from this page goes in as its cells, each formula's references moved by as far as it moved. A cut's stay. They
+   * follow the rows inserted and deleted since: all of a cut's, and a copy's fixed with $.
    */
   function pasteIn(e: ClipboardEvent) {
     if (!canEdit) return;
@@ -918,13 +825,15 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         `That's ${h} row${h === 1 ? "" : "s"} by ${w} column${w === 1 ? "" : "s"}: from ${addr(sel.r1, sel.c1)} it runs past the sheet, which ends at row ${MAX_ROWS} and column ${colName(MAX_COLS - 1)}.`,
       );
     }
+    const since = (mine && movesSince(moves, mine.seen)) ?? [];
+    const own = mine?.g.r1 === g.r1 ? mine.g : undefined;
     const changes: Changes = {};
     for (const p of each(g)) {
       const i = (p.r - g.r1) % h;
       const j = (p.c - g.c1) % w;
       if (mine) {
         const from = mine.cells[i]![j];
-        const moved = from && { ...from, input: mine.cut ? from.input : shift(from.input, p.r - (mine.g.r1 + i), p.c - (mine.g.c1 + j)) };
+        const moved = from && { ...from, input: mine.cut ? inputAfter(from.input, since) : shift(copiedAfter(from.input, since, own, mine.g.c1 === g.c1), p.r - (mine.g.r1 + i), p.c - (mine.g.c1 + j)) };
         changes[addr(p.r, p.c)] = asChange(moved);
       } else {
         const field = rows![i]![j];
@@ -943,7 +852,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (waits()) return setProblem("Your rows are still on their way to the file, so the CSV wasn't imported. Import it again in a moment.");
     if (!commit()) return;
     if (file.size > MAX_FILE_BYTES) return setProblem(`That file is ${(file.size / 1e6).toFixed(1)} MB; a sheet takes a CSV of up to ${MAX_FILE_BYTES / 1e6} MB.`);
-    const rows = parseRows(await file.text(), ",");
+    const rows = inputsOf(await textOf(file));
     const h = rows.length;
     const w = rows.reduce((max, row) => Math.max(max, row.length), 0);
     if (!h || !w) return setProblem("That file has no rows.");
@@ -956,7 +865,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const changes: Changes = {};
     rows.forEach((row, i) => {
       for (let j = 0; j < row.length; j++)
-        changes[addr(at.r + i, at.c + j)] = { input: asInput(row[j]!) };
+        changes[addr(at.r + i, at.c + j)] = { input: row[j]! };
     });
     const [problem] = checkChanges(cells, changes).problems;
     if (problem) return setProblem(problem);
@@ -974,7 +883,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         for (let c = 0; c <= u.c2; c++) row.push(exportCellText(r, c));
         rows.push(row);
       }
-    const url = URL.createObjectURL(new Blob([formatRows(rows, ",")], { type: "text/csv" }));
+    // Excel reads a CSV as UTF-8 only where it starts with a byte order mark.
+    const url = URL.createObjectURL(new Blob(["\uFEFF", formatRows(rows, ",")], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = "sheet.csv";
@@ -1206,7 +1116,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   function point(e: Editing, spot: { at: number; length: number }, anchor: Pos, to: Pos) {
     const g = span(anchor, to);
     const ref = rangeText(g);
-    caret.current = spot.at + ref.length;
+    const end = spot.at + ref.length;
+    caret.current = [end, end];
     setEditing({ ...e, text: e.text.slice(0, spot.at) + ref + e.text.slice(spot.at + spot.length), pointing: { at: spot.at, length: ref.length, anchor, g } });
   }
 
@@ -1303,9 +1214,11 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const activeValue = trial.values(activeKey);
   const activeError = activeValue instanceof SheetError ? activeValue : undefined;
   const activeFormat: Format | "auto" = activeCell?.format ?? "auto";
-  const toSort = sortArea(cells, sel, active.c);
+  const toSort = sortArea(cells, sel, active.c, header);
   /** The rows selected, which the rows menu inserts as many of. */
   const picked = sel.r2 - sel.r1 + 1;
+  /** The cells with something in them, all of which go with every row: also those outside a column that is selected. */
+  const filled = picked === MAX_ROWS ? Object.values(cells).filter((cell) => cell.input).length : 0;
   const tryButton = <IconButton icon={SlidersHorizontalIcon} label="Try numbers" on={!!trial.trying} onClick={tryNumbers} />;
   /** What the grid's field holds: nothing, and it is unseen, until text comes. */
   const fieldText = composed ?? (editing?.from === "cell" ? editing.text : "");
@@ -1337,8 +1250,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         left={
           canEdit && (
             <div className="pill">
-              <IconButton icon={Undo02Icon} label="Undo" shortcut="mod+z" disabled={!undos.current.length && !waiting.current} onClick={() => (replay(true), focusGrid())} />
-              <IconButton icon={Redo02Icon} label="Redo" shortcut="mod+shift+z" disabled={!redos.current.length && !waiting.current} onClick={() => (replay(false), focusGrid())} />
+              <IconButton icon={Undo02Icon} label="Undo" shortcut="mod+z" disabled={!history.canUndo} onClick={() => (replay(true), focusGrid())} />
+              <IconButton icon={Redo02Icon} label="Redo" shortcut="mod+shift+z" disabled={!history.canRedo} onClick={() => (replay(false), focusGrid())} />
             </div>
           )
         }
@@ -1375,16 +1288,22 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                   </button>
                 }
               >
-                <div className="menu-label">{rowsText(sel)}</div>
+                <div className="menu-label">{rowsText(sel)}{picked === MAX_ROWS && ", the whole sheet"}</div>
                 <Item icon={InsertRowUpIcon} disabled={picked === MAX_ROWS} onSelect={() => rowsAt("above")}>
                   Insert {picked === 1 ? "a row" : `${picked} rows`} above
                 </Item>
                 <Item icon={InsertRowDownIcon} disabled={sel.r2 + picked >= MAX_ROWS} onSelect={() => rowsAt("below")}>
                   Insert {picked === 1 ? "a row" : `${picked} rows`} below
                 </Item>
-                <Item icon={DeleteRowIcon} onSelect={() => rowsAt("delete")}>
-                  Delete {picked === 1 ? "this row" : "these rows"}
-                </Item>
+                {picked === MAX_ROWS ? (
+                  <Item icon={DeleteRowIcon} danger disabled={!filled} end={filled === 1 ? "1 cell" : `${filled} cells`} onSelect={() => rowsAt("delete")}>
+                    Delete everything
+                  </Item>
+                ) : (
+                  <Item icon={DeleteRowIcon} onSelect={() => rowsAt("delete")}>
+                    Delete {picked === 1 ? "this row" : "these rows"}
+                  </Item>
+                )}
               </Menu>
               <Menu
                 tip="Sort"
@@ -1397,13 +1316,18 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                   </button>
                 }
               >
-                <div className="menu-label">{toSort ? sortLabel(toSort.g, toSort.totals, active.c) : "Nothing to sort under row 1 yet"}</div>
+                <div className="menu-label">{toSort ? sortLabel(toSort.g, toSort.totals, active.c) : header ? "Nothing to sort under row 1 yet" : "Nothing to sort yet"}</div>
                 <Item disabled={!toSort} onSelect={() => sort(false)}>
                   A to Z, smallest first
                 </Item>
                 <Item disabled={!toSort} onSelect={() => sort(true)}>
                   Z to A, largest first
                 </Item>
+                {!picksRows(sel) && (
+                  <Item checked={header} keepOpen onSelect={() => setHeader(!header)}>
+                    Row 1 is a header
+                  </Item>
+                )}
               </Menu>
             </div>
           ) : (
@@ -1463,6 +1387,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             ref={barInput}
             onChange={(e) => setEditing({ ...(editingRef.current ?? activeEdit("bar")), text: e.target.value, pointing: undefined })}
             onKeyDown={(e) => composes(e) || editKey(e)}
+            onCompositionStart={() => (barComposing.current = true)}
+            onCompositionEnd={() => (barComposing.current = false)}
             onBlur={() => editingRef.current?.from === "bar" && commit()}
           />
         </div>
@@ -1483,7 +1409,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
           if (!p) return;
           const pointing = pointingDrag.current ? editingRef.current?.pointing : undefined;
           if (pointing) {
-            if (rangeText(span(pointing.anchor, p)) !== rangeText(pointing.g)) point(editingRef.current!, pointing, pointing.anchor, p);
+            if (!pointing.g || rangeText(span(pointing.anchor, p)) !== rangeText(pointing.g)) point(editingRef.current!, pointing, pointing.anchor, p);
           } else if (dragging.current && (p.r !== corner.r || p.c !== corner.c)) setCorner(p);
         }}
         onClick={onClick}
@@ -1511,7 +1437,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                 ))}
               </tr>
             </thead>
-            <Rows first={first} last={last} cells={trial.cells} values={trial.values} on={rowsOn} />
+            <Rows first={first} last={last} cells={trial.cells} values={trial.values} lefts={lefts} on={rowsOn} />
           </table>
           {(sel.r1 !== sel.r2 || sel.c1 !== sel.c2) && <div className="sheet-sel" style={rectOf(sel)} />}
           <div className="sheet-active" style={rectOf({ r1: active.r, c1: active.c, r2: active.r, c2: active.c })} />
@@ -1519,7 +1445,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             const p = parseAddr(trial.here(num) ?? "");
             return p && <div key={num.id} className="sheet-try" style={rectOf(span(p, p))} />;
           })}
-          {editing?.pointing && <div className="sheet-point" style={rectOf(editing.pointing.g)} />}
+          {editing?.pointing?.g && <div className="sheet-point" style={rectOf(editing.pointing.g)} />}
           <textarea
             rows={1}
             wrap="off"
@@ -1533,7 +1459,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             ref={editorInput}
             onChange={(e) => onFieldText(e.target.value)}
             onCompositionStart={() => (composition.current = { opened: !editingRef.current })}
-            onCompositionEnd={onCompositionEnd}
+            onCompositionEnd={(e) => onCompositionEnd(e.currentTarget.value)}
             onBlur={() => editingRef.current?.from === "cell" && commit()}
           />
         </div>

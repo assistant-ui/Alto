@@ -5,14 +5,16 @@ import { customLimitText } from "alto-ui/app-info/says";
 import { copyText } from "alto-ui/clipboard";
 import { errorText } from "alto-ui/error-text";
 import { canRename as canRenameFile, goesForGood, isDraft, pathTo } from "alto-ui/files";
-import { folderPicture } from "alto-ui/folder";
+import { folderChange, folderPicture } from "alto-ui/folder";
 import { Icon } from "alto-ui/kit";
+import { named } from "alto-ui/named";
+import { typedDollars } from "alto-ui/typed-number";
 import { useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { type Ask } from "./asking";
 import { placeIcon, type Browse } from "./browse-context";
-import { addsLocations, appsOf, backTo, dropWord, dropWordOf, folderId, going, holderOf, items, keepsLooks, moveTargets, opensInTrash, samePlace, sharedTargets, withPin, type Entry, type FileEntry, type Host, type Made, type Place } from "./files";
+import { addsLocations, appsOf, backTo, dropWord, dropWordOf, folderId, holderOf, items, keepsLooks, moveTargets, opensInTrash, samePlace, sharedTargets, withPin, type Entry, type FileEntry, type Host, type Made, type Place } from "./files";
 import { type Dragged } from "./pane";
-import { cancelled, each, type Say } from "./use-browse-index";
+import { cancelled, each, leaving, type Say } from "./use-browse-index";
 
 let asked = 0;
 
@@ -21,6 +23,8 @@ export function useBrowseActions({
   trash,
   place,
   selected,
+  marked,
+  setMarked,
   query,
   keeps,
   takes,
@@ -41,6 +45,8 @@ export function useBrowseActions({
   trash: TrashedFile[];
   place: Place;
   selected: string;
+  marked: string[];
+  setMarked: Dispatch<SetStateAction<string[]>>;
   query: string;
   keeps: Host | undefined;
   takes: Host | undefined;
@@ -60,15 +66,19 @@ export function useBrowseActions({
   const [ask, setAsk] = useState<Ask>();
 
   /** What is on the page once something awaited is done. */
-  const now = useRef({ place, selected, query });
-  now.current = { place, selected, query };
+  const now = useRef({ place, selected, query, ask });
+  now.current = { place, selected, query, ask };
 
   const canRename = (entry: Entry) => !!index && (entry.kind === "folder" || (entry.kind === "file" && canRenameFile(index, entry.file)));
-  const asks = (a: Ask extends infer A ? (A extends Ask ? Omit<A, "n"> : never) : never) => setAsk({ ...a, n: ++asked } as Ask);
+  const asks = (a: Ask extends infer A ? (A extends Ask ? Omit<A, "n"> : never) : never) => (setAsk({ ...a, n: ++asked } as Ask), asked);
 
   /** Asks before these go for good (`all`: with Empty Trash). Only as they were shown: one put back and deleted again meanwhile stays. */
   const askForever = (files: TrashedFile[], failing: string, all = false) =>
     asks({ kind: "confirm", ...goesForGood(files, all), done: () => run(() => outOfTrash(files, () => alto.files.emptyTrash(files)), failing) });
+
+  /** For `each`, of what is selected, which is several things though the action may be for one of them: where only some were done, the rest alone stay selected. */
+  const leaves = <T,>(idOf: (one: T) => string) => (undone: T[]) => setMarked(leaving(marked, undone.map(idOf)));
+  const fileId = (f: IndexedFile) => `file:${f.key}`;
 
   /** Files that went from here: out of the list and the panel now, though their host may be a while listing the rest again. */
   function went(keys: string[]) {
@@ -99,10 +109,11 @@ export function useBrowseActions({
       const stayed: string[] = [];
       const missing: string[] = [];
       let first: unknown;
+      let name: string | undefined;
       for (const t of files) {
         made.current.ids.push(`file:${t.key}`);
         try {
-          await outOfTrash([t], () => alto.files.restore(t.key));
+          await outOfTrash([t], async () => (name = await alto.files.restore(t.key)));
         } catch (e) {
           if (files.length === 1) throw e;
           // Put back, or deleted for good, in another window since Trash was read.
@@ -110,9 +121,9 @@ export function useBrowseActions({
           else stayed.push(t.title), (first ??= e);
         }
       }
-      if (stayed.length) throw new Error(`Still in Trash: ${stayed.join(", ")}. ${errorText(first)}`);
+      if (stayed.length) throw new Error(`Still in Trash: ${named(stayed)}. ${errorText(first)}`);
       const back = files.length - missing.length;
-      say([back && (files.length > 1 ? `Put ${items(back)} back.` : `Put ${files[0]!.title} back.`), missing.length && `Not in Trash any more: ${missing.join(", ")}.`].filter(Boolean).join(" "));
+      say([back && (files.length > 1 ? `Put ${items(back)} back.` : `Put ${files[0]!.title} back${name && name !== files[0]!.title ? ` as ${name}` : ""}.`), missing.length && `Not in Trash any more: ${named(missing)}.`].filter(Boolean).join(" "));
     }, files.length > 1 ? "Couldn't put them all back." : `Couldn't put ${files[0]!.title} back.`);
 
   const moveTo: Browse["moveTo"] = (entry, to) => {
@@ -154,14 +165,18 @@ export function useBrowseActions({
         field: had ? { kind: "folder", look: had } : { kind: "plain" },
         action: had ? "Save" : "Rename",
         done: async (name, look = {}) => {
-          if (name === was && (look.color ?? "") === (had?.color ?? "") && (look.icon ?? "") === (had?.icon ?? "")) return undefined;
+          const change = folderChange({ name: was, ...had }, { name, ...look });
+          if (!Object.keys(change).length) return undefined;
           try {
             if (entry.kind === "file") await alto.files.rename(entry.file.key, name, { from: was });
-            else if (entry.kind === "folder") await alto.files.folders.rename(entry.folder.host, entry.folder.id, name, look);
+            // Without a name, which the SDK's type doesn't allow for, the folder keeps the one it has.
+            else if (entry.kind === "folder") await alto.files.folders.rename(entry.folder.host, entry.folder.id, change.name!, change);
           } catch (e) {
             return errorText(e);
+          } finally {
+            // Also when it failed: without an answer the new name may be in.
+            void load();
           }
-          void load();
           return undefined;
         },
       });
@@ -215,7 +230,7 @@ export function useBrowseActions({
         // In folders of their own, where the first one is is a choice too, as for a draft.
         draft: at.size > 1 || entries.some((e) => e.kind === "file" && isDraft(e.file)),
         targets: targetsWith(to.host, to.targets),
-        done: (folder) => void moveInto(going(index, entries.flatMap(carriedOf), to.host, folder), to.host, folder),
+        done: (folder) => void moveInto(entries.flatMap(carriedOf), to.host, folder),
       });
     },
     removeAll(entries: Entry[]) {
@@ -230,19 +245,21 @@ export function useBrowseActions({
       const gone = async () => {
         // Alto asks once for them all; folders after what may be in them, as for one that isn't empty then Alto asks again.
         let still: unknown[] = [];
+        // What became of those that didn't go, then of the folders, in Alto's words: they say what is known of each.
+        const whys: string[] = [];
         if (keys.length)
           await alto.files.openInApp(`drop:${JSON.stringify(keys)}`).catch((e: unknown) => {
             // Some couldn't be: the others went all the same, and the folders are still to go.
             const left = e instanceof CloudError ? e.details.still : undefined;
             if (!Array.isArray(left)) throw e;
             still = left;
+            whys.push(errorText(e));
           });
         went(keys.filter((key) => !still.includes(key)));
         dropTabs((t) => entries.some((e) => e.kind === "app" && e.app.did === t.file.app.did));
-        if (!still.length) return each(folders, (d) => alto.files.folders.delete(d.host, d.id));
-        const stay = entries.flatMap((e) => (e.kind === "file" && still.includes(e.file.key) ? [e.name] : []));
-        for (const d of folders) await alto.files.folders.delete(d.host, d.id).catch(() => stay.push(d.name));
-        throw new Error(`Still there: ${stay.join(", ")}.`);
+        if (!still.length) return each(folders, (d) => d.name, (d) => alto.files.folders.delete(d.host, d.id));
+        for (const d of folders) await alto.files.folders.delete(d.host, d.id).catch((e: unknown) => whys.push(cancelled(e) ? `${d.name} stays.` : `${d.name}: ${errorText(e)}`));
+        throw new Error(whys.join(" "));
       };
       void run(gone, failing);
     },
@@ -251,20 +268,20 @@ export function useBrowseActions({
     emptyTrash: () => askForever(trash, "Couldn't empty Trash.", true),
     homeAll: (entries: Entry[], on: boolean) =>
       void run(async () => {
-        await each(entries, (e) => {
+        await each(entries, (e) => e.name, (e) => {
           if (e.kind === "app") return alto.files.openInApp(`${on ? "app-on-home" : "app-off-home"}:${e.app.key}`);
           if (e.kind === "file") return on ? alto.files.addToHome(e.file.key) : alto.files.openInApp(`off-home:file:${e.file.key}`);
           if (e.kind === "folder") return on ? alto.files.folders.addToHome(e.folder.host, e.folder.id) : alto.files.openInApp(`off-home:folder:${e.folder.host}:${e.folder.id}`);
-        });
+        }, leaves((e) => e.id));
         say(on ? `${items(entries.length)} on Home.` : `${items(entries.length)} removed from Home.`);
       }, `Couldn't ${on ? "add" : "remove"} them all.`),
     forkAll: (files: IndexedFile[]) =>
-      void run(async () => {
-        await each(files, async (f) => void made.current.copies.push({ did: f.app.did, title: await alto.files.fork(f.key, { from: f.title }) }));
+      run(async () => {
+        await each(files, (f) => f.title, async (f) => void made.current.copies.push({ did: f.app.did, title: await alto.files.fork(f.key, { from: f.title }) }), leaves(fileId));
         say(`Duplicated ${items(files.length)}.`);
       }, "Couldn't duplicate them all."),
     // Alto says that each is under way, and how it ended.
-    downloadAll: (files: IndexedFile[]) => askExport(files, () => run(() => each(files, (f) => alto.files.openInApp(`download:${f.key}`)), "Couldn't export them all.")),
+    downloadAll: (files: IndexedFile[]) => askExport(files, () => run(() => each(files, (f) => f.title, (f) => alto.files.openInApp(`download:${f.key}`), leaves(fileId)), "Couldn't export them all.")),
     copyLinks(files: IndexedFile[]) {
       // Their addresses now, as for one (copyLink).
       const urls = files.flatMap(({ key }) => index?.files.find((f) => f.key === key)?.url ?? []);
@@ -315,7 +332,7 @@ export function useBrowseActions({
         // On a page that wouldn't show it, it says where it goes, and goes there.
         const there: Place = { at: "folder", host: keeps.id, folder: folderOn(keeps) };
         const here = place.at === "library" || samePlace(place, there);
-        asks({
+        const n = asks({
           kind: "name",
           title: here ? "New folder" : `New folder on ${keeps.label}`,
           value: "Untitled folder",
@@ -326,7 +343,7 @@ export function useBrowseActions({
               const { id } = await alto.files.folders.create(keeps.id, name, there.folder, look);
               made.current.ids.push(folderId(keeps.id, id));
               await load();
-              go(here ? place : there, folderId(keeps.id, id));
+              if (now.current.ask?.n === n) go(here ? place : there, folderId(keeps.id, id));
             } catch (e) {
               return errorText(e);
             }
@@ -361,7 +378,7 @@ export function useBrowseActions({
         value,
         field: { kind: "dollars", about: customLimitText(app.name), placeholder: "10" },
         action: "Set limit",
-        done: (dollars) => done(Number(dollars.replace(/[$,\s]/g, ""))).then(() => undefined, errorText),
+        done: (dollars) => done(typedDollars(dollars)).then(() => undefined, errorText),
       })) satisfies Browse["askLimit"],
     newApp: () => void alto.files.openInApp("app:new").catch((e: unknown) => say(`Couldn't start a new app. ${errorText(e)}`, true)),
     // The shell goes to that server's sign-in, and comes back here with it added.
@@ -386,5 +403,5 @@ export function useBrowseActions({
         : undefined,
   };
 
-  return { ask, closeAsk: () => setAsk(undefined), actions };
+  return { ask, closeAsk: () => setAsk((now) => (now === ask ? undefined : now)), actions };
 }

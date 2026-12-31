@@ -57,7 +57,7 @@ export function Result({ snapshot, changed, check }: { snapshot: Snapshot; chang
     <button
       type="button"
       className="muted-btn"
-      onClick={() => download(title + (plain ? ".txt" : ".md"), text, plain ? "text/plain" : "text/markdown")}
+      onClick={() => download(title, plain ? ".txt" : ".md", text, plain ? "text/plain" : "text/markdown")}
     >
       <Icon name={FileDownloadIcon} />
       {plain ? "Download .txt" : "Download .md"}

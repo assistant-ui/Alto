@@ -125,7 +125,13 @@ export async function noteShown(id: string, did: string): Promise<void> {
   invalidateAppsCache();
 }
 
-/** Merges fields into a stored app, leaving the bundle as it is. */
+/** The record's lists that several tabs, or one after waiting, each add to and take from. */
+type Lists = "keepsUnsent" | "publishedAs" | "movedFrom";
+/**
+ * Merges fields into app `id`'s stored record, leaving the bundle as it is. A list (Lists) is given as what to make of the
+ * stored one: it runs inside the write, so what another tab or an earlier call put there meanwhile stays. A list read
+ * before and written back whole would take that out.
+ */
 export async function updateApp(
   id: string,
   patch: Partial<
@@ -143,22 +149,23 @@ export async function updateApp(
       | "trust"
       | "runsOn"
       | "moving"
-      | "movedFrom"
       | "fromLink"
       | "brought"
-      | "publishedAs"
       | "publishing"
       | "signedHere"
       | "provenance"
     >
-  > & { updates?: Partial<UpdateState> },
+  > & { [K in Lists]?: (stored: InstalledApp[K], app: InstalledApp) => InstalledApp[K] } & { updates?: Partial<UpdateState> },
   { notify = false, when }: { notify?: boolean; when?: (app: InstalledApp) => boolean } = {},
 ): Promise<void> {
   const s = await store("readwrite");
   const app = (await req(s.get(id))) as InstalledApp | undefined;
   if (!app || (when && !when(app))) return;
-  const { updates, ...rest } = patch;
+  const { updates, keepsUnsent, publishedAs, movedFrom, ...rest } = patch;
   const next: InstalledApp = { ...app, ...rest };
+  if (keepsUnsent) next.keepsUnsent = keepsUnsent(app.keepsUnsent, app);
+  if (publishedAs) next.publishedAs = publishedAs(app.publishedAs, app);
+  if (movedFrom) next.movedFrom = movedFrom(app.movedFrom, app);
   // Update state merges one level deep, in the same transaction.
   if (updates) next.updates = { ...app.updates, ...updates };
   await committed(s.put(next));

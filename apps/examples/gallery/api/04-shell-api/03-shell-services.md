@@ -79,7 +79,7 @@ An `AiError` carries the `code` and `message` of `AiErrorData`. Known `AiErrorCo
 
 The page reserves an estimate before starting a call. It may reduce the output allowance or decline the call. Even an interrupted call can cost money. The browser estimate can differ from the provider’s bill.
 
-By default the page stores usage in localStorage with an in-memory fallback. A custom `SpendStore` implements **synchronous** `get()` (string or `null`) and `set(value)` (store the string unchanged). Reuse the store across embeds that should share the estimate. Apply the actual account limits on your server.
+By default the page stores usage in localStorage with an in-memory fallback. A custom `SpendStore` implements **synchronous** `get()` (string or `null`) and `set(value)` (store the string unchanged). When `set` throws, the page counts what wasn’t stored and stores it with a later `set`. Reuse the store across embeds that should share the estimate. Apply the actual account limits on your server.
 
 ## Error reports
 

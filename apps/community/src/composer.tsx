@@ -1,17 +1,17 @@
 import { ArrowUp02Icon, Attachment01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
-import { IconButton, TooLong } from "alto-ui/kit";
+import { IconButton, pastedFiles, TooLong } from "alto-ui/kit";
 import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
-import { LIMITS, type Message } from "../shared/community";
+import { LIMITS } from "../shared/community";
 import { UploadTray, type Upload } from "./files";
 import { useMentionPicker, type Mentionable } from "./mentions";
-import { draftOf, setDraft } from "./unsent";
+import { draftOf, replyOf, setDraft, setReply, type Answered } from "./unsent";
 
 /** What a stream is to the view: its id, what it is called, and what its empty composer says. `slow`: its channel's slow mode, by the channel. */
 export type Place = { id: string; label: string; hint: string; slow: { channel: string; seconds: number } };
 
 /** A message on its way: shown at once, under its stream's newest, until the file has it. */
-export type Pending = { id: string; channel: string; thread?: string; text: string; replyTo?: string; files?: Upload[]; at: number; status: "sending" | "sent" | "failed" };
+export type Pending = { id: string; channel: string; thread?: string; text: string; replyTo?: Answered; files?: Upload[]; at: number; status: "sending" | "sent" | "failed" };
 
 /** A message's words being changed: Enter saves, Escape leaves them. `blank`: they may all go, as its files stay. */
 export function EditField({ text, blank, onTyped, onSave, onCancel }: { text: string; blank: boolean; /** What is in the box, once it isn't the message's own words; undefined as it is saved or cancelled. */ onTyped: (text: string | undefined) => void; onSave: (text: string) => Promise<void>; onCancel: () => void }) {
@@ -58,10 +58,10 @@ function useSlow(channel: string, slow: number): number {
   return left;
 }
 
-/** Puts a message's words back in its stream's composer, before what was typed since. It never went, so slow mode doesn't count it. */
+/** Puts a message's words back in its stream's composer, before what was typed since: a reply still, to what those answer if they do. It never went, so slow mode doesn't count it. */
 export function putBack(p: Pending) {
   const stream = p.thread ?? p.channel;
-  setDraft(stream, [p.text, draftOf(stream)].filter(Boolean).join("\n"));
+  setDraft(stream, [p.text, draftOf(stream)].filter(Boolean).join("\n"), replyOf(stream) ?? p.replyTo);
   sentAt.delete(p.channel);
 }
 
@@ -69,7 +69,7 @@ export function Composer({ place, returned, mentionable, replying, replyName, re
   place: Place;
   returned: number;
   mentionable: Mentionable[];
-  replying?: Message;
+  replying?: Answered;
   replyName: string;
   /** The name of the agent it answers, which hears of it only if it is mentioned: so the reply starts with that. */
   replyAgent?: string;
@@ -94,15 +94,22 @@ export function Composer({ place, returned, mentionable, replying, replyName, re
   const { length } = [...text];
   const long = length > LIMITS.chars;
   const ready = !uploading && !long && !wait && (!!text.trim() || uploads.length > 0);
+  /** What the draft answers. With neither words nor files there is no draft, and another window's stays as it is. */
+  const to = text || uploads.length ? replying : undefined;
   /** The draft as the box last read or kept it: only a change is kept. The box is there before it is known whose the kept ones are. */
-  const same = useRef(text);
+  const same = useRef({ text, to: to?.id });
   useEffect(() => {
-    if (text === same.current) return;
-    same.current = text;
-    setDraft(place.id, text);
-  }, [place.id, text]);
+    const was = same.current;
+    same.current = { text, to: to?.id };
+    if (text !== was.text) setDraft(place.id, text, to);
+    else if (to?.id !== was.to) setReply(place.id, to);
+  }, [place.id, text, to?.id]);
   // A message put back is in the draft by now.
-  useEffect(() => setText((same.current = draftOf(place.id))), [returned]);
+  useEffect(() => {
+    setText((same.current.text = draftOf(place.id)));
+    // Gone with a sign-out: what they answered goes along.
+    if (text && !same.current.text) onCancelReply();
+  }, [returned]);
   useEffect(() => {
     if (!replying) return;
     box.current?.focus();
@@ -123,12 +130,12 @@ export function Composer({ place, returned, mentionable, replying, replyName, re
     if (escapes(e) && replying) (e.preventDefault(), onCancelReply());
     if (e.key === "Enter" && !e.shiftKey && !composing(e) && !commitFirst(e)) (e.preventDefault(), send());
   };
-  /** A pasted screenshot or file. A copy from a document or a sheet brings its words and a picture of them: the words go in. */
+  /** A pasted screenshot or file. */
   const onPaste = (e: ClipboardEvent) => {
-    const { files, types } = e.clipboardData;
-    if (!files.length || (types.includes("text/html") && types.includes("text/plain"))) return;
+    const files = pastedFiles(e);
+    if (!files.length) return;
     e.preventDefault();
-    onAttach([...files]);
+    onAttach(files);
   };
   return (
     <form className="composer" aria-label="Write" onSubmit={(e) => (e.preventDefault(), send())}>

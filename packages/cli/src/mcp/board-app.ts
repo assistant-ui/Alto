@@ -24,6 +24,7 @@ import { runSpan, spanToolNames, type McpFile, type Span, type SpanOptions } fro
 import { movedEndingRefusal } from "../moved-ending.ts";
 import { sessionName } from "../session.ts";
 import { textFromStdin } from "../stdin-text.ts";
+import { shellFlag, shellWord } from "../shell.ts";
 import { signedFileHash } from "../trust.ts";
 import { CLI_VERSION } from "../update.ts";
 import { WorkspaceClient } from "../workspace.ts";
@@ -66,7 +67,7 @@ async function intoSession(file: McpFile & { name?: string }, result: { _meta?: 
       const client = new WorkspaceClient(workspace, identityOf());
       if (!named) {
         const r = await client.sessionCommand("session.join", { keys: [key] });
-        if (r.session) io.err(`${key} is in your owner's current session ${sessionName(r.session)} (alto board session detach ${key} --session ${r.session.id} takes it out).`);
+        if (r.session) io.err(`${key} is in your owner's current session ${sessionName(r.session)} (alto board session detach ${shellWord(key)} ${shellFlag("session", r.session.id)} takes it out).`);
         continue;
       }
       const session = (await client.session(named)).session;
@@ -75,7 +76,7 @@ async function intoSession(file: McpFile & { name?: string }, result: { _meta?: 
         continue;
       }
       await client.sessionCommand("session.attach", { keys: [key], session: named });
-      io.err(`${key} is attached to the session ${sessionName(session)} (alto board session detach ${key} --session ${named} takes it out).`);
+      io.err(`${key} is attached to the session ${sessionName(session)} (alto board session detach ${shellWord(key)} ${shellFlag("session", named)} takes it out).`);
     } catch {
       // No workspace reachable: the task is filed all the same.
     }
@@ -94,14 +95,14 @@ const OPTIONS: SpanOptions = { caller: { name: "alto-cli", version: CLI_VERSION 
 
 /**
  * Whether a command line is the module's whatever the Board's files serve: one of its own commands (LOCAL: hook,
- * stream, session, thread, reply, …; but `attachment get`, a tool now), `add --message` (addFromSession), help.
+ * stream, session, thread, reply, …; but `attachment get`, a tool now, without --temp), `add --message` (addFromSession), help.
  * Told from the words alone, so those commands never touch the network to be routed.
  */
 function moduleOnly(argv: readonly string[]): boolean {
   const [first, second] = argv;
   if (first === "help") return true;
   if (!first || first.startsWith("-")) return false;
-  if (LOCAL.has(first)) return !(first === "attachment" && second === "get");
+  if (LOCAL.has(first)) return !(first === "attachment" && second === "get") || argv.includes("--temp");
   return first === "add" && argv.some((a) => a === "--message" || a.startsWith("--message="));
 }
 

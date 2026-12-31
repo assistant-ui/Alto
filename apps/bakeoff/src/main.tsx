@@ -61,6 +61,18 @@ function Runs({ client, runs, canEdit }: { client: Client; runs: Run[]; canEdit:
   );
 }
 
+/** No run has this id. What was typed into its Run again before somebody removed it is still here, for a new run. */
+function Gone({ client, id, canEdit }: { client: Client; id: number; canEdit: boolean }) {
+  const [kept] = useState(() => hasDraft(id));
+  const again = kept && canEdit;
+  return (
+    <>
+      <p className="py-10 text-center text-muted-foreground">{again ? "This run was removed. What you wrote is still here, for a new run." : "No such run."}</p>
+      {again && <NewRun client={client} gone={id} />}
+    </>
+  );
+}
+
 function Bakeoff({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const statewire = useStatewire<State | undefined, Commands>({ transport });
@@ -122,7 +134,7 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
         ) : run ? (
           <RunPage client={client} worker={worker} run={run} runs={runs} output={!!place.output} picked={place.base} again={again && canEdit} canEdit={canEdit} problem={problem} />
         ) : (
-          <p className="py-10 text-center text-muted-foreground">No such run.</p>
+          <Gone key={`${turn} ${place.run}`} client={client} id={place.run} canEdit={canEdit} />
         )}
       </main>
     </>

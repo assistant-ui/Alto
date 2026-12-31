@@ -16,18 +16,22 @@
 // answers the whole file to each read: it works, slowly, and nothing is
 // stored whole.
 //
-// A host page that is itself framed (an Alto app's page, or a site inside
-// another) runs the app the same way,
-// and answers none of its asks: alto:ai and alto:permission go up to this page's
-// own parent as this page's, so Alto asks the person and meters the spend.
+// When an Alto app's own page embeds another app, its AI calls and asks for AI
+// permission go up to this page's parent as this page's own, so Alto asks the
+// person and meters the spend.
 //
 // Booting it is the loader's (the bundle read, the direct open, trust, the build pin, the reveal at
 // first paint); what is here is the embed's half, its answers to the app:
 //   app  -> host  alto:ai [port], alto:permission { id, cap, request? }, alto:log …
 //   app  -> host  alto:hello   answered with the app and `site: true` (no file, no shell chrome), and where the
 //                 host's DBAT broker is with `unstable_dbat`
+//   app  -> host  alto:data   listening for changes to the data in the hello
+//   host -> app   alto:data { data }   the whole value again
+//   app  -> host  alto:embed-size { height }   the height of the page's content
 //   app  -> host  alto:error-report { report }   filed to `forwardErrors`, when set
 //   app  -> host  alto:open-settings, alto:voice
+//   app  -> host  alto:open-external { id, url }   nested, passed up as this page's own
+//   With unstable_network: "none" (sealed.ts) the app runs on a sealed address, and alto:open-external is refused.
 //   app  -> host  alto:experimental-site   what the site offers of its own (tools.ts)
 //   host -> frame alto:pinch-in { x, y, deltaY, deltaMode }  a trackpad pinch
 //                 Chrome gave this page instead of the app (forwardFramePinch)
@@ -39,8 +43,11 @@ import { aiBudget, browserSpendStore, pageSpendLimit, serveAiPort, type AiServic
 import type { SpendLimit } from "../../ai/src/limits.ts";
 import { errorFiler, type ErrorDest, type ErrorReport } from "../../protocol/src/error-reports.ts";
 import { withKeepalive } from "../../protocol/src/keepalive.ts";
-import { brokerHello, type DbatBroker } from "./dbat.ts";
+import { postToShell } from "../../protocol/src/shell-requests.ts";
+import { brokerHello, type BrokerHello, type DbatBroker } from "./dbat.ts";
 import { serveTools, type Tools } from "./tools.ts";
+import { reloadUnlessSecretGoes } from "./sandbox-frame.ts";
+import { externalUrl } from "./external-link.ts";
 
 export { loadBundle, type EmbeddedApp, type LoadedBundle, type RemoteSrc } from "./loader.ts";
 export { DEFAULT_SANDBOX, EmbedError, keepSalt, type KeepSaltOptions, type StageOptions, type TrustStore } from "./copies.ts";
@@ -81,6 +88,11 @@ export interface EmbedOptions {
    */
   src: string | URL | ArrayBuffer | Uint8Array | RemoteSrc;
   /**
+   * Experimental. JSON for the app (alto.onData), at most 64 KB in UTF-8. Each change replaces the whole value.
+   * embedApp and update throw a TypeError if it can't be written as JSON, a RangeError if it's too large.
+   */
+  data?: unknown;
+  /**
    * The signed bundle's DID, if you know it: only a bundle signed as this DID runs (one that isn't fails with
    * "wrong-app"), and a cold visit starts the sandbox boot page at once, beside the bundle read.
    */
@@ -92,6 +104,16 @@ export interface EmbedOptions {
    * page new, empty copies. Not for an app from a URL. Off by default.
    */
   salt?: string;
+  /**
+   * Experimental. "none": the app reaches no server, only this page, through what `services` offers it. Chrome 159 and later hold it to that
+   * (by Connection-Allowlist; Edge has the same engine, not tested). In a browser that can't, the app doesn't open and `onError` gets
+   * "network-not-limited" (or "network-not-checked", where a look at the browser didn't come off: offline, say); embed it without this
+   * option to run it there all the same. It runs on an address of its own, with
+   * storage apart from the same app without the limit, and apart for each copy open at once. It opens no links or windows and has
+   * no microphone, and an app from a URL can't be opened so. What your own tools, `forwardErrors` and onLog pass on is
+   * yours to see to, and other frames on your page can take messages from it. Missing: the app may reach any server.
+   */
+  unstable_network?: "none";
   services?: Services;
   permissions?: Permissions;
   /**
@@ -129,8 +151,10 @@ export interface EmbedOptions {
   onPermissionRequest?: (request: PermissionRequest) => boolean | Promise<boolean>;
   /** The bundle verified; the frame is booting it. */
   onVerified?: (app: EmbeddedApp) => void;
-  /** The app's page is ready to show (painted, with any alto.delayShow() holds released). */
+  /** The app's page is ready to show: painted (or loaded, in a frame you hide), with any alto.delayShow() holds released. */
   onLoad?: (app: EmbeddedApp) => void;
+  /** Experimental. The height of the app's content in CSS pixels, as a page given `data` reports it. */
+  onHeight?: (height: number) => void;
   onError?: (error: EmbedError) => void;
   /** The app's console output and errors. */
   onLog?: (entry: { level: string; text: string; time: number }) => void;
@@ -153,16 +177,17 @@ export interface EmbedOptions {
 }
 
 /** What embedApp's handle can change without reloading the app. */
-export type LiveOptions = Omit<EmbedOptions, "src" | "did" | "sandbox" | "spendStore" | "trustStore" | "salt">;
+export type LiveOptions = Omit<EmbedOptions, "src" | "did" | "sandbox" | "spendStore" | "trustStore" | "salt" | "unstable_network">;
 
 export interface Embed {
-  /** Swaps services, permissions or callbacks; the app keeps running. */
+  /** Replaces the live options, including data and callbacks. */
   update(options: LiveOptions): void;
   /** Stops listening, aborts open calls and blanks the frame. */
   destroy(): void;
   /**
    * Erases this page's copy of the app: what it stored and the sandbox's copy of its bundle. The frame goes blank
-   * first; embed it again to start over. Rejects before the app's bundle has checked out (no copy to name yet).
+   * first; embed it again to start over. Rejects before the app's bundle has checked out (no copy to name yet). With
+   * `unstable_network`, every copy this site has of the app; rejects with "still-open" when one of them is open elsewhere and kept its data.
    */
   erase(): Promise<void>;
 }
@@ -179,26 +204,78 @@ export async function stageApp(src: string | URL | ArrayBuffer | Uint8Array, opt
   return stageBundle(bundle.id, bundle.bytes, options);
 }
 
+function dataText(data: unknown): string | undefined {
+  if (data === undefined) return;
+  let text: string | undefined;
+  try {
+    text = JSON.stringify(data);
+  } catch (cause) {
+    throw new TypeError("data must be JSON.", { cause });
+  }
+  if (text === undefined) throw new TypeError("data must be JSON.");
+  if (new TextEncoder().encode(text).length > 64 * 1024) throw new RangeError("data must be at most 64 KB of JSON.");
+  return text;
+}
+
 /**
  * Runs the app at `src` in `iframe`. Returns at once; progress and errors
  * come through the callbacks.
  */
 export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embed {
   let live: LiveOptions = options;
-  // Before anything starts: a spendLimit that isn't one throws here, as it does in update().
+  // Check both before anything starts, as in update().
   let spendLimit = pageSpendLimit(options.spendLimit);
-  const cleanups: (() => void)[] = [];
+  let text = dataText(options.data);
+  const sealed = options.unstable_network === "none";
+  if (options.unstable_network !== undefined && !sealed) throw new TypeError('unstable_network is "none", or left out.');
+  const cleanups = new Set<() => void>();
+  const closeCalls = () => {
+    for (const close of cleanups) close();
+    cleanups.clear();
+  };
   /** Answers given to prompts in this embed; a reload asks again. */
   const answered = new Map<Capability, boolean>();
   const asking = new Map<Capability, Promise<boolean>>();
   let destroyed = false;
   const tools = serveTools(iframe, () => live.services?.unstable_tools);
-  const abort = new AbortController();
+  // The sandbox can get the hello before the SDK listens. Keep what this page got until it says it's listening.
+  let page: { sent?: string; listening?: boolean } = {};
+  const sendData = () => {
+    if (!page.listening || text === undefined || text === page.sent || destroyed) return;
+    loader.post({ type: "alto:data", data: JSON.parse(text) });
+    page.sent = text;
+  };
+  /** The app's page went: its calls end. */
+  const left = () => {
+    page = {};
+    tools.left();
+    closeCalls();
+  };
+  /**
+   * Opens the AI call the app's page sent on `port`, and answers how to stop it. Nested, the call goes up as this page's
+   * own, so Alto (or the site on top) asks and meters it: to this page's parent, whichever origin it is, which holds this
+   * page's frame for as long as the page lives. Over a port of this page's, relayed: a port tells nobody that its other
+   * end is gone, so the stop says it above.
+   */
+  const openAi = (port: MessagePort, app: EmbeddedApp): (() => void) => {
+    if (!nested) return serveAiPort(port, live.services?.ai, () => allowed(app, "ai"), budgetOf(app));
+    const { port1: up, port2: theirs } = new MessageChannel();
+    port.onmessage = (e) => up.postMessage(e.data);
+    up.onmessage = (e) => port.postMessage(e.data);
+    postToShell({ type: "alto:pressed" }, "*");
+    postToShell({ type: "alto:ai" }, "*", [theirs]);
+    return () => {
+      up.postMessage({ op: "abort" });
+      up.close();
+      port.close();
+    };
+  };
   /** The frame's allow as the site set it: this app's features go on top, and come off on destroy(), so an app shown next in it starts from the site's. */
   const ownAllow = iframe.allow;
   // Nested: this page is an app's own, in a sandbox, so the page above is its shell (Alto, or a site that embeds it).
   // Any other page framed by a site keeps its calls: the site above it is nobody it trusts.
-  const nested = window.parent !== window && ownSandbox() !== undefined;
+  // A sealed app's calls stop here: this page answers them, or nobody.
+  const nested = !sealed && window.parent !== window && ownSandbox() !== undefined;
 
   // The app's error reports, held and sent as Alto's shell sends its own; `host` is the
   // URL each was filed for. The site's own sendBeacon and keepalive fetches share the page's keepalive budget, which
@@ -246,27 +323,43 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   };
 
   /**
-   * Nested: the app's ask for AI, sent up as this page's own. Alto (or the site on top) answers it, asking the person
-   * there if it must; this page's permissions and onPermissionRequest never do.
+   * Nested: send the app's ask up as this page's own. A press inside the app counts here too, but this page's
+   * script never heard it. Alto checks for it before opening a link, and on first open before asking about AI.
    */
-  const askUp = (request: boolean) =>
-    new Promise<string>((resolve) => {
-      const upId = `alto-host-${crypto.randomUUID()}`;
-      const done = (state: string) => {
+  const askUp = (ask: { type: "alto:open-external"; url: string } | { type: "alto:permission"; cap: "ai"; request: boolean }) =>
+    new Promise<Record<string, unknown>>((resolve) => {
+      const id = `alto-host-${crypto.randomUUID()}`;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stop = () => {
+        clearTimeout(timer);
         window.removeEventListener("message", onReply);
-        abort.signal.removeEventListener("abort", stop);
-        resolve(state);
+        cleanups.delete(stop);
       };
       const onReply = (e: MessageEvent) => {
-        const d = e.data as { type?: unknown; id?: unknown; state?: unknown } | null;
-        if (e.source !== window.parent || d?.type !== "alto:permission:reply" || d.id !== upId) return;
-        done(d.state === "granted" || d.state === "prompt" ? d.state : "denied");
+        const d = e.data as Record<string, unknown> | null;
+        if (e.source !== window.parent || d?.type !== `${ask.type}:reply` || d.id !== id) return;
+        stop();
+        resolve(d);
       };
-      const stop = () => done("denied");
+      // A link waits as long as the SDK does. A permission waits for the person.
+      if (ask.type === "alto:open-external") timer = setTimeout(() => {
+        stop();
+        resolve({ error: "timeout", message: "Alto didn't answer. Try again." });
+      }, 20_000);
+      cleanups.add(stop);
       window.addEventListener("message", onReply);
-      abort.signal.addEventListener("abort", stop);
-      window.parent.postMessage({ type: "alto:permission", id: upId, cap: "ai", request }, "*");
+      if (ask.type === "alto:open-external" || ask.request) postToShell({ type: "alto:pressed" }, "*");
+      postToShell({ ...ask, id }, "*");
     });
+
+  // A popup opened here inherits this page's sandbox, so a site with Cross-Origin-Opener-Policy won't show.
+  const openUp = (value: unknown) => {
+    const url = externalUrl(value);
+    if (!url) return false;
+    return askUp({ type: "alto:open-external", url }).then(({ error, message }) => {
+      if (typeof error === "string") return { error, message: typeof message === "string" ? message : error };
+    });
+  };
 
   // What every app's frame gets (copying, the wake lock) and what the app declared (alto.permissions) go in before the
   // frame loads: allow is read at navigation. Reading the clipboard is the "clipboard" capability: in once granted,
@@ -300,16 +393,14 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     trustStore: options.trustStore,
     sandbox: options.sandbox,
     salt: options.salt,
+    unstable_network: options.unstable_network,
     colorScheme: options.colorScheme ?? "system",
     allow: allowFor,
+    openExternal: nested ? openUp : undefined,
     onReady: (app) => live.onVerified?.(app),
     onPainted: (app) => live.onLoad?.(app),
     onError: (e) => live.onError?.(e),
-    // The app's page went: its calls end.
-    onUnload: () => {
-      tools.left();
-      for (const close of cleanups.splice(0)) close();
-    },
+    onUnload: left,
     onMessage: (type, data, event, post) => {
       const current = loader.app;
       if (!current || destroyed) return;
@@ -317,16 +408,28 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       const declaresClipboard = !!declared?.includes("clipboard-read");
       switch (type) {
         case "alto:hello": {
-          // The sandbox's script says it first on each page of the app's, one the app itself loads again too.
-          if (data.preflight === true) tools.left();
           // A site's frame: no file, no shell chrome (markSpace 0), and the app can tell where it runs (alto.onSite).
           const reply = { type: "alto:hello:reply", id, did: current.id, ...(current.name !== "This app" && { name: current.name }), ...(current.release ?? { version: "0" }), site: true };
+          const askedBy = page;
+          const answer = (dbat?: BrokerHello) => {
+            if (destroyed || askedBy !== page) return;
+            post({ ...reply, ...(dbat && { dbat }), ...(text !== undefined && { data: JSON.parse(text) }) });
+            page.sent = text;
+          };
           // An app on this page's own app (nested) has no broker here: its token is its shell's to give, above.
-          const broker = nested ? undefined : live.unstable_dbat;
-          if (!broker) post(reply);
-          else void brokerHello(broker).then((dbat) => !destroyed && post({ ...reply, ...(dbat && { dbat }) }));
+          // Nor has a sealed one: a token is for a server of the app's.
+          const broker = nested || sealed ? undefined : live.unstable_dbat;
+          if (!broker) answer();
+          else void brokerHello(broker, event.source ? { frame: event.source as Window, origin: event.origin, reloadUnlessSecretGoes: () => reloadUnlessSecretGoes(iframe) } : undefined).then(answer);
           return;
         }
+        case "alto:data":
+          page.listening = true;
+          sendData();
+          return;
+        case "alto:embed-size":
+          if (typeof data.height === "number" && Number.isFinite(data.height) && data.height >= 0) live.onHeight?.(data.height);
+          return;
         case "alto:error-report": {
           const to = live.forwardErrors;
           if (to) reports.file({ host: new URL(to, location.href).href, app: current.id }, data.report);
@@ -337,11 +440,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           return;
         case "alto:ai": {
           const port = event.ports[0];
-          if (!port) return;
-          // Nested: the call goes up as this page's own, so Alto (or the site on top) asks and meters it.
-          // To this page's parent, whichever origin it is: it holds this page's frame for as long as the page lives.
-          if (nested) window.parent.postMessage({ type: "alto:ai" }, "*", [port]);
-          else cleanups.push(serveAiPort(port, live.services?.ai, () => allowed(current, "ai"), budgetOf(current)));
+          if (port) cleanups.add(openAi(port, current));
           return;
         }
         case "alto:permission": {
@@ -358,7 +457,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
             return;
           }
           if (nested) {
-            void askUp(!!data.request).then((s) => reply({ state: s }));
+            void askUp({ type: "alto:permission", cap: "ai", request: !!data.request }).then(({ state }) =>
+              reply({ state: state === "granted" || state === "prompt" ? state : "denied" }));
             return;
           }
           if (!live.services?.ai) reply({ state: "denied" });
@@ -397,12 +497,15 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
 
   return {
     update(next) {
+      const nextText = dataText(next.data);
       spendLimit = pageSpendLimit(next.spendLimit);
+      text = nextText;
       live = next;
       loader.setColorScheme(next.colorScheme ?? "system");
       // The frame may read the clipboard for as long as it holds the allow it loaded with: a page that stops granting it
       // loads the app again without it, where it was (as alto.restart() does), or, still booting, opens it without.
       loader.recheckAllow();
+      sendData();
     },
     erase: () => loader.erase(),
     destroy() {
@@ -411,9 +514,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       reports.flushNow();
       window.removeEventListener("pagehide", reports.flushNow);
       document.removeEventListener("visibilitychange", onHidden);
-      abort.abort();
       tools.stop();
-      for (const c of cleanups.splice(0)) c();
+      closeCalls();
       loader.destroy();
       iframe.allow = ownAllow;
     },

@@ -19,6 +19,7 @@
 // What the person writes in the cell themselves takes its slider along (wrote). Cells are followed when rows move, and
 // one that is deleted, sorted away or no longer a plain number says so in its place.
 import { Cancel01Icon, MoreHorizontalIcon } from "@hugeicons/core-free-icons";
+import { firstPress } from "alto-ui/first-press";
 import { composing, escapes } from "alto-ui/keys";
 import { Field, Fold, IconButton, Panel, Scrubber, selectAll, TextField } from "alto-ui/kit";
 import { useDeferredValue, useEffect, useMemo, useReducer, useRef, useState, type FocusEvent } from "react";
@@ -38,6 +39,7 @@ import {
   reads,
   SheetError,
   shift,
+  shiftDecimal,
   type Cell,
   type Cells,
   type Changes,
@@ -250,9 +252,17 @@ function change(cell: Cell, was: Value, now: Value): string {
   }
   const by = now - was;
   if (!Number.isFinite(by)) return `Was ${display(cell, was)}`;
-  if (Math.abs(by) <= 1e-9 * Math.max(Math.abs(was), Math.abs(now)) && display(cell, was) === display(cell, now)) return "No change";
+  const size = Math.max(Math.abs(was), Math.abs(now));
+  let delta = Math.abs(by);
+  if (delta <= 1e-9 * size && display(cell, was) === display(cell, now)) return "No change";
+  if (!cell.format && !Number.isSafeInteger(delta)) {
+    // Subtraction loses leading digits. Keep the decimal places the larger result has at 15 significant digits.
+    const places = 14 - Math.floor(Math.log10(size));
+    const rounded = shiftDecimal(Math.round(shiftDecimal(delta, places)), -places);
+    if (rounded > 0 && Number.isFinite(rounded)) delta = rounded;
+  }
   const sign = by < 0 ? "-" : "+";
-  const amount = `${sign}${display(cell, Math.abs(by))}`;
+  const amount = `${sign}${display(cell, delta)}`;
   if (cell.format === "percent") return amount.replace("%", " points");
   const ratio = Math.abs(by / was);
   return Number.isFinite(ratio) ? `${amount} (${sign}${formatNumber(ratio, "percent")})` : amount;
@@ -430,7 +440,7 @@ export function TryPanel({ trial, cells, values, active, canEdit, onKeep, onBack
             return (
               <div key={num.id} className="try-gone">
                 <p className="panel-none">{num.said ?? num.key}: its cell was deleted or sorted, or isn't a plain number any more.</p>
-                <IconButton icon={Cancel01Icon} label="Take off" onClick={() => trial.drop(num)} />
+                <IconButton icon={Cancel01Icon} label="Take off" onClick={firstPress(() => trial.drop(num))} />
               </div>
             );
           const cell = cells[key]!;
@@ -491,7 +501,7 @@ export function TryPanel({ trial, cells, values, active, canEdit, onKeep, onBack
                   <output className={now instanceof SheetError ? "sheet-error" : undefined}>{display(cell, now)}</output>
                   <small>{key}</small>
                   <small>{change(cell, was.has(key) ? was.get(key)! : values(key), now)}</small>
-                  <IconButton icon={Cancel01Icon} label={`Take ${key} off`} onClick={() => trial.follow(results.filter((other) => other !== key))} />
+                  <IconButton icon={Cancel01Icon} label={`Take ${key} off`} onClick={firstPress(() => trial.follow(results.filter((other) => other !== key)))} />
                 </li>
               );
             })}

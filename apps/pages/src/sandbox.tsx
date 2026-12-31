@@ -12,6 +12,7 @@ import { MAX, sandboxText } from "../shared/doc";
 import { filesOf } from "./clip";
 import { appOf, reactPage, waiting } from "../../shared/sandbox/react";
 import { FileEditor } from "../../shared/sandbox/file-editor";
+import { LATER, namesOthers, needsRun } from "../../shared/sandbox/still";
 import { Frame } from "../../shared/sandbox/frame";
 import "./sandbox.css";
 
@@ -91,7 +92,7 @@ const WIDTHS: [string, number | undefined][] = [["Full width", undefined], ["Tab
  * after, and the address a menu of them all. `onAnnotate`: starts a comment on what is shown; `annotating` while the
  * person picks what about. `width`: how wide what is previewed is.
  */
-export function SandboxHead({ label, name, code, edited, running, scripted, places, annotating, width, onWidth, onAnnotate, onCode, onRun, onStop }: { label: string; name: string; code: boolean; edited: boolean; running: boolean; scripted: boolean; places?: Places; annotating?: boolean; width: number | undefined; onWidth: (width: number | undefined) => void; onAnnotate?: () => void; onCode: (code: boolean) => void; onRun: () => void; onStop: () => void }) {
+export function SandboxHead({ label, name, code, edited, running, scripted, others, places, annotating, width, onWidth, onAnnotate, onCode, onRun, onStop }: { label: string; name: string; code: boolean; edited: boolean; running: boolean; scripted: boolean; /** It names something on another site. */ others?: boolean; places?: Places; annotating?: boolean; width: number | undefined; onWidth: (width: number | undefined) => void; onAnnotate?: () => void; onCode: (code: boolean) => void; onRun: () => void; onStop: () => void }) {
   const at = places ? places.all.findIndex((p) => p.id === places.at) : -1;
   const step = (by: -1 | 1) => places?.all[at + by];
   const address = <span className="sandbox-name">{places?.all[at]?.text || name}</span>;
@@ -104,7 +105,7 @@ export function SandboxHead({ label, name, code, edited, running, scripted, plac
           <i />
         </span>
         <Tabs strip label={label} code={code} onCode={onCode} />
-        <span className="sandbox-note">{running ? (edited ? "Edited since it ran" : "") : scripted ? "Scripts are off" : ""}</span>
+        <span className="sandbox-note">{running ? (edited ? "Edited since it ran" : "") : others ? LATER : scripted ? "Scripts are off" : ""}</span>
       </div>
       <div className="sandbox-bar">
         <div className="pill">
@@ -208,11 +209,11 @@ export function Sandbox({ id, text, canEdit, dark, place, onAnnotate, onWrite, o
       onProblem(e instanceof Error ? e.message : String(e));
     }
   };
-  const scripted = app || /<script[\s>]/i.test(page);
+  const scripted = app || needsRun(page);
 
   return (
     <div className="sandbox" data-for={id} data-kind="sandbox" data-view={view} style={{ "--preview": width && `${width}px` } as CSSProperties}>
-      <SandboxHead label="Sandbox" width={width} onWidth={(px) => (setWidth(px), setView("preview"))} onAnnotate={onAnnotate} name={(app ?? files.find((f) => /\.html?$/i.test(f.path)))?.path ?? "Preview"} code={view === "code"} edited={running && ran.files !== files} running={running} scripted={!!scripted} onCode={(code) => setView(code ? "code" : "preview")} onRun={run} onStop={() => setRan(undefined)} />
+      <SandboxHead label="Sandbox" width={width} onWidth={(px) => (setWidth(px), setView("preview"))} onAnnotate={onAnnotate} name={(app ?? files.find((f) => /\.html?$/i.test(f.path)))?.path ?? "Preview"} code={view === "code"} edited={running && ran.files !== files} running={running} scripted={!!scripted} others={!app && namesOthers(page)} onCode={(code) => setView(code ? "code" : "preview")} onRun={run} onStop={() => setRan(undefined)} />
       {/* It stays, hidden, under the code: what runs goes on running. */}
       <Frame className="sandbox-frame" title="Sandbox preview" html={html} running={running} runs={runs} dark={dark} />
       <div className="sandbox-code">

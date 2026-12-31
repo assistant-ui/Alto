@@ -74,9 +74,19 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   const [rightWidth, setRight] = useState(296);
   const [hand, pan] = useState(false);
   const [space, hold] = useState(false);
+  /** While Space is held: whether the pointer was pressed since. */
+  const dragged = useRef<boolean>(undefined);
   const focusText = useRef<string>(undefined);
   const picked = useRef<string>(undefined);
+  /** Tab was the last key, with no press of the pointer since: Enter is for the button it led to. Once pressed, that button, which Enter presses again. */
+  const tabbed = useRef<unknown>(false);
+  /** The selected layer as a key was typed in a field, and when. Where somebody deletes that layer, its field goes too: what is typed on isn't read as shortcuts. */
+  const typed = useRef<{ layer: string; at: number }>(undefined);
+  // An edit answered on another page selects nothing there.
+  useEffect(() => () => void (picked.current = undefined), []);
   const [modal, open] = useState<ModalState>();
+  const opened = useRef(modal);
+  opened.current = modal;
   const [focus, center] = useState<{ id: string }>();
   const [removing, remove] = useState<{ ids: string[]; revision: number }>();
   const [jsx, setJsx] = useState("");
@@ -97,7 +107,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   const chosen = selected ? [selected, ...others] : [];
   const ids = chosen.map((n) => n.id);
   const lock = current?.lock ?? others.find((n) => n.locked);
-  const close = () => open(undefined);
+  const close = () => open((now) => (now === modal ? undefined : now));
   const undo = !!me && state.undo === me;
   const redo = !!me && state.redo === me;
   function inspect(on: boolean) {
@@ -137,14 +147,30 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     if (!current?.parent || current.node.kind !== "box" || !current.node.children.length || lock) return;
     const { parent, index, node } = current;
     const ops: Op[] = node.children.map((n, i) => ({ type: "move", id: n.id, parent: parent.id, index: index + i }));
-    if (await edit([...ops, { type: "remove", id: node.id }])) pick(node.children[0]!.id, true);
+    await editTo([...ops, { type: "remove", id: node.id }], node.children[0]!.id);
+  }
+  /** Selects `id`, which `ops` leaves, while the edit is pending. If the edit can't be done here, the selection stays. */
+  async function editTo(ops: Op[], id: string) {
+    const saved = edit(ops);
+    try {
+      apply(doc, ops);
+    } catch {
+      return;
+    }
+    picked.current = id;
+    select([id]);
+    const done = await saved;
+    if (picked.current !== id) return;
+    if (!done) select(ids);
+    // Open already, it may have been closed since.
+    else if (!right) pick(id, true);
   }
   async function png() {
     const node = selected ?? board;
     const el = node && elementOf(node.id);
     if (!node || !el) throw new Error("Show a layer before exporting it.");
-    const data = await snapshot(el, fontRules(doc));
-    download(node.name + ".png", new Blob([Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0))], { type: "image/png" }));
+    const data = await snapshot(el, fontRules(doc), true);
+    download(node.name, ".png", new Blob([Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0))], { type: "image/png" }));
   }
   async function add(nodes: Layer[], into: string | null = parent?.id ?? null, ops: Op[] = []) {
     const fromJsx = modal?.kind === "jsx";
@@ -164,23 +190,16 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
       return false;
     }
     if (modal?.kind === "image" || modal?.kind === "jsx") close();
-    if (modal?.kind === "jsx") setJsx("");
+    if (modal?.kind === "jsx" && (opened.current === modal || opened.current?.kind !== "jsx")) setJsx("");
     return true;
   }
   const create = (s: typeof sizes[number]) => void add([artboard(doc, s.name, s.width, s.height)], null);
   async function copy() {
     if (!selected || lock || !current) return;
-    const ops = current.siblings.filter((n) => ids.includes(n.id)).map((n) => duplicate(doc, n.id));
-    if (selected.frame) {
-      let x = ops[0]!.node.frame!.x;
-      for (const [i, op] of ops.entries()) {
-        op.node.frame!.x = x;
-        x += op.node.frame!.width + 80;
-        op.index = doc.boards.length + i;
-      }
-    } else ops.reverse();
+    const ops = duplicate(doc, current.siblings.map((n) => n.id).filter((id) => ids.includes(id)));
     if (await edit(ops)) {
       const duplicated = ops.map((op) => op.node.id);
+      if (!selected.frame) duplicated.reverse();
       if (ops[0]!.node.frame) center({ id: duplicated[0]! });
       picked.current = duplicated[0];
       select(duplicated);
@@ -215,26 +234,48 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   }, [selected?.id, properties]);
   useEffect(() => {
     const change = () => resize(innerWidth);
-    const release = (e: KeyboardEvent) => { if (e.code === "Space") hold(false); };
-    const blur = () => hold(false);
+    const release = (e: KeyboardEvent) => {
+      if (e.code !== "Space") return;
+      // It was for the drag, not for the button that has the focus.
+      if (dragged.current) e.preventDefault();
+      blur();
+    };
+    const blur = () => { dragged.current = undefined; hold(false); };
+    const press = () => { tabbed.current = false; typed.current = undefined; if (dragged.current === false) dragged.current = true; };
     addEventListener("resize", change);
     addEventListener("keyup", release);
     addEventListener("blur", blur);
-    return () => { removeEventListener("resize", change); removeEventListener("keyup", release); removeEventListener("blur", blur); };
+    addEventListener("pointerdown", press, true);
+    return () => { removeEventListener("resize", change); removeEventListener("keyup", release); removeEventListener("blur", blur); removeEventListener("pointerdown", press, true); };
   }, []);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      const was = tabbed.current;
+      tabbed.current = event.key === "Tab" || (event.key === "Enter" ? (was === true || was === event.target) && event.target : event.key === "Shift" && was);
+      const last = typed.current;
+      const inField = !!(event.target as Element)?.closest?.("input,textarea");
+      const layer = inField ? selected?.id : last && event.timeStamp - last.at < 1000 && !all.some((n) => n.id === last.layer) ? last.layer : undefined;
+      typed.current = layer && !event.metaKey && !event.ctrlKey && !["Enter", "Escape", "Tab"].includes(event.key) ? { layer, at: event.timeStamp } : undefined;
+      if (typed.current && !inField) return;
       if (event.defaultPrevented || composing(event) || modal || removing || (event.target as Element)?.closest?.("input,textarea,[contenteditable=true],[role=dialog],[role=menu]")) return;
       const mod = event.metaKey || event.ctrlKey;
       const k = shortcutKey(event);
       if (escapes(event)) { if (hand) pan(false); else pick(); return; }
-      if (event.code === "Space" && !mod && !(event.target as Element)?.closest?.("button")) { event.preventDefault(); hold(true); return; }
+      if (event.code === "Space" && !mod) {
+        // Let go without a drag, it presses the button that has the focus.
+        if (!(event.target as Element)?.closest?.("button")) event.preventDefault();
+        dragged.current ??= false;
+        hold(true);
+        return;
+      }
       if (mod && k === "b") { event.preventDefault(); toggleLayers(); return; }
       if (mod && k === "i" && selected) { event.preventDefault(); inspect(!right); return; }
       if (!mod && !event.altKey && !event.repeat) {
         if (k === "v" || k === "h") return pan(k === "h");
         if (event.code === "Digit1" && event.shiftKey) return center({ id: "" });
-        if (event.key === "Enter" && selected) return inspect(true);
+        // The row of a selected layer opens the inspector for all of them.
+        const pressed = tabbed.current && (event.target as Element).matches('button:not(.design-row[aria-pressed="true"])');
+        if (event.key === "Enter" && selected && !pressed) return inspect(true);
         if (canEdit && !lock) {
           if (k === "t") return insertItem(1);
           if (k === "f") return insertItem(0);
@@ -316,7 +357,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     </div>}
     {left && <LayerList pageScroll={pageScroll} pages={state.pages} page={state.page} manage={canEdit ? manage : undefined}
       choose={(id) => { if (narrow) showLayers(false); choose(id); }} doc={doc} chosen={ids} width={leftRoom ? leftRoom - 16 : 264} size={setLeft} pick={reveal} edit={canEdit ? edit : undefined} close={() => showLayers(false)} library={library} insert={(node) => void add([node])} />}
-    {properties && selected && <Inspector key={selected.id} node={selected} doc={doc} edit={edit} select={reveal}
+    {properties && selected && <Inspector node={selected} doc={doc} edit={edit} editTo={editTo} select={reveal}
       selected={chosen} canEdit={canEdit} lock={lock} width={rightRoom ? rightRoom - 16 : 296} size={setRight}
       group={() => void group()} ungroup={() => void ungroup()} picture={() => chooseImage(selected)}
       savePng={() => void run(png)} code={() => open({ kind: "code" })} close={() => inspect(false)} duplicate={() => void copy()} remove={askRemove} library={library} />}

@@ -1,4 +1,3 @@
-// A copy of assistant-ui/board packages/cli/src/connect.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * `board connect` (AUI-487; Simon: "paste a prompt and convert their currently running thread into a board agent"): a
  * coding agent's session that is already running joins the board as it is, with no restart and no plugin. Its owner
@@ -21,6 +20,7 @@
  */
 import { cmd } from "./edition.ts";
 import { GUIDE, OWNER_WORDS_RULE, joinParts, type Served, type Wake } from "./prompts.ts";
+import { quoted, shellFlag, shellWord } from "./shell.ts";
 
 /** How long the stream a Claude Code Monitor runs lasts: under the tool's 30-minute cap, so the stream ends it. */
 export const STREAM_FOR = "29m";
@@ -43,11 +43,8 @@ export const ALTO_INSTALL = "npm i -g @alto-os/cli";
  */
 export const ALTO_INSTALL_ONCE = `command -v alto >/dev/null || ${ALTO_INSTALL}`;
 
-/** A shell word: the string in single quotes, each of its own quotes closed, escaped and reopened (as the Board's connect.ts). */
-const shellWord = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
-
-/** The command that connects a session: to this board (its URL), or to what is attached already. */
-const connectCommand = (url?: string) => `${cmd("connect")}${url ? ` ${shellWord(url)}` : ""}`;
+/** The command that connects a session: to this board (its URL, always in quotes, as the Board's connect.ts has it), or to what is attached already. */
+const connectCommand = (url?: string) => `${cmd("connect")}${url ? ` ${quoted(url)}` : ""}`;
 
 /**
  * The one line an owner pastes into a running agent (Claude Code, Codex, any agent with a shell), as plain text.
@@ -65,7 +62,7 @@ export function durationMs(text: string): number | undefined {
 }
 
 /** The command a stream goes on with: the same one (its board, if it named one), which reads on from the position it kept. */
-const streamCommand = (forText: string, board?: string) => `${cmd("stream")}${board ? ` --board ${board}` : ""} --for ${forText}`;
+const streamCommand = (forText: string, board?: string) => `${cmd("stream")}${board ? ` ${shellFlag("board", board)}` : ""} --for ${shellWord(forText)}`;
 
 /**
  * How a session hears the board already, so `board connect` starts nothing: the plugin's (its monitor, or the Codex

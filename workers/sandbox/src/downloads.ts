@@ -37,7 +37,9 @@ export function watchDownloads(reserved: string, notSaved: string, handed: strin
         port1.close();
         resolve(answer);
       };
-      // The browser ends a worker's event after five minutes; it says nothing then.
+      // Chrome allows the worker's message event five minutes, and Firefox one, or longer while this page answers the
+      // worker (stayUp in sw/answers.ts). In every browser, Alto reports a failed download after five minutes without a
+      // reply.
       const timer = setTimeout(() => done({ error: "it took too long" }), 300_000);
       port1.onmessage = (e) => done(e.data as T);
       worker?.postMessage(message, [port2]);
@@ -58,7 +60,20 @@ export function watchDownloads(reserved: string, notSaved: string, handed: strin
       blobs.delete(url);
       revokeObjectURL.call(URL, url);
     };
-    // The way there leaves no page: the app doesn't hear that it is left, nor a router that takes its navigations of one.
+    // The app's own policy may let no frame of its origin be: its files then come to the page itself. The frame is Alto's, so
+    // the app hears nothing of it, nor of the service worker's script, which Firefox reports along with it.
+    window.addEventListener(
+      "securitypolicyviolation",
+      (e) => {
+        if (e.effectiveDirective !== "frame-src" || !e.blockedURI.startsWith(location.origin + reserved)) return;
+        e.stopImmediatePropagation();
+        if (!framed || e.disposition === "report" || !e.blockedURI.startsWith(location.origin + handed)) return;
+        framed = false;
+        goTo(e.blockedURI);
+      },
+      true,
+    );
+    // The page's own way there leaves no page: the app doesn't hear that it is left, nor a router that takes its navigations of one.
     window.addEventListener("beforeunload", (e) => handing && e.stopImmediatePropagation());
     (window as unknown as { navigation?: EventTarget }).navigation?.addEventListener("navigate", (e) => {
       const to = URL.parse((e as Event & { destination: { url: string } }).destination.url);
@@ -93,19 +108,39 @@ export function watchDownloads(reserved: string, notSaved: string, handed: strin
       setTimeout(() => URL.revokeObjectURL(href), 300_000);
       return;
     }
-    // One after another: a navigation ends the one before it that has no answer yet.
+    // One after another: a page's navigation ends the one before it that has no answer yet.
     before = before.then(() => handOver(blob, name)).catch((e: unknown) => failed("not handed over", String(e), name || "download"));
+  };
+  /** Whether files come to a frame of their own, as they do until the app's own policy refuses one. */
+  let framed = true;
+  /** Goes to a handed file's address, which answers with an attachment: what goes there stays as it is. */
+  const goTo = (href: string) => {
+    if (framed) {
+      // Not the page itself: WebKit and Firefox end all it has under way as it starts to go somewhere, even to a download.
+      const frame = document.createElement("iframe");
+      frame.src = href;
+      // In a closed shadow root: the app's styles can't show it, and the error Firefox fires at a refused one stays in there.
+      const host = document.createElement("div");
+      host.style.cssText = "display:none!important";
+      host.attachShadow({ mode: "closed" }).append(frame);
+      document.documentElement.append(host);
+      // Late, as above: gone before the browser took the answer for a download, it takes the file with it, and no browser says
+      // when that was.
+      setTimeout(() => host.remove(), 300_000);
+      return;
+    }
+    // Not a link with `download`, which would pass the service worker by.
+    const link = document.createElement("a");
+    link.href = href;
+    link.target = "_self";
+    handing = true;
+    link.click();
   };
   const handOver = async (blob: Blob, name: string) => {
     const answer = await ask<{ id: string }>({ type: "alto:hand-over", blob, name });
     if ("error" in answer) throw answer.error;
     const given = ask({ type: "alto:handed", id: answer.id });
-    // Not a link with `download`, which would pass the service worker by. It answers with an attachment: the page stays.
-    const link = document.createElement("a");
-    link.href = handed + answer.id;
-    link.target = "_self";
-    handing = true;
-    link.click();
+    goTo(location.origin + handed + answer.id);
     await given;
     handing = false;
     // The browser has yet to take the answer for a download.
@@ -177,17 +212,28 @@ export function dispositionName(header: string | null): string | undefined {
 }
 
 /**
- * Whether the sandbox's server may answer a request for `pathname` with its "no app here" page: a navigation, or the
- * service worker keeping its own copy of that page (keepCompanionPages). Never a download: Chromium's says it
- * navigates but accepts no HTML, WebKit's carries no Sec-Fetch-Mode. (Firefox's looks like a navigation; it goes
- * through the service worker.) The sandbox's own paths answer for themselves.
+ * Whether the sandbox's server may answer a request for `pathname` with its "no app here" page: a navigation, also as
+ * Firefox's service worker hands it on (fromFirefoxWorker), or the service worker keeping its own copy of that page
+ * (keepCompanionPages). Never a download: Chromium's says it navigates but accepts no HTML, WebKit's carries no
+ * Sec-Fetch-Mode. (Firefox's looks like a navigation; it goes through the service worker, and what that hands on gets
+ * the page with a 404.) The sandbox's own paths answer for themselves.
  */
 export function mayAnswerPage(request: Request, pathname: string): boolean {
   if (pathname === NOT_SAVED_PATH || pathname.startsWith(HANDED_PREFIX)) return false;
   if (pathname.startsWith(RESERVED_PREFIX)) return true;
   const mode = request.headers.get("sec-fetch-mode");
   if (mode === "navigate") return !!request.headers.get("accept")?.includes("text/html");
-  return mode !== null && pathname === "/index.html";
+  return (mode !== null && pathname === "/index.html") || fromFirefoxWorker(request, pathname);
+}
+
+/**
+ * Whether a request for `pathname`, where the server has no file, is a navigation that Firefox's service worker hands
+ * on (`fetch(event.request)`): it says same-origin by then, where Chromium's and WebKit's still say navigate. A download
+ * handed on looks the same, so the server gives its page with a 404: Firefox shows it in a frame, and saves nothing.
+ */
+export function fromFirefoxWorker(request: Request, pathname: string): boolean {
+  if (pathname === "/index.html" || pathname.startsWith(RESERVED_PREFIX)) return false;
+  return request.headers.get("sec-fetch-mode") === "same-origin" && !!request.headers.get("accept")?.includes("text/html");
 }
 
 /** The server's 404 for a file it doesn't have. WebKit saves a failed download's body: under a name of its own, never the file's. */

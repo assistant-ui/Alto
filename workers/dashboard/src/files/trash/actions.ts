@@ -1,12 +1,14 @@
+import { named } from "alto-ui/named";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
 import { liveWorkerHosts } from "../../runtime/live-workers/hosts";
 import { getApp } from "../../apps/records/store";
 import { backendApp } from "../../runtime/backend/app";
 import { liveWorkerCall } from "../../runtime/live-workers/files";
 import { purgeSession, restoreSession, SessionError } from "../../agents/sessions/session-client";
-import { CloudError } from "../../platform/cloud/request";
+import { CloudError, lostAnswer } from "../../platform/cloud/request";
 import { dropCloudTreeCache } from "../listing/cloud-cache";
 import { guestOf, loadAccount } from "../../account/session";
+import { personHere } from "../../account/person-here";
 import { createLiveFile } from "../livefile/create";
 import { deleteLiveWorkerLiveFiles, deleteLiveFile, hideLiveWorker, type Eraser } from "../livefile/remove";
 import { notifyLiveFilesChanged } from "../livefile/records";
@@ -14,17 +16,10 @@ import { say } from "../../shell/panels/say";
 import { type FileHost, DEVICE, hostLabel } from "../location";
 import { type HomeFile, savedName } from "../listing/entries";
 import { fileApp } from "../file-app";
+import { deleteKind } from "./delete-kind";
 import { type TrashFile, noteRestored } from "./entries";
+import { fileName } from "../../../../../packages/protocol/src/shown-name";
 import { callByDid } from "../../runtime/live-workers/calls";
-
-/** What Delete does to a file: "trash" (the cloud), "delete" (for good: another host, this device), or "remove" (only from Files here). */
-export function deleteKind(f: HomeFile): "trash" | "delete" | "remove" {
-  if (!f.liveWorker || f.workspace) return "delete";
-  if (f.role && f.role !== "owner") return "remove";
-  // Without an account there is no Trash.
-  if (f.liveFile?.guest) return "delete";
-  return f.host === CLOUD ? "trash" : "delete";
-}
 
 /** Whether the shell is signed in to a file's host. */
 async function signedInTo(host: FileHost): Promise<boolean> {
@@ -37,7 +32,7 @@ async function signedInTo(host: FileHost): Promise<boolean> {
  * Deletes a Home file. A file on this device (or a workspace, or a live
  * file) goes from this device. A LiveWorker its user owns is deleted on its host
  * (the cloud's goes to Trash); one shared with them leaves this Home only.
- * Throws the host's refusal; the file stays.
+ * Throws the host's refusal, and the file stays, or that no answer came: then it may be gone.
  */
 export async function deleteFile(f: HomeFile, erase: Eraser): Promise<void> {
   const kind = deleteKind(f);
@@ -49,10 +44,30 @@ export async function deleteFile(f: HomeFile, erase: Eraser): Promise<void> {
     await liveWorkerCall(await fileApp(f.app), f.liveWorker, "_delete", { title: savedName(f) });
   } catch (e) {
     // Gone from its host already: only this device remembered it.
-    if (!(e instanceof CloudError && e.code === "no-actor")) throw e;
+    if (!(e instanceof CloudError && e.code === "no-actor")) {
+      lookAgain();
+      throw e;
+    }
   }
   trashWords?.postMessage(null);
   await deleteLiveWorkerLiveFiles(f.liveWorker, erase);
+}
+
+/** Those of several files not known to be deleted: `unsure` where the answer was lost, else `still` there. */
+export type NotDeleted = { still: HomeFile[]; unsure: HomeFile[] };
+/** Deletes these files one by one, the rest though one doesn't go. `before` each: throws to stop there. */
+export async function deleteFiles(files: HomeFile[], erase: Eraser, before = () => {}): Promise<NotDeleted> {
+  const left: NotDeleted = { still: [], unsure: [] };
+  for (const f of files) {
+    before();
+    await deleteFile(f, erase).catch((e: unknown) => left[lostAnswer(e) ? "unsure" : "still"].push(f));
+  }
+  return left;
+}
+/** What is said of them; nothing when all went. */
+export function notDeleted({ still, unsure }: NotDeleted): string {
+  const names = (files: HomeFile[]) => named(files.map((f) => f.title));
+  return [still.length && `Still there: ${names(still)}.`, unsure.length && `No answer came for ${names(unsure)}: ${unsure.length === 1 ? "it" : "they"} may be deleted all the same.`].filter(Boolean).join(" ");
 }
 
 /** Whether the person can leave a file: someone else's in the Alto cloud, which they were given a role in. */
@@ -77,27 +92,42 @@ export async function leaveFile(f: HomeFile, erase: Eraser): Promise<void> {
 /** Tells this browser's other tabs that Trash changed. */
 const trashWords = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel("alto-trash");
 
-/** `changed` runs when another tab moved files to Trash or out of it. Returns its end. */
+/** After a Delete or a Put back that failed, which may be done all the same: Files and Trash are read again, in this tab too. */
+function lookAgain(): void {
+  // A channel of its own: trashWords doesn't hear itself.
+  const words = trashWords && new BroadcastChannel(trashWords.name);
+  words?.postMessage(null);
+  words?.close();
+  notifyLiveFilesChanged();
+}
+
+/** `changed` runs when another tab moved files to Trash or out of it, or when a Delete or a Put back failed. Returns its end. */
 export function onTrashChanged(changed: () => void): () => void {
   trashWords?.addEventListener("message", changed);
   return () => trashWords?.removeEventListener("message", changed);
 }
 
-/** Restore: back in Files, with its title. */
-export async function restoreFile(t: TrashFile): Promise<void> {
+/** Restore: back in Files, with its title, or the next free one where another file has that by now. Resolves to the one it has. */
+export async function restoreFile(t: TrashFile): Promise<string> {
   if (t.session) {
     await restoreSession(t.key);
     dropCloudTreeCache();
     trashWords?.postMessage(null);
-    return;
+    return t.title;
   }
+  const who = personHere();
   const app = t.install ? undefined : await getApp(t.app.id);
-  await liveWorkerCall(app ? backendApp(app) : { did: t.app.bundleId }, t.key, "_restore");
+  const said = await liveWorkerCall(app ? backendApp(app) : { did: t.app.bundleId }, t.key, "_restore").catch((e: unknown) => {
+    lookAgain();
+    throw e;
+  });
+  const saved = said?.title ?? t.saved;
   dropCloudTreeCache();
   noteRestored(t.key);
   trashWords?.postMessage(null);
-  if (!app) return notifyLiveFilesChanged();
-  await createLiveFile(app, { kind: "cloud", actor: t.key, from: "home", ...(t.saved !== undefined && t.saved !== app.name ? { title: t.saved } : {}) });
+  if (app) await createLiveFile(app, { kind: "cloud", actor: t.key, from: "home", who, ...(saved !== undefined && saved !== app.name ? { title: saved } : {}) });
+  else notifyLiveFilesChanged();
+  return fileName(saved) ?? t.title;
 }
 
 /**

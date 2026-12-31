@@ -19,7 +19,7 @@ import { bundlePaths, rangeAnswer } from "./range-response.ts";
 
 export * from "./range-source.ts";
 export * from "./range-head.ts";
-export { batchFiles, batchRead, BATCH_BYTES, BATCH_FILES, type BatchRead } from "./range-batch.ts";
+export { batchFiles, batchRead, type BatchRead } from "./range-batch.ts";
 export * from "./range-response.ts";
 
 /** Where checked bytes are kept between reads (the service worker's Cache Storage). */
@@ -45,8 +45,10 @@ const PREFETCH_BYTES = 4 * 1024 * 1024;
 /** How many big files (over PREFETCH_BYTES) a RangeBundle keeps checked in memory. */
 const BIG_KEPT = 2;
 
-/** Input to stream a bundle's files to EOF into Cache Storage while answering requests as bytes arrive. */
-/** The bundle's URL, which the service worker GETs whole itself (the files it holds already it skips past). */
+/**
+ * What streaming a bundle's files into Cache Storage takes, while requests are answered as bytes arrive: its URL, which
+ * the service worker GETs whole itself (the files it holds already it skips past).
+ */
 export type BackgroundStream = { url: string };
 
 interface StreamWaiter {
@@ -93,14 +95,11 @@ export class RangeBundle {
   readonly source: RangeSource;
   readonly head: RangeHead;
   readonly cache?: ByteCache;
-  /** Where the host answers one: files this bundle lacks, read in one request (BatchRead). */
-  readonly batch?: BatchRead;
 
   constructor(source: RangeSource, head: RangeHead, cache?: ByteCache, batch?: BatchRead) {
     this.source = source;
     this.head = head;
     this.cache = cache;
-    this.batch = batch;
     if (batch) this.#batchMiss = batchMisses(batch, () => this.#cacheReads > 0);
   }
 
@@ -109,9 +108,9 @@ export class RangeBundle {
   }
 
   /** The entry for a path (bundlePaths). */
-  find(path: string, navigate: boolean): FileEntry | undefined {
+  find(path: string, navigate: boolean, html = true): FileEntry | undefined {
     const files = this.head.list.files;
-    for (const p of bundlePaths(path, navigate, this.head.list.primary)) {
+    for (const p of bundlePaths(path, navigate, this.head.list.primary, html)) {
       const f = files.get(p);
       if (f) return f;
     }

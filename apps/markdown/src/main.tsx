@@ -7,7 +7,9 @@
 // Drawn with alto-ui, as nomOS and the Board are.
 import "./styles.css";
 import { cn, Button } from "alto-ui";
+import "alto-ui/caret-in-sight";
 import { shortcutKey } from "alto-ui/keys";
+import { Notice } from "alto-ui/kit/notice";
 import { useCanWrite } from "alto-ui/live";
 import { isQuick, tooMuch, unkerned } from "alto-ui/markdown-limits";
 import { withoutPictures } from "alto-ui/markdown-pictures";
@@ -17,6 +19,7 @@ import { Unsaved } from "alto-ui/unsaved";
 import { type Job, useWithin } from "alto-ui/use-within";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
+import { titleOf } from "../shared/title";
 import {
   editorRef,
   getText,
@@ -28,6 +31,7 @@ import {
   setComposing,
   setEditing,
   setMoveAgain,
+  setUnread,
   setWritable,
   share,
   subscribe,
@@ -35,9 +39,10 @@ import {
   typed,
 } from "./controller";
 import { MOVE_WORDS } from "./host-doc";
-import { render, titleOf } from "./render";
+import { render } from "./render";
 
 let picker: HTMLInputElement | null = null;
+const closeUnread = () => setUnread("");
 // The same function every time, so React calls it only as the element comes and goes.
 const pickerRef = (el: HTMLInputElement | null) => void (picker = el);
 
@@ -50,10 +55,10 @@ document.addEventListener("keydown", (e) => {
 
 document.addEventListener("dragover", (e) => e.preventDefault());
 document.addEventListener("drop", (e) => {
-  const file = e.dataTransfer?.files[0];
-  if (!file) return;
+  const files = e.dataTransfer?.files;
+  if (!files?.[0]) return;
   e.preventDefault();
-  void importFile(file);
+  void importFile(files[0], files.length > 1);
 });
 
 function Markdown() {
@@ -111,6 +116,13 @@ function Markdown() {
           <Unsaved why={v.refusal} text={getText} name={`${titleOf(getText()) ?? "Document"}.md`} next={canEdit && !v.retrying} />
         </div>
       )}
+      {v.unread && (
+        <div className="shrink-0 px-4 pt-3">
+          <Notice tone="problem" title={v.unread.title} onClose={closeUnread}>
+            {v.unread.why}
+          </Notice>
+        </div>
+      )}
       <main className="flex min-h-0 flex-1 flex-col overflow-auto">
         {v.failed && (
           <div role="alert" className="mx-auto flex max-w-md flex-col items-center gap-3 px-4 py-10 text-center">
@@ -123,7 +135,6 @@ function Markdown() {
         {v.started &&
           (editing ? (
             <textarea
-              key={v.box}
               ref={editorRef}
               onCompositionStart={() => setComposing(true)}
               onCompositionEnd={() => setComposing(false)}
@@ -131,7 +142,7 @@ function Markdown() {
               defaultValue={v.text}
               spellCheck
               aria-label="Markdown"
-              placeholder={"# Title\n\nWrite or paste Markdown here, or drop a .md file."}
+              placeholder={`# Title\n\nWrite or paste Markdown here${matchMedia("(pointer: coarse)").matches ? "" : ", or drop a .md file"}.`}
               onInput={(e) => typed(e.currentTarget.value)}
             />
           ) : (

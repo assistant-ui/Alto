@@ -417,7 +417,7 @@ export const VOICE_PROVIDERS: VoiceProvider[] = [device, elevenlabs];
 
 function readOptions(o: unknown): VoiceOptions {
   const v = (o ?? {}) as { language?: unknown; keyterms?: unknown };
-  const language = typeof v.language === "string" && /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(v.language) ? v.language : navigator.language || "en-US";
+  const language = typeof v.language === "string" && /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,3}$/.test(v.language) ? v.language : navigator.language || "en-US";
   const keyterms = Array.isArray(v.keyterms) ? v.keyterms.filter((t): t is string => typeof t === "string" && t.trim() !== "").map((t) => t.trim()) : [];
   return { language, keyterms };
 }

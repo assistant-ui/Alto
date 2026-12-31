@@ -1,6 +1,8 @@
 // Two people's changes to one text, in one text (a dump, a sticky, a note on a board): what each of them wrote stays.
 // What becomes of the words both changed is decided here alone (lay). And how a field shows it while somebody types in it.
-import { holds, rebase, stretch } from "./rebase";
+import { type Hunk, hunksOf, lineHunks } from "./line-hunks";
+import { oneLine } from "./one-line";
+import { holds, kept, rebase, stretch, wordsOf } from "./rebase";
 
 /**
  * `mine`, changed from `base`, over the file as it is now (`theirs`): both changes (alto-ui/rebase). Where both changed
@@ -26,12 +28,18 @@ export function lay(base: string, mine: string, theirs: string, line = false, la
   }
   const both = rebase(base, mine, theirs);
   const { from, to, toB } = stretch(base, mine);
-  // In what is being typed the caret stays there; anywhere else it stays with the words around it.
-  if (!both.lost) return { text: both.text, move: (i) => ((to > from || toB > from) && i >= from && i <= toB ? both.move(i) : carried(mine, both.text, i)) };
+  // In what is being typed the caret stays there, and merged line by line in its line; anywhere else it stays with the words around it.
+  if (!both.lost) return { text: both.text, move: (i) => (both.lines || ((to > from || toB > from) && i >= from && i <= toB) ? both.move(i) : carried(mine, both.text, i)) };
   if (!mine.slice(from, toB).trim()) return { text: theirs, move: (i) => Math.min(i, theirs.length) };
   const [start, end] = lines(mine, from, toB);
   const text = below(theirs, mine.slice(start, end));
   return { text, move: (i) => (text === theirs ? Math.min(i, text.length) : text.length - Math.min(end - start, Math.max(0, end - i))) };
+}
+
+/** The same for a text that is one line and stays one (a title): what would go below stands beside. */
+export function layLine(base: string, mine: string, theirs: string): ReturnType<typeof lay> {
+  const both = lay(base, mine, theirs, true);
+  return { text: oneLine(both.text), move: (i) => oneLine(both.text.slice(0, both.move(i))).length };
 }
 
 /**
@@ -66,29 +74,109 @@ const lines = (text: string, from: number, to: number): [number, number] => {
   return [from && text.lastIndexOf("\n", from - 1) + 1, end < 0 ? text.length : end];
 };
 
-export function changedLines(base: string, mine: string): [number, number] {
+/** From where to where the whole lines of `mine` go that hold what was changed from `base`. */
+function changedLines(base: string, mine: string): [number, number] {
   const { from, toB } = stretch(base, mine);
   return lines(mine, from, toB);
 }
 
-/** Keep both lines when a whole line was replaced and new typing would join its replacement. */
-export function layDocument(base: string, mine: string, theirs: string): string {
-  const { from, to, toB } = stretch(base, mine);
-  if (from === to && toB > from) {
-    const other = stretch(base, theirs);
-    const touches = (a = "", b = "") => !!a.trim() && !!b.trim();
-    if (other.to > other.from && other.toB > other.from && (
-      (other.to === from && touches(theirs[other.toB - 1], mine[from])) ||
-      (other.from === to && touches(mine[toB - 1], theirs[other.from]))
-    )) {
-      const [start, end] = lines(mine, from, toB);
-      const oldEnd = end - (toB - from);
-      const was = base.slice(start, oldEnd);
-      if (other.from <= start && other.to >= oldEnd && !(was.trim() && theirs.includes(was))) return below(theirs, mine.slice(start, end));
-    }
-  }
-  return lay(base, mine, theirs).text;
+/** The most work of comparing words letter by letter at one time, about 20 ms: the letters of the ones times those of the others. Past it, only whole words count. */
+const MAX_LETTERS = 200_000;
+/** Which of `words` are in `others` still, maybe corrected: more than half of the longer one's letters are in both. */
+function stillIn(words: string[], others: string[]): (word: string) => boolean {
+  const whole = new Set(others);
+  if (words.join("").length * others.join("").length > MAX_LETTERS) return (word) => whole.has(word);
+  const letters = others.map((other) => [...other.toLowerCase()]);
+  return (word) => {
+    if (whole.has(word)) return true;
+    const a = [...word.toLowerCase()];
+    return letters.some((b) => {
+      const most = Math.max(a.length, b.length);
+      return Math.min(a.length, b.length) * 2 > most && hunksOf(a, b).reduce((left, h) => left - (h.to - h.from), a.length) * 2 > most;
+    });
+  };
 }
+
+/** Whether the word of `base` that `at` is in, or right after (`before`) or before, became another one in `theirs`, or went: "colour" is still there in "color". */
+function otherWord(base: string, theirs: string, at: number, before: boolean): boolean {
+  const holding = (h: Hunk) => (before ? h.from < at && at <= h.to : h.from <= at && at < h.to);
+  const line = lineHunks(base, theirs).find(holding);
+  if (!line) return false;
+  at -= line.from;
+  const [was, now] = [base.slice(line.from, line.to), theirs.slice(line.fromB, line.toB)];
+  const changed = lineHunks(was, now, wordsOf).find(holding);
+  if (!changed) return false;
+  let end = 0;
+  const word = wordsOf(was).find((one) => (end += one.length) > at || (before && end === at))!;
+  return !stillIn([word], wordsOf(now.slice(changed.fromB, changed.toB)))(word);
+}
+
+/** Whether new typing in `mine` goes on in a word that somebody made another one in `theirs`: laid letter by letter it would join that. */
+export function joinsOther(base: string, mine: string, theirs: string): boolean {
+  const { from, to, toB } = stretch(base, mine);
+  const touches = (a = "", b = "") => !!a.trim() && !!b.trim();
+  if (from < to || !((touches(base[from - 1], mine[from]) && otherWord(base, theirs, from, true)) || (touches(mine[toB - 1], base[to]) && otherWord(base, theirs, to, false)))) return false;
+  const [start, end] = lines(mine, from, toB);
+  return !theirs.includes(base.slice(start, end - (toB - from)));
+}
+
+/** Both lines stay where the typing would join another word (joinsOther), else lay. */
+export const layDocument = (base: string, mine: string, theirs: string): string => (joinsOther(base, mine, theirs) ? below(theirs, mine.slice(...changedLines(base, mine))) : lay(base, mine, theirs).text);
+
+/** Where a caret in `was` is in `now`. */
+const caretIn = (was: string, now: string, at: number) => kept(was, now, at, at)![0];
+
+/**
+ * What a text box waits with while an input method composes in it, once somebody else changed the document: any change to
+ * the box would end the composition. `box`: what it says. `text`: the document, with their change. `move`: from an
+ * offset in the box to `text`, through each change as it came.
+ */
+type Behind = { box: string; text: string; move: (offset: number) => number };
+
+/** Somebody else's change made the document `text`. `b`: what the box waits with already; `move`: where the caller knows better than `kept` where a place went. */
+const heardBehind = (b: Behind, text: string, move = (i: number) => caretIn(b.text, text, i)): Behind => ({ ...b, text, move: (i) => move(b.move(i)) });
+
+/** The box says `box` now. `mine`, from `head` on in it, was changed from `base`, and goes in `theirs`. */
+function typedBehind(b: Behind, box: string, base: string, mine: string, theirs: string, head = 0): Behind {
+  const { from, to, toB } = stretch(b.box, box);
+  const [text, both] = [layDocument(base, mine, theirs), lay(base, mine, theirs)];
+  const typedTo = (i: number) => (both.text === text ? both.move(i - head) : caretIn(box, text, i));
+  return { box, text, move: (i) => (i > from && i <= toB ? typedTo(i) : caretIn(b.text, text, b.move(i > toB ? i - toB + to : i))) };
+}
+
+/**
+ * What a composition waits with where each of its inputs is laid over the same two texts: over the merged one, every step
+ * of a syllable would stay. `box`, from `head` on to `tail` before its end, was changed from `over`, and goes in `theirs`.
+ */
+export type Waiting = Behind & { over: string; theirs: string; head: number; tail: number };
+const composedPart = (b: Waiting) => b.box.slice(b.head, b.box.length - b.tail);
+const laid = (b: Waiting) => layDocument(b.over, composedPart(b), b.theirs);
+
+/** Somebody else made `base` into `theirs`, and the document `was` into `text`, while the box says `box`. `b`: what it waits with already. */
+export function heardWaiting(b: Waiting | undefined, box: string, was: string, text: string, base = was, theirs = text): Waiting {
+  const pair = waitsFor(b, box, was, text, base, theirs);
+  return { ...pair, ...heardBehind({ box, text: was, move: b?.move ?? ((i) => i) }, laid(pair)) };
+}
+
+function waitsFor(b: Waiting | undefined, box: string, was: string, text: string, base: string, theirs: string): Waiting {
+  const all = { box, text: was, move: (i: number) => i, head: 0, tail: 0 };
+  if (!b) return { ...all, over: base, theirs };
+  // Theirs may have a step of the syllable by now, saved from here: it is taken out again, or the next one would come beside it.
+  const without = rebase(base, b.theirs, theirs);
+  if (!without.lost) {
+    const same = { ...b, theirs: without.text };
+    if (laid(same) === text) return same;
+  }
+  // They changed or moved that step too. Where its line can be found still, the typing goes on in it there.
+  const part = composedPart(b);
+  const [start, end] = changedLines(b.over, part);
+  const line = part.slice(start, end);
+  if (line.trim() && !b.theirs.includes(line) && text.includes(line)) return { ...all, over: line, theirs: text, head: b.head + start, tail: b.tail + part.length - end };
+  return { ...all, over: box, theirs: text };
+}
+
+/** The box says `box` now. */
+export const typedWaiting = (b: Waiting, box: string): Waiting => ({ ...b, ...typedBehind(b, box, b.over, composedPart({ ...b, box }), b.theirs, b.head) });
 
 /**
  * What a field shows once the file answered: `sent`, changed from `base`, is in `theirs`, and `mine` is what was typed on
@@ -198,10 +286,39 @@ export class Base {
 /** `text` below `own`, or in its place when that is blank; `own` as it is when it has it already. */
 export const below = (own: string, text: string) => (!text.trim() || has(own, text) ? own : own.trim() ? `${own.trimEnd()}\n\n${text}` : text);
 
-/** Where a caret at `at` in a text is once somebody else made it `now`: words they put in right there come after it. */
+/**
+ * Where a caret at `at` in a text is once somebody else made it `now` (placed), and in its own line. Where that is another
+ * line, and fewer than half the words of its line are in what changed, corrected ones too, the line was written anew: the caret stays in there.
+ */
 export function carried(was: string, now: string, at: number): number {
+  const to = placed(was, now, at);
+  const changed = lineHunks(`${was}\n`, `${now}\n`);
+  const h = changed.find((h) => h.from <= at && at < h.to);
+  if (!h) return to;
+  const start = lines(was, at, at)[0];
+  const [old, anew] = [was.slice(h.from, h.to - 1).split("\n"), now.slice(h.fromB, Math.max(h.fromB, h.toB - 1)).split("\n")];
+  if (h.fromB === h.toB || old.length !== anew.length) return to;
+  const n = was.slice(h.from, start).split("\n").length - 1;
+  const from = anew.slice(0, n).reduce((sum, line) => sum + line.length + 1, h.fromB);
+  if (to >= from && to <= from + anew[n]!.length) return to;
+  const there = [...new Set(changed.flatMap((h) => wordsOf(now.slice(h.fromB, h.toB))))].filter((word) => word.trim());
+  const words = wordsOf(old[n]!).filter((word) => word.trim());
+  if (words.filter(stillIn(words, there)).length * 2 >= words.length) return to;
+  return from + placed(old[n]!, anew[n]!, at - start);
+}
+
+/** Where it is by the text around it: words they put in right there come after it. Where the words on both sides of it changed, it goes after what is there now. */
+function placed(was: string, now: string, at: number): number {
   const typed = rebase(was, `${was.slice(0, at)}\0${was.slice(at)}`, now);
-  return Math.min(typed.lost ? stretch(was, now).toB : typed.move(at), now.length);
+  if (!typed.lost) return Math.min(typed.move(at), now.length);
+  // Typing right beside words that went is lost too. A caret there stays by the word on its other side.
+  let by = 0;
+  for (const h of lineHunks(was, now, wordsOf)) {
+    if (at <= h.from) break;
+    if (at < h.to) return h.toB;
+    by = h.toB - h.to;
+  }
+  return at + by;
 }
 
 /**
@@ -209,10 +326,10 @@ export function carried(was: string, now: string, at: number): number {
  * result and the selection into the element itself. Answers what the field shows then. Whoever calls it sets what they
  * compare the next key with in the same step: a text the field gets only when React draws lets a key in between be
  * read as if its writer had taken out what they never saw. React's own next draw finds the text there already.
- * `base`: what `from` was changed from, where it is what this page sent last (layOn).
+ * `base`: what `from` was changed from, where it is what this page sent last (layOn). `line`: it is one line (layLine).
  */
-export function layInto(field: HTMLInputElement | HTMLTextAreaElement, from: string, mine: string, theirs: string, later = false, base?: string): string {
-  const both = base === undefined ? lay(from, mine, theirs, false, later) : layOn(base, from, mine, theirs);
+export function layInto(field: HTMLInputElement | HTMLTextAreaElement, from: string, mine: string, theirs: string, later = false, base?: string, line = false): string {
+  const both = line ? layLine(from, mine, theirs) : base === undefined ? lay(from, mine, theirs, false, later) : layOn(base, from, mine, theirs);
   if (both.text === mine) return mine;
   const { selectionStart, selectionEnd } = field;
   const [start, end] = [both.move(selectionStart ?? 0), both.move(selectionEnd ?? 0)];

@@ -54,10 +54,10 @@ export const maybeStill = (from: string, still = "this may still have its access
 
 /**
  * A press on the Accounts page that takes somebody's way in away (`from`: where): limited as `closing`, and out of reach
- * is no answer either. It is then not known whether they are out, which is what is said.
+ * is no answer either. It is then not known whether they are out, which is what is said (`still`: of something else that goes).
  */
-export function takenBack(from: string, ask: () => Promise<void>): Promise<void> {
-  const unsure = () => new Error(maybeStill(from));
+export function takenBack(from: string, ask: () => Promise<void>, still?: string): Promise<void> {
+  const unsure = () => new Error(maybeStill(from, still));
   return limited("closing", unsure, () =>
     ask().catch((e: unknown) => {
       throw e instanceof TypeError ? unsure() : e;

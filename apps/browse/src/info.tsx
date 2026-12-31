@@ -5,7 +5,7 @@ import { Avatar, cx, Icon, Item, ScrollFade, Menu, Skeleton, SkeletonReveal, Swi
 import { folderPicture } from "alto-ui/folder";
 import { usePanels } from "alto-ui/kit/panels";
 import { type ReactNode } from "react";
-import { canMove, canShare, daysLeft, formatSize, isDraft } from "alto-ui/files";
+import { canMove, canShare, daysLeft, formatSize, isDraft, pathTo } from "alto-ui/files";
 import { appFiles, authorOf, roleOf, ROLES, sharingOf, sharingUnknown } from "./facets";
 import { appAwaited, appsOf, appUnlisted, awaited, backTo, changedAt, opensInTrash, countIn, countOf, dropWord, dropWordOf, entryOf, pinsIn, folderId, hostOf, isCounted, items, keepsLooks, seenAt, movesAppsHome, moveTargets, onHome, takesOffHome, peopleIn, placeName, placeOf, accountOn, saysTools, says, type Entry } from "./files";
 import { FilePreview } from "./file-preview";
@@ -179,27 +179,34 @@ function Goes({ icon, onClick, children }: { icon: ReactNode; onClick?: () => vo
 /** The folder a thing is in, and the others it could be in: choosing one moves it there. */
 function FolderPick({ entry, host, folder, unsaved }: { entry: Entry; host: string; folder: string; unsaved?: boolean }) {
   const b = useBrowse();
-  const targets = moveTargets(b.index!, host, entry.kind === "folder" ? entry.folder.id : undefined).map((t) => (t.value ? t : { ...t, label: "None" }));
-  const now = unsaved ? undefined : targets.find((t) => t.value === folder);
+  const except = entry.kind === "folder" ? entry.folder.id : undefined;
+  const path = pathTo(b.index!, host, folder);
+  const now = unsaved || (folder && path.at(-1)?.id !== folder) || path.some((d) => d.id === except) ? undefined : folder;
+  const label = now === undefined ? "not saved yet" : path.length ? path.map((d) => d.name).join(" › ") : "None";
   return (
     <Menu
       label="Folder"
       align="end"
       trigger={
-        <button type="button" className="outline-btn" aria-label={`Folder: ${now?.label ?? "not saved yet"}`}>
-          {now && <TargetIcon folder={now.folder} />}
-          <span>{now ? (now.folder?.name ?? now.label) : "Choose"}</span>
+        <button type="button" className="outline-btn" aria-label={`Folder: ${label}`}>
+          {now !== undefined && <TargetIcon folder={path.at(-1)} />}
+          <span>{now === undefined ? "Choose" : (path.at(-1)?.name ?? label)}</span>
           <Icon name="chevron-down" size={14} />
         </button>
       }
     >
-      {targets.map((t) => (
-        <Item key={t.value} media={<TargetIcon folder={t.folder} />} checked={t === now} onSelect={() => t !== now && b.moveTo(entry, t.value)}>
-          {t.label}
-        </Item>
-      ))}
+      <FolderChoices host={host} except={except} now={now} entry={entry} />
     </Menu>
   );
+}
+
+function FolderChoices({ host, except, now, entry }: { host: string; except?: string; now?: string; entry: Entry }) {
+  const b = useBrowse();
+  return moveTargets(b.index!, host, except).map((t) => (
+    <Item key={t.value} media={<TargetIcon folder={t.folder} />} checked={t.value === now} onSelect={() => t.value !== now && b.moveTo(entry, t.value)}>
+      {t.value ? t.label : "None"}
+    </Item>
+  ));
 }
 
 const TargetIcon = ({ folder }: { folder?: IndexedFolder }) => (folder ? <Picture src={folderPicture(folder, undefined, true)} size={16} /> : null);

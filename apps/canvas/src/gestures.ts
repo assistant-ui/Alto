@@ -3,11 +3,11 @@
 // becomes commands only when let go, as one step of undo.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { flushSync } from "react-dom";
-import { MAX_POINTS, type Item, type LineItem, type Patch, type PenItem, type Settings, type Shape } from "../shared/board";
+import { MAX_POINTS, settle, type Item, type LineItem, type Patch, type PenItem, type Settings, type Shape } from "../shared/board";
 import { R, around, boundsOf, clamp, endsOf, middle, snap, touches, turn, union, type Box, type ById, type Guide, type Pt } from "../shared/geometry";
 import type { Tool } from "./board";
 import { boardAt, K_MAX, K_MIN, type View } from "./viewport";
-import { newId, settle, type Op } from "./ops";
+import { newId, type Op } from "./ops";
 import { useEvent } from "./use-event";
 import { hasWords } from "./words";
 
@@ -261,6 +261,8 @@ export function useBoardGestures({
       const picked = sel.flatMap((id) => shown.get(id) ?? []);
       const handle = target.closest<HTMLElement>("[data-handle]")?.dataset.handle;
       const [one] = picked;
+      // A press on what is picked picks it again.
+      if (target.closest("[data-handle], [data-id]")) setSel([...sel]);
       if (handle && one) {
         if (handle === "rotate") {
           const center = middle(union(boxes(picked, shown)));
@@ -500,7 +502,7 @@ export function useBoardGestures({
       return;
     }
     if (g.kind === "erase") {
-      void run(settle({ remove: [...g.ids] }, items, real));
+      void run({ remove: [...g.ids] });
       return;
     }
     if (g.kind === "make") {

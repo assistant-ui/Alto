@@ -5,7 +5,8 @@
 //
 // The issuer is the dashboard's origin (the first shell origin). A token is for one file: its `resource` is a URL at
 // the file's address or under it (…/<name>/mcp), and the token stays bound to that file and to the grant the person
-// consented to, so a rename, a revoke or losing access ends it.
+// consented to, so a rename, a revoke or losing access ends it. A file answers at every shell origin, and a client
+// names it at the one it asked; in here it is always named at the issuer (atIssuer).
 import { nameKey } from "../../../../packages/protocol/src/file-names.ts";
 import { cleanText } from "../../../../packages/protocol/src/shown-name.ts";
 import { randomId } from "../../b64.ts";
@@ -73,10 +74,16 @@ export function serverMetadata(origin: string) {
   };
 }
 
-/** RFC 9728 metadata for a resource at `resource` (a URL on `origin`). Says nothing about whether a file is there. */
+/** RFC 9728 metadata for a resource at `resource` (a URL on askedOrigin); `origin` is the issuer. Says nothing about whether a file is there. */
 export function resourceMetadata(origin: string, resource: string) {
   return { resource, authorization_servers: [origin], bearer_methods_supported: ["header"] };
 }
+
+/**
+ * The origin a resource and its metadata are named at to a client: the one it asked at (`at`) when that is one of
+ * Alto's `origins`, else the issuer (their first).
+ */
+export const askedOrigin = (at: string | null, origins: readonly string[]): string => origins.find((o) => o === at) ?? origins[0] ?? "";
 
 /** The resource_metadata URL for a resource: the well-known path inserted between its origin and its path (RFC 9728 §3.1). */
 export function resourceMetadataUrl(resource: string): string {
@@ -96,6 +103,17 @@ interface ResourcePath {
 }
 
 const MAX_SEGMENTS = 80;
+
+/**
+ * The resource a client names, at the issuer: the same path when it is on another of Alto's `origins` (the issuer is the
+ * first), so what is looked up, compared and kept is the same whichever address the client asked at. Anything else
+ * comes back as it came, for parseResource or sessionOfResource to refuse.
+ */
+export function atIssuer(raw: string | null, origins: readonly string[]): string | null {
+  const href = raw !== null && URL.canParse(raw) ? new URL(raw).href : "";
+  const other = origins.slice(1).find((o) => href.startsWith(`${o}/`));
+  return other ? `${origins[0]}${href.slice(other.length)}` : raw;
+}
 
 /**
  * Parses a resource URL on `origin`: /<handle>/<at least one segment>, no query, no fragment, no dot segments, no

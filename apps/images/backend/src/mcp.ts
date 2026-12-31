@@ -1,5 +1,5 @@
 import { tool, toolResult, type StatewireMcp } from "statewire/mcp";
-import type { McpCommands } from "../../../shared/mcp";
+import { elsewhere, type McpCommands } from "../../../shared/mcp";
 import { DRAW, drawnOf, EDIT, editOf, PLACE, placeIn, tell, tellThreads, TOUCH, touchOf, WHERE, type DrawAsk, type EditAsk, type TouchAsk } from "../../shared/agent";
 import type { Look, Size } from "../../shared/picture";
 import { reject } from "./check";
@@ -65,7 +65,7 @@ export const imagesMcpTools = ({
   }),
   untouch: tool({
     description: "Takes off what touch did, or a person's brush, by the ids info lists under touches.",
-    parameters: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"] },
+    parameters: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"], additionalProperties: false },
     annotations: { idempotentHint: true },
     execute: ({ ids }, { caller }) => commands.as(caller).unpaint(ids),
   }),
@@ -80,7 +80,7 @@ export const imagesMcpTools = ({
   }),
   undraw: tool({
     description: "Removes marks by the ids draw answered or info lists under marks.",
-    parameters: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"] },
+    parameters: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"], additionalProperties: false },
     annotations: { idempotentHint: true },
     execute: ({ ids }, { caller }) => commands.as(caller).unmark(ids),
   }),
@@ -90,20 +90,20 @@ export const imagesMcpTools = ({
     annotations: { readOnlyHint: true },
     execute: ({ resolved }) => ({ threads: state.picture ? tellThreads(state.threads.filter((one) => resolved || !one.resolved), now()) : [] }),
   }),
-  comment: tool({
+  comment: elsewhere({ resolved: "resolve settles a comment, or opens it again." }, tool({
     description: `Writes a comment on a place of the picture (x and y), or with \`thread\` answers one. ${WHERE} Answers its thread.`,
-    parameters: { type: "object", properties: { text: { type: "string" }, thread: { type: "string" }, ...PLACE }, required: ["text"] },
+    parameters: { type: "object", properties: { text: { type: "string" }, thread: { type: "string" }, ...PLACE }, required: ["text"], additionalProperties: false },
     execute: ({ text, thread, x, y, width, height }, { caller }) => {
       const id = crypto.randomUUID();
       if (thread) return commands.as(caller).reply(thread, id, text, true);
       if (x === undefined || y === undefined) return reject("Say where: x and y, or the thread this answers.", "invalid");
       return commands.as(caller).comment(placeIn({ x, y, width, height }, now()), id, text, true);
     },
-  }),
-  resolve: tool({
+  })),
+  resolve: elsewhere({ notes: "comment answers a comment, by its thread." }, tool({
     description: "Settles a comment, by its thread: it leaves the picture. resolved false opens it again.",
-    parameters: { type: "object", properties: { thread: { type: "string" }, resolved: { type: "boolean" } }, required: ["thread"] },
+    parameters: { type: "object", properties: { thread: { type: "string" }, resolved: { type: "boolean" } }, required: ["thread"], additionalProperties: false },
     annotations: { idempotentHint: true },
     execute: ({ thread, resolved }, { caller }) => commands.as(caller).resolve(thread, resolved ?? true),
-  }),
+  })),
 }) satisfies StatewireMcp.Tools;

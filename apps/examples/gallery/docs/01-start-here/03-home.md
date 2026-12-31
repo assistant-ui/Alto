@@ -31,7 +31,7 @@ A shortcut is for you. To [share a file](../02-apps-and-files/03-sharing.md#invi
 
 On Home, open the **…** menu at the top right and choose **Customize**.
 
-- Under **Background**, choose a wallpaper for Home and new tabs, or **None** for a plain background. Turn off **Motion** to keep it still.
+- Under **Background**, choose a wallpaper for Home and new tabs, or **None** for a plain background. Turn off **Motion** to keep it still. With it on, the wallpaper still rests after five seconds in which you do nothing.
 - Under **Show apps as**, switch between **Icons** and **List**. **Icon size** is available on a computer and in list view on a phone.
 - Under **Sort by**, choose **Name** for alphabetical order or **Your order** to drag icons into place. On a computer, Shift-click several icons or drag around a group to move them together.
 

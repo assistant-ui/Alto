@@ -232,7 +232,5 @@ async function follow(id: string, { from, to, proof, op }: Pick<DidMove, "from" 
 export async function finish(id: string, from: string, to: string): Promise<void> {
   await moveDeviceGrants(from, to);
   await moveLiveFiles(id, to);
-  const app = await getApp(id);
-  const movedFrom = [...movedFromOf(app ?? { bundleId: to }).filter((did) => did !== from), from];
-  await updateApp(id, { moving: undefined, movedFrom }, { notify: true });
+  await updateApp(id, { moving: undefined, movedFrom: (_, stored) => [...movedFromOf(stored).filter((did) => did !== from), from] }, { notify: true });
 }

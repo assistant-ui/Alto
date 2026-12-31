@@ -148,7 +148,10 @@ export async function tokenAhead(path: string): Promise<void> {
     .then((got) => keepToken(st, got), () => {});
 }
 
-/** The app's token from `target`'s host (the frame's own file's when none is named: backend.token()). */
+/**
+ * The app's token from `target`'s host (the frame's own file's when none is named: backend.token()). Its CloudError is
+ * `temporary` where asking again may get one: the host couldn't tell for a moment, didn't answer, or is still loading.
+ */
 export async function dbatToken(fresh = false, target?: CallTarget): Promise<{ token: string; expires_in: number }> {
   const h = await getHello();
   const t = target ?? (await targetOf(h, h.grain?.actor ? `/actor/${encodeURIComponent(h.grain.actor)}/` : "/server/"));
@@ -179,7 +182,7 @@ export async function dbatToken(fresh = false, target?: CallTarget): Promise<{ t
     keepToken(st, got);
     return got;
   } catch (e) {
-    if (e instanceof DbatError) throw new CloudError(e.code === "no_broker" ? "no-broker" : e.code === "wrong_host" ? "wrong-host" : e.code, e.message, e.code === "no_broker" && st.signedOut ? 401 : 0);
+    if (e instanceof DbatError) throw new CloudError(e.code === "no_broker" ? "no-broker" : e.code === "wrong_host" ? "wrong-host" : e.code, e.message, e.code === "no_broker" && st.signedOut ? 401 : 0, {}, e.temporary);
     throw e;
   }
 }
@@ -216,7 +219,7 @@ async function connectedHost(h: Hello, target: CallTarget): Promise<boolean> {
   const asked = (st.connect ??= ask("alto:dbat-connect", targetAsk(target), PERSON_MS).then(
     (r) => {
       // The host is out of reach (offline, slow), not kept out: the call fails as offline, with no sheet.
-      if (r.offline === true) throw new CloudError("unreachable", `${new URL(target.host).host} can't be reached right now.`);
+      if (r.offline === true) throw new CloudError("unreachable", `${new URL(target.host).host} can't be reached right now.`, 0, {}, true);
       return r.connected === true;
     },
     (e: unknown) => {

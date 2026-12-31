@@ -1,25 +1,29 @@
 // Baseline's page: the file's notes, live for everyone on the file. The state and the commands are the file's
 // Statewire host's (backend/src/host.ts), over cloudTransport; an agent's note shows the moment it is added. Nothing
-// is kept here. Drawn with the kit (alto-ui/kit, .claude/skills/alto-app/design.md): a wall of cards to write in, and
+// is kept here but what the file hasn't answered: a change made without a connection stays in this browser for a day and is
+// sent when the same person opens the file again (unstable_keepUnsent). Drawn with the kit (alto-ui/kit, .claude/skills/alto-app/design.md): a wall of cards to write in, and
 // one place to add another, floating over them, with Ask Alto (assistant.ts) in the corner.
 import "./styles.css";
-import { CloudError, type LiveWorker } from "@alto-os/sdk";
+import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
+import { unstable_keepUnsent } from "../../../packages/sdk/src/statewire/keep-unsent.ts";
 import { CheckListIcon, File01Icon, Idea01Icon, Luggage01Icon, PencilEdit02Icon, TextCheckIcon } from "@hugeicons/core-free-icons";
 import { AskAlto, PANEL, type Suggested } from "alto-ui/ask-alto";
-import { isBusy, useAssistant } from "alto-ui/assistant";
+import { isBusy, useAssistant, type Given } from "alto-ui/assistant";
 import { useAssistantLook } from "alto-ui/assistant-look";
 import { canDictate, dictate } from "alto-ui/dictate";
 import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
 import { Flag } from "alto-ui/flag";
 import { useHere, useProfiles } from "alto-ui/here";
 import { AskBar, Confirm, Skeleton, SkeletonReveal, Toasts, useNarrow, Waiting, type Toast } from "alto-ui/kit";
-import { lay } from "alto-ui/lay";
+import { lay, type Kept } from "alto-ui/lay";
 import { useCanWrite } from "alto-ui/live";
 import { useOnce } from "alto-ui/once";
+import { useRemovedWords } from "alto-ui/removed-words";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
+import { firstWithDial } from "../../../packages/sdk/src/statewire/statewire-socket.ts";
 import { openAppFile } from "../../shared/open-file";
 import type { Commands, State } from "../backend/src/host";
 import { sameNote, type Saw } from "../shared/saw";
@@ -29,6 +33,10 @@ import { Bar } from "./bar";
 import { useMoves } from "./moves";
 import { offerNotes, type Desk } from "./offer";
 import { filesOf, NoteCard, PictureButton, small, type Note, type Pick } from "./note";
+
+// The file's notes come as its socket opens: one trip to the file less on every opening. What goes with the dial is
+// Statewire's versions and this page's context, which is a tab's random id alone (alto-ui/here).
+firstWithDial.on = true;
 
 /** What the chat's Suggestions button offers to ask, by what is on the wall. */
 const SUGGESTED = {
@@ -53,6 +61,12 @@ const SUGGESTED = {
 /** The widest the chat's panel is made. */
 const MOST = 480;
 
+/** The field the person is in, if any, with what it says and where the caret is. */
+function field() {
+  const el = document.activeElement as HTMLTextAreaElement | null;
+  return el?.matches("textarea, input") ? { el, at: `${el.value} ${el.selectionStart} ${el.selectionEnd}` } : undefined;
+}
+
 /** A moved note is where it was let go at once, before the file answers, and a changed one says what was typed. */
 function optimistic(draft: State, command: Statewire.Command<Commands>) {
   if (command.method === "move") draft.notes = place(draft.notes, ...command.params);
@@ -64,9 +78,39 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
 }
 
 function Notes({ worker }: { worker: LiveWorker }) {
-  const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, getState, commands, connection, outbox, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic });
+  /** The commands made on this page, by Statewire's id: any other that ends here was kept by a page before it (unstable_keepUnsent). */
+  const made = useRef(new Set<string>()).current;
+  // A command is first sent by the page that made it, as "enqueue". One kept from before comes as "reload" or "reconnect".
+  const [transport] = useState(() => cloudTransport<State, Commands>(worker, { onFlush: ({ commands, reason }) => void (reason === "enqueue" && commands.forEach(({ id }) => made.add(id))) }));
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const { state, getState, commands, connection, outbox, setContext } = useStatewire<State | undefined, Commands>({
+    transport,
+    optimistic,
+    // What a page sent while disconnected is sent by the next one. A change says what it began with, so both stay.
+    storage: { session: unstable_keepUnsent(worker) },
+    onCommandChange: ({ id, status, method, params, failure }) => {
+      // Refused now, with nobody there who typed it: they get their words back. Each is said on its own, as Statewire
+      // hands them over one after another and keeps none once this has returned.
+      if (status !== "settled" || failure?.fate !== "rejected" || (id && made.has(id))) return;
+      const words = method === "change" ? params[1] : method === "add" ? params[0] : "";
+      removed.say({ problem: true, text: `A change you made before you left couldn't be saved. ${failure.message ?? ""}`.trim() }, words);
+    },
+  });
   const once = useOnce(outbox);
+  const removed = useRemovedWords<Note>("note", {
+    change: commands.change,
+    add: async (_, text, key) => {
+      const { id } = await commands.add(text, key);
+      // The caret goes with the words, unless its person is somewhere else by now.
+      requestAnimationFrame(() => {
+        const field = document.querySelector<HTMLTextAreaElement>(`[data-id="${id}"] > textarea`);
+        if (!field || document.activeElement !== document.body) return;
+        field.focus();
+        field.setSelectionRange(field.value.length, field.value.length);
+      });
+      return id;
+    },
+  });
   const canEdit = useCanWrite(worker);
   const people = useHere(worker, state?.here, setContext);
   const names = useProfiles(worker, (state?.notes ?? []).flatMap((note) => note.by?.user ?? []));
@@ -82,8 +126,8 @@ function Notes({ worker }: { worker: LiveWorker }) {
   desk.current = assistant.desk;
   const here = !!state;
   useEffect(() => (here ? offerNotes(() => desk.current, canEdit) : undefined), [here, canEdit]);
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  const [removing, setRemoving] = useState<Note>();
+  /** The note Remove asks about, as it is while it asks: what somebody else changes meanwhile doesn't go with it. */
+  const [removing, setRemoving] = useState<{ id: number; text: string; picture: Saw["picture"] | Promise<Saw["picture"]> }>();
   /** What the assistant wrote that the person hasn't seen to: each of its changes to a note, in the order it made them. */
   const [flags, setFlags] = useState<ReadonlyMap<number, Wrote[]>>(new Map());
   assistant.onChanged = (id, wrote, read) =>
@@ -121,11 +165,25 @@ function Notes({ worker }: { worker: LiveWorker }) {
       putting.set(note.id, after);
       await sent.finally(() => putting.get(note.id) === after && putting.delete(note.id));
     });
-  const remove = (note: Note) =>
+  const askRemove = (note: Note) => {
+    const { id, text, picture = null } = now(note);
+    setRemoving({ id, text, picture: putting.get(id) ?? picture });
+  };
+  const remove = ({ id, text, picture }: NonNullable<typeof removing>) =>
     run(async () => {
-      const [before, { text, picture = null }] = [putting.get(note.id), now(note)];
-      await commands.remove(note.id, { text, picture: before ? await before : picture });
+      const saw = { text, picture: await picture };
+      await removed.take(id, () => commands.remove(id, saw));
     });
+  /** Writes in a note. */
+  const write = async (note: Note, text: string, from: string): Promise<Kept> => {
+    // Written here, it is still as it was seen. A field may be left only as the question opens.
+    const seen = (text: string) => setRemoving((asked) => asked && (asked.id === note.id ? { ...asked, text } : asked));
+    seen(text);
+    let kept: Kept = false;
+    await run(async () => (kept = await removed.write(note, text, from)));
+    if (!kept) seen(from);
+    return kept;
+  };
 
   /** Takes back what the assistant wrote. What somebody wrote in a note since stays, and so does a note it added that has some. */
   const unwrite = () => {
@@ -136,18 +194,19 @@ function Notes({ worker }: { worker: LiveWorker }) {
           const [wrote, was] = [flags.get(note.id)!, now(note).text];
           const { text, left } = takenBack(wrote, was);
           const [first] = wrote;
-          if (first!.from === undefined && text === first!.to) return void (await commands.remove(note.id, { text: was, picture: null }));
+          if (first!.from === undefined && text === first!.to) return await removed.take(note.id, () => commands.remove(note.id, { text: was, picture: null }));
           if (text !== was) await commands.change(note.id, text, was);
           if (left || first!.from === undefined) throw new Error("Somebody has written in what the assistant wrote, so that stays.");
         }),
       ),
     );
   };
+  /** What the assistant wrote, to go with a message about it. */
+  const written = (): Given => ({ type: "text", name: flagged.length > 1 ? `${flagged.length} notes` : flagged[0]!.text.replace(/\s+/g, " ").slice(0, 60), about: { changed: "notes you wrote just now", ids: flagged.map((note) => note.id).join(", ") }, data: flagged.map((note) => note.text).join("\n\n") });
   /** Asks the assistant to write it another way: with those notes, which it may have added since the ones it knows. */
   const rewrite = (words: string) => {
-    const [first] = flagged;
-    assistant.send(words, [{ type: "text", name: flagged.length > 1 ? `${flagged.length} notes` : first!.text.replace(/\s+/g, " ").slice(0, 60), about: { changed: "notes you wrote just now", ids: flagged.map((note) => note.id).join(", ") }, data: flagged.map((note) => note.text).join("\n\n") }]);
-    assistant.set({ open: true, news: false });
+    assistant.send(words, [written()]);
+    assistant.show();
   };
 
   /** Whether it worked. If not, the page says why. */
@@ -170,17 +229,22 @@ function Notes({ worker }: { worker: LiveWorker }) {
       setHearing(undefined);
       if (why) setToasts([{ id: Date.now(), text: why, problem: true }]);
     };
-    setHearing(dictate({ into, write, ended, mayRestart: () => true }));
+    setHearing(dictate({ into, write, ended, mayRestart, answering: () => assistant.busy }));
   };
 
   /** The picks on their way. */
   const sending = useRef(new Set<string>()).current;
+  // A picture on its way is only here (a change the file hasn't taken is kept, unstable_keepUnsent): Alto waits with a
+  // new build, and Dictate with the restart its first yes to the microphone takes.
+  const mayRestart = useRef(() => (sending.size || putting.size ? false : undefined)).current;
+  useEffect(() => alto.onRestart(mayRestart), []);
   /**
    * A new note for each picture of a pick, with nothing said on it yet: what one alone says is written next. The same pick
    * again after it failed is sent whole under the same ids, so what the file has of it already isn't added twice.
    */
   const addPictures = (picks: Pick[]) =>
     void run(async () => {
+      const from = field();
       const pictures = await Promise.all(picks.map(small));
       let key = `pictures:${pictures.join()}`;
       // Picked again while the first is still on its way, it is meant twice.
@@ -191,7 +255,12 @@ function Notes({ worker }: { worker: LiveWorker }) {
         for (const [i, picture] of pictures.entries()) note = await commands.add("", `${id}/${i}`, picture);
         return note;
       }).finally(() => sending.delete(key));
-      if (picks.length === 1) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-id="${last!.id}"] > textarea`)?.focus());
+      if (picks.length !== 1) return;
+      requestAnimationFrame(() => {
+        // They may be writing elsewhere by now: the caret stays there.
+        const now = field();
+        if (!now || (now.el === from?.el && now.at === from.at)) document.querySelector<HTMLElement>(`[data-id="${last!.id}"] > textarea`)?.focus();
+      });
     });
 
   const moves = useMoves(state?.notes ?? [], (id, under) => void run(() => commands.move(id, under)));
@@ -212,30 +281,28 @@ function Notes({ worker }: { worker: LiveWorker }) {
                     flagged={canEdit && flags.has(note.id)}
                     by={note.by && { ...names[note.by.user], agent: note.by.agent, me: note.by.user === me }}
                     canEdit={canEdit}
-                    onChange={async (text, from) => {
-                      let below: true | undefined;
-                      const kept = await run(async () => void (below = (await commands.change(note.id, text, from)).below));
-                      return kept && below ? "below" : kept;
+                    onChange={(text, from) => write(note, text, from)}
+                    onPicture={(pick, more) => {
+                      void putPicture(note, pick);
+                      if (more) setToasts([{ id: Date.now(), text: "A note holds one picture, so the others were left out" }]);
                     }}
-                    onPicture={(pick) => void putPicture(note, pick)}
                     onLook={async () => (await commands.look(note.id)).data}
-                    onRemove={() => setRemoving(note)}
+                    onRemove={() => askRemove(note)}
                     moves={moves}
                   />
                 ))}
               </ul>
               <div className="add" data-empty={!state.notes.length || undefined}>
                 {!state.notes.length && <h2>{canEdit ? "What's on your mind?" : "No notes yet"}</h2>}
-                {canEdit && (
-                  <AskBar
-                    label="Write a note"
-                    action="Add"
-                    add={<PictureButton label="Add a picture" multiple onPick={addPictures} />}
-                    onSpeak={canDictate ? speak : undefined}
-                    hearing={hearing}
-                    onSend={(text) => run(() => once("add", (id) => commands.add(text, id)))}
-                  />
-                )}
+                <AskBar
+                  label="Write a note"
+                  action="Add"
+                  add={<PictureButton label="Add a picture" multiple onPick={addPictures} />}
+                  onSpeak={canDictate ? speak : undefined}
+                  hearing={hearing}
+                  onSend={(text) => run(() => once("add", (id) => commands.add(text, id)))}
+                  readOnly={!canEdit}
+                />
               </div>
             </main>
           )}
@@ -250,13 +317,15 @@ function Notes({ worker }: { worker: LiveWorker }) {
           onAsk={rewrite}
           onAccept={() => setFlags(new Map())}
           onProblem={(text) => setToasts([{ id: Date.now(), text, problem: true }])}
+          mayRestart={mayRestart}
+          onRestart={(words) => assistant.draft(words, [written()])}
         />
       )}
-      {state && <AskAlto assistant={assistant} placeholder={canEdit ? "Work with these notes" : "Ask about these notes"} more={more} />}
+      {state && <AskAlto assistant={assistant} placeholder={canEdit ? "Work with these notes" : "Ask about these notes"} more={more} mayRestart={mayRestart} />}
       <Confirm open={!!removing} onOpenChange={(open) => !open && setRemoving(undefined)} title="Remove this note?" action="Remove" onAction={() => void remove(removing!)}>
         It's gone for everyone on the file.
       </Confirm>
-      <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
+      <Toasts connection={connection} canEdit={canEdit} toasts={removed.toasts.length ? [...removed.toasts, ...toasts] : toasts} onClose={(id) => (removed.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
     </>
   );
 }

@@ -31,6 +31,19 @@ export function cleanHandle(raw: unknown): string {
   return h;
 }
 
+/** Whether a handle has the form of an account's id: 32 letters and digits. (An id of the other form has a "_", which no handle has.) */
+export const likeAnId = (handle: string): boolean => /^[a-z0-9]{32}$/.test(handle);
+
+/**
+ * The handle somebody typed to name a person (an invite, a key's member), as cleanHandle has it. Text in the form of an
+ * account's id is a handle only with "@" in front, or where `meant` says it can be nothing else. Throws HandleError.
+ */
+export function typedHandle(raw: unknown, meant = false): string {
+  const h = cleanHandle(raw);
+  if (likeAnId(h) && !meant && !(raw as string).trim().startsWith("@")) throw new HandleError("Put @ in front of a handle.", "bad-handle");
+  return h;
+}
+
 /** The handle to start from for an email: its local part, made URL-safe; "user" when nothing usable is left. */
 export function handleFrom(email: string | null | undefined): string {
   const local = (email ?? "").split("@")[0]!.split("+")[0]!.toLowerCase();

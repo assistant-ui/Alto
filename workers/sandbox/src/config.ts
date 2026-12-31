@@ -15,6 +15,14 @@ export const RESERVED_PREFIX = "/__alto/";
 /** The service worker's script (sw.ts). */
 export const SW_PATH = `${RESERVED_PREFIX}sw.js`;
 
+// Keep the names from before the Alto rename so existing copies still open offline.
+export const FILES_CACHE = "appos-files";
+export const SCRIPTS_CACHE = "appos-scripts";
+export const BOOT_CACHE = "appos-boot";
+export const COMPANION_CACHE = "appos-companion";
+export const META_COPY = "appos-meta";
+export const WORKER_CACHES = [FILES_CACHE, SCRIPTS_CACHE, BOOT_CACHE, COMPANION_CACHE, META_COPY];
+
 /**
  * The service worker's script before the Alto rename (Dec 18): browsers that opened an app before it keep the worker
  * registered here, which serves the new boot and open paths as app pages. worker.ts answers it with RETIRE_SW.
@@ -127,6 +135,7 @@ export function originLabel(hostname: string): string | undefined {
  * share an address. The hyphen keeps it from ever being an app's label itself, as a companion's does.
  */
 const SEALED_LABEL = /^([a-z2-7]{52})-sealed[1-9]?$/;
+export const sealedLabel = (label: string, nth: number) => `${label}-sealed${nth || ""}`;
 /** Whether an app on `hostname` reaches no server. */
 export const sealedHost = (hostname: string) => SEALED_LABEL.test(hostLabel(hostname) ?? "");
 /** A sealed frame's sandbox flags, on the frame and in its pages' policy: no window of its own to open. */

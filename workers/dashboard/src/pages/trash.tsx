@@ -141,7 +141,7 @@ export function Trash() {
               failed(e);
             }
             deleting.current = false;
-            setAsking(null);
+            setAsking((now) => (now === asking ? null : now));
             changed();
           }}
         />

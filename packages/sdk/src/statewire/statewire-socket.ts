@@ -12,12 +12,18 @@
 // only its answer says their role now (alto.onAccess).
 import { backend, CloudError, type LiveWorker } from "../index.ts";
 import { MAX_BODY } from "../page/backend.ts";
+import { DRAFT_DISPLACED } from "../../../protocol/src/guest-calls.ts";
 
 /** How long a socket may take to open before its attach goes over HTTP: half of what Statewire gives a dial. */
 const OPEN_MS = 3_000;
 /** How long a page stays on HTTP before it tries a socket again, by how many failed in a row. */
 const RETRY_MS = [5_000, 40_000, 150_000, 600_000];
-/** Quiet this long, the socket is pinged; a host that hibernates or runs no timers answers it. */
+/**
+ * The socket is pinged this often, whatever comes in on it, and at once when it has been quiet this long; a host that
+ * hibernates or runs no timers answers it. The cloud relies on it: on a draft made without an account that has all its
+ * pages connected, the page that has said nothing for the longest gives its place to a new one (the runtime's
+ * __altoDisplace), and a page that only watches says nothing else.
+ */
 const PING_MS = 10_000;
 /** A ping unanswered this long: the socket is dropped, and Statewire dials again. */
 const PONG_MS = 20_000;
@@ -25,8 +31,35 @@ const PONG_MS = 20_000;
 const SLEPT_MS = 5_000;
 /** The platform's close when the person's access to the file changed (__altoCloseUser). */
 const ACCESS_CHANGED = 4403;
+/** What the page's stream ends with when a newer page took its place on a draft (DRAFT_DISPLACED.close): Statewire stops, and dials again only when asked. */
+export const DISPLACED = "displaced";
 
 const SUBPROTOCOL = "statewire.v1";
+/**
+ * The attach's first frame also goes with the dial, as one more subprotocol (FIRST and the frame, base64url), so a file's
+ * half that reads it there (statewire-serve.ts withSocket) answers with the file's state as the socket opens: one trip to
+ * the file less on every opening. Off unless an app of Alto's own sets `on`, which imports this file to do so: no entry
+ * of the package has it. Only a frame of FIRST_MOST bytes at most that sends no command goes so; it is sent on the socket
+ * as ever, and a half that took it from the dial drops that one. An older half, or a host that passes no such
+ * subprotocol on, answers the frame on the socket: as without this.
+ * The frame holds Statewire's versions and the app's context (useStatewire's `context`, setContext). A header may be kept
+ * in a request log, so a context holds ids and versions, never content or anything about a person.
+ */
+export const firstWithDial = { on: false };
+const FIRST = "statewire.first.";
+/** The dial's header grows by a third more than this, to about 2.7 KB, beside the app's token. */
+const FIRST_MOST = 2000;
+/** Where a page notes that a dial as long as one with the frame doesn't open here, while a plain one does: no frame goes with a dial of this app in this browser for FIRST_OFF_MS. */
+const FIRST_OFF = "alto:first-with-dial-off";
+const FIRST_OFF_MS = 24 * 3600_000;
+function firstOff(now?: true): boolean {
+  try {
+    if (now) localStorage.setItem(FIRST_OFF, String(Date.now()));
+    return Date.now() - Number(localStorage.getItem(FIRST_OFF) ?? 0) < FIRST_OFF_MS;
+  } catch {
+    return false;
+  }
+}
 const LEASE = "Statewire-Lease";
 const CLIENT_ID = "Statewire-Client-Id";
 /** The attach's headers that are HTTP's own; the rest go in the socket's first frame. */
@@ -44,6 +77,8 @@ interface Door {
   failed: number;
   /** No socket before this time (epoch ms). */
   retryAt: number;
+  /** A dial that carried the first frame didn't open: how long that frame was in it. None carries one until a dial as long has opened (untilSocket). 0: none failed. */
+  plain: number;
 }
 const doors = new Map<string, Door>();
 /** The open sockets, by the lease their stream answered with. */
@@ -63,7 +98,7 @@ function later(door: Door) {
 /** StatewireHttp's fetch for `liveWorker`, `sub` under it: "/sw/stream" or "/sw/frames". */
 export function statewireFetch(liveWorker: LiveWorker): Send {
   let door = doors.get(liveWorker.path);
-  if (!door) doors.set(liveWorker.path, (door = { http: false, silent: false, access: false, failed: 0, retryAt: 0 }));
+  if (!door) doors.set(liveWorker.path, (door = { http: false, silent: false, access: false, failed: 0, retryAt: 0, plain: 0 }));
   const at = door;
   return async (sub, init) => {
     if (!sub.startsWith("/sw/stream")) {
@@ -111,9 +146,9 @@ async function postFrame(liveWorker: LiveWorker, sub: string, init: RequestInit)
 }
 
 /** A socket to the file's Statewire host, not open yet; undefined on a host that carries none. */
-async function dial(liveWorker: LiveWorker, door: Door, client: string): Promise<WebSocket | undefined> {
+async function dial(liveWorker: LiveWorker, door: Door, client: string, first?: string): Promise<WebSocket | undefined> {
   try {
-    return await backend.connect(`${liveWorker.path}/sw/ws?client=${encodeURIComponent(client)}`, [SUBPROTOCOL]);
+    return await backend.connect(`${liveWorker.path}/sw/ws?client=${encodeURIComponent(client)}`, [SUBPROTOCOL, ...(first ? [FIRST + first] : [])]);
   } catch (e) {
     if (!(e instanceof CloudError && e.code === "unsupported")) throw e;
     door.http = true;
@@ -123,14 +158,22 @@ async function dial(liveWorker: LiveWorker, door: Door, client: string): Promise
 
 /**
  * The attach over a socket, answered as the event stream StatewireHttp reads. Undefined when it is to go over HTTP: no
- * socket opened, or the host refused the person on it. Nothing of the attach ran then, so none of its commands runs
- * twice. Once the frame is out and the socket ends unanswered, it throws: Statewire sends what it holds by its rules.
+ * socket opened, or the host refused the person on it. No command of the attach ran then, so none runs twice: a frame
+ * that went with the dial (firstWithDial) may have attached the page at the file before the page gave up on the socket,
+ * but such a frame carries no command. Once the frame is out on the socket and it ends unanswered, it throws: Statewire
+ * sends what it holds by its rules.
  */
 async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit): Promise<Response | undefined> {
   const headers = new Headers(init.headers);
   const { signal } = init;
+  const own = Object.fromEntries([...headers].filter(([k]) => !HTTP_ONLY.has(k)));
+  const body = init.body ? (JSON.parse(init.body as string) as { cmd?: unknown }) : {};
+  const frame = JSON.stringify({ headers: own, ...body });
+  // With the dial too (firstWithDial), where it is short and sends no command.
+  const bytes = firstWithDial.on && !door.plain && body.cmd === undefined && !firstOff() ? new TextEncoder().encode(frame) : undefined;
+  const early = bytes && bytes.byteLength <= FIRST_MOST ? btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "") : undefined;
   // Thrown on: the host wants the person first, or there is none to ask. HTTP would only ask them the same again.
-  const ws = await dial(liveWorker, door, headers.get(CLIENT_ID) ?? "");
+  const ws = await dial(liveWorker, door, headers.get(CLIENT_ID) ?? "", early);
   if (!ws) return undefined;
   const drop = () => ws.close();
   if (signal?.aborted) return drop(), undefined;
@@ -140,10 +183,12 @@ async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit): Pr
     drop();
     // Cancelled by Statewire (the page left, or dials anew): no word on the host.
     if (!signal?.aborted) later(door);
+    // It may have been the long header, or only a host that was slow to start: the next dial goes without, and a plain
+    // socket that is answered then tries the length alone, to tell the two apart (untilSocket).
+    if (!signal?.aborted && early) door.plain = early.length;
     return undefined;
   }
-  const own = Object.fromEntries([...headers].filter(([k]) => !HTTP_ONLY.has(k)));
-  ws.send(JSON.stringify({ headers: own, ...(init.body ? (JSON.parse(init.body as string) as object) : {}) }));
+  ws.send(frame);
 
   const sentAt = Date.now();
   const first = await new Promise<string | undefined>((answer) => {
@@ -198,6 +243,17 @@ function untilSocket(liveWorker: LiveWorker, door: Door, res: Response): Respons
         ws?.close();
         if (ended || door.http) return;
         if (!yes) return later(door), wait();
+        // A socket without the frame is answered where one with it didn't open. Was it the frame's length, or only a host
+        // slow to start? One more dial says: as long as that one, with nothing in it that reads as a frame. Answered: it
+        // wasn't the length, and the next attach carries its frame again. Not answered: no frame with a dial for a day.
+        if (door.plain) {
+          const long = await dial(liveWorker, door, crypto.randomUUID(), "A".repeat(door.plain)).catch(() => undefined);
+          const through = !!long && (await opens(long)) && (await answers(long));
+          long?.close();
+          if (ended || door.http) return;
+          if (through) door.plain = 0;
+          else firstOff(true);
+        }
         door.retryAt = 0;
         door.silent = false;
         stop();
@@ -276,17 +332,27 @@ function streamOf(ws: WebSocket, first: string, lease: string, door: Door): Read
         end();
         stream.close();
       };
-      // One timer, set anew by every message: a hidden page's repeating one may run once a minute.
+      // When this page last pinged: the next ping goes by this, not by when something last came in. A page that only
+      // watches a board others keep changing would else say nothing at all.
+      let pinged = Date.now();
+      // One timer, set anew by every message: a hidden page's repeating one may run once a minute. It is what finds a
+      // host that has gone silent, apart from the ping above.
       const heard = () => {
         clearTimeout(timer);
-        const due = Date.now() + PING_MS;
+        if (Date.now() - pinged >= PING_MS && ws.readyState === 1) {
+          pinged = Date.now();
+          ws.send("{}");
+        }
+        const left = Math.max(0, pinged + PING_MS - Date.now());
+        const due = Date.now() + left;
         timer = setTimeout(() => {
           if (Date.now() - due > SLEPT_MS && globalThis.document?.visibilityState === "visible") return finish();
+          pinged = Date.now();
           ws.send("{}");
           // For StatewireHttp, which drops a stream that is silent for 30 s: whether this one is, is decided here.
           say(": ping\n\n");
           timer = setTimeout(finish, PONG_MS);
-        }, PING_MS);
+        }, left);
       };
       const message = (data: unknown) => {
         if (ended) return;
@@ -297,6 +363,7 @@ function streamOf(ws: WebSocket, first: string, lease: string, door: Door): Read
       ws.onmessage = (e) => message(e.data);
       ws.onclose = (e) => {
         if (e.code === ACCESS_CHANGED) door.access = true;
+        if (e.code === DRAFT_DISPLACED.close && !ended) say(`data: ${JSON.stringify({ fin: { reason: "gone", message: DISPLACED } })}\n\n`);
         finish();
       };
       message(first);

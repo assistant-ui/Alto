@@ -77,7 +77,7 @@ export class ServerRepo {
     if (res.ok || (missing && res.status === 404)) return res;
     const err = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
     if (err?.error === "moved") throw new MovedError(err.message ?? "");
-    throw new CloudError(err?.error ?? "error", err?.message ?? `The repository answered ${res.status}.`);
+    throw new CloudError(err?.error ?? "error", err?.message ?? `The repository answered ${res.status}.`, res.status);
   }
 
   private async json<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -170,13 +170,11 @@ export class ServerRepo {
     this.reset();
   }
   async createBranch(name: string, from: string) {
-    await this.post("/branch", { name, from });
-    this.reset();
+    await this.post("/branch", { name, from }).finally(() => this.reset());
   }
-  /** Refused as "unmerged" when its commits are on no other branch or tag, unless `force`. */
-  async deleteBranch(name: string, force = false) {
-    await this.res(`/branch/${encodeURIComponent(name)}${force ? "?force=1" : ""}`, { method: "DELETE" });
-    this.reset();
+  /** Refused as "unmerged" when its commits are on no other branch or tag, unless they may go: all up to `tip`, its last one (a branch that moved since: MovedError). */
+  async deleteBranch(name: string, tip?: string) {
+    await this.res(`/branch/${encodeURIComponent(name)}${tip ? `?expect=${tip}` : ""}`, { method: "DELETE" }).finally(() => this.reset());
   }
 
   log(branch: string, depth = 300, path?: string): Promise<Commit[]> {

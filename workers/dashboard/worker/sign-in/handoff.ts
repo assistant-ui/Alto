@@ -71,9 +71,9 @@ import { requestOrigin, sanitizeReturnPath } from "aui-auth";
 import { cookieOf } from "../../../cloud/identity/auth/cookies";
 import { EXPLORE, page } from "../../members-only";
 
-export const HANDOFF = "/api/auth/handoff";
+const HANDOFF = "/api/auth/handoff";
 /** The pages' one script (script-src 'self'), built with the landing page from explore/handoff.ts. */
-export const HANDOFF_SCRIPT = `${EXPLORE}handoff.js`;
+const HANDOFF_SCRIPT = `${EXPLORE}handoff.js`;
 const CALLBACK = "/api/auth/callback";
 /** Where a native app's hand-off ends: iOS gives this address to NATIVE_APPS alone. */
 const NATIVE_END = `${HANDOFF}/app`;

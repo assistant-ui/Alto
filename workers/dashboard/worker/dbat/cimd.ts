@@ -5,7 +5,7 @@
 import { readCapped } from "../../../../packages/app-bundle/src/swbn/did-fetch.ts";
 import { loopback } from "../../../../packages/protocol/src/web-origin.ts";
 
-export const CIMD_MAX = 16 * 1024;
+const CIMD_MAX = 16 * 1024;
 const CIMD_MS = 5_000;
 const CIMD_KEEP_MS = 5 * 60_000;
 const kept = new Map<string, { at: number; doc: Record<string, unknown> }>();

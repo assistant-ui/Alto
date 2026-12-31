@@ -1,5 +1,5 @@
 import { resolveShape, shapeJsx, type Shape } from "./vector";
-import { drawnValue, layers, roundedWidth, type Design, type Layer, type Op, type Style } from "./model";
+import { drawnValue, firstFamily, layers, roundedWidth, shownText, type Design, type Layer, type Op, type Style } from "./model";
 
 export type View = { instance?: boolean; vector?: Shape; id: string; kind: Exclude<Layer["kind"], "instance">; style: Style; text: string; fill?: string; src?: string; input?: string; to?: string; children: View[] };
 
@@ -17,6 +17,9 @@ function fontParts(doc: Design) {
 export function fontRules(doc: Design) {
   return wrapFallback + fontParts(doc).join("");
 }
+
+/** A list of families, with quotes around each that has a word no CSS name may be (the 3 of Source Sans 3, the M+ of M+ Code): without them the whole list is invalid. */
+const quoted = (list: string) => list.replace(/(?:"[^"]*"|'[^']*'|\([^)]*\)|[^,])+/g, (item) => /["'()]/.test(item) || item.trim().split(/\s+/).every((word) => /^(?:--|-?[a-z_\u0080-\uffff])[\w\u0080-\uffff-]*$/i.test(word)) ? item : item.replace(item.trim(), '"$&"'));
 
 function index(doc: Design) {
   return new Map(layers(doc.boards).map((node) => [node.id, node]));
@@ -57,38 +60,19 @@ export function resolve(doc: Design, root: Layer, preview?: Extract<Op, { type: 
     }
     if (style.backdropFilter) style.WebkitBackdropFilter = style.backdropFilter;
     if (typeof style.fontFamily === "string") {
-      const name = style.fontFamily.split(",")[0]!.trim().replace(/^['"]|['"]$/g, "");
-      if (Object.hasOwn(doc.fonts, name)) style.fontFamily = '"Design ' + name + '", ' + style.fontFamily;
+      const name = firstFamily(style.fontFamily);
+      // An embedded font may be named like a CSS word (Default, inherit), so its name always gets quotes.
+      if (Object.hasOwn(doc.fonts, name)) style.fontFamily = '"Design ' + name + '", ' + style.fontFamily.trim().replace(/^[^"',]*[^"',\s]/, '"$&"');
+      style.fontFamily = quoted(style.fontFamily);
     }
     if ((style.width || style.display === "flex") && style.position !== "absolute") style.maxWidth ??= "100%";
     if (n.kind === "button") style.whiteSpace ??= "normal";
     const children = n.children.map((child) => visit(child, style.whiteSpace ?? whiteSpace));
     if (children.some((c) => c.style.position === "absolute")) style.position ??= "relative";
-    const row = style.display === "flex" && !String(style.flexDirection).startsWith("column");
-    const flow = children.filter((c) => c.style.position !== "absolute");
-    if (row && !style.flexWrap && flow.length > 1 && flow.every((c) => /^\d+(\.\d+)?(px)?$/.test(String(c.style.width)))) {
-      const cells = flow.every((c) => c.style.height && c.style.width === flow[0]!.style.width);
-      if (cells) {
-        for (const child of flow) {
-          child.style.flexShrink = 1;
-          child.style.containerType = "inline-size";
-          for (const label of child.children) {
-            const size = label.style.fontSize;
-            if (label.kind === "text" && size && /^\d+(?:px)?$/.test(String(size))) {
-              label.style.fontSize = "min(" + parseFloat(String(size)) + "px, 100cqi)";
-            }
-          }
-        }
-      } else {
-        style.flexWrap = "wrap";
-      }
-    }
     if (layer.hidden || n.hidden) style.display = "none";
     if (n.to) style.cursor = "pointer";
-    const binding = layer.bind ?? n.bind;
-    const text = binding ? doc.data[binding]! : layer.text || n.text;
     const vector = n.vector && resolveShape(n.vector, "v" + root.id.replace(/\./g, "_") + "-" + vectorId++ + "-", (v) => String(drawnValue(doc.tokens, v) ?? "none"));
-    return { vector, instance: !!layer.source, id: layer.id, kind: n.kind, style, text, fill: fill && doc.assets[fill], src: n.src ? doc.assets[n.src] : undefined, input: n.input, to: n.to, children };
+    return { vector, instance: !!layer.source, id: layer.id, kind: n.kind, style, text: shownText(doc, layer, n), fill: fill && doc.assets[fill], src: n.src ? doc.assets[n.src] : undefined, input: n.input, to: n.to, children };
   }
   return visit(root);
 }

@@ -1,5 +1,6 @@
 // Pure text, rule, reason, note and code-binding validators for Blueprints, and the Refusal error they throw.
 import { cut } from "../../../../packages/protocol/src/cut";
+import { INLINE } from "../../shared/inline";
 import { MAX_NOTE, MAX_RULE } from "../../shared/limits";
 
 /** Technical caps, so a runaway agent can't fill the file. A blueprint is meant to be short; this is far past that. */
@@ -121,14 +122,22 @@ export const ruleText = (rule: string) => (rule ? `${rule}\n` : "");
 /** What the list shows under each blueprint, on one line: its Goal, else the first paragraph after the title. */
 export function summaryOf(text: string): string {
   const goal = /^Goal:[ \t]+(.+)$/m.exec(text)?.[1];
-  if (goal) return clip(oneLine(goal.replace(/[`*_]/g, "")));
+  if (goal) return clip(plain(goal));
   for (const block of text.split(/\n\s*\n/)) {
     const b = block.trim();
     if (!b || b.startsWith("#") || b.startsWith("```")) continue;
     if (b.split("\n").every((l) => /^[A-Z][\w /-]{0,30}:\s/.test(l))) continue;
-    return clip(oneLine(b.replace(/^[-*+]\s+/gm, "").replace(/[`*_]/g, "")));
+    return clip(plain(b.replace(/^[-*+]\s+/gm, "")));
   }
   return "";
 }
+
+const unmarked = (line: string): string =>
+  line.replace(INLINE, (...m) => {
+    const { code, url, strong, em, slanted, label } = m.at(-1) as Record<string, string | undefined>;
+    return code ?? url ?? unmarked((strong ?? em ?? slanted ?? label)!);
+  });
+/** A text's words on one line, without their marks. */
+const plain = (text: string) => unmarked(oneLine(text));
 
 const clip = (line: string) => (line.length > 200 ? `${cut(line, 199)}…` : line);

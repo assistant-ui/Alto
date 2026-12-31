@@ -8,6 +8,13 @@ import { ShellError } from "../telemetry/shell-error";
  */
 const saidNo = (status: number): boolean => (status < 500 ? status !== 429 : status === 501 || status === 507);
 
+/**
+ * Whether an answer says nothing of what became of a call: its server broke off under it (a deploy: cutAnswer; an error
+ * of the cloud's own; a proxy's page). A change may be in all the same.
+ */
+export const brokeOff = (status: number, body: { error?: unknown } | null | undefined): boolean =>
+  status >= 500 && (!body?.error || body.error === "restarting" || body.error === "cloud-error");
+
 export interface Refusal {
   code: string;
   message: string;
@@ -55,7 +62,7 @@ export const noAnswer = (again: Again = "repeatable", who = "the cloud"): string
 
 /**
  * The ok answer of `sending`, or a RefusalError: its refusal, or noAnswer's words when the connection was lost or `who`
- * broke off under it (a deploy: cutAnswer; an error of the cloud's own; a proxy's page).
+ * broke off under it (brokeOff).
  * A call its own caller aborted throws as it does.
  */
 export async function answered(again: Again, sending: Promise<Response>, who?: string): Promise<Response> {
@@ -65,7 +72,7 @@ export async function answered(again: Again, sending: Promise<Response>, who?: s
   });
   if (res.ok) return res;
   const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
-  if (res.status >= 500 && (!body?.error || body.error === "restarting" || body.error === "cloud-error")) throw lost();
+  if (brokeOff(res.status, body)) throw lost();
   const { code, message, answered } = readRefusal(res.status, body);
   throw new RefusalError(code, message, answered);
 }

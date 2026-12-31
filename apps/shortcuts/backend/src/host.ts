@@ -65,7 +65,7 @@ export const ShortcutsHost = resource((file: ShortcutFile) => {
       save: tool({
         description:
           "Save one complete shortcut. Use a new id to add one or an existing id to edit. Leave input empty when ask is true. Returns the new revision.",
-        parameters: { type: "object", properties: { rev: REV, shortcut: DEFINITION }, required: ["rev", "shortcut"] },
+        parameters: { type: "object", properties: { rev: REV, shortcut: DEFINITION }, required: ["rev", "shortcut"], additionalProperties: false },
         execute: ({ rev, shortcut: value }, { caller }) => {
           const parsed = shortcut.safeParse(value);
           if (!parsed.success) throw new StatewireReject("Send a complete shortcut matching the schema.", { code: "invalid" });
@@ -78,7 +78,7 @@ export const ShortcutsHost = resource((file: ShortcutFile) => {
       }),
       remove: tool({
         description: "Remove a shortcut and its saved note for everyone. Returns the library revision.",
-        parameters: { type: "object", properties: { rev: REV, id: { type: "string" } }, required: ["rev", "id"] },
+        parameters: { type: "object", properties: { rev: REV, id: { type: "string" } }, required: ["rev", "id"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: ({ rev, id }, { caller }) => {
           const before = current(id, rev);

@@ -23,7 +23,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { FROM_MINT, keyedDid, movedToEntry, newDid, newDocument, newFeedPath, NEW_HOST, NEW_KEYS, MOVED_FIRST, oldApp, oldDid, oldDocument, OLD_HOST, servedOnNew } from "../workers/dashboard/app-moves.ts";
+import { keyedDid, movedToEntry, newDid, newDocument, newFeedPath, NEW_HOST, NEW_KEYS, MOVED_FIRST, oldApp, oldDid, oldDocument, OLD_HOST, servedOnNew } from "../workers/dashboard/app-moves.ts";
 import { checkMove, keysFromDidDocument, movedFromDidDocument, movedToFromDidDocument, parseDid, readDidDocument, verifyMoveProof } from "../packages/app-bundle/src/swbn/identity.ts";
 import { fetchDidDocument } from "../packages/app-bundle/src/swbn/did-fetch.ts";
 import { verifyBundle } from "../packages/app-bundle/src/swbn/verify.ts";
@@ -96,8 +96,8 @@ if (command === "keys") {
   const atOnce = (app) => !known.has(app) && Object.hasOwn(SET_TIMES, app) && Date.now() >= Date.parse(SET_TIMES[app]) + MOVE_HOLD_MS;
   const when = (app) =>
     committed.has(app) ? "committed already: it moved for good" : !movedToEntry(app) ? undefined : atOnce(app) ? "commits AT ONCE, for good, at the host's first check: taking the proof out cancels nothing" : `commits after ${MOVE_HOLD_HOURS} hours: taking the proof out before then cancels it`;
-  // A did:key's move needs no proof here; Alto examples' is in app-moves.ts.
-  const lost = [...committed].filter((app) => !movedToEntry(app) && (app === FROM_MINT.app ? !FROM_MINT.proof : !keyedDid(app)));
+  // A did:key's move needs no proof here; Alto examples' is in workers/dashboard/from-mint.json.
+  const lost = [...committed].filter((app) => !movedToEntry(app) && !keyedDid(app));
   const gone = await documentsLost(committed);
   const notReady = [];
   const broken = [];
@@ -109,7 +109,7 @@ if (command === "keys") {
     else if (movedToEntry(a.app)) notReady.push(a.app);
     console.log(when(a.app) ? `${text}  move: ${when(a.app)}\n` : text);
   }
-  console.log(`${ready} of ${apps.length} ready. Not moved here: a DID document with no app here, did:key apps, other hosts' did:web, Mint's did:web:${OLD_HOST}:mint:… apps.`);
+  console.log(`${ready} of ${apps.length} ready. Not moved here: a DID document with no app here, did:key apps, other hosts' did:web.`);
   if (lost.length) console.error(`app-moves: moved for good, and this checkout drops their proof: ${lost.join(", ")}. Put it back.`);
   if (gone.length) console.error(`app-moves: builds signed as these verify against their live alto-os.com documents, which this checkout would break:\n  ${gone.join("\n  ")}`);
   if (broken.length) console.error(`app-moves: moved for good, and something above is wrong: ${broken.join(", ")}. Run it again, then fix that; their proofs and documents stay.`);

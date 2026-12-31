@@ -72,16 +72,29 @@ function liveParts(html: string): { at: number; text: string }[] {
 const liveHtml = (html: string) => liveParts(html).map((p) => p.text).join("");
 
 /** A page's doctype, with what may stand before it: anything else there, a tag above all, puts the page in quirks mode. */
-const DOCTYPE = /^(?:\s|<\?[^>]*>)*<!doctype[^>]*>/i;
+const DOCTYPE = /^(?:\s|<\?[^>]*>)*<!doctype\s*html(?=[\s>])[^>]*>/i;
 
-/** `html` with `added` right after its `<head>`, the one a browser reads (not one in a comment), or, with none or `atStart`, ahead of all but its doctype. */
+// Only at the start of the document. A quoted attribute can itself contain "<head>" or ">".
+const PAGE_TAG = /^(?:\s|<\?[^>]*>)*<(html|head)(?=[\s/>])(?:[^"'>]|"[^"]*"|'[^']*')*>/i;
+
+function tagEnd(live: string, name: "html" | "head", from = 0): number | undefined {
+  const tag = PAGE_TAG.exec(live.slice(from));
+  return tag?.[1].toLowerCase() === name ? from + tag[0].length : undefined;
+}
+
+/**
+ * Add right after the head opens, or after the doctype if there is no head. Leave fragments alone unless
+ * `atStart` forces the addition ahead of everything but the doctype, as for a manifest on a known entry page.
+ */
 export function inHead(html: string, added: string, atStart = false): string {
   const parts = liveParts(html);
   const live = parts.map((p) => p.text).join("");
-  const head = atStart ? undefined : openingTags(live, "head").next().value;
+  const doctype = DOCTYPE.exec(live)?.[0].length;
+  const root = tagEnd(live, "html", doctype);
+  const head = atStart ? undefined : tagEnd(live, "head", root ?? doctype);
   // Where that ends in the live text, then in the page.
-  let left = head?.end ?? DOCTYPE.exec(live)?.[0].length;
-  if (left === undefined) return added + html;
+  let left = head ?? doctype;
+  if (left === undefined) return atStart || root ? added + html : html;
   const part = parts.find((p) => left! <= p.text.length || void (left! -= p.text.length))!;
   return html.slice(0, part.at + left) + added + html.slice(part.at + left);
 }

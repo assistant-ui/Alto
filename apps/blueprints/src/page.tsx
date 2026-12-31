@@ -19,7 +19,7 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n ==
 export async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await worker!.fetch(path, init);
   const body = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
-  if (!res.ok) throw new Error(body?.message ?? `Blueprints answered ${res.status}.`);
+  if (!res.ok) throw Object.assign(new Error(body?.message ?? `Blueprints answered ${res.status}.`), { code: body?.error });
   // A read cut short is no answer, never an empty page. A write it answered is done, whatever else it said.
   if (body === null && !init.method) throw new Error("Blueprints' answer didn't arrive whole.");
   return body as T;
@@ -127,7 +127,7 @@ const Foot = createContext<HTMLElement | null>(null);
 export function Page({ children }: { children: ReactNode }) {
   const [foot, setFoot] = useState<HTMLElement | null>(null);
   return (
-    <div className="flex min-h-dvh flex-col text-body">
+    <div className="flex min-h-dvh flex-col text-body break-words">
       <Foot value={foot}>{children}</Foot>
       <footer className="sticky bottom-0 z-10 bg-background pb-[env(safe-area-inset-bottom)]">
         <div ref={setFoot} className="border-t empty:hidden" />

@@ -7,12 +7,13 @@
 // capability is the shell's to give, by DID: no prompt, no grant in Settings.
 // The DID is a did:web on Alto's own domain, so only Alto's key signs a
 // bundle that passes as it.
+import { saveName } from "alto-ui/save-name";
 import { drawn } from "../runtime/sandbox/picture";
 import { addHomePin, appOnHome, forgetFavorites, oldFavorites, removeHomePins } from "../shell/home/actions";
 import { getApp, listApps } from "../apps/records/store";
 import { getHomeLayout, getHomePins, PIN, pinKey, type HomePin, type SavedHome } from "../shell/home/layout";
 import { sourceLabel, type AppSummary, type InstalledApp } from "../apps/records/model";
-import { copyOf } from "../../app-moves";
+import { copiesOf, copyOf } from "../../app-moves";
 import { accountsOf } from "../account/identity/host-accounts";
 import { forkPlan } from "./file-fork";
 import { forkFile, forkRefusal } from "../apps/fork/fork";
@@ -49,9 +50,10 @@ import { pictureOf } from "../components/icon-set";
 import { checkOther, PUBLISHER, listedAs, OTHER, otherBuild, otherLists, otherOnHome, otherSays, othersOf, type OtherApp } from "../apps/catalog/other-apps";
 import { publisherLabel } from "../apps/catalog/publisher";
 import { declares } from "../../../../packages/app-bundle/src/swbn/manifest";
+import { PERMISSIONS } from "./permissions-key";
 import { PERMISSIONS as RULES } from "../../../../packages/app-bundle/src/swbn/permissions";
 import { say, sayWhile } from "../shell/panels/say";
-import { fileName } from "../../../../packages/protocol/src/shown-name";
+import { fileName, quotedName } from "../../../../packages/protocol/src/shown-name";
 import { mine } from "../apps/records/brought";
 import { channelOptions, currentChannel, feedUrl, followedAddress, takesUpdates, updateMode, updateStatus } from "../apps/updates/feed";
 import { checkForUpdate, setChannel, setUpdateMode } from "../apps/updates/check";
@@ -65,7 +67,8 @@ import { fileIndex } from "./listing/file-index";
 import { liveFileForLiveWorker, openHomeFile } from "./opening/open-file";
 import type { TrashFile } from "./trash/entries";
 import { deleteFolder, type AskFolder } from "./trash/delete-folder";
-import { canLeave, deleteFile, deleteKind, leaveFile, purgeFiles, restoreFile } from "./trash/actions";
+import { canLeave, deleteFile, deleteFiles, leaveFile, notDeleted, purgeFiles, restoreFile } from "./trash/actions";
+import { deleteKind } from "./trash/delete-kind";
 import { filesSoFar, findFile, hostsOf, loadFileTree, loadTrash, SESSIONS_UNREAD, mustAnswer } from "./listing/tree";
 import { filesUnread } from "./listing/unread";
 import { cloudPeople, peopleComing } from "./listing/cloud-tree";
@@ -87,7 +90,7 @@ const APP = "app:";
 export const NEW_APP = "app:new";
 /** What Browse's New › Location opens, before the address typed there. `newLocation` in alto.files.all() says this shell has it. */
 export const NEW_LOCATION = "location:";
-/** An app on this device, as alto.files.all() lists it. Read by Browse alone, in no SDK type yet. */
+/** An app on this device, as alto.files.all() lists it. Read by Browse, and its name by Files, in no SDK type yet. */
 interface ListedApp {
   /** What alto.files.openInApp() opens it by. */
   key: string;
@@ -145,41 +148,48 @@ interface ListedDraft {
 /** The longest Browse shows no files for (Simon, Dec 24): what has answered by then shows, and Browse puts the rest after it. */
 const BROWSE_WAIT_MS = 400;
 
-/** How the apps here are listed: whether one's icon is on Home, and its row in Library. `read`: the lists that say where one is from. */
+/** How the apps here are listed: whether one's icon is on Home, its row in Library, and whether a draft was added as one of them. `read`: the lists that say where one is from. */
 function appRows(apps: AppSummary[], home: SavedHome, read: Awaited<ReturnType<typeof otherLists>>["read"], drafts: Awaited<ReturnType<typeof listDevApps>> | undefined) {
-  const made = new Set(drafts?.map((d) => promotedApp(d, new Set(apps.map((a) => a.id)))));
+  const installed = new Set(apps.map((a) => a.id));
+  const promoted = new Map(drafts?.map((d) => [d, promotedApp(d, installed)]));
+  const made = new Set(promoted.values());
+  const listing = listedAs(read);
   const off = new Set(home.hidden);
-  const slots = slotKeys(apps);
-  const on = (a: AppSummary) => !neverOnHome(a) && ![a.id, slots.get(a.id)].some((key) => key && off.has(key));
+  const slots = slotKeys(copiesOf(apps));
+  const on = (a: AppSummary, never = neverOnHome(a)) => !never && ![a.id, slots.get(a.id)].some((key) => key && off.has(key));
   const fromOf = (a: AppSummary): Pick<ListedApp, "from" | "category"> => {
-    const listed = listedAs(read, a);
+    const listed = listing(a);
     const from = listed?.from ?? (made.has(a.id) ? "draft" : listed && a.source && FROM[a.source.kind]);
     return { ...(from ? { from } : {}), ...(listed ? { category: listed.category } : {}) };
   };
-  const row = (a: AppSummary): ListedApp => ({
-    key: APP + a.id,
-    did: a.bundleId,
-    name: a.name,
-    by: publisherLabel(a).text,
-    // The ✓ in `by` as Alto says it, not as a name might: Browse draws it.
-    ...(publisherLabel(a).check ? { verified: true as const } : {}),
-    ...(a.icon ? { icon: a.icon } : {}),
-    ...(a.description ? { description: a.description } : {}),
-    ...(a.version ? { version: a.version } : {}),
-    ...(a.bundleUrl ? { servedBy: new URL(a.bundleUrl).host } : {}),
-    source: sourceLabel(a),
-    ...fromOf(a),
-    added: a.addedAt,
-    // A file-based one opens on its start page, any other on its file or itself (whereAppOpens).
-    startPage: !!a.extension,
-    ...(on(a) ? { onHome: true as const } : neverOnHome(a) ? { tucked: true as const } : {}),
-    drop: "remove" as const,
-    ...(forkRefusal(a) ? {} : { forkable: true as const }),
-    ...(worksOutside(a) ? { noExport: true as const } : {}),
-    // An app at its own address has no build to read.
-    ...(a.remote ? {} : { sandbox: true as const }),
-  });
-  return { on, row };
+  const row = (a: AppSummary): ListedApp => {
+    const publisher = publisherLabel(a);
+    const never = neverOnHome(a);
+    return {
+      key: APP + a.id,
+      did: a.bundleId,
+      name: a.name,
+      by: publisher.text,
+      // The ✓ in `by` as Alto says it, not as a name might: Browse draws it.
+      ...(publisher.check ? { verified: true as const } : {}),
+      ...(a.icon ? { icon: a.icon } : {}),
+      ...(a.description ? { description: a.description } : {}),
+      ...(a.version ? { version: a.version } : {}),
+      ...(a.bundleUrl ? { servedBy: new URL(a.bundleUrl).host } : {}),
+      source: sourceLabel(a),
+      ...fromOf(a),
+      added: a.addedAt,
+      // A file-based one opens on its start page, any other on its file or itself (whereAppOpens).
+      startPage: !!a.extension,
+      ...(on(a, never) ? { onHome: true as const } : never ? { tucked: true as const } : {}),
+      drop: "remove" as const,
+      ...(forkRefusal(a) ? {} : { forkable: true as const }),
+      ...(worksOutside(a) ? { noExport: true as const } : {}),
+      // An app at its own address has no build to read.
+      ...(a.remote ? {} : { sandbox: true as const }),
+    };
+  };
+  return { on, row, promoted };
 }
 
 /**
@@ -256,7 +266,8 @@ export async function allFiles(self: string, soFar = false, parts = false): Prom
   const was = new Map(t.files.flatMap((f) => (f.liveFile && f.liveFile.id !== f.key ? [[f.key, f.liveFile.id] as const] : [])));
   const rows = appRows(apps, home, others?.read, drafts);
   const onHome = { onHome: true as const };
-  const elsewhere = others && othersOf(others.read, mine(apps), home);
+  const theirs = mine(apps);
+  const elsewhere = others && othersOf(others.read, theirs, home);
   // A file has its app's icon, also while that isn't here.
   const icons = new Map(elsewhere?.map((a) => [a.did, a.icon]));
   const pictured = await pictureOf();
@@ -300,7 +311,7 @@ export async function allFiles(self: string, soFar = false, parts = false): Prom
             name: d.name,
             ...(d.icon ? { icon: d.icon } : {}),
             edited: d.updatedAt,
-            ...(promotedApp(d, new Set(apps.map((a) => a.id))) ? { added: true as const } : {}),
+            ...(rows.promoted.get(d) ? { added: true as const } : {}),
           })),
         }
       : {}),
@@ -316,7 +327,7 @@ export async function allFiles(self: string, soFar = false, parts = false): Prom
     ...(first ? { account: { name: first.label, host: first.host, ...(first.image ? { image: first.image } : {}) } } : account.status === "signed-out" ? { account: null } : {}),
     files: index.files.map((f) => ({ ...f, app: withIcon(f.app), ...(filesOn.has(f.key) ? onHome : {}), ...(drops.get(f.key) ? { drop: drops.get(f.key) } : {}), ...(was.has(f.key) ? { was: was.get(f.key) } : {}) })),
     folders: index.folders.map((d) => ({ ...d, ...(pinned.has(pinKey({ kind: "folder", ...d })) ? onHome : {}) })),
-    apps: mine(apps)
+    apps: theirs
       // Browse lists itself only while it is off Home: this is where it is put back.
       .filter((a) => !(isBrowseApp(a.bundleId) && rows.on(a)) && !removalOf(a.id))
       .map((a) => withIcon(rows.row(a))),
@@ -407,7 +418,7 @@ export async function removeListed(key: string, ask: Ask): Promise<void> {
 
 /** What Browse's Delete and Remove open for several things at once, before their keys as JSON: files alone, or apps alone. `several` in alto.files.all() says this shell has it. */
 export const DROP = "drop:";
-/** Deletes files, or removes apps, once the person says yes here to one question for them all. Says which couldn't be, by their keys too (`still`): the others went. */
+/** Deletes files, or removes apps, once the person says yes here to one question for them all. Says which couldn't be, or for which no answer came, and all of their keys (`still`): the others went. */
 export async function dropListed(list: string, ask: Ask, erase: Eraser): Promise<void> {
   const keys: unknown = JSON.parse(list);
   if (!Array.isArray(keys) || !keys.length || !keys.every((k) => typeof k === "string")) throw new CloudError("bad-request", "Name what to delete.");
@@ -425,9 +436,9 @@ export async function dropListed(list: string, ask: Ask, erase: Eraser): Promise
   const files = tree.files.filter((f) => keys.includes(f.key) && !mayListFiles(f.app.bundleId));
   if (files.length !== keys.length) throw new CloudError("changed", "One of them is gone. Nothing was deleted.");
   if (!(await ask(deleteAsk(files)))) throw new CloudError("cancelled", "Nothing was deleted.");
-  const failed: HomeFile[] = [];
-  for (const f of files) await deleteFile(f, erase).catch(() => failed.push(f));
-  if (failed.length) throw new CloudError("failed", `Still there: ${failed.map((f) => f.title).join(", ")}.`, { still: failed.map((f) => f.key) });
+  const left = await deleteFiles(files, erase);
+  const said = notDeleted(left);
+  if (said) throw new CloudError("failed", said, { still: [...left.still, ...left.unsure].map((f) => f.key) });
 }
 
 /** What Browse's Fork opens, before the app's key. `forkable` on an app in alto.files.all() says it can be. */
@@ -485,7 +496,7 @@ function saveAs(zip: Blob, title: string) {
   const url = URL.createObjectURL(zip);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${title.replace(/[\\/:*?"<>|\x00-\x1f]+/g, " ").trim() || "File"}.zip`;
+  a.download = saveName(title, ".zip", "File");
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), saveMs(zip));
 }
@@ -501,7 +512,7 @@ interface ListedTool {
   does?: "reads" | "destroys";
 }
 /** The tools and events the app's build lists (alto.mcpListing): none for an app that serves none. Read from the build, so it starts no file. `unlisted`: it serves tools, and its build doesn't say which. */
-export async function toolsOf(key: string): Promise<{ tools: ListedTool[]; events: { name: string; description?: string }[]; unlisted?: true; startPage?: boolean }> {
+async function toolsOf(key: string): Promise<{ tools: ListedTool[]; events: { name: string; description?: string }[]; unlisted?: true; startPage?: boolean }> {
   const other = key.startsWith(OTHER) ? await otherSays(key) : undefined;
   const app = key.startsWith(APP) ? await getApp(key.slice(APP.length)) : undefined;
   const listing = other ? other.listing : app && (await builtListing(app));
@@ -520,7 +531,7 @@ export async function toolsOf(key: string): Promise<{ tools: ListedTool[]; event
 }
 
 /** What Browse's Info panel opens for an app's updates, before what is to be done, a colon and the app's key: "read", "check", "install", a mode to install them by, "channel=" and a channel's name, or "feed=" and a custom feed's URL, each URI-encoded. `updates` in alto.files.all() says this shell has it. */
-export const UPDATES = "updates:";
+const UPDATES = "updates:";
 /** How an app gets its updates, as App info shows it. */
 interface ListedUpdates {
   /** Undefined for an app that follows no feed: nothing else is said of it but `address`. */
@@ -542,7 +553,7 @@ interface ListedUpdates {
   channels?: string[];
 }
 /** Does what Browse's Info panel asks, then says how the app's updates stand. */
-export async function updatesOf(asked: string): Promise<{ updates: ListedUpdates }> {
+async function updatesOf(asked: string): Promise<{ updates: ListedUpdates }> {
   const [, op, key] = /^(read|check|install|auto|ask|off|(?:channel|feed)=[^:]+):(.+)$/.exec(asked) ?? [];
   const id = key?.startsWith(APP) ? key.slice(APP.length) : undefined;
   if (!op || !id || !(await getApp(id))) throw new CloudError("no-app", "That app is gone.");
@@ -578,8 +589,6 @@ export async function updatesOf(asked: string): Promise<{ updates: ListedUpdates
   };
 }
 
-/** What Browse's Info panel opens for what an app may use, before what is to be done, a colon and the app's key: "read", "brief" (the same, without what AI spent, which the account is asked for each time), "off=" or "ask=" and a capability, or "limit=" and dollars a day for AI, "none" for no limit. Nothing here allows one: that yes is given in Alto's own prompt or Settings, never through an app's page. `permissions` in alto.files.all() says this shell has it. */
-export const PERMISSIONS = "permissions:";
 /** Something an app may use, as Browse shows it. */
 interface ListedPermission {
   cap: Capability;
@@ -615,7 +624,7 @@ async function asksOf(key: string): Promise<Pick<InstalledApp, "bundleId" | "api
   return { bundleId: key.slice(OTHER.length), apis, permissions, connections, network };
 }
 /** Takes one back, or sets the AI limit, where that is asked, then says what the app may use: what its manifest names, and what it was ever answered. */
-export async function permissionsOf(asked: string, pressed: boolean): Promise<{ permissions: ListedPermission[] }> {
+async function permissionsOf(asked: string, pressed: boolean): Promise<{ permissions: ListedPermission[] }> {
   const [, op, cap, key = ""] = /^(?:read|brief|(off|ask|limit)=([^:]+)):(.+)$/.exec(asked) ?? [];
   const app = op ? await listedApp(key) : await asksOf(key);
   const did = app.bundleId;
@@ -649,7 +658,7 @@ export async function permissionsOf(asked: string, pressed: boolean): Promise<{ 
 }
 
 /** What Browse's Info panel opens for what an app connects to, before the app's key. */
-export const CONNECTIONS = "connections:";
+const CONNECTIONS = "connections:";
 /** Something outside itself that an app uses, as Browse shows it. */
 interface ListedConnection {
   kind: "app" | "github" | "atproto" | "server" | "site";
@@ -661,7 +670,7 @@ interface ListedConnection {
   icon?: string;
 }
 /** The other apps it uses, as far as this device saw or the person chose, then the accounts, servers and websites its manifest names. */
-export async function connectionsOf(key: string): Promise<{ connections: ListedConnection[] }> {
+async function connectionsOf(key: string): Promise<{ connections: ListedConnection[] }> {
   const app = await asksOf(key);
   const [apps, roles, cloud, pictured] = await Promise.all([listApps(), loadRoles(), loadCloudConnections(), pictureOf()]);
   // Null is nobody's account signed out, and one that can't be read otherwise.
@@ -691,9 +700,9 @@ export async function connectionsOf(key: string): Promise<{ connections: ListedC
 }
 
 /** What Browse's Info panel opens for what an app is built with, before the app's key. */
-export const DEPENDENCIES = "dependencies:";
+const DEPENDENCIES = "dependencies:";
 /** The packages the app's build lists. None said for a build with no list. */
-export async function dependenciesOf(key: string): Promise<{ dependencies?: Dependency[] }> {
+async function dependenciesOf(key: string): Promise<{ dependencies?: Dependency[] }> {
   const app = key.startsWith(OTHER) ? { ...(await otherBuild(key)), remote: undefined } : await listedApp(key);
   const text = app.remote ? undefined : await appFileText(app, `/${DEPENDENCIES_PATH}`);
   const dependencies = text === undefined ? undefined : parseDependencies(text);
@@ -701,8 +710,8 @@ export async function dependenciesOf(key: string): Promise<{ dependencies?: Depe
 }
 
 /** What Browse's Sandbox opens, before the app's key: whether there is a copy to try, and the files of its build. `sandbox` on an app in alto.files.all() says it has one. */
-export const SANDBOX = "sandbox:";
-export const CODE = "code:";
+const SANDBOX = "sandbox:";
+const CODE = "code:";
 /** What says how it is tried: its record here, or for one that isn't here its build's manifest. */
 async function triedOf(key: string): Promise<Tried> {
   if (!key.startsWith(OTHER)) return listedApp(key);
@@ -710,13 +719,13 @@ async function triedOf(key: string): Promise<Tried> {
   return { bundleId: key.slice(OTHER.length), remote: undefined, movesIn: manifest?.movesIn, placement: manifest?.placement, manifest, bundle: new ArrayBuffer(0) };
 }
 /** `cloud`: the copy is a temporary file in the cloud, which is someone's, so there is one once they are signed in (`signIn`). */
-export async function sandboxOf(key: string): Promise<{ preview: boolean; cloud?: true; signIn?: string }> {
+async function sandboxOf(key: string): Promise<{ preview: boolean; cloud?: true; signIn?: string }> {
   const app = await triedOf(key);
   if (sandboxed(app)) return { preview: true };
   if (!triedInCloud(app)) return { preview: false };
   return (await loadAccount()).status === "signed-in" ? { preview: true, cloud: true } : { preview: false, signIn: cloudSignIn() };
 }
-export const codeOf = async (key: string): Promise<{ files: BuiltFile[] }> => ({ files: await builtFiles(await (key.startsWith(OTHER) ? otherBuild(key) : listedApp(key))) });
+const codeOf = async (key: string): Promise<{ files: BuiltFile[] }> => ({ files: await builtFiles(await (key.startsWith(OTHER) ? otherBuild(key) : listedApp(key))) });
 
 /** Browse's New › Location: off to the sign-in of the host at this address, and back to where the person was once it's added. */
 export async function addLocation(address: string): Promise<void> {
@@ -844,8 +853,7 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
     }
     const t = trash.find((x) => x.key === msg.key);
     if (!t) throw sessionsUnread ? unread() : gone();
-    await restoreFile(t);
-    return {} satisfies Did<"restore">;
+    return { title: await restoreFile(t) } satisfies Did<"restore">;
   }
   // SDKs up to Dec 29, 2026 send a folder's id as the message's own, which every other message has too: a file's says its key.
   const folderId = str(msg.folder) ?? (msg.key === undefined ? str(msg.id) : undefined);
@@ -882,7 +890,7 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
     // The shell's New dialog, at the Files app's host and folder; the user picks the app. Opens it in that app.
     const made = await createAnyFile({ host: str(msg.host) ?? CLOUD, folder: str(msg.folder) ?? "" });
     if (!made) throw new CloudError("cancelled", "No file was made.");
-    ops.open(await liveFileForLiveWorker(made.app, made.id, "new", made.title));
+    ops.open(await liveFileForLiveWorker(made.app, made.id, "new", made.title, made.who));
     return {} satisfies Did<"new">;
   }
   // The name the Files app showed is checked against the cloud's names now, not a listing from moments ago.
@@ -894,7 +902,10 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
   if (!f) throw gone();
   // The Files app says what it showed: the name it asked about, and when the file was opened (a file on this device).
   // When that's no longer this file (renamed elsewhere, or a new file that took a deleted one's id), nothing happens.
-  if (typeof msg.from === "string" && msg.from !== f.title) throw new CloudError("changed", `That file is called ${f.title} now. Nothing was done.`);
+  if (typeof msg.from === "string" && msg.from !== f.title) {
+    notifyLiveFilesChanged();
+    throw new CloudError("changed", `That file is called ${f.title} now. Nothing was done.`);
+  }
   if (typeof msg.at === "number" && !f.liveWorker && f.liveFile && f.liveFile.createdAt > msg.at) throw gone();
   switch (op) {
     case "rename": {
@@ -904,16 +915,15 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
         if (!name || /[/\\]/.test(name)) throw new CloudError("bad-name", 'Give it a name, without "/" or "\\".');
         const shown = fileName(name) ?? name;
         const taken = all.some((x) => x.host === DEVICE && x.key !== f.key && nameKey(x.title) === nameKey(shown));
-        if (taken) throw new CloudError("name-taken", `There's already "${shown}" on this device.`);
-        await updateLiveFile(f.liveFile.id, { title: name });
+        if (taken) throw new CloudError("name-taken", `There's already ${quotedName(shown, 120)} on this device.`);
+        await updateLiveFile(f.liveFile.id, { title: name, named: true });
         return { title: name } satisfies Did<"rename">;
       }
       const id = owned(f, "renamed");
       // The Drive checks the name again as it writes, the saved one: another change may have landed since the read above.
       const r = await driveChange({ op, app: f.app.bundleId, id, name: msg.name, ...(typeof msg.from === "string" ? { from: savedName(f) } : {}) });
-      // Its tab and Home show the new name too, and every list is read again: one never opened here has only those.
+      // Its tab and Home show the new name too.
       if (f.liveFile) await updateLiveFile(f.liveFile.id, { title: r.file.name });
-      else notifyLiveFilesChanged();
       return { title: r.file.name } satisfies Did<"rename">;
     }
     case "move": {
@@ -946,8 +956,11 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
       const plan = forkPlan(f, await listApps(), msg.into);
       if ("error" in plan) throw new CloudError(plan.error, plan.message);
       if (plan.into && !(await ops.askFork(plan.into, f.title))) throw new CloudError("cancelled", "Nothing was copied.");
-      const copy = await forkFile(f.app, plan.liveWorker, plan.into?.id);
-      dropCloudTreeCache();
+      // Every list is read again though it failed: the answer may be lost and the copy made.
+      const copy = await forkFile(f.app, plan.liveWorker, plan.into?.id).finally(() => {
+        dropCloudTreeCache();
+        notifyLiveFilesChanged();
+      });
       return { title: copy.title } satisfies Did<"fork">;
     }
   }

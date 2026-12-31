@@ -1,10 +1,9 @@
 /// <reference lib="webworker" />
 import { sha256Hex } from "../../../../packages/app-bundle/src/swbn/digest";
-import { ASSETS_PREFIX, BOOT_PATH, FONTS_PREFIX } from "../config";
+import { ASSETS_PREFIX, BOOT_CACHE, BOOT_PATH, COMPANION_CACHE, FONTS_PREFIX } from "../config";
 
 // The boot page (self-contained: its script and style are inline) and alto-ui's fonts are served cache-first, then
 // the page is refreshed in the background, so opening an app never waits on the network for them.
-const BOOT_CACHE = "appos-boot"; // stored under its name from before the Alto rename, so it stays
 
 /** Fetches boot.html and drops anything else the cache holds but the fonts. */
 export async function refreshBoot(): Promise<void> {
@@ -49,7 +48,6 @@ export async function serveBootFile(event: FetchEvent, path: string) {
   return res;
 }
 
-const COMPANION_CACHE = "appos-companion"; // stored under its name from before the Alto rename, so it stays
 /** The sandbox's page (the server's "no app here" page, which runs companion.ts on a companion origin). */
 export const COMPANION_PAGE = "/index.html";
 

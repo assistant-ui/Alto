@@ -1,0 +1,28 @@
+// Which of this page's app frames only show a file (a picture of it, or a file another app shows): launch() says so of
+// each frame it runs. This host's broker asks before it hands a frame its app's token (the dashboard Worker's DBAT broker,
+// capOf), and the token of one that only shows says so itself, so the cloud holds every call made with it to reading,
+// whatever the frame's page sends.
+const running = new Map<HTMLIFrameElement, boolean>();
+
+declare global {
+  interface Window {
+    dbatCapOf?: typeof capOfWindow;
+  }
+}
+
+/** `iframe` runs an app from now on, until what this answers is called: `shows`, only to show a file. */
+export function frameShows(iframe: HTMLIFrameElement, shows: boolean): () => void {
+  running.set(iframe, shows);
+  return () => void running.delete(iframe);
+}
+
+/**
+ * The cap of a token for the window `asks`: null for an app's own frame; "viewer" for one that only shows a file, and
+ * for any other window, which launch() doesn't run (a frame inside one of them, say).
+ */
+export function capOfWindow(asks: unknown): "viewer" | null {
+  for (const [iframe, shows] of running) if (iframe.contentWindow === asks) return shows ? "viewer" : null;
+  return "viewer";
+}
+// The broker, a page of this origin in a frame here, calls it with each window it is about to hand a token.
+window.dbatCapOf = capOfWindow;

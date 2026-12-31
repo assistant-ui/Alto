@@ -2,11 +2,13 @@ import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AskAlto } from "alto-ui/ask-alto";
+import { mayRestart, onRestart } from "alto-ui/restart";
 import { isBusy, useAssistant } from "alto-ui/assistant";
 import { errorText } from "alto-ui/error-text";
 import { useHere } from "alto-ui/here";
 import { ShimmerText, Skeleton, SkeletonReveal, Toasts, Waiting, type Toast } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
+import { Sending } from "alto-ui/on-page-away";
 import { Unsaved } from "alto-ui/unsaved";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -18,12 +20,13 @@ import type { Viewport } from "../../shared/viewport";
 import { download } from "./project";
 import { DesignAssistant } from "./assistant";
 import { FileBar } from "alto-ui/file-bar";
+import { textOf } from "alto-ui/file-text";
 import { elementOf } from "./canvas";
 import { snapshot } from "./capture";
 import { fontRules } from "../shared/output";
 import { importPicture } from "./pictures";
 import { Editor } from "./editor";
-import { apply, checkSize, drawing, layers, readDesign, uid, type Design, type Op } from "../shared/model";
+import { apply, checkSize, drawing, layers, readDesign, shownText, uid, type Design, type Op } from "../shared/model";
 
 type Detail = { slot: number; doc: Design };
 
@@ -65,13 +68,15 @@ function File({ worker }: { worker: LiveWorker }) {
   );
   const detail = useMemo(() => loaded && { slot: loaded.slot, doc: unpack(loaded.doc) }, [loaded]);
   current.current = detail;
+  // The first page comes with the state, so opening a blank draft sends no command: one would mark it as used.
+  const here = !!detail;
   useEffect(() => {
-    if (!page || !live) return;
+    if (!page || !live || here) return;
     let active = true;
     fail("");
     void commands.open(page).catch((e) => { if (active) fail(errorText(e)); });
     return () => { active = false; };
-  }, [page, commands, live, retry]);
+  }, [page, commands, live, retry, here]);
   const preview = wire?.preview;
   const doc = preview && preview.page === page ? preview.doc : detail?.slot === item?.slot ? detail?.doc : undefined;
   useEffect(() => {
@@ -96,11 +101,12 @@ function File({ worker }: { worker: LiveWorker }) {
   const working = useAssistant(assistant, (a) => a.turns.some(isBusy));
   const [toasts, say] = useState<Toast[]>([]);
   const [unsaved, keep] = useState<{ text: string; why: string }>();
-  const pending = useRef(0);
-  useEffect(() => alto.onRestart(() => pending.current || unsaved ? false : undefined), [unsaved]);
+  const [sending] = useState(() => new Sending());
+  useEffect(() => onRestart(() => sending.size || unsaved ? false : undefined, () => sending.settled()), [unsaved]);
+  const shown = selected && shownText(state.doc, selected);
   useEffect(() => {
-    alto.setSelection(selected ? { label: selected.name, text: selected.text.slice(0, 1000) } : null);
-  }, [active, selected?.name, selected?.text]);
+    alto.setSelection(selected ? { label: selected.name, text: shown } : null);
+  }, [active, selected?.name, shown]);
   const fonts = useMemo(() => state ? fontRules(state.doc) : "", [state?.doc]);
   const shot = state?.shot;
   useEffect(() => {
@@ -124,13 +130,8 @@ function File({ worker }: { worker: LiveWorker }) {
     }
   }
   async function send(revision: number, changes: Change, request: string, generated = false, target = page) {
-    pending.current++;
-    try {
-      if (Array.isArray(changes)) checkSize(changes);
-      return await commands.edit(revision, changes, request, generated, target);
-    } finally {
-      pending.current--;
-    }
+    if (Array.isArray(changes)) checkSize(changes);
+    return sending.add(commands.edit(revision, changes, request, generated, target));
   }
   const edit = (changes: Op[] | "undo" | "redo", revision = getState()!.revision) => run(async () => {
     try {
@@ -149,21 +150,35 @@ function File({ worker }: { worker: LiveWorker }) {
   });
   const importPages = (file: File) => run(async () => {
     if (file.size > 64000000) throw new Error("Choose a design file up to 64 MB.");
-    const data = JSON.parse(await file.text());
+    const text = await textOf(file);
+    const data = JSON.parse(text);
     const pages = data?.pages ?? [{ name: file.name.replace(/\.json$/i, ""), design: data }];
-    if (!Array.isArray(pages) || !pages.length || pages.length + (state!.pages[0]!.slot || state!.pages.length > 1 ? state!.pages.length : 0) > 100) throw new Error("This file holds up to 100 pages.");
-    const validated = pages.map(({ name, design }) => {
+    if (!Array.isArray(pages) || !pages.length) throw new Error("This file holds up to 100 pages.");
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))), (b) => b.toString(16).padStart(2, "0")).join("");
+    const now = getState()!;
+    const validated = pages.map(({ name, design }, index) => {
       if (typeof name !== "string" || !name.trim() || name.length > 100) throw new Error("Check the page names in this file.");
-      return { name, design: readDesign(design) };
+      const from = digest + "/" + index;
+      return { name, design: readDesign(design), from, here: now.pages.filter((p) => p.from === from) };
     });
-    let revision = state!.revision, target = page;
-    for (const [index, { name, design }] of validated.entries()) {
+    // An import that stopped halfway goes on where it stopped. One that is here whole is added again.
+    const times = Math.max(...validated.map((p) => p.here.length));
+    const whole = validated.every((p) => p.here.length === times);
+    let left = validated.filter((p) => whole || p.here.length < times).length;
+    if (left + (now.pages[0]!.slot || now.pages.length > 1 ? now.pages.length : 0) > 100) throw new Error("This file holds up to 100 pages.");
+    let revision = now.revision, target = page;
+    for (const { name, design, from, here } of validated) {
+      if (!whole && here.length === times) {
+        target = here.at(-1)!.id;
+        continue;
+      }
       try {
-        const receipt = await send(revision, { type: "import", name, design }, uid(), false, target);
+        const receipt = await send(revision, { type: "import", name, design, from }, uid(), false, target);
         revision = receipt.revision;
         target = receipt.page;
+        left--;
       } catch (error) {
-        throw new Error("Imported " + index + " of " + validated.length + " pages. " + errorText(error));
+        throw new Error("Imported " + (validated.length - left) + " of " + validated.length + " pages. " + errorText(error));
       }
     }
     choose(target);
@@ -172,7 +187,7 @@ function File({ worker }: { worker: LiveWorker }) {
     if (!state) return;
     const pages = [];
     for (const { id, name } of state.pages) pages.push({ id, name, design: await commands.readPage(id, state.revision) });
-    download("Design.json", new Blob([JSON.stringify({ pages })], { type: "application/json" }));
+    download("Design", ".json", new Blob([JSON.stringify({ pages })], { type: "application/json" }));
   });
   if (state) assistant.desk = {
     page: state.page,
@@ -189,7 +204,7 @@ function File({ worker }: { worker: LiveWorker }) {
       !state && connection.degraded ? <Waiting worker={worker} connection={connection} what="design" /> :
       <SkeletonReveal loading={!state} skeleton={<div className="alone"><Skeleton width={240} height={160} /></div>}>
         {state && <main className="design-editor"><Editor key={state.page} {...{ views, pageScroll, layersOpen, showLayers, choose, manage, importPages, backup, worker, state, canEdit, me, selectedIds, select, people, edit, run }}>
-          <AskAlto assistant={assistant} placeholder={canEdit ? "Work with this design" : "Ask about this design"} />
+          <AskAlto assistant={assistant} placeholder={canEdit ? "Work with this design" : "Ask about this design"} mayRestart={mayRestart} />
         </Editor></main>}
       </SkeletonReveal>}
     {unsaved && <div className="design-unsaved">

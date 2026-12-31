@@ -44,6 +44,12 @@
   --kit-problem-ground: #f9eff0;
   --kit-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
+/* Words that only make sense with a mouse, such as to double-click or to drop a file. The button beside them does the same for a finger. */
+@media (pointer: coarse) {
+  .by-mouse {
+    display: none;
+  }
+}
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --kit-surface: #262626;

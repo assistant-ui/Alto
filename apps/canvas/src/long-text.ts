@@ -22,9 +22,12 @@ export function pieces(text: string): string[] {
   return [...all, rest].filter((piece) => piece.trim());
 }
 
+let graphemes: Intl.Segmenter | undefined;
+
 /** Where a line that fills an item is cut: after its last space in the second half, else (a long address, or a script without spaces) between two characters. */
 function wordEnd(line: string): number {
   for (let at = MAX_CHARS; at > MAX_CHARS / 2; at--) if (/\s/.test(line[at - 1]!)) return at;
   const from = MAX_CHARS - 50;
-  return from + (new Intl.Segmenter().segment(line.slice(from, from + 100)).containing(50)!.index || 50);
+  graphemes ??= new Intl.Segmenter();
+  return from + (graphemes.segment(line.slice(from, from + 100)).containing(50)!.index || 50);
 }

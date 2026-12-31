@@ -3,9 +3,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "../components/icon";
 import { connect, devRunState, onDevRun, openLink, parseDevLink, type DevRunState } from "../developer/dev-run";
-import { frameAllowFor, grantsOf } from "../runtime/permissions/permissions";
 import { listRepoApps, runRepoApp, type RepoApp } from "../developer/repo-apps";
-import { launch } from "../runtime/sandbox/sandbox";
+import { useAppFrame } from "../runtime/sandbox/use-app-frame";
 import { failed, say } from "../shell/panels/say";
 import { ghostButton } from "../components/button";
 import { appMessage, appStage, appFrame } from "../components/looks";
@@ -121,39 +120,14 @@ function DevBar({ state }: { state: DevRunState }) {
 /** The build that runs, in the ordinary sandbox under its did:key; a new build reloads it on the page it was on. */
 function DevFrame({ state }: { state: DevRunState }) {
   const app = state.app!;
-  const frame = useRef<HTMLIFrameElement>(null);
   const at = useRef<string | undefined>(undefined);
-  const [loaded, setLoaded] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
-    const iframe = frame.current;
-    if (!iframe) return;
-    setLoaded(false);
-    setProblem(null);
-    let cancelled = false;
-    let stop: (() => void) | undefined;
-    void grantsOf(app.bundleId).then((grants) => {
-      if (cancelled) return;
-      iframe.allow = frameAllowFor(app.permissions, grants, app.apis);
-      stop = launch(
-        iframe,
-        app,
-        {
-          onError: setProblem,
-          onAppLoaded: () => setLoaded(true),
-          onHide: () => setLoaded(false),
-          onLocation: (path) => {
-            at.current = path;
-          },
-        },
-        { startPath: at.current, persist: false },
-      );
-    });
-    return () => {
-      cancelled = true;
-      stop?.();
-    };
-  }, [app]);
+  const { frame, loaded, problem } = useAppFrame(app, () => ({
+    startPath: at.current,
+    persist: false,
+    onLocation: (path) => {
+      at.current = path;
+    },
+  }), app);
   return (
     // The Dev page's preview stage.
     <div className={appStage}>

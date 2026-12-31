@@ -3,6 +3,7 @@
 // with the person's own key. Claude makes no pixels: it draws an SVG, also when Alto has it answer for one of the others.
 import { aiCall, CloudError, type StreamPart } from "@alto-os/sdk";
 import { ClaudeIconLogo, GeminiLogo, OpenaiLogo } from "alto-ui/kit/logos";
+import { wholeLetters } from "alto-ui/save-name";
 import type { Size } from "../shared/picture";
 
 export const CLAUDE = "claude-opus-5-6";
@@ -73,7 +74,8 @@ If you can't output images, say so in one short sentence.`;
 /** What the person will know it by: the start of their words, as a file's name. */
 const nameFor = (words: string, kind: string) => {
   const plain = words.replace(/[/\\\p{Cc}.]+/gu, " ").replace(/\s+/g, " ").trim();
-  const short = plain.length > 48 ? plain.slice(0, 48).replace(/\s+\S*$/, "") : plain;
+  const begin = wholeLetters(plain, 48);
+  const short = begin === plain ? plain : begin.replace(/\s+\S*$/, "");
   return `${short ? short[0]!.toUpperCase() + short.slice(1) : "Picture"}.${kind === "jpeg" ? "jpg" : kind}`;
 };
 /** The drawing as every browser reads it, at a size of its own. */

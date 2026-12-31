@@ -68,8 +68,9 @@ export function splitAddress(pathname: string): { address: string; page?: string
  */
 export function tabAt(pathname: string): { id: string; page?: string } | undefined {
   const m = /^\/apps\/([^/]+)(\/.*)?$/.exec(pathname);
-  // A LiveWorker id names a host's file, not a tab: the route opens it.
-  if (m) return parseLiveWorkerId(m[1]) ? undefined : { id: m[1], page: m[2] };
+  // A LiveWorker id names a host's file, not a tab: the route opens it. Decoded as the route reads it: the address
+  // bar has a host's port as "%3A".
+  if (m) return parseLiveWorkerId(decoded(m[1])) ? undefined : { id: m[1], page: m[2] };
   const { address, page } = splitAddress(pathname);
   const id = (byPath ??= addressIndex()).get(decoded(address));
   return id === undefined ? undefined : { id, page };

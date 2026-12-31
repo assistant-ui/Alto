@@ -13,14 +13,15 @@ type Target = { to?: string };
 type Shape = { data: object & { id?: never; type?: never }; reply: object };
 /** An app's own code sends it, with shapes the shell alone knows. */
 type Untyped = { untyped: true };
-type ForEveryName<T extends Record<ShellRequestName, Shape | { ops: Record<string, Shape> } | Untyped>> = T;
+type ForEveryName<T extends Record<ShellRequestName, Shape | { ops: Record<string, Shape> } | { tell: true } | Untyped>> = T;
 
 /**
  * What a frame sends with each request it asks Alto's shell (`data`) and what the shell answers (`reply`); one that
- * answers by its `op` has them under `ops`.
+ * answers by its `op` has them under `ops`. A `tell` has no id and expects no reply.
  */
 export type ShellRequestShapes = ForEveryName<{
   "alto:hello": { data: { acks?: true }; reply: Hello };
+  "alto:data": { tell: true };
   "alto:removed-done": { data: { ids: string[] }; reply: Record<string, never> };
   "alto:new-grain": { data: {}; reply: { file: string; kind: "local" | "cloud" } };
   "alto:open-grain": { data: { file: string }; reply: Record<string, never> };
@@ -49,7 +50,7 @@ export type ShellRequestShapes = ForEveryName<{
       share: { data: { key: string }; reply: Record<string, never> };
       fork: { data: { key: string; into?: string; from?: string }; reply: { title: string } };
       trash: { data: {}; reply: { files: TrashedFile[] } };
-      restore: { data: { key: string }; reply: Record<string, never> };
+      restore: { data: { key: string }; reply: { title?: string } };
       new: { data: { host: string; folder: string }; reply: Record<string, never> };
       empty: { data: { files?: { key: string; deleted: number }[] }; reply: Record<string, never> };
       home: { data: { key: string } | { host: string; folder: string }; reply: { added: boolean } };
@@ -59,6 +60,7 @@ export type ShellRequestShapes = ForEveryName<{
     };
   };
   "alto:set-title": { data: { title: string }; reply: Record<string, never> };
+  "alto:keeps-unsent": { data: {}; reply: Record<string, never> };
   "alto:share-sheet": { data: { actor?: string }; reply: Record<string, never> };
   "alto:share-file": { data: {}; reply: { url: string; created: boolean } };
   "alto:sign-in": { data: {}; reply: Record<string, never> };
@@ -67,6 +69,7 @@ export type ShellRequestShapes = ForEveryName<{
   "alto:dbat-build": { data: Target & { again?: true }; reply: { hash: string } };
   "alto:dbat-connect": { data: Target; reply: { connected: boolean; offline?: true } };
   "alto:agents-start": { data: PageFile & { name?: string; brief?: string; provider?: string; model?: string; effort?: string }; reply: { session: AgentSession | null } };
+  "alto:agents-can-start": { data: PageFile; reply: { can?: boolean } };
   "alto:agents-list": { data: PageFile; reply: { sessions: AgentSession[] } };
   "alto:agents-end": { data: PageFile & { session: string }; reply: Record<string, never> };
   "alto:agents-attach": { data: PageFile & { session?: string }; reply: { session: AgentSession | null } };

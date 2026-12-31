@@ -72,7 +72,8 @@
 .chat-scroll {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  /* Down alone: what is wider than the column scrolls in itself, or is cut. */
+  overflow: hidden auto;
   padding: 64px 16px 24px;
   -webkit-mask-image: linear-gradient(transparent 32px, #000 64px);
   mask-image: linear-gradient(transparent 32px, #000 64px);
@@ -449,6 +450,23 @@
   color: var(--ink-3);
   font-size: 12px;
   line-height: 16px;
+}
+
+/* One that couldn't be sent, and what to do with it. */
+.chat-unsent {
+  display: flex;
+  gap: 10px;
+}
+.chat-unsent > button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.chat-unsent > button:is(:hover, :focus-visible) {
+  text-decoration: underline;
 }
 
 /* A model's row with its star at the end: there while it is starred, else as the row is pointed at or reached. */

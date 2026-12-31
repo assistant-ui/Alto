@@ -97,13 +97,14 @@ export function ViewHeader({
 /** A source's dashboard: a count for each status (each opens its list), then what's open, what came back, what's parked. */
 export function Overview({ dashboard, onShow, renderItem }: { dashboard: Dashboard; onShow: (source: Source, view: View) => void; renderItem: (item: Item) => ReactNode }) {
   const open = dashboard.counts.new + dashboard.counts["in-progress"] + dashboard.counts["needs-owner"];
-  const section = (title: string, items: Item[], empty: string, total?: number) => (
+  const section = (title: string, items: Item[], empty: string, total: number) => (
     <section aria-label={title} className="mt-5">
       <h2 className="flex items-baseline gap-2 border-b pb-1.5 text-meta font-medium">
         {title}
-        <span className="text-muted-foreground tabular-nums">{total ?? items.length}</span>
+        <span className="text-muted-foreground tabular-nums">{total}</span>
       </h2>
       {items.length ? items.map(renderItem) : <p className="py-3 text-meta text-muted-foreground">{empty}</p>}
+      {items.length > 0 && total > items.length && <p className="py-3 text-meta text-muted-foreground">These are the first {items.length} of {total}. Each status above opens its whole list.</p>}
     </section>
   );
   return (

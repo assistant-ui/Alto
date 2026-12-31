@@ -1,3 +1,4 @@
+import { saveName } from "alto-ui/save-name";
 import { exportSvg } from "../../shared/model/svg";
 import type { Doc } from "../../shared/model/types";
 import { measureText } from "./measure";
@@ -11,10 +12,6 @@ export function download(blob: Blob, filename: string) {
   a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function safeName(name: string): string {
-  return name.replace(/[^\p{L}\p{M}\p{N}_\- ]+/gu, "").trim() || "export";
 }
 
 async function svgToPng(svg: string, scale: number): Promise<Blob> {
@@ -39,11 +36,11 @@ async function svgToPng(svg: string, scale: number): Promise<Blob> {
 export async function exportNodes(doc: Doc, ids: readonly string[], format: ExportFormat) {
   const svg = exportSvg(doc, ids, (node) => measureText(node).width);
   if (!svg) return;
-  const name = safeName(doc.nodes[ids[0] ?? ""]?.name ?? "export");
+  const named = (ending: string) => saveName(doc.nodes[ids[0] ?? ""]?.name ?? "", ending, "export");
   if (format === "svg") {
-    download(new Blob([svg], { type: "image/svg+xml" }), `${name}.svg`);
+    download(new Blob([svg], { type: "image/svg+xml" }), named(".svg"));
     return;
   }
   const scale = format === "png2" ? 2 : 1;
-  download(await svgToPng(svg, scale), `${name}${scale === 2 ? "@2x" : ""}.png`);
+  download(await svgToPng(svg, scale), named(scale === 2 ? "@2x.png" : ".png"));
 }

@@ -1,8 +1,8 @@
 import { useEffect, useState, type RefObject } from "react";
 
-/** Whether enough of it is in view for it to go on. */
-export function useInView(root: RefObject<Element | null>, enough = 0.35) {
-  const [seen, setSeen] = useState(false);
+/** Whether enough of it is in view for it to go on. `first`: what it says until that is known. */
+export function useInView(root: RefObject<Element | null>, enough = 0.35, first = false) {
+  const [seen, setSeen] = useState(first);
   useEffect(() => {
     const watch = new IntersectionObserver((told) => setSeen(told.at(-1)!.isIntersecting), { threshold: enough });
     watch.observe(root.current!);

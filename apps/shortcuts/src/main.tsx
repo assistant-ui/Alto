@@ -17,7 +17,7 @@ import { Studio } from "./studio";
 import { useLibraryDrafts } from "./use-draft";
 
 function exportShortcut(s: Shortcut) {
-  download(s.name + ".shortcut.json", JSON.stringify(s), "application/json");
+  download(s.name, ".shortcut.json", JSON.stringify(s), "application/json");
 }
 
 type FileProps = {
@@ -52,7 +52,9 @@ function App({ state, worker, connection, edit, problem, moved }: FileProps) {
       if (pending || unsaved || drafts.length) e.preventDefault();
     };
     window.addEventListener("beforeunload", warn);
-    const off = alto.onRestart(() => (pending || unsaved || drafts.length || dialogs.dialog ? false : undefined));
+    // Help holds nothing the person wrote.
+    const naming = dialogs.dialog && dialogs.dialog !== "help";
+    const off = alto.onRestart(() => (pending || unsaved || drafts.length || naming ? false : undefined));
     return () => {
       off();
       window.removeEventListener("beforeunload", warn);
@@ -88,7 +90,7 @@ function App({ state, worker, connection, edit, problem, moved }: FileProps) {
             action={
               values.input === undefined
                 ? { label: "Export my copy", run: () => exportShortcut({ ...base, ...values }) }
-                : { label: "Download note", run: () => download(base.name + ".txt", values.input!, "text/plain") }
+                : { label: "Download note", run: () => download(base.name, ".txt", values.input!, "text/plain") }
             }
             onClose={() => discardDraft(base.id)}
           >
@@ -122,7 +124,7 @@ function App({ state, worker, connection, edit, problem, moved }: FileProps) {
       saveStatus={saveStatus}
       onRename={() => dialogs.openName(current)}
       onDuplicate={() => void append({ ...current, id: crypto.randomUUID(), name: current.name.slice(0, 75) + " copy" })}
-      onDownloadNote={() => download(current.name + ".txt", current.input, "text/plain")}
+      onDownloadNote={() => download(current.name, ".txt", current.input, "text/plain")}
       onExport={() => exportShortcut(current)}
       onDelete={() => dialogs.openRemove(saved)}
     />

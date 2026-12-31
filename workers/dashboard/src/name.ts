@@ -4,9 +4,6 @@ export const PRODUCT_NAME = "Alto";
 export const PRODUCT_VERSION = "0.0.1";
 /** What the one store is called, everywhere it is named: the sidebar, Home, search, Browse and its own page (explore/). One of Alto's own places, as Settings, Docs and Trash are: a word like any other, which a browser that translates the page translates everywhere. */
 export const STORE_NAME = "Explore";
-/** The examples gallery, the store's "Alto examples" (Mint store assistant-ui), opened by its DID; its Docs are
- * Alto's docs, a page at #/<slug>. */
-export const EXAMPLES_APP = "/a/did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples";
 /** Alto's docs, readable signed out; agents read them from /llms.txt. */
 export const DOCS = "/docs";
 export const DOCS_NAME = "Docs";

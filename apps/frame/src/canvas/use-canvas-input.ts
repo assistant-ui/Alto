@@ -56,6 +56,8 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
       el.setPointerCapture(e.pointerId);
       if (e.button === 1 || (e.button === 0 && (state.spacePan || state.tool === "hand"))) {
         e.preventDefault();
+        // Or letting go of Space would press the button that has the focus. A row of Layers keeps it, with its keys.
+        if (state.spacePan) document.querySelector<HTMLElement>("button:focus")?.blur();
         gesture = { kind: "pan", startScreen: screen, startViewport: state.viewport };
         return;
       }

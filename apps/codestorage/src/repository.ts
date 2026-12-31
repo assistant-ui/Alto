@@ -4,15 +4,15 @@ import { type RepoFs } from "../shared/fs";
 import { Repo } from "../shared/git";
 import { bringIn, MoveFailed } from "./move";
 import { ServerRepo } from "./server";
-import { deleteRepo, getMeta, hasRepo, openFs, putMeta } from "./store";
+import { branchKey, deleteRepo, getMeta, hasRepo, openFs, putMeta } from "./store";
 import { followStaged, saveStaged, setAdopted } from "./changes";
 import { readOpenWeb } from "./clone-view";
-import { moveTo } from "./committed";
+import { show } from "./committed";
 import { reopen } from "./kept-edits";
 import { render } from "./render";
 import { nameFile, NEW_NAME, rename, typedName } from "./repo-name";
 import { say } from "./say";
-import { branch, canWrite, meta, redraw, setCanWrite, setMeta, setOpenFailed, setShownBranch, setStarted } from "./state";
+import { canWrite, meta, redraw, setCanWrite, setMeta, setOpenFailed, setStarted } from "./state";
 
 export let id = "dev";
 export let repo: Repo<RepoFs> | ServerRepo;
@@ -103,12 +103,11 @@ async function start() {
   const names = await repo.branches();
   let remembered: string | null = null;
   try {
-    remembered = localStorage.getItem(`codestorage:branch:${id}`);
+    remembered = localStorage.getItem(branchKey(id));
   } catch {
     /* none */
   }
-  setShownBranch(remembered && names.includes(remembered) ? remembered : await repo.defaultBranch());
-  moveTo(await repo.head(branch));
+  await show(remembered && names.includes(remembered) ? remembered : await repo.defaultBranch());
   // A person's once it is known who it is (followStaged).
   await saveStaged();
   void nameFile();

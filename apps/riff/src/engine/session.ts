@@ -25,15 +25,18 @@ const MAX_BACKOFF_MS = 300_000;
 /** AI errors only the person can fix (AI isn't set up, is turned off for Riff, or is over its daily limit): waited on at least this long, or tried again when they come back to the page. */
 const SETUP_BACKOFF_MS = 60_000;
 export const AI_SETUP_ERRORS = new Set(["not-configured", "denied", "over-limit"]);
-const MAX_RUNS = 50;
+export const MAX_RUNS = 50;
 
 const errorCode = (error: unknown) => {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === "string" ? { errorCode: code } : {};
 };
 
+/** The error of a run that was still going in the copy a page opened to write: its own page closed, or is another device's and still at it. */
+export const INTERRUPTED = "Interrupted when Riff closed.";
+
 /** Drops the oldest entries in place. */
-const keepLast = (list: unknown[], max: number) => {
+export const keepLast = (list: unknown[], max: number) => {
   if (list.length > max) list.splice(0, list.length - max);
 };
 
@@ -75,7 +78,7 @@ export function restoreSessionState(restored: unknown, live = false): SessionSta
   // A run cut off by the page closing will never finish; mark it failed instead of leaving it spinning.
   if (live) return state;
   state.runs = state.runs.map((run) =>
-    run.status === "running" ? { ...run, status: "error", endedAt: run.endedAt ?? Date.now(), error: "Interrupted when Riff closed." } : run,
+    run.status === "running" ? { ...run, status: "error", endedAt: run.endedAt ?? Date.now(), error: INTERRUPTED } : run,
   );
   return state;
 }
@@ -151,6 +154,11 @@ export class Session {
     this.run(runId)?.edits.push(edit);
   }
 
+  /** The last `count` edits aren't on the map: their response was rolled back. */
+  rolledBack(runId: string, count: number) {
+    for (const edit of this.run(runId)?.edits.slice(-count) ?? []) edit.ok = false;
+  }
+
   get updaterModel() {
     return this.state.updaterModel;
   }
@@ -210,7 +218,7 @@ export class Session {
 
   /**
    * Starts a reorganize pass in the background (with `instruction`, one carrying out a command the person typed), as a
-   * run of its own alongside the updater; false when one is already running. The updater keeps appending meanwhile, and
+   * run of its own alongside the updater, and gives its id; false when one is already running. The updater keeps appending meanwhile, and
    * hears about the pass's changes in its next message.
    */
   reorganize(reason: string, instruction?: string) {
@@ -238,7 +246,7 @@ export class Session {
         const alone = !this.busy && this.runsSinceReorganize === 0;
         if (alone && this.state.subjectsText !== before) this.patchRun(runId, { before, after: this.state.subjectsText });
       });
-    return true;
+    return runId;
   }
 
   /**

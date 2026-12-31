@@ -1,5 +1,6 @@
 import { DashboardSquareAddIcon, FileAddIcon, FolderAddIcon, HardDriveIcon, Upload04Icon } from "@hugeicons/core-free-icons";
 import { Plate } from "alto-ui/app-info";
+import { firstLetter } from "alto-ui/first-letter";
 import { Avatar, Icon, Item, Line, Sub, useNarrow } from "alto-ui/kit";
 import { Fragment } from "react";
 import { filters, NO_FILTER, type Choices, type Filter } from "./facets";
@@ -73,7 +74,7 @@ export function ChoiceItems({ of: { by, choices } }: { of: Choices }) {
     <Item
       key={c.value}
       icon={by === "host" ? placeIcon({ at: "folder", host: c.value, folder: "" }) : undefined}
-      media={c.person ? <Avatar name={c.person.name} image={c.person.image} size={20} /> : by !== "app" ? undefined : c.icon ? <img src={c.icon} alt="" width={16} height={16} /> : <Plate size={16} letter={[...c.label][0]?.toUpperCase()} />}
+      media={c.person ? <Avatar name={c.person.name} image={c.person.image} size={20} /> : by !== "app" ? undefined : c.icon ? <img src={c.icon} alt="" width={16} height={16} /> : <Plate size={16} letter={firstLetter(c.label)} />}
       checked={chosen.includes(c.value)}
       keepOpen
       onSelect={() => b.setFilter({ ...b.filter, [by]: chosen.includes(c.value) ? chosen.filter((v) => v !== c.value) : [...chosen, c.value] })}

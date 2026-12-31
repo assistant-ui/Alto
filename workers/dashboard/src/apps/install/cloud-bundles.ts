@@ -63,7 +63,7 @@ export function forgetUploaded(did: string, hash: string): void {
 /** Builds being asked about, by app and hash. */
 const asking = new Map<string, Promise<boolean>>();
 /** Whether the cloud holds this build. It says so to anyone, so it can be asked before who is signed in is known. */
-export function cloudHolds(did: string, hash: string): Promise<boolean> {
+function cloudHolds(did: string, hash: string): Promise<boolean> {
   const key = `${did} ${hash}`;
   if (uploaded.has(key)) return Promise.resolve(true);
   let asked = asking.get(key);

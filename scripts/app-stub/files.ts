@@ -357,6 +357,7 @@ alto.files.restore = async (key) => {
   const t = trashed(key);
   trash = trash.filter((x) => x !== t);
   index.files.push({ key, title: t.title, app: t.app, ...cloud, role: "owner", at: Date.now() });
+  return t.title;
 };
 alto.files.emptyTrash = async (shown) => {
   if (shown?.some((s) => !trash.some((t) => t.key === s.key && t.deleted === s.deleted))) throw new CloudError("changed", "Trash changed since it was listed. Nothing was deleted.");
@@ -386,7 +387,7 @@ alto.files.folders.create = async (host, name, parent = "", { color, icon } = {}
 };
 alto.files.folders.rename = async (host, id, name, look = {}) => {
   const d = folderOf(host, id);
-  d.name = name;
+  if (name !== undefined) d.name = name;
   if (look.color !== undefined) d.color = look.color || undefined;
   if (look.icon !== undefined) d.icon = look.icon || undefined;
   return { ...d };

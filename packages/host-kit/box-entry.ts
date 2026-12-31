@@ -18,7 +18,7 @@ const PLATFORM_BINDING = "ALTO_PLATFORM";
 /** The LiveWorker's storage: one SQLite file in the box's folder, its working directory. */
 const DATABASE = "liveworker.sqlite";
 /** The calls env.alto looks for before making them: one the host doesn't offer is left out, and the app sees the feature absent. */
-const OPTIONAL = new Set(["people", "signUrl", "sealKey", "oauthClient", "removeNotification", "connections", "hostCall", "blobPut"]);
+const OPTIONAL = new Set(["people", "signUrl", "sealKey", "oauthToken", "oauthKeep", "removeNotification", "connections", "hostCall", "blobPut"]);
 
 type Facet = {
   fetch(request: Request): Response | Promise<Response>;

@@ -21,6 +21,8 @@ export function signOutNoted(): SigningOut | undefined {
     return undefined;
   }
 }
+/** Whether `user` is the one who signs out. The note is the device's: what is done with somebody's own work asks this, or another's press takes it from them. */
+export const signingOutFor = (user: string | null | undefined): boolean => !!user && signOutNoted()?.user === user;
 export function noteSigningOut(it: SigningOut | undefined): void {
   mine = it && JSON.stringify(it);
   try {

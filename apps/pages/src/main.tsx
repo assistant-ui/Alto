@@ -7,7 +7,6 @@
 // the file's Statewire host's (backend/src/host.ts), over cloudTransport: the editor hands back what the person changed
 // as an Edit, and Statewire lays the edits the file hasn't answered yet over the page it has (optimistic), so typing
 // never waits. Nothing is kept here.
-import "./styles.css";
 import {
   Add01Icon,
   AiMagicIcon,
@@ -74,23 +73,27 @@ import {
   Video01Icon,
 } from "@hugeicons/core-free-icons";
 import { cut } from "../../../packages/protocol/src/cut";
-import { alto, CloudError, type AppFile, type Linkable, type LiveWorker, type LiveWorkerProfile } from "@alto-os/sdk";
+import { alto, CloudError, type Linkable, type LiveWorker, type LiveWorkerProfile } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { ago } from "alto-ui/ago";
 import { useAppName } from "alto-ui/app-name";
-import { inTime, listFrame, listRow, visibleFirst } from "alto-ui/in-time";
-import { ownKept } from "alto-ui/own-kept";
+import { listRow } from "alto-ui/in-time";
 import { AskAlto, PANEL as CHAT, useDocked } from "alto-ui/ask-alto";
+import "alto-ui/caret-in-sight";
+import { useSharedDraft } from "alto-ui/shared-draft";
+import { mayRestart, onRestart } from "alto-ui/restart";
 import { AskField, type Asked } from "alto-ui/ask-field";
 import { Flag } from "alto-ui/flag";
-import { isBusy, useAssistant } from "alto-ui/assistant";
-import { setAssistantLook, useAssistantLook } from "alto-ui/assistant-look";
+import { isBusy, useAssistant, type Given } from "alto-ui/assistant";
+import { useAssistantLook } from "alto-ui/assistant-look";
 import { commitFirst, composing, shortcutKey } from "alto-ui/keys";
 import { copyText } from "alto-ui/clipboard";
-import { errorText } from "alto-ui/error-text";
+import { carriedOut, errorText } from "alto-ui/error-text";
+import { textOf } from "alto-ui/file-text";
 import { nameMatch } from "alto-ui/find";
+import { firstPress } from "alto-ui/first-press";
 import { shownInside } from "alto-ui/here";
-import { Avatar, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
+import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
 import { Bg } from "alto-ui/kit/bg";
 import "alto-ui/kit/mark-space";
 import { BgChoice } from "alto-ui/kit/bg-choice";
@@ -101,51 +104,58 @@ import { Float, menuKey, SignRows } from "alto-ui/kit/sign-menu";
 import { isDark, setDark, useDark } from "alto-ui/kit/theme";
 import { useCanWrite } from "alto-ui/live";
 import { useMarquee } from "alto-ui/marquee";
+import { saveName } from "alto-ui/save-name";
+import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
-import { templateOnCard, useTemplateAsked } from "alto-ui/templates";
+import { useTemplateAsked } from "alto-ui/templates";
 import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useSyncExternalStore } from "react";
-import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import { useFirstContent } from "../../shared/first-content";
 import type { SandboxFile } from "../../shared/sandbox/files";
 import { addComment, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, gridText, MAX, mediaText, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
-import type { About, Commands, State } from "../backend/src/host";
+import type { Commands, State } from "../backend/src/host";
 import { isSeen, type Named, type Seen } from "../shared/named";
 import { GLYPHS } from "../shared/glyphs";
+import { wordList } from "./words";
 import { assistantOf } from "./assistant";
-import { filesOf, fromText, gridIn, mediaIn, rowsOf, toDocument, toPlain, toText } from "./clip";
+import { blockWords, filesOf, fromText, gridIn, mediaIn, rowsOf, skillIn, toDocument, toPlain, toText } from "./clip";
 import { Editor } from "./editor";
 import { drawn, GLYPH, glyphOf, PageIcon, PageMark } from "./glyphs";
 import { IconPicker } from "./icon-picker";
 import { Composer, Marks, offsetIn, Thread, Threads, type About as Quoted, type Writer } from "./comments";
-import { Peers, whereNow, type Cursor } from "./peers";
+import { Peers, rangeIn, stretch, whereNow, type Cursor, type Stretch } from "./peers";
 import { useNamed } from "./named";
 import { Find } from "./find";
 import { FlagMarks } from "./flagged";
 import { SUGGESTED } from "./suggested";
-import { dropCopy, keepCopy, keepsCopy, onLeft, readCopy, type Copy } from "./kept-copy";
-import { usePrefs, type Prefs } from "./prefs";
+import { keepCopy, type Copy } from "./kept-copy";
+import { usePrefs } from "./prefs";
 import { Settings } from "./settings";
+import { lists } from "./page-list";
+import { ancestors, laid, moveParents, type Listed, type Row } from "./page-tree";
 import { reach } from "./reach";
 import { unsaved } from "../../shared/sandbox/code-field";
 import { Example, type Ran } from "./example";
+import { Runs, sameFiles, type Missed } from "./runs";
 import { componentsOf } from "../../shared/sandbox/react";
 import { FileEditor } from "../../shared/sandbox/file-editor";
 import { Sandbox, SandboxHead } from "./sandbox";
 import { DocTable } from "./table";
 import { sayDay, TagMenu, useOffers, useTags, type Tag, type TagSources } from "./tagging";
-import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, pageOf, plain, type Color, type Mark } from "./inline";
+import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, pageOf, plain, type Color, type Mark } from "../shared/inline";
+import { applyWithComments } from "../shared/comments";
 import { AppPage } from "./app";
 import { Files, MediaBlock, PageFiles, TAKES } from "./media";
 import { DocGrid } from "./grid";
 import { templateBlocks, TEMPLATES, type Template } from "./templates";
+import { drawnAs, paper, shapeKey, type Shape } from "./wait";
 
 
 /** Who this page is open as, once the file has said (the page's root keeps it in step): a comment not yet answered is theirs. */
 const me = { user: "" };
 /** This page's edits and comments the file hasn't answered yet, made in the page as the file has it. */
 function optimistic(draft: State, command: Statewire.Command<Commands>) {
-  if (command.method === "edit") apply(draft, command.params[0]);
+  if (command.method === "edit") applyWithComments(draft, command.params[0]);
   else if (command.method === "named") {
     const [now, seen] = command.params;
     if (!isSeen(draft, seen)) return;
@@ -343,24 +353,6 @@ const COMMANDS: { name: string; rows: { label: string; keys?: string; type?: str
   },
 ];
 
-/**
- * A page's shape as it was the last time it was open on this device, for the skeleton it opens behind: what is over
- * its title, how wide the title is, and each block the window has room for: its kind, how many lines it takes, and how
- * far its last line goes (a hundredth of the column each), with how wide the column was (`col`), since a narrower one
- * takes more lines. It is a cache: with none kept, the skeleton is a plain page.
- */
-type Shape = { look?: PageLook; project?: boolean; cover: boolean; crumbs?: boolean; icon: boolean; adds: boolean; skill?: number; details?: number; title: number; col?: number; rows: { kind: Kind; indent?: number; lines: number; last: number; high?: number }[] };
-const PLAIN: Shape = { cover: false, icon: false, adds: true, title: 180, rows: [100, 92, 97, 58].map((last) => ({ kind: "text", lines: 1, last })) };
-const shapeKey = (file: string) => `pages.shape.${file}`;
-function shapeOf(file: string): Shape {
-  try {
-    const kept = JSON.parse(localStorage.getItem(shapeKey(file)) ?? "null") as Shape | null;
-    if (kept && Array.isArray(kept.rows) && kept.rows.every((row) => KINDS.some((k) => k.kind === row.kind))) return kept;
-  } catch {
-    // Nothing kept that can be read.
-  }
-  return PLAIN;
-}
 /** Reads the shape off the page as it is drawn now. `adds`: the buttons that add an icon or a cover have their row. */
 function measured(sheet: HTMLElement, adds: boolean, look: PageLook): Shape {
   // A field's words have no box to measure: the same words in the same letters, beside it for a moment.
@@ -409,11 +401,6 @@ const useAcross = () =>
     (changed) => (addEventListener("resize", changed), () => removeEventListener("resize", changed)),
     () => Math.floor(innerWidth / 16) * 16,
   );
-/** How a page is drawn: as the file has it set, and as this person likes pages. Its color is the document's, so what floats over it stands on it too. */
-function drawnAs(prefs: Prefs, look: PageLook = {}) {
-  return { "data-size": prefs.size, "data-width": prefs.width, "data-font": look.font, "data-spacing": look.spacing, "data-center": look.center };
-}
-const paper = (look: PageLook) => (look.paper ? (document.documentElement.dataset.paper = look.paper) : delete document.documentElement.dataset.paper);
 const OPEN = "pages.open";
 function openKept(): Open {
   try {
@@ -428,10 +415,25 @@ function openKept(): Open {
   }
 }
 
+/** A question being written in the Ask AI line, over a start of the page for the microphone. This tab alone has it, until it is read once or the line closes. */
+type KeptAsking = { file: string; first: string; quote: string; ids: string[]; at?: Stretch };
+const ASKING = "pages.asking";
+/** Keeps it, or with none answers what is kept and drops it. */
+function keptAsking(put?: KeptAsking): KeptAsking | undefined {
+  try {
+    if (put) return void sessionStorage.setItem(ASKING, JSON.stringify(put));
+    const kept = sessionStorage.getItem(ASKING);
+    sessionStorage.removeItem(ASKING);
+    return kept ? (JSON.parse(kept) as KeptAsking) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Hands the person a file of `text`: a link with `download`, which Alto lets an app's frame press. */
-function download(name: string, type: string, text: string) {
+function download(name: string, ending: string, type: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type }));
-  Object.assign(document.createElement("a"), { href: url, download: name.replace(/[/\\:*?"<>|]/g, "-") }).click();
+  Object.assign(document.createElement("a"), { href: url, download: saveName(name, ending, "Untitled") }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
@@ -441,7 +443,17 @@ const narrow = matchMedia("(max-width: 720px)");
 const newId = () => `b${Math.random().toString(36).slice(2, 12)}`;
 /** A template as an edit to a page with nothing on it: its name, its icon and its writing. */
 const fromTemplate = (t: Template): Edit => ({ title: t.name, icon: t.icon, ...(t.skill !== undefined && { skill: t.skill }), ...diff([], templateBlocks(t).map((b) => ({ id: newId(), ...b }))) });
-const templateNamed = (name: string) => TEMPLATES.find((t) => t.name === name);
+/**
+ * The title a page takes from the heading its Markdown starts with: its plain words. None where those would lose some
+ * of it: words past a title's length, or where a link goes, unless its words are the address.
+ */
+function titleOf(heading: string): string | undefined {
+  const runs = fromMarkdown(heading);
+  const title = oneLine(plain(runs));
+  const lost = runs.some((r) => r.href && !isTag(r.href) && r.href !== linkOf(r.text) && r.href !== `mailto:${r.text}`);
+  return lost || title.length > MAX.title ? undefined : title;
+}
+export const templateNamed = (name: string) => TEMPLATES.find((t) => t.name === name);
 
 /** What a page's cover is picked from, and under it whether the cover flows. */
 function Covers({ value, motion, onPick, onMotion }: { value: string; motion: boolean; onPick: (cover: string) => void; onMotion: (motion: boolean) => void }) {
@@ -488,264 +500,6 @@ function LinkForm({ href, pages, onSet }: { href?: string; pages: Listed[]; onSe
 }
 
 /**
- * One of the person's pages, as their list shows it: its file, and what the page says of itself (its name while it can't be asked).
- * `said`: what an edit it took says of one that is still by its name. The rest of that row is a guess.
- */
-export type Listed = About & { file: AppFile; byName?: "waiting" | "unavailable"; said?: Pick<Edit, "parent" | "pinned"> };
-/**
- * The person's list as it was last read, for every list on the page: kept on this device for them alone (alto-ui/own-kept),
- * so it shows at once the next time, while it is read again, and never to whoever uses the browser after them.
- */
-const LISTED = "pages:list";
-const lists = (() => {
-  let now: { pages?: Listed[]; order?: Listed[]; failed?: string } = {};
-  let finishFrame: (() => void) | undefined;
-  let pending: Promise<Listed[]> | undefined;
-  /** The pages still to be asked what they are, by their files: every one while it is undefined. What a dropped read didn't hear, the next asks. */
-  let due: Set<string> | undefined;
-  /** Whether the read under way started as one of every page, not as the one after an edit. */
-  let everyone = false;
-  let moving = new Set<string>();
-  /** A list was asked for, and what it brought went with a sign-out: it is read again once somebody is there. */
-  let asked = false;
-  let lost = false;
-  const showing = new Set<() => void>();
-  const show = (next: typeof now) => {
-    now = next;
-    for (const fn of showing) fn();
-  };
-  const reload = () => {
-    if (pending && everyone) return;
-    finishFrame?.();
-    everyone = true;
-    due = undefined;
-    read();
-  };
-  /** Lists the files, and asks the pages that are due and those no list has had. */
-  const read = () => {
-    asked = true;
-    const answers = new Map<string, Listed>();
-    const publish = () => {
-      if (pending !== reading || !now.pages || !answers.size) return;
-      const pages = now.pages.map((p) => {
-        const reply = p.file.actor && answers.get(p.file.actor);
-        if (!reply) return p;
-        if (!reply.byName) return reply;
-        return p.byName ? { ...p, byName: reply.byName } : p;
-      });
-      answers.clear();
-      show({ ...now, pages });
-    };
-    const frame = listFrame(publish);
-    finishFrame = () => {
-      frame.stop();
-      publish();
-    };
-    const reading = listPages(
-      () => new Map(now.pages?.filter((p) => p.file.actor && due?.has(p.file.actor) === false).map((p) => [p.file.actor, p])),
-      (files) => {
-        if (pending !== reading) return;
-        due = new Set(files.flatMap((p) => (p.byName === "waiting" ? [p.file.actor!] : [])));
-        const pages = asLast(files, now.pages);
-        // Read again before the last read was done, as an edit has it: the rows stay where they are held.
-        const held = new Map(now.order?.map((p) => [p.file.actor, p]));
-        const order = now.order ? inOrder(files.map((p) => ({ ...((p.file.actor && held.get(p.file.actor)) || p), file: p.file }))) : pages;
-        show({ pages, order });
-        return pages;
-      },
-      (page) => {
-        if (pending !== reading) return;
-        due?.delete(page.file.actor!);
-        answers.set(page.file.actor!, page);
-        frame.soon();
-      },
-    );
-    pending = reading;
-    reading.then(
-      (asked) => {
-        if (pending !== reading) return;
-        pending = undefined;
-        frame.stop();
-        finishFrame = undefined;
-        const pages = asLast(asked, now.pages);
-        own.keep(LISTED, pages);
-        show({ pages });
-      },
-      (e: unknown) => {
-        if (pending !== reading) return;
-        pending = undefined;
-        frame.stop();
-        finishFrame = undefined;
-        const pages = now.pages?.map((p) => p.byName === "waiting" ? { ...p, byName: "unavailable" as const } : p);
-        show({ pages, failed: errorText(e) });
-      },
-    );
-  };
-  /** After an edit a page took, only that page is asked again, with those still due. */
-  const changed = (actor?: string, edit?: Pick<Edit, "parent" | "pinned"> | null) => {
-    finishFrame?.();
-    if (!pending) everyone = !due;
-    pending = undefined;
-    if (actor && edit !== undefined && now.pages) {
-      const after = (list: Listed[]) => (edit === null ? list.filter((p) => p.file.actor !== actor) : list.map((p) => (p.file.actor === actor ? edited(p, edit) : p)));
-      const pages = after(now.pages);
-      if (!now.order) own.keep(LISTED, pages);
-      show({ pages, order: now.order && after(now.order) });
-    }
-    if (!actor || !edit) return reload();
-    due?.add(actor);
-    read();
-  };
-  async function update(page: Listed, edit: Pick<Edit, "parent" | "pinned"> | null, send: () => Promise<unknown>) {
-    const actor = page.file.actor!;
-    const current = moving;
-    if (edit?.parent !== undefined) {
-      const pages = new Map(now.pages?.map((p) => [p.file.actor, p]));
-      const to = pages.get(edit.parent);
-      if (current.has(actor) || (edit.parent && (!to || !canHold(pages, to, page, current)))) throw new Error("The page list changed or a move is still in progress. Choose a parent again.");
-      current.add(actor);
-    }
-    try {
-      await send();
-      if (current === moving) changed(actor, edit);
-    } finally {
-      if (edit?.parent !== undefined) current.delete(actor);
-    }
-  }
-  const own = ownKept({
-    left() {
-      pending = undefined;
-      due = undefined;
-      moving = new Set();
-      lost = asked;
-      finishFrame?.();
-      finishFrame = undefined;
-      show({});
-    },
-    known(before, had) {
-      // Each time: after a sign-out nobody is there first, and then who signs in.
-      if (lost) changed();
-      // Read already, before it was known whose it is: that is the later one, with a page that couldn't be asked as they had it before.
-      if (had.has(LISTED)) {
-        const read = had.get(LISTED) as Listed[];
-        const was = before<unknown>(LISTED);
-        const pages = asLast(read, whole(was) ? was : undefined);
-        own.keep(LISTED, pages);
-        if (now.pages === read) show({ pages });
-        else if (now.order && now.pages) show({ ...now, pages: asLast(now.pages, pages) });
-        return;
-      }
-      const kept = own.kept<unknown>(LISTED);
-      if (whole(kept) && (!now.pages || now.order)) show({ ...now, pages: now.pages ? asLast(now.pages, kept) : kept });
-    },
-  });
-  try {
-    // Before Dec 28, 2026 it was kept for whoever came next.
-    localStorage.removeItem("pages.list");
-  } catch {
-    // Storage blocked: nothing was kept.
-  }
-  return { now: () => now, on: (fn: () => void) => (showing.add(fn), () => void showing.delete(fn)), reload, update };
-})();
-/** A list as it is kept: each page with its file. */
-const whole = (list: unknown): list is Listed[] => Array.isArray(list) && list.every((p) => typeof p?.file?.address === "string");
-/** A page's row after an edit the page took. */
-const edited = (p: Listed, edit: Pick<Edit, "parent" | "pinned">): Listed => ({ ...p, ...edit, ...(p.byName && { said: { ...p.said, ...edit } }) });
-/**
- * A read's pages in a list's order, the early names too: pinned first, then the one opened or changed last. One that couldn't be asked is as
- * `last` had it, with its file as it is now: a slow page keeps its icon, its pin and its place. Only one no list has had yet is
- * by its file's name, and stays one that wasn't asked. It keeps what an edit said of it.
- */
-function asLast(read: Listed[], last: Listed[] | undefined): Listed[] {
-  const had = new Map(last?.map((l) => [l.file.actor, l]));
-  const pages = read.map((p): Listed => {
-    const was = p.byName ? had.get(p.file.actor) : undefined;
-    if (!was) return p;
-    return edited({ ...(was.byName ? p : was), file: p.file }, { ...was.said, ...p.said });
-  });
-  return inOrder(pages);
-}
-function inOrder(pages: Listed[]): Listed[] {
-  const at = (p: Listed) => p.file.openedAt ?? p.file.updatedAt ?? 0;
-  return pages.sort((a, b) => Number(b.pinned) - Number(a.pinned) || at(b) - at(a) || a.title.localeCompare(b.title));
-}
-/**
- * The person's pages, each asked what it is, but for those `known` has the row of. `ready` returns their display order, and `settled` hears of
- * each page as it answers, or won't. The list waits for each page and is read once at a time, so each has only so long
- * (alto-ui/in-time).
- */
-async function listPages(known: () => Map<string | undefined, Listed>, ready: (names: Listed[]) => Listed[] | undefined, settled: (page: Listed) => void): Promise<Listed[]> {
-  const files = await alto.files.list();
-  const had = known();
-  const names = files.map((file): Listed => {
-    const was = had.get(file.actor);
-    return was ? { ...was, file } : { file, title: file.name, icon: "", pinned: false, parent: "", ...(file.actor && { byName: "waiting" as const }) };
-  });
-  const rows = ready(names);
-  if (!rows) return [];
-  await Promise.all(
-    visibleFirst(names, rows).map(async (i) => {
-      const file = files[i]!;
-      if (!file.actor || names[i]!.byName !== "waiting") return;
-      // One that can't be asked, or doesn't answer, is still listed (asLast).
-      try {
-        // Its own title, as its bar has it: one with none is Untitled there, whatever its file is called.
-        names[i] = { file, ...(await inTime(alto.liveWorkers.open(file.actor).then((worker) => worker.call<About>("about")))) };
-      } catch {
-        names[i] = { ...names[i]!, byName: "unavailable" };
-      }
-      settled(names[i]!);
-    }),
-  );
-  return names;
-}
-
-/**
- * The pages as a tree, in the order a list shows them: each page's subpages under it, a step in for each level. A page
- * whose parent isn't among them (deleted, or someone else's) stands on its own.
- */
-function tree(pages: Listed[]): (Listed & { depth: number })[] {
-  const ids = new Set(pages.map((p) => p.file.actor));
-  const children = new Map<string, Listed[]>();
-  for (const p of pages) {
-    const parent = p.parent && p.parent !== p.file.actor && ids.has(p.parent) ? p.parent : "";
-    const group = children.get(parent);
-    if (group) group.push(p);
-    else children.set(parent, [p]);
-  }
-  const out: (Listed & { depth: number })[] = [];
-  const seen = new Set<Listed>();
-  const stack: { page: Listed; depth: number }[] = [];
-  const add = (parent: string, depth: number) => {
-    const group = children.get(parent);
-    if (!group) return;
-    children.delete(parent);
-    for (let i = group.length - 1; i >= 0; i--) stack.push({ page: group[i]!, depth });
-  };
-  add("", 0);
-  while (stack.length) {
-    const { page, depth } = stack.pop()!;
-    if (seen.has(page)) continue;
-    seen.add(page);
-    out.push({ ...page, depth });
-    if (page.file.actor) add(page.file.actor, depth + 1);
-  }
-  // Pages that are each other's parents are under nothing that was reached: they are listed all the same.
-  for (const p of pages) if (!seen.has(p)) out.push({ ...p, depth: 0 });
-  return out;
-}
-
-/**
- * The rows every list of pages draws: the tree, held as it is until the last page has answered, with what each page says by
- * now. So no row moves under a press. `top`: it is held among the pinned. `without`: a page to leave out.
- */
-function laid({ pages, order }: { pages?: Listed[]; order?: Listed[] }, without?: string) {
-  const current = new Map(pages?.map((p) => [p.file.address, p]));
-  return tree((order ?? pages ?? []).filter((p) => !without || p.file.actor !== without)).map((p) => ({ ...(current.get(p.file.address) ?? p), depth: p.depth, top: p.pinned }));
-}
-type Row = ReturnType<typeof laid>[number];
-
-/**
  * The person's pages for a list of them: what was listed last on this device at once, and read again whenever `reload`
  * is called (as the list is shown). `rows`: as a list draws them. `failed`: why they couldn't be read, while there are none to show.
  */
@@ -763,14 +517,17 @@ const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
 /**
  * A page's tags, each a pill after Base's Badge, and for who can change them a field after them that adds one: Enter
  * or a comma adds what is typed (a comma however it comes, a paste of several too), and Backspace in the empty field
- * takes the last one off. A tag's own cross, which takes it off, shows under the pointer (styles.css).
+ * takes the last one off. A tag's own cross, which takes it off, shows under the pointer (styles.css); the second press
+ * of two may be on the next tag's, which has moved there.
  */
-function Tags({ tags, canEdit, onChange }: { tags: string[]; canEdit: boolean; onChange: (tags: string[]) => void }) {
+function Tags({ tags, canEdit, onChange, onProblem }: { tags: string[]; canEdit: boolean; onChange: (tags: string[]) => void; onProblem: (text: string) => void }) {
   const [text, setText] = useState("");
   const add = (typed = text) => {
     const next = [...tags];
-    for (const tag of oneLine(typed).split(",").map((t) => t.trim().slice(0, MAX.tag))) if (tag && !next.includes(tag) && next.length < MAX.tags) next.push(tag);
+    const left: string[] = [];
+    for (const tag of oneLine(typed).split(",").map((t) => t.trim())) if (tag && !next.includes(tag)) (tag.length <= MAX.tag && next.length < MAX.tags ? next : left).push(tag);
     if (next.length > tags.length) onChange(next);
+    if (left.length) onProblem(`A page holds ${MAX.tags} tags of up to ${MAX.tag} characters. ${left.length} left out: ${cut(left.join(", "), 100)}`);
     setText("");
   };
   return (
@@ -779,21 +536,27 @@ function Tags({ tags, canEdit, onChange }: { tags: string[]; canEdit: boolean; o
         <span key={tag} className="tag">
           <span>{tag}</span>
           {canEdit && (
-            <button type="button" aria-label={`Remove ${tag}`} onClick={() => onChange(tags.filter((t) => t !== tag))}>
+            <button type="button" aria-label={`Remove ${tag}`} onClick={firstPress(() => onChange(tags.filter((t) => t !== tag)))}>
               <Icon name={Cancel01Icon} size={10} />
             </button>
           )}
         </span>
       ))}
-      {canEdit && tags.length < MAX.tags && (
+      {canEdit && (tags.length < MAX.tags || text) && (
         <label className="tag-add">
           <Icon name={Add01Icon} size={12} />
           <input
             aria-label="Add a tag"
             placeholder="Add tag"
             value={text}
-            maxLength={MAX.tag}
+            // Off while a pasted piece over it is in the field: nothing could be typed there, not even over a selection.
+            maxLength={text.length > MAX.tag ? undefined : MAX.tag}
+            onPaste={(e) => {
+              // maxLength is one tag's, and would cut a paste of several: it is off until that is in (onChange).
+              if (e.clipboardData.getData("text/plain").includes(",")) e.currentTarget.removeAttribute("maxlength");
+            }}
             onChange={(e) => {
+              if (text.length <= MAX.tag) e.target.maxLength = MAX.tag;
               // What comes after the last comma is still being typed: it stays in the field.
               const at = e.target.value.lastIndexOf(",");
               if (at < 0) return setText(e.target.value);
@@ -850,35 +613,16 @@ function Skill({ name, about, canEdit, onChange }: { name: string; about: string
   );
 }
 
-/** Whether it is known what a page is under: it said so, or took an edit that did. */
-const placed = (p: Listed) => !p.byName || p.said?.parent !== undefined;
-/**
- * Whether `page` can go under `to` for sure: `to` and every page that one is inside are placed, up to a page of its own, and
- * none of them is `page`. One that isn't placed may be inside `page`. Pages elsewhere don't matter.
- */
-function canHold(pages: Map<string | undefined, Listed>, to: Listed, page: Listed, moving?: Set<string>): boolean {
-  const seen = new Set<Listed>();
-  for (let at: Listed | undefined = to; at; at = at.parent && at.parent !== at.file.actor ? pages.get(at.parent) : undefined) {
-    if (at.file.actor === page.file.actor || !placed(at) || seen.has(at) || moving?.has(at.file.actor!)) return false;
-    seen.add(at);
-  }
-  return true;
-}
-
 /** The pages one can go under. Those inside it aren't here. One that may be is here, off, so the rows stay in place as pages answer. */
 function MoveParents({ rows, page, move }: { rows: Row[]; page: Listed; move: (parent: string) => void }) {
-  const from = rows.findIndex((p) => p.file.address === page.file.address);
-  let to = from + 1;
-  while (to < rows.length && rows[to]!.depth > rows[from]!.depth) to++;
-  const family = new Set(rows.slice(from, to).map((p) => p.file.actor));
-  const pages = new Map(rows.map((p) => [p.file.actor, p]));
+  const { none, choices } = moveParents(rows, page);
   return (
     <>
-      <Item checked={placed(page) && !pages.has(page.parent)} onSelect={() => move("")}>
+      <Item checked={none} onSelect={() => move("")}>
         No page
       </Item>
-      {rows.filter((p) => p.file.actor && !family.has(p.file.actor)).map((p) => (
-        <Item key={p.file.address} media={<PageMark icon={p.icon} />} disabled={!canHold(pages, p, page)} checked={p.file.actor === page.parent} onSelect={() => move(p.file.actor!)}>
+      {choices.map(({ row: p, disabled }) => (
+        <Item key={p.file.address} media={<PageMark icon={p.icon} />} disabled={disabled} checked={p.file.actor === page.parent} onSelect={() => move(p.file.actor!)}>
           {p.title || "Untitled"}
         </Item>
       ))}
@@ -1432,7 +1176,7 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
           </div>
         ) : b.kind === "example" ? (
           <div key={b.id} className="drawn-example" data-for={b.id} data-kind="example">
-            <Example text={b.text} ran={ran} canEdit={canEdit} dark={dark} focus={b.id === made} onRun={onRun} onWrite={(text) => !!editor?.write(b.id, text)} onProblem={(text) => say(text, true)} />
+            <Example id={b.id} text={b.text} ran={ran} canEdit={canEdit} dark={dark} focus={b.id === made} onRun={onRun} onWrite={(text) => !!editor?.write(b.id, text)} onProblem={(text) => say(text, true)} />
           </div>
         ) : b.kind === "media" ? (
           <MediaBlock key={b.id} id={b.id} text={b.text} canEdit={canEdit} place={place} onProblem={(text) => say(text, true)} />
@@ -1501,8 +1245,8 @@ const PeopleList = ({ name, people }: { name: string; people: Person[] }) =>
 
 /** What Settings says about a page: how long it is, and who made it when. */
 function factsOf(page: State, blocks: Block[], author: { name?: string; me: boolean } | undefined): [string, string][] {
-  const words = toPlain(blocks).trim();
-  const n = [...new Intl.Segmenter(undefined, { granularity: "word" }).segment(words)].filter((s) => s.isWordLike).length;
+  const words = blockWords(blocks).trim();
+  const n = wordList(words).length;
   const said = (count: number) => count.toLocaleString();
   return [
     ["Words", said(n)],
@@ -1576,6 +1320,9 @@ function Outline({ heads, reading, onGo }: { heads: Head[]; reading?: string; on
   );
 }
 
+/** What became of an edit: whether the page's file has it, and the paths of its files that don't hold what it made of them. */
+type Sent = { ok: boolean; missed: string[] };
+
 /**
  * `say`: a line for the person, about what was just done or, as a `problem`, what went wrong. `onDuplicate`, `onDelete`:
  * what the page's menu does with the file itself. `onMake`: a new page that starts as this edit, opened in its tab.
@@ -1583,12 +1330,12 @@ function Outline({ heads, reading, onGo }: { heads: Head[]; reading?: string; on
  * `onChange`: an edit to one of the person's pages, this one or another (its pin, the page it is under). `people`: who
  * has the page open now, this person first. `away`: the others it is shared with.
  */
-function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; canEdit: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit) => Promise<boolean>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string) => void; onRecomment: (id: string, text: string) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
+function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; canEdit: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit) => Promise<Sent>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string) => void; onRecomment: (id: string, text: string) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
   const root = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLTextAreaElement>(null);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
-  /** The title as it is being typed. The file's shows once the field is left. */
-  const [draft, setDraft] = useState<string>();
+  /** The title was typed in, and its field isn't left yet. */
+  const [retitling, setRetitling] = useState(false);
   /** Which row of the "/" menu the keys are on. */
   const [row, setRow] = useState(0);
   /** What outside Pages there is to link to. `ask`: the person hasn't been asked for the names. */
@@ -1600,6 +1347,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   /** The block under the pointer, and where its grip goes. */
   const [grip, setGrip] = useState<{ id: string; top: number; left: number }>();
   const [gripOpen, setGripOpen] = useState(false);
+  /** Where the mouse last went down: a drag of the text that ends beside it is a click there too. */
+  const pressed = useRef<EventTarget>(null);
   /** A block being dragged by its grip: where it would land. */
   const [drop, setDrop] = useState<{ id: string; after: string | null; top: number; left: number; width: number }>();
   const lastBox = useRef<DOMRect>(undefined);
@@ -1691,27 +1440,35 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   /** The words a new thread is being written about: what was selected when Comment was chosen. Its card is at them. */
   const [about, setAbout] = useState<Quoted>();
   /** What is being asked about, in the one line where the marks' pill was (alto-ui/ask-field). */
-  const [asking, setAsking] = useState<Asked>();
+  const [asking, setAsking] = useState<Asked & { first?: string }>();
   const answering = useAssistant(assistant, (a) => a.turns.some(isBusy));
   const askAbout = () => {
     const selection = getSelection();
     const range = !whole && selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : undefined;
-    setAsking({ quote: (whole ? toPlain(picked) : (selection?.toString() ?? "")).trim(), ids: chosen!.ids, range });
+    setAsking({ quote: (whole ? blockWords(picked) : (selection?.toString() ?? "")).trim(), ids: chosen!.ids, range });
+  };
+  const putAway = () => (setAsking(undefined), void keptAsking());
+  /** The words a message is about, to go with it. */
+  const quoted = ({ quote, ids }: Asked): Given => {
+    const line = quote.replace(/\s+/g, " ");
+    return { type: "text", name: line.length > 60 ? `${cut(line, 60)}…` : line || "Selected blocks", about: { highlighted: "words on this page", blocks: ids.join(", ") }, data: quote.length > QUOTED ? `${cut(quote, QUOTED)}…` : quote };
   };
   /** Sends it to the page's assistant with the words it is about, and opens the chat, where the answer comes. */
-  const ask = (words: string, { quote, ids }: Asked = asking!) => {
-    const shown = quote.length > QUOTED ? `${cut(quote, QUOTED)}…` : quote;
-    const line = quote.replace(/\s+/g, " ");
-    assistant.send(words, [{ type: "text", name: line.length > 60 ? `${cut(line, 60)}…` : line || "Selected blocks", about: { highlighted: "words on this page", blocks: ids.join(", ") }, data: shown }]);
-    // Closed, it opens as its card, as from its button.
-    if (!assistant.state.open) setAssistantLook({ panel: false });
-    assistant.set({ open: true, news: false });
-    setAsking(undefined);
+  const ask = (words: string, about: Asked = asking!) => {
+    assistant.send(words, [quoted(about)]);
+    assistant.show();
+    putAway();
+  };
+  /** Dictate starts the page again the first time (alto-ui/dictate): the line comes back after it, with its words and what it was about. */
+  const keepAsking = (words: string) => {
+    const { quote, ids, range } = asking!;
+    const at = range && stretch([range.startContainer, range.startOffset], [range.endContainer, range.endOffset]);
+    keptAsking({ file, first: words, quote, ids, at });
   };
   /** Puts the line away. `back`: what it was about is selected again, with its pill. */
   const unask = (back?: boolean) => {
     const range = asking?.range;
-    setAsking(undefined);
+    putAway();
     if (!back) return;
     root.current?.focus({ preventScroll: true });
     if (range) getSelection()?.setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset);
@@ -1731,8 +1488,9 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     const picked = chosen!.whole ? (SOLIDS.includes(block.kind) ? (KINDS.find((k) => k.kind === block.kind)?.label ?? "") : CODES.includes(block.kind) ? block.text : plain(fromMarkdown(block.text))) : (selection?.toString() ?? "");
     setThread(undefined);
     setAbout({ block: block.id, quote: picked.replace(/\s+/g, " ").trim().slice(0, COMMENTS.quote), ...(!chosen!.whole && selection && { from: offsetIn(row, selection) }) });
+    // Blocks stay picked, and the page has the focus from the bar's button, which goes: the comment gives it back to the page.
+    if (chosen!.whole) root.current?.focus({ preventScroll: true });
     // The words are marked as the comment's now, in place of the selection and its bar.
-    if (chosen!.whole) editor?.choose([]);
     else selection?.collapseToEnd();
   };
   /** Opens a thread's card at its words. Under a sheet of threads (a narrow window) the sheet goes, so the card is seen. */
@@ -1777,15 +1535,17 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   };
   /** The table or HTML this person just made from the "/" menu: the keyboard starts in it. */
   const [made, setMade] = useState<string>();
+  // Once it is drawn that is used up: another put in its place later, by the same id, isn't theirs.
+  useEffect(() => {
+    if (made && state.blocks[made]) setMade(undefined);
+  }, [made, state.blocks]);
   /** The person's pages, for the menu's Pages: read again each time the menu opens. */
   const listed = usePages();
   // A page inside another names the pages it is inside: they are read again as it opens, so the names are as they are now.
   useEffect(() => {
     if (state.parent) listed.reload();
   }, [state.parent, listed.reload]);
-  /** The pages this one is inside, outermost first: its parent, that page's own, and so on, as far as the person's pages go. */
-  const trail: Listed[] = [];
-  for (let at = listed.pages?.find((p) => p.file.actor === state.parent); at && trail.length < 6 && !trail.includes(at) && at.file.actor !== file; at = listed.pages?.find((p) => p.file.actor === at!.parent)) trail.unshift(at);
+  const trail = ancestors(listed.pages, state.parent, file);
   // From anywhere on the page, in its words too: the list of commands opens, and the theme turns to the other one.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -1802,7 +1562,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const blocks = state.order.flatMap((id) => state.blocks[id] ?? []);
   const editor = held.current;
   const flagged = canEdit ? editor?.flagged : undefined;
-  const find = <Find root={root} blocks={blocks} el={(id) => editor?.el(id)} onClose={() => setSeeking(false)} />;
+  const find = <Find root={root} blocks={blocks} el={(id) => editor?.el(id)} mine={() => editor?.mine} onClose={() => setSeeking(false)} />;
   /** A sandbox page's files, the same list for as long as they hold the same. */
   const code = JSON.stringify(state.files);
   const files = useMemo(() => Object.entries(state.files).map(([path, text]) => ({ path, text })), [code]);
@@ -1812,15 +1572,33 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   if (coding && !project) setCoding(false);
   /** How far down its writing was as the tab opened, for the way back. */
   const depth = useRef(0);
-  /** To its Code tab, or back. A page that runs goes on with what was changed there; `start`: it runs from now on. */
+  /** What runs of them once Run is pressed (runs.ts). */
+  const [backs, wentBack] = useState(0);
+  const [runs] = useState(() => new Runs(() => wentBack((n) => n + 1)));
+  /** To its Code tab, or back. A page that runs goes on with what the person typed there; what somebody else changed waits for Run. `start`: it runs from now on. */
   const turn = (code: boolean, start = false) => {
-    // The files with what was typed last in them, which may still be on its way: read before the tab goes, and its fields with it.
-    const now = unsaved.size ? files.map((f) => ({ ...f, text: unsaved.get(f.path) ?? f.text })) : files;
+    // With what was typed last in them, which may still be on its way: read before the tab goes, and its fields with it.
+    typeLast();
     setAnnotating(false);
     if (code) depth.current = root.current!.closest(".page")!.scrollTop;
     setCoding(code);
-    if (start || (coding && !code && ran && JSON.stringify(ran.files) !== JSON.stringify(now))) setRan({ files: now });
+    if (start) {
+      const now = files.map((f) => ({ ...f, text: unsaved.get(f.path)?.text ?? f.text }));
+      runs.run(now);
+      setRan({ files: now, examples: new Map(blocks.flatMap((b) => (b.kind === "example" ? [[b.id, b.text] as const] : []))) });
+    } else if (!code) runNow();
   };
+  const typeLast = () => {
+    for (const [path, { text, from }] of unsaved) if (path in state.files) runs.type(path, text, from());
+  };
+  /** What runs is as this person has it by now. While they are in the Code tab the page goes on as it was. */
+  const runNow = () => {
+    const next = runs.files(files);
+    setRan((now) => (now && !sameFiles(now.files, next) ? { ...now, files: next } : now));
+  };
+  useEffect(() => {
+    if (!coding) runNow();
+  }, [code, backs]);
   useLayoutEffect(() => {
     root.current!.closest(".page")!.scrollTop = coding ? 0 : depth.current;
   }, [coding]);
@@ -1830,7 +1608,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const annotate = (block: string) => (setAnnotating(false), setThread(undefined), setAbout({ block }));
   /** Its files as they run since Run was pressed: no example runs before. */
   const [ran, setRan] = useState<Ran>();
-  const edited = useMemo(() => !!ran && ran.files !== files && JSON.stringify(ran.files) !== JSON.stringify(files), [ran, files]);
+  const edited = useMemo(() => !!ran && !sameFiles(ran.files, files), [ran, files]);
   const run = () => turn(false, true);
   /** The files this person took away here, or renamed: what was last typed in one doesn't bring it back. */
   const [taken] = useState(() => new Set<string>());
@@ -1838,7 +1616,14 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const there = useRef(state.files);
   there.current = state.files;
   /** Saves what was typed in one of its files, over `from`. */
-  const retype = async (path: string, text: string, from: string) => (taken.has(path) && !(path in there.current)) || send({ files: { [path]: text }, filesFrom: { [path]: from } });
+  const retype = async (path: string, text: string, from: string) => {
+    if (taken.has(path) && !(path in there.current)) return true;
+    const answer = send({ files: { [path]: text }, filesFrom: { [path]: from } });
+    runs.type(path, text, from, answer.then((sent) => sent.missed));
+    return (await answer).ok;
+  };
+  /** The answer to the edit the editor handed on last. */
+  const handed = useRef<Missed>(undefined);
   /** Takes its files as they were just made, one added, renamed or deleted: a step the page's Undo knows. */
   const rewrite = (made: SandboxFile[]) => {
     const changed = { ...Object.fromEntries(files.filter((f) => !made.some((m) => m.path === f.path)).map((f) => [f.path, null])), ...Object.fromEntries(made.filter((m) => state.files[m.path] !== m.text).map((m) => [m.path, m.text])) };
@@ -1851,8 +1636,12 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     }
     for (const [path, text] of Object.entries(changed)) text === null ? taken.add(path) : taken.delete(path);
     // Undo brings one back with what was typed in it last, which may not have been sent yet.
-    const typed = Object.fromEntries([...unsaved].filter(([path]) => changed[path] === null));
-    editor?.edit(edit, { ...state, files: { ...state.files, ...typed } });
+    const typed = Object.fromEntries([...unsaved].flatMap(([path, { text }]) => (changed[path] === null ? [[path, text]] : [])));
+    const was = { ...state.files, ...typed };
+    typeLast();
+    handed.current = undefined;
+    editor?.edit(edit, { ...state, files: was });
+    if (handed.current) runs.change(changed, was, handed.current);
     return true;
   };
   const slash = canEdit ? editor?.slash : undefined;
@@ -1903,7 +1692,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       setAbout({ block: line, quote: plain(fromMarkdown(words)).replace(/\s+/g, " ").trim().slice(0, COMMENTS.quote) });
     } else if (k.kind === "templates") setTemplates("here");
     else if (k.kind === "link") (listed.reload(), setLinking(true));
-    else if (k.kind === "assistant") assistant.set({ open: true, news: false });
+    else if (k.kind === "assistant") assistant.show();
     else onMake({ parent: file });
   };
   const at = Math.min(row, found.length - 1);
@@ -1922,13 +1711,18 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     const made = new Editor(root.current!, {
       id: newId,
       page: () => latest.current.state,
-      onChange: (edit) => latest.current.send(edit),
+      onChange(edit, undone) {
+        const missed = latest.current.send(edit).then((sent) => sent.missed);
+        if (undone && edit.files) runs.undo(edit.files, undone.files, missed);
+        else handed.current = missed;
+      },
       onProblem: (e) => latest.current.problem(e),
       onSelect: redraw,
       onKey(e) {
         const { found, at, slash, offering, tags, choose } = latest.current;
         return !!slash && offering && menuKey(e, { rows: found, at, onAt: setRow, onPick: choose, onTab: slash.sign === "@" ? tags.next : undefined, onClose: () => made.dismiss() });
       },
+      offered: () => latest.current.offering || latest.current.tags.waiting,
       onTop() {
         const field = title.current!;
         field.focus();
@@ -1947,10 +1741,21 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     held.current?.editable(canEdit);
     held.current?.set(blocks);
   });
-  // A "/" or an "@" with nothing to offer is only that.
-  useEffect(() => {
-    if (slash && !offering && !tags.waiting) editor?.dismiss();
-  });
+  const comesBack = !!editor && canEdit;
+  useLayoutEffect(() => {
+    if (!comesBack) return;
+    const was = keptAsking();
+    const there = was?.file === file ? was.ids.filter((id) => editor.el(id)) : [];
+    if (!was || !there.length) return;
+    const { first, quote, at } = was;
+    editor.el(there[0]!)!.scrollIntoView({ block: "center" });
+    const range = at && rangeIn((id) => editor.el(id), at);
+    const box = range?.getBoundingClientRect();
+    // Its words are gone by somebody else's change: it is about their blocks.
+    if (box?.height) lastBox.current = box;
+    else editor.choose(there);
+    setAsking({ first, quote, ids: there, range: box?.height ? range : undefined });
+  }, [comesBack]);
   useEffect(() => setRow(0), [slash?.query, tags.tab]);
   // A grip that went with its menu open (its block was dragged, or deleted) takes the menu with it, unheard: no menu
   // is open then, or the next block's grip would never come.
@@ -1963,12 +1768,12 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     addEventListener("resize", redraw);
     return () => (removeEventListener("pointerup", up), removeEventListener("resize", redraw));
   }, []);
-  useNamed({ file, title: state.title, mine: owned && canEdit && !shownInside(), typing: draft !== undefined, app: name, named: state.named, keep: onNamed, say });
+  useNamed({ file, title: state.title, mine: owned && canEdit && !shownInside(), typing: retitling, app: name, named: state.named, keep: onNamed, say });
 
   // The title is as high as its words: the styles size it (field-sizing), and where a browser can't, it is measured
   // here, only when its words or the window's width change. Measuring it means making it short for a moment, which
   // moves everything under it: done on every draw, a page being scrolled shook.
-  const shown = draft ?? state.title;
+  const { value: shown, ...titled } = useSharedDraft(state.title, async (title, titleFrom) => (await send({ title, titleFrom })).ok, { line: true });
   const [width, setWidth] = useState(innerWidth);
   useEffect(() => {
     const resized = () => setWidth(innerWidth);
@@ -2027,7 +1832,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const worded = !whole || picked.some((b) => !CODES.includes(b.kind) && !SOLIDS.includes(b.kind));
   // While a comment is being written about the words, they are the comment's: its card stands where their bar did.
   const marking = canEdit && !!chosen && !chosen.collapsed && !!box && !slash && !dragging && !about && !asking && (whole ? !gripOpen && !band.rect : !(chosen.kind && (CODES.includes(chosen.kind) || SOLIDS.includes(chosen.kind))));
-  const linked = canEdit && !!chosen?.collapsed && !!chosen.href && !isTag(chosen.href) && !!live && !slash;
+  const linked = canEdit && !!chosen?.collapsed && !!chosen.href && !isTag(chosen.href) && !!live && !offering;
   const kind = KINDS.find((k) => k.kind === chosen?.kind);
   /** Where what is asked about is now. Words that are gone since, by somebody else's change, have no box: the line stays where it was. */
   const askedAt = asking?.range?.getBoundingClientRect();
@@ -2096,6 +1901,11 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const gripped = grip && blocks.find((b) => b.id === grip.id);
   /** What the page is called where a file of it is saved. */
   const named = state.title || "Untitled";
+  /** What the assistant changed and the person hasn't seen to, to ask about: its words, or with none the page's name. */
+  const changed = (): Asked => {
+    const ids = flagged!.runs.flat();
+    return { quote: blocks.flatMap((b) => (ids.includes(b.id) && !SOLIDS.includes(b.kind) ? (CODES.includes(b.kind) ? b.text : plain(fromMarkdown(b.text))) : [])).join("\n").trim() || named, ids };
+  };
   /** The page as Markdown. A skill's is a SKILL.md: its name, and what it does and when to use it, over its writing. */
   const markdown = (title = named) => {
     const front =
@@ -2172,15 +1982,21 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const chooseFile = (anew: boolean) => ((fresh.current = anew), chooser.current?.click());
   async function bring(picked: File | undefined) {
     if (!picked) return;
-    if (picked.size > MAX.chars) return say("That file is too long for one page.");
-    const made = fromText(await picked.text());
+    // The limit counts characters, and one takes at most three bytes, with a mark of three before them all.
+    const text = picked.size > 3 * MAX.chars + 3 ? undefined : await textOf(picked);
+    if (text === undefined || text.length > MAX.chars) return say("That file is too long for one page.");
+    const skill = skillIn(text);
+    const made = fromText(skill?.under ?? text);
     if (!made.length) return say("That file has no writing in it.");
     const anew = fresh.current || !blank || !canEdit;
-    const headed = (anew || !state.title) && made[0]!.kind === "h1" && made.length > 1;
-    const title = cut(oneLine(headed ? plain(fromMarkdown(made[0]!.text)) : picked.name.replace(/\.[^.]+$/, "")), MAX.title);
+    const first = made[0]!.kind === "h1" ? titleOf(made[0]!.text) : undefined;
+    // A skill's name is its title's (skillName): a heading that would give it another stays in the writing.
+    const headed = first !== undefined && (anew || !state.title) && made.length > 1 && (!skill || skillName(first) === skill.name);
+    const title = headed ? first : cut(oneLine(skill?.name ?? picked.name.replace(/\.[^.]+$/, "")), MAX.title);
+    const about = skill && { skill: skill.skill };
     const written = headed ? made.slice(1) : made;
-    if (anew) return onMake({ title, ...diff([], written.map((b) => ({ id: newId(), ...b }))) });
-    editor?.fill(written, state.title ? {} : { title });
+    if (anew) return onMake({ title, ...about, ...diff([], written.map((b) => ({ id: newId(), ...b }))) });
+    editor?.fill(written, { ...(!state.title && { title }), ...about });
   }
   /**
    * Starts a page from a template: a new one when that was asked for (the menu's New page), else this one while nothing is written on it (with the template's name and icon where
@@ -2251,6 +2067,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           else if (canEdit && !coding && (e.target === e.currentTarget || e.target === root.current!.parentElement)) band.onPointerDown(e);
         }}
         onMouseDown={(e) => {
+          pressed.current = e.target;
           if (coding) return;
           // A press beside the column is a press in the text nearest to it, and one under the last block a press at its end.
           if (e.target !== e.currentTarget && e.target !== root.current!.parentElement) return;
@@ -2259,6 +2076,11 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           e.preventDefault();
           if (e.clientY > column.bottom) editor?.focus(true);
           else editor?.press(e.clientX, e.clientY, e.detail);
+        }}
+        onClick={(e) => {
+          // A click on a picture or a file's icon, or beside any block drawn whole, picks it: a finger has no grip to delete it by.
+          const on = e.target as HTMLElement;
+          if (!coding && on === pressed.current && (on === e.currentTarget || on === root.current!.parentElement || on.closest(".drawn-media :is(img, .media-icon)"))) editor?.pickAt(e.clientY);
         }}
       >
         <article className={project ? "sheet is-project" : "sheet"} data-view={coding ? "code" : undefined} style={{ "--preview": device && `${device}px` } as CSSProperties}>
@@ -2394,17 +2216,21 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
             rows={1}
             maxLength={MAX.title}
             readOnly={!canEdit}
+            {...titled}
             value={shown}
             onChange={(e) => {
-              const text = oneLine(e.target.value);
-              setDraft(text);
-              send({ title: text });
+              setRetitling(true);
+              titled.onChange(e);
             }}
             onFocus={(e) => {
+              titled.onFocus(e);
               if (renaming.current) e.currentTarget.select();
               renaming.current = false;
             }}
-            onBlur={() => setDraft(undefined)}
+            onBlur={() => {
+              setRetitling(false);
+              titled.onBlur();
+            }}
             onKeyDown={(e) => {
               if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
               const end = e.currentTarget.selectionStart === shown.length && e.currentTarget.selectionEnd === shown.length;
@@ -2426,7 +2252,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
                     {state.created > 0 && <time dateTime={new Date(state.created).toISOString()}>{WHEN.format(state.created)}</time>}
                   </p>
                 )}
-                <Tags tags={state.tags} canEdit={canEdit} onChange={(tags) => send({ tags })} />
+                <Tags tags={state.tags} canEdit={canEdit} onChange={(tags) => send({ tags })} onProblem={say} />
                 {canEdit && <IconButton icon={Cancel01Icon} label="Hide details" className="details-hide" onClick={() => send({ details: false })} />}
               </div>
             )}
@@ -2446,7 +2272,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
             onClose={closeCard}
             card={
               about ? (
-                canEdit && <Composer onSend={(text) => (onComment({ id: newId(), text, ...about }), setAbout(undefined))} onClose={closeCard} />
+                <Composer key={about.block} block={about.block} readOnly={!canEdit} onSend={(text) => (onComment({ id: newId(), text, ...about }), setAbout(undefined))} onClose={closeCard} />
               ) : (
                 opened && (
                   <Thread
@@ -2503,6 +2329,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
         placeholder={canEdit ? "Work with this page" : "Ask about this page"}
         useOffers={offers}
         more={more}
+        mayRestart={mayRestart}
       />
       <header className="bar">
         <div className="bar-side">
@@ -2598,13 +2425,13 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
               Copy as Markdown
             </Item>
             <Sub icon={Download01Icon} label="Download" width={188}>
-              <Item end=".md" onSelect={() => download(state.skill === null ? `${named}.md` : "SKILL.md", "text/markdown", `${markdown()}\n`)}>
+              <Item end=".md" onSelect={() => download(state.skill === null ? named : "SKILL", ".md", "text/markdown", `${markdown()}\n`)}>
                 {state.skill === null ? "Markdown" : "Skill"}
               </Item>
-              <Item end=".html" onSelect={() => download(`${named}.html`, "text/html", toDocument(named, blocks))}>
+              <Item end=".html" onSelect={() => download(named, ".html", "text/html", toDocument(named, blocks))}>
                 Web page
               </Item>
-              <Item end=".txt" onSelect={() => download(`${named}.txt`, "text/plain", `${named}\n\n${toPlain(blocks)}\n`)}>
+              <Item end=".txt" onSelect={() => download(named, ".txt", "text/plain", `${named}\n\n${toPlain(blocks)}\n`)}>
                 Plain text
               </Item>
             </Sub>
@@ -2766,13 +2593,15 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           }}
           onUndo={() => editor!.refuse()}
           onAccept={() => editor!.accept()}
-          onAsk={(words) => ask(words, { quote: blocks.flatMap((b) => (flagged.runs.flat().includes(b.id) && !SOLIDS.includes(b.kind) ? (CODES.includes(b.kind) ? b.text : plain(fromMarkdown(b.text))) : [])).join("\n").trim() || named, ids: flagged.runs.flat() })}
+          onAsk={(words) => ask(words, changed())}
+          mayRestart={mayRestart}
+          onRestart={(words) => assistant.draft(words, [quoted(changed())])}
           onProblem={(why) => say(why, true)}
         />
       )}
 
       <Float show={!!asking && !!askedBox}>
-        {() => <AskField about={asking!} label="Ask AI about this" busy={answering} style={over(askedBox!, 32)} onAsk={ask} onClose={unask} onProblem={(why) => say(why, true)} />}
+        {() => <AskField about={asking!} first={asking!.first} label="Ask AI about this" busy={answering} style={over(askedBox!, 32)} onAsk={ask} onClose={unask} onProblem={(why) => say(why, true)} mayRestart={mayRestart} onRestart={keepAsking} />}
       </Float>
 
       <CalendarPop at={dating} onChange={(day) => held.current?.redate(dating!.anchor, day, sayDay(day))} onClose={() => setDating(undefined)} refocus={() => root.current} />
@@ -2911,7 +2740,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           {!listed.pages?.some((p) => p.file.actor !== file) && <p className="link-none">You have no other pages yet.</p>}
         </div>
       </Dialog>
-      <Confirm open={clearing} onOpenChange={setClearing} title="Clear this page?" action="Clear" onAction={() => editor?.remove(blocks.map((b) => b.id))}>
+      <Confirm open={clearing} onOpenChange={setClearing} title="Clear this page?" action="Clear" about={blocks} onAction={(there) => editor?.remove(there.map((b) => b.id))}>
         Everything written on it goes, for everyone on it. Its title, icon and cover stay, and Undo brings the writing back.
       </Confirm>
       <Dialog open={commands} onOpenChange={setCommands} title="Commands" about="What the keyboard does on a page. What is in the box is typed: at a line's start and then a space, or around the words." width={440}>
@@ -2937,14 +2766,14 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
 }
 
 /** `onSettled`: the page has the file's state, or its word on why it can't come. */
-function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?: string; onSettled: () => void }) {
+export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?: string; onSettled: () => void }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const [files] = useState(() => new PageFiles(worker));
   const { state: served, getState, commands, connection, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic });
   // A file still served by a build from before pages had files, or could be skills, says none.
   const state = useMemo(() => served && { ...served, files: served.files ?? {}, skill: served.skill ?? null, look: served.look ?? {} }, [served]);
   // The copy kept of the page (kept-copy.ts), where one may be: written as the file says what is on it. It shows when the
-  // file can't be reached as the page opens, and goes when the file says no then (start).
+  // file can't be reached as the page opens, and goes when the file says no then (open.tsx).
   useEffect(() => void (keeps && state && keepCopy(keeps, { ...state, peers: [] })), [keeps, state]);
   /** Where this page's person is in it, as last said to the file: said again only when it moves, a moment after it does. */
   const placed = useRef<{ where?: Where; timer?: ReturnType<typeof setTimeout> }>({});
@@ -3014,14 +2843,29 @@ function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?: string
   const page = useRef(state);
   page.current = state;
   // Every edit goes to the file as it is made: the page restarts once none is on its way.
-  const unsent = useRef(0);
+  const [sending] = useState(() => new Sending());
   /** Its files that this person took away last, not brought back since. */
   const leaving = useRef(new Set<string>());
   /** One at a time: a second press while a copy is being made makes no second copy, and Alto doesn't restart the page meanwhile. */
   const busy = useRef(false);
-  // A comment being written is only in its field: Alto looks for itself.
-  const commenting = () => [...document.querySelectorAll<HTMLTextAreaElement>(".talk-field textarea")].some((field) => field.value.trim());
-  useEffect(() => alto.onRestart(() => (unsent.current || unsaved.size || busy.current ? false : commenting() ? undefined : true)), []);
+  // A file on the page that isn't in its file yet, on its way or failed, is only here.
+  const uploading = () =>
+    Object.values(page.current?.blocks ?? {}).some((b) => {
+      const held = b.kind === "media" && files.get(mediaIn(b.text)?.id ?? "");
+      return held && held.blob && (held.share !== undefined || held.problem);
+    });
+  // A comment being written is only on this page, and its field may be gone: Alto's own look lets go of such words after a while.
+  // So are the title's last letters, until its field saves them (useSharedDraft).
+  const titling = () => {
+    const field = document.querySelector<HTMLTextAreaElement>("textarea.title");
+    return !!field && !!page.current && field.value.trim() !== page.current.title.trim();
+  };
+  useEffect(() => onRestart(() => (sending.size || titling() || unsaved.size || busy.current || uploading() || commenting() ? false : true), () => sending.settled()), []);
+
+  // What was written to a thread or a comment that was deleted goes with it, and a new comment with its block.
+  useEffect(() => {
+    if (state) for (const id of kept.keys()) if (id.split(" ").some((one) => !state.blocks[one] && !state.comments.some((c) => c.id === one))) kept.delete(id);
+  }, [state?.comments, state?.blocks]);
 
   const settled = !!state || connection.degraded;
   useFirstContent(state ? (canEdit ? "editable" : "read-only") : connection.degraded ? "degraded" : undefined);
@@ -3032,33 +2876,36 @@ function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?: string
   /**
    * Sends the file an edit. One it would refuse (a block too long) is never sent: it says why, and the editor shows the
    * file's blocks again. Undo doesn't know of it: what takes away something written goes through the editor's edit.
-   * Answers whether the file has it.
+   * Answers whether the file has it, and which of its files don't hold what it made of them.
    */
-  async function send(raw: Edit): Promise<boolean> {
+  async function send(raw: Edit): Promise<Sent> {
     const now = page.current;
-    if (!now) return false;
+    const none = { ok: false, missed: Object.keys(raw.files ?? {}) };
+    if (!now) return none;
     let edit: Edit;
     try {
       edit = readEdit(raw, now);
     } catch (e) {
       editor.current?.set(now.order.flatMap((id) => now.blocks[id] ?? []), true);
       said(errorText(e));
-      return false;
+      return none;
     }
-    if (!Object.keys(edit).length) return true;
+    if (!Object.keys(edit).length) return { ok: true, missed: [] };
     for (const [path, text] of Object.entries(edit.files ?? {})) text === null ? leaving.current.add(path) : leaving.current.delete(path);
-    unsent.current++;
-    return commands
-      .edit(edit)
+    return sending
+      .add(commands.edit(edit))
       .then(
         () => {
           const stays = Object.keys(edit.files ?? {}).filter((path) => edit.files![path] === null && leaving.current.has(path) && getState()?.files?.[path] !== undefined);
           if (stays.length) said(`Someone has changed ${stays.join(", ")} since, so ${stays.length > 1 ? "they stay" : "it stays"}.`, false);
-          return true;
+          return { ok: true, missed: stays };
         },
-        (e: unknown) => (said(errorText(e)), false),
-      )
-      .finally(() => unsent.current--);
+        (e: unknown) => {
+          said(errorText(e));
+          // Not refused, the file may have it all the same.
+          return { ok: false, missed: Object.keys(edit.files ?? {}).filter((path) => !carriedOut(e) || (getState()?.files?.[path] ?? null) !== edit.files![path]) };
+        },
+      );
   }
 
   /** A change to the comments, sent to the file: one it refuses says why. */
@@ -3113,7 +2960,7 @@ function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?: string
 
   return (
     <>
-      {/* Until its state comes there is the skeleton (App); Waiting says why it can't come. */}
+      {/* Until its state comes there is the skeleton (open.tsx); Waiting says why it can't come. */}
       {state ? <Files value={files}><Sheet file={worker.id} state={state} canEdit={canEdit} owned={worker.roles.includes("owner")} people={people} away={away} members={members} onMembers={readMembers} cursors={cursors} onWhere={tellWhere} author={state.author ? who(state.author) : undefined} who={who} self={who(self ?? "")} send={send} onNamed={(now, seen) => commands.named({ ...now, name: oneLine(now.name), title: oneLine(now.title) }, seen)} onComment={(comment) => commented(commands.comment(comment))} onResolve={(id, resolved) => commented(commands.resolve({ id, resolved }))} onUncomment={(id) => commented(commands.uncomment({ id }))} onRecomment={(id, text) => commented(commands.recomment({ id, text }))} onReact={(id, reaction) => commented(commands.react({ id, reaction }))} say={said} onDuplicate={duplicate} onDelete={remove} onMake={(edit) => make(edit)} onChange={change} onShare={share} editor={editor} /></Files> : connection.degraded && <Waiting connection={connection} worker={worker} what="page" />}
       <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
     </>
@@ -3121,7 +2968,7 @@ function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?: string
 }
 
 /** A template as the page it makes, for a card of it on Alto's start page: only to look at, and no file's. */
-function TemplatePage({ template, onSettled }: { template: Template; onSettled: () => void }) {
+export function TemplatePage({ template, onSettled }: { template: Template; onSettled: () => void }) {
   const [state] = useState((): State => {
     const page = emptyPage();
     apply(page, fromTemplate(template));
@@ -3130,7 +2977,7 @@ function TemplatePage({ template, onSettled }: { template: Template; onSettled: 
   const editor = useRef<Editor>(undefined);
   useEffect(onSettled, [onSettled]);
   const none = () => {};
-  return <Sheet file={`template:${template.name}`} state={state} canEdit={false} owned={false} people={[]} away={[]} onMembers={none} cursors={[]} onWhere={none} who={(id) => ({ id, me: false })} self={{ id: "", me: true }} send={async () => false} onNamed={async () => false} onComment={none} onResolve={none} onUncomment={none} onRecomment={none} onReact={none} say={none} onDuplicate={none} onDelete={none} onMake={none} onChange={async () => {}} onShare={none} editor={editor} />;
+  return <Sheet file={`template:${template.name}`} state={state} canEdit={false} owned={false} people={[]} away={[]} onMembers={none} cursors={[]} onWhere={none} who={(id) => ({ id, me: false })} self={{ id: "", me: true }} send={async () => ({ ok: false, missed: [] })} onNamed={async () => false} onComment={none} onResolve={none} onUncomment={none} onRecomment={none} onReact={none} say={none} onDuplicate={none} onDelete={none} onMake={none} onChange={async () => {}} onShare={none} editor={editor} />;
 }
 
 /**
@@ -3138,7 +2985,7 @@ function TemplatePage({ template, onSettled }: { template: Template; onSettled: 
  * own above the page says what it is and from when for as long as it shows, and the page is under it, with nothing of it
  * covered: on a narrow window the line says "Offline copy", and its More shows the rest. `onAgain`: asks the file again.
  */
-function KeptPage({ file, copy, onAgain, onSettled }: { file: string; copy: Copy<State>; onAgain: () => void; onSettled: () => void }) {
+export function KeptPage({ file, copy, onAgain, onSettled }: { file: string; copy: Copy<State>; onAgain: () => void; onSettled: () => void }) {
   const editor = useRef<Editor>(undefined);
   useEffect(onSettled, [onSettled]);
   const [whole, setWhole] = useState(false);
@@ -3148,7 +2995,7 @@ function KeptPage({ file, copy, onAgain, onSettled }: { file: string; copy: Copy
   return (
     <div className="kept-view">
       {/* A narrow window has two words of it, and a button that shows the rest. */}
-      <div className="kept-line" data-whole={(narrow && whole) || undefined} data-narrow={narrow || undefined}>
+      <div className="kept-line">
         {narrow ? (
           <Notice title="Offline copy" action={[{ label: whole ? "Less" : "More", run: () => setWhole((w) => !w), expanded: whole }, again]}>
             {whole && `Kept on this device, from ${ago(copy.at)}. It can't be changed until Alto reaches the page.`}
@@ -3158,180 +3005,8 @@ function KeptPage({ file, copy, onAgain, onSettled }: { file: string; copy: Copy
         )}
       </div>
       <div className="kept-under">
-        <Sheet file={file} state={copy.value} canEdit={false} owned={false} people={[]} away={[]} onMembers={none} cursors={[]} onWhere={none} who={(id) => ({ id, me: false })} self={{ id: "", me: true }} send={async () => false} onNamed={async () => false} onComment={none} onResolve={none} onUncomment={none} onRecomment={none} onReact={none} say={none} onDuplicate={none} onDelete={none} onMake={none} onChange={async () => {}} onShare={none} editor={editor} />
+        <Sheet file={file} state={copy.value} canEdit={false} owned={false} people={[]} away={[]} onMembers={none} cursors={[]} onWhere={none} who={(id) => ({ id, me: false })} self={{ id: "", me: true }} send={async () => ({ ok: false, missed: [] })} onNamed={async () => false} onComment={none} onResolve={none} onUncomment={none} onRecomment={none} onReact={none} say={none} onDuplicate={none} onDelete={none} onMake={none} onChange={async () => {}} onShare={none} editor={editor} />
       </div>
     </div>
   );
 }
-
-/** The page's shape while it is on its way: what was over its title, its title and its blocks, each where it will be. */
-function Wait({ shape }: { shape?: Shape }) {
-  const [prefs] = usePrefs();
-  // The column may be another width than when the shape was kept: the words then fill more lines of it, or fewer.
-  const doc = useRef<HTMLDivElement>(null);
-  const [col, setCol] = useState<number>();
-  useLayoutEffect(() => setCol(doc.current?.clientWidth), [shape]);
-  useLayoutEffect(() => void (shape?.look && paper(shape.look)), [shape]);
-  const fit = shape?.col && col ? shape.col / col : 1;
-  const rows = (shape?.rows ?? []).map((row) => {
-    const words = ((row.lines - 1) * 100 + row.last) * fit;
-    const lines = Math.max(1, Math.ceil(words / 100));
-    return row.lines && row.last && fit !== 1 ? { ...row, lines, last: Math.round(words - (lines - 1) * 100) } : row;
-  });
-  return (
-    <div className="page wait" {...drawnAs(prefs, shape?.look)}>
-      {/* Which page it is comes in a moment: until then there is no shape to draw, and a wrong one would jump. */}
-      {shape && (
-        <div className={shape.project ? "sheet is-project" : "sheet"}>
-          {shape.project && <div className="sandbox-head" />}
-          <div className="head">
-            {shape.cover && (
-              <div className="cover">
-                <Skeleton width="100%" height="100%" radius={16} />
-              </div>
-            )}
-            {shape.icon && (
-              <div className="wait-icon">
-                <Skeleton width={48} height={48} radius={12} />
-              </div>
-            )}
-            {shape.adds && <div className="adds" />}
-            {shape.crumbs && (
-              <div className="crumbs">
-                <Skeleton width={120} height={12} />
-              </div>
-            )}
-          </div>
-          <div className="wait-title">
-            <Skeleton width={shape.title} height={26} radius={8} />
-          </div>
-          {!!shape.skill && (
-            <div className="skill" style={{ height: shape.skill }}>
-              <Skeleton width={56} height={20} radius={999} />
-              <Skeleton width="60%" height={12} />
-            </div>
-          )}
-          {/* Its details, as high as they were: the line of who and when, and where there was a second row, tags. */}
-          {!!shape.details && (
-            <div className="details" style={{ height: shape.details }}>
-              <p className="byline">
-                <Skeleton width={18} height={18} radius={999} />
-                <Skeleton width={190} height={12} />
-              </p>
-              {shape.details >= 40 && (
-                <div className="tags">
-                  <Skeleton width={52} height={20} radius={999} />
-                  <Skeleton width={44} height={20} radius={999} />
-                </div>
-              )}
-            </div>
-          )}
-          {/* The blocks' own elements and styles, with a bar for each line of words: each is as high as it will be. */}
-          <div ref={doc} className="doc">
-            {rows.map((row, i) =>
-              row.kind === "divider" ? (
-                <hr key={i} className="blk" />
-              ) : row.kind === "table" || row.kind === "grid" || row.kind === "example" || row.kind === "media" ? (
-                // A table waits as one piece, as high as it was, and so do a grid, an example and a picture.
-                <div key={i} className="blk" data-kind={row.kind} style={{ height: row.high }}>
-                  <Skeleton width="100%" height="100%" radius={10} />
-                </div>
-              ) : row.kind === "sandbox" ? (
-                // A sandbox waits as its card, empty.
-                <div key={i} className="blk" data-kind="sandbox" />
-              ) : row.kind === "app" ? (
-                <div key={i} className="blk" data-kind="app" />
-              ) : (
-                <div key={i} className="blk" data-kind={row.kind} data-indent={row.indent}>
-                  {Array.from({ length: row.lines }, (_, line) => (
-                    <span key={line} className="wait-line">
-                      {(line < row.lines - 1 || row.last > 0) && <Skeleton width={`${line < row.lines - 1 ? 100 : row.last}%`} height="0.7em" />}
-                    </span>
-                  ))}
-                </div>
-              ),
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** The page behind its skeleton, which fades into it once the file is found and its state is here. */
-function App() {
-  const [shown, setShown] = useState<Awaited<ReturnType<typeof start>>>();
-  const [settled, setSettled] = useState(false);
-  const [shape, setShape] = useState<Shape>();
-  /** Each time the file is asked for: as the page starts, and again while a kept copy shows in its place. */
-  const [turn, setTurn] = useState(0);
-  useEffect(() => void start((file) => setShape(shapeOf(file))).then(setShown), [turn]);
-  const again = useCallback(() => setTurn((n) => n + 1), []);
-  const away = !!shown?.copy;
-  useFirstContent(away ? "offline" : shown?.problem ? "failed" : shown?.template && settled ? "read-only" : undefined);
-  useEffect(() => {
-    if (!away) return;
-    const asks = setInterval(again, AGAIN_MS);
-    addEventListener("online", again);
-    const off = onLeft(() => setShown((now) => now && { ...now, copy: undefined }));
-    return () => (clearInterval(asks), removeEventListener("online", again), off());
-  }, [away, again]);
-  const settle = useCallback(() => setSettled(true), []);
-  return (
-    <div className="load">
-      <SkeletonReveal loading={!shown?.problem && !settled} skeleton={<Wait shape={shape} />}>
-        {shown?.worker ? (
-          <Page worker={shown.worker} keeps={shown.keeps} onSettled={settle} />
-        ) : shown?.template ? (
-          <TemplatePage template={shown.template} onSettled={settle} />
-        ) : shown?.copy ? (
-          <KeptPage file={shown.file!} copy={shown.copy} onAgain={again} onSettled={settle} />
-        ) : (
-          shown?.problem && (
-            <div className="alone" role="alert">
-              <p>{shown.problem}</p>
-            </div>
-          )
-        )}
-      </SkeletonReveal>
-    </div>
-  );
-}
-
-/** How often a file that can't be reached is asked again while its kept copy shows. */
-const AGAIN_MS = 10_000;
-/**
- * The file's own no: it isn't shared with the person, or it is gone. Only that ends a kept copy. Anything else that keeps
- * the file from opening is a way of not reaching it now (no network, no token, no answer in time, whatever throws on
- * the way), and it may well be there.
- */
-const GONE = new Set(["not-member", "missing", "not-found", "no-actor"]);
-const fileSaysNo = (e: unknown) => e instanceof CloudError && GONE.has(e.code);
-
-/**
- * The file Alto opened the app on, or one the person picks; with none, in a card of Alto's, the template it asks to see. `onFile`: which it is, as soon as that is known.
- * `keeps`: where a copy of the page may be kept (kept-copy.ts). `copy`, of `file`: the one to show, as the file can't be reached now.
- */
-async function start(onFile: (id: string) => void): Promise<{ worker?: LiveWorker; keeps?: string; template?: Template; problem?: string; file?: string; copy?: Copy<State> }> {
-  const template = await templateOnCard(templateNamed);
-  if (template) return { template };
-  let id: string | undefined;
-  let keeps: string | undefined;
-  try {
-    const file = await alto.liveFile();
-    keeps = keepsCopy(file);
-    id = file?.actor ?? (await alto.files.open({ kind: "Pages" }))?.ids[0];
-  } catch (e) {
-    return { problem: `Open Pages from Alto. (${errorText(e)})` };
-  }
-  if (!id) return { problem: "Open a page from Alto's Home." };
-  onFile(id);
-  try {
-    return { worker: await alto.liveWorkers.open(id), keeps };
-  } catch (e) {
-    if (keeps && fileSaysNo(e)) dropCopy(keeps);
-    return { problem: errorText(e), file: id, copy: keeps && !fileSaysNo(e) ? await readCopy<State>(keeps) : undefined };
-  }
-}
-
-createRoot(document.getElementById("root")!).render(<App />);

@@ -6,7 +6,6 @@ import { loadInstead, putInstead } from "./ai-account";
 import type { OtherProvider } from "../../../../../packages/ai/src/providers";
 import { listApps } from "../../apps/records/store";
 import type { InstalledApp } from "../../apps/records/model";
-import { answersEnd } from "./ai";
 import { loadAccount } from "../../account/session";
 import { appNamed, committedMoves } from "../../apps/updates/identities";
 import { grantsOf, insteadNotNow } from "../permissions/permissions";
@@ -62,8 +61,8 @@ export function askInstead(app: InstalledApp): Promise<boolean> {
     if (gateway === undefined) return false;
     if (kept.answer !== undefined) return kept.answer;
     const { question } = kept;
-    // Never over an answer the app is still writing.
-    await answersEnd(did);
+    // Never over an answer the app is still writing. Where the code that writes one isn't here, none is.
+    await import("./ai").then((m) => m.answersEnd(did), () => {});
     const [ok] = await prompts.ask({ appName: shownName(app.name, did), icon: app.icon, appKey: app.key, publisher: authorLine(app), gateway: gateway === UNNAMED ? "your AI gateway app" : gateway, question });
     if (ok === undefined) {
       insteadNotNow.add(did);

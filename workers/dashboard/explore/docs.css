@@ -213,12 +213,28 @@
 /* Only the article has bottom padding, so the sticky columns can use the full row down to the footer. */
 .ex-chapters, .ex-guide-side {
   --sticky-top: calc(var(--reading-top, 60px) + var(--reader-inset));
+  --sticky-height: calc(100dvh - var(--sticky-top) - var(--reader-end, 0px));
   position: sticky;
   top: var(--sticky-top);
-  max-height: calc(100dvh - var(--sticky-top) - var(--reader-end, 0px) - var(--footer-room));
+  max-height: calc(var(--sticky-height) - var(--footer-room));
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+/* Give the list the footer's space until the footer scrolls into view. Search stays pinned. */
+@supports (animation-timeline: scroll()) {
+  @container docs (width > 830px) {
+    .ex-chapters {
+      animation: ex-chapter-height linear both;
+      animation-timeline: scroll();
+      animation-range: calc(100% - var(--footer-room) + var(--space-16)) 100%;
+    }
+  }
+}
+@keyframes ex-chapter-height {
+  from {
+    max-height: calc(var(--sticky-height) - var(--space-16));
+  }
 }
 .ex-chapters nav, .ex-guide-side {
   overflow-y: auto;
@@ -451,6 +467,8 @@
   font: var(--text-ui);
 }
 .ex-doc .ex-download {
+  position: relative;
+  box-sizing: border-box;
   margin-top: 16px;
   min-height: 38px;
   padding: 8px 14px;
@@ -458,6 +476,12 @@
   background: var(--solid);
   color: var(--on-solid);
   font: var(--text-ui-strong);
+}
+/* Keep the tap target 44px tall. */
+.ex-download::after {
+  content: "";
+  position: absolute;
+  inset: -3px 0;
 }
 .ex-doc .ex-download:hover {
   background: var(--ink-secondary);

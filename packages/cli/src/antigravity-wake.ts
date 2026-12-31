@@ -1,4 +1,3 @@
-// A copy of assistant-ui/board packages/cli/src/antigravity-wake.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * The board's events in an Antigravity conversation (AUI-668), and Antigravity started on the board.
  *
@@ -22,7 +21,7 @@
  * Code is. `--headless`: agy's stream-json mode with no terminal, for a standing agent; it prints what the agent says
  * and runs until stopped. Each conversation it ran that didn't say its goodbye says it once agy exits.
  */
-import { cmd } from "./edition.ts";
+import { alto, cmd } from "./edition.ts";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -31,7 +30,7 @@ import { Usage } from "./args.ts";
 import { NONE, attached } from "./boards.ts";
 import { sessionState } from "./config.ts";
 import { connectStart } from "./connect.ts";
-import { AntigravityError, LAUNCH_PROMPT, LISTEN_COMMAND, antigravityHearing, findAgy } from "./antigravity.ts";
+import { AntigravityError, LAUNCH_PROMPT, LISTEN_COMMAND, QUOTE_TEXT, antigravityHearing, findAgy } from "./antigravity.ts";
 import { hook } from "./hooks.ts";
 import { inboxClient } from "./inbox.ts";
 import { joinedOf } from "./join.ts";
@@ -42,8 +41,47 @@ import { NOT_REGISTERED, aborted, ended, eventsInto, serial, stop as stopChild, 
 
 /** What each message the listener sends starts with (its lines are the stream's, one list of events each). */
 export const EVENTS_LEAD = `Board events (from ${LISTEN_COMMAND}). Act on each one (its "next" is the command to run):`;
-/** agy's settings for a headless run (`--settings`, this run only): the agent's `board` commands run without asking. */
-const HEADLESS_SETTINGS = { permissions: { allow: ["command(board)"] } };
+/** The board commands a task is worked with, each taking words and FLAGS. Reads and task writes alone. */
+const TASK_COMMANDS =
+  "help|skill|events|tasks|show|log|thread|boards|bosun|feedback|presence|add|start|note|reply|place|step|run|claim|release|takeover|finish|move|ending|snooze|rank|edit|ack|watch|unwatch|session (?:show|list|say)|agent (?:adopt|inbox|list|beat|idle)";
+/** The flags they take there: none names a file, a folder, a program or a sign-in. */
+const FLAGS =
+  "accept|after|agent|all|alone|at|back|backlog|before|board|burn|checklist|description|detail|due|end|event-id|everyone|expect|expires|follow-up|help|into|json|kind|link|merger|message|mine|multi|new|no-session|not-urgent|note|of|options|party|project|re|read|reason|recommended|ref|reply-to|required|result|review|reviewer|run|running|save|session|since|start|summary|target|text|title|top|type|until|urgent|user-text|wait|when-done|who|why|with";
+/** What a shell takes as plain text, inside a word: quoted text it changes nothing in, or plain characters. */
+const PLAIN = String.raw`(?:'[^']*'|"(?:[^"\\$\x60]|\\["\\$\x60])*"|[\w.,:/@%+=#-]|\\['"])`;
+/** The start of a word that is no flag and no `-` (stdin). */
+const FIRST = String.raw`(?:'(?:[^'-]|- )[^']*'|"(?:[^"\\$\x60-]|- |\\["\\$\x60])(?:[^"\\$\x60]|\\["\\$\x60])*"|[\w.,:/@%+]|\\['"])`;
+const TEXT = `${FIRST}${PLAIN}*`;
+const WORDS = `(?: --(?:${FLAGS})(?:=${PLAIN}*)?| ${TEXT})*`;
+/** The flags of a command whose words could name another one (`inbox attach`): each with its own value alone. */
+const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
+
+/**
+ * agy's settings for a headless run (`--settings`, this run only): what its agent runs without asking, the commands a
+ * task is worked with, as the guide and each event's `next` name them (`board …`; in the Alto CLI `alto board …`, and
+ * `alto …` for the ones it has at its top level). Everything else asks, so headless it is denied: a new command or flag
+ * too, until it is added here. What a command takes only from stdin or a file has a form that takes it as text, which
+ * BOARD_PLAIN_COMMANDS has the events name (text.ts plainCommands): a session's notes (`--set`). A file comes only with
+ * --temp, never into the agent's folder under its sender's name.
+ *
+ * The rule is the whole command line, not its first words (agy matches a `regex:` rule against all of it): one of these
+ * commands, or several joined with `&&`, each its name, then plain words and the flags here. So nothing stands before
+ * the name and the shell has nothing to expand. Checked with Antigravity CLI 1.6.6.
+ */
+const headlessSettings = () => {
+  const board = alto() ? "(?:alto )?board" : "board";
+  const commands = [
+    `${board} (?:${TASK_COMMANDS})${WORDS}`,
+    `${board} (?:--help|(?:inbox|session)${LISTING})`,
+    `${board} session doc(?: s_\\w+)?(?: --json| --(?:session|base|rev)[ =]\\w+| --set[ =]${TEXT})*`,
+    `${board} session end --session \\w+ --digest ${TEXT}`,
+    `${board} attachment get \\w+ --temp(?: --board \\w+)?`,
+    `${board} antigravity listen`,
+    ...(alto() ? [`alto (?:help|skill|events|dismiss|agent (?:adopt|inbox|list|beat|idle))${WORDS}`, `alto (?:--help|inbox${LISTING})`] : []),
+  ];
+  const one = `(?:${commands.join("|")})(?: 2>&1)?`;
+  return { permissions: { allow: [`command(regex:^${one}(?: && ${one})*$)`] } };
+};
 /** How often the listener looks whether the Antigravity process it runs under is still there. */
 const WATCH_MS = 2000;
 
@@ -186,16 +224,18 @@ export async function runAntigravity(options: AntigravityOptions): Promise<numbe
   const extra = options.extra ?? [];
   // Each conversation it starts joins by itself (join.ts autoJoin) and keeps this launch's id, for its goodbye.
   const launch = randomUUID();
-  const childEnv = { ...env, BOARD_LAUNCH: launch, BOARD_CWD: cwd };
+  const childEnv = { ...env, BOARD_LAUNCH: launch, ...(alto() && { ALTO_LAUNCH: "1" }), BOARD_CWD: cwd };
   let child: ChildProcess;
   const ignoreSigint = () => {};
   if (options.headless) {
-    // Nobody answers a permission prompt headless (agy denies what would ask): its `board` commands are allowed for
-    // this run, unless the person gives agy settings of their own.
-    const settings = extra.includes("--settings") ? [] : ["--settings", JSON.stringify(HEADLESS_SETTINGS)];
-    child = spawn(bin, ["--input-format", "stream-json", "--output-format", "stream-json", ...settings, ...extra], { env: childEnv, cwd, stdio: ["pipe", "pipe", "pipe"] });
+    // Nobody answers a permission prompt headless (agy denies what would ask): the commands of headlessSettings are
+    // allowed for this run, unless the person gives agy settings of their own.
+    const own = extra.includes("--settings");
+    const settings = own ? [] : ["--settings", JSON.stringify(headlessSettings())];
+    child = spawn(bin, ["--input-format", "stream-json", "--output-format", "stream-json", ...settings, ...extra], { env: { ...childEnv, ...(!own && { BOARD_PLAIN_COMMANDS: "1" }) }, cwd, stdio: ["pipe", "pipe", "pipe"] });
     let buffer = "";
-    child.stdout!.on("data", (d) => {
+    // setEncoding: a character whose bytes come in two chunks stays whole.
+    child.stdout!.setEncoding("utf8").on("data", (d) => {
       buffer += d;
       for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
         const line = buffer.slice(0, at).trim();
@@ -207,9 +247,9 @@ export async function runAntigravity(options: AntigravityOptions): Promise<numbe
         } catch {}
       }
     });
-    child.stderr!.on("data", (d) => options.err(String(d).trimEnd()));
+    child.stderr!.setEncoding("utf8").on("data", (d: string) => options.err(d.trimEnd()));
     child.stdin!.on("error", () => {});
-    child.stdin!.write(`${JSON.stringify({ event: "user", message: { content: LAUNCH_PROMPT } })}\n`);
+    child.stdin!.write(`${JSON.stringify({ event: "user", message: { content: own ? LAUNCH_PROMPT : `${LAUNCH_PROMPT} ${QUOTE_TEXT}` } })}\n`);
   } else {
     process.on("SIGINT", ignoreSigint);
     // The board's prompt first, unless the person gives agy one of their own.

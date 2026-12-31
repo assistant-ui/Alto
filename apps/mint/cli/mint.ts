@@ -14,7 +14,7 @@
 //   mint promote <app> <deploy id>     put a deploy in production: everyone who has the app gets it on their next
 //                                      update check. An older one is a rollback (Mint signs it again as a new build).
 //   mint rollback <app>                production goes back to the build before
-//   mint unlist <app>                  take it off your store's catalog and empty its feed: nobody new gets it, and
+//   mint unlist <app>                  take it off your store's page and empty its feed: nobody new gets it, and
 //                                      installed copies keep the build they run (its DID document stays)
 //   mint relist <app>                  offer it again, at production
 //   mint takedown|restore <name>[/<app>]
@@ -56,15 +56,16 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { basename, join, relative, resolve } from "node:path";
 import { signIn, SignedOut } from "../../../packages/cli/src/auth.ts";
-import { MintRefused, MintUnreachable, mintHeaders, signWithMint, type MintSigned } from "../../../packages/cli/dev/mint-client.ts";
+import { shellWord } from "../../../packages/cli/src/shell.ts";
+import { DEFAULT_SITE } from "../../../packages/cli/src/site.ts";
+import { MINT_HOST as HOST, MintRefused, MintUnreachable, mintHeaders, signWithMint, type MintSigned } from "../../../packages/cli/dev/mint-client.ts";
 import { packFiles } from "../../../packages/app-bundle/src/pack.ts";
 import { innerBundle } from "../../../packages/app-bundle/src/swbn/integrity.ts";
 import { bundleMcpListingError } from "../../../packages/app-bundle/src/swbn/mcp-listing.ts";
-import { isBuildOutput, packedFolder } from "../../../packages/app-bundle/src/pack-walk.ts";
+import { isBuildOutput, packedFolder, packNotes } from "../../../packages/app-bundle/src/pack-walk.ts";
 // @ts-expect-error: plain JS, no types
 import { crashText, logFailure } from "../../../packages/cli/bin/failure-log.js";
 
-const HOST = process.env.MINT_HOST || "https://appos.assistant-ui.workers.dev";
 const USAGE = `usage:
   mint login                         sign in to Alto
   mint store [<name>]                your store; with a name, make it
@@ -74,7 +75,7 @@ const USAGE = `usage:
   mint deploys <app>                 an app's deploys, newest first
   mint promote <app> <deploy id>     put a deploy in production (an older one is a rollback)
   mint rollback <app>                production goes back to the build before
-  mint unlist <app>                  off your catalog, its feed empty; installed copies keep their build
+  mint unlist <app>                  off your page, its feed empty; installed copies keep their build
   mint relist <app>                  offer it again
   mint takedown|restore <name>[/<app>]   Alto's team only: a name or an app off alto.town, or back
   mint sign <file.wbn|dir> [--out <file.wbn>]
@@ -104,7 +105,7 @@ function ownCode(): string {
 /** What runs this command: the installed one's name, or from the repository, this file. */
 function mintCommand(): string {
   const self = fileURLToPath(import.meta.url);
-  return self.endsWith(".ts") ? `node ${relative(process.cwd(), self)}` : "mint";
+  return self.endsWith(".ts") ? `node ${shellWord(relative(process.cwd(), self))}` : "mint";
 }
 
 function die(message: string, code = 1): never {
@@ -181,7 +182,13 @@ function findBuild(target: string): { bytes: Uint8Array; from: string; folder: s
     if (existsSync(join(path, packed))) return { bytes: readFileSync(join(path, packed)), from: join(path, packed), folder: path };
   }
   for (const dir of [join(path, "dist"), path]) {
-    if (existsSync(join(dir, "index.html"))) return { bytes: packFiles(packedFolder(dir, isBuildOutput(dir, path))), from: `${dir} (packed here)`, folder: path };
+    if (existsSync(join(dir, "index.html"))) {
+      const packed = packedFolder(dir, isBuildOutput(dir, path), undefined, dir === path);
+      const notes = packNotes(packed);
+      for (const line of notes.lines) console.error(line);
+      if (notes.error) die(notes.error);
+      return { bytes: packFiles(packed.files), from: `${dir} (packed here)`, folder: path };
+    }
   }
   return die(`${target} has no build: no .wbn, no dist/app.wbn, and no index.html in it or its dist/. Build your app first.`);
 }
@@ -213,7 +220,8 @@ async function main() {
   const out = (answer: unknown, lines: () => void) => (flags.json ? say(JSON.stringify(answer, null, 2)) : lines());
   switch (command) {
     case "login":
-      await signIn(HOST, say);
+      // A new sign-in goes to alto-os.com, also where only the older address is signed in (ownSite).
+      await signIn(process.env.MINT_HOST || DEFAULT_SITE, say);
       return;
     case "store": {
       const answer = args[0] ? await call("create-store", { store: args[0] }) : await call("store");
@@ -232,7 +240,7 @@ async function main() {
         say(`Deployed ${app} ${built(d)} from ${from}: ${d.id}`);
         say(`Open it in Alto: ${d.links.open}`);
         if (answer.replacedDid) say(`Its manifest named ${answer.replacedDid}; Mint signs it as ${answer.did}.`);
-        say(`Put it in production: mint promote ${app} ${d.id}`);
+        say(`Put it in production: mint promote ${shellWord(app)} ${shellWord(d.id)}`);
       });
     }
     case "apps": {
@@ -264,7 +272,7 @@ async function main() {
         say(
           answer.unchanged
             ? `${args[0]} runs ${built(p)} in production already.`
-            : `${args[0]} production: ${built(p)}${answer.rollbackOf ? ` (a rollback: the contents of ${answer.rollbackOf}, signed again as build ${p.build})` : ""}. ${answer.unlisted ? `It is unlisted, so nobody gets it until you list it again: mint relist ${args[0]}` : "Installed copies take it on their next update check."}`,
+            : `${args[0]} production: ${built(p)}${answer.rollbackOf ? ` (a rollback: the contents of ${answer.rollbackOf}, signed again as build ${p.build})` : ""}. ${answer.unlisted ? `It is unlisted, so nobody gets it until you list it again: mint relist ${shellWord(args[0])}` : "Installed copies take it on their next update check."}`,
         ),
       );
     }
@@ -278,7 +286,7 @@ async function main() {
             ? `${args[0]} is ${answer.unchanged ? "listed already" : "listed again"}${answer.app.production ? `, at production ${built(answer.app.production)}` : ""}.`
             : answer.app.down
               ? `${args[0]} is ${answer.unchanged ? "unlisted already" : "unlisted"}. Alto took it down, so nobody gets it, listed or not.`
-              : `${args[0]} is ${answer.unchanged ? "unlisted already" : "unlisted"}: your catalog doesn't offer it and its feed lists nothing. Installed copies keep the build they run. Offer it again: mint relist ${args[0]}`,
+              : `${args[0]} is ${answer.unchanged ? "unlisted already" : "unlisted"}: your page doesn't offer it and its feed lists nothing. Installed copies keep the build they run. Offer it again: mint relist ${shellWord(args[0])}`,
         ),
       );
     }
@@ -286,7 +294,7 @@ async function main() {
     case "restore": {
       if (!args[0]) die(USAGE, 2);
       const answer = await call(command, { what: args[0] });
-      return out(answer, () => say(answer.down ? `${args[0]} is down: its pages, DID documents and feeds are gone within a minute, and nothing new is published there. Put it back: mint restore ${args[0]}` : `${args[0]} is back.`));
+      return out(answer, () => say(answer.down ? `${args[0]} is down: its pages, DID documents and feeds are gone within a minute, and nothing new is published there. Put it back: mint restore ${shellWord(args[0])}` : `${args[0]} is back.`));
     }
     case "sign": {
       const { bytes, from, folder } = buildAt(args[0] ?? ".");

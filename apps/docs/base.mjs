@@ -30,6 +30,15 @@ const ALTO = {
     ["if (event.key === 'Escape') {", "if (escapes(event)) {"],
     ["block.type !== 'code') {\n", "block.type !== 'code') {\n      if (commitFirst(event)) return;\n"],
     ["if (event.key !== 'Enter') return;", "if (event.key !== 'Enter' || composing(event) || commitFirst(event)) return;"],
+    // Enter, then a key at once: the caret is in the new line by then.
+    ["import { useEffect, useRef,", "import { useEffect, useLayoutEffect, useRef,"],
+    [
+`  /* After a block is added, removed or retyped, the caret goes where the edit left it. */
+  useEffect(`,
+`  /* After a block is added, removed or retyped, the caret goes where the edit left it: in the same draw, as an effect still
+     waiting from the draw before would look for it too early. */
+  useLayoutEffect(`,
+    ],
     // Enter replaces a selection inside one block. Keep Base's single cut when the selection extends outside it.
     ["import { DocEditable, placeCaret }", "import { caretIn, DocEditable, placeCaret }"],
     [
@@ -45,7 +54,7 @@ const ALTO = {
     ["if (event.key === 'Enter') {\n", "if (event.key === 'Enter') {\n            if (commitFirst(event)) return;\n"],
     ["else if (event.key === 'Escape') {", "else if (escapes(event)) {"],
   ],
-  // Someone else changes the shape of the table a person types in: the keyboard goes along with its cell.
+  // The table's rows or columns change under a person who types in it: the keyboard goes along with its cell, and so does its Undo.
   // This entry and docEditable's were written in src/base by hand first and copied here: not yet run against a checkout of Base.
   "DocTable.tsx": [
     [
@@ -54,12 +63,25 @@ const ALTO = {
 `import { useLayoutEffect, useRef, useState } from 'react';
 import { carried } from 'alto-ui/lay';
 import { movedCell } from 'alto-ui/lay-blocks';
+import { actedIds, carriedIds, freshIds, type Ids } from '../table-ids';
 `,
     ],
     [
 `  const run = (action: DocTableAction, index: number) => setRows(applyDocTableAction(rows, action, index));
 `,
-`  const run = (action: DocTableAction, index: number) => setRows(applyDocTableAction(rows, action, index));
+`  /* Each row and column has an id for as long as it is there, so a cell keeps its element, and with it its Undo, wherever it goes. */
+  const [ids] = useState(() => ({ of: rows, now: freshIds(rows), next: null as { of: string; now: Ids } | null }));
+  if (JSON.stringify(ids.of) !== JSON.stringify(rows)) {
+    ids.now = ids.next?.of === JSON.stringify(rows) ? ids.next.now : carriedIds(ids.of, rows, ids.now);
+    ids.next = null;
+    ids.of = rows;
+  }
+  const run = (action: DocTableAction, index: number) => {
+    const act = (grid: string[][]) => applyDocTableAction(grid, action, index);
+    /* Made here, it is known what goes where. */
+    ids.next = { of: JSON.stringify(act(rows)), now: actedIds(ids.now, act) };
+    setRows(act(rows));
+  };
 
   /* Someone else put in, took out or moved a row or a column: the keyboard goes along with the cell it is in. Looked at before this draw. */
   const root = useRef<HTMLDivElement>(null);
@@ -70,8 +92,8 @@ import { movedCell } from 'alto-ui/lay-blocks';
     drawn.current = rows;
     if (!held || JSON.stringify(was) === JSON.stringify(rows)) return;
     const to = movedCell(was, rows, held);
-    if (to?.r === held.r && to.c === held.c) return;
     const cell = to && cellAt(root.current, to);
+    if (cell && cell === document.activeElement) return;
     /* Taken out itself: the cell in its place is another one, and nothing is typed into that unasked. */
     if (!cell) return cellAt(root.current, held)?.blur();
     cell.focus({ preventScroll: true });
@@ -79,6 +101,8 @@ import { movedCell } from 'alto-ui/lay-blocks';
   });
 `,
     ],
+    ['<tr key={r} className="os-doc-table-row">', '<tr key={ids.now.rows[r]} className="os-doc-table-row">'],
+    ['<Cell key={c} scope=', '<Cell key={ids.now.columns[c]} scope='],
     [
 `<div className={cx('os-doc-table', readOnly && 'is-readonly', className)} onPointerLeave`,
 `<div ref={root} className={cx('os-doc-table', readOnly && 'is-readonly', className)} onPointerLeave`,
@@ -109,6 +133,7 @@ function heldCell(root: HTMLElement | null) {
 `,
 `import { createElement, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type Ref } from 'react';
 import { carried, lay } from 'alto-ui/lay';
+import { ownUndo } from 'alto-ui/own-undo';
 `,
     ],
     [
@@ -120,6 +145,8 @@ import { carried, lay } from 'alto-ui/lay';
 `  /* What the element shows: \`value\`, but for a word being composed, when what someone else writes waits. */
   const shown = useRef(value);
   const composing = useRef(false);
+  /* Undo in it, once the person has been in it. */
+  const undo = useRef<ReturnType<typeof ownUndo<HTMLElement>>>(undefined);
   /* Goes up to show \`value\` again though it is the same. */
   const [again, showAgain] = useState(0);
   const show = () => {
@@ -129,11 +156,11 @@ import { carried, lay } from 'alto-ui/lay';
     shown.current = value;
     if (was === value) return;
     const places = caretIn(el)?.map((at) => carried(was, value, at));
-    el.textContent = value;
-    if (as === 'pre' && value.endsWith('\\n')) el.append(document.createElement('br'));
+    putWords(el, value);
     /* The caret stays where it is in the words. */
     const words = el.firstChild ?? el;
     if (places) window.getSelection()?.setBaseAndExtent(words, places[0]!, words, places[1]!);
+    undo.current?.heard();
   };
   /* Another kind of block is another element: what is written into the old one goes on in the new one, with the caret where it was. */
   const held = useRef<[number, number] | null>(null);
@@ -180,11 +207,41 @@ import { carried, lay } from 'alto-ui/lay';
 `    ref: (el: HTMLElement | null) => {
       if (!el) held.current = ref.current && document.activeElement === ref.current ? caretIn(ref.current) : null;
       ref.current = el;
+      if (el) undo.current?.move(el);
+`,
+    ],
+    [
+`    onFocus,
+    onBlur,
+`,
+`    onFocus: (event: FocusEvent<HTMLElement>) => {
+      undo.current = ownUndo(event.currentTarget, WORDS);
+      onFocus?.(event);
+    },
+    onBlur,
 `,
     ],
     [
 `/** A plain-text \`contentEditable\` element`,
-`/** An element's text. In code, Enter inserts a <br> (Chromium) or a newline (WebKit), and one more at the end holds the caret on the last line: that one isn't part of the text. */
+`/** Puts a text into an element. */
+function putWords(el: HTMLElement, text: string) {
+  el.textContent = text;
+  if (el.tagName === 'PRE' && text.endsWith('\\n')) el.append(document.createElement('br'));
+}
+
+/** How Undo reads and writes the words (alto-ui/own-undo). */
+const WORDS = {
+  read: wordsIn,
+  caret: (el: HTMLElement) => caretIn(el)?.[1] ?? wordsIn(el).length,
+  editable: (el: HTMLElement) => el.isContentEditable,
+  write(el: HTMLElement, text: string, caret: number) {
+    putWords(el, text);
+    window.getSelection()?.collapse(el.firstChild ?? el, el.firstChild ? caret : 0);
+    el.scrollIntoView({ block: 'nearest' });
+  },
+};
+
+/** An element's text. In code, Enter inserts a <br> (Chromium) or a newline (WebKit), and one more at the end holds the caret on the last line: that one isn't part of the text. */
 export function wordsIn(el: HTMLElement): string {
   if (el.tagName !== 'PRE') return el.textContent ?? '';
   return ((el.childElementCount ? el.innerText : el.textContent) ?? '').replace(/\\n$/, '');

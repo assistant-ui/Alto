@@ -10,6 +10,7 @@
 import { Usage, flag, has, parseArgs } from "./args.ts";
 import { OWN } from "./edition.ts";
 import { SignedOut } from "./auth.ts";
+import { sameBoardUrl } from "./boards.ts";
 import { callToolsWith, followLanesWith } from "./client.ts";
 import { main as board } from "./cli.ts";
 import { printable } from "./remote.ts";
@@ -22,6 +23,7 @@ import { CLI_VERSION } from "./update.ts";
 import { Refused, refusedByCaller, type Out } from "./host.ts";
 import { APPS, COMMANDS, groupHelp } from "./commands.ts";
 import { markInUse, startUpdate, updateNews } from "./self-update.ts";
+import { shellWord } from "./shell.ts";
 import { DEV_COMMANDS, DEV_HELP, runDevTool } from "./dev-tool.ts";
 import { callDirect, callTool, followOverMcp, readLane, toolCaps } from "./mcp/lane.ts";
 
@@ -226,7 +228,7 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
     return 1;
   }
   if (!OWN.has(command)) {
-    io.err(`alto: unknown command ${JSON.stringify(command).slice(0, 80)}. An app's commands go by its name (alto board ${command} …). alto help lists the rest.`);
+    io.err(`alto: unknown command ${JSON.stringify(command).slice(0, 80)}. An app's commands go by its name (alto board ${shellWord(command)} …). alto help lists the rest.`);
     return 2;
   }
   return afterAttach(await board(argv, io), io, command);
@@ -268,13 +270,16 @@ async function attachFile(argv: string[], io: Out): Promise<number | undefined> 
     return undefined;
   });
   if (!found || isBoard(found.app)) return undefined;
+  const command = named ?? commandOf(found.app);
+  // Attached under this name already, by the site's other address too: it stays at the URL it has, with that sign-in.
+  const here = command && fileNamed(command);
+  if (here && sameBoardUrl(here.url, found.url)) found.url = here.url;
   const surface = await signedIn(found.url, () => surfaceOf(found.url));
   if (!surface) throw new Usage(`That file's app serves no agent surface (GET <file>/agent): nothing for an agent to attach to.`);
   if (surface.surface === "cli") {
     if (surface.command === "board") return undefined;
     throw new Usage(`That file's app serves commands of its own, which this CLI doesn't run yet (only the Board's).`);
   }
-  const command = named ?? commandOf(found.app);
   if (!command) throw new Usage(`That file's app has no name to run it by here: attach it with --as <name>.`);
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(command)) throw new Usage(`${JSON.stringify(command).slice(0, 40)} isn't a name: up to 32 lowercase letters, digits and dashes, starting with a letter.`);
   const all = files();

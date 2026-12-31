@@ -12,6 +12,8 @@ const MB = 1024 * 1024;
 export const GUEST = {
   /** Drafts one guest has at once. */
   drafts: 3,
+  /** The pages one draft has connected at once, sockets and streams: a person's tabs and devices. One more is told to wait (DRAFT_ANSWER.pages). */
+  pages: 8,
   /** Their drafts together. */
   bytes: 5 * MB,
   /** A draft may always grow to this, whatever the others hold: opening one writes a little. */
@@ -44,6 +46,10 @@ export const GUEST = {
  *   developers.cloudflare.com/dynamic-workers/pricing            $0.002 for each started in a day
  * Not in it, as next to nothing: rows read, and what drafts keep (25 GB at most: $0.17 a day).
  *
+ * An app's computing is counted by the clock, so waiting counts as computing: a socket's events where they run (platform.ts
+ * #ran), and a request from its call to its answer (app-runner.ts #guestTimed). One that ended with nothing said costs what
+ * it held, or all the time since it last said anything, if that is more (account.ts guestUnsaidCpu).
+ *
  * A draft spends only what it was given: GuestCount gives, and counts it at once; a draft (app-runner.ts #guestSpend) holds
  * enough for the largest command on its board and asks for more in time; what it still has as it goes to rest it gives back.
  * At `day` nothing more is given: no draft is made, and one that has used up what it holds is only read, until the next day
@@ -72,7 +78,7 @@ export const GUEST_COST = {
   /** What it holds once a command needed more all the same (things pasted on a board that had few), and then once more. */
   holdMore: 30_000,
   holdMost: 60_000,
-  /** The draft's inner object ended with a page connected, and nothing says why: so many a day are not the draft's to pay, only the day's. */
+  /** The draft's inner object ended with a page connected, and nothing says why: more than so many a day, and we hear of it. So many restarts with no deploy are nobody's to pay. */
   losses: 20,
   /** Making one, and deleting it: some 50 rows. */
   make: 100,
@@ -90,6 +96,10 @@ export const GUEST_COST = {
   request: 4,
   /** A WebSocket message: a twentieth of an object's request, and half a ms of CPU. */
   message: 0.02,
+  /** A ms of computing over what a request (`requestMs`) and a message (`messageMs`) have in them. */
+  cpu: 0.02,
+  requestMs: 90,
+  messageMs: 0.5,
 } as const;
 
 /** An open draft's time awake is paid for so far ahead, again and again (app-runner.ts #guestPays). */

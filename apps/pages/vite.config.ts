@@ -5,4 +5,4 @@ import { mergeConfig } from "vite";
 import { staticApp } from "../static-app.vite.ts";
 import { sandboxPackages } from "../shared/sandbox/packages.ts";
 
-export default mergeConfig(staticApp(import.meta.dirname, 10043), { plugins: [sandboxPackages()] });
+export default mergeConfig(staticApp(import.meta.dirname, 10043, { startup: ["src/main.tsx"] }), { plugins: [sandboxPackages()] });

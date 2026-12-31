@@ -6,7 +6,7 @@ Alto is a developer preview: things change, and some don’t work yet. Try a sma
 
 - **Who can join?** For private sharing, everyone needs an Alto account and [membership in Alto’s Discord](../01-start-here/02-sign-in.md#what-if-i-leave-discord). Other members can see you there. Joining doesn’t give them your files.
 - **Who can read the work?** Alto cloud files aren’t end-to-end encrypted. The host and the apps you use can read them. [Check who has access](02-your-data.md#who-can-read-a-file) before sharing sensitive information.
-- **Who should create the file?** You can’t transfer ownership. If the owner [closes their account](02-your-data.md#close-your-account), everyone loses that file when the account is deleted.
+- **Who should create the file?** Whoever will look after it. The owner can [hand it over](../02-apps-and-files/03-sharing.md#hand-a-file-over) to someone who is on it. If they [close their account](02-your-data.md#close-your-account) without doing so, it goes to an editor who can take it. With no such editor, everyone loses the file when the account is deleted.
 - **Can we restore an earlier version?** Library has no version history. [Duplicate](../02-apps-and-files/04-copies-and-trash.md#make-a-working-copy) makes a separate editable file in your account. **Export data (.zip)** saves an archive you can inspect, but uploading it won’t restore the file.
 
 ## What you can try today

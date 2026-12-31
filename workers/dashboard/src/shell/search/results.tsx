@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { useNavigate } from "react-router";
 import { extOf, oursOf } from "../../components/file-name";
 import { folderPicture } from "alto-ui/folder";
@@ -33,6 +33,7 @@ import { hostLabel } from "../../files/location";
 import { folderNames, type HomeFile } from "../../files/listing/entries";
 import { openHomeFile } from "../../files/opening/open-file";
 import { unlisted } from "../../files/listing/tree";
+import { quotedName } from "../../../../../packages/protocol/src/shown-name";
 
 /** The most it lists, and a new tab's page: enough to pick from; more of the name finds the rest. */
 export const SHOWN = 50;
@@ -188,31 +189,26 @@ export function goTo(to: Exclude<Where, { customize: true }>, navigate: ReturnTy
 /** The words where a name finds nothing: none while something is on its way, which may yet have it. */
 export function NothingFound({ search: { typed, waiting, partly } }: { search: Pick<ReturnType<typeof useFound>, "typed" | "waiting" | "partly"> }) {
   if (waiting) return null;
-  return partly ? <p>Nothing found so far for “{typed}”.</p> : <p>Nothing here is called “{typed}”. Search looks at names, not at what's in files.</p>;
+  return partly ? <p>Nothing found so far for {quotedName(typed, 80)}.</p> : <p>Nothing here is called {quotedName(typed, 80)}. Search looks at names, not at what's in files.</p>;
 }
 
-export function useSelection(found: Hit[], prefix: string, done: (to: Where) => void, fail: (e: unknown) => void) {
+/** The result the keys are on, and what is being opened: only the newest pick counts, till the words change or the page goes. */
+export function useSelection(words: string | undefined, found: Hit[], prefix: string, done: (to: Where) => void, fail: (e: unknown) => void) {
   const [picked, setPicked] = useState<string>();
   const [opening, setOpening] = useState<string>();
-  const busy = useRef(false);
+  const newest = useRef<object>(undefined);
+  useLayoutEffect(() => () => ((newest.current = undefined), setOpening(undefined)), [words]);
   const shown = found.slice(0, SHOWN);
   // A result pushed out of view must not give its Enter to another one.
   const pick = picked === undefined ? 0 : shown.findIndex((h) => h.key === picked);
   const on = shown[pick];
 
-  const open = async (h: Hit) => {
-    if (busy.current) return;
-    busy.current = true;
+  const open = async (h: Pick<Hit, "key" | "open">) => {
+    if (opening === h.key) return;
+    const mine = (newest.current = {});
     setOpening(h.key);
-    try {
-      const to = await h.open();
-      if (to) done(to);
-    } catch (e) {
-      fail(e);
-    } finally {
-      busy.current = false;
-      setOpening(undefined);
-    }
+    const end = (then: () => void) => newest.current === mine && (setOpening(undefined), then());
+    await h.open().then((to) => end(() => to && done(to)), (e) => end(() => fail(e)));
   };
 
   const move = (key: "ArrowDown" | "ArrowUp") => {

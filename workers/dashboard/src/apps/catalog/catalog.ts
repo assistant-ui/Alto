@@ -315,7 +315,7 @@ function unpublishedAccess(key: string): Promise<boolean> {
 }
 
 /** Whether the App Store is there for who is signed in now, as useStoreAccess says: false while that is still being asked. */
-export async function storeOpen(): Promise<boolean> {
+async function storeOpen(): Promise<boolean> {
   const account = accountNow();
   return account.status === "signed-in" && Promise.race([storeAccess(`in:${account.user.id}`), Promise.resolve(false)]);
 }

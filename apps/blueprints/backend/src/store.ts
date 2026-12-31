@@ -27,12 +27,10 @@
 //                 it names, or the removal; reject closes it; a comment returns it to its author, who revises it or
 //                 replies (pending again) or withdraws it.
 import { merge3 } from "./diff";
-import { Proposals } from "./proposals";
 import {
   blueprintOf,
   changeOf,
   constraintOf,
-  initSchema,
   noteRowOf,
   proposalOf,
   versionMetaOf,
@@ -47,9 +45,8 @@ import {
   type Status,
   type VersionMeta,
 } from "./schema";
-import { ID, codeOf, reasonOf, refuse, ruleOf, ruleText, summaryOf, titleOf, type Source } from "./validate";
+import { codeOf, refuse, ruleText, summaryOf, titleOf, type Source } from "./validate";
 
-const MAX_CONSTRAINTS = 50;
 const MAX_GARDEN = 16_000;
 /** The most rows of what writers add without the owner (changes, notes, reviews) a file keeps, far past real use: a writer in a loop would otherwise grow it to its quota, and then every member's writes fail. */
 const MAX_ROWS = { proposals: 20_000, notes: 100_000, reviews: 20_000 };
@@ -58,8 +55,18 @@ const KEEP_CHANGES = 2_000;
 /** How far back a blueprint's reads count. */
 const READS_DAYS = 7;
 const DAY = 86_400_000;
+/** How many proposals a list answers at most, the newest. */
+export const MOST_PROPOSALS = 100;
+/** How many of the changes that wait for the owner a list answers at most, the oldest. */
+const MOST_WAITING = 200;
 
 const json = (v: unknown) => JSON.stringify(v);
+
+/** At most `most` rows of a query (without its LIMIT), read by `of`, and whether there are more. */
+export function upTo<T>(sql: Sql, most: number, of: (row: Record<string, unknown>) => T, query: string, ...args: unknown[]): { rows: T[]; more: boolean } {
+  const rows = sql(`${query} LIMIT ?`, ...args, most + 1);
+  return { rows: rows.slice(0, most).map(of), more: rows.length > most };
+}
 
 /** What waits for the owner: a proposal to decide, or an edit he hasn't looked at. */
 const WAITING = `(status = 'pending' OR (edit = 1 AND status = 'applied'))`;
@@ -67,16 +74,11 @@ const WAITING = `(status = 'pending' OR (edit = 1 AND status = 'applied'))`;
 export class Store {
   readonly #sql: Sql;
   readonly #told: (change: Change) => void;
-  readonly #proposals: Proposals;
 
-  /** `told` hears each change as it is recorded (the MCP server's events, the page's live state). */
+  /** Proposals runs the schema upgrades before the first read. `told` hears each change as it is recorded. */
   constructor(sql: Sql, told: (change: Change) => void = () => {}) {
     this.#sql = sql;
     this.#told = told;
-    this.#proposals = new Proposals(this, sql);
-    initSchema(sql, (proposal, text, _reason, now) => {
-      this.#proposals.applyEdit(proposal, text, proposal.by, "edited", now);
-    });
   }
 
   // Reads.
@@ -156,8 +158,8 @@ export class Store {
     return r ? String(r.text) : undefined;
   }
 
-  /** Newest first (by when it last moved); open ones (pending, returned) unless a status is named. */
-  proposals({ status, blueprint, limit = 100 }: { status?: Status | "open" | "all"; blueprint?: string; limit?: number } = {}): Proposal[] {
+  /** The newest MOST_PROPOSALS (by when it last moved), and whether there are more; open ones (pending, returned) unless a status is named. */
+  proposals({ status, blueprint }: { status?: Status | "open" | "all"; blueprint?: string } = {}): { rows: Proposal[]; more: boolean } {
     const where: string[] = [];
     const args: unknown[] = [];
     const s = status ?? "open";
@@ -170,12 +172,12 @@ export class Store {
       where.push("blueprint = ?");
       args.push(blueprint);
     }
-    return this.#sql(`SELECT * FROM proposals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated DESC, id DESC LIMIT ?`, ...args, Math.max(1, Math.min(500, limit))).map(proposalOf);
+    return upTo(this.#sql, MOST_PROPOSALS, proposalOf, `SELECT * FROM proposals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated DESC, id DESC`, ...args);
   }
 
-  /** What waits for Simon, oldest first, as he goes through it: proposals to decide, and edits he hasn't looked at. */
-  waiting(limit = 200): Proposal[] {
-    return this.#sql(`SELECT * FROM proposals WHERE ${WAITING} ORDER BY updated, id LIMIT ?`, Math.max(1, Math.min(500, limit))).map(proposalOf);
+  /** The oldest MOST_WAITING of what waits for Simon, as he goes through it (proposals to decide, and edits he hasn't looked at), and whether there are more; one blueprint's, if named. */
+  waiting(blueprint?: string): { rows: Proposal[]; more: boolean } {
+    return upTo(this.#sql, MOST_WAITING, proposalOf, `SELECT * FROM proposals WHERE ${WAITING} ${blueprint ? "AND blueprint = ? " : ""}ORDER BY updated, id`, ...(blueprint ? [blueprint] : []));
   }
 
   notes(proposal: number): Note[] {
@@ -213,88 +215,7 @@ export class Store {
     return Number(h?.head ?? 0);
   }
 
-  // Writes. Each is one synchronous turn, so it commits whole.
-
-  edit(o: Parameters<Proposals["edit"]>[0]): Proposal {
-    return this.#proposals.edit(o);
-  }
-
-  revise(id: number, o: Parameters<Proposals["revise"]>[1]): Proposal {
-    return this.#proposals.revise(id, o);
-  }
-
-  reply(id: number, o: Parameters<Proposals["reply"]>[1]): Note {
-    return this.#proposals.reply(id, o);
-  }
-
-  withdraw(id: number, by: string): Proposal {
-    return this.#proposals.withdraw(id, by);
-  }
-
-  acknowledge(id: number, revision: unknown, by: string, seen?: { current?: unknown; rule?: unknown }): { proposal: Proposal; version?: number; constraint?: Constraint } {
-    return this.#proposals.acknowledge(id, revision, by, seen);
-  }
-
-  reject(id: number, o: Parameters<Proposals["reject"]>[1]): Proposal {
-    return this.#proposals.reject(id, o);
-  }
-
-  comment(id: number, o: Parameters<Proposals["comment"]>[1]): Proposal {
-    return this.#proposals.comment(id, o);
-  }
-
-  /**
-   * A constraint made, changed or removed (`remove`). The owner in person (`owner`): it takes effect at once. An agent:
-   * a proposal that waits for him, with a reason.
-   */
-  constrain(o: { blueprint: unknown; id?: unknown; text?: unknown; remove?: unknown; was?: unknown; reason?: unknown; by: string; via: string; owner: boolean }): { proposal?: Proposal; constraint?: Constraint } {
-    const now = Date.now();
-    const blueprint = typeof o.blueprint === "string" ? o.blueprint.trim() : "";
-    const bp = (ID.test(blueprint) && this.get(blueprint)) || undefined;
-    if (!bp?.text) refuse(404, "not-found", `No blueprint ${blueprint.slice(0, 40)}.`);
-    const target = o.id === undefined || o.id === null ? undefined : Number(o.id);
-    const existing = target === undefined ? undefined : this.constraint(target);
-    if (target !== undefined && existing?.blueprint !== blueprint) refuse(404, "no-constraint", `${blueprint} has no constraint ${String(o.id).slice(0, 20)}.`);
-    // `was`: the rule as its changer read it; changed since (another window, an agent's proposal taken), refused.
-    if (typeof o.was === "string" && existing && existing.text !== o.was) refuse(409, "changed", `The constraint changed while you had it open. It reads now: ${existing.text}`);
-    const remove = o.remove === true;
-    if (remove && target === undefined) refuse(400, "no-constraint", "Name the constraint to remove (id).");
-    const text = remove ? "" : ruleOf(o.text);
-    if (existing && text === existing.text) refuse(400, "no-change", "That is the constraint as it is.");
-    if (target === undefined && this.constraints(blueprint).length >= MAX_CONSTRAINTS) refuse(507, "full", `A blueprint has at most ${MAX_CONSTRAINTS} constraints.`);
-    if (o.owner) {
-      const constraint = this.writeConstraint(blueprint, target, text, now);
-      this.record("constrained", blueprint, 0, { constraint: constraint?.id ?? target, rule: text, ...(remove && { removed: true }) }, now);
-      return constraint ? { constraint } : {};
-    }
-    const reason = reasonOf(o.reason);
-    const [same] = this.#sql(`SELECT id FROM proposals WHERE blueprint = ? AND kind = 'constraint' AND status IN ('pending', 'returned') AND target IS ? AND text = ?`, blueprint, target ?? null, text);
-    if (same) refuse(409, "duplicate", `#${same.id} proposes that already: it waits for the owner.`);
-    return { proposal: this.#proposals.propose({ blueprint, kind: "constraint", target, base: 0, text, reason, by: o.by, via: o.via }, { title: bp!.title, constraint: target ?? null, rule: text }, now) };
-  }
-
-  /**
-   * A blueprint removed: its newest version is empty, it leaves the list, and its versions stay. The owner in person
-   * (`owner`): at once, and what was still open on it closes. An agent: a proposal that waits for him, with a reason.
-   */
-  remove(id: string, o: { version?: unknown; reason?: unknown; by: string; via: string; owner: boolean }): { proposal?: Proposal; version?: number } {
-    const now = Date.now();
-    const bp = this.get(id) ?? refuse(404, "not-found", `No blueprint ${id}.`);
-    if (!bp.text) refuse(409, "removed", `${id} was removed already, in version ${bp.version}.`);
-    // `version`: the one its remover read; a newer one came in since, refused, so it's looked at first.
-    if (o.version !== undefined && o.version !== null && Number(o.version) !== bp.version) refuse(409, "changed", `Version ${bp.version} came in while you had this open: look at it first.`);
-    if (o.owner) {
-      const reason = typeof o.reason === "string" && o.reason.trim() ? reasonOf(o.reason) : "Removed";
-      const version = this.version(id, bp.kind, "", { by: o.by, reason }, now);
-      this.#proposals.closeOpen(id, o.by, now);
-      this.record("removed", id, 0, { title: bp.title, version, by: o.by }, now);
-      return { version };
-    }
-    const reason = reasonOf(o.reason);
-    const [same] = this.#sql(`SELECT id FROM proposals WHERE blueprint = ? AND kind != 'constraint' AND status IN ('pending', 'returned') AND text = ''`, id);
-    if (same) refuse(409, "duplicate", `#${same.id} proposes removing it already: it waits for the owner.`);
-    return { proposal: this.#proposals.propose({ blueprint: id, kind: bp.kind, base: bp.version, text: "", reason, by: o.by, via: o.via }, { title: bp.title, removal: true }, now) };
-  }
+  // Writes.
 
   /** The owner in person brings a removed blueprint back: its last text as its next version, its constraints with it. */
   restore(id: string, by: string): { version: number } {

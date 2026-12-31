@@ -132,9 +132,11 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     else res.end();
   }
   // Host-owned sign-in (workers/cloud/identity/oauth/sign-in.ts), as AppRunner's _oauth and ShellEntry's /dbcr/<DID>/start and
-  // /callback do it, over memory: the clients the page gives (by config name), the flows. This stub is the host: the
+  // /callback do it, over memory: the clients the page gives (by config name), the flows, and each file's sign-ins
+  // (kept-sign-ins.ts), which the stub holds as a host does, outside the LiveWorker. This stub is the host: the
   // redirect URI is on its own origin, and the person signed in is the file's owner.
   let oauth;
+  let keptSignIns;
   let cookieOf;
   // The host's sealing key for this app, for the stub's run: 32 random bytes, base64url.
   const STUB_SEAL_KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
@@ -158,7 +160,7 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     if (refused) return sendJson(res, 400, { error: "bad-client", message: refused });
     const redirectUri = oauth.redirectUriFor(url, manifest.alto.did);
     const state = async () => {
-      const r = await worker.__altoOAuth("state", def, {});
+      const r = await stubFile.signIns.state(def);
       return sendJson(res, 200, r.status === "needs-client" ? { status: r.status, redirectUri } : r);
     };
     if (op === "state") return state();
@@ -170,14 +172,14 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     }
     if (op === "forget-client" || op === "sign-out") {
       if (op === "forget-client") oauthClients.delete(def.clientId);
-      await worker.__altoOAuth("sign-out", def, {});
+      await stubFile.signIns.signOut(def);
       return state();
     }
     if (op !== "start") return sendJson(res, 400, { error: "bad-op" });
     const flowNonce = oauth.newNonce();
     const stateNonce = oauth.newNonce();
     const stateValue = oauth.fileRef(FILE(), stateNonce);
-    const r = await worker.__altoOAuth("start", def, { state: stateValue, redirectUri });
+    const r = await stubFile.signIns.start(def, { state: stateValue, redirectUri });
     if (!r.url) return sendJson(res, 409, { error: "needs-client", message: "Give this app an OAuth client first.", redirectUri });
     oauth.keepFlow(flowStore, flowNonce, { owner: OWNER, state: stateValue, url: r.url, at: Date.now() }, stateNonce);
     sendJson(res, 200, { startUrl: `${url}/dbcr/${manifest.alto.did}/start?${new URLSearchParams({ flow: oauth.fileRef(FILE(), flowNonce) })}` });
@@ -199,7 +201,7 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     else {
       const code = u.searchParams.get("code");
       const error = u.searchParams.get("error");
-      const r = await worker.__altoOAuth("finish", null, code && error === null ? { state: taken.flow.state, code } : { state: taken.flow.state, error: oauth.errorCode(error) });
+      const r = await stubFile.signIns.finish(code && error === null ? { state: taken.flow.state, code } : { state: taken.flow.state, error: oauth.errorCode(error) });
       outcome = r.ok ? "done" : r.error === "denied" ? "access_denied" : "failed";
     }
     // No shell here: back to the page itself, which asks its file how it went.
@@ -292,6 +294,8 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
   noMethod = runtime.noMethod;
   const { fileHost } = await server.ssrLoadModule(join(repo, "scripts/app-stub/file-host.mjs"));
   oauth = await server.ssrLoadModule(join(repo, "workers/cloud/identity/oauth/sign-in.ts"));
+  ({ keptSignIns } = await server.ssrLoadModule(join(repo, "workers/cloud/identity/oauth/kept-sign-ins.ts")));
+  const signInKey = crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   ({ cookieOf } = await server.ssrLoadModule(join(repo, "workers/cloud/identity/auth/cookies.ts")));
   const modules = backendModules(`export * from ${JSON.stringify(entry)};`, [className]);
   const { responseRole, stubInfo } = await server.ssrLoadModule(join(repo, "scripts/app-stub/info.ts"));
@@ -303,7 +307,6 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     profiles: async () => [{ id: OWNER, role: "owner", name: "Simon" }],
     members: async () => ({ owner: OWNER, members: [], roles: {} }),
     webhookUrl: async () => `${url}/__alto/h`,
-    oauthClient: async (name) => oauthClients.get(name),
     sealKey: async () => STUB_SEAL_KEY,
     notify: async () => {
       throw new Error("notify(): this host keeps no notifications.");
@@ -313,11 +316,19 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
   };
   const makeFile = (id) => {
     const { storage, worker, blobs, host } = fileHost(LiveWorker, env);
+    const rows = new Map();
+    const signIns = keptSignIns({
+      rows: { get: (name) => rows.get(name), put: (name, row) => void rows.set(name, row), delete: (name) => void rows.delete(name), names: (prefix) => [...rows.keys()].filter((name) => name.startsWith(prefix)).sort() },
+      key: () => signInKey,
+      config: async () => env,
+      ownClient: async (name) => oauthClients.get(name),
+      fetch: (to, init) => fetch(to, init),
+    });
     // What startStub was given (`more`) goes over the stub's own.
-    const its = { ...host, ...platform };
+    const its = { ...host, oauthToken: (def) => signIns.token(def), ...platform };
     worker.__altoAttach(its, { app: manifest.alto.did, owner: OWNER, version: "0", instance: { className, name: id, owner: OWNER }, origins: [url] });
     const info = async (caller) => stubInfo({ id, className, owner: OWNER, storage: blobs.room() }, caller, await its.profiles(), await its.members());
-    return { storage, worker, info };
+    return { storage, worker, info, signIns };
   };
   stubFile = makeFile("stub");
   const { storage } = stubFile;

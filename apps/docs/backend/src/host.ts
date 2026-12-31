@@ -15,7 +15,7 @@ import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
-import { revsAfter, unreadBlocks } from "alto-ui/agent-blocks";
+import { missingIn, revsAfter, strayField, unreadBlocks } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
 import { oneLine } from "alto-ui/one-line";
 import { apply, BLOCKS, MARKS, MAX, readEdit, revOf, TYPES, type Block, type Doc, type Edit } from "../../shared/doc";
@@ -84,7 +84,17 @@ const BLOCK = {
     marks: { type: "array", items: { type: "string", enum: [...MARKS] }, description: "Marks on the whole block." },
   },
   required: ["id", "type"],
+  // strayField refuses another name, in words of its own.
+  additionalProperties: true,
 } as const;
+/** What edit takes. */
+const FIELDS = {
+  title: { type: "string" },
+  put: { type: "array", items: BLOCK },
+  place: { type: "array", items: { type: "object", properties: { id: { type: "string" }, after: { type: ["string", "null"] } }, required: ["id", "after"], additionalProperties: false } },
+  remove: { type: "array", items: { type: "string" } },
+  revs: { type: "object", additionalProperties: { type: "string" }, description: "The rev of each block in remove, by its id." },
+};
 
 const DocsHost = resource((file: DocsFile) => {
   const [state] = useStatewireState<State>(() => file.doc.read());
@@ -118,6 +128,10 @@ const DocsHost = resource((file: DocsFile) => {
     } catch {
       return undefined;
     }
+    const mark = (sent as Edit).put?.flatMap((b) => b.marks ?? []).find((m) => !MARKS.includes(m));
+    if (mark !== undefined) throw new StatewireReject(`There is no mark ${JSON.stringify(mark)}. Nothing of the edit was done. The marks are ${MARKS.join(", ")}.`, { code: "invalid" });
+    const stray = strayField(sent as Edit, edit, FIELDS);
+    if (stray) throw new StatewireReject(stray, { code: "invalid" });
     const unread = unreadBlocks(state.blocks, edit, sent as Edit, { revOf, says: BLOCKS.says });
     if (unread.length) throw new StatewireReject(notDone(...unread), { code: "stale" });
     return edit;
@@ -134,23 +148,19 @@ const DocsHost = resource((file: DocsFile) => {
         execute: () => ({ title: state.title, blocks: state.order.map((id) => ({ ...state.blocks[id]!, rev: revOf(state.blocks[id]!) })) }),
       }),
       edit: tool({
-        description: `Changes the document. put: blocks that are new or changed, whole (a new one goes last unless place names it). place: where blocks go, one after another, each after another block's id or first (null). remove: ids. A block that has words is replaced or removed only as you read it: with its rev in put, and in revs, by id, for those of remove. Where somebody has changed one since, nothing of the edit is done, and the refusal has what it says now, with its rev. A rev with a block that somebody has deleted since is refused too. A document holds at most ${MAX.blocks} blocks of ${MAX.text} characters, ${MAX.chars} in all. Answers how many blocks it has, and by id the new revs of those it put.`,
+        description: `Changes the document. put: blocks that are new or changed, whole (a new one goes last unless place names it). place: where blocks go, one after another, each after another block's id or first (null). remove: ids. A block that has words is replaced or removed only as you read it: with its rev in put, and in revs, by id, for those of remove. Where somebody has changed one since, nothing of the edit is done, and the refusal has what it says now, with its rev. A rev with a block that somebody has deleted since is refused too. A document holds at most ${MAX.blocks} blocks of ${MAX.text} characters, ${MAX.chars} in all. Answers how many blocks it has, and by id the new revs of those it put. missing: ids in remove and place, after too, that are no block of it; the rest is done.`,
         parameters: {
           type: "object",
-          properties: {
-            title: { type: "string" },
-            put: { type: "array", items: BLOCK },
-            place: { type: "array", items: { type: "object", properties: { id: { type: "string" }, after: { type: ["string", "null"] } }, required: ["id", "after"] } },
-            remove: { type: "array", items: { type: "string" } },
-            revs: { type: "object", additionalProperties: { type: "string" }, description: "The rev of each block in remove, by its id." },
-          },
+          properties: FIELDS,
+          additionalProperties: false,
         },
         execute: async (sent, { caller }) => {
           const edit = asRead(sent);
+          const missing = edit && missingIn(state.blocks, edit);
           const done = commands.as(caller).edit(sent as Edit);
           // Before anything is waited for: another call may change them.
           const revs = edit && revsAfter(state.blocks, edit, revOf);
-          return { ...(await done), ...(revs && Object.keys(revs).length && { revs }) };
+          return { ...(await done), ...missing, ...(revs && Object.keys(revs).length && { revs }) };
         },
       }),
     },

@@ -5,7 +5,7 @@ import type { FileIndex, IndexedFile, IndexedFolder } from "@alto-os/sdk";
 import { ago } from "alto-ui/ago";
 import { shownEnding } from "alto-ui/file-kinds";
 import { findByName } from "alto-ui/find";
-import { byName, fileOrder, folderOf, formatSize, moveTargets as targetsOn, pathTo, sharedHow } from "alto-ui/files";
+import { byName, fileOrder, folderOf, formatSize, moveTargets as targetsOn, pathTo, sharedHow, unlisted } from "alto-ui/files";
 
 interface HostTile {
   id: string;
@@ -13,6 +13,7 @@ interface HostTile {
   count: number;
   size?: number;
   trash: boolean;
+  short: boolean;
 }
 
 const total = (files: IndexedFile[]) =>
@@ -22,7 +23,7 @@ export function hostTiles(index: FileIndex): HostTile[] {
   return index.hosts.map((h) => {
     const mine = index.files.filter((f) => f.host === h.id);
     const size = total(mine);
-    return { id: h.id, label: h.label, count: mine.length, ...(size !== undefined ? { size } : {}), trash: !!h.trash };
+    return { id: h.id, label: h.label, count: mine.length, ...(size !== undefined ? { size } : {}), trash: !!h.trash, short: !!unlisted(index, (host) => host === h.id) };
   });
 }
 

@@ -17,7 +17,7 @@ import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { BAD_NAME, isName, MAX_BYTES, mayRename, PART, type Original, type Saw } from "alto-ui/original";
-import { Reader, send } from "alto-ui/original-parts";
+import { Reader, upload } from "alto-ui/original-parts";
 import { NoViewer, Progress, type ViewerProps } from "./viewer";
 
 /** A viewer, loaded when it is first needed. One that doesn't load says so in the file's place. */
@@ -45,16 +45,19 @@ function optimistic(draft: State, { method, params }: Statewire.Command<Commands
 
 function Preview({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, getState, commands, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic });
+  const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic });
   const canEdit = useCanWrite(worker);
   const original = state?.original;
   const reader = useMemo(() => (original ? new Reader(worker, original) : undefined), [worker, original?.id]);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [sending, setSending] = useState<{ name: string; share: number; stop: () => void }>();
-  const [replacement, setReplacement] = useState<File>();
+  const [sending, setSending] = useState<{ name: string; share: number; stop?: () => void }>();
+  /** The file to put here, and the one it takes the place of, as the question opened: another put here meanwhile was not seen. */
+  const [replacement, setReplacement] = useState<{ file: File; was: Original }>();
   const [renaming, setRenaming] = useState(false);
   const [over, setOver] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  // Keep the page while the upload is pending.
+  useEffect(() => (sending ? alto.onRestart(() => false) : undefined), [!!sending]);
 
   const say = (toast: Omit<Toast, "id">) => {
     const id = Date.now() + Math.random();
@@ -63,23 +66,25 @@ function Preview({ worker }: { worker: LiveWorker }) {
   };
   const problem = (e: unknown) => say({ text: errorText(e), problem: true });
 
-  async function put(file: File) {
+  /** `was`: what it takes the place of, none where nothing is. */
+  async function put(file: File, was?: Original) {
     if (sending) return;
     if (!file.size) return void problem(new Error(`${file.name} is empty, or is a folder.`));
     if (file.size > MAX_BYTES) return void problem(new Error(`${file.name} is ${formatSize(file.size)}. A file is at most ${MAX_BYTES / PART} MB.`));
     const id = crypto.randomUUID();
-    // What it takes the place of, as this was pressed.
-    const saw = getState()?.original?.id ?? "";
     const stopping = new AbortController();
     setSending({ name: file.name, share: 0, stop: () => stopping.abort() });
     try {
-      await commands.begin(id, file.name, file.type, file.size);
-      await send(worker, id, file, (share) => setSending((s) => s && { ...s, share }), stopping.signal);
-      await commands.finish(id, saw);
+      await upload(worker, commands, id, file, {
+        stopping,
+        onProgress: (share) => setSending((s) => s && { ...s, share }),
+        finish: () => {
+          setSending({ name: file.name, share: 1 });
+          return commands.finish(id, was?.id ?? "");
+        },
+      });
       named(file.name);
     } catch (e) {
-      stopping.abort();
-      void commands.cancel(id).catch(() => {});
       if (!(e instanceof DOMException && e.name === "AbortError")) problem(e);
     } finally {
       setSending(undefined);
@@ -87,7 +92,7 @@ function Preview({ worker }: { worker: LiveWorker }) {
   }
   /** The file is called what its original is, on Home, in its tab and in Library, which draws it by its extension. */
   const named = (name: string) => void alto.setTitle(name).catch(() => {});
-  const take = (file: File | undefined) => file && (original ? setReplacement(file) : void put(file));
+  const take = (file: File | undefined) => file && (original ? setReplacement({ file, was: original }) : void put(file));
 
   const download = async () => {
     if (!reader || !original) return;
@@ -120,7 +125,9 @@ function Preview({ worker }: { worker: LiveWorker }) {
         if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         setOver(false);
-        if (canEdit && !sending) take(e.dataTransfer.files[0]);
+        if (!canEdit || sending) return;
+        if (e.dataTransfer.files.length > 1) say({ text: "A Preview file holds one file, so the others were left out" });
+        take(e.dataTransfer.files[0]);
       }}
     >
       {!state ? (
@@ -134,9 +141,11 @@ function Preview({ worker }: { worker: LiveWorker }) {
         <div className="notice-page">
           <p className="notice-name">{sending.name}</p>
           <Progress label={`Uploading ${sending.name}`} share={sending.share} />
-          <button type="button" className="muted-btn" onClick={sending.stop}>
-            Cancel
-          </button>
+          {sending.stop && (
+            <button type="button" className="muted-btn" onClick={sending.stop}>
+              Cancel
+            </button>
+          )}
         </div>
       )}
       {over && <div className="drop" aria-hidden />}
@@ -188,7 +197,7 @@ function Preview({ worker }: { worker: LiveWorker }) {
         <div className="sending card" role="status">
           <p>{sending.name}</p>
           <Progress label={`Uploading ${sending.name}`} share={sending.share} />
-          <IconButton icon="close" label="Cancel" onClick={sending.stop} />
+          {sending.stop && <IconButton icon="close" label="Cancel" onClick={sending.stop} />}
         </div>
       )}
       <input
@@ -200,8 +209,8 @@ function Preview({ worker }: { worker: LiveWorker }) {
           e.target.value = "";
         }}
       />
-      <Confirm open={!!replacement} onOpenChange={(open) => !open && setReplacement(undefined)} title={`Replace ${original?.name ?? "this file"}?`} action="Replace" onAction={() => void put(replacement!)}>
-        {replacement?.name} takes its place for everyone, and what is here now is gone.
+      <Confirm open={!!replacement} onOpenChange={(open) => !open && setReplacement(undefined)} title={`Replace ${replacement?.was.name ?? "this file"}?`} action="Replace" onAction={() => void put(replacement!.file, replacement!.was)}>
+        {replacement?.file.name} takes its place for everyone, and what is here now is gone.
       </Confirm>
       {original && <Rename open={renaming} original={original} onOpenChange={setRenaming} onRename={(name, saw) => void commands.rename(name, saw).then(() => named(name), problem)} />}
       <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
@@ -245,7 +254,7 @@ function Shown({ reader, name, onDownload }: { reader: Reader; name: string; onD
 const Empty = ({ canEdit, onPick }: { canEdit: boolean; onPick: () => void }) =>
   canEdit ? (
     <div className="notice-page">
-      <p className="notice-name">Drop a file here</p>
+      <p className="notice-name by-mouse">Drop a file here</p>
       <p className="quiet">A PDF, a video, audio, a picture, a table or code, up to {MAX_BYTES / PART} MB.</p>
       <button type="button" className="solid-btn" onClick={onPick}>
         Choose a file

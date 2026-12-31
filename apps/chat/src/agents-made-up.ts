@@ -1,7 +1,6 @@
 // Made-up computers with a made-up Claude Code that answers as a real one would (agents.ts): what Chat is built against
 // until Alto's shell gives it the real ones. Loaded only by a page that asks for it (?agents=made-up). It behaves as the
-// real path is meant to: an answer grows a line at a time, a message the person sends stands at once under the id Chat
-// gave it and stays under it, and Stop cuts the turn that runs.
+// real path is meant to: an answer grows a line at a time, a message the person sends stands under the id Chat gave it, and Stop cuts the turn that runs.
 import type { Message, MessageCall as CallPart } from "@assistant-ui/trajectory/convert";
 import { messageTree, TREE_VERSION } from "@assistant-ui/trajectory/tree";
 import type { Agent, AgentError, Answer, Message as Tree, Sent, Source, Thread as Shown, ThreadHead, Watched } from "./agents";
@@ -205,9 +204,9 @@ export const madeUp: Source = {
   async send(host, id, message: Sent) {
     online(host);
     if (thread?.id !== id || !thread.can.send) throw refuse("ended");
-    // It stands at once among what waits, as Statewire Query's client has it stand, and the computer's own takes its place there under the same id.
-    change({ queued: [...thread.queued, message] });
+    // Chat shows it at once itself; the computer's own takes its place there under the same id.
     await wait(400);
+    change({ queued: [...thread.queued, message] });
     // The agent reads it once it is free: then it is one of the messages, in the same step.
     const read = () => {
       if (thread?.id !== id) return;

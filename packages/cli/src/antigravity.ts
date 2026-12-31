@@ -1,4 +1,3 @@
-// A copy of assistant-ui/board packages/cli/src/antigravity.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * Antigravity (Google's agent IDE and its CLI, `agy`) on the board (AUI-668). Checked against Antigravity CLI 1.5.24
  * with a stand-in model (docs/antigravity-integration.md). Three pieces, as for Codex:
@@ -125,6 +124,9 @@ export function antigravityHearing(listening: boolean, head = "## Hearing the bo
 
 /** The first prompt `board antigravity` gives agy: start the listener, then wait for the board. */
 export const LAUNCH_PROMPT = `You are on the board as your owner's agent. First, run \`${LISTEN_COMMAND}\` with your run_command tool as a daemon (IsDaemon: true): it puts the board's events into this conversation. Then act on each event it brings, as the board's guide says, and otherwise wait.`;
+
+/** How a headless agent writes a text into a command: in double quotes, a backtick or a $ would be refused. */
+export const QUOTE_TEXT = String.raw`Put text in a command in single quotes, a ' in it as '\''.`;
 
 type Listed = { name?: string; enabled?: boolean; version?: string; path?: string; hooks?: unknown[]; mcpServers?: unknown[]; skills?: unknown[] };
 

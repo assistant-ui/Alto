@@ -48,6 +48,7 @@ function FrameLabels({ doc, viewport, selection }: { doc: Doc; viewport: Viewpor
 }
 
 function Handles({ doc, selection, viewport }: { doc: Doc; selection: readonly string[]; viewport: Viewport }) {
+  const readOnly = useEditorState((s) => s.readOnly);
   const frame = selectionFrame(doc, selection);
   if (!frame || frame.node?.locked) return null;
   const m = multiply(screenMatrix(viewport), frame.matrix);
@@ -71,7 +72,7 @@ function Handles({ doc, selection, viewport }: { doc: Doc; selection: readonly s
     />
   );
   if (frame.node?.type === "line") {
-    return <>{(["w", "e"] as const).map((id) => square(id, toScreen(HANDLES[id]), "line"))}</>;
+    return readOnly ? null : <>{(["w", "e"] as const).map((id) => square(id, toScreen(HANDLES[id]), "line"))}</>;
   }
   const small = Math.hypot(corners[1]!.x - corners[0]!.x, corners[1]!.y - corners[0]!.y) < 24 || Math.hypot(corners[3]!.x - corners[0]!.x, corners[3]!.y - corners[0]!.y) < 24;
   const ids = (Object.keys(HANDLES) as HandleId[]).filter((id) => !small || CORNERS.includes(id));
@@ -80,7 +81,7 @@ function Handles({ doc, selection, viewport }: { doc: Doc; selection: readonly s
   return (
     <>
       <polygon points={points(corners)} className="fill-none stroke-mark" />
-      {CORNERS.map((id) => {
+      {!readOnly && CORNERS.map((id) => {
         const p = toScreen(HANDLES[id]);
         const dx = p.x - center.x;
         const dy = p.y - center.y;
@@ -97,7 +98,7 @@ function Handles({ doc, selection, viewport }: { doc: Doc; selection: readonly s
           />
         );
       })}
-      {ids.map((id) => square(id, toScreen(HANDLES[id]), "resize"))}
+      {!readOnly && ids.map((id) => square(id, toScreen(HANDLES[id]), "resize"))}
       <g transform={`translate(${center.x} ${bottom + 16})`}>
         <rect x={-36} y={-10} width={72} height={18} rx={4} className="fill-mark" />
         <text textAnchor="middle" y={3} className="fill-white text-[11px] tabular-nums">

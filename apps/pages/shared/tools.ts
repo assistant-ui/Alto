@@ -5,12 +5,13 @@ import { BACKGROUNDS } from "alto-ui/kit/bg-colors";
 import { COLORS, COMMENTS, FONTS, GRID, KINDS, MAX, PROJECT, SPACINGS } from "./doc";
 import { GLYPHS } from "./glyphs";
 
-export const INLINE = "Inline Markdown: **bold**, *italic*, <u>underline</u>, ~~struck~~, ==highlighted==, `code`, [words](https://…), [a page's name](page:<that page's file id>) for a link to another of the person's pages, [@their name](person:<their id>) for somebody the page is shared with, tagged (an id is one read gives, such as a comment's author), [Dec 26, 2026](date:2026-12-26) for a day, which people change in a calendar, <color red>words in a color</color> and <bg yellow>words on one</bg> (gray, brown, orange, yellow, green, blue, purple, pink or red); a backslash before one of \\ * ~ ` [ ] < = writes it plainly.";
+const INLINE = "Inline Markdown: **bold**, *italic*, <u>underline</u>, ~~struck~~, ==highlighted==, `code`, [words](https://…), [a page's name](page:<that page's file id>) for a link to another of the person's pages, [@their name](person:<their id>) for somebody the page is shared with, tagged (an id is one read gives, such as a comment's author), [Dec 26, 2026](date:2026-12-26) for a day, which people change in a calendar, <color red>words in a color</color> and <bg yellow>words on one</bg> (gray, brown, orange, yellow, green, blue, purple, pink or red); a backslash before one of \\ * ~ ` [ ] < = writes it plainly.";
 
 /** What a page is, in a few lines: an MCP server's instructions begin with it, and so does what the assistant is told. What an agent is to do is in each one's own words: anyone who edits a page writes what is on it. */
 export const GUIDE = `A page of writing: a title, an icon and a cover if it has them, and blocks in order (${KINDS.join(", ")}). read gives them. edit changes them by block id: put adds or replaces whole blocks, place moves them, remove deletes them. A block's text is inline Markdown; write a list as one block per row. A page with files is a sandbox page: its files are code (React components and CSS) that every example block on it draws from, so a design system is written as a document with its components live in it. A page can also be a skill (skill): a way of doing something, written down for agents. Its title is the skill's name, skill says what it does and when to use it, and its blocks are how.`;
 
-export const BLOCK = {
+/** A block, as edit takes it. */
+const BLOCK = {
   type: "object",
   properties: {
     id: { type: "string", description: "1 to 64 letters, digits, - or _. Make one up for a new block." },
@@ -24,6 +25,8 @@ export const BLOCK = {
     icon: { type: "string", description: 'A callout\'s icon (kind callout): one emoji, or a glyph by its name as "glyph:idea", of the names the page\'s icon takes. Without it, the mark of a note.' },
   },
   required: ["id", "kind"],
+  // strayField refuses another name, in words of its own.
+  additionalProperties: true,
 } as const;
 
 export const READ = {
@@ -42,8 +45,10 @@ export const COMMENT = {
       parent: { type: "string", description: "For an answer: the id of the first comment of the thread it answers." },
       block: { type: "string", description: "For a new thread about some words: the id of the block they are in." },
       quote: { type: "string", description: `For a new thread about some words: those words, as the block has them, at most ${COMMENTS.quote} characters.` },
+      from: { type: "integer", description: "How far into the block's words the quote begins, where they have it more than once." },
     },
     required: ["id", "text"],
+    additionalProperties: false,
   },
 };
 export const RESOLVE = {
@@ -55,11 +60,12 @@ export const RESOLVE = {
       resolved: { type: "boolean", description: "true settles it, false opens it again." },
     },
     required: ["id", "resolved"],
+    additionalProperties: false,
   },
 };
 
 export const EDIT = {
-  description: `Changes the page. put: blocks that are new or changed, whole (a new one goes last unless place names it). place: where blocks go, one after another, each after another block's id or first (null). remove: ids. files: the code its examples draw from, by path. A block or a file that has words is replaced or removed only as you read it: with a block's rev in put, in revs for those of remove, and in fileRevs for files. Where somebody has changed one since, nothing of the edit is done, and the refusal has what it says now, with its rev. A rev with one that somebody has deleted since is refused too. A page holds at most ${MAX.blocks} blocks of ${MAX.text} characters, ${MAX.chars} in all. The same edit sent twice changes nothing more. Answers how many blocks the page has, and the new revs of the blocks (revs) and files (fileRevs) it put.`,
+  description: `Changes the page. put: blocks that are new or changed, whole (a new one goes last unless place names it). place: where blocks go, one after another, each after another block's id or first (null). remove: ids. files: the code its examples draw from, by path. A block or a file that has words is replaced or removed only as you read it: with a block's rev in put, in revs for those of remove, and in fileRevs for files. Where somebody has changed one since, nothing of the edit is done, and the refusal has what it says now, with its rev. A rev with one that somebody has deleted since is refused too. A page holds at most ${MAX.blocks} blocks of ${MAX.text} characters, ${MAX.chars} in all. The same edit sent twice changes nothing more. Answers how many blocks the page has, and the new revs of the blocks (revs) and files (fileRevs) it put. missing: ids in remove and place, after too, that are no block of the page; the rest is done.`,
   parameters: {
     type: "object",
     properties: {
@@ -82,13 +88,15 @@ export const EDIT = {
           numbers: { type: ["boolean", "null"] },
           center: { type: ["boolean", "null"] },
         },
+        additionalProperties: false,
       },
       put: { type: "array", items: BLOCK },
-      place: { type: "array", items: { type: "object", properties: { id: { type: "string" }, after: { type: ["string", "null"] } }, required: ["id", "after"] } },
+      place: { type: "array", items: { type: "object", properties: { id: { type: "string" }, after: { type: ["string", "null"] } }, required: ["id", "after"], additionalProperties: false } },
       remove: { type: "array", items: { type: "string" } },
       revs: { type: "object", additionalProperties: { type: "string" }, description: "The rev of each block in remove, by its id." },
       fileRevs: { type: "object", additionalProperties: { type: "string" }, description: "The rev of each file in files that is there already, by its path, as read or edit answered it." },
       files: { type: "object", additionalProperties: { type: ["string", "null"] }, description: `Files of a sandbox page that are new or changed, each whole by its path, or null to take it away: { "button.tsx": "export function Button…", "styles.css": "…" }. A page's first file makes it a sandbox page. At most ${PROJECT.files} files of ${MAX.text} characters, ${PROJECT.chars} in all. They import each other by path ("./button"), and react, react-dom, @ui-sdk/react/<part>, @hugeicons/react and @hugeicons/core-free-icons.` },
     },
+    additionalProperties: false,
   },
 };

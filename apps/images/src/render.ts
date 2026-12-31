@@ -11,7 +11,8 @@ export function canvasOf({ w, h }: Size): [HTMLCanvasElement, CanvasRenderingCon
   [canvas.width, canvas.height] = [w, h];
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("This picture is too large for the browser.");
-  ctx.imageSmoothingQuality = "high";
+  // To make it smaller: "high" is as rough as "low" in Safari, and the same as this in Chromium.
+  ctx.imageSmoothingQuality = "medium";
   return [canvas, ctx];
 }
 const copyOf = (drawn: CanvasImageSource, full: Size) => {
@@ -156,7 +157,7 @@ export function compose(canvas: HTMLCanvasElement, painted: Painted, look: Look,
     if (canvas.width !== w || canvas.height !== h) [canvas.width, canvas.height] = [w, h];
     else ctx.clearRect(0, 0, w, h);
     ctx.save();
-    ctx.imageSmoothingQuality = "high";
+    ctx.imageSmoothingQuality = scaleOf(matrix) * detail < 1 ? "medium" : "high";
     ctx.setTransform(...scaled(matrix, detail));
     ctx.drawImage(painted.picture, 0, 0, full.w, full.h);
     ctx.restore();

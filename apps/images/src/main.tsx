@@ -6,10 +6,11 @@ import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AskAlto } from "alto-ui/ask-alto";
+import { mayRestart } from "alto-ui/restart";
 import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
 import { shownInside, useHere, useProfiles } from "alto-ui/here";
-import { IconButton, ShimmerText, Skeleton, SkeletonReveal, Toasts, Waiting, type Toast } from "alto-ui/kit";
+import { IconButton, kept, ShimmerText, Skeleton, SkeletonReveal, Toasts, Waiting, type Toast } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
 import { PART } from "alto-ui/original";
 import { templateOnCard } from "alto-ui/templates";
@@ -19,7 +20,7 @@ import { StatewireSendError, useStatewire } from "statewire";
 import { openAppFile } from "../../shared/open-file";
 import type { Commands, State } from "../backend/src/host";
 import { drawnAs } from "../shared/agent";
-import { at, measure, PLAIN, scaleOf, type Look, type Mark, type Stroke, type Thread } from "../shared/picture";
+import { at, measure, PLAIN, scaleOf, type Look, type Mark, type MarkEdit, type Stroke, type Thread } from "../shared/picture";
 import { Arriving, Empty, useArrive } from "./arrive";
 import { PictureAssistant } from "./assistant";
 import { ImageBar } from "./bar";
@@ -79,6 +80,8 @@ function Images({ worker }: { worker: LiveWorker }) {
     );
   const history = useHistory(went, () => say({ text: "Someone has changed that since", detail: "It stays as they left it." }));
   const tools = useTools(picture?.id, state?.look.cut, history.clear);
+  /** The thread whose popup is open. */
+  const [reading, setReading] = useState<string>();
   const { tool, draft, pen, brush, picked, live, stroke, writing, place, part, showing, pins, own, leave } = tools;
 
   // The picture
@@ -95,7 +98,7 @@ function Images({ worker }: { worker: LiveWorker }) {
   // What is kept, each a step to go back
 
   const wire = { getState, commands };
-  const { changeLook, paint, unpaint, mark, unmark, toOriginal, swapped } = editsOf(wire, history);
+  const { changeLook, paint, unpaint, mark, changeMark, unmark, toOriginal, swapped } = editsOf(wire, history);
   const done = () => {
     if (draft) void run(() => changeLook(draft));
     leave();
@@ -131,9 +134,10 @@ function Images({ worker }: { worker: LiveWorker }) {
   // Pointer actions, selected mark editing, and keyboard shortcuts
 
   const handy = canEdit && !!shown && (tool === "markup" || tool === "erase" || tool === "comment");
+  const onChange = (one: Mark, to: MarkEdit) => void run(() => changeMark(one, to));
   const press = (from: Parameters<typeof stagePress>[1]) =>
-    stagePress({ tools, marks, matrix, size, frame, unit, onPaint: (one) => void run(() => paint(one)), onMark: (one) => void run(() => mark([one])) }, from);
-  const { chosen, wrote, recolor, resize, sizeNow } = markEditing(tools, marks, unit, (one) => void run(() => mark([one])), (id) => void run(() => unmark([id])));
+    stagePress({ tools, marks, matrix, size, frame, unit, onPaint: (one) => void run(() => paint(one)), onMark: (one) => void run(() => mark([one])), onChange }, from);
+  const { chosen, wrote, recolor, resize, sizeNow } = markEditing(tools, marks, unit, onChange, (id) => void run(() => unmark([id])));
   useShortcuts({ tools, canEdit, hasPicture: !!picture, busy, history, zoom, done, removePicked });
 
   // For who can't open the page: agents see what it draws
@@ -158,9 +162,19 @@ function Images({ worker }: { worker: LiveWorker }) {
     does: canEdit ? { edit: changeLook, paint, unpaint, mark, unmark, make: async (words, change, shape) => generate({ words, from: change ? toChange() : undefined, ...(shape && { shape: shapeOf(shape) }) }), comment: (where, text) => commands.comment(where, crypto.randomUUID(), text, true) } : undefined,
   };
 
+  // What was written to a thread or a note that was deleted goes with it, and all of a version that is gone. Another version's threads aren't known here.
+  useEffect(() => {
+    for (const id of state ? kept.keys() : []) {
+      const [of, thread, note] = id.split(" ");
+      if (of === picture?.id ? thread && !threads.some((one) => one.id === thread && (!note || one.notes.some((was) => was.id === note))) : !state!.versions.some((one) => one.id === of)) kept.delete(id);
+    }
+  }, [threads, state?.versions]);
+
   const touched = !!state && (JSON.stringify(state.look) !== JSON.stringify(PLAIN) || strokes.length > 0 || marks.length > 0);
   const open = threads.filter((one) => !one.resolved);
-  const pinned = tool === "comment" ? (showing === "open" ? open : threads.filter((one) => one.resolved)) : !tool && pins ? open : [];
+  const settled = tool === "comment" && showing === "resolved";
+  // The open one stays when somebody else resolves it, or opens it again: a reply may be half written in it.
+  const pinned = tool === "comment" || (!tool && pins) ? threads.filter((one) => one.resolved === settled || one.id === reading) : [];
   const drawn = live && marks.some(({ id }) => id === live.id) ? marks.map((one) => (one.id === live.id ? live : one)) : marks;
   const cropping = tool === "crop" && !!shown;
   const beside = place && frame && at(matrix, place.x + (place.w ?? 0), place.y);
@@ -177,9 +191,11 @@ function Images({ worker }: { worker: LiveWorker }) {
       onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false)}
       onDrop={(e) => {
         if (!e.dataTransfer.types.includes("Files")) return;
+        // The prompt box of an empty file took it already.
+        const taken = e.defaultPrevented;
         e.preventDefault();
         setOver(false);
-        take(e.dataTransfer.files);
+        if (!taken) take(e.dataTransfer.files);
       }}
     >
       {!state && connection.degraded ? (
@@ -201,7 +217,7 @@ function Images({ worker }: { worker: LiveWorker }) {
             matrix={matrix}
             press={handy ? press : undefined}
             cursor={tool === "erase" ? brush.size * unit * scaleOf(matrix) * (frame?.scale ?? 1) : pen.hand === "text" && tool === "markup" ? "text" : pen.hand === "select" && tool === "markup" ? "default" : "crosshair"}
-            over={place && beside && room && frame && <NewComment x={frame.left + beside[0] * frame.scale} y={frame.top + beside[1] * frame.scale} room={room} me={(me && names[me]) || {}} onSend={(text) => (tools.setPlace(undefined), void run(() => commands.comment(place, crypto.randomUUID(), text)))} onCancel={() => tools.setPlace(undefined)} />}
+            over={place && beside && room && frame && <NewComment picture={picture.id} x={frame.left + beside[0] * frame.scale} y={frame.top + beside[1] * frame.scale} room={room} me={(me && names[me]) || {}} readOnly={!canEdit} onSend={(text) => (tools.setPlace(undefined), void run(() => commands.comment(place, crypto.randomUUID(), text)))} onCancel={() => tools.setPlace(undefined)} />}
           >
             <SkeletonReveal loading={!shown} skeleton={<Skeleton width="100%" height="100%" radius={16} />}>
               {shown && frame && <Picture shown={shown} look={look} size={size} scale={frame.scale} label={picture.name} />}
@@ -214,7 +230,9 @@ function Images({ worker }: { worker: LiveWorker }) {
                 {part && <Part place={part} matrix={matrix} size={size} drawn />}
                 {place && <Part place={place} matrix={matrix} size={size} drawn />}
                 <Pins
+                  picture={picture.id}
                   threads={pinned}
+                  onOpen={(id, to) => setReading((now) => (to ? id : now === id ? undefined : now))}
                   matrix={matrix}
                   size={size}
                   names={names}
@@ -239,7 +257,7 @@ function Images({ worker }: { worker: LiveWorker }) {
               <span>
                 <ShimmerText>Changing the picture</ShimmerText>
               </span>
-              <IconButton icon="close" label="Cancel" onClick={making.stop} />
+              {!(sending && !sending.stop) && <IconButton icon="close" label="Cancel" onClick={making.stop} />}
             </div>
           )}
           {canEdit && shown && (
@@ -291,11 +309,11 @@ function Images({ worker }: { worker: LiveWorker }) {
         onReplace={() => picker.current?.click()}
         onOriginal={() => (leave(), void run(toOriginal))}
         onVersion={(id) => (leave(), void run(async () => (await shownOf(wire, own).to(id), swapped(own, picture!.id, id))))}
-        onForget={() => void run(async () => (await commands.forget(), history.clear()))}
+        onForget={(saw) => void run(async () => (await commands.forget(saw), history.clear()))}
         run={run}
         say={say}
       />
-      {state && picture && !cropping && <AskAlto assistant={assistant} placeholder={canEdit ? "Work with this picture" : "Ask about this picture"} />}
+      {state && picture && !cropping && <AskAlto assistant={assistant} placeholder={canEdit ? "Work with this picture" : "Ask about this picture"} mayRestart={mayRestart} />}
       <input
         ref={picker}
         type="file"

@@ -8,7 +8,7 @@ import { checkSummary } from "../vendor/src/check";
 import { BLOCKS_DOC } from "../vendor/src/docs";
 import { SYSTEM_PROMPT } from "../vendor/src/prompt";
 
-export const MODEL = "claude-opus-5-5";
+const MODEL = "claude-opus-5-5";
 
 const MAX_TOOL_OUTPUT = 30_000;
 const MAX_STEPS = 40;

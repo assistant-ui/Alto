@@ -18,8 +18,12 @@ const REPO = "assistant-ui/alto";
 const INDEX_KEY = "assistant-ui/appOS";
 const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
 
-async function get<T>(path: string): Promise<T> {
+/** GitHub's answer at `path` in the repository; `missing`, if given, for a 404. */
+async function get<T>(path: string, missing?: T): Promise<T> {
   const res = await alto.github.fetch(`/repos/${REPO}${path}`);
+  if (res.status === 404 && missing !== undefined) return missing;
+  // GitHub's rate limits answer 403 too.
+  if (res.status === 429 || (res.status === 403 && (res.headers.get("x-ratelimit-remaining") === "0" || /rate limit/i.test(await res.text())))) throw new Error("GitHub's rate limit was reached. Try again in a few minutes.");
   if (res.status === 404 || res.status === 403) throw new Error(`GitHub didn't show ${REPO} to you. If it's private, install Alto's GitHub App on ${REPO.split("/")[0]} (Alto Settings → Connections).`);
   if (!res.ok) throw new Error(`GitHub answered ${res.status}.`);
   return (await res.json()) as T;
@@ -28,7 +32,7 @@ async function get<T>(path: string): Promise<T> {
 const github: Github = {
   head: async () => (await get<GithubCommit[]>("/commits?per_page=1"))[0]!.sha,
   history: async (sha, page) => (await get<GithubCommit[]>(`/commits?sha=${sha}&per_page=${PER_PAGE}&page=${page}`)).map(fromGithub),
-  compare: async (base, head, page) => (await get<{ commits: GithubCommit[] }>(`/compare/${base}...${head}?per_page=${PER_PAGE}&page=${page}`)).commits.map(fromGithub),
+  compare: async (base, head, page) => (await get<{ commits: GithubCommit[] } | null>(`/compare/${base}...${head}?per_page=${PER_PAGE}&page=${page}`, null))?.commits.map(fromGithub),
 };
 
 const fileIndex = (worker: LiveWorker): IndexStore => ({
@@ -41,7 +45,7 @@ const fileIndex = (worker: LiveWorker): IndexStore => ({
     }
     return index;
   },
-  add: (commits, state) => worker.call("add", INDEX_KEY, commits, state),
+  add: (commits, state) => worker.call<number>("add", INDEX_KEY, commits, state),
 });
 
 function problemText(e: unknown): string {

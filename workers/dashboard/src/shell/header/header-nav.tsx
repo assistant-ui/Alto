@@ -16,8 +16,8 @@ import { activeAppId } from "../tabs/navigation/addresses";
 import { AppIcon } from "../../components/app-icon";
 import { Icon } from "../../components/icon";
 
-/** `drawn`: it has a picture; an app's page has none, and shows its icon. */
-type Page = { href: string; name: string; media: ReactNode; selected: boolean; drawn?: DrawnAt };
+/** `picked`: the name is that of an app the person picked for it, so it isn't translated with the page. `drawn`: it has a picture; an app's page has none, and shows its icon. */
+type Page = { href: string; name: string; picked?: boolean; media: ReactNode; selected: boolean; drawn?: DrawnAt };
 
 /** The shell's pages, in their order. */
 export function usePages(): { first: Page[]; last: Page[] } {
@@ -30,9 +30,9 @@ export function usePages(): { first: Page[]; last: Page[] } {
   const at = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
   const first: Page[] = [
     // An app that is the store is this page, with its own icon.
-    { href: STORE_PATH, name: store.name, media: store.did ? <AppIcon name={store.name} icon={store.icon} appKey={store.appKey} /> : <Icon name="discover-circle" />, selected: pathname === STORE_PATH || inFront(store.did), drawn: STORE_PATH },
+    { href: STORE_PATH, name: store.name, picked: !store.ours, media: store.did ? <AppIcon name={store.name} icon={store.icon} appKey={store.appKey} /> : <Icon name="discover-circle" />, selected: pathname === STORE_PATH || inFront(store.did), drawn: STORE_PATH },
     // A new conversation with the assistant: the agent's two dots, by the name of the app the person picked for it.
-    { href: "/chat", name: pickedApp(assistant) ? assistant!.name : "Chat", media: <AgentDots />, selected: at("/chat") || inFront(assistant?.did) },
+    { href: "/chat", name: pickedApp(assistant) ? assistant!.name : "Chat", picked: !!pickedApp(assistant), media: <AgentDots />, selected: at("/chat") || inFront(assistant?.did) },
     { href: LIBRARY_PATH, name: "Library", media: <Icon name="library" />, selected: at(LIBRARY_PATH) || (isBrowseApp(front?.app?.did) && !front?.file) },
   ];
   const last: Page[] = [

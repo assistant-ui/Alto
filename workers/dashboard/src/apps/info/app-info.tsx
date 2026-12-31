@@ -5,6 +5,7 @@
 // where it can run in one, and its code; and what is known of it, a fact a line. Then, where the app has them: what it
 // may use, where its builds come from, and what it offers agents.
 import { useContext, useEffect, useId, useState } from "react";
+import { formatSize } from "alto-ui/files";
 import { AppName } from "../../components/file-name";
 import { AppGlow, AppIcon } from "../../components/app-icon";
 import { Button, IconButton } from "../../components/button";
@@ -27,7 +28,7 @@ import { sandboxOrigin } from "../../runtime/sandbox/origin";
 import { appManifest, servesMcp } from "../bundles/manifest";
 import { moveStatus, type DidMove } from "../updates/identities";
 import { downloadApp } from "../install/bundle-file";
-import { aboutPage, InPanel, aboutProblem, formatSize, PanelPage, Fact, Facts, Address, when } from "./parts";
+import { aboutPage, InPanel, aboutProblem, PanelPage, Fact, Facts, Address, when } from "./parts";
 import { type AppFilesProps, Held } from "./files";
 import { Sandbox } from "./sandbox";
 import { Author, AppPin } from "./author";
@@ -115,7 +116,7 @@ export function AppInfo({ app, onClose, onOpen, onFork, onPublish, files }: { ap
           <About app={app} />
           <Permissions did={app.bundleId} name={app.name} declared={app.permissions} network={app.network} />
           {takesUpdates(app) && <Updates app={app} />}
-          {installed?.serves && <Tools app={app} full={installed.full} files={own} />}
+          {installed?.serves && <Tools name={app.name} full={installed.full} files={own} />}
           <p className="about-note text-ink-subtle text-[length:12.5px] leading-[18px] text-pretty">
             {app.name} runs in its own sandbox, apart from the other apps and from Alto, and asks the first time it needs something of Alto.
             {publisher.unsigned && " It has no publisher signature: Alto signed it on this device so it can run there."}
@@ -193,7 +194,7 @@ export function AppToolsPanel({ app, tree }: { app: InstalledApp } & Pick<AppFil
   const own = (tree instanceof Error ? [] : (tree?.files ?? [])).filter((f) => f.app.id === app.id);
   return (
     <PanelPage>
-      <Tools app={app} full={app} files={own} />
+      <Tools name={app.name} full={app} files={own} />
     </PanelPage>
   );
 }
@@ -340,7 +341,10 @@ function OldKey({ app }: { app: AppSummary }) {
   );
 }
 
-/** The app as it is installed here, with its build, and whether it serves agents: alto.mcp is in the build's manifest, which App info's summary doesn't carry. */
+/**
+ * The app as it is installed here, with its build, and whether it serves agents: alto.mcp is in the build's manifest, which App info's summary doesn't carry.
+ * Its name is the installed build's; the summary's is a queued update's, while one waits.
+ */
 function useInstalled(app: AppSummary): { full: InstalledApp; serves: boolean } | undefined {
   const [found, setFound] = useState<{ full: InstalledApp; serves: boolean }>();
   useEffect(() => {

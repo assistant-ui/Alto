@@ -1,7 +1,8 @@
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { escapes } from "../input/keys";
 import { cx } from "./cx";
+import { useGiveBack } from "./give-back";
 import { IconButton } from "./icon-button";
 
 /** How wide a panel can be made, and is until somebody does. */
@@ -13,30 +14,24 @@ const [NARROWEST, WIDEST, USUAL] = [264, 480, 296];
  * what is there. `actions` go before Close. `left`: at the window's left side, where it comes in from, so a page can have one
  * open at each side. `width`: how wide it is beside the page, for one that holds more than a column of fields (296 without); a
  * sheet is as wide as its window. `onWidth`: its inner edge can be dragged, or stepped with the arrow keys, to another width,
- * up to `most`; two presses there make it as wide as it `usually` is.
+ * up to `most`; two presses there make it as wide as it `usually` is. `ref`: the panel itself, empty until it is on the page.
  *
  * For what is selected, `cover` is a picture of it, over its name, and `about` a line under that. `of` says which it is, so that
  * another one fades in. The panel is then only as tall as what is in it. `foot`: the one thing to do with it, always in sight.
  * What is in it goes in `SettingsSection`s, a `SettingsRow` for each thing.
  */
-export function Panel({ name, about, cover, of, foot, sheet, left, width, onWidth, usually = USUAL, most, top = "40%", actions, onClose, children }: { name: string; about?: ReactNode; cover?: ReactNode; of?: string; foot?: ReactNode; sheet?: boolean; left?: boolean; width?: number; onWidth?: (width: number) => void; usually?: number; most?: number; top?: number | string; actions?: ReactNode; onClose: () => void; children: ReactNode }) {
+export function Panel({ ref, name, about, cover, of, foot, sheet, left, width, onWidth, usually = USUAL, most, top = "40%", actions, onClose, children }: { ref?: RefObject<HTMLElement | null>; name: string; about?: ReactNode; cover?: ReactNode; of?: string; foot?: ReactNode; sheet?: boolean; left?: boolean; width?: number; onWidth?: (width: number) => void; usually?: number; most?: number; top?: number | string; actions?: ReactNode; onClose: () => void; children: ReactNode }) {
   const narrow = useNarrow();
   const isSheet = sheet ?? narrow;
-  const node = useRef<HTMLElement>(null);
+  const own = useRef<HTMLElement>(null);
+  const node = ref ?? own;
   const from = useRef<number>(undefined);
   const [down, setDown] = useState(0);
   const [held, setHeld] = useState(false);
+  useGiveBack(node);
   useLayoutEffect(() => {
-    const self = node.current!;
-    const from = document.activeElement as HTMLElement | null;
-    // Opened with the keyboard, it has the focus next, and gives it back.
-    if (from?.matches("button:focus-visible")) self.focus({ preventScroll: true });
-    return () => {
-      if (!self.contains(document.activeElement)) return;
-      from?.focus({ preventScroll: true });
-      // What opened it may be hidden until the page is drawn without it. By then the focus may be somewhere else, and stays.
-      queueMicrotask(() => document.activeElement === document.body && from?.focus({ preventScroll: true }));
-    };
+    // Opened with the keyboard, it has the focus next.
+    if (document.activeElement?.matches("button:focus-visible")) node.current!.focus({ preventScroll: true });
   }, []);
   function onKeyDown(e: KeyboardEvent) {
     // A popup opened from it has the first Escape, and an input method has its own.

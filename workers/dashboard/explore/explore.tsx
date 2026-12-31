@@ -8,7 +8,7 @@ import type { App } from "./app-details";
 import { AppIcon } from "./app-icon";
 import type { AppMenu, Catalog } from "./apps";
 import { readArticle } from "./doc-content";
-import { download, loadReader, useDownload } from "./reader-load";
+import { download, loadReader, useDownload, type Download } from "./reader-load";
 import { docIcon, docName, docPath, plainPress, toHeading, type Doc } from "./doc-list";
 import { AltoForMac } from "./alto-for-mac";
 import { MAC_TITLE } from "./mac-words";
@@ -97,13 +97,21 @@ export interface InShell {
 export const GUEST_APPS = new Set<string>(FOR_GUESTS.map((a) => a.id));
 
 // A failed directory download should leave the rest of the page and its links usable.
-async function loadDirectory() {
+async function fetchDirectory() {
   try {
     return await import("./directory");
   } catch (error) {
     if (!isStaleChunk(error)) throw error;
     return null;
   }
+}
+
+// Back can draw the list at once. A failed visit keeps its error, but the next visit tries again.
+let directoryCode: Download<typeof import("./directory") | null> | undefined;
+function loadDirectory() {
+  const result = directoryCode?.result;
+  if (!directoryCode || (result && ("error" in result || result.value === null))) directoryCode = download(fetchDirectory());
+  return directoryCode;
 }
 
 export function Explore({ shell, catalog }: { shell?: ShellPage; catalog?: InShell }) {
@@ -113,7 +121,7 @@ export function Explore({ shell, catalog }: { shell?: ShellPage; catalog?: InShe
   const page = pageAt(path) ?? "explore";
   // Standalone pages other than docs have an app search in their bar.
   const needsApps = page === "explore" || (!shell && page !== "docs");
-  const appCode = useMemo(() => needsApps ? download(loadDirectory()) : undefined, [needsApps]);
+  const appCode = useMemo(() => needsApps ? loadDirectory() : undefined, [needsApps]);
   const directory = useDownload(appCode);
   const more = catalog?.store?.more;
   /** Every app listed here. */
@@ -166,10 +174,11 @@ export function Explore({ shell, catalog }: { shell?: ShellPage; catalog?: InShe
     setOwnLocation(new URL(location.href));
     if (!location.hash) scrollTo({ top: 0, behavior: "instant" });
   };
-  // Back on one of them. In the shell its page does this, as it is what scrolls.
+  // The shell restores on navigation. If the list arrives later, only then is either page tall enough.
+  const restore = page === "explore" ? !!directory : !shell;
   useLayoutEffect(() => {
-    if (!shell) places.current?.goToPlace();
-  }, [path, shell, places]);
+    if (restore) places.current?.goToPlace();
+  }, [path, restore, places]);
   useEffect(() => {
     const linked = !pictured && page === "explore" && docsLink();
     if (linked) turnTo(linked, true);

@@ -44,6 +44,10 @@ export interface FolderLook {
   icon?: string;
 }
 
+/** What a folder's dialog changed of it, "" for a color or an icon taken off: the rest may be another by now, and stays. */
+export const folderChange = (was: FolderLook & { name: string }, now: FolderLook & { name: string }): FolderLook & { name?: string } =>
+  Object.fromEntries((["name", "color", "icon"] as const).flatMap((k) => ((now[k] ?? "") === (was[k] ?? "") ? [] : [[k, now[k] ?? ""]])));
+
 /** Its back is `light`, its front is `pale`, and its icon is `strong`, which is the color as a swatch. */
 export const FOLDER_COLORS = [
   { value: "", label: "Blue", light: "#85B8F9", pale: "#B8D6FB", strong: "#3B8CF5" },

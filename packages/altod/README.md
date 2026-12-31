@@ -631,7 +631,8 @@ transaction. If either write fails, retrying the batch after fixing the storage 
 A file shown inside another app (a widget on Alto's Home, `alto.embedFile`) is read-only: Alto marks its calls
 (`x-alto-role-cap: viewer`), and altod runs them as a viewer, whose role the app's code sees. The mark only lowers a
 role. On the page's own calls it is `@alto-os/sdk` in that page that sends it, as with Alto's cloud, so it keeps the app
-around the file from changing it, not the file's own app.
+around the file from changing it, not the file's own app. Where the app's token itself says the page only shows a file,
+altod goes by the token, whatever the page sends.
 
 The token stays with the host: a file's `fetch()` and `onMcp()` never see `authorization` or `dpop`. Nor do they see the
 headers common proxies add about who is calling, such as your IP address (`X-Forwarded-For`) or the login, name and

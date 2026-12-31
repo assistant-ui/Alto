@@ -13,7 +13,7 @@ import { useGlass } from "./glass";
 /** What it stands on and is written in, where it says nothing else: the kit's, as its pieces beside it have. */
 const LOOK = "<style>html { background: light-dark(#fafafa, #181818); } body { font: 400 13px/18px Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased; color: light-dark(#171717, #f3f3f3); }</style>";
 let font: Promise<string> | undefined;
-/** Geist, written into the page: the frame can load nothing. Without it the text is the system's. */
+/** Geist, written into the page: the frame has no origin, so the app's own files don't load as a font there. Without it the text is the system's. */
 const geist = () =>
   (font ??= fetch(geistUrl)
     .then(async (answer) => `<style>@font-face { font-family: Geist; font-weight: 100 900; src: url(data:font/woff2;base64,${(new Uint8Array(await answer.arrayBuffer()) as Uint8Array & { toBase64(): string }).toBase64()}) format("woff2"); }</style>`)

@@ -8,10 +8,9 @@ import "./styles.css";
 import type { LiveWorker } from "@alto-os/sdk";
 import { AppName } from "alto-ui/app-name";
 import { Button, Input } from "alto-ui";
-import { GoogleSetup, type GoogleWords } from "../../shared/google/sign-in";
+import { openGoogleApp } from "../../shared/google/sign-in";
 import { gmail } from "../../shared/google/clients";
 import { callDirect, problemOf, type Problem } from "../../shared/direct";
-import { openAppFile } from "../../shared/open-file";
 import { ago } from "alto-ui/ago";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -60,14 +59,19 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   const moreRead = useRef(0);
 
   useEffect(() => {
+    let live = true;
     void keptGet<MailFolder[]>(worker.id, "folders").then((f) => f && setFolders((now) => (now.length ? now : f)));
     callDirect<MailFolder[]>(worker, "folders").then(
       (f) => {
+        if (!live) return;
         setFolders(f);
         void keptPut(worker.id, "folders", f);
       },
       () => undefined,
     );
+    return () => {
+      live = false;
+    };
   }, [worker]);
 
   const load = useCallback(
@@ -149,7 +153,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
               </Button>
             ))}
           </div>
-          {(problem || shown?.stale) && <p className="px-gutter py-2 text-meta text-destructive">{shown ? `Last updated ${ago(shown.at)}. ` : ""}{problem?.text ?? shown?.stale}</p>}
+          {(problem || shown?.stale) && <p className="px-gutter py-2 text-meta text-destructive [overflow-wrap:anywhere]">{shown ? `Last updated ${ago(shown.at)}. ` : ""}{problem?.text ?? shown?.stale}</p>}
           {problem && (
             <div className="px-gutter pb-2">
               <Button variant={problem.signIn ? "default" : "ghost"} size="sm" disabled={loading} onClick={() => setAgain((n) => n + 1)}>
@@ -184,74 +188,15 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
 
 // ---- Accounts: Gmail, through the publisher's Google OAuth client or your own
 
-const WORDS: GoogleWords = { app: "Mail", service: "Gmail", api: "Gmail API", scope: "gmail.readonly", yours: "your mail" };
-
-function Accounts({ worker, status, problem, onChange, onDone }: { worker: LiveWorker; status: Status; problem?: string; onChange: () => void; onDone?: () => void }) {
-  return (
-    <div className="text-body">
-      <header className="flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title"><AppName /></h1>
-        {onDone && (
-          <Button className="ml-auto" variant="ghost" size="sm" onClick={onDone}>
-            Done
-          </Button>
-        )}
-      </header>
-      <main className="mx-auto max-w-2xl px-gutter py-4">
-        <p>Mail has read-only access to Gmail.</p>
-        <GoogleSetup worker={worker} client={gmail} {...(status.accounts?.[0] && { account: status.accounts[0].account })} {...(problem && { problem })} words={WORDS} onChange={onChange} onSignedOut={() => Promise.all([keptClear(), callDirect(worker, "forgetKept")])} />
-      </main>
-    </div>
-  );
-}
-
-// ---- The app
-
-function App({ worker }: { worker: LiveWorker }) {
-  const [status, setStatus] = useState<Status>();
-  const [problem, setProblem] = useState<Problem>();
-  const [settings, setSettings] = useState(false);
-  const refresh = useCallback(() => {
-    callDirect<Status>(worker, "status").then(
-      (s) => {
-        setStatus(s);
-        setProblem(undefined);
-        void keptPut(worker.id, "status", s);
-      },
-      (e) => setProblem(problemOf(e)),
-    );
-  }, [worker]);
-  useEffect(() => {
-    void keptGet<Status>(worker.id, "status").then((s) => s && setStatus((now) => now ?? s));
-    refresh();
-  }, [refresh]);
-
-  if (!status && !problem) return <Message text="Opening…" />;
-  // The host wants its sign-in first: nothing on the page works until then.
-  if (!status && problem?.signIn) return <Message text={problem.text} action={{ label: "Sign in", run: refresh }} />;
-  // A status that failed (a refresh refused, say) still offers Disconnect, Use another and Try again.
-  if (!status || status.source === "none" || settings)
-    return <Accounts worker={worker} status={status ?? { source: "none" }} {...(problem && { problem: problem.text })} onChange={refresh} {...(status && status.source !== "none" && { onDone: () => setSettings(false) })} />;
-  return <Mailbox worker={worker} status={status} onSettings={() => setSettings(true)} />;
-}
-
-/** A page of words, with its way on when it's a problem (`action`). */
-function Message({ text, action }: { text: string; action?: { label: string; run: () => void } }) {
-  return (
-    <div className="text-body">
-      <header className="flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title"><AppName /></h1>
-      </header>
-      <p className="px-gutter py-6 text-center text-muted-foreground">{text}</p>
-      {action && (
-        <div className="flex justify-center">
-          <Button onClick={action.run}>{action.label}</Button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-void openAppFile("Mail", "Open Mail from Alto's Home.").then((shown) =>
-  createRoot(document.getElementById("root")!).render(shown.worker ? <App worker={shown.worker} /> : <Message text={shown.problem ?? ""} action={{ label: "Try again", run: () => location.reload() }} />),
-);
+void openGoogleApp<Status>({
+  client: gmail,
+  words: { app: "Mail", service: "Gmail", api: "Gmail API", scope: "gmail.readonly", yours: "your mail" },
+  description: "Mail has read-only access to Gmail.",
+  account: (status) => status.accounts?.[0]?.account,
+  kept: {
+    get: (id) => keptGet<Status>(id, "status"),
+    put: (id, status) => keptPut(id, "status", status),
+    clear: (worker) => Promise.all([keptClear(), callDirect(worker, "forgetKept")]),
+  },
+  content: (worker, status, onSettings) => status.source === "none" ? null : <Mailbox worker={worker} status={status} onSettings={onSettings} />,
+}).then((app) => createRoot(document.getElementById("root")!).render(app));

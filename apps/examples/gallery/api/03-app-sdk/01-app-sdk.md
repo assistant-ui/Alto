@@ -1,6 +1,6 @@
 # App SDK
 
-Use `@alto-os/sdk` in the app. Use [`@alto-os/shell`](../04-shell-api/01-shell-api.md) in a website that runs the app. This reference covers SDK 0.0.12. For a first project, [run an app locally](#/local-development).
+Use `@alto-os/sdk` in the app. Use [`@alto-os/shell`](../04-shell-api/01-shell-api.md) in a website that runs the app. This reference covers SDK {{versions.sdk}}. For a first project, [run an app locally](#/local-development).
 
 ```js
 import { alto, CloudError } from "@alto-os/sdk";
@@ -33,7 +33,7 @@ The `default` export is the same `alto` object. Run page code in a browser. For 
 ## Updates and restarts
 
 - `alto.onUpgrade((from, to) => …)` runs on a change of local label. Use this to update a cache. Keep the schema version of durable data with the data itself. Storage can be empty even for someone upgrading.
-- `alto.onRestart(fn)` returns an unsubscribe function. The callback can save, then return `true` when everything is safe or `false` to defer an automatic restart. It can run more than once. With no answer, an error or a timeout, Alto decides based on page activity. A person can still choose **Update**.
+- `alto.onRestart(fn)` returns an unsubscribe function. The callback can save, then return `true` when everything is safe or `false` to defer an automatic restart. It can run more than once. With no answer, an error or a timeout, Alto decides based on page activity. A person can still choose **Update**. Alto also calls it before a person closes the tab: on `false`, or when the callback is still saving after a moment, it asks them whether to close anyway. Whatever the app answers, Alto also asks when it finds something the page hasn’t sent.
 - `await alto.checkForUpdate()` checks the feed and can replace the frame. When there’s no update, expect `status: "none"`. A build that reaches more hosts waits for the person’s OK: `status: "held"` with those `hosts`. On a failed check, handle `status: "failed"` and `error`. The call can also reject.
 - `await alto.restart()` starts the current page afresh. It skips `onRestart` and never resolves on success. Save first.
 
@@ -62,7 +62,23 @@ Both methods take an HTML element as the slot. Call the returned handle’s `rem
 | `alto.embed(slot, did, path)` | An app page listed in that app’s `alto.embeddable`. The slot follows its content height. |
 | `alto.embedFile(slot, address)` | A shared file in its own app, read-only even for an owner. The app must allow `embeddableFiles`. Give the slot a height. Errors appear inside the slot. |
 
+A shown file takes the keyboard only after the person presses in it, and in Safari this depends on Alto’s script in the file’s page.
+
 Each embedded app keeps its own access and storage. The surrounding page gets no file contents. Outside the shell these methods can leave the slot empty. To embed in a regular website, use [`@alto-os/shell`](#/embed-an-app).
+
+## Receive data
+
+**Experimental.** A website or another app’s page can pass [`data`](../04-shell-api/01-shell-api.md#live-options) with `<AltoApp>` or `embedApp`. It’s JSON, at most 64 KB. Call `alto.onData` as your script starts to get the first value before the app’s first paint.
+
+```ts
+const stop = alto.onData<{ name: string }>((person) => {
+  if (typeof person?.name === "string") title.textContent = person.name;
+});
+```
+
+The callback runs soon after you subscribe with the current value, then each time it changes. Each value replaces the whole one before it. Even `null` is a value. Call `stop()` to unsubscribe. In Alto’s own window, in a tab of its own or wherever nobody passes data, the callback never runs.
+
+Whoever embeds the app chooses the content. Never take it as an instruction. The type you pass to `alto.onData<T>` doesn’t check the shape. Check it before use. [Try both sides](#/without-react).
 
 ## Selection and context
 

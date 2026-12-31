@@ -113,7 +113,7 @@ export function updateMove(editor: Editor, g: Extract<Gesture, { kind: "move" }>
   const moved = apply(g.startDoc, g.ops).doc;
   g.drop = frameAt(moved, world, new Set(g.ids))?.id ?? null;
   const changesParent = g.ids.some((id) => owningFrame(moved, id) !== g.drop);
-  editor.showPreview({ ...moved, move: { base: g.startDoc, ids: g.ids } }, { guides: snap.guides, dropTargetId: changesParent ? g.drop : null });
+  editor.showPreview({ ...moved, base: g.startDoc }, { guides: snap.guides, dropTargetId: changesParent ? g.drop : null });
 }
 
 export function endMove(editor: Editor, g: Extract<Gesture, { kind: "move" }>, e: PointerEvent, screen: Vec) {
@@ -159,7 +159,7 @@ export function updateResize(editor: Editor, g: Extract<Gesture, { kind: "resize
   g.ops = f.node
     ? resizeOps(g.startDoc, f.node, box)
     : scaleOps(g.startDoc, g.ids, { x: origin.x, y: origin.y, width: f.width, height: f.height }, { ...n, x: origin.x + n.x, y: origin.y + n.y });
-  editor.showPreview(transact(g.startDoc, g.ops).doc, { guides });
+  editor.showPreview({ ...transact(g.startDoc, g.ops).doc, base: g.startDoc }, { guides });
 }
 
 export function updateLineEnd(editor: Editor, g: Extract<Gesture, { kind: "line-end" }>, e: PointerEvent, world: Vec) {
@@ -169,14 +169,14 @@ export function updateLineEnd(editor: Editor, g: Extract<Gesture, { kind: "line-
   const a = transformPoint(toParent, fixedWorld);
   const b = transformPoint(toParent, moving);
   g.ops = [{ type: "set", id: g.node.id, props: g.end === "end" ? lineBetween(a, b) : lineBetween(b, a) }];
-  editor.showPreview(transact(g.startDoc, g.ops).doc);
+  editor.showPreview({ ...transact(g.startDoc, g.ops).doc, base: g.startDoc });
 }
 
 export function updateRotate(editor: Editor, g: Extract<Gesture, { kind: "rotate" }>, e: PointerEvent, world: Vec) {
   let delta = degrees({ x: world.x - g.pivot.x, y: world.y - g.pivot.y }) - g.startAngle;
   if (e.shiftKey) delta = snapAngle(g.baseRotation + delta, ROTATE_STEP) - g.baseRotation;
   g.ops = rotateOps(g.startDoc, g.ids, delta, g.pivot);
-  editor.showPreview(transact(g.startDoc, g.ops).doc);
+  editor.showPreview({ ...transact(g.startDoc, g.ops).doc, base: g.startDoc });
 }
 
 export function endTransform(editor: Editor, g: Extract<Gesture, { kind: "resize" | "line-end" | "rotate" }>) {

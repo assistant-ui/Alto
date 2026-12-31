@@ -6,6 +6,7 @@ import { agoShort } from "alto-ui/ago";
 import { copyText } from "alto-ui/clipboard";
 import { errorText } from "alto-ui/error-text";
 import { Badge, Confirm, Fold, Icon, IconButton, Item, Menu, Notice, Skeleton, SkeletonReveal } from "alto-ui/kit";
+import { isRetryable } from "alto-ui/retry";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppTile, huesOf } from "./app-tile";
 import { day, type App, type Ask, type Deployment, type Detail } from "./store";
@@ -105,10 +106,11 @@ function AppRow({ ask, app, hue, open, onOpen, onChanged, say }: { ask: Ask; app
   async function run(op: string, input: Record<string, unknown>, done: string, failed: string) {
     try {
       await ask(op, { app: slug, ...input });
+      say({ good: true, text: done });
     } catch (e) {
-      return say({ problem: true, text: failed, detail: errorText(e) });
+      // Without an answer it may be done all the same: said, never sent again. The builds are read again below.
+      say(isRetryable(e) ? { problem: true, text: "It isn't clear whether this went through", detail: "Look before you try again." } : { problem: true, text: failed, detail: errorText(e) });
     }
-    say({ good: true, text: done });
     await Promise.all([open && load(), onChanged()]);
   }
   const put = (q: Question) => (setQuestion(q), setAsking(true));

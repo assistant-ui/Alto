@@ -54,7 +54,7 @@ Adding another signature to the same signed content changes the file hash and pr
 
 ## Signing and verification
 
-Alto signs a fixed prefix followed by the 32 raw bytes of the build hash. The writer uses `appos-bundle-integrity\n` for compatibility. The reader also understands `alto-bundle-integrity\n`. Each prefix ends with one newline. Alto supports ECDSA P-384 with SHA-384 and Ed25519.
+Alto signs a fixed prefix followed by the 32 raw bytes of the build hash. There are two prefixes, `appos-bundle-integrity\n` and `alto-bundle-integrity\n`, each ending with one newline. **A reader must accept both.** Alto’s signers are moving from the first to the second, and bundles signed with the first stay valid for good. Alto supports ECDSA P-384 with SHA-384 and Ed25519.
 
 A reader checks the index and section hashes, checks every signature and verifies that a signer is authorized by the [app identity](#/spec/app-identity). It applies the release and update policy for that app. It also checks the encoded bytes of each response against its hash. A host reading the entire file can do this up front. A reader using ranges checks each response before use.
 
@@ -62,6 +62,6 @@ An unsigned bundle can carry the same integrity information. The surrounding web
 
 ## Startup and delivery
 
-The packer puts the start page, manifest and assets needed at startup early in the file. For a nested `/help/index.html` it also creates `/help` unless that path already exists. Files under `/__alto/` are [reserved for the runtime](#/spec/reserved-paths).
+The packer puts the start page, manifest and assets needed at startup early in the file. For a nested `/help/index.html` it also creates `/help` unless that path already exists. If the bundle has no file at `/about`, the sandbox serves `/about.html` there, though a `fetch` goes to a matching server route first. Files under `/__alto/` are [reserved for the runtime](#/spec/reserved-paths).
 
 The range reader starts with up to 64 KiB and can ask for more, up to 16 MiB, to read the head and find the manifest. Keep the entry page and manifest small. Serve the original bytes with [byte ranges and CORS](#/embed-an-app/serve-a-signed-bundle). Rewriting or compressing the bundle in transit can change the byte positions the index refers to.

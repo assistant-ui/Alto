@@ -7,7 +7,9 @@
 //
 // The fingerprint is wrangler's own bundle (a --dry-run, minus its source map and README), the static assets, the
 // config and wrangler's version. Each deploy stores it as the version's tag; the live version's tag is read back
-// over the API. Anything that can't be read (no token, a split deployment, an API error) deploys.
+// over the API. Anything that can't be read (no token, a split deployment, an API error) deploys. Only when the network
+// failed does `upload` write no plan and exit with NETWORK_EXIT, so deploy.mjs runs it again: what is live, and whether
+// this differs, isn't known then.
 // Comments are no part of it: the config is taken as it parses, and the bundle's code as esbuild prints it again
 // without them (the bundle names each file it is made of in one, and keeps those inside classes). So a file that moves,
 // or a comment that changes, deploys nothing. Only that second print decides it, never a search for what looks like a
@@ -31,6 +33,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { readJsonc } from "./deploy/jsonc.mjs";
+import { NETWORK_EXIT, NETWORK_SAID, networkFailed } from "./deploy/network.mjs";
 import { promote, uploadedVersion } from "./deploy/promote.mjs";
 
 const [configPath, mode = "deploy", planPath] = process.argv.slice(2);
@@ -39,8 +42,8 @@ if (!configPath || !["deploy", "upload", "promote"].includes(mode) || (mode !== 
   process.exit(2);
 }
 
-const wrangler = (args, env) => {
-  const r = spawnSync("wrangler", ["-c", configPath, "--env=", ...args], { stdio: "inherit", env: { ...process.env, ...env } });
+const wrangler = (args) => {
+  const r = spawnSync("wrangler", ["-c", configPath, "--env=", ...args], { stdio: "inherit" });
   return r.status ?? 1;
 };
 /** The same, without blocking: the live version is fetched while the dry run goes. */
@@ -62,7 +65,10 @@ async function api(path, init = {}, query = "") {
     headers: { authorization: `Bearer ${token}`, ...init.headers },
     signal: AbortSignal.timeout(init.method === "POST" ? 60_000 : 10_000),
   });
-  const body = await res.json().catch(() => ({}));
+  const body = await res.json().catch((e) => {
+    if (networkFailed(e)) throw e;
+    return {};
+  });
   if (!body.success) throw new Error(`${path}: ${res.status} ${JSON.stringify(body.errors ?? body)}`);
   return body.result;
 }
@@ -72,6 +78,13 @@ else {
   const plan = await upload();
   if (mode === "upload") writeFileSync(planPath, JSON.stringify(plan));
   else await promotePlan(plan);
+}
+
+/** Ends an `upload` the network stopped: `why` is said, and deploy.mjs tries again. By hand, the whole deploy follows as for any error. */
+function stopForNetwork(why) {
+  if (mode !== "upload") return;
+  console.log(`${rawConfig.name}: the network failed (${why}).`);
+  process.exit(NETWORK_EXIT);
 }
 
 /** What goes live, uploaded already when it can be: { action: "unchanged" | "version" | "deploy", fingerprint, … }. */
@@ -110,6 +123,7 @@ async function upload() {
   }
   const fingerprint = `${hash.digest("hex").slice(0, 16)}${configHash}`;
   const live = await livePromise;
+  if (live.network) stopForNetwork(live.error);
 
   if (live.tag === fingerprint) {
     console.log(`${rawConfig.name} is unchanged (${fingerprint}); not deploying.`);
@@ -127,6 +141,7 @@ async function upload() {
     console.log(`${rawConfig.name}: ${fingerprint} uploaded as version ${versionId}, not live yet (live ${live.tag}).`);
     return { action: "version", fingerprint, versionId };
   } catch (e) {
+    if (networkFailed(e)) stopForNetwork(e.message);
     console.log(`::warning::${rawConfig.name}: the code-only upload failed (${e.message}); the promote deploys it whole.`);
     return { action: "deploy", fingerprint };
   }
@@ -142,7 +157,7 @@ async function liveVersion() {
     const tag = (v) => v?.annotations?.["workers/tag"] ?? "untagged";
     return { tag: tag(version), bindings: version.resources?.bindings ?? [], newestTag: newest?.id === version.id ? tag(version) : tag(newest) };
   } catch (e) {
-    return { error: String(e) };
+    return { error: String(e), network: networkFailed(e) };
   }
 }
 
@@ -165,7 +180,15 @@ async function apiUpload(main, fingerprint, live) {
 
 function wranglerUpload(main, fingerprint, out) {
   const versionFile = join(out, "version.json");
-  const status = wrangler(["versions", "upload", main, "--no-bundle", "--tag", fingerprint, ...(sha ? ["--message", sha] : [])], { WRANGLER_OUTPUT_FILE_PATH: versionFile });
+  const args = ["-c", configPath, "--env=", "versions", "upload", main, "--no-bundle", "--tag", fingerprint, ...(sha ? ["--message", sha] : [])];
+  // Read here only for deploy.mjs: by hand wrangler keeps the terminal, where it may ask.
+  const read = mode === "upload";
+  const { status, stdout, stderr } = spawnSync("wrangler", args, { stdio: read ? ["inherit", "pipe", "pipe"] : "inherit", encoding: "utf8", maxBuffer: Infinity, env: { ...process.env, WRANGLER_OUTPUT_FILE_PATH: versionFile } });
+  if (read) {
+    process.stdout.write(stdout ?? "");
+    process.stderr.write(stderr ?? "");
+    if (status !== 0 && NETWORK_SAID.test(`${stdout}${stderr}`)) stopForNetwork("wrangler said so");
+  }
   if (status !== 0 || !existsSync(versionFile)) throw new Error(`wrangler versions upload: exit ${status}`);
   return uploadedVersion(versionFile);
 }

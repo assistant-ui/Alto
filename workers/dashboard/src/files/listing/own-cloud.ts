@@ -1,7 +1,11 @@
-import type { HostFile } from "../../runtime/live-workers/hosts";
+import { liveWorkerHosts, type HostFile, type LiveWorkerEntry } from "../../runtime/live-workers/hosts";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
-import { type CloudFolder, type CloudTrashed, type Enough, cloudFile, cloudFolders, cloudTree } from "./cloud-tree";
-import { loadAccount } from "../../account/session";
+import { type CloudFolder, type CloudTrashed, type Enough, cloudAppFiles, cloudFile, cloudFolders, cloudTree } from "./cloud-tree";
+import { loadAccount, personChanges } from "../../account/session";
+import type { BackendApp } from "../../runtime/backend/app";
+import { listingCurrent } from "../../runtime/live-workers/cache";
+import { asTheyCome } from "./partial-results";
+import { cloudWorkers, liveWorkersByHost } from "../../runtime/live-workers/listing";
 
 async function ownListing<T>(load: (user: string) => Promise<T>) {
   const acct = await loadAccount().catch(() => ({ status: "unavailable" as const, unreachable: true }));
@@ -42,13 +46,77 @@ export async function ownCloudTree(enough: Enough): Promise<{
 }> {
   const { signedIn, unread, value } = await ownListing((user) => cloudTree(user, enough));
   const { files = [], folders = [], trash = [] } = value ?? {};
+  return { signedIn, unread, files, folders, trash, ...placement(files, folders) };
+}
+
+function placement(files: HostFile[], folders: CloudFolder[]) {
   return {
-    signedIn,
-    unread,
-    files,
-    folders,
-    trash,
     named: new Map(files.map((f) => [f.id, { title: f.title, folder: f.folder, path: f.path, ...(f.draft ? { draft: true as const } : {}), ...(f.link ? { link: true as const } : {}), ...(f.named ? { named: true as const } : {}) }])),
     hostFolders: hostFolders(folders),
   };
+}
+
+/** The file list and its placement must belong to the same person and survive the same writes. */
+async function ownCloudApp(app: BackendApp, changes: number) {
+  const { signedIn, unread, value } = await ownListing(async (user) => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const current = listingCurrent(user, app.did);
+      if (changes !== personChanges() || !current()) return;
+      // The app can still list its files for Open without their names, folders or draft marks.
+      const tree = await cloudAppFiles(user, app.did).catch(() => undefined);
+      if (!current()) continue;
+      const entries = await cloudWorkers(app, user, tree?.actors);
+      if (!current()) continue;
+      return { entries, current, tree: tree && { signedIn: true, folders: tree.folders, ...placement(tree.files, tree.folders) } };
+    }
+  });
+  if (signedIn || unread) return value;
+  return { entries: [], current: () => true, tree: { signedIn: false, folders: [], ...placement([], []) } };
+}
+
+type CloudApp = Awaited<ReturnType<typeof ownCloudApp>>;
+
+export interface AppListing {
+  hosts: string[];
+  answered: ReadonlyMap<string, LiveWorkerEntry[] | undefined>;
+  /** May be unread even when the app itself answered. */
+  tree: NonNullable<CloudApp>["tree"];
+}
+
+/** The picker and the app see the same hosts. A missing key is still loading, an undefined answer is unread. */
+export async function appListing(app: BackendApp, got?: (part: AppListing) => void): Promise<AppListing> {
+  const lists = liveWorkersByHost(app, liveWorkerHosts().map((h) => h.id));
+  const hosts = [CLOUD, ...lists.map((l) => l.host)];
+  const answered = new Map<string, LiveWorkerEntry[] | undefined>();
+  const changes = personChanges();
+  let cloud: CloudApp;
+  const read = async () => {
+    cloud = await ownCloudApp(app, changes);
+    answered.set(CLOUD, cloud?.entries);
+  };
+  const now = () => ({ hosts, answered: new Map(answered), tree: cloud?.tree });
+  const stale = () => cloud && !cloud.current();
+  let again: Promise<void> | undefined;
+  const tell = got && (() => {
+    if (stale()) {
+      // A write overtook the cloud's answer: it is asked again beside the other hosts, and its files stay as they were
+      // meanwhile, unless they are another person's.
+      if (changes !== personChanges()) {
+        cloud = undefined;
+        answered.delete(CLOUD);
+      }
+      again ??= read().then(() => {
+        again = undefined;
+        got(now());
+      });
+    }
+    got(now());
+  });
+  await asTheyCome([
+    read(),
+    ...lists.map((l) => l.entries.then((entries) => void answered.set(l.host, entries))),
+  ], tell);
+  await again;
+  if (stale()) await read();
+  return now();
 }

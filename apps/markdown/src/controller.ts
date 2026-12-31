@@ -1,14 +1,17 @@
-// Document controller: module-level draft state, debounced save/retry loop, conflict handling,
+// Document controller: module-level draft state, debounced save/retry loop,
 // cross-tab sync, import placement, and host/link lifecycle for Markdown.
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { copyText } from "alto-ui";
-import { changedLines, layDocument } from "alto-ui/lay";
-import { onPageAway, onSaveKey } from "alto-ui/on-page-away";
-import { kept, rebase } from "alto-ui/rebase";
+import { errorText } from "alto-ui/error-text";
+import { textOf } from "alto-ui/file-text";
+import { heardWaiting, typedWaiting, type Waiting } from "alto-ui/lay";
+import { onPageAway, onSaveKey, onSignedIn, settled } from "alto-ui/on-page-away";
+import { BOX, ownUndo } from "alto-ui/own-undo";
+import { kept } from "alto-ui/rebase";
 import { currentFile } from "../../shared/open-file";
-import { createHostDoc, HELD } from "./host-doc";
+import { titleOf } from "../shared/title";
+import { createHostDoc, lineEnds } from "./host-doc";
 import { createLinkedDoc } from "./linked-doc";
-import { titleOf } from "./render";
 import { channel, loadDoc, saveDoc } from "./store";
 
 const SAVE_MS = 400;
@@ -16,6 +19,8 @@ const SAVE_MS = 400;
 const DEVICE_SAVE_MS = 30;
 /** A save that failed (no space left, offline, say) is tried again this much later, or at once by Save. */
 const RETRY_MS = 5000;
+/** What a document on a host holds, in UTF-8 (the backend's MAX_BYTES): an import fits there once it moves. */
+const MAX_BYTES = 900 * 1024;
 
 let id = "dev";
 let text = "";
@@ -30,17 +35,19 @@ let retryTimer: ReturnType<typeof setTimeout> | undefined;
 const waits = () => !!(saveTimer || retryTimer);
 const retryIn = (ms: number) => void (retryTimer ??= setTimeout(() => void flush(), ms));
 /** Whether anything here isn't yet where the document is kept: the page then never says that it's saved, nor lets Alto restart it. */
-const unsent = () => (linked.live ? linked.unsent() : waits() || !!writes || unstored || host.held);
+const unsent = () => (linked.live ? linked.unsent() : waits() || !!writes.size || unstored);
 let statusTimer: ReturnType<typeof setTimeout> | undefined;
 let lastTitle: string | undefined;
 /** Writes on their way (flush). */
-let writes = 0;
+const writes = new Set<Promise<boolean>>();
 /** The text couldn't be stored, or its host refused it: only this page has it. */
 let unstored = false;
 /** Why the file refused the text, in its words, until a save goes through: only this page has the last changes, and it says so over the document. */
 let refusal = "";
 /** The last try failed for a while, and goes again by itself. */
 let retrying = false;
+/** Why the last file wasn't imported, or those dropped with it, until it is closed or another is read. */
+let unread: { title: string; why: string } | undefined;
 /** False for a viewer of a file on a host (Page says, following role changes): the text is theirs to read only. */
 let writable = true;
 /** Looks again for what this device keeps for the file (Markdown). */
@@ -51,22 +58,19 @@ let ready: Promise<void> = Promise.resolve();
 
 /** True when Alto didn't say which file this is: the page opens none (and writes none) until it asks again. */
 let failed = false;
-/**
- * The text box's generation. A text box holds its own undo steps, which someone else's text would leave stale (Undo then
- * Redo replayed them over it), so their text comes in a fresh one: `carry`, where the last one was.
- */
-let box = 0;
-let carry: { range: [number, number]; scroll: number; focused: boolean } | undefined;
-/** While an input method composes in the text box, and until its last input is heard (setComposing): a fresh one would end the composition. */
+/** Undo in the text box is the page's (alto-ui/own-undo): it takes back this person's words alone, and none that are stale. */
+let undo: ReturnType<typeof ownUndo<HTMLTextAreaElement>> | undefined;
+/** What the text box was last known to hold: `text` may be newer, an import say. */
+let boxed = "";
+/** While an input method composes in the text box, and until its last input is heard (setComposing): another text in it would end the composition. */
 let composing = false;
 let composed: ReturnType<typeof setTimeout> | undefined;
-/** Each composition input uses the same two texts. Reusing the merged result would keep every intermediate syllable. */
-let behind: { over: string; theirs: string; box: string; head: number; tail: number } | undefined;
+let behind: Waiting | undefined;
 /** What the page shows. A new object on every change, which redraws it. */
-let view = { text, editing, started, message, failed, box, worker: undefined as LiveWorker | undefined, linked: false, refusal, retrying };
+let view = { text, editing, started, message, failed, worker: undefined as LiveWorker | undefined, linked: false, refusal, retrying, unread };
 const redraws = new Set<() => void>();
 function redraw() {
-  view = { text, editing, started, message, failed, box, worker: host.worker, linked: !!linked.live, refusal, retrying };
+  view = { text, editing, started, message, failed, worker: host.worker, linked: !!linked.live, refusal, retrying, unread };
   for (const r of redraws) r();
 }
 
@@ -86,58 +90,36 @@ function nameFile() {
   }
 }
 
-/**
- * Puts the document's text in the text box, the selection kept on the text it was on. `fresh`: in a new text box (the
- * next redraw makes it), without the old one's undo steps.
- */
-function showInEditor(el: HTMLTextAreaElement, fresh = false) {
+/** Puts the document's text in the text box, the selection kept on the text it was on. */
+function showInEditor(el: HTMLTextAreaElement) {
+  const waited = behind;
   behind = undefined;
-  const was = el.value;
+  const was = (boxed = el.value);
   if (was === text) return;
   const { selectionStart, selectionEnd } = el;
-  const range = kept(was, text, selectionStart, selectionEnd);
-  const focused = document.activeElement === el;
-  if (fresh) {
-    box++;
-    // The selected text changed under it: typing goes nowhere until the person picks again.
-    carry = { range: range ?? [selectionStart, selectionStart], scroll: el.scrollTop, focused: focused && !!range };
-  } else {
-    el.value = text;
-    el.setSelectionRange(...(range ?? [selectionStart, selectionStart]));
-    if (!range && focused) el.blur();
-  }
+  const range: [number, number] | undefined =
+    waited && selectionStart === selectionEnd ? [waited.move(selectionStart), waited.move(selectionStart)] : kept(was, text, selectionStart, selectionEnd);
+  const { scrollTop } = el;
+  el.value = text;
+  boxed = el.value;
+  undo?.heard();
+  el.setSelectionRange(...(range ?? [selectionStart, selectionStart]));
+  el.scrollTop = scrollTop;
+  // The selected text changed under it: typing goes nowhere until the person picks again.
+  if (!range && document.activeElement === el) el.blur();
   if (!range) say("Someone else changed the text you had selected. Select it again.", 6000);
-}
-
-const composedPart = (b: NonNullable<typeof behind>) => b.box.slice(b.head, b.box.length - b.tail);
-const laid = (b: NonNullable<typeof behind>) => layDocument(b.over, composedPart(b), b.theirs);
-
-/** What the text box waits with (behind) once someone else made `base` into `theirs`. */
-function waiting(base: string, theirs: string, box: string): NonNullable<typeof behind> {
-  if (!behind) return { over: base, theirs, box, head: 0, tail: 0 };
-  // Theirs may have a step of the syllable by now, saved from here: it is taken out again, or the next one would come beside it.
-  const without = rebase(base, behind.theirs, theirs);
-  if (!without.lost) {
-    const same = { ...behind, theirs: without.text };
-    if (laid(same) === text) return same;
-  }
-  // They changed or moved that step too. Where its line can be found still, the typing goes on in it there.
-  const part = composedPart(behind);
-  const [start, end] = changedLines(behind.over, part);
-  const line = part.slice(start, end);
-  if (line.trim() && !behind.theirs.includes(line) && text.includes(line)) return { over: line, theirs: text, box, head: behind.head + start, tail: behind.tail + part.length - end };
-  return { over: box, theirs: text, box, head: 0, tail: 0 };
 }
 
 /** `next` is the document's text now: what was typed here over `base`, laid over `theirs`. */
 function applyText(next: string, base = text, theirs = next) {
   const box = behind?.box ?? text;
+  const was = text;
   text = next;
   if (editing && editor) {
     if (composing) {
-      behind = waiting(base, theirs, box);
-      text = laid(behind);
-    } else showInEditor(editor, true);
+      behind = heardWaiting(behind, box, was, next, base, theirs);
+      text = behind.text;
+    } else showInEditor(editor);
   }
   nameFile();
   redraw();
@@ -188,21 +170,16 @@ const linked = createLinkedDoc(
 /** Saves what is waiting to be saved; `now`: saves the text whether or not a save waits. True once the text is saved. */
 async function flush(now = false): Promise<boolean> {
   hearLast();
-  if (host.held) {
-    clearTimeout(saveTimer);
-    clearTimeout(retryTimer);
-    saveTimer = retryTimer = undefined;
-    return say(HELD, 0), false;
-  }
   if (!waits() && !now) return true;
   clearTimeout(saveTimer);
   clearTimeout(retryTimer);
   saveTimer = retryTimer = undefined;
-  writes++;
+  const writing = write();
+  writes.add(writing);
   try {
-    return await write();
+    return await writing;
   } finally {
-    writes--;
+    writes.delete(writing);
   }
 }
 
@@ -233,12 +210,13 @@ async function write(): Promise<boolean> {
 
 /** The last of a composition may be in the text box before its input event comes: a save, or the text box closing, takes it too. */
 function hearLast() {
-  if (composing && editor && editor.value !== (behind?.box ?? text)) typed(editor.value);
+  if (composing && editor && editor.value !== boxed) typed(editor.value);
 }
 
 export function typed(value: string) {
-  if (behind) behind.box = value;
-  text = behind ? laid(behind) : value;
+  boxed = value;
+  if (behind) behind = typedWaiting({ ...behind, text }, value);
+  text = behind?.text ?? value;
   // Only here: neither in a file on a host nor in the cloud on a link of its own, or not yet.
   if (!host.worker && !linked.reached()) {
     saveTimer ??= setTimeout(() => void flush(), DEVICE_SAVE_MS);
@@ -259,13 +237,15 @@ async function place(incoming: string) {
     ),
     linked.waiting.then(() => started),
   ]);
+  // The text box may have more than was heard of.
+  hearLast();
   if (read && linked.known && writable && !text.trim()) {
     text = incoming;
-    // Shown at once: typed into the empty box while the cloud answers, it would be gone again.
-    if (linked.live) setEditing(false);
+    // Shown at once: typed into the empty box while the save is answered, it would be gone again.
+    editing = false;
+    redraw();
     await flush(true);
     nameFile();
-    setEditing(false);
     return;
   }
   try {
@@ -281,10 +261,22 @@ async function place(incoming: string) {
 const noNew = (e: unknown) =>
   say(e instanceof CloudError && e.code !== "no-shell" ? `No new document could be made. ${e.message}` : "Open Markdown from Alto to make new documents.", 4000);
 
-export async function importFile(file: File) {
-  // What a document on a host holds (the backend's MAX_BYTES), so it fits there once it moves.
-  if (file.size > 900 * 1024) return say("That file is over 900 KB.");
-  await place(await file.text());
+export const setUnread = (why: string, title = "Nothing was imported") => ((unread = why ? { title, why } : undefined), redraw());
+
+/** `more`: others were dropped with it, and aren't imported. */
+export async function importFile(file: File, more = false) {
+  const tooBig = `${file.name} has more text than the ${MAX_BYTES / 1024} KB a document holds.`;
+  // Not worth reading: UTF-16, its mark aside, takes at most twice the bytes of UTF-8.
+  if (file.size > 2 * MAX_BYTES + 2) return setUnread(tooBig);
+  let incoming: string;
+  try {
+    incoming = lineEnds(await textOf(file));
+  } catch (e) {
+    return setUnread(errorText(e));
+  }
+  if (new TextEncoder().encode(incoming).length > MAX_BYTES) return setUnread(tooBig);
+  setUnread(more ? `What you dropped with ${file.name} wasn't imported.` : "", "Files are imported one at a time");
+  await place(incoming);
 }
 
 export async function newDocument() {
@@ -315,16 +307,15 @@ export function toggleEditing() {
 }
 
 function needsSave(): boolean {
-  return host.held || waits() || (!!linked.live && unsent()) || host.hasUnsaved();
+  return waits() || (!!linked.live && unsent()) || host.hasUnsaved();
 }
 
 function forceSave(): Promise<boolean> {
-  // Held: the person chose their version over the lines someone else changed.
-  host.clearHeld();
   return flush(true);
 }
 
 onSaveKey(needsSave, forceSave);
+onSignedIn(() => void (unstored && flush(true)));
 onPageAway(flush, () => {
   // What isn't kept on this device yet, or only on its way there.
   const here = !host.worker && started && (linked.copying || unsent());
@@ -335,7 +326,7 @@ onPageAway(flush, () => {
 });
 // Alto wants to restart the page: what is typed is saved first.
 alto.onRestart(async () => {
-  await flush();
+  await Promise.all([flush(), settled(Promise.allSettled(writes))]);
   return !unsent();
 });
 
@@ -400,7 +391,7 @@ export function setComposing(on: boolean) {
     hearLast();
     composing = false;
     if (!behind || !editor) return;
-    showInEditor(editor, true);
+    showInEditor(editor);
     redraw();
   });
 }
@@ -413,10 +404,7 @@ export const editorRef = (el: HTMLTextAreaElement | null) => {
   composing = false;
   behind = undefined;
   if (!el) return;
-  const was = carry;
-  carry = undefined;
-  if (!was) return el.focus();
-  el.setSelectionRange(...was.range);
-  el.scrollTop = was.scroll;
-  if (was.focused) el.focus({ preventScroll: true });
+  boxed = el.value;
+  undo = ownUndo(el, BOX);
+  el.focus();
 };

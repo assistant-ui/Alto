@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../components/icon";
 import { Skeleton, SkeletonReveal } from "../../components/skeleton-reveal";
-import { type AppSummary, type InstalledApp } from "../records/model";
+import type { InstalledApp } from "../records/model";
 import { builtListing } from "../bundles/contents";
 import { backendApp } from "../../runtime/backend/app";
 import { mcpListing } from "../../runtime/live-workers/mcp";
@@ -43,7 +43,7 @@ type Listing = McpListing | { error: string };
  * (tools/list, events/list): the server itself is the truth. Only with no such file, or when it can't answer, is the
  * build's own listing shown (alto.mcpListing), which starts nothing. Read-only: nothing is called.
  */
-export function Tools({ app, full, files }: { app: AppSummary; full: InstalledApp; files: HomeFile[] }) {
+export function Tools({ name, full, files }: { name: string; full: InstalledApp; files: HomeFile[] }) {
   const alone = useContext(InPanel);
   const part = useRef<HTMLDivElement>(null);
   const seen = useSeen(part);
@@ -95,13 +95,13 @@ export function Tools({ app, full, files }: { app: AppSummary; full: InstalledAp
       {failed && (
         <p className={aboutProblem} role="alert">
           Couldn't read {file!.title}'s tools: {listing.error}
-          {built && ` What ${app.name}'s build lists:`}
+          {built && ` What ${name}'s build lists:`}
         </p>
       )}
       {!file && built === null ? (
         <section>
           {!alone && <h4>Tools</h4>}
-          <p className={aboutRow}>Each of {app.name}'s files serves tools and events to agents. Make a file to see them.</p>
+          <p className={aboutRow}>Each of {name}'s files serves tools and events to agents. Make a file to see them.</p>
         </section>
       ) : (
         <SkeletonReveal

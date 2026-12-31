@@ -1,0 +1,2 @@
+/** What Browse's Info panel opens for what an app may use, before what is to be done, a colon and the app's key: "read", "brief" (the same, without what AI spent, which the account is asked for each time), "off=" or "ask=" and a capability, or "limit=" and dollars a day for AI, "none" for no limit. Nothing here allows one: that yes is given in Alto's own prompt or Settings, never through an app's page. `permissions` in alto.files.all() says this shell has it. */
+export const PERMISSIONS = "permissions:";

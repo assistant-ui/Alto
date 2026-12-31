@@ -1,4 +1,5 @@
 import type { GuestClaim, GuestClaimed, GuestDelete, GuestDrafts } from "../../../../../packages/protocol/src/guest-calls";
+import { takenBack } from "../../platform/cloud/answer-limit";
 import { CloudError, cloudJson, readSoon } from "../../platform/cloud/request";
 import type { AccountUser } from "../../account/session";
 
@@ -19,13 +20,14 @@ export async function claimDrafts(user: AccountUser, ids: readonly string[]): Pr
     return moved.length;
   } catch (e) {
     if (e instanceof CloudError && e.code === "guest-claimed") await lists.draftsLeft(ids);
-    throw e;
+    // No answer in time, or none at all: the browser's own words for it differ.
+    throw !(e instanceof TypeError) && (e as Error).name !== "TimeoutError" ? e : new CloudError("unreachable", "The Alto cloud didn't answer. Try again.");
   }
 }
 
 /** Deletes these drafts for good, signed in or not. */
 export async function deleteDrafts(ids: readonly string[]): Promise<void> {
-  await cloudJson("/guest/delete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: [...ids] } satisfies GuestDelete) });
+  await takenBack("The Alto cloud", async () => void (await cloudJson("/guest/delete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: [...ids] } satisfies GuestDelete) })), ids.length > 1 ? "these drafts may still be there" : "this draft may still be there");
   await (await import("./local-drafts")).draftsLeft(ids);
 }
 

@@ -20,8 +20,8 @@ export const isName = (typed: string) => !/^\s|\n|\s\s/.test(typed) && typed.len
 
 /** A key pressed while a menu is open over a field that keeps the focus. Whether it was the menu's. `onTab`: Tab goes through its tabs. */
 export function menuKey<T>(e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "target" | "preventDefault" | "stopPropagation">, { rows, at, onAt, onPick, onTab, onClose }: { rows: T[]; at: number; onAt: (row: number) => void; onPick: (row: T) => void; onTab?: (by: number) => void; onClose: () => void }): boolean {
-  if (e.metaKey || e.ctrlKey || e.altKey) return false;
-  if (onTab && e.key === "Tab" && !composing(e)) return onTab(e.shiftKey ? -1 : 1), true;
+  if (e.metaKey || e.ctrlKey || e.altKey || composing(e)) return false;
+  if (onTab && e.key === "Tab") return onTab(e.shiftKey ? -1 : 1), true;
   if (escapes(e)) return onClose(), true;
   if (!rows.length) return false;
   if (e.key === "ArrowDown") onAt((at + 1) % rows.length);
@@ -99,7 +99,9 @@ type Field = HTMLElement & Pick<HTMLTextAreaElement, "value" | "selectionStart" 
 /**
  * The "@" of a text field whose `words` the app keeps: one typed after a space or at the start opens the menu, and so does
  * a button with `data-plus`, which puts one there (`toggle`) and takes it out again where nothing comes of it. `query`: what is
- * typed after it, undefined while the menu is closed.
+ * typed after it, undefined once the "@" is over. While nothing has that name the menu is only hidden: "ㅎ" is on its way to
+ * "회의", and Safari may not say that it is being composed. `offered`: the menu has something to show, or waits for it. Without,
+ * another "@" takes over.
  */
 export function useAt(field: RefObject<Field | null>, words: string, onWords: (words: string) => void) {
   const [caret, setCaret] = useState(0);
@@ -134,9 +136,16 @@ export function useAt(field: RefObject<Field | null>, words: string, onWords: (w
   useEffect(() => {
     if (!sign) return;
     const away = (e: PointerEvent) => e.target !== field.current && !(e.target as Element).closest(".slash, [data-plus]") && closing.current();
+    // Esc ends a hidden one too, once the key has done what else it does there.
+    const esc = (e: KeyboardEvent) => e.target === field.current && escapes(e) && setTimeout(() => closing.current());
     addEventListener("pointerdown", away, true);
+    addEventListener("keydown", esc, true);
     addEventListener("resize", redraw);
-    return () => (removeEventListener("pointerdown", away, true), removeEventListener("resize", redraw));
+    return () => {
+      removeEventListener("pointerdown", away, true);
+      removeEventListener("keydown", esc, true);
+      removeEventListener("resize", redraw);
+    };
   }, [!sign]);
   return {
     query,
@@ -146,8 +155,8 @@ export function useAt(field: RefObject<Field | null>, words: string, onWords: (w
     byButton: !!sign?.put,
     put,
     close,
-    toggle: () => {
-      if (sign) return close();
+    toggle: (offered: boolean) => {
+      if (sign && offered) return close();
       const to = Math.min(caret, words.length);
       // Apart from the word before it: what is named within a word is no tag.
       const gap = to && !/\s/.test(words[to - 1]!) ? " " : "";
@@ -159,11 +168,11 @@ export function useAt(field: RefObject<Field | null>, words: string, onWords: (w
       if (matchMedia("(pointer: fine)").matches) field.current!.focus();
     },
     /** The field's new words, as they are typed. */
-    typed: ({ value, selectionStart: to }: Field) => {
+    typed: ({ value, selectionStart: to }: Field, offered: boolean) => {
       moved.current = undefined;
       onWords(value);
       setCaret(to);
-      if (!sign && value.length === words.length + 1 && value[to - 1] === "@" && (to < 2 || /\s/.test(value[to - 2]!))) setSign({ from: to - 1 });
+      if (!(sign && offered) && value.length === words.length + 1 && value[to - 1] === "@" && (to < 2 || /\s/.test(value[to - 2]!))) setSign({ from: to - 1 });
     },
     selected: (el: Field) => {
       const to = moved.current;

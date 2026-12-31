@@ -11,7 +11,7 @@
 // sign-in, and memberNow checks the email again against today's extra members. It is never shown, sent, or reached
 // from a handle. Pure over a Durable Object's SQL (one Directory for the host, directory.ts).
 import type { Sql } from "../../files/drive/tree";
-import { HANDLE_RE, HandleError, RESERVED, cleanHandle } from "../../../../packages/protocol/src/handles";
+import { HANDLE_RE, HandleError, RESERVED, cleanHandle, likeAnId } from "../../../../packages/protocol/src/handles";
 import { isKeptBack, namesOf, plainName } from "./public-names";
 import { isConfirmed, isMember } from "../../../dashboard/store";
 import { sha256Sync } from "../../../../packages/app-bundle/src/swbn/sha256";
@@ -132,6 +132,18 @@ export class Directory {
     return extraMembers === null || this.memberNow(user, extraMembers) ? "member" : "not-member";
   }
 
+  /** How many people have a handle, how many of their ids have a "_", and how many handles, held now or before, have the form of an id (likeAnId). Numbers only. */
+  forms(): { people: number; underscoreIds: number; likeIds: number; likeIdsBefore: number } {
+    const n = (sql: string) => this.sql.exec(sql).toArray()[0]!.n as number;
+    const like = `length(handle) = 32 AND handle NOT LIKE '%-%'`;
+    return {
+      people: n(`SELECT COUNT(*) AS n FROM handles`),
+      underscoreIds: n(`SELECT COUNT(*) AS n FROM handles WHERE instr(user, '_') > 0`),
+      likeIds: n(`SELECT COUNT(*) AS n FROM handles WHERE ${like}`),
+      likeIdsBefore: n(`SELECT COUNT(*) AS n FROM released WHERE ${like}`),
+    };
+  }
+
   /** Everyone with a handle, by id, past `after`. */
   people(after: string, limit: number): string[] {
     return this.sql.exec(`SELECT user FROM handles WHERE user > ? ORDER BY user LIMIT ?`, after, limit).toArray().map((r) => r.user as string);
@@ -241,13 +253,16 @@ export class Directory {
 
   /**
    * Changes the person's handle, at most once in RENAME_MS. Refused when someone else has it or ever had it, and when it
-   * isn't theirs to take (#notTheirs). The old one stays theirs, to take back too. Someone whose handle is itself kept
-   * back, from before it was, may always change it.
+   * isn't theirs to take (#notTheirs). The old one stays theirs, to take back too: but not one of 32 letters and digits
+   * in a row, which nobody gets any more, themselves included. Someone whose handle is itself kept back, from before it
+   * was, may always change it.
    */
   set(user: string, raw: unknown, now: number): string {
     const h = cleanHandle(raw);
     const holder = this.userOf(h);
     if (holder === user) return h;
+    // Nobody takes one in the form of an id anew; whoever has one keeps it.
+    if (likeAnId(h)) throw new HandleError("A handle can't be 32 letters and digits in a row. Add a dash, or pick another.", "bad-handle");
     if (this.#notTheirs(h, user)) throw new HandleError(`@${h} is kept back, as it could be taken for a company, for Alto or for its team. Pick another.`, "reserved", 409);
     if (holder || this.#isGone(h) || (this.#retiredBy(h) ?? user) !== user) throw new HandleError(`@${h} is taken.`, "handle-taken", 409);
     const old = this.handleOf(user);

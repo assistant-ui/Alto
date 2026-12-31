@@ -1,24 +1,32 @@
+import { withoutBom } from "../../shared/bom";
 import { MAX, type Block } from "../shared/doc";
 
 const HEADINGS = { "#": "h1", "##": "h2", "###": "h3" } as const;
+const BLANK_LINE = /^[ \t]*$/;
 
 /**
  * The blocks of a pasted Markdown list, with the heading over it if it has one. Only where all of the text is that, so
  * nothing of it goes. `above`: the type of the block it is pasted under.
  */
 export function pasteList(text: string, above?: Block["type"]): Block[] | undefined {
-  const items = text.split(/\r\n?|[\n\u2028\u2029]/, MAX.blocks + 2);
-  const heading = /^(#{1,3}) (.*\S.*)$/.exec(items[0]!);
+  // A list cut off here is still over the limit without the blank lines that go below.
+  const items = withoutBom(text).split(/\r\n?|[\n\u2028\u2029]/, MAX.blocks + 3);
+  const heading = /^(#{1,3})[ \t]+(.*)$/.exec(items[0]!);
   if (heading) {
+    const closing = /(?:^|[ \t])#+[ \t]*$/.exec(heading[2]!);
+    if (closing) heading[2] = heading[2]!.slice(0, closing.index).trimEnd();
+    if (!heading[2]?.trim()) return;
     items.shift();
-    if (items[0] === "") items.shift();
+    if (items[0]?.match(BLANK_LINE)) items.shift();
   }
+  // The line break that ends the last line is no blank line.
   if (items.at(-1) === "") items.pop();
+  if (items.at(-1)?.match(BLANK_LINE)) items.pop();
   if (!items.length) return;
 
   const list: Block[] = [];
   for (const line of items) {
-    const match = /^(?:-[ \t](?:\[([ xX])\][ \t])?|(\d+)\.[ \t])(.*)$/.exec(line);
+    const match = /^(?:-(?:[ \t]{1,4}\[([ \txX])\])?|(\d+)\.)[ \t](.*)$/.exec(line);
     if (!match) return;
     const [, check, number, words] = match;
     if (!words?.trim()) return;

@@ -18,7 +18,7 @@
  * A local development board (`board dev-server`) takes no sign-in: the entry names the member to act as.
  *
  * One module for every CLI that signs in with an Alto host: this one, the harvest CLI and the Board
- * CLI (assistant-ui/board, whose copy its `pnpm sync:alto` makes from here). Change it here. It needs
+ * CLI (assistant-ui/inbox, whose copy its `pnpm sync:alto` makes from here). Change it here. It needs
  * nothing of its CLI but the config's folder, its JSON files and a board's entry (`configDir`, `readJson`, `writeJson`,
  * `BoardEntry`).
  */
@@ -27,6 +27,7 @@ import { dirname, join } from "node:path";
 import { cli, defaultCredentialsFile } from "aui-auth/cli";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import { edition } from "./edition.ts";
+import { shellWord } from "./shell.ts";
 
 const REFRESH_BEFORE_MS = 5 * 60_000;
 const CLI_PATH = "/api/cloud/cli/";
@@ -302,12 +303,18 @@ export async function signIn(url: string, say: (line: string) => void): Promise<
 
 /**
  * What to sign in at for a URL (`board login <it>`): its host, where one sign-in serves every app (a host that names
- * another provider) or for the Board; else, on a personal host, the URL itself, whose app the sign-in is for.
+ * another provider) or for the Board; else, on a personal host, the CLI URL of the app the sign-in is for.
  */
 export function signInAt(url: string): string {
   const host = hostOf(url);
-  return (hostIssuer(host) ?? host) !== host || appIn(url) === BOARD_APP ? host : url;
+  return (hostIssuer(host) ?? host) !== host || appIn(url) === BOARD_APP ? host : appAt(host, appIn(url));
 }
+
+/** An app's CLI URL on a host, with no file: what a sign-in for that app alone is named by. */
+const appAt = (host: string, app: string) => `${host}${CLI_PATH}app/${encodeURIComponent(app)}`;
+
+/** The command that signs in at an address (`signInAt`, or a host): every message that says to sign in names it through this. */
+export const loginCommand = (at: string): string => `${edition.cli} login ${shellWord(at)}`;
 
 /**
  * Every sign-in kept on this machine, as `signInAt` names it: each host this CLI has looked up (hosts.json) whose login
@@ -329,7 +336,7 @@ export function signIns(): string[] {
       }
       if (!key.startsWith(`${own}did:`) || !key.endsWith(".json")) continue;
       const app = key.slice(own.length, -".json".length);
-      found.add(app === BOARD_APP ? host : `${host}${CLI_PATH}app/${encodeURIComponent(app)}`);
+      found.add(app === BOARD_APP ? host : appAt(host, app));
     }
   }
   return [...found];
@@ -337,39 +344,56 @@ export function signIns(): string[] {
 
 /** Renewals under way at once share this: the first takes the signals, the last gives them back. */
 let running = 0;
-let held: NodeJS.Signals[] = [];
 let caught: NodeJS.Signals | undefined;
-const hold = (signal: NodeJS.Signals) => void (caught ??= signal);
+/**
+ * A signal that comes while a renewal runs, one listener each. It runs before the command's own listeners, so it counts
+ * them as they are when the signal arrives: with none beside it the signal would have ended the process, and is kept for
+ * the renewal's end. A command's own listener may be gone by its second Ctrl-C (`process.once`), so this never goes by
+ * who listened when the renewal started.
+ */
+const HOLDS = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((signal) => ({ signal, hold: () => void (process.listenerCount(signal) === 1 && (caught ??= signal)) }));
 
 /**
  * Runs a renewal to the end even if the process is asked to stop meanwhile: a refresh token spent at accounts but not
- * yet saved here would come back later, after the grace, and end every login the person has with the host. The signal
- * is delivered once the new tokens are on disk.
+ * yet saved here would come back later, after the grace, and end every login the person has with the host. A signal
+ * nobody else took is delivered once the new tokens are on disk.
  */
 export async function unstoppable<T>(work: () => Promise<T>): Promise<T> {
   if (!running++) {
     caught = undefined;
-    held = (["SIGINT", "SIGTERM", "SIGHUP"] as const).filter((signal) => process.listenerCount(signal) === 0);
-    for (const signal of held) process.on(signal, hold);
+    for (const { signal, hold } of HOLDS) process.prependListener(signal, hold);
   }
   try {
     return await work();
   } finally {
     if (!--running) {
-      for (const signal of held) process.off(signal, hold);
+      for (const { signal, hold } of HOLDS) process.off(signal, hold);
       if (caught) process.kill(process.pid, caught);
     }
   }
 }
 
 export class SignedOut extends Error {
-  constructor(host?: string, message = host ? `Not signed in to ${host}. Run: ${edition.cli} login ${host}` : `Not signed in. Run: ${edition.cli} login`) {
+  readonly signInAt?: string;
+  constructor(
+    at?: string,
+    message = at
+      ? `Not signed in to ${at}. Run: ${loginCommand(at)}`
+      : `Not signed in. Run: ${edition.cli} login`,
+  ) {
     super(message);
+    this.signInAt = at;
   }
 }
 
+function refusedSignIn(url: string, reason: string): SignedOut {
+  const at = signInAt(url);
+  return new SignedOut(at, `${reason} ${loginCommand(at)}`);
+}
+
 /** Signed out because the host refused to renew the login just now. */
-const ended = (url: string) => new SignedOut(hostOf(url), `${hostOf(url)} ended this sign-in: it refused to renew it. Sign in again: ${edition.cli} login ${signInAt(url)}`);
+const ended = (url: string) =>
+  refusedSignIn(url, `${hostOf(url)} ended this sign-in: it refused to renew it. Sign in again:`);
 
 /**
  * The headers that carry the device login (`auth`) on one request, `method` to `to`, renewed when due: `DPoP` and a
@@ -397,10 +421,10 @@ export async function bearer(entry: BoardEntry, fetcher: typeof fetch = fetch, s
     headers: { ...(await deviceHeaders(entry.url, "POST", route, fetcher, sleep)), "content-type": "application/json" },
     body: JSON.stringify({ url: entry.url }),
   });
-  if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: ${edition.cli} login ${signInAt(entry.url)}`);
+  if (response.status === 401) throw refusedSignIn(entry.url, `${host} refused your sign-in. Run:`);
   // A personal host's sign-in is for one app: the one kept for the host before may be another app's.
   if (response.status === 403 && ((await response.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === "wrong-app") {
-    throw new SignedOut(host, `Not signed in to ${host} for this app. Run: ${edition.cli} login ${signInAt(entry.url)}`);
+    throw refusedSignIn(entry.url, `Not signed in to ${host} for this app. Run:`);
   }
   if (!response.ok) throw new Error(`${host} refused a token for this file (${response.status}): ${(await response.text()).slice(0, 200)}`);
   const body = (await response.json()) as { token?: string; expiresAt?: number | string; expires_in?: number };

@@ -3,6 +3,7 @@ import type { McpCommands } from "../../../shared/mcp";
 import { CRAFT_LIMITS, MODES, OFFERED, PLACES, STEPS, type Answer, type Mode, type Place, type Report } from "../../shared/craft";
 import { AGENTS, EFFORTS, KINDS, KINDS_OF_RUN, LIMITS, MODELS, PARTS, TESTS, TEST_NAMES, TRACE_RECORD, defaultModel, type Agent, type Commit, type Entry, type File, type Kind, type Run, type RunBase, type SetupRan, type Test, type TracePart } from "../../shared/runs";
 import type { BakeoffFile, Commands, Piece, State } from "./host";
+import { reject } from "./ingest";
 
 const BASE = {
   type: "object",
@@ -14,8 +15,12 @@ const BASE = {
     run: { type: "integer" },
     setup: { type: "array", items: { type: "string" }, description: "Shell commands the runner runs in the base's files before the agent starts (npm install), in the run's sandbox; none: those of the base's own bakeoff.json ({ \"setup\": [...] }), if any. [] runs none." },
   },
+  additionalProperties: false,
 } as const;
 const SETUP_RAN = { type: "array", items: { type: "object", properties: { command: { type: "string" }, exit: { type: "integer" }, ms: { type: "integer" } } } } as const;
+
+/** What a runner, or another file through one, sends may say more than this app knows: it can be the newer of the two. */
+const SENT = { additionalProperties: true } as const;
 
 export const RUN = {
   type: "object",
@@ -37,7 +42,7 @@ export const RUN = {
     app: { type: "object", properties: { name: { type: "string" }, did: { type: "string" }, size: { type: "integer" } } },
     craft: { type: "object", properties: { target: { type: "string" }, mode: { type: "string", enum: Object.keys(MODES) } } },
     on: { type: "string", enum: Object.keys(PLACES) },
-    base: { ...BASE, properties: { ...BASE.properties, commit: { type: "string" }, ran: SETUP_RAN } },
+    base: { ...BASE, ...SENT, properties: { ...BASE.properties, commit: { type: "string" }, ran: SETUP_RAN } },
     test: { type: "string", enum: Object.keys(TEST_NAMES) },
   },
   required: ["id", "prompt", "agent", "status", "created", "files", "lines"],
@@ -73,7 +78,12 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
       required: ["id"],
     },
     annotations: { readOnlyHint: true },
-    execute: ({ id, include = PARTS.filter((p) => p !== "trace"), path }) => ({ run: runOf(id), ...file.runs.detail(id, path === undefined ? include : [...include, "files"], path) }),
+    execute: ({ id, include = PARTS.filter((p) => p !== "trace"), path }) => {
+      const run = runOf(id);
+      const detail = file.runs.detail(id, path === undefined ? include : [...include, "files"], path);
+      if (path !== undefined && !detail.files?.length) reject(`Run ${id} has no file at ${path}. get with include files, and no path, answers the ones it has.`, "not-found");
+      return { run, ...detail };
+    },
   }),
   start: tool({
     description: `Queues a run: the agent (claude-code if none) gets exactly this prompt (up to ${LIMITS.prompt} characters) in an empty repository, or with base, in a repository whose first commit holds the base's files (a public git repository over https: url, then ref and path; or an ended run's: run), labeled test if it is one (${(Object.keys(TEST_NAMES) as Test[]).map((t) => `${t}: ${TEST_NAMES[t]}`).join("; ")}; given a test and no prompt, it runs ${(Object.keys(TESTS) as Test[]).map((t) => `${t}: ${TESTS[t].title}${TESTS[t].base ? ", from its base" : ", from an empty repository"}`).join("; ")}), on the model and effort asked for (${(Object.keys(AGENTS) as Agent[]).map((a) => `${AGENTS[a]}: ${Object.keys(MODELS[a]).join(", ")}, ${defaultModel(a)} if none; effort ${EFFORTS[a].levels.join(", ")}, ${EFFORTS[a].default} if none`).join(". ")}). A runner takes it only if it runs that agent: list's agents says which do. Answers its id.`,
@@ -87,22 +97,23 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
         base: BASE,
         test: { type: "string", enum: Object.keys(TEST_NAMES), description: "What the run tests: install, an agent taking the product's install path when the prompt names it; discover, whether it finds that path from a bare prompt." },
       },
+      additionalProperties: false,
     },
     execute: ({ prompt, agent, model, effort, base, test }, { caller }) => commands.as(caller).start(prompt, agent as Agent | undefined, model, effort, base as RunBase | undefined, test as Test | undefined),
   }),
   play: tool({
     description: "Makes a finished build run's output an app you can play (a convert or craft run made one already): queues a convert run, in which an agent turns the output into an Alto app and the runner packs and signs it. Answers the convert run's id; a run that has one already (not failed) answers that one.",
-    parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+    parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"], additionalProperties: false },
     execute: ({ id }, { caller }) => commands.as(caller).play(id),
   }),
   cancel: tool({
     description: "Stops a run: a queued one fails at once; a running one stops at its runner's next report (call again to fail it at once, if its runner has gone quiet). Answers the run.",
-    parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+    parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"], additionalProperties: false },
     execute: ({ id }, { caller }) => commands.as(caller).cancel(id),
   }),
   remove: tool({
     description: "Removes an ended run for good: its output, files, app and pictures. A build run's convert runs go with it.",
-    parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+    parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"], additionalProperties: false },
     annotations: { destructiveHint: true },
     execute: ({ id }, { caller }) => commands.as(caller).remove(id),
   }),
@@ -117,6 +128,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
         on: { type: "string", enum: [...OFFERED] },
       },
       required: ["request"],
+      additionalProperties: false,
     },
     execute: ({ request, target, mode, on }, { caller }) => commands.as(caller).craft(request, target, mode as Mode | undefined, on as Place | undefined),
   }),
@@ -126,6 +138,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
       type: "object",
       properties: { id: { type: "integer" }, card: { type: "string" }, choice: { type: "string" }, text: { type: "string" }, allow: { type: "boolean" }, always: { type: "boolean" } },
       required: ["id", "card"],
+      additionalProperties: false,
     },
     execute: ({ id, card, ...answer }, { caller }) => commands.as(caller).answer(id, card, answer as Answer),
   }),
@@ -141,6 +154,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
         ticket: { type: "string", description: "New for each claim, the same when it is sent again after a lost answer: the run that claim took comes back, not failed." },
       },
       required: ["runner", "agents"],
+      ...SENT,
     },
     execute: ({ runner, agents, kinds, on, ticket }, { caller }) => commands.as(caller).claim(runner, agents as Agent[], kinds as Kind[] | undefined, on as Place | undefined, ticket as string | undefined),
   }),
@@ -181,6 +195,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
         },
       },
       required: ["id", "status", "label", "questions", "checks"],
+      ...SENT,
     },
     execute: ({ id, delivered, ...report }, { caller }) => commands.as(caller).progress(id, report as Report, delivered),
   }),
@@ -190,6 +205,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
       type: "object",
       properties: { id: { type: "integer" }, name: { type: "string" }, part: { type: "integer" }, data: { type: "string" } },
       required: ["id", "name", "part", "data"],
+      ...SENT,
     },
     execute: ({ id, name, part, data }, { caller }) => commands.as(caller).addImage(id, name, part, data),
   }),
@@ -204,6 +220,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
         app: { type: "object", properties: { name: { type: "string" }, did: { type: "string" } }, required: ["name", "did"] },
       },
       required: ["id", "part", "data"],
+      ...SENT,
     },
     execute: ({ id, part, data, app }, { caller }) => commands.as(caller).addApp(id, part, data, app as { name: string; did: string } | undefined),
   }),
@@ -233,6 +250,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
         setup: { ...SETUP_RAN, description: "How each of the base's setup commands the runner ran ended: its exit status and its time in ms." },
       },
       required: ["id", "entries"],
+      ...SENT,
     },
     execute: ({ id, entries, model, ticket, commit, setup }, { caller }) => commands.as(caller).log(id, entries as Omit<Entry, "at">[], model, ticket as string | undefined, commit as string | undefined, setup as SetupRan[] | undefined),
   }),
@@ -253,6 +271,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
         removed: { type: "array", items: { type: "string" }, description: "Paths gone since the last send." },
       },
       required: ["id", "files"],
+      ...SENT,
     },
     execute: ({ id, files, removed }, { caller }) => commands.as(caller).addFiles(id, files as File[], removed as string[] | undefined),
   }),
@@ -265,6 +284,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
         parts: { type: "array", items: { type: "object", properties: { path: { type: "string" }, at: { type: "integer" }, text: { type: "string" } }, required: ["path", "at", "text"] } },
       },
       required: ["id", "parts"],
+      ...SENT,
     },
     execute: ({ id, parts }, { caller }) => commands.as(caller).addTrace(id, parts as TracePart[]),
   }),
@@ -280,6 +300,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
         ticket: { type: "string", description: "New for each finish, the same when it is sent again after a lost answer: the same end comes back." },
       },
       required: ["id", "status", "commits"],
+      ...SENT,
     },
     execute: ({ id, status, commits, error, ticket }, { caller }) => commands.as(caller).finish(id, status as "done" | "failed", commits as Commit[], error, ticket as string | undefined),
   }),
@@ -299,6 +320,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
         ticket: { type: "string", description: "With log, trace or end: new for each call, the same when it is sent again after a lost answer, so nothing is added twice." },
       },
       required: ["id"],
+      ...SENT,
     },
     execute: ({ id, ...piece }, { caller }) => commands.as(caller).copy(id, piece as Piece),
   }),

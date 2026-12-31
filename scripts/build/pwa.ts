@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { minifySync, type Plugin } from "vite";
+import { HASHED_FILE } from "../../workers/dashboard/built-files.ts";
 
 type OutputBundle = Record<string, { type: string; source?: string | Uint8Array }>;
 
@@ -47,13 +48,14 @@ function serviceWorker(bundle: OutputBundle, publicDir: string): string {
   const source = printed.code;
   // Changes whenever anything precached does: the hashed names, index.html
   // (its asset links, and the commit it names), the public files' contents and the worker itself.
-  const hash = createHash("sha256").update(source).update(JSON.stringify([precache, lazy])).update(index);
+  const hash = createHash("sha256").update(source).update(HASHED_FILE.source).update(JSON.stringify([precache, lazy])).update(index);
   for (const f of publicFiles) hash.update(readFileSync(join(publicDir, f)));
   const version = hash.digest("hex").slice(0, 12);
   return source
-    .replace("self.__ALTO_VERSION__", JSON.stringify(version))
-    .replace("self.__ALTO_PRECACHE__", JSON.stringify(precache))
-    .replace("self.__ALTO_LAZY__", JSON.stringify(lazy));
+    .replace("self.__ALTO_VERSION__", () => JSON.stringify(version))
+    .replace("self.__ALTO_PRECACHE__", () => JSON.stringify(precache))
+    .replace("self.__ALTO_LAZY__", () => JSON.stringify(lazy))
+    .replace("self.__ALTO_HASHED__", () => HASHED_FILE.toString());
 }
 
 export function altoPwa(): Plugin {

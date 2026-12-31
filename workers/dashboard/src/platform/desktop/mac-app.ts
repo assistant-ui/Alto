@@ -55,6 +55,7 @@ const subscribe = (fn: () => void) => {
  */
 export function useMacApp(): MacApp | null | undefined {
   useEffect(() => {
+    if (altoDesktop()) return;
     // A listener of this place's own: the page keeps one per function, so a shared one would go with the first place that closes.
     const again = () => void askMacApp();
     again();

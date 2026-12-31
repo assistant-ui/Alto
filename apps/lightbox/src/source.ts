@@ -18,7 +18,14 @@ export interface Source {
   expires?: number;
 }
 
-const keyFor = (liveFile: string | undefined) => `lightbox:source:${liveFile ?? "primary"}`;
+const keyFor = (liveFile: string) => `lightbox:source:${liveFile}`;
+/** Where the app's first file kept its URL before December 30, 2026, and where the page outside Alto does. */
+const FIRST = keyFor("primary");
+
+// The files the person deleted in Alto: their URLs go.
+alto.onLiveFileRemoved((ids) => {
+  for (const id of ids) localStorage.removeItem(keyFor(id));
+});
 
 async function fromLiveWorker(liveWorker: LiveWorker): Promise<Source> {
   const res = await liveWorker.fetch("/source");
@@ -44,9 +51,9 @@ export interface Opened {
 /** The source this file shows: its LiveWorker's, a URL it keeps, else the first host source there is. */
 export async function openSource(): Promise<Opened> {
   // Outside Alto there is no file; a lookup that failed inside it is asked again, and a second failure shows, rather
-  // than this file showing (and keeping its URL as) the primary file's source.
+  // than this file showing (and keeping its URL as) another's source.
   const liveFile = await alto.liveFile().catch((e: unknown) => (e instanceof CloudError && e.code === "no-shell" ? undefined : alto.liveFile()));
-  const key = keyFor(liveFile && !liveFile.primary ? liveFile.id : undefined);
+  const key = liveFile ? keyFor(liveFile.id) : FIRST;
   const save = (url: string) => {
     try {
       localStorage.setItem(key, url);
@@ -58,6 +65,10 @@ export async function openSource(): Promise<Opened> {
   let kept: string | null = null;
   try {
     kept = localStorage.getItem(key);
+    if (kept === null && liveFile?.primary && (kept = localStorage.getItem(FIRST)) !== null) {
+      localStorage.setItem(key, kept);
+      localStorage.removeItem(FIRST);
+    }
   } catch {
     /* none */
   }

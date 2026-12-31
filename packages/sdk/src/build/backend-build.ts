@@ -1,6 +1,6 @@
 // Bundles an app's code that runs in the cloud (a LiveWorker, or an alto.server) into one ES module: the one way
-// Alto builds a backend, for alto() and Alto's own apps. Only cloudflare:* and
-// node:* stay imports. Node only.
+// Alto builds a backend, for alto() and Alto's own apps. A LiveWorker can import cloudflare:* and node:*.
+// An app's server also runs in the page, so it has no imports. Node only.
 import type { AliasOptions, Plugin } from "vite";
 
 /**
@@ -24,6 +24,8 @@ export async function bundleBackend({
   entry,
   outDir,
   fileName,
+  banner,
+  external = [/^cloudflare:/, /^node:/],
   shimIn,
   mode,
   alias,
@@ -35,8 +37,10 @@ export async function bundleBackend({
   entry: string;
   outDir: string;
   fileName: string;
+  banner?: string;
+  external?: RegExp[];
   /** The importers whose "react" is tap's react-shim (reactShim). */
-  shimIn: (importer: string) => boolean;
+  shimIn?: (importer: string) => boolean;
   mode?: string;
   alias?: AliasOptions;
   define?: Record<string, unknown>;
@@ -50,7 +54,7 @@ export async function bundleBackend({
     ...(mode && { mode }),
     logLevel: "warn",
     resolve: { ...(alias && { alias }) },
-    plugins: [reactShim(shimIn), ...plugins],
+    plugins: [shimIn && reactShim(shimIn), ...plugins],
     define: { ...define, "process.env.NODE_ENV": JSON.stringify("production") },
     publicDir: false,
     build: {
@@ -62,7 +66,7 @@ export async function bundleBackend({
       lib: { entry, formats: ["es"], fileName: () => fileName },
       // Library mode leaves an ES module's whitespace in, for a consumer that shakes it again. Nothing does: Alto runs this
       // file as it is, and every install downloads it, so the output's own minify finishes it (a fifth less).
-      rolldownOptions: { external: [/^cloudflare:/, /^node:/], output: { codeSplitting: false, ...((minify === true || minify === "oxc") && { minify: true }) } },
+      rolldownOptions: { external, output: { codeSplitting: false, banner, ...((minify === true || minify === "oxc") && { minify: true }) } },
     },
   });
 }

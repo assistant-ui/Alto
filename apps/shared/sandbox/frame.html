@@ -3,7 +3,7 @@
   Where a sandbox is shown, in Pages and in Registry: the app's page frames this one, and writes the sandbox's
   HTML into the frame below. That HTML is code the app doesn't trust, written by anyone who can edit the page, so the
   frame is sandboxed without allow-same-origin: it is on an origin of its own that keeps nothing, and reaches neither
-  this page, the app's, nor Alto. It runs no script at all until a person presses Run. The app's page says which it is
+  this page, the app's, nor Alto. It runs no script at all until a person presses Run, and until then loads nothing from another site (still.ts). The app's page says which it is
   before it writes.
 
   This page is a file of its own, and not built by Vite, so that it has no Content-Security-Policy: a frame written

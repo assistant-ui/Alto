@@ -23,9 +23,6 @@ import { pushDeviceId, type PushDeviceSummary, type PushPolicy, type PushSummary
 import { cloudWord } from "../live-workers/hosts";
 import { notifications } from "../../shell/notices/cloud-notices";
 
-/** Settings shows Notifications (it waited for apps to be able to ask for the grant). */
-export const PUSH_READY = true;
-
 const push = accountResource<PushSummary>("push");
 
 /** The account's push: the key devices subscribe with (null: not set up here), and each app's grant. Null signed out. */

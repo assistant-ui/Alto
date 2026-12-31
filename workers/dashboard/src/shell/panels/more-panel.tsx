@@ -98,21 +98,19 @@ const rows = "sidebar block! h-auto! text-ui leading-ui [--icon:16px]";
 function OpenTabs({ tabs, front, onPick }: { tabs: string[]; front?: string; onPick: (id: string) => void }) {
   const closeIt = useCloseTab();
   const others = tabs.filter((id) => id !== front);
-  // The one shown goes last: nothing is left then to show in its place but Home.
-  const closeAll = () => [...others, ...tabs.filter((id) => id === front)].forEach((id) => closeIt(id, id === front));
   return (
     <>
       {!tabs.length && <p className="m-0 py-1.5 px-2 text-ui leading-ui text-muted-foreground">No tabs open</p>}
       <div className={rows}>
         {tabs.map((id) => (
-          <TabRow key={id} id={id} front={id === front} onPick={() => onPick(id)} onClose={() => closeIt(id, id === front)} />
+          <TabRow key={id} id={id} front={id === front} onPick={() => onPick(id)} onClose={() => void closeIt([id])} />
         ))}
       </div>
       <div className="flex gap-2 pt-3 px-2">
-        <Button disabled={!others.length} className="secondary bg-kit-hover! disabled:opacity-40" onClick={() => others.forEach((id) => closeIt(id, false))}>
+        <Button disabled={!others.length} className="secondary bg-kit-hover! disabled:opacity-40" onClick={() => void closeIt(others)}>
           Close others
         </Button>
-        <Button disabled={!tabs.length} className="secondary bg-kit-hover! disabled:opacity-40" onClick={closeAll}>
+        <Button disabled={!tabs.length} className="secondary bg-kit-hover! disabled:opacity-40" onClick={() => void closeIt(tabs)}>
           Close all
         </Button>
       </div>

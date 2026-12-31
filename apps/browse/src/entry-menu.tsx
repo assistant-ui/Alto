@@ -24,7 +24,7 @@ import { Item, LikeIcon, Line, Sub, useNarrow, type AnyIcon } from "alto-ui/kit"
 import { usePanels } from "alto-ui/kit/panels";
 import { Fragment, useState } from "react";
 import { canMove, canShare, ownsFile } from "alto-ui/files";
-import { backTo, opensInTrash, downloadsFiles, exportable, dropsNot, dropWord, dropWordOf, pinsIn, keepsLooks, homeable, movesNot, onHome, takesOffHome, placeName, placeOf, samePlace, sharedTargets, type Entry, type FileEntry } from "./files";
+import { backTo, opensInTrash, downloadsFiles, exportable, dropsNot, dropWord, dropWordOf, pinsIn, keepsLooks, homeable, moveSelection, onHome, takesOffHome, placeName, placeOf, samePlace, type Entry, type FileEntry } from "./files";
 import { VIEWS, placeIcon, useBrowse } from "./browse-context";
 import { ViewItems, SortItems, canFilter, FilterItems, NewItems } from "./view-menus";
 
@@ -245,13 +245,14 @@ export function useDoings(entries: Entry[]): Doing[] {
   const trashed = entries.flatMap((e) => (e.kind === "trashed" ? [e.file] : []));
   if (trashed.length) return [{ icon: Undo02Icon, label: "Put back", word: "Put back", run: () => b.putBack(trashed) }, dropping];
   const kept = pinsIn(index);
+  const selection = moveSelection(index, entries);
   const pinnable = entries.filter((e) => canPin(index, e));
   const on = pinnable.length > 0 && pinnable.every((e) => kept!.includes(e.id));
   return [
     ...(kept
       ? [{ icon: PinIcon, label: on ? "Unpin" : "Pin", word: on ? "Unpin" : "Pin", not: pinnable.length ? undefined : "Only files, folders and apps can be pinned", run: () => pinnable.forEach((e) => kept.includes(e.id) === on && b.pin(e, !on)) }]
       : []),
-    { icon: FolderExportIcon, label: "Move to…", word: "Move", not: sharedTargets(index, entries) ? undefined : movesNot(index, entries), run: () => (only ? b.move(only) : b.moveAll(entries)) },
+    { icon: FolderExportIcon, label: "Move to…", word: "Move", not: typeof selection === "string" ? selection : undefined, run: () => (only ? b.move(only) : b.moveAll(entries)) },
     dropping,
   ];
 }

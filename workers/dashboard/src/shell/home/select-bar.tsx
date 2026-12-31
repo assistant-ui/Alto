@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+import { usePlacement } from "./use-placement";
 
 /** How high the bar is, and how far from the picked icons it floats. */
 const TOOLS = 36;
@@ -32,21 +33,7 @@ export function SelectBar({ ids, children, under = () => document.querySelector(
     bar.style.maxWidth = `${home.width - 16}px`;
     bar.style.translate = `round(clamp(8px, ${Math.round(middle - home.left)}px - 50%, ${home.width - 8}px - 100%), 1px) ${Math.round(y - home.top)}px`;
   };
-  // With every render of Home: its icons may have moved.
-  useLayoutEffect(place);
-  const placed = useRef(place);
-  placed.current = place;
-  // And on a resize, or a scroll of Home (its scroller, in capture): the icons move under the header, so where it
-  // fits changes.
-  useEffect(() => {
-    const onMove = () => placed.current();
-    window.addEventListener("resize", onMove);
-    window.addEventListener("scroll", onMove, { capture: true, passive: true });
-    return () => {
-      window.removeEventListener("resize", onMove);
-      window.removeEventListener("scroll", onMove, { capture: true });
-    };
-  }, []);
+  usePlacement(place);
   return (
     // The picked apps' toolbar (SelectBar, which places it), as aiellie.apps' Apps has it:
     // Decks' toolbar, with how many are picked at its head, in the kit's

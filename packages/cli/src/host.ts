@@ -25,8 +25,9 @@ import { join } from "node:path";
 import { defaultCredentialsFile } from "aui-auth/cli";
 import { Usage, flag, has, parseArgs } from "./args.ts";
 import { callersMistake } from "./exit.ts";
-import { SignedOut, discoverIssuer, hostIssuer, isLoopback, keptSignIn, signInFetch } from "./auth.ts";
+import { SignedOut, discoverIssuer, hostIssuer, isLoopback, keptSignIn, loginCommand, signInFetch } from "./auth.ts";
 import { configDir, readJson } from "./config.ts";
+import { shellWord } from "./shell.ts";
 import { signedInSite } from "./site.ts";
 
 /** The actions a host sign-in asks for: what `alto host` does, and nothing else. */
@@ -77,7 +78,7 @@ async function call(host: string, method: string, path: string, body: BodyInit |
   const to = `${host}${ACTIONS}${path}`;
   // DPoP and a proof for this very request (a login from before keys: Bearer).
   const auth = await (await hostLogin(host)).headers(method, to);
-  if (!auth) throw new SignedOut(host, `Not signed in to ${host} for host actions. Run: alto host login ${host}`);
+  if (!auth) throw new SignedOut(host, `Not signed in to ${host} for host actions. Run: alto host login ${shellWord(host)}`);
   const res = await fetch(to, { method, headers: { ...auth, ...headers }, ...(body !== undefined && { body }) });
   return answerOf(host, res, "host");
 }
@@ -103,8 +104,8 @@ export const refusedByCaller = (e: Refused) => e.status !== undefined && callers
 export async function answerOf(host: string, res: Response, login?: "host"): Promise<unknown> {
   const answer = (await res.json().catch(() => null)) as { error?: unknown; message?: unknown } | null;
   if (res.status === 401) {
-    if (login === "host") throw new SignedOut(host, `${host} no longer takes this sign-in (${typeof answer?.message === "string" ? answer.message : "signed out"}). Run: alto host login ${host}`);
-    throw new SignedOut(host, `${host} refused your sign-in. Run: alto login ${host}`);
+    if (login === "host") throw new SignedOut(host, `${host} no longer takes this sign-in (${typeof answer?.message === "string" ? answer.message : "signed out"}). Run: alto host login ${shellWord(host)}`);
+    throw new SignedOut(host, `${host} refused your sign-in. Run: ${loginCommand(host)}`);
   }
   if (!res.ok) {
     const code = typeof answer?.error === "string" ? answer.error : `http-${res.status}`;
@@ -165,7 +166,7 @@ async function newFile(host: string, app: string, options: { className?: string 
     if (matches.length !== 1)
       throw new Usage(
         matches.length
-          ? `Several apps on ${host} are called ${app}: name it by its DID (alto host apps ${host}).`
+          ? `Several apps on ${host} are called ${app}: name it by its DID (alto host apps ${shellWord(host)}).`
           : `${host} keeps no app called ${app}. Give its bundle instead (a .wbn URL, an install link or a file), and the host gets it first.`,
       );
     did = matches[0]!.did;

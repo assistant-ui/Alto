@@ -78,7 +78,7 @@ export function FileEditor({ name, files, most, canEdit, dark, onChange, onText,
     if (!path || path === was) return setNaming(undefined);
     const problem = pathProblem(path) ?? (files.some((f) => f.path === path) ? `There is a file at ${path} already.` : !was && files.length >= most ? `There is room for ${most} files at most.` : undefined);
     if (problem) return onProblem(problem);
-    if (!onChange(was ? files.map((f) => (f.path === was ? { path, text: (onText && unsaved.get(was)) ?? f.text } : f)) : [...files, { path, text: "" }])) return;
+    if (!onChange(was ? files.map((f) => (f.path === was ? { path, text: (onText && unsaved.get(was)?.text) ?? f.text } : f)) : [...files, { path, text: "" }])) return;
     setNaming(undefined);
     setPicked(path);
   };

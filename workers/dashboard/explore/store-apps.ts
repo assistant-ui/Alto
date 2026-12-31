@@ -19,7 +19,7 @@ const ID = "virtual:store-apps";
 /** The Alto APIs the app's manifest lists (alto.apis), for an app in this repository (apps/<its feed's folder>/). */
 function apis(feed: string): string[] | undefined {
   const manifest = join(dashboard, "../../apps", feed.split("/")[0]!, "manifest.json");
-  if (/^[a-z]+:/i.test(feed) || !existsSync(manifest)) return undefined;
+  if (!existsSync(manifest)) return undefined;
   return (JSON.parse(readFileSync(manifest, "utf8")) as { alto?: { apis?: string[] } }).alto?.apis;
 }
 

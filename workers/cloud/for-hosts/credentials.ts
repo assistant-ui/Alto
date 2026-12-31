@@ -27,7 +27,9 @@ export {
 export { cookieOf } from "../identity/auth/cookies";
 
 // Host-owned sign-in (workers/cloud/identity/oauth/sign-in.ts; kit 23): the provider sends the code to https://<host>/dbcr/<DID>/callback,
-// and the host hands it to the file's runtime (env.alto.oauth, the runtime's __altoOAuth), as the cloud does.
+// and the host redeems it and keeps the sign-in itself (keptSignIns; kit 75), as the cloud does. The file's runtime
+// only asks the host for an access token (the platform call oauthToken); its __altoOAuth is gone.
+export { keptSignIns, type KeptSignIns, type OldSignInRow, type SignInHost, type SignInRow } from "../identity/oauth/kept-sign-ins";
 export {
   FLOW_COOKIE,
   OAUTH_FLOW_MS,

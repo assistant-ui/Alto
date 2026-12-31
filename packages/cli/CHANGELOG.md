@@ -5,6 +5,45 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 
 ## 0.1.6, built from Dec 27, 2026
 
+- `alto pack`, `sign`, `push`, `publish` and `dev` stop for a site built for a sub-path, such as `/repo/` on GitHub
+  Pages: they name the path that `index.html` loads, and say to build the site with `/` as its base path. `alto dev`
+  keeps the last good build and goes on watching. Any other script or stylesheet that a page loads and the bundle
+  doesn't have is named, and the command goes on: one whose name has another case, one in `node_modules`, or the tag of
+  Vercel's analytics. Before, nothing was said, and the app could open as a blank page. The pack reads HTML
+  character references in script and stylesheet paths once, so `src="/R&amp;D/a.js"` finds `/R&D/a.js` in the bundle.
+- `alto board antigravity --headless` prints a long answer whole. Now and then a Korean letter or an emoji in it came out
+  as `�`. The same is fixed in what the CLI reads from Codex and other programs.
+- A command the CLI prints to run or paste has its addresses, names, ids and paths in single quotes where a shell would
+  read them as more than one plain word. On a personal host, `alto login` is named with the app's address there.
+- If a board's saved address needs a sign-in, `alto connect` now names it in the `alto login` command.
+  It could name the site's other address, where the file lookup had already succeeded.
+- `alto attach` and `alto connect` take a board or file named by the site's other address (https://alto-os.com or
+  https://appos.assistant-ui.workers.dev) for the one attached here: it stays attached, at the address it has. They
+  said that another board has its prefix, or another file its name. `alto board workspace` and `alto board dates` said
+  it of a board too, and what followed a date there didn't move with it.
+- With no board attached, `alto agent` takes the whole line the Board's "Connect an agent" dialog shows
+  (`alto attach '<url>' && alto agent`, with `--pair <code>` too). It said "That isn't a URL" of it.
+- `alto agent --codex --print-command` and `--antigravity --print-command` print `alto board codex …` and
+  `alto board antigravity …`. They printed `board …`, a command that isn't on every machine.
+- `alto board antigravity --headless` lets its agent run the commands a task is worked with, as `alto board …`,
+  `board …` and, for `events`, `inbox`, `dismiss` and `agent adopt`, `alto …`. Other commands need settings of your own
+  (`--settings`). Antigravity refused every `alto` one, also the first it is told to run,
+  `alto board antigravity listen`, which brings it the board's events.
+- That agent can also write a session's notes, end a session, open a message's file and finish a task with review steps.
+  Its events name a form of each command it can run.
+- `alto board session doc --set '<notes>' --base <rev>` takes the notes in the command, beside `--set-file`.
+- `alto board attachment get <id> --temp` downloads a file into a new temporary folder, as `file` with its ending (none
+  for a kind it doesn't know). It stays there until the system clears its temporary folder.
+- A command saves a file only when it is asked for one (`alto board attachment get`, `alto <app> file`); when the answer
+  to another carries a file, it writes nothing and says so. Without `--out`, a picture, sound, film, PDF, CSV or zip
+  keeps its name, and any other file is saved as `file`, with its ending where it is a text's or a
+  document's; the CLI says the name it was sent under.
+- `alto board session doc --edit-section` changes only that section of the notes. Before, it took a `#` line in a code
+  block for a heading, so an edit could cut the block apart or drop the sections after it, and two or more empty lines
+  became one anywhere in the notes. What an edit dropped is still in the revision before it (`--rev`). When a code block
+  seems to lack its end, it writes nothing and names the lines: close it and write the notes whole with `--set-file`.
+  When it replaces a line that looks like a heading as high as the section's, it says so, with the commands that show and
+  restore the revision before (in `--json`: `replaced`).
 - `alto drive ls` marks unsaved drafts `(draft)`. They have no path, also in `--json`: a path names only a saved file.
 - `alto inbox` says which board it couldn't read, and why, and ends with an error. `alto board agent inbox` answers alike.
 - Inside an agent's session, `alto agent` starts no agent for a mistaken command (one word, or a command's name).
@@ -19,6 +58,38 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 - `alto sign` and `alto publish` say what is wrong with an app's web app manifest: no link to it in `index.html`, no such
   file, or not JSON. They asked for `--build` or a `version` instead.
 - `alto sign`, `pack`, `push` and `publish` take an `index.html` saved as UTF-16.
+- `alto sign`, `pack`, `push` and `publish` skip a byte order mark at the start of a `.gitignore`, as git does. Windows
+  PowerShell 5 and older Notepad write one when they save a file as UTF-8. Before, a rule on the file's first line was
+  lost, and what it ignores was in the bundle, which everybody who opens the app can read.
+- They also read brackets in a `.gitignore` as git does: a named class such as `[[:digit:]]`, a `]` first in a bracket
+  (`z[]].txt`), and a range that runs backwards (`foo-[9-0].txt`), which stopped the pack with an error. A run of more
+  than two stars is read as `**`. Git minds the case of a rule on Linux and not on a Mac or on Windows, so a file stays
+  out when either reading ignores it: `BUILD/` leaves out `build/`, and a `!` rule brings a file back only when it
+  matches the name's case. A line with a bracket that never closes, or with a `[:name:]` git doesn't know, stops the
+  pack with its line number: git ignores nothing by such a line. Look at what a bundle packed before holds if your
+  `.gitignore` has such rules.
+- `alto sign`, `pack`, `push`, `publish` and `dev` leave out more of what a name says holds keys or secrets, whatever a `.gitignore` says: a private key
+  (`*.p8` too), a password store or list (`*.kdbx`, `htpasswd`), an environment file (`env.local`, `*.env`), a file
+  or a folder named for secrets or credentials (`secrets.yaml`, `credentials`, `*.secrets.json`), a cloud account's or
+  a service account's keys (`accessKeys.csv`, `rootkey.csv`, `serviceAccountKey.json`, `*-firebase-adminsdk-*.json`,
+  `client_secret_*.json`), `kubeconfig`, `*.tfstate`, `*.tfvars`, and a copy of any of them (`.bak`, `.old`, `.orig`).
+  A file that holds a private key stays out whatever its name: a net, not a promise. A folder called `secrets` or
+  `credentials` stays out whole from every folder you name yourself, a `dist` too: rename it if the app needs it. In
+  an output that its own build packs (`alto()`, `withAlto`) or that `alto` finds, its name doesn't count, and a line
+  says that it went in. A file whose name may say a secret and
+  that an app may ship on purpose goes in and is named: `token.json`, `auth.json`, `*.asc`, `*.gpg`, `*.sqlite`,
+  `*.db`, `*.sql`, `*.ovpn`, `wp-config.php` and a few more.
+- What git ignores stays out of every folder they pack, with or without a `package.json`: by the folder's own
+  `.gitignore` files, by those above it up to the repository's top, by `.git/info/exclude` and by your own ignore
+  file. Outside a git repository only the `.gitignore` files inside the folder count. Where a rule above names the
+  folder you pack or its contents (`dist`, `dist/*`), it is a build's output: the rules above it don't count inside
+  it, and a line names what they would have left out and that went in, for a build's own pack too. Where a rule above ignores a folder it is in, or everything
+  (`*`), only that rule doesn't count, and a line names it. A `.gitignore` of nothing but `*` in the folder itself,
+  as a build writes one, doesn't count either. An `index.html` that a rule leaves out stops the pack, with the rule's
+  file and line.
+- They say what they left out: by name, up to five and then how many more.
+  The command stops when a page's script or stylesheet tag loads a file that was left out, since that page would
+  break; for a picture or any other file a tag loads it says so and packs.
 - Packing a folder stops when the manifest's `alto.actors` or `alto.server` names a `main` that isn't in it. The
   deploy refused it before.
 - `alto publish` says where to add a missing `version`, also when Vite or Next.js wrote the manifest.

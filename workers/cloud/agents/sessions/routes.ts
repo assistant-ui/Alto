@@ -330,15 +330,12 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     const body = (await jsonBody(request)) as { command?: unknown; event?: unknown; data?: unknown; signature?: unknown } | null;
     const { command, event, data, signature } = body ?? {};
     if (typeof command !== "string" || !COMMAND_ID.test(command) || typeof event !== "string" || event.length > 40 || typeof signature !== "object" || !signature || JSON.stringify(body).length > COMMAND_MAX) return fail("bad-request", "Send { command, event, data, signature }.", 400);
-    const mark = event === PLACE ? crypto.randomUUID() : undefined;
-    if (mark !== undefined) {
-      const apart = await stub.setApart(user, mark).catch(() => undefined);
-      if (apart === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
-      if (!apart) return fail("no-session", "No such session, or it ended.", 404);
-      if (apart.shared.length) return fail("shared", `Others can open or write into ${apart.shared.join(", ")}. Close it in this session first.`, 409);
-    }
-    // One that isn't kept leaves the session apart: the first thing that is refused for it asks the host, which gives it back (leave).
-    const sent = await host.command(user, id, { command, event, data, signature }, mark);
+    const one = { command, event, data, signature };
+    // The host object may run the build before, or restart, for a few minutes after a deploy: a `place` it didn't finish is none (its constructor).
+    const sent = event === PLACE ? await host.place(user, id, one).catch(() => undefined) : await host.command(user, id, one);
+    if (sent === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
+    if (typeof sent === "object") return fail("shared", `Others can open or write into ${sent.shared.join(", ")}. Close it in this session first.`, 409);
+    if (sent === "taken") return fail("taken", "This session has another command by that id already.", 409);
     if (sent === "full") return fail("too-many", "Too much waits for this host already. Send it again once it is connected.", 409);
     return sent ? json({ sent: true }) : fail("no-session", "No such session, or it ended.", 404);
   }

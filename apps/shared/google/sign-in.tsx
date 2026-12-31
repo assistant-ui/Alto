@@ -2,12 +2,15 @@
 // sign-in (liveWorker.oauth(client), with the app's client definition). The page never sees a code or a
 // token: Google sends the code to the host, which hands it to the app's file, which redeems it and keeps the tokens.
 import { CloudError, type LiveWorker, type OAuthClient, type OAuthState } from "@alto-os/sdk";
+import { AppName } from "alto-ui/app-name";
 import { Button, Input } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { callDirect, problemOf, type Problem } from "../direct";
+import { openAppFile } from "../open-file";
 
 /** How the app says what it reads. */
-export interface GoogleWords {
+interface GoogleWords {
   /** The app ("Mail"). */
   app: string;
   /** What it reads ("Gmail"). */
@@ -20,6 +23,7 @@ export interface GoogleWords {
   yours: string;
 }
 
+type GoogleClient = OAuthClient & { clientSecret: string };
 type OAuthError = NonNullable<Extract<OAuthState, { status: "signed-out" }>["error"]>;
 
 const LAST_TRY: Record<OAuthError, (w: GoogleWords) => string> = {
@@ -28,14 +32,99 @@ const LAST_TRY: Record<OAuthError, (w: GoogleWords) => string> = {
   failed: () => "Google sign-in didn't finish. Try again.",
 };
 
+type GooglePage<Status> = {
+  client: GoogleClient;
+  words: GoogleWords;
+  description: string;
+  account: (status: Status) => string | undefined;
+  kept?: {
+    get(id: string): Promise<Status | undefined>;
+    put(id: string, status: Status): Promise<void>;
+    clear(worker: LiveWorker): Promise<unknown>;
+  };
+  content: (worker: LiveWorker, status: Status, onSettings: () => void) => ReactElement | null;
+};
+
+export async function openGoogleApp<Status>(page: GooglePage<Status>) {
+  const { app } = page.words;
+  const { worker, problem } = await openAppFile(app, `Open ${app} from Alto's Home.`);
+  if (!worker) return <Message text={problem ?? ""} action={{ label: "Try again", run: () => location.reload() }} />;
+  return <App worker={worker} page={page} />;
+}
+
+function Header({ onDone }: { onDone?: () => void }) {
+  return (
+    <header className="flex h-bar items-center border-b bg-background px-gutter">
+      <h1 className="text-title"><AppName /></h1>
+      {onDone && (
+        <Button className="ml-auto" variant="ghost" size="sm" onClick={onDone}>
+          Done
+        </Button>
+      )}
+    </header>
+  );
+}
+
+/** A page of words, with its way on when it's a problem (`action`). */
+function Message({ text, action }: { text: string; action?: { label: string; run: () => void } }) {
+  return (
+    <div className="text-body">
+      <Header />
+      <p className="px-gutter py-6 text-center text-muted-foreground">{text}</p>
+      {action && (
+        <div className="flex justify-center">
+          <Button onClick={action.run}>{action.label}</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function App<Status>({ worker, page }: { worker: LiveWorker; page: GooglePage<Status> }) {
+  const { client, words, description, kept } = page;
+  const [status, setStatus] = useState<Status>();
+  const [problem, setProblem] = useState<Problem>();
+  const [settings, setSettings] = useState(false);
+  const refresh = useCallback(() => {
+    callDirect<Status>(worker, "status").then(
+      (s) => {
+        setStatus(s);
+        setProblem(undefined);
+        void kept?.put(worker.id, s);
+      },
+      (e) => setProblem(problemOf(e)),
+    );
+  }, [worker, kept]);
+  useEffect(() => {
+    void kept?.get(worker.id).then((s) => s && setStatus((now) => now ?? s));
+    refresh();
+  }, [worker, kept, refresh]);
+
+  if (!status && !problem) return <Message text="Opening…" />;
+  if (!status && problem?.signIn) return <Message text={problem.text} action={{ label: "Sign in", run: refresh }} />;
+  const content = status && page.content(worker, status, () => setSettings(true));
+  if (content && !settings) return content;
+  return (
+    <div className="text-body">
+      <Header onDone={content ? () => setSettings(false) : undefined} />
+      <main className="mx-auto max-w-2xl px-gutter py-4">
+        <p>{description}</p>
+        <GoogleSetup worker={worker} client={client} words={words} account={status && page.account(status)} problem={problem?.text} onChange={refresh} onSignedOut={kept && (() => kept.clear(worker))} />
+      </main>
+    </div>
+  );
+}
+
+type SetupProps = { worker: LiveWorker; client: GoogleClient; account?: string; problem?: string; words: GoogleWords; onChange: () => void; onSignedOut?: () => unknown };
+
 /**
  * The app's Google sign-in: where it stands (worker.oauth(client)) and the one next step. `account`: who is signed in,
  * as the app's backend says; `problem`: why the backend couldn't say (Google refused, a refresh failed), with Try again.
  * `onChange` after a step that changes it; `onSignedOut` forgets what the page kept.
  */
-export function GoogleSetup({ worker, client, account, problem: backendProblem, words, onChange, onSignedOut }: { worker: LiveWorker; client: OAuthClient & { clientSecret: string }; account?: string; problem?: string; words: GoogleWords; onChange: () => void; onSignedOut?: () => unknown }) {
+function GoogleSetup({ worker, client, account, problem: backendProblem, words, onChange, onSignedOut }: SetupProps) {
   const { app, service, api, scope, yours } = words;
-  const [state, setState] = useState<OAuthState<OAuthClient & { clientSecret: string }>>();
+  const [state, setState] = useState<OAuthState<GoogleClient>>();
   const [stepProblem, setProblem] = useState<string>();
   const problem = stepProblem ?? backendProblem;
   const [id, setId] = useState("");
@@ -63,7 +152,7 @@ export function GoogleSetup({ worker, client, account, problem: backendProblem, 
       )}
     </p>
   );
-  const step = (work: () => Promise<OAuthState<OAuthClient & { clientSecret: string }> | void>, after?: () => unknown) =>
+  const step = (work: () => Promise<OAuthState<GoogleClient> | void>, after?: () => unknown) =>
     void work().then(
       async (next) => {
         setProblem(undefined);

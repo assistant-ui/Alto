@@ -200,11 +200,10 @@ export function miterTips(points: readonly PathPoint[], closed: boolean, width: 
 export function pathData(points: readonly PathPoint[], closed: boolean): string {
   const first = points[0];
   if (!first) return "";
-  const n = (v: number) => round(v);
-  let d = `M${n(first.x)} ${n(first.y)}`;
+  let d = `M${round(first.x)} ${round(first.y)}`;
   for (const [p0, p1, p2, p3] of pathSegments(points, closed)) {
-    if (p1 === p0 && p2 === p3) d += ` L${n(p3.x)} ${n(p3.y)}`;
-    else d += ` C${n(p1.x)} ${n(p1.y)} ${n(p2.x)} ${n(p2.y)} ${n(p3.x)} ${n(p3.y)}`;
+    if (p1 === p0 && p2 === p3) d += ` L${round(p3.x)} ${round(p3.y)}`;
+    else d += ` C${round(p1.x)} ${round(p1.y)} ${round(p2.x)} ${round(p2.y)} ${round(p3.x)} ${round(p3.y)}`;
   }
   return closed ? `${d} Z` : d;
 }

@@ -5,6 +5,7 @@ import { SESSION_ANSWER_MS } from "../../startup";
 import { GUEST_ID_HEADER } from "../../../../packages/protocol/src/cloud-headers";
 import type { GuestMade, GuestMake, GuestRefusal } from "../../../../packages/protocol/src/guest-calls";
 import { pressedHere } from "./sign-in/sign-in";
+import { signingOutFor } from "./sign-in/signing-out";
 import { signedInFetch, CloudError, cloudAnswer } from "../platform/cloud/request";
 import { claimOpen } from "../files/drafts/cloud-drafts";
 import { dropCloudTreeCache } from "../files/listing/cloud-cache";
@@ -78,7 +79,11 @@ function tell<T extends unknown[]>(all: Iterable<(...said: T) => void>, ...said:
     }
   }
 }
+let byPress = false;
+/** Whether whoever was here last pressed Sign out, in any tab, until somebody is signed in again: what is theirs goes from every tab then. After a sign-in that only ended it may stay for them. */
+export const leftByPress = (): boolean => byPress;
 function holdForSignOut() {
+  byPress = true;
   say("signing-out");
   forgetTokens();
   clearTimeout(signingOut);
@@ -94,14 +99,28 @@ function endHold() {
 }
 if (accountChannel) {
   accountChannel.onmessage = (e: MessageEvent<{ user?: unknown; signingOut?: unknown; guest?: unknown }>) => {
-    if (e.data?.signingOut === true) return holdForSignOut();
+    // Closed to whoever signs out there, it is none of theirs: its apps would drop what they hold for their own person.
+    if (e.data?.signingOut === true) return others ? undefined : holdForSignOut();
     if (typeof e.data?.guest === "string") return beGuest(e.data.guest, false);
     const user = e.data?.user;
     if (typeof user !== "string" && user !== null) return;
     // Who is signed in now, as read after any sign-out.
     if (signingOut !== undefined || user !== userOf(account)) endHold();
+    // The same person as here: signed in anew, maybe, after a sign-in that ended with no word of it to this page.
+    else if (user) signedInAgain();
   };
 }
+
+/** Tells the apps that their person is signed in, though nothing changed for this page: one that was refused meanwhile asks again. */
+export const signedInAgain = (): void => void (said === "signed-in" && tell(hearing, said));
+/** Whose page this is: the first person signed in while it is open. */
+export const personOfPage = (): string | undefined => firstHere;
+let stays: (() => boolean) | undefined;
+let others = false;
+/** Whether somebody else than personOfPage is signed in, and this page stays, closed to them (onOther). */
+export const othersHere = (): boolean => others;
+/** `fn`: somebody else than personOfPage was read as signed in. True: the page stays closed to them, and everything in it takes the sign-in for one that can't be read, which gives no app a token. It is read again by itself. */
+export const onOther = (fn: () => boolean): void => void (stays = fn);
 
 function set(next: Account) {
   const was = userOf(account);
@@ -113,7 +132,11 @@ function set(next: Account) {
   if (here !== undefined && personNow() !== here) forgetTokens();
   if (now !== undefined && was !== now) accountChannel?.postMessage({ user: now });
   tell(listeners);
-  if (now) firstHere ??= now;
+  if (now) {
+    firstHere ??= now;
+    // Not by a read that still finds the sign-in that ends.
+    if (signingOut === undefined && !signingOutFor(now)) byPress = false;
+  }
   // Until a sign-out is over, a read may still find the sign-in that ends. For another person this page starts again,
   // and its apps never hear of them.
   if (now !== undefined && signingOut === undefined && (!now || now === firstHere)) say(now ? "signed-in" : "signed-out");
@@ -164,11 +187,14 @@ export function loadAccount(force = false): Promise<Account> {
   if (loading && !force && !retry) return loading;
   if (force || retry) delete globalThis.window?.altoHome;
   reading = true;
-  const run: Promise<Account> = readAccount().then((next) => {
+  const run: Promise<Account> = readAccount().then((read) => {
     // A forced read (e.g. another tab signed out) supersedes even a response already in flight.
     if (loading !== run) return loading!;
+    if (read.status === "signed-in") others = !!firstHere && read.user.id !== firstHere && !!stays?.();
+    const next: Account = others && read.status === "signed-in" ? { status: "unavailable", unreachable: true } : read;
     reading = false;
     readAt = Date.now();
+    reads++;
     set(next);
     clearTimeout(rereading);
     if (next.status === "unavailable" && next.unreachable) {
@@ -180,6 +206,10 @@ export function loadAccount(force = false): Promise<Account> {
   loading = run;
   return run;
 }
+
+let reads = 0;
+/** How often the sign-in was read and answered here. Not every change of the account is a read: a browser that becomes a guest's is said without one. */
+export const signInReads = (): number => reads;
 
 /** Calls `fn` each time the sign-in is read, until the page goes. */
 export const onAccountChanged = (fn: () => void): void => void listeners.add(fn);

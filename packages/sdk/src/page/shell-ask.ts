@@ -1,6 +1,6 @@
 import { NO_CHECKED_PARENT, parentOrigin } from "./parent-origin.ts";
 import { CloudError } from "./cloud-error.ts";
-import type { SdkRequestName } from "../../../protocol/src/shell-requests.ts";
+import { postToShell, type SdkRequestName } from "../../../protocol/src/shell-requests.ts";
 import type { ShellRequestData, ShellRequestOp, ShellRequestOpData, ShellRequestOpReply, ShellRequestReply, ShellRequestShapes } from "./shell-request-shapes.ts";
 
 // --- The shell, over postMessage
@@ -45,14 +45,13 @@ type Asked<F extends string> = { [K in SdkRequestName]: ShellRequestShapes[K] ex
 
 export function ask<K extends Asked<"reply">>(type: K, data?: ShellRequestData<K>, timeoutMs?: number, transfer?: Transferable[]): Promise<ShellRequestReply<K>>;
 export function ask<K extends Asked<"ops">, O extends ShellRequestOp<K>>(type: K, data: { op: O } & ShellRequestOpData<K, O>, timeoutMs?: number, transfer?: Transferable[]): Promise<ShellRequestOpReply<K, O>>;
-export function ask<T>(type: "alto:experimental-site", data: object, timeoutMs?: number, transfer?: Transferable[], press?: boolean): Promise<T>;
-/** Asks the Alto shell; it answers only frames it opened, on their own origin. `press`: with the browser's word on whether the person just pressed here. */
+export function ask<T>(type: "alto:experimental-site", data: object, timeoutMs?: number, transfer?: Transferable[]): Promise<T>;
+/** Asks the Alto shell; it answers only frames it opened, on their own origin. */
 export function ask<T>(
   type: SdkRequestName | "alto:experimental-site",
   data: object = {},
   timeoutMs = 20_000,
   transfer: Transferable[] = [],
-  press = false,
 ): Promise<T> {
   if (window.parent === window) return Promise.reject(new CloudError("no-shell", "Open this app from Alto."));
   const id = `${Date.now()}-${nextSeq()}`;
@@ -62,7 +61,7 @@ export function ask<T>(
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       removeEventListener("message", onMessage);
-      reject(new CloudError("timeout", "Alto didn't answer. Try again.", 0, { type }));
+      reject(new CloudError("timeout", "Alto didn't answer. Try again.", 0, { type }, true));
     }, timeoutMs);
     const onMessage = (e: MessageEvent) => {
       if (!fromShell(e, origin)) return;
@@ -76,19 +75,23 @@ export function ask<T>(
     };
     addEventListener("message", onMessage);
     // The request carries nothing secret; the answer goes to this origin only.
-    if (press) window.parent.postMessage({ ...data, type, id }, { targetOrigin: origin ?? "*", transfer, includeUserActivation: true } as WindowPostMessageOptions);
-    else window.parent.postMessage({ ...data, type, id }, origin ?? "*", transfer);
+    postToShell({ ...data, type, id }, origin ?? "*", transfer);
   });
 }
 
 /** Where Alto's agent on the page finds mayRestart (workers/sandbox/src/inject.ts). */
 export const ON_RESTART = "alto:on-restart";
 export const restartListeners = new Set<() => boolean | void | Promise<boolean | void>>();
-/** When a "not now" goes out though another listener is still saving: after the 3 s that Update gives it, well before the 10 s that Alto waits (workers/dashboard/src/apps/updates/build-moves.ts). */
+/** How long before the asker stops waiting a "not now" goes out, though another listener is still saving. */
+const NOT_NOW_EARLY_MS = 300;
+/** Asked without a wait, by a shell or sandbox from before it was sent: a "not now" goes out after this long. */
 const NOT_NOW_MS = 5000;
-/** Every listener's word on a restart (alto.onRestart): false when one says so, though another throws or isn't done; true when all do, else nothing. */
-export async function mayRestart(): Promise<boolean | undefined> {
-  const late = new Promise((go) => setTimeout(go, NOT_NOW_MS));
+/**
+ * Every listener's word on a restart (alto.onRestart): false when one says so, though another throws or isn't done;
+ * true when all do, else nothing. `wait`: how many ms the asker waits for it (alto:may-restart).
+ */
+export async function mayRestart(wait?: unknown): Promise<boolean | undefined> {
+  const late = new Promise((go) => setTimeout(go, typeof wait === "number" && wait > 0 ? Math.max(0, wait - NOT_NOW_EARLY_MS) : NOT_NOW_MS));
   const asked = [...restartListeners].map(async (fn) => fn());
   // Known as soon as one says false, else once all are done.
   const no = await Promise.any(asked.map(async (word) => (await word) === false || Promise.reject())).catch(() => false);
@@ -102,7 +105,7 @@ export async function mayRestart(): Promise<boolean | undefined> {
 export function tell(type: string, data: Record<string, unknown>) {
   if (window.parent === window) return;
   try {
-    window.parent.postMessage({ ...data, type }, parentOrigin() ?? "*");
+    postToShell({ ...data, type }, parentOrigin() ?? "*");
   } catch {
     // A parent that went away.
   }

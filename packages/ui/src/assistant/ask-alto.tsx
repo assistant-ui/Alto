@@ -1,7 +1,7 @@
 // Ask Alto, an assistant's chat (useAssistant): a bubble in the window's lower right corner, and once it is pressed one line to write in there, on
 // glass. A head comes over the line as the person goes to write, and between the two what was said, in bubbles: a press anywhere
 // else folds it to the line again, and the head's Minimize puts it back in the corner. What is said is the
-// assistant's, so the card goes on where it was left, and the bubble says when it works or has answered meanwhile. What
+// assistant's, so the card goes on where it was left, and the bubble says when it works or has answered meanwhile, as the line does. What
 // it is about and what an "@" offers are the app's (Pages, Registry, Baseline, Design, Images), and it goes by
 // the app's name (useAppName), as Alto's own assistant beside it is the one called Ask Alto. An app that says `more` has the whole of it: the
 // chats from before, what to ask it, a menu of how it answers, and a card that is dragged anywhere, by its edges to another size, or is a panel beside the page.
@@ -15,6 +15,7 @@ import type { SignRow } from "../kit/sign-menu";
 import { isBusy, nameOfChat, useAssistant, type Assistant, type Given } from "./assistant";
 import { setAssistantLook, useAssistantLook } from "./assistant-look";
 import { Composer, useNothing, type More, type UseOffers } from "./composer";
+import type { MayRestart } from "./dictate";
 import { EDGES, useDrag } from "./drag";
 import { Messages } from "./messages";
 import "./ask-alto.css";
@@ -56,7 +57,8 @@ export function useDocked(assistant: Assistant, room: boolean): boolean {
   return open && room && !!panel;
 }
 
-export const AskAlto = memo(function AskAlto({ assistant, placeholder, useOffers = useNothing, more }: { assistant: Assistant; useOffers?: UseOffers; more?: More } & Words) {
+/** `mayRestart`: the app's word on what is only on its page (alto-ui/restart has it for an app that says it with onRestart there), asked before the page starts again for the microphone. */
+export const AskAlto = memo(function AskAlto({ assistant, placeholder, useOffers = useNothing, more, mayRestart }: { assistant: Assistant; useOffers?: UseOffers; more?: More; mayRestart: MayRestart } & Words) {
   const open = useAssistant(assistant, (a) => a.open);
   const said = useAssistant(assistant, (a) => a.turns.length > 0);
   const slim = useAssistant(assistant, (a) => a.slim);
@@ -76,6 +78,7 @@ export const AskAlto = memo(function AskAlto({ assistant, placeholder, useOffers
   const loose = !!more?.panel && !docked;
   /** What was said shows. Else the card is only the line, and its head while the person is in it. */
   const talks = docked || (said && !slim);
+  const answered = news && !talks;
   const drag = useDrag(card);
   // How high it is keeps it inside a window made smaller, and as more is said.
   useLayoutEffect(() => {
@@ -107,15 +110,13 @@ export const AskAlto = memo(function AskAlto({ assistant, placeholder, useOffers
   if (!open)
     return (
       <Tip label={asking ? "Needs your approval" : busy ? (app ? `${app} is working` : "Working") : name} side="left">
-        <AgentDots ref={bubble} pill looking={busy && !asking} className="chat-bubble" label={asking ? `${name}: needs your approval` : busy ? `${name}: working` : news ? `${name}: answered` : name} onClick={() => (setAssistantLook({ panel: false }), assistant.set({ open: true, slim: false, news: false }))}>
+        <AgentDots ref={bubble} pill looking={busy && !asking} className="chat-bubble" label={asking ? `${name}: needs your approval` : busy ? `${name}: working` : news ? `${name}: answered` : name} onClick={() => assistant.show()}>
           {(busy || news) && <span className="chat-news">{busy && !asking && <span className="spin chat-spin" />}</span>}
         </AgentDots>
       </Tip>
     );
   const away = (keys: boolean) => {
     focus.current = keys;
-    // It opens as the one line next time, whatever it was.
-    setAssistantLook({ panel: false });
     assistant.set({ open: false });
   };
   const moved = loose && !!at;
@@ -127,7 +128,7 @@ export const AskAlto = memo(function AskAlto({ assistant, placeholder, useOffers
       className={cx("chat", !talks && "is-slim", docked && "is-panel", moved && "is-moved", loose && !!height && "is-tall")}
       style={(style || undefined) as CSSProperties}
       role="dialog"
-      aria-label={name}
+      aria-label={answered ? `${name}: answered` : name}
       onKeyDown={(e) => {
         // A menu opened from it has the first Escape.
         if (!escapes(e) || e.defaultPrevented || (e.target as Element).closest("[popover]")) return;
@@ -149,7 +150,7 @@ export const AskAlto = memo(function AskAlto({ assistant, placeholder, useOffers
             </Item>
             {more && <Chats assistant={assistant} up={!docked} />}
             {more?.panel && (
-              <Item icon={docked ? PictureInPictureOnIcon : SidebarRightIcon} onSelect={() => setAssistantLook({ panel: !docked })}>
+              <Item icon={docked ? PictureInPictureOnIcon : SidebarRightIcon} onSelect={() => (assistant.set({ slim: false }), setAssistantLook({ panel: !docked }))}>
                 {docked ? "Float over the page" : "Open as panel"}
               </Item>
             )}
@@ -169,8 +170,9 @@ export const AskAlto = memo(function AskAlto({ assistant, placeholder, useOffers
           </Menu>
         </div>
       </header>
+      {answered && <span className="chat-news" />}
       {talks && <Messages assistant={assistant} />}
-      <Composer assistant={assistant} placeholder={placeholder} useOffers={useOffers} more={more} />
+      <Composer assistant={assistant} placeholder={placeholder} useOffers={useOffers} more={more} mayRestart={mayRestart} />
       {docked && <PanelSize name={name} width={more!.panel!.width} usually={PANEL} most={more!.panel!.most} onWidth={(wide) => setAssistantLook({ wide })} />}
       {loose && EDGES.filter((edge) => talks || edge === "e" || edge === "w").map((edge) => <div key={edge} className="chat-edge" data-edge={edge} aria-hidden onMouseDown={keep} {...drag.edge(edge)} />)}
     </section>

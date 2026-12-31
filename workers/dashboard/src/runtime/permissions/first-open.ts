@@ -89,7 +89,7 @@ export class Press {
  * was pressed and the panel stands beside an app, so that no frame is the only one in sight. Looser than a Press: the
  * browser's word is for the whole page, so a press in the app beside it counts as well. That is no way in for that app,
  * which can't begin a turn: only the assistant's own page does, as the person sends it a message. It is a kind of its own,
- * so that nothing else takes it for a press: no signing, no opening of an app, no line to a host.
+ * so that nothing else takes it for a press: no signing, no opening of an app.
  */
 export class TurnPress {
   readonly began: number;
@@ -124,8 +124,8 @@ export interface FramePresses {
   /**
    * Whether the frame, whose page told of a press a moment ago (alto:pressed), may well have had it: a press counts now, and
    * none was in Alto. For where pressedIn can't tell: on a touch screen Safari gives a tapped frame no focus, and with another
-   * app in sight nothing else says which it was. The frame's page can make it up, so only a question may follow, or for
-   * Alto's own assistant the turn it begins (forTurn).
+   * app in sight nothing else says which it was. The frame's page can make it up, so only a question may follow, for
+   * one of Alto's own apps the assistant's panel, open or closed (sandbox.ts frameOffers), or for Alto's own assistant the turn it begins (forTurn).
    */
   mayBePressed(): boolean;
   /**

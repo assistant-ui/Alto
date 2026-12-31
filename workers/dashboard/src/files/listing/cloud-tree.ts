@@ -53,6 +53,7 @@ export interface TreeRead {
   /** Undefined until the folders are in. */
   now?: CloudTreeSoFar;
   byId?: Map<string, HostFile>;
+  byApp: Map<string, HostFile[]>;
   /** Every app's. Throws when the tree, or an app's store, didn't answer. */
   whole: Promise<CloudTree>;
   /** When it ended, whole. */
@@ -62,11 +63,11 @@ export interface TreeRead {
 }
 
 /** A line of GET /actors?parts (workers/cloud/files/drive/list.ts): the first has the folders, the agent sessions in Trash (null: unread) and the apps, each other one an app's files. */
-type TreeLine = { folders: CloudFolder[]; trashedSessions: TrashedSession[] | null; apps: string[]; dids?: Record<string, string[]> } | { app: string; files: HostFile[]; trash: CloudTrashed[]; namesUnread?: true } | { app: string; silent: true };
+type TreeLine = { folders: CloudFolder[]; trashedSessions: TrashedSession[] | null; apps: string[]; dids?: Record<string, string[]> } | { app: string; files: HostFile[]; trash: CloudTrashed[]; actors?: true; namesUnread?: true } | { app: string; silent: true };
 /** The cloud gives up on a store before this: with nothing heard for so long, the connection is gone. */
 const TREE_QUIET_MS = 20_000;
 
-async function readTree(got: (tree: CloudTreeSoFar) => void): Promise<void> {
+async function readTree(byApp: TreeRead["byApp"], got: (tree: CloudTreeSoFar) => void): Promise<void> {
   const abs = <T extends { app: AppRef }>(f: T): T => {
     const src = new URL(f.app.src, location.origin).href;
     // The newest build the cloud holds of the file's app: it needn't be asked whether it holds it (ensureUploaded).
@@ -86,7 +87,12 @@ async function readTree(got: (tree: CloudTreeSoFar) => void): Promise<void> {
     else if (tree) {
       const waiting = new Set(tree.waiting);
       waiting.delete(line.app);
-      tree = "silent" in line ? { ...tree, waiting, silent: new Set([...tree.silent, line.app]) } : { ...tree, waiting, namesUnread: tree.namesUnread || line.namesUnread, files: [...tree.files, ...line.files.map(abs)], trash: [...tree.trash, ...line.trash.map(abs)] };
+      if ("silent" in line) tree = { ...tree, waiting, silent: new Set([...tree.silent, line.app]) };
+      else {
+        const files = line.files.map(abs);
+        if (line.actors && tree.dids && tree.waiting.has(line.app)) byApp.set(line.app, files);
+        tree = { ...tree, waiting, namesUnread: tree.namesUnread || line.namesUnread, files: [...tree.files, ...files], trash: [...tree.trash, ...line.trash.map(abs)] };
+      }
     }
   };
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -112,10 +118,12 @@ async function readTree(got: (tree: CloudTreeSoFar) => void): Promise<void> {
 
 function startTree(user: string): TreeRead {
   const heard = new Set<() => void>();
+  const byApp = new Map<string, HostFile[]>();
   const read: TreeRead = {
     user,
     heard,
-    whole: readTree((now) => {
+    byApp,
+    whole: readTree(byApp, (now) => {
       // Each part appends files. Only single file lookups need the index.
       if (read.byId) {
         for (let i = read.now?.files.length ?? 0; i < now.files.length; i++) {
@@ -168,6 +176,15 @@ function waitForTree(read: TreeRead, enough: Enough): Promise<CloudTree> {
     read.heard.add(look);
     read.whole.then(resolve, reject);
   });
+}
+
+/** Only an app's own complete list can replace its /actors call. Older servers still supply names. */
+export async function cloudAppFiles(user: string, did: string) {
+  const read = cachedTree(user, startTree);
+  const tree = await waitForTree(read, filesOfApp(did));
+  const app = read.now && appIn(read.now, did);
+  const actors = app ? read.byApp.get(app) : undefined;
+  return { folders: tree.folders, files: actors ?? tree.files, actors };
 }
 
 export async function cloudFolders(user: string): Promise<readonly CloudFolder[]> {

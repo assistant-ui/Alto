@@ -4,7 +4,6 @@ import { CloudError } from "../../../platform/cloud/request";
 import { loadAccount } from "../../../account/session";
 import { cloudWord } from "../../live-workers/hosts";
 import type { LiveFile } from "../../../files/livefile/records";
-import { findOwnFile } from "../../../files/app-scope";
 import { modelAnswers } from "../../../apps/drafts/draft-writes";
 import { PROVIDER_REFUSALS } from "../../../../../cloud/integrations/connections/connections";
 import { UNREACHABLE } from "../../capabilities/ai-budget";
@@ -16,9 +15,7 @@ import { CapabilityError } from "../../capabilities/errors";
 import { ADD_PAUSED, addCancelled, mayAdd } from "../../../shell/shell-actions";
 import { ConnectionError, addedSince, connectionCall, connectionList, loadCloudProvider, removeConnection, requestConnection } from "../../../account/connections/connections-account";
 import { askInstead } from "../../capabilities/ai-instead";
-import { serveAi } from "../../capabilities/ai";
 import type { FramePost } from "../../../../../../packages/shell/src/sandbox-frame";
-import type { Press } from "../../permissions/first-open";
 import type { ShellRequestOpReply as OpReply, ShellRequestReply as Reply } from "../../../../../../packages/sdk/src/page/shell-request-shapes";
 import { mustDeclare } from "./sdk-requests";
 import { CHUNK_FAILED, waited } from "../../../platform/browser/stale-chunks";
@@ -48,11 +45,17 @@ export function frameCapabilities({ appId, liveFile, started, currentApp, seen, 
     if (!port) return;
     return ports.connect(port, async () => {
       await started();
-      return currentApp();
-    }, (a) => {
+      // How a model is called comes with an app's first call.
+      return Promise.all([currentApp(), waited(import("../../capabilities/ai")).catch(() => undefined)]);
+    }, ([a, model]) => {
+      if (!model) {
+        port.postMessage({ error: { code: "unavailable", message: CHUNK_FAILED } });
+        port.close();
+        return;
+      }
       ports.capability((ended) => {
         const answered = modelAnswers(a.bundleId);
-        const stop = serveAi(port, a.bundleId, {
+        const stop = model.serveAi(port, a.bundleId, {
           allowed: async () => {
             mustDeclare(a, "ai", (m) => new CapabilityError("not-declared", m));
             // Out of sight, as a hover on its tab starts it, it waits also where it is allowed.
@@ -118,18 +121,22 @@ export function frameCapabilities({ appId, liveFile, started, currentApp, seen, 
     ports.data(() => (hostLines === own && (hostLines = undefined), own.end()));
     return (hostLines = own);
   }
-  async function hosts(data: Record<string, unknown>, post: FramePost, press: Promise<Press | undefined>) {
+  async function hosts(data: Record<string, unknown>, post: FramePost) {
     const own = hostLines ?? openHosts(post);
     try {
-      (await own.lines).hear(data, press);
+      (await own.lines).hear(data);
     } catch {
       // It didn't load, or the app never started: the next ask tries again.
       if (hostLines === own) hostLines = undefined;
       if (data.ask) post({ type: "alto:experimental-hosts", line: data.line, closed: { code: "unavailable", message: CHUNK_FAILED } });
     }
   }
-  /** A page starts in the frame: what the one before it had open ends, whether or not it could say so. */
+  /**
+   * A page starts in the frame: the calls and lines of the one before it end, whether or not it could say so. Its
+   * backend's and file's ports stay: what it wrote as it went may still be on its way.
+   */
   function newPage() {
+    ports.stopCalls();
     hostLines?.end();
     hostLines = undefined;
   }
@@ -170,7 +177,7 @@ export function frameCapabilities({ appId, liveFile, started, currentApp, seen, 
         if (typeof msg.url !== "string") throw new ConnectionError("bad-request", "add({ url }): the server's https address.");
         // For a file's LiveWorker to use it: the file this frame runs, or the one of this app's files the page names.
         const liveWorker = typeof msg.liveWorker === "string" ? msg.liveWorker : liveFile?.actor;
-        const file = liveWorker ? await findOwnFile(a, (o) => o.file.liveWorker === liveWorker) : undefined;
+        const file = liveWorker ? await (await waited(import("../../../files/app-scope"))).findOwnFile(a, (o) => o.file.liveWorker === liveWorker) : undefined;
         if (liveWorker && !file) throw new ConnectionError("no-file", "That isn't one of this app's files you can open.");
         const wanted = { url: msg.url, ...(typeof msg.label === "string" ? { label: msg.label } : {}), ...(liveWorker ? { liveWorker } : {}) };
         // The person answered this very question already, on the key's own page, and Alto came back without this app's

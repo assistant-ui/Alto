@@ -38,7 +38,7 @@ import { parseLiveWorkerId } from "../../../../packages/protocol/src/live-worker
 import { deleteSession, removeHost } from "../../agents/sessions/agentbase";
 import { SESSION_APP } from "../../agents/sessions/protocol";
 import { personStore } from "../../town";
-import type { No } from "../../files/sharing/hand-over";
+import { handOverOn, type No } from "../../files/sharing/hand-over";
 import type { StoreAbout } from "../../apps/store/app-store";
 import type { About } from "./handles";
 import { readShut } from "../recovery/restore";
@@ -75,7 +75,7 @@ export interface Plan {
   relays: number;
   notices: number;
   devices: number;
-  /** Their stores, Mint's under a name and alto.town's under their handle, with every app in them: none is deleted. */
+  /** Their store on alto.town, with every app in it, or none: nothing in it is deleted. */
   published: { store: string; apps: { slug: string; listed: boolean; offered: boolean }[] }[];
   /** The keys Mint holds that they own or sign with, who else signs with each, and whom they said it passes to: handles, else ids. */
   keys: { did: string; owner: boolean; members: string[]; passes: string | null }[];
@@ -192,7 +192,7 @@ export class Operator extends WorkerEntrypoint<Env> {
         if (!PARTS.includes(at.part)) return fail("bad-request", "No such part.", 400);
         if (b!.abuse === true) await this.#dir.closingAbuse(user);
         const abuse = ((await this.#dir.closingOf(user)) as Closing | null)?.abuse !== false;
-        const r = await this.#run(user, ids, at, unlist, by, skip, this.env.ALTO_HAND_OVER === "1" && !abuse);
+        const r = await this.#run(user, ids, at, unlist, by, skip, handOverOn(this.env) && !abuse);
         log("closing-run", { part: at.part, did: r.did.length, ...(r.failed.length ? { failed: r.failed.length } : {}) });
         return json(r);
       }
@@ -231,11 +231,6 @@ export class Operator extends WorkerEntrypoint<Env> {
     return (await this.#dir.memberNow(user, "")) === true;
   }
 
-  /** Where the account may publish: its Mint store `slug`, and its own on alto.town (town.ts). */
-  #stores(user: string, slug: string | null) {
-    return new Map([...(slug ? [[slug, this.#x.MintStore.getByName(`s:${slug}`)] as const] : []), ["alto.town", personStore(this.#x, user)] as const]);
-  }
-
   /**
    * Which of the account's own records name an object that `all` lacks: then the list isn't whole, and what it lacks would
    * be missed without a word. Undefined for none.
@@ -244,8 +239,8 @@ export class Operator extends WorkerEntrypoint<Env> {
     const x = this.#x;
     const inbox = x.Inbox.getByName(user);
     const ws = x.Workspace.getByName(user);
-    const [noted, profile, drive, invites, conn, agents, relays, slug] = await Promise.all([
-      inbox.apps(), inbox.profile(), x.Drive.getByName(user).list(), inbox.invites(), x.GithubAccount.getByName(user).summary(), ws.fileAgents(), ws.relays(), x.MintStore.getByName("dir").storeOf(user),
+    const [noted, profile, drive, invites, conn, agents, relays] = await Promise.all([
+      inbox.apps(), inbox.profile(), x.Drive.getByName(user).list(), inbox.invites(), x.GithubAccount.getByName(user).summary(), ws.fileAgents(), ws.relays(),
     ]);
     const has = (of: keyof All, name: string) => all[of].includes(x[of].idFromName(name).toString());
     const apps = new Set([...noted, ...[...drive.files, ...invites, ...conn.custom, ...conn.shared, ...agents].map((r) => r.app)]);
@@ -259,7 +254,6 @@ export class Operator extends WorkerEntrypoint<Env> {
     }
     for (const id of relays) if (!has("HookRelay", id) && (await within(() => x.HookRelay.getByName(id).live()))) return "a webhook relay of theirs";
     if (profile && !has("Inbox", user)) return "their own inbox";
-    if (slug && !has("MintStore", `s:${slug}`)) return "their Mint store";
     if (!has("MintStore", `p:${user}`) && (await personStore(x, user).madeAt()) !== null) return "their store on alto.town";
     if (!all.MintStore.length) return "every key Mint holds";
     return all.AppStore.length ? undefined : "every app's store";
@@ -311,10 +305,10 @@ export class Operator extends WorkerEntrypoint<Env> {
     const x = this.#x;
     const ws = x.Workspace.getByName(user);
     const inbox = x.Inbox.getByName(user);
-    const [closing, team, about, discord, stores, held, invites, conn, ai, sessions, trashed, hosts, relays, notices, devices, profile, slug] = await Promise.all([
+    const [closing, team, about, discord, stores, held, invites, conn, ai, sessions, trashed, hosts, relays, notices, devices, profile] = await Promise.all([
       this.#dir.closingOf(user), this.#team(user), this.#dir.about(user, await personStore(x, user).namesWithApps()), this.#dir.discordLinkOf(user), this.#apps(user, all, skip), this.#keys(user, all, skip),
       inbox.invites(), x.GithubAccount.getByName(user).summary(), x.AiAccount.getByName(user).summary(),
-      ws.sessions(), ws.trashedSessions(), ws.agentbaseHosts(), ws.relays(), inbox.list(), inbox.devices(), inbox.profile(), x.MintStore.getByName("dir").storeOf(user),
+      ws.sessions(), ws.trashedSessions(), ws.agentbaseHosts(), ws.relays(), inbox.list(), inbox.devices(), inbox.profile(),
     ]);
     const drive = names ? await x.Drive.getByName(user).list() : undefined;
     const apps = stores.flatMap(({ did, about }) => {
@@ -330,15 +324,14 @@ export class Operator extends WorkerEntrypoint<Env> {
       if ("ask" in look && look.ask) f.handOver = look.ask.due === undefined ? "waits" : "accepted";
       else if ("error" in look) f.handOver = "unknown";
       const to = "ask" in look && look.ask?.due !== undefined ? look.ask.to : "whenGone" in look && look.whenGone && "to" in look.whenGone ? look.whenGone.to : undefined;
-      if (to && this.env.ALTO_HAND_OVER === "1") f.passes = ((await this.#dir.handleOf(to)) as string | null) ?? to;
+      if (to && handOverOn(this.env)) f.passes = ((await this.#dir.handleOf(to)) as string | null) ?? to;
       if (f.passes && !("ask" in look && look.ask?.due !== undefined) && "whenGone" in look && look.whenGone && "byLink" in look.whenGone) f.byLink = true;
     });
     const published: Plan["published"] = [];
-    for (const [store, at] of this.#stores(user, slug)) {
-      const answer = await at.call(user, "apps", {});
-      if ("refused" in answer && answer.refused.code === "no-store") continue;
+    const answer = await personStore(x, user).call(user, "apps", {});
+    if (!("refused" in answer && answer.refused.code === "no-store")) {
       const mine = unwrap(answer).apps;
-      if (mine.length) published.push({ store, apps: mine.map((a) => ({ slug: a.slug, listed: !a.unlisted, offered: !!a.production })) });
+      if (mine.length) published.push({ store: "alto.town", apps: mine.map((a) => ({ slug: a.slug, listed: !a.unlisted, offered: !!a.production })) });
     }
     const handle = async (id: string) => (await this.#dir.handleOf(id)) ?? id;
     const keys = await Promise.all(held.map(async (k) => {
@@ -559,11 +552,10 @@ export class Operator extends WorkerEntrypoint<Env> {
     }
 
     if (at.part === "published") {
-      const stores = this.#stores(user, await x.MintStore.getByName("dir").storeOf(user));
       for (const p of (await this.#plan(user, all, { skip })).published) {
         for (const { slug } of p.apps.filter((a) => a.listed)) {
           if (!unlist) throw new Error(`They published ${p.store}/${slug} meanwhile: run it with --unlist.`);
-          unwrap(await stores.get(p.store)!.call(user, "unlist", { app: slug }));
+          unwrap(await personStore(x, user).call(user, "unlist", { app: slug }));
           did.push(`unlisted ${p.store}/${slug}`);
         }
       }

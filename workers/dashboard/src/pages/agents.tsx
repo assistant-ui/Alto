@@ -9,6 +9,7 @@ import { ALTO_INSTALL } from "../../../../packages/cli/src/connect.ts";
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Checkbox } from "alto-ui/kit";
+import { firstLetter } from "alto-ui/first-letter";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { useCopy } from "alto-ui/use-copy";
 import { goesForGood } from "alto-ui/files";
@@ -25,7 +26,7 @@ import { listApps, onAppsChanged } from "../apps/records/store";
 import type { AppSummary } from "../apps/records/model";
 import { dropCloudTreeCache } from "../files/listing/cloud-cache";
 import { WHOLE } from "../files/listing/cloud-tree";
-import { isUnread, UNREAD_WORDS, useAccount } from "../account/session";
+import { isUnread, personNow, signOutUnderWay, UNREAD_WORDS, useAccount } from "../account/session";
 import { withoutTryFiles } from "../files/trying/try-list";
 import { COMING_SOON, MAC_PAGE, onMac, useMacApp } from "../platform/desktop/mac-app";
 import { THIS_MAC_PATH, altoDesktop } from "../platform/desktop/alto-desktop";
@@ -70,6 +71,7 @@ import {
   type SessionFile,
   disconnectAgent,
   endSession,
+  SessionError,
   purgeSession,
   restoreSession,
   getSession,
@@ -83,7 +85,7 @@ import {
 } from "../agents/sessions/session-client";
 import { beginAgain, draftKey, dropCommand, nameRefused, refusalOf, refusedOpens, sayHello, isOver, lookAtCommands, sendCommand, type Sent } from "../agents/sessions/agent-commands";
 import { sawOf } from "../agents/sessions/agent-said";
-import { forgetKept, useKept } from "../platform/storage/use-kept";
+import { forgetKept, keepAgain, useKept } from "../platform/storage/use-kept";
 import { maySetUp } from "../account/identity/passkey";
 import { deviceCode, makePasskey, NotConfirmed, tellHosts, thisDevice, type ThisDevice } from "../account/identity/device-key";
 import { pin } from "../agents/sessions/file-agents";
@@ -91,6 +93,7 @@ import { iconTile, monogramTile, switchToggle, agentsError, agentsEmpty, homeLoo
 import { useCloudSignIn } from "../account/identity/host-accounts";
 import { ownCloudTree } from "../files/listing/own-cloud";
 import { Name } from "../components/file-name";
+import { quotedName } from "../../../../packages/protocol/src/shown-name";
 
 const agentsOpenLook = "agents-open flex flex-wrap gap-2 items-center mt-3 [&_:is(input,_select)]:min-w-0 [&_:is(input,_select)]:[flex:1_1_160px] [&_:is(input,_select)]:py-1.5 [&_:is(input,_select)]:px-2.5 [&_:is(input,_select)]:border [&_:is(input,_select)]:border-input-line [&_:is(input,_select)]:rounded-sm [&_:is(input,_select)]:bg-transparent [&_:is(input,_select)]:text-inherit [&_:is(input,_select)]:[font-family:inherit] [&_:is(input,_select)]:text-[length:inherit] [&_:is(input,_select)]:[font-weight:inherit] [&_:is(input,_select)]:[font-style:inherit] [&_:is(input,_select)]:leading-[inherit]";
 
@@ -249,6 +252,20 @@ function AgentsHead({ children }: { children?: ReactNode }) {
       {children}
     </header>
   );
+}
+
+/**
+ * Goes where an answer leads, unless the person left the page meanwhile: what they write elsewhere stays.
+ * A page they left is still mounted until the next one has loaded, so the address has to be its own too.
+ */
+function useGoFromHere() {
+  const navigate = useNavigate();
+  const here = useRef<string>(undefined);
+  useEffect(() => {
+    here.current = window.location.pathname;
+    return () => void (here.current = undefined);
+  }, []);
+  return (to: string) => void (here.current === window.location.pathname && navigate(to));
 }
 
 /** Where the page is: in Settings, which opens over it. */
@@ -533,7 +550,7 @@ function HostPage({ id }: { id: string }) {
   const { hosts, sessions, unread: unreadSessions } = now ?? {};
   const [failed, setError] = useState<string>();
   const error = failed ?? unread;
-  const navigate = useNavigate();
+  const goFromHere = useGoFromHere();
   const h = hosts?.find((x) => x.id === id);
   if (!hosts) return <AgentsHead>{error ? <p className={agentsError} role="alert">{error}</p> : null}</AgentsHead>;
   if (!h) return <AgentsHead><p className={agentsPageEmpty}>No such host. It may have been removed.</p></AgentsHead>;
@@ -555,7 +572,7 @@ function HostPage({ id }: { id: string }) {
             className={`${ghostButton} agents-item-action flex-none can-hover:[.agents-item_&]:opacity-0 can-hover:[.agents-item:is(:hover,_:focus-within)_&]:opacity-100 max-md:ml-auto`}
             onClick={() => {
               if (confirm(`Remove ${h.name} from your hosts? Its daemon stops connecting; agents running there keep running until stopped there.`))
-                void removeHost(h.id).then(() => navigate("/agents"), (e: Error) => setError(e.message));
+                void removeHost(h.id).then(() => goFromHere("/agents"), (e: Error) => setError(e.message));
             }}
           >
             Remove
@@ -568,7 +585,7 @@ function HostPage({ id }: { id: string }) {
         </p>
       </AgentsHead>
       {error && <p className={agentsError} role="alert">{error}</p>}
-      {h.online ? <StartOnHost host={h} /> : <p className={agentsEmpty}>Open {appsOn(h)} on {h.name} to start an agent here.</p>}
+      {h.online ? <StartOnHost host={h} go={goFromHere} /> : <p className={agentsEmpty}>Open {appsOn(h)} on {h.name} to start an agent here.</p>}
       <h2 className={agentsSection}>Sessions</h2>
       {sessions && here.length === 0 && <p className={agentsEmpty}>None running.</p>}
       {here.length > 0 && (
@@ -721,13 +738,14 @@ function CodeToCompare({ id, host }: { id: string; host: AgentbaseHostView }) {
 }
 
 /** Starts an agent on the host (Claude Code, or another it runs, picked here), in a folder of its own there unless one is named, with a first message. */
-function StartOnHost({ host }: { host: AgentbaseHostView }) {
-  const [prompt, setPrompt] = useState("");
-  const [folder, setFolder] = useState("");
+function StartOnHost({ host, go }: { host: AgentbaseHostView; go: (to: string) => void }) {
+  const person = useWriter();
+  const key = draftKey(person, host.id);
+  const [draft, setDraft] = useKept(key, { prompt: "", folder: "" });
+  const { prompt, folder } = draft;
   const [picked, setPicked] = useState("claude");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const navigate = useNavigate();
   const runs = Object.keys(PROVIDER_NAMES).filter((kind) => !cantStart(host, { provider: kind }));
   const provider = runs.includes(picked) ? picked : (runs[0] ?? "claude");
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -745,10 +763,14 @@ function StartOnHost({ host }: { host: AgentbaseHostView }) {
     setBusy(true);
     setError(undefined);
     setUnconfirmed(false);
+    // It may start from here on, so whoever comes back to this page doesn't find it to start again: kept again once Alto refused it.
+    if (key) forgetKept(key, draft);
     try {
       const s = await startOnHost({ host: host.id, known: host, asksThere, provider, prompt, ...(folder.trim() ? { folder: folder.trim() } : {}) });
-      navigate(`/agents/${s.id}`);
+      go(`/agents/${s.id}`);
     } catch (err) {
+      const mayRun = err instanceof SessionError && ["try-again", "exists"].includes(err.code);
+      if (key && !mayRun && personNow() === person && !signOutUnderWay()) keepAgain(key, draft);
       setError((err as Error).message);
       setUnconfirmed(err instanceof NotConfirmed);
       setBusy(false);
@@ -763,9 +785,9 @@ function StartOnHost({ host }: { host: AgentbaseHostView }) {
       }}
     >
       <SetUpBrowser key={anew} host={host} why="Each start from this browser is asked about on that host." />
-      <textarea aria-label="First message" placeholder="What should the agent do?" value={prompt} required rows={3} onChange={(e) => setPrompt(e.target.value)} />
+      <textarea aria-label="First message" placeholder="What should the agent do?" value={prompt} readOnly={!key || busy} required rows={3} onChange={(e) => setDraft({ ...draft, prompt: e.target.value })} />
       <div className={agentsNew}>
-        <input aria-label="Folder" placeholder={newFolderIn(host)} value={folder} onChange={(e) => setFolder(e.target.value)} />
+        <input aria-label="Folder" placeholder={newFolderIn(host)} value={folder} readOnly={!key || busy} onChange={(e) => setDraft({ ...draft, folder: e.target.value })} />
         {runs.length > 1 && (
           <select aria-label="Agent" className="flex-none w-auto pr-8!" value={provider} onChange={(e) => setPicked(e.target.value)}>
             {runs.map((kind) => (
@@ -857,7 +879,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
   };
   const account = useAccount();
   const user = account.status === "signed-in" ? account.user.id : "";
-  const navigate = useNavigate();
+  const goFromHere = useGoFromHere();
   const { now: agentbase } = useRead(listHosts, (hosts) => placements(hosts).get(id)?.session.state === "starting");
   const onHost = where ? undefined : placements(agentbase).get(id);
   const signs = onHost?.host.hello?.signs ? { id, host: onHost.host.id } : undefined;
@@ -940,16 +962,16 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
         : otherError
           ? `Its part ${inPlace(s.pair.host)} may go on, with what is open there: ${noAnswer(otherError)} Alto tries to end it too, and says so if it can't. `
           : `Its part ${inPlace(s.pair.host)} ends too${where || s.pair.host === CLOUD ? "" : " and can't be put back"}. `;
-      if (!confirm(`End "${s.name}"? ${stops} ${both}${then}`)) return;
+      if (!confirm(`End ${quotedName(s.name, 80)}? ${stops} ${both}${then}`)) return;
       await endBoth({ where, session: s });
       dropCloudTreeCache();
-      navigate("/agents");
+      goFromHere("/agents");
     });
   };
   const putBack = () => void act(async () => (await restoreSession(id), dropCloudTreeCache(), getSession(where, id)));
   const purge = () => {
-    const { title, text } = goesForGood([{ title: `"${s.name}"`, session: true, onHost: traced }]);
-    if (confirm(`${title} ${text}`)) void act(async () => (await purgeSession(id, s.trashed, { pressed: true }), dropCloudTreeCache(), navigate("/agents")));
+    const { title, text } = goesForGood([{ title: quotedName(s.name, 80), session: true, onHost: traced }]);
+    if (confirm(`${title} ${text}`)) void act(async () => (await purgeSession(id, s.trashed, { pressed: true }), dropCloudTreeCache(), goFromHere("/agents")));
   };
   /** What is open in this session and the one that goes with it. */
   const inBoth = [...(mine ?? s).files, ...(other?.session.files ?? [])];
@@ -1242,7 +1264,7 @@ function SessionLogins({ where, s, logins, act }: { where: string; s: AgentSessi
   }, [where, adding, listed]);
   const others = all?.filter((l) => !logins.some((x) => x.id === l.id)) ?? [];
   const remove = (l: SessionLogin) => {
-    if (confirm(`Take ${l.agent} off "${s.name}"? Its agents here are disconnected.`)) void act(() => setSessionLogin(where, s.id, l.id, false));
+    if (confirm(`Take ${l.agent} off ${quotedName(s.name, 80)}? Its agents here are disconnected.`)) void act(() => setSessionLogin(where, s.id, l.id, false));
   };
   return (
     <section className={agentsBlock} aria-labelledby="logins">
@@ -1344,17 +1366,21 @@ function AgentChannel({ s, other, onChange }: { s: AgentSessionView; other: Plac
   );
 }
 
-/**
- * What the person writes to a session's agent, kept in this browser until it is sent. While their sign-in can't be read,
- * they are still who they were. `readOnly`: nobody is known yet, or any more, so nothing typed could be kept. `sent`:
- * those words went; what was typed since stays.
- */
-function useWords(session: string) {
+/** Whose words are kept. While their sign-in can't be read, they are still who they were. */
+function useWriter() {
   const account = useAccount();
   const [known, setKnown] = useState<string>();
   const person = account.status === "signed-in" ? account.user.id : account.status === "signed-out" ? undefined : known;
   if (person !== known) setKnown(person);
-  const key = draftKey(person, session);
+  return person;
+}
+
+/**
+ * What the person writes to a session's agent, kept in this browser until it is sent. `readOnly`: nobody is known yet,
+ * or any more, so nothing typed could be kept. `sent`: those words went; what was typed since stays.
+ */
+function useWords(session: string) {
+  const key = draftKey(useWriter(), session);
   const [text, setText] = useKept(key, "");
   const sent = (words: string) => {
     if (key) forgetKept(key, words);
@@ -1863,7 +1889,7 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
         <button className="agents-chevron flex-none grid place-items-center w-5 h-5 p-0 border-0 rounded-xs [background:none] text-muted-foreground [&:hover:not(:disabled)]:bg-subtle [&:hover:not(:disabled)]:text-foreground" aria-expanded={tools} aria-label={`${f.name}'s tools`} disabled={ended} onClick={() => setTools(!tools)}>
           <Icon name={tools ? "arrow-down-01" : "arrow-right-01"} size={14} />
         </button>
-        <span className="agents-item-icon [--icon:24px] flex flex-none">{f.kind ? <span className={`${iconTile} ${monogramTile} agents-conn-icon [--hue:220]`}>{[...f.name][0]?.toUpperCase() ?? "?"}</span> : <AppIcon name={name} icon={app?.icon} appKey={app?.key ?? f.app} />}</span>
+        <span className="agents-item-icon [--icon:24px] flex flex-none">{f.kind ? <span className={`${iconTile} ${monogramTile} agents-conn-icon [--hue:220]`}>{firstLetter(f.name)}</span> : <AppIcon name={name} icon={app?.icon} appKey={app?.key ?? f.app} />}</span>
         <span className={agentsItemName} title={f.kind ? f.url : `${f.alias} · ${f.app}`}>
           <Name>{f.name}</Name>
         </span>
@@ -1874,7 +1900,7 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
           </span>
         ) : (
           <span className={agentsItemMeta}>
-            {f.kind ? hostOf(f.url ?? "") : from ?? `opened by ${f.by ?? "you"}`}{place && !signedOut ? ` · ${place}` : ""} · {on === f.tools.length && !selected ? `${on} tools` : `${on} of ${f.tools.length} tools`}
+            {f.kind ? hostOf(f.url ?? "") : from ?? `opened by ${f.by ?? "you"}`}{place && !signedOut ? ` · ${place}` : ""} · {on === f.tools.length && !selected ? `${on} tools` : `${on} of ${f.tools.length} tools`}{f.moreTools ? ` · its first ${f.tools.length}: it lists more` : ""}
           </span>
         )}
         {!ended && (
@@ -1923,6 +1949,16 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
               );
             })}
           </div>
+          {!!f.toolFaults?.length && (
+            <div className={agentsEmpty}>
+              Some of these aren't described as MCP asks. Agents get them without the faulty parts. For {f.kind ? "the server's" : "the app's"} developer:
+              <ul className="list-disc m-0 pl-5">
+                {f.toolFaults.map((t) => (
+                  <li key={t}>{t}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           <p className={agentsEmpty}>
             Agents call these as <code>{f.alias}.&lt;tool&gt;</code>
             {f.events.length ? `, and hear its ${f.events.length} ${f.events.length === 1 ? "event" : "events"}` : ""}.
@@ -1941,7 +1977,7 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
           {everywhere && (
             <p className={agentsEmpty}>
               Applies to this connection in every session.
-              {twins.length > 0 && ` Not to ${twins.map((c) => `"${c.label}"`).join(", ")}, which ${twins.length === 1 ? "goes" : "go"} to the same address.`}
+              {twins.length > 0 && ` Not to ${twins.map((c) => quotedName(c.label)).join(", ")}, which ${twins.length === 1 ? "goes" : "go"} to the same address.`}
             </p>
           )}
         </div>

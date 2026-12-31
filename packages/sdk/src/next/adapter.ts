@@ -13,13 +13,20 @@
 // app's own: the app's `next build` can run beside it, and `next start` still
 // serves the app's own build.
 //
-// - Prerendered pages, their RSC payloads, static files and static metadata
-//   routes become bundle files, and so does public/, as is.
-// - Route handlers are bundled from source into /_alto/server.js, one
+// - Prerendered pages, their RSC payloads, prerendered 200 responses from
+//   route handlers, static files and static metadata routes become bundle
+//   files, and so does public/, as is.
+// - Dynamic route handlers are bundled from source into /_alto/server.js, one
 //   `export default { fetch }` module, declared as the
 //   manifest's alto.server. The Alto cloud runs it as the app's server Worker;
 //   the sandbox's service worker sends the page's requests for those routes
 //   there, or to the page, which runs it when there is no cloud.
+//   What they import from next/server, next/cache and next/headers is Alto's
+//   own (server.ts, cache.ts, headers.ts), but for userAgent(), which is
+//   Next's. Nothing is cached: a handler runs for every request.
+//   next/navigation is Next's own, and works. next/og needs Node, so a handler
+//   that imports it stops the build; any other next/* module is Next's own
+//   too, untried, and the build names it with its routes.
 //   Model strings use the AI SDK's gateway provider, answered by Alto.
 //   `"use generative"` modules are compiled for the server with the app's own
 //   compiler, the one withAui's loader runs in `next build`.
@@ -38,9 +45,12 @@
 //   symbol, and not a bare URL origin.
 // - The Alto APIs the app's source calls go in the manifest's alto.apis:
 //   the build reads the app's own files, never node_modules.
-// - Dynamic pages, server actions, middleware and image optimization have no
-//   server here: the build warns about dynamic pages and middleware, and
-//   `next/image` is built unoptimized.
+// - Dynamic pages and the parts of a page that wait for the request
+//   (cacheComponents), revalidation, server actions, middleware, next.config's
+//   redirects, rewrites and headers, and image optimization have no server
+//   here: the build warns about all but the last, and `next/image` is built
+//   unoptimized. Alto opens an app at /, so a basePath that leaves no page
+//   there stops the build.
 // - The folder is then packed into an unsigned .wbn, as alto() packs a Vite
 //   build: withAlto's `out`, relative to the project folder ("[hash]" works
 //   as in pack()), `dist/app.wbn` by default.
@@ -48,20 +58,22 @@
 //   esbuild's WebAssembly build, which has no install script to approve.
 import { build, transform } from "esbuild-wasm";
 import type { Loader, Plugin } from "esbuild-wasm";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { inHead, linkManifest, manifestPath } from "../../../app-bundle/src/swbn/boot-manifest.ts";
+import { linkManifest, manifestPath } from "../../../app-bundle/src/swbn/boot-manifest.ts";
 import { ApiUses, scriptLanguage, type Uncommented } from "../build/apis.ts";
-import { SERVER_MAIN, declareServer, defaultManifest, unescapeHtml } from "../build/default-manifest.ts";
-import { pack } from "../pack.ts";
+import { SERVER_BANNER, SERVER_MAIN, declareServer, defaultManifest, unescapeHtml } from "../build/default-manifest.ts";
+import { packApp } from "../build/pack-app.ts";
+import { writePageScript } from "../build/page-script.ts";
 import { definedValues, skippedTransforms, type NextConfig } from "./config.ts";
 
 // The adapter runs from dist/next.js (its runtime files are dist/next-*.js),
 // or from src/next/adapter.ts in the Alto repo (Node strips the types).
 const fromSource = import.meta.url.endsWith(".ts");
-const sibling = (name: "runtime" | "page" | "server") =>
+const sdkDir = join(dirname(fileURLToPath(import.meta.url)), fromSource ? "../../" : "../");
+const sibling = (name: "runtime" | "page" | "server" | "cache" | "headers") =>
   fileURLToPath(new URL(fromSource ? `./${name}.ts` : `./next-${name}.js`, import.meta.url));
 
 interface Output {
@@ -72,10 +84,25 @@ interface Output {
   parentOutputId?: string;
   /** A prerender's: false when Next builds no other params for its route (dynamicParams = false). */
   parentFallbackMode?: unknown;
-  fallback?: { filePath?: string; initialStatus?: number };
+  /** `postponedState`: set when Next built the page but for a part that waits for the request (cacheComponents). */
+  fallback?: {
+    filePath?: string;
+    initialStatus?: number;
+    initialRevalidate?: number | false;
+    postponedState?: string;
+  };
+}
+
+/** A redirect (it has a `status`), a rewrite or headers for some paths. Next's own redirects have `priority`. */
+interface Rule {
+  destination?: string;
+  status?: number;
+  priority?: boolean;
 }
 
 interface BuildContext {
+  /** Redirects and headers are in `beforeMiddleware`, rewrites in the others. */
+  routing: Record<"beforeMiddleware" | "beforeFiles" | "afterFiles" | "fallback", Rule[]>;
   outputs: {
     pages: Output[];
     pagesApi: Output[];
@@ -89,8 +116,6 @@ interface BuildContext {
   distDir: string;
   config: NextConfig;
 }
-
-const SCRIPT = `<script src="/_alto/next.js"></script>`;
 
 /** Where a built file is served in the bundle. HTML pages become `<path>/index.html`. */
 function bundlePath(pathname: string, file: string): string {
@@ -110,35 +135,82 @@ function routeSource(projectDir: string, sourcePage: string, extensions: string[
   return undefined;
 }
 
-/** Source files ApiUses reads: the app's own code, not node_modules, dot folders (.next), builds or public/. */
+/** Files to search for API calls when walking the whole project. */
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const NOT_SOURCE = new Set(["node_modules", "dist", "out", "build", "public"]);
+const isSourceFolder = (name: string) => !name.startsWith(".") && !NOT_SOURCE.has(name);
+const isSourceFile = (name: string) => SOURCE.test(name) && !name.endsWith(".d.ts");
 function sourceFiles(dir: string, skip: string, found: string[] = []): string[] {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (found.length >= 20_000) break;
     const path = join(e.parentPath ?? dir, e.name);
     if (e.isDirectory()) {
-      if (!e.name.startsWith(".") && !NOT_SOURCE.has(e.name) && path !== skip) sourceFiles(path, skip, found);
-    } else if (e.isFile() && SOURCE.test(e.name) && !e.name.endsWith(".d.ts")) found.push(path);
+      if (isSourceFolder(e.name) && path !== skip) sourceFiles(path, skip, found);
+    } else if (e.isFile() && isSourceFile(e.name)) found.push(path);
   }
   return found;
 }
 
-function htmlFiles(dir: string): string[] {
-  return readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile() && e.name.endsWith(".html"))
-    .map((e) => join(e.parentPath, e.name));
+/** What the route handlers import of Next, by the importing file. */
+interface NextUses {
+  /** Files that import revalidatePath or revalidateTag. */
+  revalidating: Set<string>;
+  /** Files that import a next/* module Alto doesn't replace and doesn't know to work, with those modules. */
+  other: Map<string, Set<string>>;
 }
 
-/** Resolves next/server to Alto's shim and server-only to nothing. */
-const nextShims: Plugin = {
+/** next/* modules that are Next's own in a route handler and work there. */
+const WORKS = /^next\/navigation(\.js)?$/;
+/** next/og's own module needs Node (node:stream and more), and a build without Node is megabytes of code, WebAssembly and a font. */
+const NEEDS_NODE = /^next\/og(\.js)?$/;
+
+/**
+ * Resolves next/server, next/cache and next/headers to Alto's modules and
+ * server-only to nothing, and notes in `uses` what else of next/* is imported.
+ * A module that needs Node becomes an empty one: the build is stopped once the
+ * routes that reach it are known (writeApp). userAgent() and
+ * userAgentFromString() of next/server are the app's own Next's: their parser
+ * is 18 KB, which esbuild leaves out unless one of them is imported or a
+ * package require()s next/server.
+ */
+const nextShims = (uses: NextUses, projectDir: string): Plugin => ({
   name: "alto-next-shims",
   setup(b) {
-    b.onResolve({ filter: /^next\/server(\.js)?$/ }, () => ({ path: sibling("server") }));
+    const nextDir = dirname(realpathSync(createRequire(join(projectDir, "package.json")).resolve("next/package.json"))) + sep;
+    b.onResolve({ filter: /^next\/server(\.js)?$/ }, () => ({
+      path: "next/server",
+      namespace: "alto-next-server",
+    }));
+    b.onLoad({ filter: /.*/, namespace: "alto-next-server" }, () => ({
+      contents: [
+        `export * from ${JSON.stringify(sibling("server"))};`,
+        `const next = () => require(${JSON.stringify(join(nextDir, "dist/server/web/spec-extension/user-agent.js"))});`,
+        `export const userAgent = (request) => next().userAgent(request);`,
+        `export const userAgentFromString = (agent) => next().userAgentFromString(agent);`,
+      ].join("\n"),
+      resolveDir: projectDir,
+    }));
+    // Next compiled the parser for Node: it reads __dirname as it loads, which neither a Worker nor a page has.
+    b.onLoad({ filter: /[\\/]next[\\/]dist[\\/]compiled[\\/]ua-parser-js[\\/]/ }, ({ path }) => ({ contents: `var __dirname = "/";${readFileSync(path, "utf8")}` }));
+    b.onResolve({ filter: /^next\/cache(\.js)?$/ }, async ({ importer }) => {
+      const code = await uncommented(readFileSync(importer, "utf8"), importer);
+      if (/\brevalidate(Path|Tag)\b/.test(code)) uses.revalidating.add(importer);
+      return { path: sibling("cache") };
+    });
+    b.onResolve({ filter: /^next\/headers(\.js)?$/ }, () => ({ path: sibling("headers") }));
+    b.onResolve({ filter: /^next\// }, ({ path, importer }) => {
+      // Next's own files import each other by these names too.
+      if (WORKS.test(path) || importer.startsWith(nextDir)) return undefined;
+      const name = path.replace(/\.js$/, "");
+      if (!uses.other.has(importer)) uses.other.set(importer, new Set());
+      uses.other.get(importer)!.add(name);
+      return NEEDS_NODE.test(path) ? { path: "empty", namespace: "alto-empty" } : undefined;
+    });
     b.onResolve({ filter: /^(server-only|client-only)$/ }, () => ({ path: "empty", namespace: "alto-empty" }));
-    b.onLoad({ filter: /.*/, namespace: "alto-empty" }, () => ({ contents: "", loader: "js" }));
+    // CommonJS, so that importing a name from it is no warning.
+    b.onLoad({ filter: /.*/, namespace: "alto-empty" }, () => ({ contents: "module.exports = {};", loader: "js" }));
   },
-};
+});
 
 /** By esbuild, which writes a module without its comments once it leaves the whitespace out. */
 const uncommented: Uncommented = async (code, file) => {
@@ -146,6 +218,18 @@ const uncommented: Uncommented = async (code, file) => {
   if (!loader) return code;
   return transform(code, { loader, jsx: "preserve", minifyWhitespace: true, legalComments: "none", logLevel: "silent" }).then((r) => r.code, () => code);
 };
+
+async function usesCookies(file: string, imports: { original?: string }[]): Promise<boolean> {
+  const source = readFileSync(file, "utf8");
+  if (!source.includes("cookies")) return false;
+  const modules = imports.map(({ original }) => original?.replace(/\.js$/, ""));
+  const headers = modules.includes("next/headers");
+  // esbuild drops imports used only as types, such as NextRequest.
+  const mayImportServer = modules.includes("next/server") || source.includes("next/server");
+  if (!headers && !mayImportServer) return false;
+  const code = await uncommented(source, file);
+  return (headers && /\bcookies\b/.test(code)) || (mayImportServer && /\.cookies\b/.test(code));
+}
 
 /** What the adapter uses of @assistant-ui/x-generative-compiler. */
 interface GenerativeCompiler {
@@ -315,7 +399,9 @@ async function writeApp(
     return path;
   };
   for (const f of outputs.staticFiles) {
-    if (!f.filePath || f.pathname === "/500") continue;
+    // rsc-fallback.json is the `{}` Next gives as the .rsc of a page in pages/. The App Router logs an error over it,
+    // then loads the page. With no .rsc it just loads the page (page.ts).
+    if (!f.filePath || f.pathname === "/500" || f.filePath.endsWith("rsc-fallback.json")) continue;
     putBuilt(f.pathname, f.filePath);
   }
   const extensions = ctx.config.pageExtensions ?? ["tsx", "ts", "jsx", "js"];
@@ -327,9 +413,14 @@ async function writeApp(
   const openParams = new Set<string>();
   /** The paths a route handler still runs for, per route: of a closed route (dynamicParams = false), only these. */
   const runsFor = new Map<string, Set<string>>();
+  /** Pages that open without the part that waits for the request (postponedState). */
+  const partial = new Set<string>();
+  /** Many prerendered paths can belong to one page or route handler. */
+  const timed = new Set<string>();
   for (const p of outputs.prerenders) {
-    const file = p.fallback?.filePath;
+    const { filePath: file, initialStatus, initialRevalidate, postponedState } = p.fallback ?? {};
     if (!file || p.pathname.startsWith("/_global-error")) continue;
+    const ok = (initialStatus ?? 200) === 200;
     const route = outputs.appRoutes.find((r) => r.id === p.parentOutputId);
     // A handler with a source runs for the params Next didn't build ahead (dynamicParams), and for a response a file
     // can't carry: a bundle file answers 200 (with the type its name gives; the bundle keeps no other headers).
@@ -338,15 +429,32 @@ async function writeApp(
       stillRun.add(route!.id);
       openParams.add(route!.id);
     }
-    if (runnable && (p.fallback!.initialStatus ?? 200) !== 200) {
+    if (runnable && !ok) {
       stillRun.add(route!.id);
       if (!runsFor.has(route!.id)) runsFor.set(route!.id, new Set());
       runsFor.get(route!.id)!.add(p.pathname);
       continue;
     }
+    if (postponedState) {
+      // A route's shell for the params Next didn't build is at no path a link has, and an empty file shows nothing:
+      // they don't count as served, so a page with nothing else is named as a dynamic one.
+      if (/\[/.test(p.pathname) || !statSync(file).size) {
+        put(bundlePath(p.pathname, file), file);
+        continue;
+      }
+      if (!p.pathname.startsWith("/_")) partial.add(p.parentOutputId!);
+    }
     const path = putBuilt(p.pathname, file);
     if (route) routeBodies.add(path);
-    if (p.parentOutputId) served.add(p.parentOutputId);
+    // A page's payloads alone don't open it.
+    if (p.parentOutputId && !file.endsWith(".rsc")) {
+      served.add(p.parentOutputId);
+      if (ok && typeof initialRevalidate === "number" && initialRevalidate > 0) {
+        // With fallback: true, Next gives the shell a one-second interval. A built path can itself contain brackets.
+        const shell = /\[/.test(p.pathname) && outputs.pages.some((o) => o.pathname === p.pathname);
+        if (!shell && (!route || !publicFiles.has(path))) timed.add(p.parentOutputId);
+      }
+    }
   }
   for (const id of stillRun) served.delete(id);
   /** The bundle paths copied from public/. */
@@ -368,9 +476,12 @@ async function writeApp(
   const routes: { pathname: string; file: string; only?: string[] }[] = [];
   /** Closed routes whose every path is a file: no path loads their handler (only: []), but they still win over a catch-all. */
   const closed: typeof routes = [];
+  const timedHandlers = new Set<string>();
+  const timedMetadata = new Set<string>();
   for (const r of outputs.appRoutes) {
     if (r.pathname.endsWith(".rsc") || routes.some((x) => x.pathname === r.pathname)) continue;
     const file = r.sourcePage && routeSource(projectDir, r.sourcePage, extensions);
+    if (timed.has(r.id)) (file ? timedHandlers : timedMetadata).add(r.pathname);
     if (isServed(r)) {
       if (file && /\[/.test(r.pathname) && !closed.some((x) => x.pathname === r.pathname)) closed.push({ pathname: r.pathname, file, only: [] });
       continue;
@@ -382,9 +493,45 @@ async function writeApp(
   // With a server, a closed route reserves its pattern there: a path it didn't generate is 404, not a catch-all's, as in
   // Next. Without one, nothing else answers it anyway.
   if (routes.length) routes.push(...closed.filter((c) => !routes.some((x) => x.pathname === c.pathname)));
+  // Next lists each "use server" function with the pages that can call it, and "use cache" ones too: the first bit of
+  // their ids is 1.
+  const references = join(ctx.distDir, "server/server-reference-manifest.json");
+  const { node, edge }: Record<string, Record<string, { workers?: object }>> = existsSync(references) ? JSON.parse(readFileSync(references, "utf8")) : {};
+  const actions = [node, edge].flatMap((list) => Object.entries(list ?? {})).filter(([id]) => parseInt(id.slice(0, 2), 16) < 0x80);
+  const callers = new Set(actions.flatMap(([, action]) => Object.keys(action.workers ?? {})));
+  const acting: string[] = [];
+  const timedPages = new Set<string>();
   for (const p of outputs.appPages) {
-    if (p.pathname.endsWith(".rsc") || p.pathname.startsWith("/_") || isServed(p)) continue;
-    warnings.push(`${p.pathname}: a dynamic page. Alto serves prerendered pages only; make it static.`);
+    if (p.pathname.endsWith(".rsc") || p.pathname.startsWith("/_")) continue;
+    if (callers.has(`app${p.sourcePage}`)) acting.push(p.pathname);
+    if (timed.has(p.id)) timedPages.add(p.pathname);
+    if (!isServed(p)) warnings.push(`${p.pathname}: a dynamic page. Alto serves prerendered pages only; make it static.`);
+  }
+  for (const p of outputs.pages) {
+    if (timed.has(p.id)) timedPages.add(p.pathname);
+  }
+  if (timedPages.size) {
+    warnings.push(
+      `${listed([...timedPages].sort())}: Alto skips time-based revalidation. Each page stays as built until the next app update. Have a client component fetch changing data from a dynamic route handler.`,
+    );
+  }
+  if (timedHandlers.size) {
+    warnings.push(
+      `${listed([...timedHandlers].sort())}: Alto skips time-based revalidation. Prerendered route handler responses are bundle files that stay unchanged until the next app update. Make the handler dynamic with \`export const dynamic = "force-dynamic"\` or, with \`cacheComponents\`, call \`await connection()\` from \`next/server\`.`,
+    );
+  }
+  if (timedMetadata.size) {
+    warnings.push(
+      `${listed([...timedMetadata].sort())}: Alto skips time-based revalidation. Each file stays as built until the next app update.`,
+    );
+  }
+  if (partial.size) {
+    warnings.push(
+      `${listed([...partial].sort())}: partly prerendered. Alto serves only what Next built, so a part that waits for the request stays on its fallback. Make it static, or have a client component fetch it from a dynamic route handler.`,
+    );
+  }
+  if (acting.length) {
+    warnings.push(`${listed(acting.sort())}: server actions. Alto runs none, so a form or a click that calls one fails; send a request to a route handler instead.`);
   }
   for (const p of [...outputs.pages, ...outputs.pagesApi]) {
     if (!isServed(p) && !p.pathname.startsWith("/_")) warnings.push(`${p.pathname}: pages/ routes that run on a server aren't supported.`);
@@ -392,6 +539,20 @@ async function writeApp(
   const publicWins = new Set(Object.values(outputs).flat().flatMap((o) => (o && fromPublic.has(o.pathname) ? [o.pathname] : [])));
   for (const path of [...publicWins].sort()) warnings.push(`public${path} is served at ${path}, not what Next builds there, as in \`next start\`.`);
   if (outputs.middleware) warnings.push("middleware (proxy) doesn't run in Alto yet; it is skipped.");
+  // next.config's rules. Next hands them on with rules of its own: a trailing slash's redirects (`priority`), and in
+  // beforeFiles an assetPrefix's rewrite (to /_next/) and an intercepted route's (to its folder, /feed/(..)photo).
+  const { beforeMiddleware, beforeFiles, afterFiles, fallback } = ctx.routing;
+  const rules = {
+    redirects: beforeMiddleware.filter((r) => r.status && !r.priority),
+    rewrites: [...beforeFiles.filter((r) => !/^\/_next\/|\/\(\.+\)/.test(r.destination!)), ...afterFiles, ...fallback],
+    headers: beforeMiddleware.filter((r) => !r.status),
+  };
+  const set = (["redirects", "rewrites", "headers"] as const).filter((key) => ctx.config[key] && rules[key].length);
+  if (set.length) {
+    const addresses = " An address that only a redirect or rewrite answers isn't there: a link opens the app's start page, and a fetch gets a 404. Use the address it leads to.";
+    const headers = " Files are served without those headers; a route handler can set them on its answers.";
+    warnings.push(`next.config's ${listed(set)} do nothing in Alto.${set.some((key) => key !== "headers") ? addresses : ""}${set.includes("headers") ? headers : ""}`);
+  }
 
   // Server env (.env's names) and what next.config's env holds. A next.config
   // env key that .env lists, or whose value is a .env value under any name, is
@@ -439,7 +600,22 @@ async function writeApp(
       `export default serve([${routes.map((r) => `{ pathname: ${JSON.stringify(r.pathname)}${r.only ? `, only: ${JSON.stringify(r.only)}` : ""}, load: ${r.only?.length === 0 ? "() => Promise.reject()" : `() => import(${JSON.stringify(r.file)})`} }`).join(", ")}]);`,
     ].join("\n");
     const tsconfig = join(projectDir, "tsconfig.json");
-    await build({
+    const uses: NextUses = { revalidating: new Set(), other: new Map() };
+    const named = (file: string) => relative(projectDir, file).split(sep).join("/");
+    const files = (set: Iterable<string>) => listed([...set].map(named).sort());
+    /** "a.ts imports next/og; b.ts imports next/image and next/link", for the files of `uses.other` that `pick` takes. */
+    const others = (pick: (module: string) => boolean) =>
+      [...uses.other]
+        .map(([file, modules]) => [named(file), [...modules].filter(pick).sort()] as const)
+        .filter(([, modules]) => modules.length)
+        .sort()
+        .map(([file, modules]) => `${file} imports ${listed(modules)}`)
+        .join("; ");
+    const needsNode = (module: string) => NEEDS_NODE.test(module);
+    const untried = (module: string) => !needsNode(module);
+    const built = await build({
+      // Match resolve() below. esbuild defaults to the working directory it was imported in.
+      absWorkingDir: process.cwd(),
       stdin: { contents: entry, resolveDir: projectDir, sourcefile: "alto-server.js", loader: "js" },
       bundle: true,
       format: "esm",
@@ -450,37 +626,72 @@ async function writeApp(
       jsx: "automatic",
       outfile: join(out, SERVER_MAIN),
       tsconfig: existsSync(tsconfig) ? tsconfig : undefined,
-      banner: { js: `globalThis.process??={env:{NODE_ENV:"production"}};` },
-      define: { ...define, "process.env.NODE_ENV": '"production"' },
-      plugins: [nextShims, generative(projectDir)],
+      banner: { js: SERVER_BANNER },
+      define: {
+        ...define,
+        "process.env.NODE_ENV": '"production"',
+        "process.env.__NEXT_EXPERIMENTAL_AUTH_INTERRUPTS": JSON.stringify(
+          !!ctx.config.experimental?.authInterrupts,
+        ),
+      },
+      plugins: [nextShims(uses, projectDir), generative(projectDir)],
       logLevel: "warning",
+      metafile: true,
+    }).catch((error: Error) => {
+      // esbuild has printed why. A next/* module of Next's own is a likely cause: it may need Node, as next/og does.
+      if (others(untried)) error.message += `\n\nAlto: ${others(untried)}. That is Next's own code, which Alto doesn't replace for route handlers and doesn't know to work in them. If an error above is in it, take that import out of the route handlers' code.`;
+      throw error;
     });
+    /** The routes whose handler's code reaches `file`, by the build's own record of what imports what. */
+    const inputs = new Map(Object.entries(built.metafile.inputs).map(([path, input]) => [resolve(path), input.imports.map((i) => resolve(i.path))]));
+    const reaching = (file: string) =>
+      routes.filter((r) => {
+        const seen = new Set([r.file]);
+        for (const at of seen) for (const next of inputs.get(at) ?? []) seen.add(next);
+        return seen.has(file);
+      });
+    const routesOf = (pick: (module: string) => boolean) =>
+      listed([...new Set([...uses.other].flatMap(([file, modules]) => ([...modules].some(pick) ? reaching(file).map((r) => r.pathname) : [])))].sort());
+    if (others(needsNode)) {
+      throw new Error(
+        `Alto: ${routesOf(needsNode)} can't be built for Alto: ${others(needsNode)}, which needs Node, and Alto runs route handlers without it. Where a route makes a picture with it, have Next make the picture at build time: use an opengraph-image file that reads nothing of the request, or add \`export const dynamic = "force-static"\` to the route (with params, also generateStaticParams and \`dynamicParams = false\`). Where a route doesn't need it, move the import to a file no route handler imports.`,
+      );
+    }
+    if (uses.revalidating.size) {
+      warnings.push(
+        `${files(uses.revalidating)}: revalidatePath and revalidateTag do nothing in Alto. A page stays as it was built until the app's next update. Have it fetch what changes from a dynamic route handler.`,
+      );
+    }
+    const cookies = new Set<string>();
+    const dist = resolve(ctx.distDir) + sep;
+    // The entry is generated from stdin. Its path in the metafile depends on the working directory.
+    const entries = new Set(Object.values(built.metafile.outputs).map((o) => o.entryPoint));
+    for (const [path, input] of Object.entries(built.metafile.inputs)) {
+      if (entries.has(path) || !isSourceFile(path)) continue;
+      const file = resolve(path);
+      if (file.startsWith(dist) || file.startsWith(sdkDir)) continue;
+      if (file.split(sep).includes("node_modules")) continue;
+      if (await usesCookies(file, input.imports)) cookies.add(file);
+    }
+    if (cookies.size) {
+      warnings.push(
+        `${files(cookies)}: Alto sends an app's server no cookies and keeps none from it. A cookie set with request.cookies or response.cookies from next/server or with cookies() from next/headers lasts for that request only. Keep what must last in a file backend.`,
+      );
+    }
+    if (others(untried)) {
+      warnings.push(`${routesOf(untried)}: ${others(untried)}. That is Next's own code, which Alto doesn't replace for route handlers and doesn't know to work in them: next/server, next/headers, next/cache and next/navigation are the ones that do. Try each of these routes in the built app before you rely on it.`);
+    }
   }
 
-  // The page shim goes first in every page, before Next's own scripts.
-  await build({
-    stdin: {
-      contents: `import { install } from ${JSON.stringify(sibling("page"))};\ninstall();`,
-      resolveDir: projectDir,
-      sourcefile: "alto-page.js",
-      loader: "js",
-    },
-    bundle: true,
-    format: "iife",
-    target: "es2022",
-    minify: true,
-    outfile: join(out, "_alto/next.js"),
-    logLevel: "warning",
-  });
-  for (const file of htmlFiles(out)) {
-    const html = readFileSync(file, "utf8");
-    writeFileSync(file, inHead(html, SCRIPT));
-  }
+  const pages = await writePageScript(out, sibling("page"), "_alto/next.js", /\.html$/);
 
   // Alto reads the app's name and icons from the manifest its page links, as the web does (app/manifest.ts makes Next
   // link one). A page that links none links public/'s manifest.webmanifest or manifest.json, else one written here
   // (none with manifest: false: Alto requires a linked manifest).
   const index = existsSync(join(out, "index.html")) ? readFileSync(join(out, "index.html"), "utf8") : "";
+  if (!index && ctx.config.basePath) {
+    throw new Error(`Alto: next.config's basePath (${ctx.config.basePath}) can't be built for Alto: an app opens at /, and with a basePath Next builds no page there. Leave it out for Alto.`);
+  }
   let linked = manifestPath(index, "/");
   if (!linked && !writeManifest) {
     throw new Error("index.html links no web app manifest, and withAlto's manifest: false adds none. Link one (app/manifest.ts does).");
@@ -488,7 +699,7 @@ async function writeApp(
     const own = ["manifest.webmanifest", "manifest.json"].find((f) => existsSync(join(out, f)));
     if (!own) writeFileSync(join(out, "manifest.webmanifest"), JSON.stringify(defaultManifest(projectDir, index, "Next.js app"), null, 2) + "\n");
     linked = `/${own ?? "manifest.webmanifest"}`;
-    for (const file of htmlFiles(out)) {
+    for (const file of pages) {
       const html = readFileSync(file, "utf8");
       if (!manifestPath(html, "/index.html")) writeFileSync(file, linkManifest(html, linked));
     }
@@ -673,7 +884,11 @@ const adapter = {
     // Where the app is, for the alto CLI (`alto pack|sign|push|dev`), which can't tell the distDir Next used.
     mkdirSync(join(ctx.projectDir, "node_modules/.alto"), { recursive: true });
     writeFileSync(join(ctx.projectDir, NEXT_BUILT), `${JSON.stringify({ app: relative(ctx.projectDir, out).split(sep).join("/") })}\n`);
-    const packed = await pack({ dir: out, out: resolve(ctx.projectDir, process.env.ALTO_OUT || appOut || "dist/app.wbn") });
+    const packed = await packApp({ dir: out, out: resolve(ctx.projectDir, process.env.ALTO_OUT || appOut || "dist/app.wbn") }, false).catch((e: Error & { notes?: string[] }) => {
+      for (const note of e.notes ?? []) console.warn(`Alto: ${note}`);
+      throw e;
+    });
+    for (const note of packed.notes) console.warn(`Alto: ${note}`);
     console.log(`Alto: packed ${where(out)} into ${where(packed.out)} (${packed.files} files, ${Math.round(packed.size / 1024)} KB)`);
   },
 };

@@ -10,7 +10,7 @@ import { OAUTH, newUserCode, type ClientInfo } from "./oauth";
 /** What a CLI asked for with the device grant, as the page shows it and the grant is made of it. */
 interface DeviceAsk {
   client: string;
-  /** The resource it named: a file's address or a URL under it (not yet looked up: only the person may). */
+  /** The resource it named, at the issuer: a file's address or a URL under it (not yet looked up: only the person may). */
   resource: string;
   /** What it says it is and where it runs, cleaned: shown, never trusted. */
   deviceName?: string;

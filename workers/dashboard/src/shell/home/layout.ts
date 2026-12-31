@@ -1,4 +1,4 @@
-import { copyOf } from "../../../app-moves";
+import { copiesOf } from "../../../app-moves";
 import { META, HOME_HIDDEN, req, transaction } from "../../platform/storage/db";
 import type { FolderLook } from "alto-ui/folder";
 import { DRAW_ENTRY, STARTER, STARTERS, slotKeys, standInKeys, starterKey } from "../../apps/catalog/public-apps";
@@ -8,7 +8,7 @@ import { movedFromOf, type AppSummary } from "../../apps/records/model";
 
 /** Orders apps as Home has them: those never placed by when they came. */
 export function sortApps(apps: AppSummary[], saved: SavedHome): AppSummary[] {
-  const names = iconNames(apps.filter((a) => !a.brought));
+  const { names } = homeIcons(apps.filter((a) => !a.brought));
   const byKey = new Map([...apps].sort((a, b) => a.addedAt - b.addedAt).map((a) => [names.get(a.id) ?? a.id, a]));
   return placed([...byKey.keys()], renamed(saved, names)).map((key) => byKey.get(key)!);
 }
@@ -21,13 +21,15 @@ export function sortApps(apps: AppSummary[], saved: SavedHome): AppSummary[] {
  */
 const LAST = [STORE_ID, "browse", "examples"];
 /** What a saved layout may call the icons of these apps, to the key each has: one of SLOTS has the slot's, any other its id, and one placed before it was here has its name in the account, or was a starter's. */
-export function iconNames(apps: readonly AppSummary[]): Map<string, string> {
-  const slots = slotKeys(apps);
+export function homeIcons(apps: readonly AppSummary[]) {
+  const copy = copiesOf(apps);
+  const slots = slotKeys(copy);
   const starters = STARTERS.flatMap((e) => {
-    const here = copyOf(apps, e.id);
+    const here = copy(e.id);
     return here ? [[starterKey(e.id), here.id] as const] : [];
   });
-  return new Map([...slots, ...starters, ...apps.map((a) => [appIcon(a.bundleId, movedFromOf(a)), slots.get(a.id) ?? a.id] as const)]);
+  const names = new Map([...slots, ...starters, ...apps.map((a) => [appIcon(a.bundleId, movedFromOf(a)), slots.get(a.id) ?? a.id] as const)]);
+  return { names, slots, copy };
 }
 
 /**

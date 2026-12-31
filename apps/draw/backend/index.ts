@@ -124,6 +124,9 @@ const BoardHost = resource((store: Strokes) => {
     return () => clearTimeout(timer);
   }, [state]);
   const commands = useStatewireCommands({
+    me() {
+      return this.caller.auth!;
+    },
     draw(sent: Stroke) {
       const me = writer(this);
       const stroke = strokeOf(sent);
@@ -188,6 +191,7 @@ const BoardHost = resource((store: Strokes) => {
           type: "object",
           properties: { points: { type: "array", items: { type: "number" } }, color: { type: "string", enum: COLORS }, size: { type: "number", enum: SIZES } },
           required: ["points"],
+          additionalProperties: false,
         },
         execute: async ({ points, color, size }, { caller }) => {
           const id = crypto.randomUUID().slice(0, 18);
@@ -197,7 +201,7 @@ const BoardHost = resource((store: Strokes) => {
       }),
       undo: tool({
         description: "Removes the newest stroke of the person you act for. Answers its id, or null when they have none.",
-        parameters: { type: "object", properties: {} },
+        parameters: { type: "object", properties: {}, additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: (_, { caller }) => commands.as(caller).undo(),
       }),

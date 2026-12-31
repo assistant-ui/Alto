@@ -48,6 +48,10 @@ attached, app tokens, sessions) and leaves the old folder as it was (`src/setup.
 
 ## Every session
 
+If `alto connect <url>` asks you to sign in, run the `alto login` command it prints in your terminal, then retry.
+The CLI looks up a file by name at the address you give it and reads an attached board at the address saved on this
+machine. Each address has its own sign-in.
+
 The plugin (`plugin/`) is hooks plus one monitor, `command -v alto >/dev/null && exec alto stream || exit 0`, on for
 every session: a session follows the attached boards from its start, with no join step. A session the Board CLI runs
 is left alone, so none registers twice or runs two streams: a named agent's (`BOARD_AGENT` or `BOARD_JOIN=on`, or a folder a
@@ -73,7 +77,10 @@ A command can span several files of one app: a root file whose MCP server lists 
 `_meta["alto/files"]` (its value is the flag that names one). A tool goes to the file that flag names, to the root
 when only the root has it, by `_meta["alto/routeBy"]` (the file whose name prefixes that argument: `AUI-12` is AUI),
 to every file by `_meta["alto/across"]` (`merge`, `lines`, or `first` until one answers), else to the only one. A result
-with a file's bytes (an embedded resource) is written to disk (`--out`, `--force`), never printed.
+with a file's bytes (an embedded resource) is written to disk (`--out`, `--force`), never printed, by a tool named
+`attachment.get` or `file`; any other's writes nothing, and says so. Without `--out`, a picture, sound, film,
+PDF, CSV or zip keeps its name and any other file is saved as `file`, with its ending where it is a text's or a document's
+(`src/file-name.ts`).
 
 `alto board` is the Board's tools this way: your workspace (attached by `alto board workspace attach`, or found by
 `alto attach`) at `<workspace>/mcp`, and each board it links at `<board>/mcp`; with no workspace, the boards attached
@@ -137,26 +144,22 @@ again from the site's URL (above, Install).
 
 ## The Board module
 
-The Board module is a copy of the Board CLI's code (assistant-ui/board `packages/cli`): its `src` (but the tests, and the files this CLI has its own of:
-`edition.ts`, which says this is the Alto CLI; `auth.ts`, the sign-in, which the Board copies from here with its `pnpm sync:alto`; `self-update.ts` and `release.ts`,
-how this CLI updates), three of its docs (`docs/contract.md`, what it needs from a board, plus the Codex and Antigravity
-integration notes) and its README
-(`docs/board-cli.md`, which says what the module does: where it says `board`, read `alto board`). That manual is the
-Board CLI's, so in the Alto edition read it with these changes: the config folder is `~/.config/alto`
-(`ALTO_CONFIG_DIR`), updates come from the Alto site (above, Install; not npm), a session follows the attached boards
-from its start (no dormant sessions, no `board:connect` skill), and its install lines are this README's. Each copy names its source path. `board.json` records the Board commit and each file's SHA-256. Where the two CLIs differ (the
-config folder, updates, every session following the boards, the agent inbox's Stop hold, the replay), the code asks
-`src/edition.ts`.
+The Board module (`alto board …`, and the top-level commands `src/edition.ts` names) is the Board's commands: this
+package is where they are changed. `docs/contract.md` says what it needs from a board, `docs/board-cli.md` what the
+module does (written for the `board` command: where it says `board`, read `alto board`; the config folder is
+`~/.config/alto` (`ALTO_CONFIG_DIR`), updates come from the Alto site (above, Install; not npm), a session follows the
+attached boards from its start (no dormant sessions, no `board:connect` skill), and the install lines are this
+README's).
 
-Change that code in the Board (its tests run there, against the Board's engine, the Alto CLI's ways too:
-`src/alto-edition.test.ts`), then copy it here at the Board's main:
-
-```sh
-pnpm -C packages/cli sync:board     # BOARD_REPO: a Board checkout, default ~/code/board; or name a Board commit
-```
-
-The Board's CI fails on its main while this copy isn't its `packages/cli` (`scripts/sync-board.mjs --check`), and Alto's
-pre-push hook refuses a push to main while a copied file was edited here (`--verify`, against `board.json`).
+The Board CLI (`board`, assistant-ui/inbox `packages/cli`) still runs a copy of this code, which its `pnpm sync:alto`
+takes from here at one commit of main: its `src` (but `edition.ts`, `self-update.ts` and `release.ts`, which each CLI
+has its own of, and `pasted.ts`, which the Board's engine writes), the three docs and that manual. `src/pasted.ts` is
+the one file here that comes the other way: it is the Board engine's, taken at one commit of inbox's main by
+`pnpm -C packages/cli sync:pasted <an inbox checkout>` (`pasted.json` records it, and the pre-push hook refuses an edit
+made here). Where the two CLIs
+differ (the config folder, updates, every session following the boards, the agent inbox's Stop hold, the replay), the
+code asks `src/edition.ts`; keep both ways working until the Board CLI is gone. A line the code prints names a
+Board command through `cmd()` there, which the pre-push hook checks (`scripts/checks/cli-hints.mjs`; `--fix` rewrites).
 
 ## Develop
 

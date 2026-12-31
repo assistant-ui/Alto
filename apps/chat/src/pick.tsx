@@ -6,7 +6,7 @@
 import { ArrowLeft01Icon, Search01Icon, ShieldUserIcon, StarIcon } from "@hugeicons/core-free-icons";
 import { nameMatch } from "alto-ui/find";
 import { type AnyIcon, Icon, IconButton, LikeIcon, Pop, Tip, TrayButton } from "alto-ui/kit";
-import { keep, kept } from "alto-ui/kept";
+import { change, kept } from "alto-ui/kept";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { sameFavorite, type Favorite } from "../shared/chat";
 
@@ -53,9 +53,11 @@ type Last = Record<string, { provider?: string; model?: Record<string, string>; 
 const last = () => kept<Last>("picked") ?? {};
 /** Remembers a pick for its place: the provider, that provider's model, and that model's effort, also the one it takes by itself. */
 function remember({ place, provider, model, effort }: Picked) {
-  const all = last();
-  const was = all[place] ?? {};
-  keep("picked", { ...all, [place]: { provider: provider ?? was.provider, model: { ...was.model, ...(provider && model && { [provider]: model }) }, effort: { ...was.effort, ...(model && effort !== undefined && { [model]: effort }) } } });
+  // Another window's pick for another place stays.
+  change<Last>("picked", (all = {}) => {
+    const was = all[place] ?? {};
+    return { ...all, [place]: { provider: provider ?? was.provider, model: { ...was.model, ...(provider && model && { [provider]: model }) }, effort: { ...was.effort, ...(model && effort !== undefined && { [model]: effort }) } } };
+  });
 }
 
 /** What `want` comes to among `providers`: each part as asked for, else as used there last, else its default. `asIs`: it is what a conversation runs with, so nothing used last stands in for a part it doesn't name. */

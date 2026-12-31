@@ -28,6 +28,7 @@ import { readRequestCapped } from "../../platform/bodies";
 import { fromBase64 } from "../../../../packages/app-bundle/src/swbn/keys";
 import { fail, json } from "../../answers";
 import { mintBundlesInUse } from "../publishing/mint";
+import { FROM_MINT } from "../../../dashboard/app-moves";
 import { STORE_CATALOG } from "../../names";
 import { BUNDLE_HTTP, bundleKey } from "./bundles";
 import { type Env, LIMITS } from "../../platform/config";
@@ -212,7 +213,7 @@ export class AppBuilds {
   async #readKeys(record: Deployed): Promise<void> {
     let identity: VerifiedIdentity;
     try {
-      identity = await checkIdentity(record.did, record.identity.signers, { fetcher: didFetcher(this.env, this.ctx.exports) });
+      identity = await checkIdentity(record.did, record.identity.signers, { fetcher: didFetcher(this.ctx.exports) });
     } catch (e) {
       if (e instanceof PublisherUnavailableError) return;
       if (!(e instanceof IdentityError)) throw e;
@@ -276,7 +277,7 @@ export class AppBuilds {
    * instance: each instance decides on its own upgrades (AppRunner).
    */
   async put(bytes: Uint8Array, did: string, { frontendOnly = false, list, by = "" }: { frontendOnly?: boolean; list?: number; by?: string } = {}): Promise<Deployed> {
-    const result = await verifyDeploy(bytes, undefined, { fetcher: didFetcher(this.env, this.ctx.exports), frontendOnly });
+    const result = await verifyDeploy(bytes, undefined, { fetcher: didFetcher(this.ctx.exports), frontendOnly });
     return this.#keep(result, did, bytes, list, by);
   }
 
@@ -389,7 +390,7 @@ export class AppBuilds {
     if (!by && !(proof && Math.abs(now - proof.at) <= PROOF_MS)) throw new DeployError("Sign the upload with the app's key, now (pnpm app publish does).", "no-proof", 403);
     const checked = await verifyPartsHead(
       { read: async (start, end) => head.subarray(start, end) },
-      didFetcher(this.env, this.ctx.exports),
+      didFetcher(this.ctx.exports),
       by ? undefined : { texts: (hash) => partsProofs(did, size, hash, proof!.at), signature: proof!.signature },
     );
     if (checked.did !== did) throw new DeployError(`This bundle is ${checked.did}, not ${did}.`, "wrong-app");
@@ -486,7 +487,7 @@ export class AppBuilds {
           const o = await bucket.get(key, { range: { offset: start, length: Math.min(end, size) - start } });
           return new Uint8Array(await o!.arrayBuffer());
         };
-        const result = await verifyDeployRange({ read }, { fetcher: didFetcher(this.env, this.ctx.exports), frontendOnly });
+        const result = await verifyDeployRange({ read }, { fetcher: didFetcher(this.ctx.exports), frontendOnly });
         if (result.record.bundleHash !== hash) throw new DeployError("This is not the bundle the upload was started for.", "verify");
         return await this.#keep(result, did, size, list, by);
       } finally {
@@ -634,7 +635,7 @@ export class AppBuilds {
     const sql = this.ctx.storage.sql;
     // The DID's keys as its document lists them now, as for an upload; never keys seen on stored builds, which anyone's
     // upload can bring, and no cached list when the document doesn't answer.
-    const ok = Math.abs(Date.now() - at) <= PROOF_MS && (await signedByDid(did, removalProof(did, at), signature, didFetcher(this.env, this.ctx.exports)));
+    const ok = Math.abs(Date.now() - at) <= PROOF_MS && (await signedByDid(did, removalProof(did, at), signature, didFetcher(this.ctx.exports)));
     if (!ok) return { error: "no-proof", message: "Sign the removal, now, with a key the app's DID lists.", status: 403 };
     // What a DID that moved here had published before its move is in a store of its own still, its bytes public too.
     const kept = await storageDid(this.ctx.exports, did);
@@ -711,8 +712,10 @@ export class AppBuilds {
       }
       // The App Store's feed lists these.
       for (const u of this.published()) inUse.add(u.hash);
-      // Mint's production feed and catalog link this one (a Mint app is frontend-only: no LiveWorker runs it).
-      for (const h of await mintBundlesInUse(this.ctx.exports, this.env, did)) inUse.add(h);
+      // Mint's production feed links this one (a Mint app is frontend-only: no LiveWorker runs it).
+      for (const h of await mintBundlesInUse(this.ctx.exports, did)) inUse.add(h);
+      // The last feed at Alto examples' old address links this one.
+      if (kept === FROM_MINT.did) inUse.add(FROM_MINT.last.hash);
     } catch (e) {
       log("bundle-prune-error", { app: did, message: e instanceof Error ? e.message : String(e) });
       return;
@@ -762,7 +765,7 @@ export class AppBuilds {
       const proven = async (size: number, hash: string) => {
         if (!proof || Math.abs(Date.now() - proof.at) > PROOF_MS) return false;
         for (const text of partsProofs(did, size, hash, proof.at)) {
-          if (await signedByDid(did, text, proof.signature, didFetcher(this.env, this.ctx.exports))) return true;
+          if (await signedByDid(did, text, proof.signature, didFetcher(this.ctx.exports))) return true;
         }
         return false;
       };

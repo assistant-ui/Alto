@@ -2,11 +2,12 @@
 // one instance, served by @alto-os/sdk/statewire's statewireFile (frameHost). The nodes live in the file's SQLite, a row each
 // (Store); the state is what the page draws, read from there when the host is built and kept in step by each command.
 //
-//   State     { nodes: { [id]: SceneNode }, presence: { [user]: { cursor, selection, at } } }
+//   State     { nodes: { [id]: SceneNode }, presence: { [user]: { cursor, selection, at, moved } }, here: [{ id, user, write }] }
+//   Context   { tab, cursor, selection, moved }  anyone on the file: where they point and what they selected. Where they
+//             haven't moved since (moved, a time) it only says they are still there. Not a command: one marks a blank draft as used
 //   Commands  apply(ops)                    owner, editor: one batch of the model's ops, run as the page runs it
-//             presence({ cursor, selection, beat? })   anyone on the file: where they point and what they selected;
-//                                               answers who they are and whether they may change the design. A beat
-//                                               (nothing changed) only says they are still there
+//             presence({ cursor, selection, beat? })   the same from a page of an older build; answers who they
+//                                               are and whether they may change the design
 //   Tools     below: each says itself what it does and takes
 //
 // The document model is shared with the page (apps/frame/shared/model): apply() runs a batch through
@@ -14,19 +15,26 @@
 // and checks it with the same schema and tree rules a saved file gets. A batch that fails any check is refused whole,
 // with nothing written.
 import { resource } from "@assistant-ui/tap";
-import { canWrite, statewireFile, type Sql as FileSql } from "@alto-os/sdk/statewire";
+import { canWrite, statewireFile, type AltoClaims, type Sql as FileSql } from "@alto-os/sdk/statewire";
 import { apply } from "../../shared/model/apply";
 import { emptyDoc } from "../../shared/model/nodes";
-import { parseNode, parseOps, treeError } from "../../shared/model/serialize";
+import { leftOut, parseNode, parseOps, treeError } from "../../shared/model/serialize";
 import { transact } from "../../shared/model/transact";
 import type { Op, SceneNode, Vec } from "../../shared/model/types";
-import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
+import { useState } from "react";
+import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { tool, useMcpServer } from "statewire/mcp";
 import { notDone } from "alto-ui/as-seen";
+import { Here, type OpenIn } from "alto-ui/here-host";
 import { revOf, revsAfter, unreadLayers } from "./revs";
 
-export type Presence = { cursor: Vec | null; selection: string[]; at: number };
-export type State = { nodes: Record<string, SceneNode>; presence: Record<string, Presence> };
+export type Presence = { cursor: Vec | null; selection: string[]; at: number; moved?: number };
+export type State = {
+  nodes: Record<string, SceneNode>;
+  presence: Record<string, Presence>;
+  /** The pages it is open in: whose each is, which tells the page. */
+  here: OpenIn[];
+};
 export type Commands = {
   /** Answers how many nodes changed; which layers a delete left there, and which texts new words were for are gone (apply's `kept` and `gone`). */
   apply(ops: Op[]): { changed: number; kept?: string[]; gone?: string[] };
@@ -148,7 +156,19 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, 
 const isPoint = (v: unknown): v is Vec => typeof v === "object" && v !== null && Number.isFinite((v as Vec).x) && Number.isFinite((v as Vec).y);
 
 const FrameHost = resource((nodes: Store) => {
-  const [state] = useStatewireState<State>(() => ({ nodes: { ...nodes.all() }, presence: {} }));
+  const [state] = useStatewireState<State>(() => ({ nodes: { ...nodes.all() }, presence: {}, here: [] }));
+  const [here] = useState(() => new Here<{ moved: number }>((pages) => void (state.here = pages), ["moved"]));
+
+  /** False for what is no presence. */
+  const point = (user: string, p: { cursor?: unknown; selection?: unknown }, beat?: boolean, moved?: number) => {
+    const { cursor, selection } = p ?? {};
+    if (!(cursor === null || isPoint(cursor)) || !Array.isArray(selection) || selection.length > MAX_SELECTION || !selection.every((id) => typeof id === "string" && id.length <= 200)) return false;
+    const now = Date.now();
+    for (const [id, entry] of Object.entries(state.presence)) if (now - entry.at > PRESENCE_TTL_MS) delete state.presence[id];
+    const kept = state.presence[user];
+    state.presence[user] = beat && kept ? { ...kept, at: now } : { cursor: cursor && { x: cursor.x, y: cursor.y }, selection: [...selection], at: now, ...(moved && { moved }) };
+    return true;
+  };
 
   const commands = useStatewireCommands({
     apply(ops: Op[]) {
@@ -165,20 +185,8 @@ const FrameHost = resource((nodes: Store) => {
       return { changed: Object.keys(changed).length, ...(kept.length && { kept }), ...(gone.length && { gone }) };
     },
     presence(p: { cursor: Vec | null; selection: string[]; beat?: boolean }) {
-      const valid =
-        typeof p === "object" &&
-        p !== null &&
-        (p.cursor === null || isPoint(p.cursor)) &&
-        Array.isArray(p.selection) &&
-        p.selection.length <= MAX_SELECTION &&
-        p.selection.every((id) => typeof id === "string" && id.length <= 200) &&
-        (p.beat === undefined || typeof p.beat === "boolean");
-      if (!valid) throw invalid("Send a cursor (or null) and the selected ids.");
       const user = this.caller.auth!;
-      const now = Date.now();
-      for (const [id, entry] of Object.entries(state.presence)) if (now - entry.at > PRESENCE_TTL_MS) delete state.presence[id];
-      const kept = state.presence[user];
-      state.presence[user] = p.beat && kept ? { ...kept, at: now } : { cursor: p.cursor && { x: p.cursor.x, y: p.cursor.y }, selection: [...p.selection], at: now };
+      if (!point(user, p, p?.beat)) throw invalid("Send a cursor (or null) and the selected ids.");
       return { user, writer: canWrite(this) };
     },
   });
@@ -207,7 +215,7 @@ const FrameHost = resource((nodes: Store) => {
       }),
       apply: tool({
         description: `Runs one batch of ops on the design: { type: "create", node }, { type: "set", id, props }, { type: "delete", id, rev }. rev is the one read or apply answered for the node. Every delete needs it, and a frame or group goes only with all that is in it, each by its own; so do a set that gives a text other content or a path other points, and a create under an id that is there. Where somebody has changed one since, or put something in a frame that goes, nothing of the batch is done, and the refusal names it, as it is now. A create with a rev is refused where somebody has deleted that node since. Answers how many nodes changed, and by id the new revs of those it made or named with their rev, up to 200.`,
-        parameters: { type: "object", properties: { ops: { type: "array", items: { type: "object" } } }, required: ["ops"] },
+        parameters: { type: "object", properties: { ops: { type: "array", items: { type: "object", additionalProperties: true } } }, required: ["ops"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ ops }, { caller }) => {
           // What is no batch is the command's to say.
@@ -218,6 +226,13 @@ const FrameHost = resource((nodes: Store) => {
           if (parsed.ok) {
             const unread = unreadLayers(nodes.all(), named);
             if (unread.length) throw new StatewireReject(notDone(...unread), { code: "stale" });
+            // parseOps leaves out what an op, a new node's type, a fill, a stroke or a point doesn't have, and the agent would believe it done.
+            // A rev is no part of either: it is on the op, or on a new node as read gave it.
+            for (const [i, op] of parsed.value.entries()) {
+              const node = op.type === "create" ? op.node : undefined;
+              const key = leftOut(sent[i], { ...named[i], ...(node && { node: { ...node, rev: "" } }) });
+              if (key) throw invalid(`It isn't a valid change (node ${op.type === "create" ? op.node.id : op.id}: ${key}: not a property of a ${node && key.startsWith("node.") ? node.type : op.type}).`);
+            }
           }
           const done = commands.as(caller).apply(sent);
           // Before anything is waited for: another call may change them.
@@ -227,7 +242,20 @@ const FrameHost = resource((nodes: Store) => {
       }),
     },
   });
-  return { state, commands, mcp };
+  return {
+    state, commands, mcp,
+    contextChanged: (_protocol: string, said: Readonly<Record<string, unknown>>, attach: StatewireHost.Attach) => {
+      const moved = said.moved as number;
+      if (!Number.isFinite(moved)) return;
+      const user = attach.caller.auth!;
+      here.came(said, attach, canWrite((attach.caller.claims as AltoClaims).roles), (was) => {
+        // A page says its last again whenever it attaches: this person may have moved in another window since.
+        point(user, said, was ? was.moved === moved : moved <= (state.presence[user]?.moved ?? 0), moved);
+        return { moved };
+      });
+    },
+    detached: (attach: StatewireHost.Attach) => here.left(attach),
+  };
 });
 
 /**

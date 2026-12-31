@@ -8,7 +8,7 @@
  */
 import { BOARD_APP, addressOf } from "./address.ts";
 import { Usage } from "./args.ts";
-import { SignedOut, bearer, deviceHeaders, forgetToken } from "./auth.ts";
+import { SignedOut, bearer, deviceHeaders, forgetToken, loginCommand } from "./auth.ts";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import { join } from "node:path";
 
@@ -68,7 +68,7 @@ export async function lookupFile(raw: string): Promise<{ url: string; app: strin
   const response = await fetch(to, {
     headers: { ...(await deviceHeaders(host, "GET", to)), accept: "application/json" },
   });
-  if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: alto login ${host}`);
+  if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: ${loginCommand(host)}`);
   if (response.status === 404) throw new Usage(NOTHING_THERE);
   if (!response.ok) throw new Error(`${host} didn't look the address up (${response.status}).`);
   const file = (await response.json().catch(() => null)) as { app?: unknown; id?: unknown } | null;
@@ -120,9 +120,8 @@ const FIRST_PARTY = ["appos.assistant-ui.workers.dev", "alto-os.com", "assistant
 
 /**
  * The command a file of `app` runs as, by default. One of Alto's own apps (`did:web:<FIRST_PARTY>:apps:harvest`): the
- * last part, `harvest`. Any other app's is qualified, so it never takes an own app's name: a Mint app's by its store
- * (`…:mint:acme:harvest` → acme-harvest), another host's by its first label (`did:web:example.com:apps:draw` →
- * example-draw). Undefined when that isn't a name; `--as` names it then.
+ * last part, `harvest`. Any other app's is qualified, so it never takes an own app's name: by its host's first label
+ * (`did:web:acme.alto.town:apps:harvest` → acme-harvest, `did:web:example.com:apps:draw` → example-draw). Undefined when that isn't a name; `--as` names it then.
  */
 export function commandOf(app: string): string | undefined {
   if (!app.startsWith("did:web:")) return undefined;
@@ -144,7 +143,6 @@ export function commandOf(app: string): string | undefined {
   const last = part(parts.at(-1));
   let name: string;
   if (FIRST_PARTY.includes(host) && parts.length === 3 && parts[1] === "apps") name = last;
-  else if (parts.length === 4 && parts[1] === "mint") name = `${part(parts[2])}-${last}`;
   else name = `${part(host.split(".")[0])}-${last}`;
   return /^[a-z][a-z0-9-]{0,31}$/.test(name) ? name : undefined;
 }

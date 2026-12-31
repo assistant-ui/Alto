@@ -16,6 +16,7 @@ import { alto, CloudError, type AgentSession, type LiveWorker } from "@alto-os/s
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AppName } from "alto-ui/app-name";
 import { asSeen } from "alto-ui/as-seen";
+import { byDay } from "alto-ui/by-day";
 import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
 import { shortcutKey } from "alto-ui/keys";
 import { Confirm, Icon, Toasts, Waiting, type Connection, type Toast } from "alto-ui/kit";
@@ -28,7 +29,7 @@ import { useStatewire, type Statewire, type StatewireClient } from "statewire";
 import { allSeen, seenIn, titleFrom, type State, type Thread } from "../shared/inbox";
 import type { Commands } from "../backend/src/host";
 import { BRIEF, endedAlready, sessionWords, useSessionCleanup, useSessions, type SessionPick } from "./sessions";
-import { Bar, dayOf, EMPTY, ThreadList, ThreadView, type Box } from "./thread-view";
+import { Bar, EMPTY, ThreadList, ThreadView, type Box } from "./thread-view";
 
 type Send = { [K in keyof Commands]: (...args: Parameters<Commands[K]>) => Promise<unknown> };
 
@@ -100,15 +101,18 @@ function LiveInbox({ worker }: { worker: LiveWorker }) {
 function Inbox({ state, send, outbox, canEdit, connection }: { state: State; send: Send; outbox: StatewireClient.Outbox; canEdit: boolean; connection: Connection }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [picked, setPicked] = useState<string>();
+  /** The thread open now, picked or not. */
+  const [last, setLast] = useState<string>();
   const [deleting, setDeleting] = useState<Thread>();
   const [ending, setEnding] = useState<Thread>();
   const [archiving, setArchiving] = useState<{ thread: Thread; offline: boolean }>();
   const [fresh, setFresh] = useState(0);
-  // Newest first; the thread picked or written in (an archived one too), or the newest one not archived, and one deleted elsewhere
-  // hands over to that.
-  const threads = [...state.threads].sort((a, b) => b.lastAt - a.lastAt);
-  const active = threads.filter((t) => !t.archived);
-  const thread = threads.find((t) => t.id === picked) ?? active[0];
+  // Newest first; the thread picked or written in (an archived one too), or the one already open until it is archived, or the
+  // newest one not archived, and one deleted elsewhere hands over to that.
+  const active = state.threads.filter((t) => !t.archived);
+  const groups = byDay(active, (t) => t.lastAt);
+  const thread = state.threads.find((t) => t.id === picked) ?? active.find((t) => t.id === last) ?? groups[0]?.items[0];
+  if (thread?.id !== last) setLast(thread?.id);
   // A thread whose session ended keeps it (endedSession, the file's), and says so until it has another. Alto tells the
   // file as it ends (onSessionEnded); a page that hears it end first says so too (only an end heard live: alto.agents
   // lists the viewer's own sessions, not the file's, so one missing from it may be another editor's, still live); and
@@ -197,15 +201,16 @@ function Inbox({ state, send, outbox, canEdit, connection }: { state: State; sen
   }
 
   /** Sends what stands in `t`'s box. Once sent, the box empties, unless something new was typed in it meanwhile. */
-  async function submit(t: Thread) {
+  async function submit(t: Thread): Promise<boolean> {
     const sent = boxes[t.id]?.text ?? "";
-    if (!sent.trim() || boxes[t.id]?.sending) return;
+    if (!sent.trim() || boxes[t.id]?.sending) return false;
     setBoxes((all) => ({ ...all, [t.id]: { text: sent, sending: true } }));
     const ok = await say(t, sent);
     setBoxes((all) => {
       const now = all[t.id];
       return now ? { ...all, [t.id]: { text: ok && now.text === sent ? "" : now.text } } : all;
     });
+    return ok;
   }
 
   /**
@@ -217,6 +222,8 @@ function Inbox({ state, send, outbox, canEdit, connection }: { state: State; sen
   /** Deletes a thread; once the file has, its session ends too (state.ending), and is in the viewer's Trash. */
   async function remove(t: Thread) {
     apart.add(t.id);
+    // Refused, it is there again: so is the person, unless they went on.
+    if (t.id === thread?.id) setPicked(t.id);
     if (!(await run(send.remove(t.id, seenIn(state, t.id))))) apart.delete(t.id);
   }
   /** Ends `t`'s session; one already gone just lets go of the thread. */
@@ -304,12 +311,10 @@ function Inbox({ state, send, outbox, canEdit, connection }: { state: State; sen
     }
   }
 
-  const groups = new Map<string, Thread[]>();
-  for (const t of active) groups.set(dayOf(t.lastAt), [...(groups.get(dayOf(t.lastAt)) ?? []), t]);
   const sidebar = (
     <ThreadList
       groups={groups}
-      archived={threads.filter((t) => t.archived)}
+      archived={state.threads.filter((t) => t.archived).sort((a, b) => b.lastAt - a.lastAt)}
       open={thread?.id}
       sessions={sessions}
       canEdit={canEdit}
@@ -346,7 +351,7 @@ function Inbox({ state, send, outbox, canEdit, connection }: { state: State; sen
             </div>
           </div>
         ) : (
-          thread && <ThreadView key={thread.id} thread={thread} messages={state.messages.filter((m) => m.thread === thread.id)} box={boxes[thread.id] ?? EMPTY} onType={(text) => (setPicked(thread.id), setBoxes((all) => ({ ...all, [thread.id]: { ...all[thread.id], text } })))} ending={state.ending ?? []} canEdit={canEdit} focus={fresh} pick={pick} state={thread.session ? sessions.get(thread.session.id)?.state : undefined} ended={!thread.session && thread.endedSession ? sessionWords(thread.endedSession) : undefined} onSend={() => void submit(thread)} onUnarchive={() => void run(send.unarchive(thread.id))} />
+          thread && <ThreadView key={thread.id} thread={thread} messages={state.messages.filter((m) => m.thread === thread.id)} box={boxes[thread.id] ?? EMPTY} onType={(text) => (setPicked(thread.id), setBoxes((all) => ({ ...all, [thread.id]: { ...all[thread.id], text } })))} ending={state.ending ?? []} canEdit={canEdit} focus={fresh} pick={pick} state={thread.session ? sessions.get(thread.session.id)?.state : undefined} ended={!thread.session && thread.endedSession ? sessionWords(thread.endedSession) : undefined} onSend={() => submit(thread)} onUnarchive={() => void run(send.unarchive(thread.id))} />
         )}
       </Panels>
       <Confirm open={!!deleting} onOpenChange={(open) => !open && setDeleting(undefined)} title="Delete this thread?" action="Delete" onAction={() => void remove(deleting!)}>

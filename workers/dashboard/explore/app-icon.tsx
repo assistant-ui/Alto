@@ -1,5 +1,6 @@
 // An app's icon on the explore page: the store's icon for it, or, for an app with none, its first
 // letter on a plain tile.
+import { firstLetter } from "alto-ui/first-letter";
 import { createContext, useContext } from "react";
 
 /** An app's picture in Alto's own set of icons: the shell's page gives it, and by itself each app has its logo. */
@@ -13,7 +14,7 @@ export function AppIcon({ did, name, icon: given, size = 40 }: { did?: string; n
     <img className="ex-appicon" src={icon} alt="" width={size} height={size} draggable={false} />
   ) : (
     <span className="ex-appicon ex-appicon-letter" style={{ width: size, height: size, fontSize: size * 0.45 }} aria-hidden>
-      {name.charAt(0).toUpperCase()}
+      {firstLetter(name)}
     </span>
   );
 }

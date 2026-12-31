@@ -6,11 +6,12 @@ import { amount } from "../../../../cloud/files/storage/person-storage";
 import { appWithBundleId } from "../../apps/records/store";
 import { useAccount } from "../../account/session";
 import { acceptHandOver, answerLeft, askHandOver, declineHandOver, filePeople, handOvers, lookHandOver, sharedFilesOwned, takeBackHandOver, whenGoneHandOver, type FilePerson, type HandOverAsk, type HandOverLook, type OwnedFile } from "./hand-over";
-import { initials } from "./link-access";
+import { initials } from "alto-ui/first-letter";
 import { shownName } from "../../../../../packages/protocol/src/shown-name";
 import { Avatar } from "../../components/avatar";
 import { Button, ghostButton } from "../../components/button";
 import { Dialog } from "../../components/dialog";
+import { QuotedName } from "../../components/file-name";
 import { useArmed } from "../../components/use-armed";
 import { errorLine } from "../../components/looks";
 
@@ -61,8 +62,8 @@ export function HandOverDialog({ file, to: given, onClose, onAsked }: { file: Ow
   return (
     <Dialog
       className={dialog}
-      dismissOnBackdrop={!busy}
-      onCancel={(e) => busy && e.preventDefault()}
+      dismissOnBackdrop
+      busy={busy}
       onClose={onClose}
       heading={`Hand over ${file.title}?`}
       description={person && !cant && <p>{who} has to accept. A day later the file is theirs: it counts toward their storage, and they decide who is on it. You stay as an editor. Until then, either of you can stop it.</p>}
@@ -115,11 +116,11 @@ export function HandOverDialog({ file, to: given, onClose, onAsked }: { file: Ow
       {person && !cant && state && (
         <ul className={points}>
           <li>{who} gets everything in it, also what only you could see. An app can keep things in it that Alto can't see, such as keys.</li>
-          <li>Its address changes. People on it who open the old one get to the new one.</li>
+          <li>Its address changes. People on it who open the old one get to the new one, until your account is deleted.</li>
           {state.look.openWeb && <li>It closes to the web, unless {who} keeps it open.</li>}
           {state.look.invites > 0 && <li>Invites nobody answered end.</li>}
           {state.look.connections > 0 && <li>Connections you added come off.</li>}
-          {state.look.agents > 0 && <li>Agents have to connect again.</li>}
+          {state.look.agents > 0 && <li>Agents connected to it are taken off, and have to be connected again.</li>}
         </ul>
       )}
       {error && (
@@ -214,7 +215,7 @@ export function SharedFilesOwned() {
                     ? `Goes to ${name(gone.to)}, ${gone.byLink ? "who joined by a link" : "an editor of it"}`
                     : gone?.deleted === "asked"
                       ? "Deleted with your account, as you chose"
-                      : "No editor is on it: deleted with your account";
+                      : "No editor can take it: deleted with your account";
           return (
             <li key={f.file} className={`${row} flex-wrap mt-0! border-t border-t-(color:--dialog-line)`} data-file={f.file}>
               <span className={`${words} basis-40`}>
@@ -285,10 +286,10 @@ export function TakeOverDialog({ ask, onClose, onTaken, onDeclined }: { ask: Han
   return (
     <Dialog
       className={dialog}
-      dismissOnBackdrop={!busy}
-      onCancel={(e) => busy && e.preventDefault()}
+      dismissOnBackdrop
+      busy={busy}
       onClose={onClose}
-      heading={due === undefined ? `Take over ${ask.title ?? "this file"}?` : `${ask.title ?? "This file"} is yours on ${dueAt(due)}`}
+      heading={due === undefined ? <>Take over {ask.title ? <QuotedName max={120}>{ask.title}</QuotedName> : "this file"}?</> : <>{ask.title ? <QuotedName max={120}>{ask.title}</QuotedName> : "This file"} is yours on {dueAt(due)}</>}
       description={
         look &&
         (due === undefined ? (
@@ -367,10 +368,10 @@ export function LeftDialog({ ask, onClose, onAnswered }: { ask: HandOverAsk; onC
   return (
     <Dialog
       className={dialog}
-      dismissOnBackdrop={!busy}
-      onCancel={(e) => busy && e.preventDefault()}
+      dismissOnBackdrop
+      busy={busy}
       onClose={onClose}
-      heading={`${ask.title ?? "This file"} is yours now`}
+      heading={<>{ask.title ? <QuotedName max={120}>{ask.title}</QuotedName> : "This file"} is yours now</>}
       description={<p>{ask.left === "passed" ? "Its owner passed it on." : "Its owner's account was closed."} It went to you as one of its editors: it counts toward your Alto storage, and you decide who is on it.</p>}
       actions={
         <>

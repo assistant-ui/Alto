@@ -11,6 +11,7 @@ import { liveWorkerHosts } from "../../runtime/live-workers/hosts";
 import { GUEST_REPORTS, SHELL_APP, errorFiler, guestReport, urlAppReportId, type ErrorDest, type CountCode, type ErrorReport, type ShellCode } from "../../../../../packages/protocol/src/error-reports";
 import { perfFiler, type PerfDest, type PerfReport } from "../../../../../packages/protocol/src/perf-reports";
 import { GUEST_TIMINGS, type Timing, type Timings } from "./timings";
+import { altoDesktop } from "../desktop/alto-desktop";
 import { netNow, watchTimings } from "./timing-watch";
 import { watchSlowSpots } from "../../../../sandbox/src/slow-spots";
 import { watchPageReports } from "../../../../sandbox/src/page-reports";
@@ -72,7 +73,7 @@ async function sendTimings(device: Timings["device"], requests: Timing[][]): Pro
   const status = known.status === "signed-in" || known.status === "signed-out" ? known.status : (await loadAccount()).status;
   if (status !== "signed-in" && status !== "signed-out") return;
   for (const rows of requests) {
-    const body = JSON.stringify({ version: shellBuild().slice(0, 12), device, net: netNow(), rows });
+    const body = JSON.stringify({ version: shellBuild().slice(0, 12), device, desktop: altoDesktop() ? true : undefined, net: netNow(), rows });
     // Once, answered or not (signedInFetch asks again): one sent twice counts twice.
     void withKeepalive(body, (keepalive) =>
       fetch(status === "signed-in" ? "/api/cloud/shell-timings" : GUEST_TIMINGS, { method: "POST", headers: { "content-type": "application/json" }, body, cache: "no-store", credentials: status === "signed-in" ? "same-origin" : "omit", keepalive }),

@@ -1,5 +1,5 @@
 import type { StatewireHost } from "statewire/host";
-import { LIMITS, STREAM_SIZE, suggestedTitle, type Channel, type Mention, type Message, type Pin, type Saw, type Thread } from "../../shared/community";
+import { LIMITS, sameWords, STREAM_SIZE, suggestedTitle, type Channel, type Mention, type Message, type Pin, type PostWords, type Saw, type Thread } from "../../shared/community";
 import { EVERYONE, EVERYONE_NAME, mentionsIn } from "../../shared/mentions";
 import type { Commands, CommunityDeps } from "./host";
 import { checkId, reject, tagsOf, text, wait } from "./validate";
@@ -159,7 +159,11 @@ export function messageCommands({
       const stream = thread?.id ?? c.id;
       checkId(id, "message");
       const had = file.store.message(id);
-      if (had) return (had.thread ?? had.channel) === stream && had.author === me.id ? { id } : reject("That id is another message's. Send a new one.", "taken");
+      if (had) {
+        // Sent again after a lost answer, unless it says something else. Once edited or deleted, its first words are gone and can't tell.
+        const again = (had.thread ?? had.channel) === stream && had.author === me.id && had.replyTo === (replyTo ?? undefined) && (had.editedAt || had.deleted || had.text === words(raw, !!had.files));
+        return again ? { id } : reject("That id is another message's. Send a new one.", "taken");
+      }
       if (c.forum && !thread) reject(`#${c.name} is a forum: it takes posts, and messages in them (thread).`, "forum");
       if (thread?.locked && !isAdmin(this)) reject(c.forum ? "This post is locked." : "This thread is locked.", "locked");
       const user = me.id;
@@ -264,16 +268,26 @@ export function messageCommands({
       if (me.kind === "person") mark(user, id, m.id, m.n);
       return { id };
     },
-    postNew(id: string, channel: string, title: string, tags: string[], raw: string, saw?: Saw) {
+    /**
+     * `sent`: what was sent under this id before, as its answer may have been lost. Where the post is there it says one of
+     * those, and is changed to what comes now. Otherwise somebody changed it since: refused, as nobody has these words then.
+     */
+    postNew(id: string, channel: string, title: string, tags: string[], raw: string, saw?: Saw, sent?: PostWords[]) {
       const user = writer(this, "post").id;
       const c = channelOf(channel);
       checkId(id, "post");
       const had = state.threads.find((t) => t.id === id);
       if (had && had.channel === c.id && had.root === id && had.by === user) {
-        // Sent again after its answer was lost, it is as it was sent last, unless somebody else changed it meanwhile.
-        if (saw && (file.store.changedSince(`thread:${id}`, { v: 0, page: saw.page }) || file.store.editedSince(id, { v: 0, page: saw.page }))) return { id };
+        const m = messageOfId(id);
+        const [now, wanted] = [{ title: had.title, tags: had.tags, text: m.text }, { title, tags, text: raw }];
+        const before = (words: PostWords) => !!sent?.some((s) => sameWords(s, words));
+        // Here already, also where somebody else gave it another title or other tags since.
+        if (sameWords(now, wanted) || (!before(now) && before(wanted) && now.text === raw.trim())) return { id };
+        // A page from before Dec 30, 2026 doesn't say what it sent: it may change what no other page did.
+        const theirs = sent ? !before(now) : !!saw && (file.store.changedSince(`thread:${id}`, { v: 0, page: saw.page }) || file.store.editedSince(id, { v: 0, page: saw.page }));
+        if (theirs) reject("Someone changed this post since, so it stays as it is.", "changed");
         const next = { title: text(title, LIMITS.title, "A post's title", true), tags: tagsOf(tags, c.tags) };
-        reword(this, messageOfId(id), raw, saw);
+        reword(this, m, raw, saw);
         Object.assign(had, next);
         file.store.setThread(had);
         return { id };

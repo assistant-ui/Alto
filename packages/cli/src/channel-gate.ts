@@ -1,4 +1,3 @@
-// A copy of assistant-ui/board packages/cli/src/channel-gate.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * The owner's words first (LIFE-3889: Simon, Dec 18, "Yes, yours first"). Claude Code queues what a channel pushes while
  * its session is busy (a tool runs, or something already waits) and hands the queue over at the session's next step, in
@@ -16,6 +15,7 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 
 /** An event held this long goes out whatever the transcript says: a count gone wrong never keeps it. */
 export const HOLD_MAX_MS = 10 * 60_000;
@@ -49,6 +49,8 @@ export function sessionWatch(transcript: () => string | undefined) {
   let file: string | undefined;
   let offset = 0;
   let rest = "";
+  /** Keeps the bytes of a character the next read finishes. */
+  let decoder = new StringDecoder("utf8");
   let waiting = 0;
   const running = new Set<string>();
   const line = (text: string) => {
@@ -84,6 +86,7 @@ export function sessionWatch(transcript: () => string | undefined) {
       file = now;
       offset = size(now);
       rest = "";
+      decoder = new StringDecoder("utf8");
       waiting = 0;
       running.clear();
       return;
@@ -93,6 +96,7 @@ export function sessionWatch(transcript: () => string | undefined) {
     if (end < offset) {
       offset = end;
       rest = "";
+      decoder = new StringDecoder("utf8");
       return;
     }
     while (offset < end) {
@@ -110,7 +114,7 @@ export function sessionWatch(transcript: () => string | undefined) {
       }
       if (!got) return;
       offset += got;
-      const lines = (rest + buffer.subarray(0, got).toString("utf8")).split("\n");
+      const lines = (rest + decoder.write(buffer.subarray(0, got))).split("\n");
       rest = lines.pop() ?? "";
       for (const text of lines) if (text) line(text);
     }

@@ -30,13 +30,16 @@ const cssFunctions = new Set([
   "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix", "light-dark",
   "linear-gradient", "radial-gradient", "conic-gradient", "repeating-linear-gradient", "repeating-radial-gradient", "repeating-conic-gradient",
 ]);
+/** The letters of a name in any script: Hindi and Thai write vowels as marks (`\p{M}`), Sinhala and Persian join and part letters. */
+const letters = String.raw`\p{L}\p{M}\u200c\u200d`;
+const call = new RegExp(String.raw`([${letters}\w-]+)\s*\(`, "gu");
 /** Whether every function in a value is one of those. A minus before a bracket is no name. */
-const onlyKnown = (value: string) => [...value.matchAll(/([\w-]+)\s*\(/g)].every(([, name]) => name === "-" || cssFunctions.has(name!.toLowerCase()));
+const onlyKnown = (value: string) => [...value.matchAll(call)].every(([, name]) => name === "-" || cssFunctions.has(name!.toLowerCase()));
 const known = "Use colors, gradients or sizing functions.";
 const variable = /var\(\s*--([\w.-]+)\s*\)/g;
 const css = z.union([
   z.number().min(-10000).max(10000),
-  z.string().min(1).max(200).regex(/^[\w #$%.,()+/'"-]+$/)
+  z.string().min(1).max(200).normalize().regex(new RegExp(`^[${letters}\\w #$%.,()+/'"-]+$`, "u"))
     .refine((s) => !/\d{6}|\d[eE][+-]?\d/.test(s.replace(/#[a-f0-9]{3,8}/gi, "")))
     .refine((s) => onlyKnown(s.replace(variable, "0")), known),
 ]);
@@ -47,7 +50,8 @@ export const picture = z.string().max(400000).regex(/^data:image\/(png|jpeg|webp
 const reference = z.string().regex(/^asset-\d+$/);
 const image = z.union([reference, picture]);
 const font = z.string().max(400000).regex(/^data:font\/woff2;base64,d09GM[g-v][\w+/]+=*$/);
-const family = z.string().trim().regex(/^[\p{L}\d][\p{L}\d _-]{0,63}$/u);
+const family = z.string().trim().normalize().regex(new RegExp(`^[\\p{L}\\d][${letters}\\d _-]{0,63}$`, "u"));
+export const firstFamily = (list: string) => list.split(",")[0]!.trim().replace(/^['"]|['"]$/g, "").trim().normalize();
 const weight = z.string().regex(/^[1-9]00$/);
 const asset = z.union([picture, font]);
 const fields = z.strictObject({
@@ -126,6 +130,12 @@ export function locate(doc: Design, id: string) {
   return found;
 }
 
+/** The text a layer shows: the shared data it is bound to, or its own. An instance without either shows its component's. */
+export function shownText(doc: Design, n: Layer, source = n.source ? locate(doc, n.source).node : n) {
+  const bind = n.bind ?? (n.text ? undefined : source.bind);
+  return bind ? doc.data[bind]! : n.text || source.text;
+}
+
 export function moveTo(doc: Design, id: string, target: string, side: "before" | "after" | "inside"): Op | undefined {
   if (target === id) return;
   const from = locate(doc, id);
@@ -153,19 +163,30 @@ export function artboard(doc: Design, name: string, width = 390, height = 844, c
 }
 
 const right = (doc: Design) => Math.max(0, ...doc.boards.map(({ frame: f }) => f!.x + f!.width + 80));
-export function duplicate(doc: Design, id: string) {
-  const { node, parent, index } = locate(doc, id);
-  const copy: Layer = JSON.parse(JSON.stringify(node));
-  const children = layers([copy]);
-  const ids = new Map(children.map((n) => [n.id, layerId()]));
-  for (const n of children) {
+/** Copies of these layers, but of one inside another only with that. A copied link to, or instance of, a layer copied with it follows that copy; any other keeps the original. */
+export function duplicate(doc: Design, chosen: string[]) {
+  let x = right(doc);
+  const all = [...new Set(chosen)].map((id) => locate(doc, id));
+  const inside = new Set(all.flatMap((f) => layers(f.node.children)));
+  const ops = all.filter((f) => !inside.has(f.node)).map(({ node, parent, index }, i, tops) => {
+    // An artboard goes after all the others, in the order given. Another layer goes right after its own, past the copies already put in before that.
+    const moved = tops.slice(0, i).filter((f) => f.parent === parent && (!parent || f.index < index)).length;
+    const copy: Layer = JSON.parse(JSON.stringify(node));
+    copy.name = cut(copy.name, 95) + " copy";
+    if (copy.frame) {
+      copy.frame.x = x;
+      x += copy.frame.width + 80;
+    }
+    return { type: "insert" as const, parent: parent?.id ?? null, index: (parent ? index + 1 : doc.boards.length) + moved, node: copy };
+  });
+  const copies = layers(ops.map((op) => op.node));
+  const ids = new Map(copies.map((n) => [n.id, layerId()]));
+  for (const n of copies) {
     n.id = ids.get(n.id)!;
     if (n.source) n.source = ids.get(n.source) ?? n.source;
     if (n.to) n.to = ids.get(n.to) ?? n.to;
   }
-  copy.name = cut(copy.name, 95) + " copy";
-  if (copy.frame) copy.frame.x = right(doc);
-  return { type: "insert" as const, parent: parent?.id ?? null, index: parent ? index + 1 : doc.boards.length, node: copy };
+  return ops;
 }
 
 const place = { parent: key.nullable(), index: z.number().int().min(0).max(limits.layers).optional() };
@@ -271,6 +292,10 @@ export function asDrawn(doc: Design): Design {
     if (vector) for (const { attrs } of parts(vector)) for (const paint of ["fill", "stroke"]) if (attrs[paint] && refused(attrs[paint])) attrs[paint] = "none";
   }
   for (const name of gone) delete doc.tokens[name];
+  // Kept from before family names were normalized.
+  const fonts: Design["fonts"] = {};
+  for (const [name, faces] of Object.entries(doc.fonts ?? {})) fonts[name.normalize()] = { ...faces, ...fonts[name.normalize()] };
+  doc.fonts = fonts;
   return doc;
 }
 

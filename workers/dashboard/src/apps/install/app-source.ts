@@ -26,7 +26,7 @@ import { didKeyFor, parseDid, updateFeedsFromDidDocument } from "../../../../../
 import { checkUpdateUrl, fetchPublished, parseUpdateManifest, pickUpdate, type UpdateEntry } from "../../../../../packages/app-bundle/src/swbn/updates.ts";
 
 /** The DID a build's public address names (bundleUrl, or the old /api/cloud/bundles/<DID>/<hash>), else undefined. */
-export function didOfBundleUrl(url: string): string | undefined {
+function didOfBundleUrl(url: string): string | undefined {
   let u: URL;
   try {
     u = new URL(url);
@@ -46,7 +46,7 @@ export function didOfBundleUrl(url: string): string | undefined {
 type Sourced = { bundleId: string; source?: AppSource; remote?: unknown; bundleUrl?: string; updateUrl?: string; signedHere?: string };
 
 /** The DID an app is: its bundle's, else the one its stored URL names. None for an app from a URL (a server's). */
-export function sourceDid(app: Sourced): string | undefined {
+function sourceDid(app: Sourced): string | undefined {
   if (app.remote) return undefined;
   if (parseDid(app.bundleId)) return app.bundleId;
   return didOfBundleUrl(app.source?.value ?? "") ?? (app.bundleUrl ? didOfBundleUrl(app.bundleUrl) : undefined);

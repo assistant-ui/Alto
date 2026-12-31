@@ -17,7 +17,7 @@ const DIALOG = 'dialog, [role="dialog"][aria-modal="true"], [role="alertdialog"]
 /** No toasts, as one list: a new one at every render would read as a change each time. */
 const NONE: Toast[] = [];
 
-/** One toast, as `Toasts` draws it. On its own only in a picture of one. */
+/** One toast, as `Toasts` draws it. On its own in a picture of one, and as the bar on Explore that leads to the video. */
 export function ToastCard({ toast: t, offline, onClose, className, ...props }: { toast: Omit<Toast, "id">; offline?: boolean; onClose?: () => void } & HTMLAttributes<HTMLDivElement>) {
   return (
     <div className={cx("toast", t.problem && "is-problem", t.good && "is-good", className)} {...props}>
@@ -65,6 +65,12 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
   // Its host says this person is no longer on the file (cloudTransport names it): nothing connects again, so no "Offline"
   // and no Try again. Any other refusal keeps both.
   const noAccess = !!connection?.degraded && connection.status === "stopped" && connection.code === "not-member";
+  // A draft made without an account that has to wait a moment (cloudTransport names it): it isn't offline.
+  const paused = !!connection?.degraded && connection.status === "retrying" && connection.code === "guest-fast";
+  // Or for one of its other pages to go: it takes a few at once.
+  // A newer page took this one's place on such a draft: it goes on here when asked.
+  const elsewhere = !!connection?.degraded && connection.status === "stopped" && connection.code === "guest-displaced";
+  const crowded = !!connection?.degraded && connection.status === "retrying" && connection.code === "guest-pages";
   const node = useRef<HTMLDivElement>(null);
   // A toast that is closed stays a moment, where it was, to fade out.
   const [shown, setShown] = useState<(Toast & { leaving?: number })[]>(toasts);
@@ -139,9 +145,9 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
               ? { text: "You don't have access to this file", detail: "What's here stays until you leave" }
               : {
                   busy: !stopped,
-                  text: stopped ? "Disconnected" : "Offline",
-                  detail: stopped ? "Changes aren't saved" : canEdit ? "Keep this tab open so changes save" : "Connecting again",
-                  action: stopped ? { label: "Try again", run: () => connection.reconnect() } : undefined,
+                  text: elsewhere ? "Open in another tab" : stopped ? "Disconnected" : paused ? "Changes are paused for a moment" : crowded ? "Open in too many tabs" : "Offline",
+                  detail: elsewhere ? "Changes made here wait" : stopped ? "Changes aren't saved" : paused ? "Keep this tab open so they save" : crowded ? "Close one, and this one goes on" : canEdit ? "Keep this tab open so changes save" : "Connecting again",
+                  action: stopped ? { label: elsewhere ? "Go on here" : "Try again", run: () => connection.reconnect() } : undefined,
                 }
           }
         />

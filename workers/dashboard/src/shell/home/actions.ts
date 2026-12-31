@@ -1,8 +1,9 @@
+import { copiesOf } from "../../../app-moves";
 import { done, META, HOME_HIDDEN, req, transaction } from "../../platform/storage/db";
 import { neverOnHome, SLOTS, TUCKED, slotKeys } from "../../apps/catalog/public-apps";
 import { STORE_ID } from "../tabs/tab-ids";
 import { notifyAppsChanged, listApps } from "../../apps/records/store";
-import { sortApps, iconNames, placed, renamed, ORDER_KEY, DOCK_KEY, getHomeLayout, standInsOf, putHidden, type HomePin, PINS_KEY, pinKey, WELCOME_FILE, pinsOf, getHomePins } from "./layout";
+import { sortApps, homeIcons, placed, renamed, ORDER_KEY, DOCK_KEY, getHomeLayout, standInsOf, putHidden, type HomePin, PINS_KEY, pinKey, WELCOME_FILE, pinsOf, getHomePins } from "./layout";
 
 /**
  * Hides icons, by their keys: each app is still the person's, on the device that has it, and Library puts it back.
@@ -17,7 +18,7 @@ export async function showOnHome(keys: string[]): Promise<void> {
 }
 /** Puts the icon of an app here on Home, or takes it off: by its slot's key where it is one of Home's own (SLOTS), else by its id. */
 export async function appOnHome(id: string, on: boolean): Promise<void> {
-  const slot = slotKeys(await listApps()).get(id);
+  const slot = slotKeys(copiesOf(await listApps())).get(id);
   await (on ? showOnHome([id, ...(slot ? [slot] : [])]) : hideFromHome([slot ?? id]));
 }
 async function setIcons(keys: string[], as: "shown" | "hidden" | "removed"): Promise<void> {
@@ -44,7 +45,7 @@ export async function setHomeLayout(layout: { order: string[]; dock: string[] })
 export async function setAppsOrder(ids: readonly string[], store: boolean): Promise<void> {
   const [listed, kept, pins] = await Promise.all([listApps(), getHomeLayout(), getHomePins()]);
   const apps = listed.filter((a) => !a.brought);
-  const names = iconNames(apps);
+  const { names } = homeIcons(apps);
   const saved = renamed(kept, names);
   const keyOf = (id: string) => names.get(id) ?? id;
   const listedIds = new Set(ids);

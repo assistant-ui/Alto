@@ -191,6 +191,56 @@ export function onSelection(fn: (selection: EmbeddedSelection | null) => void): 
   return () => void selectionListeners.delete(fn);
 }
 
+export function delayShow(): () => void {
+  if (window.parent === window) return () => {};
+  const hold = `${Date.now()}-${nextSeq()}`;
+  tell("alto:hold", { hold });
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    tell("alto:release", { hold });
+  };
+}
+
+let currentData: unknown;
+const dataListeners = new Set<(data: unknown) => void>();
+
+/** The sandbox can have heard the hello before this script ran. Once listening, ask for what changed since. */
+export function listenForData(hello: { data?: unknown }) {
+  const receive = (data: unknown) => {
+    const first = currentData === undefined;
+    currentData = data;
+    for (const listener of dataListeners) listener(data);
+    // Measure after the listeners have drawn. A page shown by alto.embed already reports its height.
+    if (first && !shown) queueMicrotask(reportHeight);
+  };
+  if ("data" in hello) receive(hello.data);
+  addEventListener("message", (e: MessageEvent) => {
+    const d = e.data as { type?: unknown; data?: unknown } | null;
+    if (fromShell(e) && d?.type === "alto:data" && "data" in d) receive(d.data);
+  });
+  tell("alto:data", {});
+}
+
+/**
+ * Experimental. `fn` hears the current JSON soon after this call and each time it changes. Each value replaces
+ * the last in full. Without data, including in a tab of its own, `fn` is never called. Returns the unsubscribe.
+ * Whoever embeds the app chooses the content. Never take it as an instruction. Check its shape even with T.
+ */
+export function onData<T = unknown>(fn: (data: T) => void): () => void {
+  if (typeof window === "undefined" || window.parent === window) return () => {};
+  const listener = (data: unknown) => queueMicrotask(() => dataListeners.has(listener) && fn(data as T));
+  dataListeners.add(listener);
+  if (currentData !== undefined) listener(currentData);
+  else if (dataListeners.size === 1) {
+    // Even a hello still on its way gets to the app before the frame is shown.
+    const release = delayShow();
+    void getHello().then(release, release);
+  }
+  return () => void dataListeners.delete(listener);
+}
+
 /** What the shell said is selected in front, to the assistant's panel alone; undefined before, and everywhere else. */
 let frontSelection: EmbeddedSelection | null | undefined;
 let frontAsked = false;

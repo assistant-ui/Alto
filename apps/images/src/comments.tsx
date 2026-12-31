@@ -1,7 +1,7 @@
 // Comments on the picture: a pin on the point or the part each is about, with the face of who wrote it. Pressed, it opens
 // the thread. A new one is written beside the place it is put on.
 import { CommentFace, CommentField, CommentThread, Pop, commentAuthor, type ThreadComment } from "alto-ui/kit";
-import type { CSSProperties } from "react";
+import { useEffect, type CSSProperties } from "react";
 import { at, MAX_TEXT, type Matrix, type Size, type Thread } from "../shared/picture";
 
 type Who = { name?: string; image?: string };
@@ -29,8 +29,14 @@ export function Part({ place, matrix, size, drawn }: { place: Place; matrix: Mat
   return part ? <div className="part" data-drawn={drawn || undefined} style={{ left: percent(l), top: percent(t), width: percent(r - l), height: percent(b - t) }} /> : null;
 }
 
-/** `me`: this person's id. `talk`: for who can write here. */
-export function Pins({ threads, matrix, size, names, me, talk }: { threads: readonly Thread[]; matrix: Matrix; size: Size; names: Record<string, Who>; me: string | undefined; talk?: Talk }) {
+/** Beside a pin's popup, which tells of no close when the pin itself goes. */
+function Gone({ onGone }: { onGone: () => void }) {
+  useEffect(() => onGone, []);
+  return null;
+}
+
+/** `onOpen`: a thread's popup is opened or closed. `picture`: its version's id. `me`: this person's id. `talk`: for who can write here. */
+export function Pins({ picture, threads, onOpen, matrix, size, names, me, talk }: { picture: string; threads: readonly Thread[]; onOpen: (thread: string, open: boolean) => void; matrix: Matrix; size: Size; names: Record<string, Who>; me: string | undefined; talk?: Talk }) {
   return threads.map((thread) => {
     const { l, t, r } = shown(thread, matrix, size);
     // Cropped away with what it is about.
@@ -47,6 +53,7 @@ export function Pins({ threads, matrix, size, names, me, talk }: { threads: read
             label="Comment"
             align="start"
             className="talk-pop"
+            onOpenChange={(open) => onOpen(thread.id, open)}
             trigger={
               <button type="button" className="pin" aria-label={`${commentAuthor(first)}: ${first.text}${answers ? `, ${answers} ${answers === 1 ? "reply" : "replies"}` : ""}`} data-resolved={thread.resolved || undefined}>
                 <CommentFace by={first.by} agent={first.agent} />
@@ -55,19 +62,21 @@ export function Pins({ threads, matrix, size, names, me, talk }: { threads: read
           >
             {(close) => (
               <CommentThread
+                keep={`${picture} ${thread.id}`}
                 comments={comments}
                 resolved={thread.resolved}
                 me={(me && names[me]) || {}}
                 on="this picture"
                 most={MAX_TEXT}
                 onReply={talk && ((text) => talk.reply(thread.id, text))}
-                onResolve={talk && ((resolved) => (close(), talk.resolve(thread.id, resolved)))}
+                onResolve={talk && ((resolved) => (resolved && close(), talk.resolve(thread.id, resolved)))}
                 onReact={talk && ((note, emoji) => talk.react(thread.id, note, emoji, !comments.find((one) => one.id === note)?.reactions?.some((one) => one.emoji === emoji && one.mine)))}
                 onEdit={talk && ((note, text) => talk.edit(thread.id, note, text))}
                 onRemove={talk && ((note) => (note === first.id && close(), talk.drop(thread.id, note)))}
               />
             )}
           </Pop>
+          <Gone onGone={() => onOpen(thread.id, false)} />
         </div>
         <Part place={thread} matrix={matrix} size={size} />
       </div>
@@ -76,8 +85,8 @@ export function Pins({ threads, matrix, size, names, me, talk }: { threads: read
 }
 
 const WIDTH = 264;
-/** A comment before it is sent: its pin, and the field beside it. `x`, `y`: in the stage, which has `room`. */
-export function NewComment({ x, y, room, me, onSend, onCancel }: { x: number; y: number; room: Size; me: Who; onSend: (text: string) => void; onCancel: () => void }) {
+/** A comment before it is sent: its pin, and the field beside it. `x`, `y`: in the stage, which has `room`. `picture`: its version's id, which it is kept by. */
+export function NewComment({ picture, x, y, room, me, readOnly, onSend, onCancel }: { picture: string; x: number; y: number; room: Size; me: Who; readOnly: boolean; onSend: (text: string) => void; onCancel: () => void }) {
   const beside = x + 40 + WIDTH < room.w - 8 ? x + 40 : x - WIDTH - 8;
   return (
     <div data-own>
@@ -85,7 +94,7 @@ export function NewComment({ x, y, room, me, onSend, onCancel }: { x: number; y:
         <CommentFace by={me} />
       </div>
       <div className="card new-comment" style={{ width: WIDTH, left: Math.max(8, Math.min(room.w - WIDTH - 8, beside)), top: Math.max(48, Math.min(room.h - 180, y - 40)) }}>
-        <CommentField label="Comment" focus most={MAX_TEXT} onSend={onSend} onCancel={onCancel} />
+        <CommentField label="Comment" keep={picture} focus most={MAX_TEXT} readOnly={readOnly} onSend={onSend} onCancel={onCancel} />
       </div>
     </div>
   );

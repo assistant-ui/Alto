@@ -15,7 +15,7 @@ import type { Send } from "./main";
 import { type Mentionable } from "./mentions";
 import { MessageRow, PendingRow, when } from "./message-row";
 import { version } from "./saw";
-import { unsent } from "./unsent";
+import { replyOf, unsent, type Answered, type Words } from "./unsent";
 
 /** Whether the welcome's words came in already on this page: they do once. */
 let revealed = false;
@@ -66,7 +66,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   onAttach: (files: File[]) => void;
   onRetryUpload: (u: Upload) => void;
   onRemoveUpload: (u: Upload) => void;
-  onSend: (text: string, replyTo?: string) => void;
+  onSend: (text: string, replyTo?: Answered) => void;
   onRetry: (p: Pending) => void;
   /** `at`: State's count as its words were taken into the box. */
   onEdit: (m: Message, text: string, at?: number) => Promise<boolean>;
@@ -83,10 +83,16 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   onArrived: (ids: string[]) => void;
   onInvite: () => void;
 }) {
-  const [replying, setReplying] = useState<Message>();
+  const [replying, setReplying] = useState(() => replyOf(place.id));
+  // Read back with the draft it is of, before the composer keeps what it shows.
+  const [readAt, setReadAt] = useState(returned);
+  if (readAt !== returned) {
+    setReadAt(returned);
+    setReplying((now) => replyOf(place.id) ?? now);
+  }
   const [editing, setEditing] = useState<{ id: string; at?: number }>();
-  /** What is typed over that message now. */
-  const typed = useRef<string>(undefined);
+  /** What is typed over that message now: an object of its own each time one is opened. */
+  const typed = useRef<Words>({});
   const { stream, older, readOlder, broke, held, gone } = useStream(place.id, documents, send, touched, problem, editing?.id);
   const [flash, setFlash] = useState<string>();
   const scroller = useRef<HTMLDivElement>(null);
@@ -112,13 +118,24 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
 
   const stopEditing = () => {
     setEditing(undefined);
-    unsent.type("edit", place.id);
-    typed.current = undefined;
+    unsent.type(place.id);
+    typed.current = {};
+  };
+  /**
+   * The person is done with it: with the focus in the edit field still, or on what holds it (Safari gives a pressed button none),
+   * they type on in the composer. Not in one with something to send, which a second Enter would, nor with a finger, as the keyboard would come up.
+   */
+  const doneEditing = (id: string) => {
+    const [row, at] = [rowOf(id), document.activeElement];
+    const edit = row?.querySelector(".edit");
+    const box = row?.closest(".stream")!.querySelector<HTMLTextAreaElement>(".composer textarea");
+    if (box && !box.value && !box.form!.querySelector(".uploads") && matchMedia("(pointer: fine)").matches && edit && (edit.contains(at) || at?.contains(edit))) box.focus({ preventScroll: true });
+    stopEditing();
   };
   // The message being changed was deleted: what was typed over it stays.
   useEffect(() => {
     if (!editing || !gone) return;
-    if (typed.current?.trim()) onLost("That message was deleted.", typed.current);
+    if (typed.current.text?.trim()) onLost("That message was deleted.", (typed.current.told = typed.current.text));
     stopEditing();
   }, [gone]);
 
@@ -354,17 +371,25 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                       pinned={pinned.has(m.id)}
                       flash={flash === m.id}
                       editing={editing?.id === m.id && !m.deleted}
-                      onTyped={(text) => unsent.type("edit", place.id, (typed.current = text))}
+                      onTyped={(text) => ((typed.current.text = text), unsent.type(place.id, typed.current))}
                       reveal={firstRun && m.id === "welcome" && !revealed && (revealed = true)}
                       quoteName={m.reply ? nameOf(m.reply.author) : ""}
                       onReply={() => setReplying(m)}
-                      onEdit={() => setEditing({ id: m.id, at: version() })}
+                      onEdit={() => ((typed.current = {}), setEditing({ id: m.id, at: version() }))}
                       onEdited={async (text) => {
-                        if (await onEdit(m, text, editing?.at)) stopEditing();
+                        const [mine, was] = [typed.current, typed.current.text];
+                        const saved = await onEdit(m, text, editing?.at);
+                        // Its field closed since, or the stream was left: another one open by now stays as it is, and what was sent and refused has no other place.
+                        if (!scroller.current || typed.current !== mine) {
+                          if (mine.text === was) unsent.edited(place.id, mine);
+                          return void (!saved && was?.trim() && mine.told !== text && onLost("That edit wasn't saved.", text));
+                        }
                         // Changed somewhere else since: the next save is over what it says now.
-                        else setEditing((e) => e && { ...e, at: version() });
+                        if (!saved) setEditing((e) => e && { ...e, at: version() });
+                        // What was typed since stays.
+                        else if (mine.text === was) doneEditing(m.id);
                       }}
-                      onCancelEdit={() => stopEditing()}
+                      onCancelEdit={() => doneEditing(m.id)}
                       onDelete={() => onDelete(m)}
                       onCopy={() => onCopy(m.text)}
                       onReact={(emoji, on) => onReact(m, emoji, on)}
@@ -397,7 +422,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
         <Composer key={place.id} place={place} returned={returned} mentionable={mentionable} replying={replying} replyName={replying ? nameOf(replying.author) : ""} replyAgent={replyAgent} onCancelReply={() => setReplying(undefined)} uploads={uploads} dropping={dropping} onAttach={onAttach} onRetryUpload={onRetryUpload} onRemoveUpload={onRemoveUpload} onSend={(text) => {
           foot.toFoot();
           search.current.over = true;
-          onSend(text, replying?.id);
+          onSend(text, replying);
           setReplying(undefined);
         }} />
       ) : (

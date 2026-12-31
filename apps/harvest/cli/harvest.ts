@@ -37,6 +37,7 @@ import { SignedOut, auth, hostOf, signIn, signInAt, userName } from "../../../pa
 import { connect, type McpFile } from "../../../packages/cli/src/mcp/app.ts";
 import pkg from "./package.json" with { type: "json" };
 import { localDay } from "../../../packages/cli/src/local-day.ts";
+import { shellFlag, shellWord } from "../../../packages/cli/src/shell.ts";
 import { commandOf, lookupFile } from "../../../packages/cli/src/surface.ts";
 import { when } from "../../../packages/cli/src/when.ts";
 import { MAX_BYTES, SOURCES, STATES, type Listed } from "../backend/src/model.ts";
@@ -96,8 +97,8 @@ function savedFile(): McpFile {
 /** What to say when this machine isn't signed in: a sign-in needs a person at a terminal, so an agent asks its owner. */
 const signInFirst = (url: string) =>
   process.stdin.isTTY && process.stdout.isTTY
-    ? `Not signed in to Harvest at ${hostOf(url)}. Run: harvest login ${url}`
-    : `Not signed in to Harvest at ${hostOf(url)}. Ask your owner to run this at their own terminal: harvest login ${url}`;
+    ? `Not signed in to Harvest at ${hostOf(url)}. Run: harvest login ${shellWord(url)}`
+    : `Not signed in to Harvest at ${hostOf(url)}. Ask your owner to run this at their own terminal: harvest login ${shellWord(url)}`;
 
 /** A connected client of the file's MCP server; signed out: what to run. */
 async function open(file: McpFile): Promise<Client> {
@@ -351,15 +352,16 @@ async function main(argv: string[]) {
   }
   // A command with the wrong words, or a bare first word that reads like one (show, get, status): not a post.
   if (command && COMMANDS.includes(command)) die(`harvest ${command}: wrong arguments.\n${USAGE}`, 2);
+  const card = str("card");
   if (command !== undefined && /^[a-z][a-z-]*$/.test(command))
-    die(`harvest has no command "${command}" (it has ${COMMANDS.join(", ")}), so this wasn't posted. To post it, quote the whole text: harvest "${words.join(" ")}" (or harvest -- ${words.join(" ")}).`, 2);
+    die(`harvest has no command "${command}" (it has ${COMMANDS.join(", ")}), so this wasn't posted. To post it: harvest ${card === undefined ? "" : `${shellFlag("card", card)} `}-- ${words.map(shellWord).join(" ")}`, 2);
   only("card");
   const text = words.length === 1 && words[0] === "-" ? await readStdin() : words.join(" ");
   if (!text.trim()) die(USAGE, 2);
   // The request as a whole is capped at 1 MB, and in JSON a quote, a backslash or a newline takes two bytes.
   if (Buffer.byteLength(JSON.stringify(text)) + 16 * 1024 > MAX_BYTES) die("That is over 1 MB as sent (in JSON a quote, a backslash or a newline counts twice): Harvest keeps up to 1 MB an item. Send less (the end of a log, say).");
   if (text.includes("\0")) die("That has a NUL character (a -z log?), which Harvest can't keep: send it with newlines instead (git diff --numstat without -z).");
-  const posted = await withHarvest((client) => call(client, "post", { text, card: str("card"), ...provenance() }));
+  const posted = await withHarvest((client) => call(client, "post", { text, card, ...provenance() }));
   process.stdout.write(`${String(posted.id)}\n`);
   if (posted.note) process.stderr.write(`${String(posted.note)}\n`);
 }

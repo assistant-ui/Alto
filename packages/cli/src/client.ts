@@ -1,4 +1,3 @@
-// A copy of assistant-ui/board packages/cli/src/client.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * The board over HTTP: every call is one request to the actor's `/api/board/…` (docs/contract.md).
  * `x-board-agent` and `x-board-session` name the agent; the member is the sign-in's.
@@ -576,7 +575,7 @@ export class BoardClient {
   /**
    * These messages of a task were printed whole for this agent: the board counts them as given to it (contract.md), so its
    * next message there answers them. Call it last, once they are printed: one that wasn't seen would be lost. Not told
-   * (the board can't be reached, or is from before this), they still wait, which only says them again.
+   * (the board can't be reached), they still wait, which only says them again.
    */
   markGiven = async (key: string, messages: readonly Message[]): Promise<void> => {
     for (const path of givenPaths(key, messages)) await this.request("GET", path).catch(() => {});

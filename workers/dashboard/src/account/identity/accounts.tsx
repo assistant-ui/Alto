@@ -30,7 +30,7 @@ import { SharedFilesOwned, useHandOverOn } from "../../files/sharing/hand-over-d
 import { alone, nameField } from "../../components/looks";
 import { seekIn } from "../../shell/settings/seek";
 import { allowedShells, endFileAgent, fileAgents, removeShell } from "./access";
-import { myHandle, myStorage, personByHandle, setMyHandle } from "./profile";
+import { myHandle, myStorage, noWayBack, personByHandle, setMyHandle } from "./profile";
 
 /** The kit's tokens its pieces here draw with, under their names in an app. Focus looks as the pointer does. */
 const kitTokens = "[--surface:var(--kit-surface)] [--ink-2:var(--kit-ink-2)] [--ink-3:var(--kit-ink-3)] [--press:var(--kit-press)] [--line:var(--kit-line)] [--tint:var(--kit-tint)] [--tint-ink:var(--kit-tint-ink)] [--danger-ink:var(--kit-danger-ink)] [--ease:var(--kit-ease)]";
@@ -549,7 +549,7 @@ function SeenByRow({ handle, email }: { handle: string; email: string }) {
   const [seen, setSeen] = useState<Awaited<ReturnType<typeof personByHandle>>>();
   useEffect(() => {
     let stale = false;
-    personByHandle(handle).then((p) => !stale && setSeen(p), () => {});
+    personByHandle(`@${handle}`).then((p) => !stale && setSeen(p), () => {});
     return () => void (stale = true);
   }, [handle]);
   if (seen?.handle !== handle) return null;
@@ -626,7 +626,9 @@ function HandleRows({ email }: { email: string }) {
             </Button>
           </span>
           {error && <Problem>{error}</Problem>}
-          <p className={quiet}>You can change it once every 30 days. @{handle} stays yours, and nobody else can take it: old addresses go on leading to your files. If it is public on alto.town, anyone who opens it there is led to your new one.</p>
+          <p className={quiet}>
+            {noWayBack(handle) ?? "You can change it once every 30 days."} @{handle} stays yours, and nobody else can take it: old addresses go on leading to your files. If it is public on alto.town, anyone who opens it there is led to your new one.
+          </p>
         </form>
       </Fold>
       <SeenByRow handle={handle} email={email} />

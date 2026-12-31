@@ -22,14 +22,13 @@ function taken(): Place {
 }
 const was = taken();
 
-/** The page starts again at once: `at` is there then. Always true. */
-export function restartsAt(at: Place): true {
+/** The page starts again at once: `at` is there then. */
+export function restartsAt(at: Place): void {
   try {
     sessionStorage.setItem(KEY, JSON.stringify(at));
   } catch {
     // Full, or not allowed: it starts as new.
   }
-  return true;
 }
 
 /** One of these as it was before the restart, for the first who asks. */

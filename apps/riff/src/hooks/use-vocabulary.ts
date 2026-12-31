@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { canWrite } from "alto-ui/live";
-import { DEFAULT_VOCABULARY, VocabularySchema } from "../../shared/protocol";
+import { DEFAULT_VOCABULARY, MAX_VOCABULARY_TERMS, VocabularySchema } from "../../shared/protocol";
 import { openFile } from "../engine/move-in";
 
 const KEY = "riff.vocabulary";
@@ -26,7 +26,8 @@ const keep = (terms: string[]) => {
 /**
  * Words the transcriber listens for. A recording on a host keeps its own list in its file; one without a list yet
  * takes the one this browser last used (what older builds kept here moves in that way). A recording on this device
- * (signed out) uses this browser's list. `save` returns the list as stored.
+ * (signed out) uses this browser's list. `save` puts what `lines` changed of `base` into the list as it is
+ * by then, and returns that as stored.
  */
 export function useVocabulary() {
   const [terms, setTerms] = useState<string[]>(load);
@@ -50,10 +51,16 @@ export function useVocabulary() {
       removeEventListener("storage", changed);
     };
   }, []);
-  const save = async (next: string[]) => {
-    const parsed = VocabularySchema.safeParse([...new Set(next)]);
-    if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "That list can't be saved.");
+  /** The list last sent, which the host may have though its answer never came. */
+  const sent = useRef<string>(undefined);
+  const save = async (lines: string[], base: readonly string[]) => {
     const { worker } = await openFile();
+    // The edits made here onto the list as it is now, so what was saved elsewhere since `base` stays.
+    const now = (worker && VocabularySchema.safeParse(await worker.call("vocabulary")).data) ?? terms;
+    const next = [base.join("\n"), sent.current].includes(now.join("\n")) ? lines : [...now.filter((t) => !base.includes(t) || lines.includes(t)), ...lines.filter((l) => !base.includes(l) && !now.includes(l))];
+    const parsed = VocabularySchema.safeParse([...new Set(next)]);
+    if (!parsed.success) throw new Error(`Words were added elsewhere too, and together that's more than ${MAX_VOCABULARY_TERMS}. Take some out here.`);
+    sent.current = parsed.data.join("\n");
     if (worker) await worker.call("setVocabulary", parsed.data);
     keep(parsed.data);
     setTerms(parsed.data);

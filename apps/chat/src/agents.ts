@@ -1,7 +1,7 @@
 // Experimental, and off: the agents on the person's own computers, to read and write to from Chat. Alto's shell gives
 // Chat, as the person's assistant, their computers and a line to one, on which Statewire Query answers "agents"
 // (what can be started there), "threads" (the conversations there) and "thread": one of them by its id, a document that grows as the agent writes.
-// Starting one, writing to it and stopping it are calls to the shell, which checks the person's own press and signs:
+// Starting one, writing to it and stopping it are calls to the shell, which signs, for Alto's own Chat alone:
 // Chat never signs, and never confirms anything itself. Alto gives it only where it is switched on (agents-alto.ts), and for
 // everybody else nothing here shows. On the dev server a page whose address asks for it (?agents=made-up) has a made-up one (agents-made-up.ts).
 //
@@ -10,7 +10,7 @@
 // this page: none of it goes to Chat's file or backend, into a model's prompt, a title, or what Alto shares as selected.
 import type { ExperimentalHost, HostAgent } from "../../../packages/sdk/src/experimental-hosts";
 import type { MessageTree } from "@assistant-ui/trajectory/react/tree";
-import { keep, kept } from "alto-ui/kept";
+import { change, keep, kept } from "alto-ui/kept";
 import { onPageBack } from "alto-ui/on-page-away";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -208,23 +208,26 @@ export function useEnded(host: string, id: string | undefined): string | undefin
   const head = now.data?.threads.find((t) => t.id === id);
   return head?.status === "ended" ? head.at : undefined;
 }
-/**
- * The computers that refused to be asked what they can start (their program is too old, reading isn't allowed there),
- * each with Alto's words for why: kept in this browser, so one known to refuse is grey in the menu before it is picked
- * again. One that answers since is taken off.
- */
 /** Why one refused: Alto's code for it, which says what kind it is, and its sentence for people. */
 export interface Refusal {
   code: string;
   message: string;
 }
+/**
+ * The computers that refused to be asked what they can start (their program is too old, reading isn't allowed there),
+ * each with Alto's words for why: kept in this browser, so one known to refuse is grey in the menu before it is picked
+ * again. One that answers since is taken off.
+ */
 let refusals: Record<string, Refusal> = kept<Record<string, Refusal>>("refusals") ?? {};
 const refusedHeard = new Set<() => void>();
 function refuse(host: string, why?: Refusal) {
   if (refusals[host]?.code === why?.code && refusals[host]?.message === why?.message) return;
   const { [host]: _, ...rest } = refusals;
   refusals = why === undefined ? rest : { ...rest, [host]: why };
-  keep("refusals", refusals);
+  change<Record<string, Refusal>>("refusals", ({ [host]: _, ...others } = {}) => {
+    const all = why === undefined ? others : { ...others, [host]: why };
+    return Object.keys(all).length ? all : undefined;
+  });
   refusedHeard.forEach((hear) => hear());
 }
 export const useRefused = (): Record<string, Refusal> => useSyncExternalStore((hear) => (refusedHeard.add(hear), () => void refusedHeard.delete(hear)), () => refusals);
@@ -328,7 +331,7 @@ export function useRemote(hosts: Host[]): Remote[] {
   return hosts.flatMap((host) => (all[host.id] ?? []).filter((thread) => !(thread.status === "ended" && host.hidden?.includes(thread.id))).map((thread) => ({ host, thread })));
 }
 
-/** The calls, each from the person's own press. */
+/** The calls, each as the person asks for it, and never otherwise: Alto takes Chat's word for that. */
 export const agents: Pick<Source, "start" | "send" | "interrupt" | "set"> & Required<Pick<Source, "hide" | "resume">> = {
   hide: async (...how) => (await source!).hide!(...how),
   resume: async (...how) => (await source!).resume!(...how),

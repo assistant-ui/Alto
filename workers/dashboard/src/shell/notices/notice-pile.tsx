@@ -53,11 +53,13 @@ function useItems(notes: Note[] | undefined, update: Update, close: () => void) 
   };
   const answer = async (n: Note, invite: { app: string; id: string }, accept: boolean) => {
     setBusy(true);
+    const at = window.location.href;
     try {
       await answerInvite(invite, accept);
       if (!accept) return;
       dropLiveWorkersCache(invite.app);
-      go(`/a/${encodeURIComponent(n.app)}/${encodeURIComponent(invite.id)}`);
+      // Not over a person who went elsewhere meanwhile.
+      if (window.location.href === at) go(`/a/${encodeURIComponent(n.app)}/${encodeURIComponent(invite.id)}`);
     } catch (e) {
       failed(e);
       void loadNotices();

@@ -6,6 +6,8 @@ import { Icon, IconButton } from "alto-ui/kit";
 import { CopyButton } from "alto-ui/kit/copy-button";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { extensionOf } from "alto-ui/file-kinds";
+import { encodingOf } from "alto-ui/file-text";
+import { typedNumber } from "alto-ui/typed-number";
 import { Tools, useWhole, type ViewerProps } from "../viewer";
 
 const ROW = 32;
@@ -58,12 +60,19 @@ function separatorOf(text: string): string {
 }
 
 const numberOf = (cell: string) => (/^\s*[-+]?[$€£]?[\d,]*\.?\d+(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£,%\s]/g, "")) : undefined);
+/** The same where the comma is the decimal point, as in 1.234,56. */
+const commaNumberOf = (cell: string) => (/^\s*[-+]?[$€£]?(\d*|[1-9]\d{0,2}(\.\d{3})+)(,\d+)?(?<=\d)(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£.%\s]/g, "").replace(",", ".")) : undefined);
+/** How a column's numbers read. 1,500 alone could be either, so its commas are decimal points only where one can't part thousands (1,5), or `settled` says so, and every number reads that way. */
+const readerOf = (cells: string[], settled = false) =>
+  (settled || cells.some((c) => c.includes(",") && commaNumberOf(c) !== undefined && typedNumber(c).includes("."))) && cells.every((c) => numberOf(c) === undefined || commaNumberOf(c) !== undefined) ? commaNumberOf : numberOf;
+/** Every cell under a name, in the rows' order. */
+const columnOf = (rows: string[][], i: number) => rows.map((r) => r[i] ?? "");
 const words = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 /** Numbers by value and before words, and empty cells last whichever way it runs. */
-function order(a: string, b: string, down: boolean): number {
+function order(a: string, b: string, down: boolean, read: typeof numberOf): number {
   if (!a || !b) return a === b ? 0 : a ? -1 : 1;
-  const x = numberOf(a);
-  const y = numberOf(b);
+  const x = read(a);
+  const y = read(b);
   const by = x !== undefined && y !== undefined ? x - y : x !== undefined ? -1 : y !== undefined ? 1 : words.compare(a, b);
   return down ? -by : by;
 }
@@ -76,6 +85,8 @@ export default function Table(props: ViewerProps) {
   const blob = useWhole(props, { bytes: MOST, why: "This table is too long to show here." });
   const tsv = extensionOf(name) === "tsv";
   const [rows, setRows] = useState<string[][]>();
+  /** One column of a file parted by semicolons settles for all of them that its commas are decimal points. */
+  const [settled, setSettled] = useState(false);
   const [sort, setSort] = useState<{ column: number; down: boolean }>();
   const [picked, setPicked] = useState<{ row: string[]; column: number }>();
   const scroller = useRef<HTMLDivElement>(null);
@@ -86,10 +97,14 @@ export default function Table(props: ViewerProps) {
   useEffect(() => {
     if (!blob) return;
     let here = true;
-    void blob.text().then((text) => {
+    void blob.arrayBuffer().then((buffer) => {
       if (!here) return;
-      const all = parse(text, tsv ? "\t" : separatorOf(text));
+      const bytes = new Uint8Array(buffer);
+      const text = new TextDecoder(encodingOf(bytes)).decode(bytes);
+      const by = tsv ? "\t" : separatorOf(text);
+      const all = parse(text, by);
       if (!all.length) return tell.current.onFail("This table is empty.");
+      setSettled(by === ";" && all[0]!.some((_, i) => readerOf(columnOf(all.slice(1), i)) === commaNumberOf));
       setRows(all);
       tell.current.onReady();
     });
@@ -112,16 +127,27 @@ export default function Table(props: ViewerProps) {
   const columns = useMemo(() => {
     if (!rows) return [];
     const sample = rows.slice(1, 201);
-    return Array.from({ length: sample.reduce((most, r) => Math.max(most, r.length), rows[0]!.length) }, (_, i) => {
-      const cells = sample.map((r) => r[i] ?? "");
-      const longest = Math.max(lettersOf(rows[0]![i] ?? "") + 3, ...cells.map(lettersOf));
-      return { name: rows[0]![i] ?? "", width: Math.min(320, Math.max(72, Math.round(longest * 7.2) + 24)), number: cells.some(Boolean) && cells.every((c) => !c || numberOf(c) !== undefined) };
+    const wide = Math.max(rows[0]!.length, ...sample.map((r) => r.length));
+    // A row further down may have more cells than those: each such column goes by the first 200 of its cells that aren't empty.
+    const late: string[][] = [];
+    for (const r of rows)
+      for (let i = wide; i < r.length; i++) {
+        const cells = (late[i - wide] ??= []);
+        if (r[i] && cells.length < 200) cells.push(r[i]!);
+      }
+    return Array.from({ length: wide + late.length }, (_, i) => {
+      const cells = late[i - wide] ?? columnOf(sample, i);
+      const read = readerOf(cells, settled);
+      const letters = Math.max(lettersOf(rows[0]![i] ?? "") + 3, ...cells.map(lettersOf));
+      return { name: rows[0]![i] ?? "", width: Math.min(320, Math.max(72, Math.round(letters * 7.2) + 24)), number: cells.some(Boolean) && cells.every((c) => !c || read(c) !== undefined) };
     });
-  }, [rows]);
+  }, [rows, settled]);
   const body = useMemo(() => {
     const all = rows?.slice(1) ?? [];
-    return sort ? all.sort((a, b) => order(a[sort.column] ?? "", b[sort.column] ?? "", sort.down)) : all;
-  }, [rows, sort]);
+    if (!sort) return all;
+    const read = readerOf(columnOf(all, sort.column), settled);
+    return all.sort((a, b) => order(a[sort.column] ?? "", b[sort.column] ?? "", sort.down, read));
+  }, [rows, settled, sort]);
 
   const from = Math.max(0, Math.floor(view.top / ROW) - 10);
   const to = Math.min(body.length, Math.ceil((view.top + view.height) / ROW) + 10);

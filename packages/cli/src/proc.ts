@@ -1,4 +1,3 @@
-// A copy of assistant-ui/board packages/cli/src/proc.ts: change it there, then pnpm -C packages/cli sync:board.
 /** Small process helpers the CLI's commands share: is a file a program, find one on the PATH, run one, is a pid alive. */
 import { spawn } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
@@ -28,8 +27,9 @@ export function run(bin: string, args: string[], env: NodeJS.ProcessEnv): Promis
     const child = spawn(bin, args, { env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
-    child.stdout.on("data", (d) => (out += d));
-    child.stderr.on("data", (d) => (err += d));
+    // setEncoding: a character whose bytes come in two chunks stays whole.
+    child.stdout.setEncoding("utf8").on("data", (d) => (out += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (err += d));
     child.on("error", (error) => done({ code: 127, out, err: error.message }));
     child.on("close", (code) => done({ code: code ?? 1, out, err }));
   });

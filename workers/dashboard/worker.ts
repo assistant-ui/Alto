@@ -26,7 +26,6 @@ import { EXPLORE } from "./members-only";
 import { movedDoc } from "./explore/pages";
 import { ALTO_VIDEO } from "./src/name";
 import { miniAt } from "./src/mini/apps";
-import { parseMintPath } from "../cloud/apps/publishing/mint-core";
 import { leaving } from "../cloud/platform/bodies";
 import { withoutCookies } from "../cloud/identity/auth/cookies";
 import { parseGitAddress } from "../../packages/protocol/src/address";
@@ -39,14 +38,15 @@ import { clientMetadata } from "./client-metadata";
 import { dbatRoute, isDbatPath } from "./worker/dbat/dbat";
 import { appPreflight, directAppOrigin, withAppCors } from "./app-direct";
 import { FORM_TO, APP_SITE_ASSOCIATION, handoffRoute } from "./worker/sign-in/handoff";
-import { beforeSignIn, discordAuthRoute, discordGateOn, SIGN_IN_TAKES } from "./worker/sign-in/discord-gate";
+import { beforeSignIn, discordAuthRoute, discordGateOn, signInFirst, SIGN_IN_TAKES } from "./worker/sign-in/discord-gate";
+import { dropsToken } from "./worker/sign-in/renewal";
 import { DISCORD_INVITE } from "../cloud/integrations/discord";
 import type { Env, Ctx } from "./worker/env";
-import { isFilesPath, isSecretsPath, isHookPath, isAgentbasePath, isStoreUploadPath, hook, mintFile, agentbase, cli, address, sessionMcp, files, secrets } from "./worker/programs";
-import { ALTO_ORIGIN, movedTo, APPS_SRC, sandboxesOf } from "./worker/origins";
+import { isFilesPath, isSecretsPath, isHookPath, isAgentbasePath, isStoreUploadPath, hook, fromMint, agentbase, cli, address, sessionMcp, files, secrets } from "./worker/programs";
+import { ALTO_ORIGIN, ALTO_ORIGINS, movedTo, APPS_SRC, sandboxesOf } from "./worker/origins";
 import { signInReady, issuerOf, sessionOf, names, authRoute, hasTokenCookie } from "./worker/sign-in/session";
-import { isWrite, isPageLoad } from "./worker/request";
-import { NOT_FOUND, appAnswer } from "./worker/answers";
+import { isWrite, isPageLoad, CLOUD_MADE } from "./worker/request";
+import { NOT_FOUND, appAnswer, withCookies } from "./worker/answers";
 import { storeFile, storeUpload } from "./worker/store/store-files";
 import { APP_TAB_SPA_ROUTE, APP_FILE } from "./worker/store/app-files";
 import { appBackend, cloud } from "./worker/cloud";
@@ -61,8 +61,45 @@ export { StoreFiles } from "./worker/store/store-files";
 
 export default {
   /** Every answer leaves here: whatever of the request's body nothing read is read first. */
-  fetch: (request: Request, env: Env, ctx: Ctx): Promise<Response> => leaving(request, () => answer(request, env, ctx)),
+  fetch: (request: Request, env: Env, ctx: Ctx): Promise<Response> => leaving(request, () => noted(request, () => answer(request, env, ctx))),
 };
+
+/**
+ * Alto's own routes by their fixed starts, the longer first. A failed request's line names the route
+ * without anything a person wrote.
+ */
+const ROUTES = [
+  "/api/cloud/app/", "/api/cloud/cli", "/api/cloud/agentbase/", "/api/cloud/hook/", "/api/cloud/secrets/", "/api/cloud/store/", "/api/cloud/files/", "/api/cloud/bundles/",
+  "/api/cloud/", "/api/auth/", "/api/", "/dbat/", "/dbcr/", "/oauth/", "/.well-known/", "/desktop/", "/agentbase/", "/mint/", "/apps/", "/assets/", "/explore/",
+];
+
+/**
+ * A request this Worker failed, as one line of its own (Cloudflare writes none per request here: wrangler.jsonc): it
+ * threw, or answered 5xx. Its method, its route (ROUTES) and the status or the error's name: nothing else of the
+ * request. Not an answer the cloud made (CLOUD_MADE), which the cloud's own log has.
+ */
+async function noted(request: Request, answer: () => Promise<Response>): Promise<Response> {
+  const line = (what: string) => {
+    const { pathname } = new URL(request.url);
+    const route = ROUTES.find((r) => pathname.startsWith(r)) ??
+      (SITE_VIDEO.test(pathname) ? "/static/video/" : WHATS_NEW_FILE.test(pathname) ? "/whats-new/" : sessionOfPath(pathname) ? "session-mcp" : parseResourcePath(pathname, "") ? "file" : "page");
+    console.log(JSON.stringify({ src: "alto", event: "request-failed", message: `${what} ${request.method} ${route}` }));
+  };
+  try {
+    const res = await answer();
+    if (res.status < 500) return res;
+    if (!res.headers.has(CLOUD_MADE)) {
+      line(String(res.status));
+      return res;
+    }
+    const out = new Response(res.body, res);
+    out.headers.delete(CLOUD_MADE);
+    return out;
+  } catch (e) {
+    line(e instanceof Error ? e.name : "threw");
+    throw e;
+  }
+}
 
 async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   const requestUrl = new URL(request.url);
@@ -173,13 +210,16 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     // Host-owned sign-in: the way to a provider's page for an app's file, and the way
     // back with its code, which the cloud routes to the file's backend. With the session, as /api/cloud, and the flow
     // cookie; its answers keep the cloud's own headers (a redirect, the flow cookie, a page's CSP, no referrer).
-    // A start with no sign-in on this host (alto-os.com's app sign-ins start here) signs in first:
+    // A start with no sign-in on this host (alto-os.com's app sign-ins start here), or with one that accounts has ended
+    // (signing out at alto-os.com ends it too, and leaves its cookies here), signs in first:
     // accounts sends the person straight back when they are signed in there.
-    if (pathname.endsWith("/start") && signInReady(env) && !hasTokenCookie(request, names(request, env))) {
-      return new Response(null, { status: 302, headers: { Location: `/api/auth/login?${new URLSearchParams({ return: `${pathname}${requestUrl.search}` })}`, "Cache-Control": "no-store" } });
-    }
+    const signIn = pathname.endsWith("/start") && signInReady(env) ? signInFirst(`${pathname}${requestUrl.search}`) : undefined;
+    if (signIn && !hasTokenCookie(request, names(request, env))) return signIn;
     const flow = cookieOf(request.headers.get("cookie"), FLOW_COOKIE);
     res = await cloud(new Request(new URL(`/api/cloud${pathname}${requestUrl.search}`, requestUrl), request), env, ctx, flow ? { [DBCR_FLOW_HEADER]: flow } : {});
+    // One that has ended: this answer clears its cookies. The flow is still good: startFlow keeps those it refuses.
+    const set = res.headers.getSetCookie();
+    if (signIn && dropsToken(set, names(request, env))) return withCookies(signIn, set);
     // A start answers a way on (302: to the provider, or back to the shell with why not) or the cloud's own page of why
     // not (400). Anything else means that nobody can sign in this way: an error in the log, with the status alone.
     if (pathname.endsWith("/start") && res.status !== 302 && res.status !== 400) console.error("dbcr-start", res.status);
@@ -196,9 +236,9 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     res = signInReady(env)
       ? await storeFile(request, env, ctx)
       : Response.json({ error: "sign-in-not-configured" }, { status: 501 });
-  } else if (parseMintPath(pathname)) {
+  } else if (fromMint(request)) {
     // Before files' addresses: "mint" is a reserved handle, so no file is at these paths.
-    res = await mintFile(request, env);
+    res = fromMint(request)!;
   } else if (sessionOfPath(pathname) && !isPageLoad(request)) {
     // An agent session's MCP server: as a file's address, for programs with a token.
     res = appAnswer(await sessionMcp(request, env));
@@ -278,9 +318,12 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   } else if (isStorePath(pathname)) {
     // Per person: never shared by a cache, never readable by other sites.
     h.set("Cache-Control", pathname === "/apps/catalog.json" ? "private, no-store" : "private, no-cache");
-    h.set("Vary", "Cookie");
-    // Members' files: no other site reads them (the cloud opens bundles to every origin).
+    h.set("Vary", "Cookie, Origin");
+    // Members' files: no other site reads them (the cloud opens bundles to every origin). Alto's own two may read each
+    // other's, without the sign-in: an app's DID document names one address for its feed, and the shell runs at both.
     for (const name of ["Access-Control-Allow-Origin", "Access-Control-Expose-Headers"]) h.delete(name);
+    const from = request.headers.get("Origin");
+    if (from && ALTO_ORIGINS.includes(from)) h.set("Access-Control-Allow-Origin", from);
   } else if (pathname.startsWith("/apps/")) {
     // Published apps' feeds, builds and DID documents (appFile). Signed
     // files, so any dashboard may fetch them; always revalidated, so an

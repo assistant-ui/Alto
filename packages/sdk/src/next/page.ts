@@ -1,6 +1,6 @@
-// The page side of a Next.js app built for Alto: a classic script the
-// adapter puts first in every page's <head>. Alto serves the bundle's files
-// (GET only), so this answers what a Next server would:
+// The page side of a Next.js app or a Vite app with a server. Both builds
+// put this classic script first in every page's <head>. Alto serves the
+// bundle's files (GET only), so this answers the app's other requests:
 // - The sandbox's service worker hands this page every request to a route
 //   handler (the manifest's alto.server.routes). Inside Alto they go to the
 //   app's server Worker in the Alto cloud through the backend handle, and
@@ -11,11 +11,14 @@
 //   (/_alto/server.js, `export default { fetch }`).
 // - Requests to the Vercel AI Gateway with Alto's key, from that module
 //   running here, reach this page the same way and go to the shell's AI.
+// - A page in a frame of the app's own (workers/sandbox/src/frame-policy.md)
+//   hands both up to the page around it: only the app's top page has the shell.
 // - The router's RSC requests (header `rsc: 1`) get the prerendered
 //   payloads, so client navigation works between static pages.
 // @alto-os/sdk loads on first use: it reads the document when it starts.
 import { AI_GATEWAY_HOST, ALTO_GATEWAY_KEY, gatewayError } from "../../../protocol/src/ai-gateway.ts";
 import { SERVER_REDIRECT_HEADER } from "../../../protocol/src/cloud-headers.ts";
+import { parentOrigin } from "../page/parent-origin.ts";
 
 const client = () => import("../index.ts");
 
@@ -161,6 +164,8 @@ async function answer(m: Relayed, port: MessagePort): Promise<void> {
   port.onmessage = (e) => {
     if ((e.data as { op?: string })?.op === "abort") abort.abort();
   };
+  // Before any work: the service worker waits a minute for this word, then as long as the handler takes.
+  port.postMessage({ op: "ack" });
   try {
     const request = new Request(m.url, { method: m.method, headers: m.headers, body: m.body, signal: abort.signal });
     const res = new URL(m.url).hostname === AI_GATEWAY_HOST ? await gatewayFetch(request) : await serverFetch(request, abort.signal);
@@ -177,18 +182,37 @@ async function answer(m: Relayed, port: MessagePort): Promise<void> {
     }
     port.postMessage({ op: "end" });
   } catch (e) {
-    if (!abort.signal.aborted) port.postMessage({ op: "error", message: e instanceof Error ? e.message : String(e) });
+    // After an abort too: since the ack, only this page's word ends the request in the service worker.
+    port.postMessage({ op: "error", message: e instanceof Error ? e.message : String(e) });
   } finally {
     port.close();
   }
 }
 
+type Page = Window & typeof globalThis & { "alto:server-fetch"?: MessageChannel };
+
+/**
+ * Where a page takes requests from the app's own pages in its frames. Only pages of this origin reach it, and a request
+ * waits in it for a page whose script hasn't run yet. That page's own constructor makes it: a channel of the frame's
+ * would end with the frame.
+ */
+const fromFrames = (page: Page) => (page["alto:server-fetch"] ??= new page.MessageChannel());
+
+/** Answers a request from the service worker or a frame, or hands it up: only the app's top page has the shell. */
+function take(e: MessageEvent<Relayed | null>): void {
+  const [port] = e.ports;
+  if (e.data?.type !== "alto:server-fetch" || !port) return;
+  if (parentOrigin() === location.origin) fromFrames(window.parent as Page).port1.postMessage(e.data, [port]);
+  else void answer(e.data, port);
+}
+
 export function install(): void {
+  // A child can create the channel before this page loads. Only a previous install set its listener.
+  const { port2 } = fromFrames(window);
+  if (port2.onmessage) return;
+  port2.onmessage = take;
   const sw = navigator.serviceWorker;
-  sw?.addEventListener("message", (e: MessageEvent) => {
-    const m = e.data as Relayed | null;
-    if (m?.type === "alto:server-fetch" && e.ports[0]) void answer(m, e.ports[0]);
-  });
+  sw?.addEventListener("message", take);
   // Messages from the service worker wait until the page says it listens.
   sw?.startMessages();
 
@@ -199,11 +223,13 @@ export function install(): void {
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     if (headers.get("rsc") === "1" && method === "GET") {
-      const base = url.pathname === "/" ? "/index" : url.pathname.replace(/\/$/, "");
+      // With the origin in front: a path that begins with "//" would name another host.
+      const base = location.origin + (url.pathname === "/" ? "/index" : url.pathname.replace(/\/$/, ""));
       const segment = headers.get("next-router-segment-prefetch");
       const res = await original(segment ? `${base}.segments${segment}.segment.rsc` : `${base}.rsc`);
-      // Anything else makes the router fall back to a full page load.
-      if (!res.ok) return res;
+      // No payload: the router then does a full page load, of this answer's own address. A new Response has none, so it
+      // loads the address it asked for, not the .rsc file's.
+      if (!res.ok) return new Response(res.body, res);
       return new Response(res.body, { status: 200, headers: { "content-type": "text/x-component" } });
     }
     return original(input, init);

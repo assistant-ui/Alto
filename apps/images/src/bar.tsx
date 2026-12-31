@@ -5,6 +5,7 @@ import { agoShort } from "alto-ui/ago";
 import { FileBar } from "alto-ui/file-bar";
 import type { HerePerson } from "alto-ui/here";
 import { Confirm, Icon, IconButton, Item, Line, Menu, Sub, type Toast } from "alto-ui/kit";
+import { saveName } from "alto-ui/save-name";
 import { useState } from "react";
 import type { State } from "../backend/src/host";
 import type { Look, Mark, Size } from "../shared/picture";
@@ -44,19 +45,20 @@ type ImageBarProps = {
   onReplace: () => void;
   onOriginal: () => void;
   onVersion: (id: string) => void;
-  onForget: () => void;
+  /** `saw`: the versions this was asked about. */
+  onForget: (saw: string[]) => void;
   run: (work: () => Promise<unknown>) => Promise<boolean>;
   say: (toast: Omit<Toast, "id">) => () => void;
 };
 
 export function ImageBar({ worker, state, picture, shown, look, size, marks, clear, canEdit, busy, touched, cropping, people, history, zoom, pins, onPins, onReplace, onOriginal, onVersion, onForget, run, say }: ImageBarProps) {
-  const [forgetting, setForgetting] = useState(false);
+  const [forgetting, setForgetting] = useState<string[]>();
 
   const out = (wish: Wish) => fileOf(shown!.painted, look, shown!.full, wish.marks ? marks : [], wish);
   const download = async (wish: Wish) => {
     const files = await alto.files.list().catch(() => []);
     const name = files.find((one) => one.actor === worker.id)?.name ?? bare(picture!.name);
-    saved(await out(wish), `${name || "Picture"}.${wish.kind === "jpeg" ? "jpg" : wish.kind}`);
+    saved(await out(wish), saveName(name, wish.kind === "jpeg" ? ".jpg" : `.${wish.kind}`, "Picture"));
   };
   const copy = async (wish: Pick<Wish, "by" | "marks">) => {
     try {
@@ -101,7 +103,7 @@ export function ImageBar({ worker, state, picture, shown, look, size, marks, cle
                         </Item>
                       ))}
                       <Line />
-                      <Item icon={Delete02Icon} danger disabled={busy} onSelect={() => setForgetting(true)}>
+                      <Item icon={Delete02Icon} danger disabled={busy} onSelect={() => setForgetting(state.versions.map((one) => one.id).filter((id) => id !== picture.id))}>
                         Delete the others
                       </Item>
                     </Sub>
@@ -157,7 +159,7 @@ export function ImageBar({ worker, state, picture, shown, look, size, marks, cle
           )
         }
       />
-      <Confirm open={forgetting} onOpenChange={setForgetting} title="Delete the other versions?" action="Delete" onAction={onForget}>
+      <Confirm open={!!forgetting} onOpenChange={() => setForgetting(undefined)} title="Delete the other versions?" action="Delete" onAction={() => onForget(forgetting!)}>
         They go for everyone, with the edits, markup and comments on them. The picture that shows now stays.
       </Confirm>
     </>

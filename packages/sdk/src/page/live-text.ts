@@ -43,7 +43,7 @@ export class LiveText {
   #statusFns = new Set<(s: LiveTextStatus) => void>();
   #status: LiveTextStatus = { state: "connecting" };
 
-  /** @internal */
+  /** alto.liveText() makes it. */
   constructor(port: MessagePort, url: string) {
     this.url = url;
     this.#port = port;

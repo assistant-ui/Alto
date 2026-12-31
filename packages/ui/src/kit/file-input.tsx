@@ -61,7 +61,7 @@ function One({ file, at, onRetry }: { file: File; at?: number | "failed"; onRetr
 
 /**
  * Takes files that are dropped on it, pasted, or picked, and lists them. It only holds them: sending them is the app's.
- * `button`: a button alone, for one file or where there is no room to drop. `accept`: kinds and endings, as "image/*" and
+ * `button`: a button alone, for one file or where there is no room to drop. `prompt`: what it says about dropping, which a touch screen leaves out. `accept`: kinds and endings, as "image/*" and
  * ".pdf". `maxSize` is in bytes. One it can't take shakes it, and it says why under it. `progress`: how far each has gone up,
  * from 0 to 1, or "failed", which `onRetry` tries again; undefined for one that isn't being sent.
  */
@@ -124,7 +124,7 @@ export function FileInput({ label, value, multiple, button, accept, maxFiles, ma
         ) : (
           <FileInputDropzone className="files-zone">
             <Icon name={Upload01Icon} size={20} />
-            <p>{prompt ?? (multiple ? "Drop files here" : "Drop a file here")}</p>
+            <p className="by-mouse">{prompt ?? (multiple ? "Drop files here" : "Drop a file here")}</p>
             {hint && <p className="files-hint">{hint}</p>}
             <FileInputTrigger className="outline-btn" aria-label={name ? `${name}: ${browse}` : undefined}>{browse}</FileInputTrigger>
           </FileInputDropzone>

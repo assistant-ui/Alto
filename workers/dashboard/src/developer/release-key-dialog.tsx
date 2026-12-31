@@ -1,7 +1,8 @@
 // Release key…: the key an app's updates are signed with, as a file its author can go on with in another browser
 // (apps/install/release-key.ts). For an app or draft whose key is here it saves it; for a draft, and for a key file opened where
 // app files are (apps/install/drop-to-install.tsx), it opens one.
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { saveName } from "alto-ui/save-name";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { AppSummary } from "../apps/records/model";
 import type { DevApp } from "./dev-store";
 import { giveReleaseKey } from "./dev-apps";
@@ -12,6 +13,7 @@ import { cleanText } from "../../../../packages/protocol/src/shown-name";
 import { keyState } from "../apps/install/signing";
 import { Dialog, dialogActions } from "../components/dialog";
 import { FileInput } from "../components/file-input";
+import { QuotedName } from "../components/file-name";
 import { ghostButton } from "../components/button";
 import { appFieldError, nameField, sheetLook } from "../components/looks";
 
@@ -40,7 +42,6 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
   const [busy, setBusy] = useState(false);
   /** The key file that was handed to the browser. No browser says whether the person let it be saved, so they choose it here before Alto calls it saved. */
   const [handed, setHanded] = useState<Blob>();
-  const checked = useRef(false);
 
   useEffect(() => {
     let gone = false;
@@ -56,7 +57,7 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
     return () => void (gone = true);
   }, [did]);
   const done = (name: string, id: string) => {
-    dialog.current?.close();
+    onClose();
     say(`This browser can update ${name} now. If you changed it elsewhere since, open the newest source ZIP from there first.`);
     onDraft?.(id);
   };
@@ -91,7 +92,7 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
     const url = URL.createObjectURL(file);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${called.trim().replace(/[\\/:*?"<>|]+/g, "-") || "app"} ${new Date().toLocaleString("sv").replaceAll(":", ".")}${KEY_FILE}`;
+    a.download = saveName(called, ` ${new Date().toLocaleString("sv").replaceAll(":", ".")}${KEY_FILE}`, "app");
     document.body.append(a);
     a.click();
     a.remove();
@@ -105,8 +106,7 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
       await openKeyFile(read, made).catch(() => {
         throw new Error(`This isn't the file you just saved, or it is damaged. Choose the newest ${KEY_FILE} file.`);
       });
-      checked.current = true;
-      dialog.current?.close();
+      onClose();
       say("Key saved. Keep it and its password to yourself, never with the app.");
     });
   const open = (e: FormEvent) => {
@@ -121,9 +121,9 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
     });
   };
 
-  /** However it closed: a file that wasn't checked may not be there. */
+  /** Closed before the file was checked: it may not be there. */
   const closed = () => {
-    if (handed && !checked.current) say(`Not checked. Without the key file, only this browser can update ${called}.`);
+    if (handed) say(`Not checked. Without the key file, only this browser can update ${called}.`);
     onClose();
   };
   const cancel = (
@@ -143,12 +143,13 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
     </button>
   );
 
-  let heading = "Open a release key";
+  let heading: ReactNode = "Open a release key";
   let body;
   if (asking) {
     const { app: name, place, yes } = asking;
     const replace = place.ask === "replace";
-    heading = replace ? `Replace the release key of the draft “${place.name}”?` : `Is the draft “${place.name}” ${name}'s source?`;
+    const draft = <QuotedName>{place.name ?? "App"}</QuotedName>;
+    heading = replace ? <>Replace the release key of the draft {draft}?</> : <>Is the draft {draft} <QuotedName>{name}</QuotedName>'s source?</>;
     body = (
       <>
         <p className={text}>{replace ? `Its updates then go to ${name}. The app it made here stays, without updates. If you may want to update that one again, save its key first.` : `Alto can't tell. With this key, what is in the draft will go out to everyone who has ${name} when you send the next update.`}</p>
@@ -167,7 +168,7 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
     body = (
       <>
         <p className={text}>Your browser doesn't tell Alto whether the file was saved. Choose it here, and Alto checks that it is whole and that the password opens it.</p>
-        <FileInput prompt="Drag and drop the key file here" hint="It is where your downloads go" onFile={check} />
+        <FileInput prompt="Drag and drop the key file here" hint="Look where your downloads go" onFile={check} />
         {problem}
         <button type="button" className={quiet} disabled={busy} onClick={() => (setError(undefined), hand(handed))}>
           Save the file again
@@ -267,7 +268,7 @@ export default function ReleaseKeyDialog({ app, draft, file: given, others = [],
     );
   }
   return (
-    <Dialog ref={dialog} className={sheetLook} dismissOnBackdrop={!busy && !handed} onCancel={(e) => busy && e.preventDefault()} onClose={closed} heading={heading}>
+    <Dialog ref={dialog} className={sheetLook} dismissOnBackdrop={!handed} busy={busy} onClose={closed} heading={heading}>
       {body}
     </Dialog>
   );

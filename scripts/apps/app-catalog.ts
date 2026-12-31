@@ -37,7 +37,6 @@ export function checkCatalog(publicDir: string) {
   const dirs = new Set<string>();
   for (const app of catalog.apps) {
     if (!Object.hasOwn(CATEGORIES, app.category)) wrong.push(`${app.name}'s category, ${app.category}, isn't one of CATEGORIES (workers/dashboard/explore/categories.ts).`);
-    if (/^[a-z]+:/i.test(app.feed)) continue;
     const dir = app.feed.split("/")[0]!;
     dirs.add(dir);
     const manifest = join(APPS, dir, "manifest.json");

@@ -2,8 +2,9 @@
 // each changed it (stretch), where the caret or a selection is after it (kept), and both changes in one text where they
 // touch different parts (rebase).
 import { diffArrays } from "diff";
-import { beginAt, findAgain } from "./find-again";
+import { beginAt, findAgain, once } from "./find-again";
 import { hunksOf, lineHunks } from "./line-hunks";
+import { mergeLines } from "./merge-lines";
 
 /** Where `b` differs from `a`, two texts or two lists, as one stretch: from `from` in both, to `to` in `a` and `toB` in `b`. */
 export function stretch(a: ArrayLike<string>, b: ArrayLike<string>) {
@@ -16,11 +17,13 @@ export function stretch(a: ArrayLike<string>, b: ArrayLike<string>) {
 }
 
 /**
- * Where a selection in `was` is in `now`, which someone else changed: outside what changed, with the text around it;
+ * Where a selection in `was` is in `now`, which someone else changed: in its line, wherever that stands now; else outside what changed, with the text around it;
  * inside, found again by the text it had and around it (findAgain). Not found once, a caret closes up where the change
  * ends, and a selection is undefined: put anywhere, typing over it would replace the wrong text or none.
  */
 export function kept(was: string, now: string, start: number, end: number): [number, number] | undefined {
+  const inLine = sameLine(was, now, start, end);
+  if (inLine !== undefined) return [inLine, inLine + end - start];
   const changed = stretch(was, now);
   // Text put in right at a selection's start (or after a start it shares: "- Limes" before a selected "- Beans") goes
   // before it, not into it; a caret stays before such text.
@@ -37,25 +40,69 @@ export function kept(was: string, now: string, start: number, end: number): [num
   return [d.toB, d.toB];
 }
 
-type Rebased = { lost?: undefined; text: string; move: (offset: number) => number } | { lost: true };
+/** Where a place in `was` is in `now`: with its line, in a line that changed with its word, in a word that changed with its letter. */
+function through(was: string, now: string, i: number) {
+  // The last line ends as the others do, or it would be another line once one comes after it.
+  let [a, b, at, start] = [`${was}\n`, `${now}\n`, i, 0];
+  for (const split of [undefined, wordsOf, (word: string) => word.split("")]) {
+    // What changed right where the place is comes after the word that ends there. Where none does, the place is in it, or after it.
+    const h = lineHunks(a, b, split).findLast((h) => h.from < at || (h.from === at && !a[at - 1]?.trim()));
+    // Not past the end, where the last line went.
+    if (!h || at >= h.to) return Math.min(start + at + (h ? h.toB - h.to : 0), now.length);
+    [a, b, at, start] = [a.slice(h.from, h.to), b.slice(h.fromB, h.toB), at - h.from, start + h.fromB];
+  }
+  return Math.min(start + Math.min(at, b.length), now.length);
+}
+
+/** Where `from` to `to` of `was` begins in `now`, when it is within one line, which stands once in each, whole. Its letters may stand in other lines too. */
+function sameLine(was: string, now: string, from: number, to: number): number | undefined {
+  const start = from && was.lastIndexOf("\n", from - 1) + 1;
+  const end = was.indexOf("\n", from);
+  const line = `\n${was.slice(start, end < 0 ? was.length : end)}\n`;
+  if (!line.trim() || to > start + line.length - 2) return undefined;
+  const at = once(`\n${now}\n`, line);
+  return at >= 0 && once(`\n${was}\n`, line) >= 0 ? at + from - start : undefined;
+}
+
+/** `typed`'s change of `base` (`d`), where it is within one line, put in that line of `now` (sameLine), at `at`. */
+function inSameLine(base: string, typed: string, now: string, d: ReturnType<typeof stretch>) {
+  // Lines put in between two others go with the one above, as after Enter at its end; where that is gone, with the one below.
+  const above = d.from === d.to && typed[d.toB - 1] === "\n" && base[d.from - 1] === "\n" ? [{ from: d.from - 1, to: d.to - 1, toB: d.toB - 1 }] : [];
+  for (const one of [...above, d]) {
+    const at = sameLine(base, now, one.from, one.to);
+    if (at !== undefined) return { text: now.slice(0, at) + typed.slice(one.from, one.toB) + now.slice(at + one.to - one.from), at, d: one };
+  }
+  return undefined;
+}
+
+type Rebased = { lost?: undefined; text: string; move: (offset: number) => number; lines?: true } | { lost: true };
 
 /**
  * The person's typing (`mine`, over `base`) laid over the file as it is now (`theirs`, which someone else changed since
- * `base`): both changes, when they touch different parts of the text, on one side of the typing or both. Where they
- * overlap there is no text with both (`lost`): the caller says whose stays, or asks (alto-ui/lay keeps both).
- * `move` takes an offset in `mine` to the merged text, for the caret: exactly within the typing, else by the stretch
- * that changed.
+ * `base`): both changes, letter by letter, or where that can't, line by line (mergeLines). Where the lines clash too
+ * there is no text with both (`lost`): the caller says whose stays, or asks (alto-ui/lay keeps both).
+ * `move` takes an offset in `mine` to the merged text, for the caret: letter by letter exactly within the typing, else
+ * by the stretch that changed; line by line as `through` does.
  */
 export function rebase(base: string, mine: string, theirs: string): Rebased {
   const m = stretch(base, mine);
-  const merged = (text: string, at = m.from): Rebased => {
+  const merged = (text: string, at = m.from, { from, toB } = m): Rebased => {
     const d = stretch(mine, text);
-    return { text, move: (i: number) => (i >= m.from && i <= m.toB ? at + i - m.from : i >= d.to ? i + d.toB - d.to : Math.min(i, d.toB)) };
+    return { text, move: (i: number) => (i >= from && i <= toB ? at + i - from : i >= d.to ? i + d.toB - d.to : Math.min(i, d.toB)) };
   };
   if (theirs === base || mine === base) return merged(theirs === base ? mine : theirs);
   // The same change on both sides (this page's own save read back before it answered): once, not twice.
   if (theirs === mine) return merged(mine);
   const t = stretch(base, theirs);
+  // Typed in a line the other left whole, wherever it stands now: it goes in that line.
+  const mineIn = inSameLine(base, mine, theirs, m);
+  if (mineIn) return merged(mineIn.text, mineIn.at, mineIn.d);
+  const theirsIn = inSameLine(base, theirs, mine, t);
+  if (theirsIn) {
+    const { text, at, d } = theirsIn;
+    const [end, by] = [at + d.to - d.from, d.toB - d.to];
+    return { text, move: (i) => (i <= at ? i : Math.max(at, i >= end ? i + by : Math.min(i, end + by))) };
+  }
   // What they did letter by letter: with more than one change of theirs, right before and after the typing, say, the stretch says too little.
   // `added`: only where they took nothing out, as letters that happen to be the same in what they took out and put in would cut their words.
   const between = (added: boolean) => {
@@ -73,14 +120,18 @@ export function rebase(base: string, mine: string, theirs: string): Rebased {
   // Their changes on both sides of the typing: find what the person changed, with the text around it, once in theirs.
   const at = findAgain(base, theirs, m.from, m.to);
   if (at !== undefined) return merged(theirs.slice(0, at) + mine.slice(m.from, m.toB) + theirs.slice(at + m.to - m.from), at);
-  return between(false) ?? { lost: true };
+  const both = between(false);
+  if (both) return both;
+  // Typed in two places, with theirs in between: line by line both still stand.
+  const lines = mergeLines(base, mine, theirs);
+  return lines.clash ? { lost: true } : { text: lines.text, move: (i) => through(mine, lines.text, i), lines: true };
 }
 
 /** A letter of a language written without spaces: a word of its own, or a whole sentence would count as one. */
 const ALONE = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Thai}";
 const WORD = new RegExp(`(?:(?![${ALONE}])[\\p{L}\\p{M}\\p{N}_])+|[^]`, "gu");
 /** `text`'s words, and each sign and space between them. */
-const wordsOf = (text: string) => text.match(WORD) ?? [];
+export const wordsOf = (text: string) => text.match(WORD) ?? [];
 /** The most words taken out and put in that a hunk is looked at for: past it, all of it is changed. */
 const MAX_WORDS = 1000;
 /**

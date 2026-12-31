@@ -1,4 +1,3 @@
-// A copy of assistant-ui/board packages/cli/src/dev/server.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * `board dev-server`: a board on this machine. It is the board app's own engine and HTTP handler (apps/board, loaded
  * as `board-app/node`), served on loopback, in memory or in a SQLite file. Only the caller differs from the cloud:
@@ -111,7 +110,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
   try {
     app = (await import(BOARD_APP)) as BoardApp;
   } catch (error) {
-    throw new Error(`The board app is not here to run (${error instanceof Error ? error.message.split("\n")[0] : String(error)}). A local board needs the Board's checkout (assistant-ui/board, pnpm install there; the Alto CLI's copy of this has no board app beside it) and Node 22.18 or later.`);
+    throw new Error(`The board app is not here to run (${error instanceof Error ? error.message.split("\n")[0] : String(error)}). A local board needs the Board's checkout (assistant-ui/inbox, pnpm install there; the Alto CLI's copy of this has no board app beside it) and Node 22.18 or later.`);
   }
   const people = new Map<string, Profile>();
   let alarm: NodeJS.Timeout | undefined;

@@ -31,6 +31,8 @@ export default defineConfig({
         "next-runtime": here("./src/next/runtime.ts"),
         "next-page": here("./src/next/page.ts"),
         "next-server": here("./src/next/server.ts"),
+        "next-cache": here("./src/next/cache.ts"),
+        "next-headers": here("./src/next/headers.ts"),
       },
       formats: ["es"],
     },

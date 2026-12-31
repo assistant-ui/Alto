@@ -107,7 +107,7 @@ For new invitations, use a hosted file and `alto.share()` to [choose who can edi
 
 Save while the person works. Don’t wait for a close event. Frame storage such as IndexedDB is disposable. Other tabs may hold older builds. A file’s durable schema needs its own migration logic on the host.
 
-- `alto.onRestart(fn)` lets you finish saving before an automatic restart. Return `true` only if everything is saved, including open dialogs. Return `false` to ask Alto to try again. A manual update can still go ahead.
+- `alto.onRestart(fn)` lets you finish saving before an automatic restart. Return `true` only if everything is saved, including open dialogs. Return `false` to ask Alto to try again. A manual update can still go ahead. Alto asks the same listener before a person closes the tab. On `false`, or when the listener is still saving after a moment, it asks them whether to close anyway. Whatever the app answers, Alto also asks when it finds something the page hasn’t sent.
 - `alto.restart()` starts a new frame. Save **before** calling it. It skips the listener and doesn’t resolve on success.
 - `alto.onUpgrade(fn)` reports a change from the previous local version label. Cache loss can look like a first visit. `alto.checkForUpdate()` asks Alto to check the feed.
 - For deleted **local files**, register [`alto.onLiveFileRemoved(fn)`](#/sdk-files/file-cleanup) before your first Alto call. Delete the entries for the IDs it supplies. Cleanup can run more than once. For lost access to a hosted file, use [`alto.onAccess`](#/sdk-files/sharing-and-access).

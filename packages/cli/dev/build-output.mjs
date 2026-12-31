@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, join, relative, resolve } from "node:path";
 import { packFiles } from "../../app-bundle/src/pack.ts";
-import { packedFolder, readPage } from "../../app-bundle/src/pack-walk.ts";
+import { packedFolder, packNotes, readPage } from "../../app-bundle/src/pack-walk.ts";
 import { die, typedIn } from "./arguments.mjs";
 
 /** A Next.js app: its build runs with Alto's adapter, which writes <distDir>/cache/alto/. */
@@ -21,9 +21,13 @@ function nextBuilt(dir) {
   }
 }
 
+/**
+ * Runs one of a build's commands. What it prints is progress, so all of it goes to stderr: stdout is for results, which
+ * programs read (alto dev --json's lines).
+ */
 function run(cmd, args, cwd, env) {
   console.error(`$ ${[cmd, ...args].join(" ")}`);
-  execFileSync(cmd, args, { cwd, stdio: ["ignore", "inherit", "inherit"], env: env ? { ...process.env, ...env } : undefined });
+  execFileSync(cmd, args, { cwd, stdio: ["ignore", 2, 2], env: env ? { ...process.env, ...env } : undefined });
 }
 
 let adapterPath;
@@ -142,11 +146,15 @@ export function slotFor(dir, manifest) {
 
 // --- Packing folders into .wbn
 
-/** Packs a folder into a .wbn with the app's own packer (packages/app-bundle/src/pack.ts). `built`: `root` is a build's output (appRoot). */
-export function pack(root, built) {
-  const files = packedFolder(root, built);
-  console.error(`Packing ${files.length} files from ${relative(typedIn, root) || "."}`);
+/**
+ * Packs a folder into a .wbn with the app's own packer (packages/app-bundle/src/pack.ts). `built`: `root` is a build's
+ * output (appRoot). `named`: somebody named `root` itself, not a folder its build was found in. `notes`: what it left out and whether it may go on (packNotes), for whoever ships the bundle to say
+ * (load, in commands.mjs); `alto secrets` packs only to read the app's DID, and says none of it.
+ */
+export function pack(root, built, named = false) {
+  const packed = packedFolder(root, built, undefined, named);
+  console.error(`Packing ${packed.files.length} files from ${relative(typedIn, root) || "."}`);
   // packFiles returns its own fresh array. Nobody writes to it afterward, so the Buffer can share it.
-  const bytes = packFiles(files);
-  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const bytes = packFiles(packed.files);
+  return { bytes: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), notes: packNotes(packed) };
 }

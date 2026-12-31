@@ -21,18 +21,23 @@ allowBuilds:
 # minimumReleaseAgeExclude as name@version.
 minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
-  # statewire 0.38.7 (Dec 30 UTC), assistant-ui's own: keepCommandsOnStop, which cloudTransport turns on. Can go after Jan 2.
-  - "statewire@0.38.7"
+  # statewire 0.38.8 (Dec 30 UTC), assistant-ui's own: a page far behind keeps saving what it does, which statewireFile
+  # leaves to it. Can go after Jan 2.
+  - "statewire@0.38.8"
   # @statewire/query 0.0.4 (Dec 29 UTC), assistant-ui's own: Chat reads an agent's conversation with it. Can go after Jan 1.
   - "@statewire/query@0.0.4"
-  # toolport 0.4.6 (Dec 29 UTC), assistant-ui's own: a toolkit carries the instructions of the server it stands for,
-  # which the CLI shows for an app; Statewire takes it too. Can go after Jan 1.
-  - "toolport@0.4.6"
-  # @assistant-ui/trajectory 0.1.6 and the cmdfold 0.2.4 and unist-util-statepatch 0.1.2 it needs (Dec 29 UTC),
-  # assistant-ui's own: /react/tree draws single messages, which Chat shows an agent's conversation with. Can go after Jan 1.
-  - "@assistant-ui/trajectory@0.1.6"
+  # toolport 0.4.7 (Dec 30 UTC), assistant-ui's own: refuses arguments a tool's schema rules out. Statewire needs it.
+  # Can go after Jan 2.
+  - "toolport@0.4.7"
+  # @assistant-ui/trajectory 0.1.7 (Dec 30 UTC), assistant-ui's own: a command's lines fit a phone's width. Can go after Jan 2.
+  - "@assistant-ui/trajectory@0.1.7"
+  # The cmdfold 0.2.4 and unist-util-statepatch 0.1.2 it needs (Dec 29 UTC), assistant-ui's own. Can go after Jan 1.
   - "cmdfold@0.2.4"
   - "unist-util-statepatch@0.1.2"
+# One ws for the whole workspace. Statewire takes it as a peer, so a second version makes a second copy of Statewire, and a
+# page's transport from one doesn't know a client from the other.
+overrides:
+  ws: 8.23.4
 # unkernel: its 9p server drops O_APPEND when an open creates the file; Code's terminal-fs.ts needs it to append at a
 # file's real end. Its JavaScript only, not the kernel, whose source is kept as it's published (apps/code/linux/source.ts).
 patchedDependencies:

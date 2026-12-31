@@ -4,8 +4,9 @@
 // about as that is then, so one that fails or is stopped leaves nothing but what it changed, and can be sent again.
 import { alto, CloudError, type LanguageModelMessage, type LanguageModelTool, type Linkable } from "@alto-os/sdk";
 import { useRef, useSyncExternalStore } from "react";
-import { assistantLook } from "./assistant-look";
+import { assistantLook, setAssistantLook } from "./assistant-look";
 import type { Attached } from "./attach";
+import { todayIs } from "../text/by-day";
 import { ownKept, type Follow, type Own } from "../storage/own-kept";
 
 /** A piece of an answer: its words, or something it did, said once it is done. `failed`: it couldn't. */
@@ -47,7 +48,7 @@ type State = {
   open: boolean;
   /** Open, it is folded to the line it is written in: what was said waits behind it, until the person goes to write. */
   slim: boolean;
-  /** Something was answered while the chat was closed, or waits for the person's word. */
+  /** Something was answered while the chat was closed or folded, or waits for the person's word: never while it is open and unfolded (set). */
   news: boolean;
   /** The change that waits for the person's word. */
   asking?: Change;
@@ -71,7 +72,7 @@ const PICTURE = 45_000;
 export const isBusy = (turn: Turn): boolean => turn.state === "working";
 /** Nothing answers any more in a conversation that comes back. */
 const halted = (turn: Turn): Turn => (isBusy(turn) ? { ...turn, state: "stopped" } : turn);
-const wordsOf = (parts: readonly Part[]): string => parts.flatMap((p) => ("text" in p ? p.text.trim() : [])).join("\n\n");
+export const wordsOf = (parts: readonly Part[]): string => parts.flatMap((p) => ("text" in p ? p.text.trim() : [])).join("\n\n");
 const sizeOf = (files: readonly Given[] = []): number => files.reduce((n, f) => n + (f.type === "image" && f.data ? PICTURE : f.type === "text" ? f.data.length : 200), 0);
 /** The newest messages, as many as there is room to keep, without their pictures. */
 function newest(turns: Turn[]): Turn[] {
@@ -89,6 +90,11 @@ function newest(turns: Turn[]): Turn[] {
 function newestTalks(past: Talk[]): Talk[] {
   let room = KEPT;
   return past.slice(0, TALKS).filter((talk) => (room -= JSON.stringify(talk).length) >= 0);
+}
+/** Chats as they are kept: each once, the one left last first, as many as there is room to keep. */
+function keptTalks(talks: Talk[]): Talk[] | undefined {
+  const all = newestTalks(talks.filter((talk, i) => talks.findIndex((one) => one.id === talk.id) === i).sort((a, b) => b.at - a.at));
+  return all.length ? all : undefined;
 }
 /** What a chat is called: how it began. Undefined with nothing said. */
 export const nameOfChat = (turns: readonly Turn[]): string | undefined => turns[0] && (turns[0].words.replace(/\s+/g, " ").trim().slice(0, 80) || turns[0].files?.[0]?.name || "Chat");
@@ -123,7 +129,9 @@ export abstract class Assistant {
       const was = before<Partial<State>>(this.#key);
       const { turns, past, words, files, open, slim } = this.#state;
       const talks = (before<Talk[]>(this.#talks) ?? []).filter((talk) => !past.some((one) => one.id === talk.id));
-      if (talks.length) this.set({ past: newestTalks([...past, ...talks]) });
+      // What this window left while it wasn't known whose it is, with theirs as it is kept by now.
+      this.#own.change<Talk[]>(this.#talks, (was = [], there = []) => keptTalks([...was, ...there]));
+      if (talks.length) this.set({ past: newestTalks([...past, ...talks]) }, new Set(talks.map((talk) => talk.id)));
       this.cameBack = !open && was?.open === true;
       if (was) this.set({ turns: [...(was.turns ?? []).map(halted), ...turns], words: [was.words, words].filter(Boolean).join("\n\n"), files: [...(was.files ?? []), ...files], open: open || was.open === true, slim: open ? slim : was.slim === true });
     };
@@ -144,10 +152,20 @@ export abstract class Assistant {
     this.#hear.add(fn);
     return () => void this.#hear.delete(fn);
   };
-  set(patch: Partial<State>) {
+  /** `theirs`: the chats in `past` that are only shown here as they were kept: they aren't this window's to keep. */
+  set(patch: Partial<State>, theirs?: ReadonlySet<string>) {
     if (Object.entries(patch).every(([k, v]) => Object.is(this.#state[k as keyof State], v))) return;
-    this.#state = { ...this.#state, ...patch };
-    if (patch.past) this.#own.keep(this.#talks, patch.past.length ? patch.past : undefined);
+    const had = this.#state.past;
+    const next = { ...this.#state, ...patch };
+    // Open and unfolded, it shows what is new, whatever unfolded it.
+    this.#state = { ...next, news: next.news && !(next.open && !next.slim) };
+    const { past } = patch;
+    if (past) {
+      // Another window of this file keeps its chats in the same list: only what this window took out and added is written.
+      const gone = new Set(had.filter((talk) => !past.some((one) => one.id === talk.id)).map((talk) => talk.id));
+      const added = past.filter((talk) => !theirs?.has(talk.id) && !had.some((one) => one.id === talk.id));
+      if (gone.size || added.length) this.#own.change<Talk[]>(this.#talks, (was = []) => keptTalks([...added, ...was.filter((talk) => !gone.has(talk.id))]));
+    }
     const { turns, words, files, open, slim } = this.#state;
     this.#own.keep(this.#key, turns.length || words || files.length || open ? { turns: newest(turns), words, files, open, slim } : undefined);
     for (const fn of [...this.#hear]) fn();
@@ -158,6 +176,18 @@ export abstract class Assistant {
     const files = [...this.#state.files, file];
     if (sizeOf(files) > SAID) throw new Error(`${file.name} is too much for one message. Send the rest first, or attach less.`);
     this.set({ files });
+  }
+
+  /** Opens it: closed, as its card, whatever it was left as elsewhere. Open, it stays the card or the panel it is. */
+  show() {
+    if (!this.#state.open) setAssistantLook({ panel: false });
+    this.set({ open: true, slim: false });
+  }
+
+  /** Puts words with what is written, and what is `given` with them, and opens to go on there. */
+  draft(words: string, given: Given[]) {
+    this.set({ words: [this.#state.words, words].filter(Boolean).join("\n\n"), files: [...this.#state.files, ...given] });
+    this.show();
   }
 
   /** Sends what is written with what is attached, or only these words, with what is `given` with them. One message is answered at a time. */
@@ -190,7 +220,7 @@ export abstract class Assistant {
         const stop = () => (over(), stopped(signal.reason));
         this.#word = (yes) => (over(), done(yes && (change.partial || "seen")));
         signal.addEventListener("abort", stop);
-        this.set({ asking: change, slim: false, ...(!this.#state.open && { news: true }) });
+        this.set({ asking: change, slim: false, news: true });
       });
     });
     this.#before = said.catch(() => {});
@@ -235,7 +265,7 @@ export abstract class Assistant {
     try {
       const { system, input, pictures = [], tools } = await this.job(turn, (did) => this.#change(id, { parts: [...parts(), did] }));
       const cut = await converse({
-        system,
+        system: `${system}\n\n${todayIs()}`,
         said: saidIn(before),
         input: contentOf(input, [...pictures.map((one): Given => ({ type: "image", ...one })), ...(turn.files ?? [])]),
         signal,
@@ -253,7 +283,7 @@ export abstract class Assistant {
     // The conversation was started over meanwhile: nothing of this answer is left to end.
     if (!this.#find(id)) return;
     this.#change(id, end);
-    if (!this.#state.open) this.set({ news: true });
+    if (end.state !== "stopped") this.set({ news: true });
   }
 }
 
@@ -376,8 +406,21 @@ function saidIn(turns: readonly Turn[]): LanguageModelMessage[] {
   return messages.reverse().flat();
 }
 
+/** What of `sent` its schema refuses with `additionalProperties: false`, in toolport's words, which hold it over MCP. No app's tool here has a schema of choices or references. */
+function unknownIn(schema: any, sent: unknown, at = ""): string[] {
+  if (Array.isArray(sent)) return sent.flatMap((one, i) => unknownIn(schema?.items, one, `${at}[${i}]`));
+  if (typeof sent !== "object" || !sent || !schema) return [];
+  const known = schema.properties ?? {};
+  return Object.entries(sent).flatMap(([name, one]) => {
+    const path = at ? `${at}.${name}` : name;
+    if (Object.hasOwn(known, name)) return unknownIn(known[name], one, path);
+    return schema.additionalProperties === false && one !== undefined ? [`unknown argument "${path}" (${at && `"${at}" `}takes ${Object.keys(known).join(", ") || "none"})`] : [];
+  });
+}
+
 /**
  * Makes a tool of `act`, which says what it did and answers the model (`seen`: the person read this change before it, and approved it). Whatever that is, no more of it than WHOLE goes. `less`: how to ask for less.
+ * A name its schema refuses stops the call before anything else.
  * One that changes something says what with `change`, before it does: with the assistant's `may` it then waits for the
  * person where they want to be asked. With nothing said, `act` goes ahead, as where it will refuse the input itself.
  */
@@ -386,6 +429,8 @@ export const tooling =
   ({ act, change, ...about }: Omit<LanguageModelTool, "execute"> & { act: (input: any, seen: boolean) => Did | Promise<Did>; change?: (input: any) => Change | undefined }): LanguageModelTool => ({
     ...about,
     execute: async (input: unknown) => {
+      const unknown = unknownIn(about.inputSchema, input);
+      if (unknown.length) throw new Error([...unknown, "nothing was done"].join("; "));
       const asked = may && change?.(input);
       const word = asked && (await may(asked));
       if (asked && !word) {

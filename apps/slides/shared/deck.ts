@@ -6,12 +6,16 @@
 import { markOf } from "alto-ui/as-seen";
 import { isQuick, tooMuch } from "alto-ui/markdown-limits";
 import { Lexer, type Token, type Tokens } from "marked";
+import { cut } from "../../../packages/protocol/src/cut";
+import { withoutBom } from "../../shared/bom";
+import { cjkReading } from "../../shared/cjk-bold";
+import { tabWidth } from "../../shared/columns";
 import { headingWords } from "../../shared/heading-words";
 
 interface Slide {
   /** The slide's Markdown, without the blank lines around it. */
   text: string;
-  /** Where the slide's part of the deck starts and ends (its separators not included), as offsets in the deck. */
+  /** Offsets in the deck, excluding the separators and the deck's leading byte order mark. */
   from: number;
   to: number;
 }
@@ -31,11 +35,14 @@ const OPEN = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)]) {1,4})*(`{3,}|~{3,})/;
 /** A list item's marker, up to where its text starts. */
 const ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?=[^ ])| |$)/;
 const RULE = /^ {0,3}([-*_])(?: *\1){2,} *$/;
-const CLOSE = /^( *)(`{3,}|~{3,})\s*$/;
+const CLOSE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const BREAK = /^---[ \t]*$/;
 
 /** `line` with its tabs as spaces: Markdown counts indentation in columns, including the space after a list marker. */
-const columns = (line: string) => (line.includes("\t") ? line.split("\t").reduce((left, right) => left + " ".repeat(4 - (left.length % 4)) + right) : line);
+const expandTabs = (line: string) =>
+  line.includes("\t")
+    ? line.split("\t").reduce((left, right) => left + " ".repeat(tabWidth(left.length)) + right)
+    : line;
 
 /** The code fence open after `line`, given the one open before it (undefined: none). */
 function fenceAfter(fence: Fence | undefined, line: string, item = 0): Fence | undefined {
@@ -62,7 +69,7 @@ function fenceAfter(fence: Fence | undefined, line: string, item = 0): Fence | u
  */
 function closesIn(item: number, fence: Fence, lines: readonly string[], at: number): boolean {
   for (let i = at; i < lines.length; i++) {
-    const text = columns(lines[i]!);
+    const text = expandTabs(lines[i]!);
     const start = text.search(/[^ ]/);
     if (start < item && (ITEM.test(text) || OPEN.test(text))) return false;
     if (!fenceAfter(fence, text)) return start >= item;
@@ -71,24 +78,34 @@ function closesIn(item: number, fence: Fence, lines: readonly string[], at: numb
 }
 
 export const trimLeadingBlankLines = (text: string) => text.replace(/^(?:[ \t]*\n)+/, "");
-const tidy = (text: string) => trimLeadingBlankLines(text).trimEnd();
+
+/** Other whitespace, like a nonbreaking space, can keep a code fence open. */
+export function trimTrailingBlanks(text: string): string {
+  let end = text.length;
+  while (end && /[ \t\n]/.test(text[end - 1]!)) end--;
+  return text.slice(0, end);
+}
+
+const tidy = (text: string) => trimTrailingBlanks(trimLeadingBlankLines(text));
 
 /** The deck's slides (split), and whether a code block is open at its end. */
 function read(deck: string): { slides: Slide[]; open: boolean } {
   const slides: Slide[] = [];
-  let from = 0;
+  const markdown = withoutBom(deck);
+  let from = deck.length - markdown.length;
+  const slide = (to: number): Slide => ({ text: tidy(deck.slice(from, to)), from, to });
   let fence: Fence | undefined;
   /** The outermost item governs slide breaks. A fence's indentation goes by the innermost item's text. */
   const items: number[] = [];
   /** Whether the open fence is closed in its item, once a break asked. */
   let closes: boolean | undefined;
   let blank = true;
-  let at = 0;
-  const all = deck.split("\n");
+  let at = from;
+  const all = markdown.split("\n");
   for (const [i, line] of all.entries()) {
     const next = Math.min(at + line.length + 1, deck.length);
     if (line.trim()) {
-      const text = columns(line);
+      const text = expandTabs(line);
       const start = text.search(/[^ ]/);
       // In an open fence, only one that can't close it tells that the item is over: people don't always indent the code in one.
       if (fence && start < (items[0] ?? 0) && OPEN.test(text) && fenceAfter(fence, text)) fence = undefined;
@@ -111,13 +128,13 @@ function read(deck: string): { slides: Slide[]; open: boolean } {
     if (blank && BREAK.test(line) && (!fence || (item && !(closes ??= closesIn(item, fence, all, i + 1))))) {
       fence = undefined;
       items.length = 0;
-      slides.push({ text: tidy(deck.slice(from, at)), from, to: at });
+      slides.push(slide(at));
       from = next;
     }
     blank = !line.trim();
     at = next;
   }
-  slides.push({ text: tidy(deck.slice(from)), from, to: deck.length });
+  slides.push(slide(deck.length));
   return { slides, open: !!fence };
 }
 
@@ -129,8 +146,9 @@ function read(deck: string): { slides: Slide[]; open: boolean } {
 export const split = (deck: string): Slide[] => (deck.trim() ? read(deck).slides : []);
 
 /** A slide's blocks as Markdown has them, and the reader, which knows the addresses named under the text. None for more than the page draws. */
-function blocksOf(slide: string): { reader: Lexer; blocks: Token[] } {
-  const reader = new Lexer({ gfm: true });
+function blocksOf(source: string): { reader: Lexer; blocks: Token[] } {
+  const slide = withoutBom(source);
+  const reader = new Lexer(cjkReading);
   return { reader, blocks: tooMuch(slide) ? [] : reader.blockTokens(slide) };
 }
 
@@ -139,8 +157,9 @@ function closed({ raw }: Token): boolean {
   const mark = /^ {0,3}(`{3,}|~{3,})/.exec(raw)?.[1];
   // Without a fence it is code by its indentation.
   if (!mark) return true;
-  const [, ...rest] = raw.trimEnd().split("\n");
-  return CLOSE.exec(rest.at(-1) ?? "")?.[2]!.startsWith(mark) ?? false;
+  const [, ...rest] = trimTrailingBlanks(raw).split("\n");
+  // Marked has already removed the quote markers and the list item's indentation.
+  return !fenceAfter({ mark, indent: 0 }, rest.at(-1) ?? "");
 }
 
 /**
@@ -178,42 +197,27 @@ export function titleOf(slide: string): string | undefined {
   const { reader, blocks } = blocksOf(slide);
   const heading = blocks.find((block): block is Tokens.Heading => block.type === "heading" && !!block.text);
   if (!heading) return undefined;
-  const title = headingWords(reader, heading.text).slice(0, 500);
-  return title.replace(/[\ud800-\udbff]$/, "").trimEnd() || undefined;
+  const title = headingWords(reader, heading.text);
+  return cut(title, 500) || undefined;
 }
-
-const FOOTNOTE = /^ {0,3}(\[\^[^\s[\]]+\]):/gm;
 
 /**
  * A title slide: an h1, then at most two more lines of plain text (a subtitle, a name, a date), and nothing else. The
  * page centers it; every other slide reads from the top left.
  */
 export function isTitle(slide: string): boolean {
+  if (/^ {0,3}\[\^[^\s[\]]+\]:/m.test(slide)) return false;
   const { reader, blocks } = blocksOf(slide);
   const [heading, ...body] = blocks.filter((block) => block.type !== "space" && block.type !== "def");
   if (heading?.type !== "heading" || heading.depth !== 1 || !heading.text) return false;
-  // Marked reads a footnote as a link definition or a paragraph. The page draws it only when the slide refers to it.
-  const notes = new Set<string>();
-  if (slide.includes("[^")) for (const [, label] of slide.matchAll(FOOTNOTE)) notes.add(label.toLowerCase());
-  const refers = (token: Token): boolean => {
-    if (token.type === "text" || (token.type === "link" && (token.raw.startsWith("[^") || token.raw.endsWith("]")))) {
-      for (const [label] of token.raw.matchAll(/\[\^[^\s[\]]+\]/g)) if (notes.has(label.toLowerCase())) return true;
-    }
-    return "tokens" in token && !!token.tokens?.some(refers);
-  };
-  const hasFootnote = (text: string) => notes.size > 0 && text.includes("[^") && (!isQuick(text) || reader.inlineTokens(text).some(refers));
-  if (hasFootnote(heading.text)) return false;
   const hasImage = (token: Token): boolean => token.type === "image" || ("tokens" in token && !!token.tokens?.some(hasImage));
+  const hasInlineImage = (text: string) => text.includes("![") && (!isQuick(text) || reader.inlineTokens(text).some(hasImage));
+  if (hasInlineImage(heading.text)) return false;
   let lines = 0;
   for (const block of body) {
     if (block.type !== "paragraph") return false;
-    const text = (notes.size ? block.raw.split(FOOTNOTE, 1)[0] : block.raw).trimEnd();
-    if (!text) continue;
-    for (const line of text.split("\n")) {
-      if (++lines > 2 || /^ {0,3}\|/.test(line)) return false;
-    }
-    if (hasFootnote(text)) return false;
-    if (block.text.includes("![") && (!isQuick(block.text) || reader.inlineTokens(block.text).some(hasImage))) return false;
+    lines += block.raw.trimEnd().split("\n").length;
+    if (lines > 2 || hasInlineImage(block.text)) return false;
   }
   return true;
 }

@@ -15,3 +15,13 @@ export async function appSealKey(master: Uint8Array, app: string, owner: string)
   const bits = await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new TextEncoder().encode(SALT), info: new TextEncoder().encode(`${app}\n${owner}`) }, base, 256);
   return b64url(new Uint8Array(bits));
 }
+
+/**
+ * The key the host seals a file's sign-ins with (identity/oauth/kept-sign-ins.ts): derived as appSealKey is, under a
+ * salt of its own, so no app's sealing key opens them. It can't be exported, and nothing hands it out.
+ */
+export async function signInKey(master: Uint8Array, app: string, owner: string): Promise<CryptoKey> {
+  if (master.length < 32) throw new Error("A sealing master secret is at least 32 bytes.");
+  const base = await crypto.subtle.importKey("raw", master as Uint8Array<ArrayBuffer>, "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new TextEncoder().encode("alto-sign-ins-v1"), info: new TextEncoder().encode(`${app}\n${owner}`) }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}

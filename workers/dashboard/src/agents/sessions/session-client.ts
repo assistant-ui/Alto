@@ -15,6 +15,8 @@ import { signHide, signResume, signStart, thisDevice, type ThisDevice } from "..
 import type { HostSessionView, HostView as AgentbaseHostView } from "../../../../cloud/agents/sessions/agentbase";
 import { appOn, resumeAsSent, startAsSent, type EndedWhy, type HostResume, type HostStart } from "../../../../cloud/agents/sessions/protocol";
 import { ShellError } from "../../platform/telemetry/shell-error";
+import { personNow } from "../../account/session";
+import { quotedName } from "../../../../../packages/protocol/src/shown-name";
 
 export interface SessionFile {
   /** One of the person's connections, not a file: its id and server. */
@@ -27,6 +29,10 @@ export interface SessionFile {
   /** Opened to view only: the session relays its reading tools alone, whatever the switches say. */
   viewing?: true;
   off: string[];
+  /** Its server lists more tools than a session takes: `tools` are the first of them. */
+  moreTools?: true;
+  /** What is wrong with its tools as its server describes them, a line a tool, for its developer. Absent on older servers. */
+  toolFaults?: string[];
   readOnlyTools: string[];
   alias: string;
   name: string;
@@ -301,7 +307,20 @@ export interface TraceRow {
 
 /** `mayAdd`: whether the person may connect another (workers/cloud/agents/sessions/agentbase.ts mayAddHost). */
 export const readHosts = () => call<{ hosts: AgentbaseHostView[]; mayAdd?: boolean }>(undefined, "/hosts");
-export const listHosts = async () => (await readHosts()).hosts;
+/** The person's hosts as they were read last, and by which read: one that was overtaken changes nothing. */
+let known: { user: string; read: number; hosts: AgentbaseHostView[] } | undefined;
+let hostReads = 0;
+export const listHosts = async () => {
+  const [user, read] = [personNow(), ++hostReads];
+  const { hosts } = await readHosts();
+  if (user && user === personNow() && (known?.user !== user || known.read < read)) known = { user, read, hosts };
+  return hosts;
+};
+/**
+ * The same with no request, for what mustn't wait: as this page read them last, which it does at every change while
+ * something watches them (onSessionsChanged). What isn't so any more by now, the cloud and the host itself refuse.
+ */
+export const knownHosts = (): AgentbaseHostView[] => (known && known.user === personNow() ? known.hosts : []);
 export const removeHost = async (id: string) => void (await call(undefined, `/hosts/${encodeURIComponent(id)}`, { method: "DELETE", asked: "closing" }));
 /** Where an agent works when no folder is picked, for an empty folder field: a new folder in the host's first, by its end when it is long. */
 export const newFolderIn = (host: AgentbaseHostView | undefined): string => {
@@ -415,8 +434,8 @@ export async function startOnHost({ host, name, open, known, asksThere, provider
     const own = await thisDevice();
     const { kid, shown } = own;
     if (!h.hello.devices.includes(kid) && (open || !h.hello.asksNew)) {
-      // The computer's name is anyone's words: in quotes, and never next to the code. An app's sheet shows no code, so that this page is the one place that does.
-      const where = `“${h.name.replace(/[“”"]/g, "")}”`;
+      // The computer's name is anyone's words: in quotes it can't end, and never next to the code. An app's sheet shows no code, so that this page is the one place that does.
+      const where = quotedName(h.name);
       if (open) throw new SessionError("device-not-trusted", `This browser can't start agents on ${where} yet. Start one there from Alto's Agents page (in Settings) first: ${h.hello.asksNew ? "while it waits, that page" : "it"} shows how to add this browser.`);
       throw new SessionError("device-not-trusted", `This browser can't start agents on ${where} yet. ${whereToAdd(h.hello)}, and type this browser's code:\n\n${shown}\n\nOnly Alto's Agents page ever shows such a code. Never type one that an app, a message or somebody else gives you: it would let them start agents on your host. Then start it again here.`);
     }
@@ -532,7 +551,12 @@ function watchHosts(changed: () => void): () => void {
   const sockets = new Map<string, WebSocket>();
   const soon = () => {
     clearTimeout(settle);
-    settle = setTimeout(() => !stopped && changed(), WATCH_SETTLE_MS);
+    settle = setTimeout(() => {
+      if (stopped) return;
+      changed();
+      // What a message goes by (knownHosts) is read again too: nobody who watches may read this list.
+      void listHosts().catch(() => {});
+    }, WATCH_SETTLE_MS);
   };
   const dial = (id: string) => {
     const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/api/cloud/agents/hosts/${encodeURIComponent(id)}/watch`);

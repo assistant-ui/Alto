@@ -2,6 +2,10 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { invocationLine, logText, readerGone, routeOf, scheduleLine, type TracedInvocation } from "./invocation-log";
 import { log } from "../../platform/log";
 import { type Env, LIMITS } from "../../platform/config";
+import { DRAFT_ANSWER } from "../../../../packages/protocol/src/guest-calls";
+
+/** What Statewire logs as it can't note down a command that a draft's storage refused: for now (DRAFT_ANSWER.wait) or for good. */
+const COMMAND_REFUSED = new RegExp(`^statewire: saving client watermarks failed .*\\b(${DRAFT_ANSWER.wait}|storage-full): This draft `, "s");
 
 /**
  * Collects app code's console output into Workers Logs, and an `app-invocation` line for each invocation that hit a
@@ -18,7 +22,7 @@ export class Tail extends WorkerEntrypoint<Env, { app: string }> {
         // one string: Workers Logs takes a line's `level` and `message` fields as its own, and an array message read as none.
         const message = logText(l.message);
         // A guest's command refused for now or for good (guest-id.ts), which Statewire says as it can't note it down: no fault.
-        if (l.level === "error" && /^statewire: saving client watermarks failed .*\b(guest-fast|storage-full): This draft /s.test(message)) log("guest-command-refused", { app });
+        if (l.level === "error" && COMMAND_REFUSED.test(message)) log("guest-command-refused", { app });
         else if (l.level === "error") log("app-error", { app, message, ...(route && { route }) });
         else log("app-log", { app, level: l.level, message });
       }
@@ -51,11 +55,14 @@ export class InstanceApi extends WorkerEntrypoint<Env, { name: string }> {
   removeNotification(message: unknown) {
     return this.#runner().platformRemoveNotification(message);
   }
-  changed(writes: number, heard?: number, billed?: number, nth?: number, size?: number): Promise<void> {
-    return this.#runner().platformChanged(writes, heard, billed, nth, size);
+  changed(writes: number, heard?: number, billed?: number, nth?: number, size?: number, busy?: number, since?: number, dated?: number): Promise<void> {
+    return this.#runner().platformChanged(writes, heard, billed, nth, size, busy, since, dated);
   }
   open(sockets: number, nth: number) {
     return this.#runner().platformGuestOpen(sockets, nth);
+  }
+  lateSocket() {
+    return this.#runner().platformLateSocket();
   }
   short(billed: number, nth?: number) {
     return this.#runner().platformGuestShort(billed, nth);
@@ -78,8 +85,11 @@ export class InstanceApi extends WorkerEntrypoint<Env, { name: string }> {
   sealKey() {
     return this.#runner().platformSealKey();
   }
-  oauthClient(name: unknown) {
-    return this.#runner().platformOauthClient(name);
+  oauthToken(def: unknown) {
+    return this.#runner().platformOauthToken(def);
+  }
+  oauthKeep(rows: unknown) {
+    return this.#runner().platformOauthKeep(rows);
   }
   connections(ticket: unknown, op: unknown, input: unknown) {
     return this.#runner().platformConnections(ticket, op, input);

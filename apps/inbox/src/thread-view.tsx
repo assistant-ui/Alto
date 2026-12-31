@@ -1,10 +1,12 @@
 // Sidebar thread list, header bar, open thread view, and composer session menu for Inbox.
 import { Add01Icon, ArchiveIcon, ArchiveArrowUpIcon, ArrowUp02Icon, ComputerIcon, Delete02Icon, Link01Icon, LinkSquare02Icon, StopCircleIcon, Unlink01Icon } from "@hugeicons/core-free-icons";
 import { alto, type AgentSession } from "@alto-os/sdk";
+import type { DayGroup } from "alto-ui/by-day";
 import { commitFirst, composing } from "alto-ui/keys";
 import { Icon, IconButton, Item, Line, Menu, Notice, ShimmerText, Sidebar, SidebarGroup, SidebarItem, SidebarSection, TooLong, useNarrow } from "alto-ui/kit";
 import { Orb } from "alto-ui/kit/orb";
 import { usePanels } from "alto-ui/kit/panels";
+import { useFoot } from "alto-ui/use-foot";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { MAX_CHARS, type Message, type Thread, type ThreadSession } from "../shared/inbox";
 import { sessionWords, type SessionPick } from "./sessions";
@@ -13,21 +15,12 @@ import { sessionWords, type SessionPick } from "./sessions";
 export type Box = { text: string; sending?: boolean };
 export const EMPTY: Box = { text: "" };
 
-/** "Today", "Yesterday", or the day: how the sidebar groups threads. */
-export function dayOf(at: number): string {
-  const day = new Date(at).setHours(0, 0, 0, 0);
-  const today = new Date().setHours(0, 0, 0, 0);
-  if (day === today) return "Today";
-  if (day === today - 86_400_000) return "Yesterday";
-  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
 /** A session's dot: gray until its state is known and while its computer is offline, navy while it works, red when it failed, faint once it ended. */
 const Dot = ({ state }: { state?: AgentSession["state"] }) => <span className="inbox-dot" data-state={state} aria-hidden />;
 
-/** The sidebar: the threads by day, each with Archive under the pointer, and the archived ones in their own section. */
+/** Active threads grouped by the local day of their last activity, with archived threads in their own section. */
 export function ThreadList({ groups, archived, open, sessions, canEdit, onOpen, onArchive, onUnarchive }: {
-  groups: Map<string, Thread[]>;
+  groups: DayGroup<Thread>[];
   archived: Thread[];
   open?: string;
   sessions: Map<string, AgentSession>;
@@ -40,19 +33,20 @@ export function ThreadList({ groups, archived, open, sessions, canEdit, onOpen, 
   const narrow = useNarrow();
   // On a phone the threads come first, as Stickies' board is a list there: the page opens on them.
   useEffect(() => {
-    if (narrow && groups.size && !isOpen("left")) toggle("left");
+    if (narrow && groups.length && !isOpen("left")) toggle("left");
   }, []);
   return (
     <Sidebar label="Threads">
       <SidebarSection label="Threads">
-        {[...groups].map(([day, threads]) => (
-          <SidebarGroup key={day} label={day}>
-            {threads.map((t) => (
+        {groups.map(({ day, label, items }) => (
+          <SidebarGroup key={day} label={label}>
+            {items.map((t) => (
               <SidebarItem
                 key={t.id}
                 selected={t.id === open}
                 note={t.session && <Dot state={sessions.get(t.session.id)?.state} />}
-                end={canEdit && <IconButton icon={ArchiveIcon} label="Archive" size={16} onClick={() => onArchive(t)} />}
+                // The row goes at once: a double-click's second press would land on the next one's.
+                end={canEdit && <IconButton icon={ArchiveIcon} label="Archive" size={16} onClick={(e) => e.detail < 2 && onArchive(t)} />}
                 onClick={() => (onOpen(t.id), closeSheet())}
               >
                 {t.title || "New thread"}
@@ -67,7 +61,7 @@ export function ThreadList({ groups, archived, open, sessions, canEdit, onOpen, 
             <SidebarItem
               key={t.id}
               selected={t.id === open}
-              end={canEdit && <IconButton icon={ArchiveArrowUpIcon} label="Unarchive" size={16} onClick={() => onUnarchive(t)} />}
+              end={canEdit && <IconButton icon={ArchiveArrowUpIcon} label="Unarchive" size={16} onClick={(e) => e.detail < 2 && onUnarchive(t)} />}
               onClick={() => (onOpen(t.id), closeSheet())}
             >
               {t.title || "New thread"}
@@ -174,7 +168,7 @@ export function Bar({ thread, canEdit, mayEnd, state, onAdd, onDelete, onEnd, on
 
 /**
  * One thread: its messages in a column that scrolls under the header, the person's on a sheet as a sticky is and the
- * agent's on the ground, and the composer floating at its foot. A thread with nothing in it yet shows its orb.
+ * agent's on the ground, and the composer below them. A thread with nothing in it yet shows its orb.
  */
 export function ThreadView({ thread, messages, box: { text, sending }, onType, ending, canEdit, focus, pick, state, ended, onSend, onUnarchive }: {
   thread: Thread;
@@ -188,32 +182,31 @@ export function ThreadView({ thread, messages, box: { text, sending }, onType, e
   state?: AgentSession["state"];
   /** Its session ended: what it was called. */
   ended?: string;
-  onSend: () => void;
+  /** Whether it was sent. */
+  onSend: () => Promise<boolean>;
   onUnarchive: () => void;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
-  const end = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  // At the newest message as one comes and as the composer grows, until the person goes up to read.
+  const foot = useFoot(scroller, 48);
   useEffect(() => {
     if (focus) box.current?.focus();
   }, [focus]);
-  // The newest message in view as it comes.
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [messages.length, state, ended]);
 
   const { length } = [...text];
   const long = length > MAX_CHARS;
-  function submit(e?: FormEvent) {
+  async function submit(e?: FormEvent) {
     e?.preventDefault();
-    if (!long) onSend();
+    if (!long && (await onSend())) foot.toFoot();
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !composing(e) && !commitFirst(e)) submit(e);
+    if (e.key === "Enter" && !e.shiftKey && !composing(e) && !commitFirst(e)) void submit(e);
   };
 
   return (
     <div className="thread">
-      <div className="thread-scroll">
+      <div ref={scroller} className="thread-scroll" {...foot.handlers}>
         {!messages.length ? (
           <div className="thread-empty">
             <Orb seed={thread.session?.name ?? thread.id} size={96} radius={48} />
@@ -248,7 +241,6 @@ export function ThreadView({ thread, messages, box: { text, sending }, onType, e
             </Notice>
           </div>
         )}
-        <div ref={end} />
       </div>
       {thread.archived ? (
         <div className="composer archived">

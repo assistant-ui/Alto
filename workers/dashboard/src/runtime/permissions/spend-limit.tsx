@@ -1,11 +1,12 @@
 // AI spend limits in the shell's UI: the picker (the permission prompt, App
 // info, Settings, the "reached its limit" notice) and today's spend.
 import { radioKeys } from "alto-ui/keys";
+import { typedDollars } from "alto-ui/typed-number";
 import { shownName } from "../../../../../packages/protocol/src/shown-name";
 import { Dialog, dialogActions } from "../../components/dialog";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppIcon } from "../../components/app-icon";
-import { LIMIT_PRESETS, MAX_LIMIT, formatLimit, formatMicros, limitUsedUp, parseLimit, type SpendLimit } from "../../../../../packages/ai/src/limits";
+import { LIMIT_PRESETS, formatLimit, formatMicros, limitUsedUp, parseLimit, type SpendLimit } from "../../../../../packages/ai/src/limits";
 import { limitOf, localSpent, onBudgetChanged, setLimit } from "../capabilities/ai-budget";
 import { loadCloudAi, onCloudAiChanged } from "../capabilities/ai-account";
 import type { Unread } from "./grant-outbox";
@@ -18,6 +19,9 @@ type Choice = number | "none" | "custom";
 
 const choiceOf = (limit: SpendLimit): Choice =>
   limit === null ? "none" : (LIMIT_PRESETS as readonly number[]).includes(limit) ? limit : "custom";
+
+/** A limit as typed. What isn't an amount is undefined, which turns Save and Allow off. */
+const typedLimit = (text: string) => parseLimit(typedDollars(text));
 
 const CHOICES: { value: Choice; label: string }[] = [...LIMIT_PRESETS.map((p) => ({ value: p, label: `$${p}/day` })), { value: "none", label: "No limit" }, { value: "custom", label: "Custom" }];
 
@@ -36,7 +40,7 @@ export function LimitPicker({ value, onChange, label = "Spend limit" }: { value:
   const pick = (c: Choice) => {
     setChoice(c);
     if (c === "none") onChange(null);
-    else if (c === "custom") onChange(parseLimit(Number(custom)) ?? undefined);
+    else if (c === "custom") onChange(typedLimit(custom));
     else onChange(c);
   };
   return (
@@ -68,17 +72,13 @@ export function LimitPicker({ value, onChange, label = "Spend limit" }: { value:
         <label className="limit-custom flex items-center gap-1.5 mt-2.5 text-body [&_input]:w-24 [&_input]:h-8 [&.limit-custom]:[&_input]:py-0 [&.limit-custom]:[&_input]:px-2 [&_input]:border [&_input]:border-border [&_input]:rounded-sm [&_input]:bg-background [&.limit-custom]:[&_input]:text-foreground [&_input]:[font-family:inherit] [&.limit-custom]:[&_input]:text-[length:inherit] [&_input]:[font-weight:inherit] [&_input]:[font-style:inherit] [&_input]:leading-[inherit]">
           <span>$</span>
           <input
-            type="number"
             inputMode="decimal"
-            min="0.01"
-            max={MAX_LIMIT}
-            step="0.01"
             autoFocus={toField}
             aria-label="Custom limit in dollars a day"
             value={custom}
             onChange={(e) => {
               setCustom(e.target.value);
-              onChange(parseLimit(Number(e.target.value)) ?? undefined);
+              onChange(typedLimit(e.target.value));
             }}
           />
           <span>a day</span>
@@ -139,7 +139,8 @@ function useSpent(did: string): number | Unread | undefined {
 export function AiSpendRow({ did, appName }: { did: string; appName: string }) {
   const limit = useLimit(did);
   const spent = useSpent(did);
-  const [editing, setEditing] = useState(false);
+  /** A new object each time it opens: a late answer closes only the one it was sent from. */
+  const [editing, setEditing] = useState<object>();
   if (limit === undefined || spent === undefined) return null;
   if (limit === "unread")
     return (
@@ -155,7 +156,7 @@ export function AiSpendRow({ did, appName }: { did: string; appName: string }) {
           <span className={settingsAside}>{limit === null ? " · No limit" : spent === "unread" ? ` ${formatLimit(limit)}` : ` of ${formatLimit(limit)}`}</span>
         </span>
         <span className={settingsSaved}>
-          <button type="button" className={ghostButton} onClick={() => setEditing((v) => !v)} aria-expanded={editing}>
+          <button type="button" className={ghostButton} onClick={() => setEditing((v) => (v ? undefined : {}))} aria-expanded={!!editing}>
             Change limit
           </button>
         </span>
@@ -166,7 +167,7 @@ export function AiSpendRow({ did, appName }: { did: string; appName: string }) {
             did={did}
             value={limit}
             label={`${shownName(appName, did)}'s AI spend limit`}
-            onDone={() => setEditing(false)}
+            onDone={() => setEditing((now) => (now === editing ? undefined : now))}
           />
         </li>
       )}

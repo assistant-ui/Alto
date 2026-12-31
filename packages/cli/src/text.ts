@@ -1,4 +1,3 @@
-// A copy of assistant-ui/board packages/cli/src/text.ts: change it there, then pnpm -C packages/cli sync:board.
 /** How the CLI prints a board: one line per task, a task with its steps, an event as one short sentence. */
 // ".ts", as in every file here but the tests (node-loads.test.ts): the board app loads this file as it is under Node
 // too (apps/board/src/actor/cli.ts, `board dev-server`); tsc writes ".js" (tsconfig rewriteRelativeImportExtensions).
@@ -6,6 +5,7 @@ import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
 import { when } from "./when.ts";
 import { clipPasted, mended } from "./pasted.ts";
+import { shellWord } from "./shell.ts";
 import { DANGLING_MS, isOffline, type Agent, type BosunCondition, type BosunState, type DocumentResponse, type BoardEvent, type By, type LogEntry, type Message, type MessageMode, type Run, type Step, type Task, type TaskRow } from "./protocol.ts";
 
 /** The mark after a recommended option where options are listed, and a text without it (the board's own: board-engine's board.ts). */
@@ -21,10 +21,10 @@ export const INBOX = "INBOX";
 /** How many messages one call tells of, and how many at most: older ones were answered long ago. */
 const GIVEN_AT_ONCE = 100;
 const GIVEN_MOST = 300;
-/** The board's reads (`conversations/:key?given=…`) that say an agent was given these messages: people's own, the newest first. One at least: it read the conversation as it was, so what comes next still waits. */
+/** The board's reads (`conversations/:key?given=…`) that say an agent was given these messages: people's own, the newest first. */
 export function givenPaths(key: string, messages: readonly Message[]): string[] {
   const ids = messages.flatMap((m) => (m.by === "board" || m.by.agent || !/^[A-Za-z0-9_-]{1,100}$/.test(m.id) ? [] : [m.id])).slice(-GIVEN_MOST).reverse();
-  return Array.from({ length: Math.max(1, Math.ceil(ids.length / GIVEN_AT_ONCE)) }, (_, i) => `conversations/${encodeURIComponent(key)}?given=${ids.slice(i * GIVEN_AT_ONCE, (i + 1) * GIVEN_AT_ONCE).join(",")}`);
+  return Array.from({ length: Math.ceil(ids.length / GIVEN_AT_ONCE) }, (_, i) => `conversations/${encodeURIComponent(key)}?given=${ids.slice(i * GIVEN_AT_ONCE, (i + 1) * GIVEN_AT_ONCE).join(",")}`);
 }
 
 /** A text on one line, cut to `max` characters and "…" (what was pasted in it stays marked whole: pasted.ts). */
@@ -247,7 +247,7 @@ export function taskList(doc: DocumentResponse, options: { everyone?: boolean; m
   }
   if (asks.length) {
     lines.push("", `Asked of you on others' tasks: ${asks.length}`);
-    for (const { task, step, n } of asks) lines.push(`  ${task.key} step ${n}: ${clip(stepText(step), 100)}  (answer: ${cmd("step")} answer ${task.key} ${n} '<answer>')`);
+    for (const { task, step, n } of asks) lines.push(`  ${task.key} step ${n}: ${clip(stepText(step), 100)}  (answer: ${cmd("step")} answer ${shellWord(task.key)} ${n} '<answer>')`);
   }
   return lines.join("\n");
 }
@@ -307,11 +307,11 @@ export function taskDetail(task: Task, log: LogEntry[], doc: DocumentResponse, n
     if (typeof data.link === "string" && data.link) lines.push(`       link: ${data.link}`);
     if (step.after?.length) lines.push(`       after: ${step.after.map((ref) => { const i = task.steps.findIndex((s) => s.id === ref); return i >= 0 ? `step ${i + 1}` : ref; }).join(", ")}`);
     // A person's answer keeps its words on the step (`data.answer`), not in the outcome's note (#135).
-    if (step.state === "outcome" && step.outcome) lines.push(`       outcome (${endingName(step.outcome.kind)}) from ${byText(doc, step.outcome.by)}: ${mended(step.outcome.note ?? (step.data as { answer?: { text?: string } }).answer?.text ?? "")}`, `       handle it, then: ${cmd("step")} done ${task.key} ${index + 1} --result '<what you did with it>'`);
+    if (step.state === "outcome" && step.outcome) lines.push(`       outcome (${endingName(step.outcome.kind)}) from ${byText(doc, step.outcome.by)}: ${mended(step.outcome.note ?? (step.data as { answer?: { text?: string } }).answer?.text ?? "")}`, `       handle it, then: ${cmd("step")} done ${shellWord(task.key)} ${index + 1} --result '<what you did with it>'`);
     // The message that carried a person's answer (theirs in the conversation, AUI-83): where to read it in context.
     const answered = (step.data as { answer?: { message?: string; messageId?: string } }).answer;
     const carried = answered?.message ?? answered?.messageId;
-    if (carried) lines.push(`       answered in the conversation: ${carried} (${cmd("thread")} ${task.key})`);
+    if (carried) lines.push(`       answered in the conversation: ${carried} (${cmd("thread")} ${shellWord(task.key)})`);
     if (step.ending?.reason) lines.push(`       ${endingName(step.ending.kind)}: ${step.ending.reason}`);
     for (const { run, depth, under } of stepRuns(task, step)) {
       const where = under ? ` under ${clip(under.agent, 20)}${under.n !== index + 1 ? ` (step ${under.n})` : ""}` : "";
@@ -319,7 +319,7 @@ export function taskDetail(task: Task, log: LogEntry[], doc: DocumentResponse, n
     }
   });
   const recent = log.slice(-12);
-  if (recent.length) lines.push("", `activity (last ${recent.length} of ${log.length}; board log ${task.key} has all):`, ...recent.map((entry) => `  ${logLine(entry, doc, tz)}`));
+  if (recent.length) lines.push("", `activity (last ${recent.length} of ${log.length}; board log ${shellWord(task.key)} has all):`, ...recent.map((entry) => `  ${logLine(entry, doc, tz)}`));
   return lines.join("\n");
 }
 
@@ -551,7 +551,7 @@ function messageBrief(base: Omit<Brief, "text">, data: Record<string, any>, name
         : full.length > MESSAGE_TEXT
           ? `${cmd("thread")} ${word(key, "<KEY>")}`
           : files.length
-            ? `${cmd("attachment")} get ${word(files[0]!.id, "<file id>")}, then ${cmd("reply")} ${word(key, "<KEY>")} '<reply>'`
+            ? `${getFile(word(files[0]!.id, "<file id>"))}, then ${cmd("reply")} ${word(key, "<KEY>")} '<reply>'`
             : // Unverified words never record an answer of the owner's: anyone's, they answer nothing for them.
               answers && !doubt
               ? `${cmd("step")} answer ${word(key, "<KEY>")} ${n} '<their answer>', or ${cmd("reply")} ${word(key, "<KEY>")} '<reply>'`
@@ -612,7 +612,8 @@ function bosunNext(kind: string, data: Record<string, any>, key: string | undefi
       return `${cmd("show")} ${key}`;
     case "bosun.unreplied":
       if (!key || key === INBOX) return `${cmd("place")} ${word(data.message, "<message id>")} <KEY> (or --new '<title>'), then ${cmd("reply")} <KEY> '<your reply>'`;
-      return data.case === "pass_on" ? `${cmd("show")} ${key}` : `${cmd("reply")} ${key} '<your reply>'`;
+      if (data.case === "pass_on") return `${cmd("show")} ${key}`;
+      return `${data.wroteSince === true ? `${cmd("thread")} ${key} (an agent wrote since: it may be done), then ` : ""}${cmd("reply")} ${key} '<your reply>'`;
     case "bosun.untracked":
       if (data.case === "step_gone" || data.case === "past_step") return key ? `${cmd("run")} end ${key} --result '<where it stands>'` : `${cmd("tasks")}`;
       if (data.case === "pr") return typeof data.card === "string" && word(data.card, "") ? `${cmd("step")} add ${word(data.card, "<KEY>")} '<its title>' --type pr --ref ${ref}` : `${cmd("add")} '<title>' --start, then ${cmd("step")} add <KEY> '<its title>' --type pr --ref ${ref}`;
@@ -627,6 +628,15 @@ function bosunNext(kind: string, data: Record<string, any>, key: string | undefi
  * one plain word, else the placeholder (AUI-465: a hacked board's id could carry a shell's `;`, quotes or a flag).
  */
 export const word = (v: unknown, otherwise: string): string => (typeof v === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.:#-]{0,79}$/.test(v) ? v : typeof v === "number" && Number.isInteger(v) ? String(v) : otherwise);
+
+/**
+ * Its agent runs the board's commands alone, each with its text in it: none reads stdin or names a file (`board
+ * antigravity --headless` sets it: antigravity-wake.ts headlessSettings). A command written for it takes that form.
+ */
+export const plainCommands = () => globalThis.process?.env?.BOARD_PLAIN_COMMANDS === "1";
+
+/** The command that downloads a file: for an agent of plain commands, into a new temporary folder. */
+export const getFile = (id: string) => `${cmd("attachment")} get ${id}${plainCommands() ? " --temp" : ""}`;
 
 /**
  * An event as an agent reads it: one sentence and the command that follows from it. Under 500 characters as JSON, but

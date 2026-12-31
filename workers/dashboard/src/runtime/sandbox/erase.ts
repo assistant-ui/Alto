@@ -35,8 +35,8 @@ async function stopFrames(appId: string): Promise<void> {
 
 /**
  * Erases what an app's origin stores (its local data and the sandbox's copy
- * of the bundle), in a hidden boot page. For deleting an app's last local
- * live file. Its frames open in this page stop first, so a running app can't
+ * of the bundle), in a hidden boot page. For deleting a local live file that is the
+ * app's only live file here, of any kind. Its frames open in this page stop first, so a running app can't
  * write its data back after the erase. Resolves once the sandbox says it is done.
  */
 async function eraseOrigin(app: Pick<InstalledApp, "id" | "key" | "runsOn" | "remote" | "bundleId">, mark?: (step: EraseMark) => void): Promise<void> {
@@ -60,7 +60,7 @@ async function eraseAt(url: string, id: string, key: string | undefined, mark?: 
     if (data.type === "alto:erase-step" && (data.step === "others" || data.step === "origin")) mark?.((step = data.step));
   };
   mark?.("load");
-  await hiddenBootFrame(url, (post) => post({ type: "alto:erase", id, ...(key ? { key } : {}) }), ["alto:erased"], { timeoutMs: 60_000, onOther }).done.catch(
+  await hiddenBootFrame(url, (post) => post({ type: "alto:erase", id, ...(key ? { key } : {}) }), ["alto:erased"], { timeoutMs: 60_000, inView: true, onOther }).done.catch(
     (e: unknown) => {
       const begun = step !== "load";
       throw Object.assign(e as Error, { begun, ...((e as { code?: unknown }).code === "no-sandbox" ? { step } : {}) });
@@ -68,30 +68,88 @@ async function eraseAt(url: string, id: string, key: string | undefined, mark?: 
   );
 }
 
-/** Has the erase page of `app` remove some of what its origin keeps, as `what` says, and nothing else. */
-async function eraseSome(app: Parameters<typeof eraseTarget>[0], what: { type: `alto:erase-${string}`; [key: string]: string | number }): Promise<void> {
+/** Erase pages asked at once, whoever asks: each is a site of its own to load, beside the page the person sees. */
+const AT_ONCE = 3;
+let asking = 0;
+const waiting: (() => void)[] = [];
+/**
+ * `ask`, once fewer than AT_ONCE are under way: the time an erase page has to answer starts as its frame does, not in the
+ * line. `gone`: nobody waits for it any more; one still in line then leaves it and rejects, with no page opened.
+ */
+async function inTurn<T>(ask: () => Promise<T>, gone?: AbortSignal): Promise<T> {
+  gone?.throwIfAborted();
+  if (asking >= AT_ONCE) {
+    await new Promise<void>((go, leave) => {
+      waiting.push(go);
+      gone?.addEventListener("abort", () => {
+        const at = waiting.indexOf(go);
+        if (at < 0) return;
+        waiting.splice(at, 1);
+        leave(gone.reason);
+      }, { once: true });
+    });
+  } else asking++;
+  try {
+    return await ask();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else asking--;
+  }
+}
+
+/**
+ * Has the erase page of `app` remove some of what its origin keeps, as `what` says, and nothing else. `named`: only a page
+ * whose alto:ready says that it takes this (`takes`); another is sent nothing, and it rejects.
+ */
+async function eraseSome(app: Parameters<typeof eraseTarget>[0], what: { type: `alto:erase-${string}`; [key: string]: string | number }, named = false): Promise<{ kept?: unknown }> {
   const { url, key } = await eraseTarget(app, ERASE_PATH);
-  await hiddenBootFrame(url, (post) => post({ ...what, id: app.bundleId, ...(key ? { key } : {}) }), ["alto:erased"], { timeoutMs: 5_000 }).done;
+  return inTurn(() => {
+    const { origin } = new URL(url);
+    let takes = !named;
+    // Before the frame's own listener, which sends as it hears the same message.
+    const hear = (e: MessageEvent<{ type?: unknown; takes?: unknown } | null>) => {
+      if (e.origin === origin && e.data?.type === "alto:ready") takes = !named || (Array.isArray(e.data.takes) && e.data.takes.includes(what.type));
+    };
+    window.addEventListener("message", hear);
+    const frame = hiddenBootFrame(url, (post) => (takes ? post({ ...what, id: app.bundleId, ...(key ? { key } : {}) }) : frame.cancel()), ["alto:erased"], { timeoutMs: 5_000 });
+    return frame.done.finally(() => window.removeEventListener("message", hear));
+  });
 }
 
 /** Erases what pages of the live file `file` of `app` keep on this device that its file doesn't have (alto-ui/begun). */
-export const eraseUnsent = (app: Parameters<typeof eraseTarget>[0], file: string): Promise<void> => eraseSome(app, { type: "alto:erase-unsent", file });
+export const eraseUnsent = async (app: Parameters<typeof eraseTarget>[0], file: string): Promise<void> => void (await eraseSome(app, { type: "alto:erase-unsent", file }));
+
+/**
+ * The same, but only what they kept until `before`: somebody signed out then. Answers whether something newer is there and
+ * stays; a page open on it goes by that time too. Rejects where the erase page doesn't say that it knows this: an older one would erase all of it.
+ */
+export const eraseUnsentUntil = async (app: Parameters<typeof eraseTarget>[0], file: string, before: number): Promise<boolean> => (await eraseSome(app, { type: "alto:erase-unsent-until", file, before }, true)).kept === true;
 
 /**
  * Which of the live files `files` of `app` have something kept on this device by a page that their file doesn't have
  * (alto-ui/begun): asked of the app's erase page, with no app opened and nothing removed. Undefined where it doesn't say
- * (a sandbox from before it could, no network, no answer in time): not known, which is not none.
+ * (a sandbox from before it could, no network, no answer in time): not known, which is not none. `gone`: nobody waits for
+ * the answer any more; where its page isn't opened yet it won't be.
  */
-export async function unsentKept(app: Parameters<typeof eraseTarget>[0], files: readonly string[]): Promise<string[] | undefined> {
+export async function unsentKept(app: Parameters<typeof eraseTarget>[0], files: readonly string[], gone?: AbortSignal): Promise<string[] | undefined> {
   if (!files.length) return [];
   const said = await eraseTarget(app, ERASE_PATH)
-    .then(({ url, key }) => hiddenBootFrame(url, (post) => post({ type: "alto:unsent", id: app.bundleId, files: [...files], ...(key ? { key } : {}) }), ["alto:unsent-kept"], { timeoutMs: 3_000 }).done)
+    .then(({ url, key }) => inTurn(() => hiddenBootFrame(url, (post) => post({ type: "alto:unsent", id: app.bundleId, files: [...files], ...(key ? { key } : {}) }), ["alto:unsent-kept"], { timeoutMs: 3_000 }).done, gone))
     .catch(() => undefined);
   return Array.isArray(said?.files) ? said.files.filter((f): f is string => typeof f === "string" && files.includes(f)) : undefined;
 }
 
 /** Erases what pages of `app` kept on this device for a person alone (alto-ui/own-kept), up to `before`, when they signed out. */
-export const eraseOwn = (app: Parameters<typeof eraseTarget>[0], before: number): Promise<void> => eraseSome(app, { type: "alto:erase-own", before });
+export const eraseOwn = (app: Parameters<typeof eraseTarget>[0], before: number): Promise<unknown> => eraseSome(app, { type: "alto:erase-own", before });
+
+/**
+ * As their sign-in ended that nobody asked to end, at `before`: the copies of what files have go, and of the rest only what
+ * is a day old, as it may be something they wrote and never sent (the erase page's alto:erase-ended). What was written after
+ * `since`, when somebody was signed in again, stays. Rejects where the
+ * erase page doesn't say that it knows this: an older one would erase all of it.
+ */
+export const eraseEnded = (app: Parameters<typeof eraseTarget>[0], before: number, since = before): Promise<unknown> => eraseSome(app, { type: "alto:erase-ended", before, since }, true);
 
 /** The apps with a page open in this window, by id. */
 export const openFrames = (): ReadonlyMap<string, ReadonlySet<HTMLIFrameElement>> => appFrames;

@@ -161,12 +161,22 @@ export function signInEnded() {
   }
 }
 
+/** Whether something looks first at what this page holds (keep-open.ts): it then goes on with `leave`, or without this page. None on a page with no apps (the landing page). */
+let looks: ((leave: () => void) => boolean) | undefined;
+export const beforeSignIn = (fn: NonNullable<typeof looks>): void => void (looks = fn);
+
 /**
  * Starts the Alto Cloud sign-in (assistant-ui accounts); comes back to `path` (its #fragment, which the address of the sign-in never has, by keepReturn).
  * `pressed`: from a press of Alto's own (pressedHere), not because an app asked.
  */
 export function signIn(path = location.pathname + location.search + location.hash, pressed = true) {
   // The page is on its way already, with the way back it left with (leave): a second one would have another value.
+  if (leaving) return;
+  const leave = () => leaveToSignIn(path, pressed);
+  if (!looks?.(leave)) leave();
+}
+
+function leaveToSignIn(path: string, pressed: boolean) {
   if (leaving) return;
   forgetPerson();
   // Whoever signed out before is, or signs in again now.
@@ -177,9 +187,24 @@ export function signIn(path = location.pathname + location.search + location.has
   // Of a sign-in before this one.
   if (!step) unmarked(url);
   if (!step) keepReturn(path);
+  // A sign-in begun in this tab itself, after the one it was opened for was given up: it stays.
+  if (!step) besideOver();
   const back = step ? url.pathname + url.search : marked(url, pressed);
   if (ownJar()) handOff(back);
   else leave(`/api/auth/login?return=${encodeURIComponent(back)}`);
+}
+
+/** In a tab that was opened for a sign-in alone (keep-open.ts): who it is for. It outlasts the way through accounts. */
+export const BESIDE = "alto:sign-in-beside";
+/** Whether this tab was opened for the sign-in of `user`, who is signed in now (none: nobody): asked once. For anybody else it is a tab like any other. */
+export function besideOver(user?: string): boolean {
+  try {
+    const beside = sessionStorage.getItem(BESIDE);
+    sessionStorage.removeItem(BESIDE);
+    return !!user && beside === user;
+  } catch {
+    return false;
+  }
 }
 
 /** The installed app's hand-off page: paste the code Safari shows. */

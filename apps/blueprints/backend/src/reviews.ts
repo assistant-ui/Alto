@@ -19,14 +19,15 @@
 // Agents file reviews (owner or editor, never the owner in person); only the owner in person answers and adds
 // misses. A review is kept as filed; the owner's answers and misses are its own rows.
 import type { Sql } from "./schema";
-import type { Store } from "./store";
-import { Refusal } from "./validate";
+import { upTo, type Store } from "./store";
+import { Refusal, refuse } from "./validate";
 import { answerOf, initReviewsSchema, missOf, reviewOf, type Answer, type Body, type Miss, type Review, type ReviewSummary, type Trust } from "./reviews-schema";
 import { computeTrust } from "./reviews-trust";
 import { MAX_ANSWER_NOTE } from "../../shared/limits";
 import { MAX_BODY, MAX_MISSES, badReview, hunchesOf, judgedOf, principlesOf, reviewText, subjectOf } from "./reviews-validate";
 
-const LIST_LIMIT = 200;
+/** How many reviews a list answers at most, the newest. */
+export const MOST_REVIEWS = 200;
 
 export class Reviews {
   readonly #store: Store;
@@ -54,14 +55,13 @@ export class Reviews {
     return this.#sql(`SELECT * FROM review_misses WHERE review = ? ORDER BY n`, id).map(missOf);
   }
 
-  /** Newest first, with the owner's counts; one philosophy's, if named. */
-  list(blueprint?: string): ReviewSummary[] {
-    const rows = blueprint ? this.#sql(`SELECT * FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT ?`, blueprint, LIST_LIMIT) : this.#sql(`SELECT * FROM reviews ORDER BY id DESC LIMIT ?`, LIST_LIMIT);
-    const reviews = rows.map(reviewOf);
-    if (!reviews.length) return [];
+  /** The newest MOST_REVIEWS, with the owner's counts, and whether there are more; one philosophy's, if named. */
+  list(blueprint?: string): { reviews: ReviewSummary[]; more: boolean } {
+    const { rows: reviews, more } = upTo(this.#sql, MOST_REVIEWS, reviewOf, `SELECT * FROM reviews ${blueprint ? "WHERE blueprint = ? " : ""}ORDER BY id DESC`, ...(blueprint ? [blueprint] : []));
+    if (!reviews.length) return { reviews: [], more };
     // The same reviews by a subquery, not one bound id each: Durable Objects' SQLite takes at most 100 bound values.
     const these = blueprint ? `SELECT id FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT ?` : `SELECT id FROM reviews ORDER BY id DESC LIMIT ?`;
-    const bound = blueprint ? [blueprint, LIST_LIMIT] : [LIST_LIMIT];
+    const bound = blueprint ? [blueprint, MOST_REVIEWS] : [MOST_REVIEWS];
     const answers = new Map<number, Answer[]>();
     for (const a of this.#sql(`SELECT review, hunch, agree FROM review_answers WHERE review IN (${these})`, ...bound)) {
       const list = answers.get(Number(a.review)) ?? [];
@@ -70,7 +70,7 @@ export class Reviews {
     }
     const misses = new Map<number, number>();
     for (const m of this.#sql(`SELECT review, count(*) AS n FROM review_misses WHERE review IN (${these}) GROUP BY review`, ...bound)) misses.set(Number(m.review), Number(m.n));
-    return reviews.map((r) => {
+    const listed = reviews.map((r) => {
       const said = (answers.get(r.id) ?? []).filter((a) => r.hunches.some((h) => h.id === a.hunch));
       return {
         id: r.id,
@@ -94,6 +94,7 @@ export class Reviews {
         updated: r.updated,
       };
     });
+    return { reviews: listed, more };
   }
 
   /** How many reviews were judged against a blueprint. */
@@ -175,12 +176,16 @@ export class Reviews {
   }
 
   /** The owner agrees or disagrees with one hunch's verdict (again: the new answer stands). */
-  answer(id: number, o: { hunch: unknown; agree: unknown; note?: unknown; by: string }): { answer: Answer; complete: boolean } {
+  answer(id: number, o: { hunch: unknown; agree: unknown; note?: unknown; was?: unknown; by: string }): { answer: Answer; complete: boolean } {
     const now = Date.now();
     const review = this.get(id) ?? fail404();
     const hunch = review.hunches.find((h) => h.id === o.hunch) ?? badReview("bad-hunch", "Name one of this review's hunches.");
     if (typeof o.agree !== "boolean") badReview("bad-answer", "agree is true or false.");
     const note = reviewText(o.note, "A note", MAX_ANSWER_NOTE, { optional: true, line: true });
+    // `was`: the answer as its changer read it; changed since (another window), refused. What is there already is no change.
+    const had = o.was === undefined ? undefined : this.answers(id).find((a) => a.hunch === hunch.id);
+    const is = (a: { agree?: unknown; note?: unknown }) => had!.agree === a.agree && had!.note === a.note;
+    if (had && !is({ agree: o.agree, note }) && !is(o.was ?? {})) refuse(409, "changed", `Your answer changed while you had it open. It reads now: ${had.agree ? "Agree" : "Disagree"}${had.note ? `, ${had.note}` : ""}`);
     this.#sql(
       `INSERT INTO review_answers (review, hunch, agree, note, by, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (review, hunch) DO UPDATE SET agree = excluded.agree, note = excluded.note, by = excluded.by, at = excluded.at`,
       id,
@@ -212,13 +217,16 @@ export class Reviews {
     return { answer, complete };
   }
 
-  /** A hunch the owner had that the review didn't: one line, and its principle if any. It counts against trust. */
+  /** A hunch the owner had that the review didn't: one line, and its principle if any. It counts against trust, once: added again (an answer lost), the one there answers. */
   miss(id: number, o: { text: unknown; principle?: unknown; by: string }): Miss {
     const now = Date.now();
     const review = this.get(id) ?? fail404();
     const line = reviewText(o.text, "The hunch", MAX_ANSWER_NOTE, { line: true })!;
     const principle = reviewText(o.principle, "Its principle", 160, { optional: true, line: true })?.replace(/\.$/, "");
-    if (this.misses(id).length >= MAX_MISSES) throw new Refusal(429, "too-many", `A review keeps at most ${MAX_MISSES} missed hunches.`);
+    const misses = this.misses(id);
+    const there = misses.find((m) => m.text === line && m.principle === principle);
+    if (there) return there;
+    if (misses.length >= MAX_MISSES) throw new Refusal(429, "too-many", `A review keeps at most ${MAX_MISSES} missed hunches.`);
     const n = Number(this.#sql(`SELECT coalesce(max(n), 0) AS n FROM (SELECT n FROM review_misses WHERE review = ? UNION ALL SELECT n FROM review_misses_taken WHERE review = ?)`, id, id)[0]?.n ?? 0) + 1;
     this.#sql(`INSERT INTO review_misses (review, n, text, principle, by, at) VALUES (?, ?, ?, ?, ?, ?)`, id, n, line, principle ?? null, o.by, now);
     this.#sql(`UPDATE reviews SET updated = ? WHERE id = ?`, now, id);

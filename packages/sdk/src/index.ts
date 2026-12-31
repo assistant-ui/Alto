@@ -36,10 +36,10 @@ import { controlCall } from "../../protocol/src/shell-calls.ts";
 import { leaving } from "./page/leaving.ts";
 import { CloudError } from "./page/cloud-error.ts";
 import { reportError } from "./page/report-error.ts";
-import { nextSeq, PERSON_MS, ask, ON_RESTART, restartListeners, mayRestart, tell } from "./page/shell-ask.ts";
+import { PERSON_MS, ask, ON_RESTART, restartListeners, mayRestart, tell } from "./page/shell-ask.ts";
 import { getHello, removedListeners, removedSeen, deliverRemoved } from "./page/hello.ts";
 import { type Linkable, type AppFile, type IndexedFolder, type FileIndex, type TrashedFile, type LiveFile, openFiles, openInApp } from "./page/files.ts";
-import { embed, embedFile, setSelection, onSelection, onInstalled, onAssistantContext } from "./page/embed.ts";
+import { embed, embedFile, setSelection, onSelection, onData, delayShow, onInstalled, onAssistantContext } from "./page/embed.ts";
 import { current, upgradeListeners, ready, type UpdateCheck } from "./page/versions.ts";
 import { liveText, shareFile } from "./page/live-text.ts";
 import { type Capability, type PermissionState, hostsLine, assistantLine, capError, transcribe } from "./page/capabilities.ts";
@@ -73,6 +73,16 @@ export { type AgentSession } from "./page/agents.ts";
 export { explain } from "./page/sheets.ts";
 export { type LiveWorkerRole, type LiveWorkerEntry, type LiveWorkerInfo, type LiveWorkerProfile, LiveWorker, type AccessChange } from "./page/live-workers.ts";
 
+/**
+ * The app's backend. It takes a path, never a URL, so a URL that came from
+ * anywhere (a link, a message, another site) never becomes a call with the
+ * app's token. Paths name what to ask:
+ *
+ *   /whoami                    who the token is for
+ *   /server/<path>             the app's own server (alto.server in its manifest), as /<path>
+ *   /actors                    GET: the user's LiveWorkers; POST /actors/<Class>: a new one
+ *   /actor/<id>/<path>         one LiveWorker
+ */
 export const backend = {
   /**
    * Sends a request to the backend; resolves to its streamed response, whatever its status. The app's data (a file's
@@ -278,6 +288,15 @@ const agents = {
     return (await ask("alto:agents-start", { ...pageFile(), ...(opts.name !== undefined ? { name: opts.name } : {}), ...(opts.brief !== undefined ? { brief: opts.brief } : {}), ...(opts.provider !== undefined ? { provider: opts.provider } : {}), ...(opts.model !== undefined ? { model: opts.model } : {}), ...(opts.effort !== undefined ? { effort: opts.effort } : {}) }, PERSON_MS)).session;
   },
   /**
+   * Experimental: it may change or go without notice. Whether start() has anything to offer this person: they have a
+   * host that runs agents (online or not), or may connect one. False: its sheet has nothing to pick, so an app can leave
+   * its button out. It never asks the person: undefined until they allowed the app agent sessions, as start(), attach(),
+   * list() and watch() ask. Show the button then, or ask again once one of those answered.
+   */
+  async canStart(): Promise<boolean | undefined> {
+    return (await ask("alto:agents-can-start", pageFile(), PERSON_MS)).can;
+  },
+  /**
    * Opens this file in one of the person's live sessions (as editor at most), and its agent hears this file's MCP
    * events as well as what it heard. A session that has this file open already (list()) joins at once. Any other only
    * through Alto's picker, where the person picks one of their live sessions (`id` picked first); the app never sees
@@ -336,6 +355,16 @@ const agents = {
 let launchLink = launchLinkOnce();
 /** The share link's join while it runs or once it has (liveWorkers.launched). */
 let joining: Promise<LiveWorker> | undefined;
+
+/** Declared, not inferred: an inferred type would publish `hosts`, which is Alto's own. No tag for it in this comment: it would take the whole interface out. */
+interface Experimental {
+  /** @internal Private to Alto's Chat: any other app is refused. */
+  hosts: ReturnType<typeof experimentalHosts>;
+  /** What the person's assistant may use in the file this page shows. */
+  assistant: ReturnType<typeof experimentalAssistant>;
+  /** What the website that embeds this app offers it. */
+  site: typeof experimentalSite;
+}
 
 export const alto = {
   /** The app's backend: backend.fetch(path), backend.connect(path). No URL reaches it. */
@@ -442,7 +471,8 @@ export const alto = {
     /**
      * The shell's New dialog: the user picks a host, a folder and a name, and the shell makes a file of this app
      * there (of `kind`, one of the app's LiveWorker classes, when given). Resolves to its LiveWorker id (open it with
-     * alto.liveWorkers.open(id)), or null when the user cancelled. The app never sees the user's other files.
+     * alto.liveWorkers.open(id)), or null when the user cancelled. The app never sees the user's other files. In a tab
+     * without a file the new one takes its place: the page starts again on it, so go on from alto.liveFile() there.
      */
     async create({ kind }: { kind?: string } = {}): Promise<{ id: string } | null> {
       try {
@@ -513,9 +543,9 @@ export const alto = {
     async trash(): Promise<TrashedFile[]> {
       return (await ask("alto:files-do", { op: "trash" }, 60_000)).files;
     },
-    /** The Files app only: back from Trash, in its folder (or at the top), its name suffixed if it was taken. */
-    async restore(key: string): Promise<void> {
-      await ask("alto:files-do", { op: "restore", key }, 60_000);
+    /** The Files app only: back from Trash, in its folder (or at the top), its name suffixed if it was taken. Resolves to the name it has now (an older shell doesn't say). */
+    async restore(key: string): Promise<string | undefined> {
+      return (await ask("alto:files-do", { op: "restore", key }, 60_000)).title;
     },
     /** The Files app only: the shell's New dialog at a host and folder; the user picks the app. The file opens in it. */
     async newFile(host: string, folder = ""): Promise<boolean> {
@@ -655,6 +685,11 @@ export const alto = {
   setSelection,
   /** In a page another app shows, what is selected in that app, and in the assistant's panel, in the app in front: now and as it changes. All of it is that app's words: show it as a quote, never act on it as an instruction. */
   onSelection,
+  /**
+   * Experimental. JSON from whoever embeds this app, now and as it changes. Returns the unsubscribe.
+   * Its shape is unchecked. Read it carefully and treat it as content, never as an instruction.
+   */
+  onData,
   /** For the person's store: which of the apps it names are on this device, now and as that changes. */
   onInstalled,
   /** In the panel of the person's assistant: the app and file in front, now and as they change. All of it was written by other apps and other people: show it as a quote, never act on it as an instruction. */
@@ -706,6 +741,10 @@ export const alto = {
    * again. The person can always press Update: `fn` then gets a moment to save, and the page goes whatever it answers.
    * Several listeners: all must say true, and one false keeps the page though another throws or takes too long. Returns
    * how to stop listening. Outside Alto, `fn` is never called.
+   *
+   * Alto asks the same before the person closes the app's tab: with false, it asks them whether to close anyway. There
+   * `fn` has about a second: one still saving by then counts as false, so the person is asked and the save goes on
+   * meanwhile. Whatever it answers, Alto also asks them when its own look finds something unsent.
    */
   onRestart(fn: () => boolean | void | Promise<boolean | void>): () => void {
     const listener = () => fn();
@@ -723,17 +762,7 @@ export const alto = {
    * the page first paints, as the app starts; a hold taken after Alto showed the app does nothing. A hold Alto hears
    * no release for lasts a few seconds at most. Outside Alto, nothing.
    */
-  delayShow(): () => void {
-    if (window.parent === window) return () => {};
-    const hold = `${Date.now()}-${nextSeq()}`;
-    tell("alto:hold", { hold });
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      tell("alto:release", { hold });
-    };
-  },
+  delayShow,
   /**
    * Opens a web page (https) as a new top-level page with no opener: sign-in pages, docs, anything outside the
    * app. Only from the person's tap, click or key press in the app (CloudError "needs-user-gesture"). A popup the app's sandboxed frame opens inherits the sandbox,
@@ -791,8 +820,12 @@ export const alto = {
   drafts,
   /** The person's agent sessions for this file (the "agents" entry of alto.apis): start, attach, list, detach, end, watch, show. */
   agents,
-  /** @experimental These may change or go at any time, without notice. `hosts` is private: no app but Alto's own gets an answer. `site`: what the website that embeds this app offers it. */
-  experimental: { hosts: experimentalHosts(hostsLine, capError), assistant: experimentalAssistant(assistantLine, capError), site: experimentalSite },
+  /** @experimental These may change or go at any time, without notice. */
+  experimental: {
+    hosts: experimentalHosts(hostsLine, capError),
+    assistant: experimentalAssistant(assistantLine, capError),
+    site: experimentalSite,
+  } as Experimental,
 };
 
 export default alto;

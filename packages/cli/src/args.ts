@@ -1,4 +1,3 @@
-// A copy of assistant-ui/board packages/cli/src/args.ts: change it there, then pnpm -C packages/cli sync:board.
 import { cmd } from "./edition.ts";
 
 /**
@@ -42,7 +41,7 @@ export class Usage extends Error {}
  * The flags that take no value, for every command: the CLI's own and the board's (apps/board/src/actor/cli.ts) parse a
  * command line the same way, so `--start Fix the login` is a flag and a title wherever the command runs.
  */
-export const BOOLEANS = ["accept", "none", "alone", "all", "json", "mine", "everyone", "urgent", "not-urgent", "start", "backlog", "top", "bosun", "help", "dev", "save", "quiet", "waiting", "force", "multi", "other", "end", "back", "no-session", "headless", "background", "monitor", "running", "clear", "skips-review", "drop", "burn", "when-done"];
+export const BOOLEANS = ["accept", "none", "alone", "all", "json", "mine", "everyone", "urgent", "not-urgent", "start", "backlog", "top", "bosun", "help", "dev", "save", "quiet", "waiting", "force", "multi", "other", "end", "back", "no-session", "headless", "background", "monitor", "running", "clear", "skips-review", "drop", "burn", "when-done", "temp"];
 
 /** The flags every command takes. */
 const EVERY_COMMAND = ["json", "help"];

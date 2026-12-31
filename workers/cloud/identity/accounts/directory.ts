@@ -8,6 +8,7 @@ import { HandleError } from "../../../../packages/protocol/src/handles";
 import { firstSecret } from "../../ai-keys";
 import { AllStorage } from "../../files/storage/person-storage";
 import type { Env } from "../../platform/config";
+import { log } from "../../platform/log";
 
 /** What userOf and set answer somebody who asks for too many handles. */
 export interface Refused {
@@ -131,7 +132,20 @@ export class Directory extends DurableObject<Env> {
     return this.#discord.take(state, Date.now());
   }
   claim(user: string, suggested: string | undefined): string {
-    return this.#dir.claim(user, suggested, Date.now());
+    const had = this.#dir.handleOf(user);
+    if (had) return had;
+    const handle = this.#dir.claim(user, suggested, Date.now());
+    // With each new person: how many ids and handles there are of each form. After the answer, and never in its way.
+    this.ctx.waitUntil(
+      Promise.resolve().then(() => {
+        try {
+          log("handle-forms", this.#dir.forms());
+        } catch {
+          log("handle-forms-failed", {});
+        }
+      }),
+    );
+    return handle;
   }
   handleOf(user: string): string | null {
     return this.#dir.handleOf(user);

@@ -2,6 +2,7 @@
 // touched for text fitting, and which items moved locally so they snap instead of gliding).
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { useRef, useState } from "react";
+import { settle } from "../shared/board";
 import type { ById } from "../shared/geometry";
 import type { Send } from "./board";
 import { batches, inverse, removals, sawIn, type Op } from "./ops";
@@ -40,7 +41,9 @@ export function useBoardHistory({
   };
 
   const sendOp = async (op: Op, onChanged?: Changed) => {
-    for (const batch of batches(op.add ?? [])) await send.add(batch);
+    // One that can't be added keeps nothing else of the step away, and is said at the end.
+    const refused: unknown[] = [];
+    for (const batch of batches(op.add ?? [])) await send.add(batch).catch((e: unknown) => refused.push(e));
     if (op.change?.length) {
       const made = (await send.change(op.change, op.was)) as { ids?: string[]; below?: string[] } | undefined;
       onChanged?.(made?.ids, made?.below);
@@ -53,18 +56,22 @@ export function useBoardHistory({
       }
       if (kept.length) flash(kept.length > 1 ? "Someone has written in some of those since, so they stay." : "Someone has written in that since, so it stays.");
     }
+    if (refused.length) throw refused[0];
   };
 
   /** Does `op`, as one step of undo unless `record` is off, back to the items as they are in `before`. `onChanged`: the items the file says it changed. Answers whether the board took it. */
   async function run(op: Op, record = true, before: ById = real, onChanged?: Changed): Promise<boolean> {
     if (!op.add?.length && !op.change?.length && !op.remove?.length) return true;
-    // What a remove takes away is what its person sees now.
-    if (op.remove?.length && !op.saw) op = { ...op, saw: sawIn(op.remove.flatMap((id) => real.get(id) ?? [])) };
-    if (record) {
-      // Done again it takes away what its undo brought back: the items as they were in `before`.
-      const again = op.remove?.length ? { ...op, saw: sawIn(op.remove.flatMap((id) => before.get(id) ?? [])) } : op;
-      push({ undo: inverse(op, before), redo: again });
-    }
+    if (op.remove?.length) op = settle(op, [...real.values()], real);
+    const seen = (by: ById) => (op.remove?.length && !op.saw ? { ...op, saw: sawIn(op.remove.flatMap((id) => by.get(id) ?? [])) } : op);
+    // Done again it takes away what its undo brought back: the items as they were in `before`.
+    if (record) push({ undo: inverse(op, before), redo: seen(before) });
+    // What a remove takes away is what its person sees now, unless it says what they saw.
+    return carryOut(seen(real), onChanged);
+  }
+
+  /** What an undo does too, as it is: it doesn't settle, as what it takes away can come back, and a line somebody joined to it is then joined again. */
+  async function carryOut(op: Op, onChanged?: Changed): Promise<boolean> {
     for (const { id } of [...(op.add ?? []), ...(op.change ?? [])]) {
       touched.current.add(id);
       moved.current.set(id, performance.now());
@@ -88,7 +95,7 @@ export function useBoardHistory({
     (back ? undone : steps).current.push(step);
     setTick((n) => n + 1);
     const op = back ? step.undo : step.redo;
-    void run(op, false);
+    void carryOut(op);
     // What it brought back or changed is picked, each once: a line that moved with what it is joined to is in the step twice.
     return [...new Set([...(op.add ?? []), ...(op.change ?? [])].map((i) => i.id))];
   }

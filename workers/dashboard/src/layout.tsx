@@ -14,6 +14,8 @@ import { allowNotNow } from "./runtime/dbat/remote";
 import { DbatBroker } from "./runtime/dbat/shell";
 import { serviceWorkers } from "../../sandbox/src/service-worker";
 import { signInProblem } from "./account/sign-in/sign-in-problem";
+import { become } from "./apps/start/become";
+import { dropBlank } from "./files/livefile/drop-blank";
 import { closeTab, getTabInfo, getTabs, openTab, reorderTabs, useIsAwake, useTabBadge, useTabInfo, useTabInfoVersion, useTabNames, useTabs } from "./shell/tabs/tabs";
 import { closeSide, isWide, openDraftBeside, openFromApp, pruneSide, setMain, sideId, useWindows } from "./shell/windows/windows";
 import { appManifest } from "./apps/bundles/manifest";
@@ -42,7 +44,7 @@ import { AddMenu, useNewApp } from "./apps/new-app";
 import { Notices, NoticesCorner } from "./shell/notices/notices";
 import { OPEN_SETTINGS, SETTINGS_KEY, openSettings } from "./shell/settings/open";
 import type { SettingsPane } from "./shell/settings/panes";
-import { OPEN_DRAFT, type DraftShown, OPEN_LIVE_FILE, OPEN_AGENT_SESSION, OPEN_FORK, OPEN_NEW_APP, OPEN_QUICK, OPEN_SHARE, type ForkAsk, type ShareAsk } from "./shell/shell-actions";
+import { OPEN_DRAFT, type DraftShown, OPEN_LIVE_FILE, FILL_BLANK, type BlankFilled, OPEN_AGENT_SESSION, OPEN_FORK, OPEN_NEW_APP, OPEN_QUICK, OPEN_SHARE, type ForkAsk, type ShareAsk } from "./shell/shell-actions";
 import { anyPrompt, onAnyPrompt, refuseAll } from "./runtime/permissions/prompt-kinds";
 import { glassParts, onThemeChanged, panelsFloat, sidebarFloats, toggleTheme, topBarHides } from "./shell/theme";
 import { useTopBarCanHide } from "./shell/header/top-bar";
@@ -208,6 +210,13 @@ export function Layout() {
       openAt({ id }, navigate);
     };
     window.addEventListener(OPEN_LIVE_FILE, open);
+    // In place of the tab that had no file, with no step of its own: Back goes past it.
+    const fill = (e: Event) => {
+      const { from, to } = (e as CustomEvent<BlankFilled>).detail;
+      become(from, to, navigate, true);
+      void dropBlank(from, to).catch(() => {});
+    };
+    window.addEventListener(FILL_BLANK, fill);
     // The shell's own ways in (its menu, the "Set up AI" prompt), or an app's alto.openSettings().
     const settings = (e: Event) => {
       const { pane, setting } = (e as CustomEvent<{ pane: SettingsPane; setting?: string }>).detail;
@@ -239,6 +248,7 @@ export function Layout() {
       window.removeEventListener(OPEN_AGENT_SESSION, agent);
       window.removeEventListener(OPEN_DRAFT, draft);
       window.removeEventListener(OPEN_LIVE_FILE, open);
+      window.removeEventListener(FILL_BLANK, fill);
       window.removeEventListener(OPEN_SETTINGS, settings);
       window.removeEventListener(OPEN_SHARE, share);
     };
@@ -850,7 +860,7 @@ function TabStrip({ side, onPick }: { side: string | undefined; onPick?: (id: st
     </ul>
     {peeked && <TabPreview peek={peeked} />}
     {/* Outside the tabs: no press in the menu reaches a tab's drag or preload. */}
-    {menu && tabs.includes(menu.id) && <AppTabMenu key={menu.id} id={menu.id} active={menu.id === active} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
+    {menu && tabs.includes(menu.id) && <AppTabMenu key={menu.id} id={menu.id} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
     </>
   );
 }
@@ -862,13 +872,13 @@ const tabShape = "h-7 items-center rounded-[10px] text-(color:--kit-ink-3) selec
 const tabTone = (active: boolean, peeked: boolean) => (active ? "active [&.app-tab]:text-ink" : `[&.app-tab]:hover:text-ink ${peeked ? "[&.app-tab]:text-ink" : ""}`);
 
 /** Tab `id`'s menu (TabMenu), at the point it was asked for. */
-function AppTabMenu({ id, active, x, y, onClose }: { id: string; active: boolean; x: number; y: number; onClose: () => void }) {
+function AppTabMenu({ id, x, y, onClose }: { id: string; x: number; y: number; onClose: () => void }) {
   const name = useTabInfo(id)?.name ?? "…";
   const file = useTabFile(id);
   const agents = useFileAgents(file);
   const closeIt = useCloseTab();
   const brought = useBrought(id);
-  return <TabMenu name={name} brought={brought} file={file} agents={agents} x={x} y={y} onClose={onClose} onCloseTab={() => closeIt(id, active)} />;
+  return <TabMenu name={name} brought={brought} file={file} agents={agents} x={x} y={y} onClose={onClose} onCloseTab={() => void closeIt([id])} />;
 }
 
 function AppTab({ id, active, reorder, onPick, peeked, onPeek, onMenu }: { id: string; active: boolean; reorder: Reorder; onPick?: (id: string) => void; peeked: boolean; onPeek: (next?: Peek, now?: boolean) => void; onMenu: (x: number, y: number) => void }) {
@@ -885,7 +895,7 @@ function AppTab({ id, active, reorder, onPick, peeked, onPeek, onMenu }: { id: s
   const close = (e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    closeIt(id, active);
+    void closeIt([id]);
   };
   return (
     // A tab as the kit's WebPreview has one (.doctab): 28px high and 238px wide, narrower as

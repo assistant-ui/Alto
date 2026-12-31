@@ -3,7 +3,7 @@
 //
 // The events come from the person's Google Calendar, signed in from this file with the host's sign-in
 // (env.alto.oauth(googleCalendar)): the page signs in with
-// liveWorker.oauth(googleCalendar), the runtime keeps the tokens sealed in this file, and this code only asks for a
+// liveWorker.oauth(googleCalendar), the host keeps the sign-in itself, outside this backend, and this code only asks for a
 // token. The Google OAuth client is the publisher's (its secrets GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET) or the one the
 // file's owner gave the host. Until a sign-in, none: the page asks for it.
 //

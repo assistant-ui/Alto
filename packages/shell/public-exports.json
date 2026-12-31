@@ -39,7 +39,9 @@
       "keepSalt",
       "loadBundle",
       "stageApp",
-      "unstable_dbatBroker"
+      "unstable_ToolError",
+      "unstable_dbatBroker",
+      "unstable_tool"
     ],
     "./loader": [
       "AppSource",
@@ -69,13 +71,8 @@
       "readErrorReports"
     ]
   },
-  "pending": {
-    ".": {
-      "unstable_tool": "AUI-1455: experimental, a site's own data and actions for the app it embeds",
-      "unstable_ToolError": "AUI-1455: experimental, a tool's refusal in words the app may show"
-    }
-  },
   "approvedBy": {
+    ".": "Simon, Dec 29, AUI-1455 step 2, \"Approved\": unstable_tool and unstable_ToolError, a site's own data and actions for the app it embeds; experimental",
     "./react": "Simon, Dec 18, AUI-1099: AltoApp and AltoAppProps (were AppOSApp, AppOSAppProps), with no aliases"
   }
 }

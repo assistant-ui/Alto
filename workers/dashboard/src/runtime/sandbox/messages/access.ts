@@ -1,10 +1,10 @@
 import type { Access } from "../../backend/access";
-import { accountNow, onAccount } from "../../../account/session";
+import { accountNow, onAccount, onSignIn } from "../../../account/session";
 import { personHere, personKnown } from "../../../account/person-here";
-import type { Role } from "../../../../../../packages/protocol/src/live-workers";
+import { CLOUD, parseLiveWorkerId, type Role } from "../../../../../../packages/protocol/src/live-workers";
 import type { LiveFile } from "../../../files/livefile/records";
-import { tellRefused } from "../../../lib/guest";
-import { DAY_OVER } from "../../../../../../packages/protocol/src/guest-calls";
+import { DRAFT_DAY_OVER, tellRefused } from "../../../lib/guest";
+import { DRAFT_ANSWER } from "../../../../../../packages/protocol/src/guest-calls";
 import type { FramePost } from "../../../../../../packages/shell/src/sandbox-frame";
 import type { EmbedOf } from "../embeds";
 import type { LaunchHandlers, AccessProblem } from "../sandbox";
@@ -50,11 +50,15 @@ export function frameAccess({ liveFile, embed, onAccess, onRestart, startNow, po
     }
     const was = signedIn;
     signedIn = accountNow().status === "signed-in";
+    // The sign-in ended while the file was open: said over it at once, as the app may only find that it can't connect.
+    if (was && read && accountNow().status === "signed-out" && parseLiveWorkerId(liveFile?.actor)?.host === CLOUD) found("signed-out");
     if (!signedIn || was) return;
     // The app gave up on a file it couldn't read: it starts over.
     if (problem === "signed-out" && unread()) onRestart?.();
     else if (problem === "signed-out" || problem === "sign-in-required") found(null);
   });
+  // Or signed in anew with no word of the end to this page, which had them for signed in all along.
+  const offAgain = onSignIn((now) => now === "signed-in" && signedIn && (problem === "signed-out" || problem === "sign-in-required") && (unread() ? onRestart?.() : found(null)));
   let late: ReturnType<typeof setTimeout> | undefined;
 
   // The person's role in each LiveWorker this frame's calls reached, as the last answer said (null: not on it). The
@@ -90,7 +94,7 @@ export function frameAccess({ liveFile, embed, onAccess, onRestart, startNow, po
       return;
     }
     // The day's end for a draft made without an account: read-only first, then shut. Its page keeps what it has.
-    if (liveFile?.guest && access.liveWorker === liveFile.actor && (access.day || access.role)) tellRefused(liveFile.id, access.day || access.role === "viewer" ? { code: "guest-day", message: DAY_OVER } : undefined);
+    if (liveFile?.guest && access.liveWorker === liveFile.actor && (access.day || access.role)) tellRefused(liveFile.id, access.day || access.role === "viewer" ? { code: DRAFT_ANSWER.day, message: DRAFT_DAY_OVER } : undefined);
     const own = !!access.liveWorker && [liveFile?.actor, ...(liveFile?.actors ?? [])].includes(access.liveWorker);
     if (access.day) {
       // The file answers: whatever was said over it, or was about to be, goes, as with any answer of its own.
@@ -122,6 +126,7 @@ export function frameAccess({ liveFile, embed, onAccess, onRestart, startNow, po
     answered,
     dispose() {
       offAccount();
+      offAgain();
       clearTimeout(late);
     },
   };

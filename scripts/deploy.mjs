@@ -12,6 +12,8 @@
 //                                          to R2, scripts/built-files.mjs): uploads new versions of cloud, sandbox (each only
 //                                          when it changed: deploy-worker.mjs) and the dashboard, none live yet; then
 //                                          puts cloud and sandbox live, then the dashboard, since it calls them.
+//                                          An upload that only the network stopped is tried again for a minute and a
+//                                          half (uploadAll), a promote never.
 //                                          Done then: to go back, scripts/back.mjs, by hand.
 // ALTO_DEPLOY_SHA is the commit (each Worker version's message, which nomOS's prod watcher reads).
 //
@@ -28,6 +30,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readJsonc } from "./deploy/jsonc.mjs";
+import { NETWORK_EXIT } from "./deploy/network.mjs";
 import { promoteDashboard } from "./deploy/promote.mjs";
 
 const [step, dirArg] = process.argv.slice(2);
@@ -82,12 +85,18 @@ function part(label, cmd, args) {
       running.delete(child.pid);
       const ms = Date.now() - start;
       const ok = code === 0 && !timedOut;
+      // What a failed part started may still run (a wrangler, uploading): ended, so it writes nothing under the next try.
+      if (!ok) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {}
+      }
       const head = `${label}: ${ok ? "done" : timedOut ? "killed at the step's deadline (4 min)" : `failed (exit ${code})`} in ${(ms / 1000).toFixed(1)}s`;
       if (gh) console.log(ok ? `::group::${head}` : `::error::${head}`);
       else console.log(`--- ${head}`);
       process.stdout.write(out.endsWith("\n") || !out ? out : `${out}\n`);
       if (gh && ok) console.log("::endgroup::");
-      done({ label, ok, ms, skipped: /is unchanged \(/.test(out), error: ok ? undefined : head });
+      done({ label, ok, ms, skipped: /is unchanged \(/.test(out), network: code === NETWORK_EXIT && !timedOut, error: ok ? undefined : head });
     };
     child.on("error", (e) => ((out += e.message), end(127)));
     child.on("close", end);
@@ -96,7 +105,7 @@ function part(label, cmd, args) {
 
 async function parts(list) {
   const results = await Promise.all(list.map((p) => part(...p)));
-  return { ok: results.every((r) => r.ok), parts: Object.fromEntries(results.map((r) => [r.label, { ms: r.ms, skipped: r.skipped }])), errors: results.filter((r) => !r.ok).map((r) => r.error) };
+  return { ok: results.every((r) => r.ok), parts: Object.fromEntries(results.map((r) => [r.label, { ms: r.ms, skipped: r.skipped }])), errors: results.filter((r) => !r.ok).map((r) => r.error), failed: results.filter((r) => !r.ok) };
 }
 
 /** Cloudflare's API for the Worker a wrangler config names: GET `path` under its script. */
@@ -138,7 +147,8 @@ async function newerLive() {
     const l = await live();
     return l.time > Number(time) ? l : undefined;
   } catch (e) {
-    // Cloudflare's API not answering stops no deploy (deploy-worker.mjs deploys then too); it's said.
+    // This check failing stops no deploy; it's said. An upload that can't read what is live is tried again when the
+    // network failed, and deploys whole on any other error (deploy-worker.mjs).
     console.log(`${gh ? "::warning::" : ""}Couldn't read the live dashboard's version (${e.message}): deploying without the newest-wins check.`);
   }
 }
@@ -213,11 +223,44 @@ const uploads = () => [
   ["dashboard upload", "node", ["scripts/deploy-dashboard.mjs", "upload", versions, "--cli", cli]],
 ];
 
+/**
+ * How long to wait before each new try of an upload the network stopped. Together longer than a wrong "no such name" is
+ * kept: Dec 30, one failed answer from the resolver left the Mac without the address for 80 s, and five deploys failed.
+ */
+const WAITS = [5_000, 10_000, 20_000, 30_000, 30_000];
+
+/**
+ * The uploads, and whether a newer commit is live or on main, asked anew with each try. Only the parts the network
+ * stopped run again, and only when nothing else failed: an upload puts nothing live, and only the last one's version
+ * ids are promoted. While it waits, main moving ends it, so the newer push goes first.
+ */
+async function uploadAll() {
+  let list = uploads();
+  const done = {};
+  for (let tries = 1; ; tries++) {
+    const [r, before, moved] = await Promise.all([parts(list), newerLive(), mainMoved()]);
+    Object.assign(done, r.parts);
+    const network = !r.ok && r.failed.every((f) => f.network);
+    // A network failure of a commit that is no longer the newest is no failure.
+    if (r.ok || !network || before || moved) return { ok: r.ok || network, parts: done, errors: r.errors, before, moved };
+    const wait = WAITS[tries - 1];
+    if (!wait) return { ok: false, parts: done, errors: r.errors.map((e) => `${e}, the network, ${tries} tries`) };
+    list = list.filter(([label]) => r.failed.some((f) => f.label === label));
+    console.log(`${list.map(([label]) => label).join(", ")}: the network failed; trying again in ${wait / 1000} s.`);
+    for (let left = wait; left > 0; left -= 5_000) {
+      await new Promise((go) => setTimeout(go, 5_000));
+      const movedNow = await mainMoved();
+      if (movedNow) return { ok: true, parts: done, moved: movedNow };
+    }
+  }
+}
+
 if (step === "deploy") {
   if (!process.env.CLOUDFLARE_API_TOKEN) finish({ errors: ["no CLOUDFLARE_API_TOKEN"] }, 1);
   mkdirSync(versions, { recursive: true });
   // The newest-wins check goes alongside the uploads, which put nothing live: a superseded deploy promotes nothing.
-  const [r, before, moved] = await Promise.all([parts(uploads()), newerLive(), mainMoved()]);
+  const r = await uploadAll();
+  const { before, moved } = r;
   if (!r.ok) {
     if (gh) console.log("::error::An upload failed: nothing went live.");
     finish({ parts: r.parts, errors: r.errors }, 1);

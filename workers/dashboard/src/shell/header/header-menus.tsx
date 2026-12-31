@@ -2,6 +2,7 @@ import { File01Icon, LifebuoyIcon, LinkSquare02Icon, Login03Icon, Logout03Icon, 
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { useNavigate } from "react-router";
 import { copyText } from "alto-ui/clipboard";
+import { initials } from "alto-ui/first-letter";
 import { isUnread } from "../../account/session";
 import { signOutPressed } from "../../account/sign-in/sign-out";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
@@ -15,7 +16,7 @@ import { dayName, listDays, WHATS_NEW_PATH, type DayListed } from "./whats-new";
 import { PRODUCT_NAME, PRODUCT_VERSION, DISCORD, SOURCE, X } from "../../name";
 import { Icon as KitIcon } from "alto-ui/kit/icons";
 import { DiscordLogo, GithubLogo, XLogo } from "alto-ui/kit/logos";
-import { Avatar, initials } from "../../components/avatar";
+import { Avatar } from "../../components/avatar";
 import { Name } from "../../components/file-name";
 import { Menu, MenuChoices, MenuItem, MenuNews, MenuSeparator, MenuSub } from "../../components/menu";
 import { loadVideo, useHelp, type HelpRow } from "./help";
@@ -114,6 +115,11 @@ export function AltoMenu({ anchor, side, sideOffset, align = "end", onClose, hel
   const navigate = useNavigate();
   // The address of the person's page, asked for as the menu opens, so that a press goes there at once.
   const page = useRef<Promise<string | null>>(null);
+  const openPage = () => {
+    const at = window.location.href;
+    // Gone elsewhere before the address came: they stay there.
+    void (page.current ?? myHandle()).catch(myHandle).then((handle) => handle && window.location.href === at && navigate(`/${handle}`)).catch(failed);
+  };
   const inCloud = cloud.status === "signed-in";
   useEffect(() => void loadVideo().catch(() => {}), []);
   const news = useNews();
@@ -132,7 +138,7 @@ export function AltoMenu({ anchor, side, sideOffset, align = "end", onClose, hel
           }
           description={first.email ? <Name>{first.email}</Name> : first.hostLabel}
           // An account on another host has no page here.
-          onClick={first.host === CLOUD ? () => void (page.current ?? myHandle()).catch(myHandle).then((handle) => handle && navigate(`/${handle}`)).catch(failed) : () => openSettings("accounts")}
+          onClick={first.host === CLOUD ? openPage : () => openSettings("accounts")}
         >
           <Name>{first.label}</Name>
         </MenuItem>

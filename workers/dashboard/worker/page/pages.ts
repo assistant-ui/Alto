@@ -143,15 +143,15 @@ export async function arrived(request: Request, env: Env, ctx: Ctx): Promise<Res
   return withCookies(Response.json({ refused: !!no }, { headers: { "Cache-Control": "no-store" } }), [...setCookies, ...broker, ...(unsure ? [] : [passedCookie(!!session && !no)])]);
 }
 
+/** What a page says of itself in its head, for a search engine and for the preview of a link: its own in place of the shell's. */
+const SAYS = /<meta (?:name="description"|property="og:(?:title|description|image|image:alt)")[^>]*>/g;
+const saysWhat = (tag: string) => /(?:name|property)="[^"]*"/.exec(tag)![0];
 /**
  * The shell's page at a text of ours (the docs, the privacy policy, the terms), with the text in it too, as the landing
  * page's own has it: whoever reads the page without running its scripts, as a search engine or a
  * provider's review of a sign-in may, still reads all of it. The docs reader also uses its article at startup.
  * `at`: the text's own page in that build. One the docs don't have is a 404, on which the shell shows their list.
  */
-/** What a page says of itself in its head, for a search engine and for the preview of a link: its own in place of the shell's. */
-const SAYS = /<meta (?:name="description"|property="og:(?:title|description|image|image:alt)")[^>]*>/g;
-const saysWhat = (tag: string) => /(?:name|property)="[^"]*"/.exec(tag)![0];
 async function withWords(shell: Response, request: Request, env: Env, at: string): Promise<Response> {
   if (shell.status !== 200 || request.method !== "GET") return shell;
   const own = await env.ASSETS.fetch(new Request(new URL(`${EXPLORE}${at}`, request.url)));

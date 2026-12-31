@@ -33,8 +33,10 @@ export class NoMethodError extends Error {}
  * The platform a host gives one boxed LiveWorker: env.alto's calls, by name, answered for that LiveWorker alone, as
  * the cloud's InstanceApi answers a facet's. Each takes what env.alto passes and answers JSON, bytes or dates; what it
  * throws reaches the app with its message. A call left out is one the app can't make on this host: blobs, people,
- * sealKey, signUrl, oauthClient, removeNotification, connections and hostCall are then absent, as env.alto documents,
- * and the others say "unsupported". Bytes come as an ArrayBuffer or a Uint8Array (any other view as a Uint8Array).
+ * sealKey, signUrl, oauthToken, removeNotification, connections and hostCall are then absent, as env.alto documents,
+ * and the others say "unsupported". Kit 75: oauthToken(def) is env.alto.oauth(def).token(), which a host answers from the
+ * sign-ins it keeps itself (keptSignIns' token); oauthKeep(rows) takes over the ones a runtime before that kept in the file's
+ * own storage, and answers true once they are kept. oauthClient is gone: no client reaches a box. Bytes come as an ArrayBuffer or a Uint8Array (any other view as a Uint8Array).
  *
  * The box makes these calls itself. env.alto's own checks run in the box beside the app's code, which can skip them,
  * so check every argument as the cloud's InstanceApi does: a blob's key and size, a schedule's time, a notification.
@@ -48,7 +50,8 @@ export type BoxAnswers = {
   webhookUrl: string;
   signUrl: string | undefined;
   sealKey: string | undefined;
-  oauthClient: unknown;
+  oauthToken: { token?: string } | { refused: string };
+  oauthKeep: true;
   schedule: string;
   cancelSchedule: boolean;
   notify: boolean;

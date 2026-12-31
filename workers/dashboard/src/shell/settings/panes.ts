@@ -1,5 +1,4 @@
 import type { IconName } from "../../components/icon";
-import { PUSH_READY } from "../../runtime/capabilities/push";
 import { ROLES } from "../../../../../packages/app-bundle/src/app-roles";
 
 /** Settings' panes, and Accounts, which opens as a dialog of its own. */
@@ -19,10 +18,7 @@ export type SettingsPane = (typeof panes)[number]["id"];
 export type SettingsFind = { key: string; pane: SettingsPane; name: string; icon: IconName; badge?: string; within?: string };
 
 /** Everything Settings' own field finds, and Search's: each pane, then what is in it. */
-export const SETTINGS_FINDS: SettingsFind[] = panes.flatMap((p): SettingsFind[] => {
-  if (p.id === "notifications" && !PUSH_READY) return [];
-  return [
-    { key: p.id, pane: p.id, name: p.title, icon: p.icon, ...("badge" in p && { badge: p.badge }) },
-    ...p.terms.map((name) => ({ key: `${p.id}:${name}`, pane: p.id, name, icon: p.icon, within: p.title })),
-  ];
-});
+export const SETTINGS_FINDS: SettingsFind[] = panes.flatMap((p): SettingsFind[] => [
+  { key: p.id, pane: p.id, name: p.title, icon: p.icon, ...("badge" in p && { badge: p.badge }) },
+  ...p.terms.map((name) => ({ key: `${p.id}:${name}`, pane: p.id, name, icon: p.icon, within: p.title })),
+]);

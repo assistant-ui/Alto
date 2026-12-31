@@ -1,24 +1,36 @@
 // Loading Browse's file index and Trash from the shell, polling while hosts or apps are still answering, and reading per-app metadata on demand.
 import { alto, CloudError, type FileIndex, type TrashedFile } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
-import { withoutTrashed } from "alto-ui/files";
+import { silentApps, withoutTrashed } from "alto-ui/files";
 import { type Toast } from "alto-ui/kit";
+import { named } from "alto-ui/named";
 import { askFor, canSay, onSaid, readTools, saidOf, toolCount, type Told } from "alto-ui/app-info/says";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Filter } from "./facets";
-import { isComing, joining, keepingWhile, listsApps, othersComing, peopleComing, says, saysTools, settled, silentApps, unlistedOf, type Entry, type Made, type Place } from "./files";
+import { isComing, joining, keepingWhile, listsApps, othersComing, peopleComing, says, saysTools, settled, unlistedOf, type Entry, type Made, type Place } from "./files";
 import type { TableColumns, View } from "./browse-context";
 
 const NO_TRASH: TrashedFile[] = [];
 
 export const cancelled = (e: unknown) => e instanceof CloudError && e.code === "cancelled";
 
-/** Does it to each in turn, and throws the first failure once all have been tried: a no to Alto's question only where nothing failed. */
-export async function each<T>(all: T[], work: (one: T) => Promise<unknown> | undefined) {
+/**
+ * Does it to each in turn, and once all have been tried throws the first failure, with the names of what failed, also of one alone: a no to Alto's question only where nothing failed.
+ * `left` is told what wasn't done, where the others were.
+ */
+export async function each<T>(all: T[], nameOf: (one: T) => string, work: (one: T) => Promise<unknown> | undefined, left?: (undone: T[]) => void) {
+  const undone: T[] = [];
+  const names: string[] = [];
   const failed: unknown[] = [];
-  for (const one of all) await work(one)?.catch((e: unknown) => failed.push(e));
-  if (failed.length) throw failed.find((e) => !cancelled(e)) ?? failed[0];
+  for (const one of all) await work(one)?.catch((e: unknown) => (undone.push(one), failed.push(e), cancelled(e) || names.push(nameOf(one) || "an item")));
+  if (undone.length && undone.length < all.length) left?.(undone);
+  const first = failed.find((e) => !cancelled(e)) ?? failed[0];
+  if (names.length) throw new Error(`Failed for: ${named(names)}. ${errorText(first)}`);
+  if (failed.length) throw first;
 }
+
+/** What is selected once some of several weren't done, or an upload is: those alone, so the same again does only them. As it is, if the person has selected something else since `was`. */
+export const leaving = (was: string[], undone: string[]) => (is: string[]) => (is.length === was.length && is.every((id, i) => id === was[i]) ? undone : is);
 
 export type Say = (text: string, problem?: boolean, action?: Toast["action"]) => void;
 

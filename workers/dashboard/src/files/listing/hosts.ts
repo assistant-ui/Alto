@@ -4,7 +4,7 @@ import { getApp } from "../../apps/records/store";
 import { sameInstall, type AppSummary } from "../../apps/records/model";
 import { backendApp } from "../../runtime/backend/app";
 import { listingCurrent } from "../../runtime/live-workers/cache";
-import { listLiveWorkers, listTrash, type TrashEntry } from "../../runtime/live-workers/listing";
+import { workersOnHost, listTrash, type TrashEntry } from "../../runtime/live-workers/listing";
 import { loadAccount } from "../../account/session";
 import { claimFiles, noteListed } from "../livefile/records";
 import { noteHostApps, rememberHomes } from "../livefile/hosts";
@@ -157,8 +157,8 @@ export function askCloud(apps: AppSummary[], got?: () => void): { now(): CloudLi
       const record = listedTo && (await getApp(a.id));
       const full = record && record.bundleId === a.bundleId && sameInstall(record, a) && backendApp(record);
       if (!full) unasked.add(a.id);
-      const [listed, trash] = full ? await Promise.all([listLiveWorkers(full, []), listTrash(full)]) : [{ entries: [], missing: [] }, []];
-      own.set(a.id, { entries: listed.entries, trash: trash ?? [], unread: listed.missing.length > 0 || !trash });
+      const [entries, trash] = full ? await Promise.all([workersOnHost(full, CLOUD), listTrash(full)]) : [[], []];
+      own.set(a.id, { entries: entries ?? [], trash: trash ?? [], unread: !entries || !trash });
       got?.();
     }),
   ]).then(() => {

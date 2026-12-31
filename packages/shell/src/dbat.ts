@@ -44,6 +44,14 @@ export interface DbatBrokerOptions {
    * broker shows it as a bar at the foot of the page.
    */
   onAllowNeeded?: (needed: boolean) => void;
+  /**
+   * Whether one of this page's frames only shows a file (a picture of it, a file another app shows): "viewer" for one
+   * that does, null for an app's own frame. Given, each app frame gets a secret of its own with its hello, the host's
+   * broker hands a frame no token without one, and asks this page what a token for it may do: the token of a frame that
+   * only shows says so, and the host runs its calls as a viewer's at most. A frame that is gone gets none. On a host
+   * from before this, `shows` has no effect: every frame gets a full token.
+   */
+  shows?: (frame: Window) => "viewer" | null;
 }
 
 export interface DbatBroker {
@@ -58,9 +66,45 @@ export interface DbatBroker {
   destroy(): void;
 }
 
-/** Where an app finds the broker (its hello's `dbat`), once the broker's page loaded and spoke; undefined until it has. */
-const hellos = new WeakMap<DbatBroker, () => Promise<{ frame: string; host: string } | undefined>>();
-export const brokerHello = (broker: DbatBroker) => hellos.get(broker)?.() ?? Promise.resolve(undefined);
+/**
+ * Where an app finds the broker (its hello's `dbat`), once the broker's page loaded and spoke; undefined until it has.
+ * `to`: the app's frame this goes to, and its origin. With `shows`, the answer carries that frame's secret (frameSecret).
+ */
+const hellos = new WeakMap<DbatBroker, (to?: FrameOf) => Promise<BrokerHello | undefined>>();
+export const brokerHello = (broker: DbatBroker, to?: FrameOf) => hellos.get(broker)?.(to) ?? Promise.resolve(undefined);
+
+/**
+ * One of this page's app frames: its window, and the origin its page is on (the only one messages to it name).
+ * `reloadUnlessSecretGoes`: asked only as a secret would go to it, whether its page passes one on. It loads a frame
+ * whose page doesn't once more (sandbox-frame.ts); a page that still doesn't gets none, and so no token.
+ */
+export interface FrameOf {
+  frame: Window;
+  origin: string;
+  reloadUnlessSecretGoes: () => Promise<boolean>;
+}
+export interface BrokerHello {
+  frame: string;
+  host: string;
+  /**
+   * With `shows`: this frame's secret at this broker. The sandbox's script in the app's page hands it to the broker
+   * (`dbat:frame`), which asks this page what a token for it may do (`dbat:kind`). It goes only in the message to that
+   * one window, on its exact origin: never in a URL, a header, storage or a log.
+   */
+  secret?: string;
+}
+
+/** Whether the broker's page said that it takes frames' secrets (its dbat:ready's `secrets`): false for a host from before them, which hands every frame a full token; undefined until it spoke. */
+const takes = new WeakMap<DbatBroker, boolean>();
+export const brokerTakesSecrets = (broker: DbatBroker) => takes.get(broker);
+
+/**
+ * While `when` says so, this page names itself only to a broker that takes frames' secrets: a host from before them
+ * serves every frame of a page that named itself, so a broker framed for frames that only show a file stays unnamed
+ * there, and serves none. Set as the broker is made.
+ */
+const unnamed = new WeakMap<DbatBroker, () => boolean>();
+export const nameOnlyWithSecrets = (broker: DbatBroker, when: () => boolean) => void unnamed.set(broker, when);
 
 /** Whether the host's metadata names a broker: false when the host said it has none (404, or metadata without one), undefined when it gave no answer to go by. */
 const named = new WeakMap<DbatBroker, Promise<boolean | undefined>>();
@@ -131,14 +175,47 @@ export function unstable_dbatBroker(options: DbatBrokerOptions): DbatBroker {
   const loadedOnce = new Promise<void>((done) => (loaded = done));
   /** The broker's page loaded and spoke (ready, a token or an error): only then do apps get its hello. */
   let answered = false;
+  /** The broker said it is ready (named this page, on the host's origin): only then is a `dbat:kind` answered. */
+  let brokerReady = false;
+  /**
+   * Each app frame's secret at this broker, and back: made with the frame's hello (brokerHello), gone with the frame.
+   * It says which frame asks, not more: an app's page that hands its secret to another page of the same app gives it
+   * nothing it couldn't give by handing over its token.
+   */
+  const secrets = new Map<string, FrameOf>();
+  const secretOf = new WeakMap<Window, string>();
+  const frameSecret = (to: FrameOf): string => {
+    for (const [secret, of] of secrets) if (of.frame.closed) secrets.delete(secret);
+    const kept = secretOf.get(to.frame);
+    if (kept !== undefined && secrets.get(kept)?.origin === to.origin) return kept;
+    if (kept !== undefined) secrets.delete(kept);
+    const secret = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("");
+    secrets.set(secret, to);
+    secretOf.set(to.frame, secret);
+    return secret;
+  };
   const onMessage = (e: MessageEvent) => {
     if (e.source !== frame.contentWindow || e.origin !== host || destroyed) return;
-    const d = e.data as { type?: unknown; error?: unknown } | null;
+    const d = e.data as { type?: unknown; error?: unknown; id?: unknown; secret?: unknown; origin?: unknown } | null;
     answered = true;
     loaded();
     if (d?.type === "dbat:ready") {
+      brokerReady = true;
+      const secret = (d as { secrets?: unknown }).secrets === true;
+      // Said once, it stays: a broker says ready again after its Allow tap, some without the word.
+      takes.set(broker, secret || takes.get(broker) === true);
       show(false);
-      frame.contentWindow?.postMessage({ type: "dbat:token", client_id: clientId.href }, host);
+      // By this very word, not the kept one: the page in the frame may since be one from before them.
+      if (!secret && unnamed.get(broker)?.()) return;
+      frame.contentWindow?.postMessage({ type: "dbat:token", client_id: clientId.href, ...(options.shows && { shows: "secret" }) }, host);
+    } else if (d?.type === "dbat:kind" && options.shows && brokerReady) {
+      // The broker asks what a token for the frame with this secret may do. It can't hand a window over, so the frame
+      // itself gave it the secret this page made for it; the broker says which origin did. Only this page decides: the
+      // secret must be one it made, for a frame that is still there, given by that frame's own origin. Anything else
+      // gets no cap, and the broker then hands out no token.
+      const of = typeof d.secret === "string" ? secrets.get(d.secret) : undefined;
+      const live = of && !of.frame.closed && of.origin === d.origin;
+      frame.contentWindow?.postMessage({ type: "dbat:kind", id: d.id, ...(live && { cap: options.shows(of.frame) }) }, host);
     } else if (d?.type === "dbat:token") {
       show(false);
       options.onReady?.();
@@ -188,9 +265,14 @@ export function unstable_dbatBroker(options: DbatBrokerOptions): DbatBroker {
     },
   };
   named.set(broker, found);
-  hellos.set(broker, async () => {
+  hellos.set(broker, async (to) => {
     await Promise.race([loadedOnce, new Promise((done) => setTimeout(done, LOAD_WAIT_MS))]);
-    return !destroyed && answered && frame.isConnected ? { frame: name, host } : undefined;
+    if (destroyed || !answered || !frame.isConnected) return undefined;
+    // Only a page that passes its secret on gets one, and only for a host that takes them: one from before needs none,
+    // and no frame is loaded again for it.
+    const passes = !!options.shows && !!to && takes.get(broker) !== false && (await to.reloadUnlessSecretGoes()) && !to.frame.closed;
+    if (destroyed || !frame.isConnected) return undefined;
+    return { frame: name, host, ...(passes && to && { secret: frameSecret(to) }) };
   });
   return broker;
 }

@@ -1,7 +1,7 @@
 // What Mail reads, whatever it reads it from: one small interface, MailSource, with one source today.
 //
 //   Google     the person's Gmail, through the publisher's Google OAuth client or their own, read-only (gmail.readonly),
-//              its tokens sealed in this file.
+//              its tokens kept by the host, outside this backend.
 //
 // Every source only reads. None has a call that sends, drafts, labels, archives, deletes or marks mail read.
 
@@ -20,13 +20,29 @@ export interface MailSummary {
   account?: string;
 }
 
-/** One message to read. `html` is the message's HTML as the source has it: the page sanitizes it before showing it. */
-export interface MailMessage extends MailSummary {
+/** What a message says, in order, and its own files. */
+export interface MailBody {
+  parts: MailPart[];
+  attachments: { filename: string; mimeType?: string; size?: number }[];
+}
+
+/**
+ * Words of the message's sender, plain, as HTML or both (`html` is as the source has it: the page sanitizes it before
+ * showing it), or a whole message inside, which can be anybody's.
+ */
+export type MailPart = { text?: string; html?: string; message?: undefined } | { message: InnerMessage };
+
+/** A message inside another. Its headers are what it says of itself: nobody checked them. */
+export interface InnerMessage extends MailBody {
+  from?: string;
+  subject?: string;
+  date?: string;
+}
+
+/** One message to read. */
+export interface MailMessage extends MailSummary, MailBody {
   cc?: string;
   replyTo?: string;
-  text: string;
-  html?: string;
-  attachments: { filename: string; mimeType?: string; size?: number }[];
   /** The thread's messages (this one among them), oldest first, headers only. */
   thread: MailSummary[];
   /** The message in its provider's own web app. */

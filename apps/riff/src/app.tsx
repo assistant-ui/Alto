@@ -87,7 +87,8 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
   const pushSegments = useCallback((lines: Utterance[]) => session.addLines(lines), [session]);
   const setPartial = useCallback((value: Utterance | null) => session.setPartial(value), [session]);
   const vocabulary = useVocabulary();
-  const [vocabularyOpen, setVocabularyOpen] = useState(false);
+  /** A new object each time it opens: a late save closes only the dialog it came from. */
+  const [vocabularyOpen, setVocabularyOpen] = useState<object>();
   const { status, error, needsSettings, notice, startedAt, elapsed, level, start, stop, dismiss } = useTranscription(
     pushSegments,
     setPartial,
@@ -143,7 +144,7 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
           <>
             <RecordingMenu
               onNew={() => void alto.newLiveFile().catch((e: unknown) => console.warn(e))}
-              onVocabulary={() => setVocabularyOpen(true)}
+              onVocabulary={() => setVocabularyOpen({})}
               onExport={() => setExporting({})}
               canExport={subjects.length > 0}
             />
@@ -165,7 +166,8 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
             )}
             {recording.replacedOlder && (
               <p role="status" className="flex basis-full justify-end text-xs text-muted-foreground">
-                Another device saved this recording. Your new lines were added to it.
+                Another device saved this recording. {recording.replacedOlder.lines && "Your new lines were added to it. "}
+                {recording.replacedOlder.leftMap && "This page's changes to the map weren't added."}
               </p>
             )}
             {/* Under the record button, so it is never hidden behind the controls floating over the timeline. */}
@@ -197,9 +199,9 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
             disabled={readOnly || subjects.length === 0}
             onUndo={undoable ? () => session.undoReorganize() : undefined}
             onCommand={(instruction) => {
-              if (!session.reorganize("a command from the person running the session.", instruction)) {
-                throw new Error("The agent is already reworking the map; try again when it finishes.");
-              }
+              const run = session.reorganize("a command from the person running the session.", instruction);
+              if (!run) throw new Error("The agent is already reworking the map; try again when it finishes.");
+              return run;
             }}
           />
         }
@@ -247,7 +249,7 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
           {...(exporting.points ? { points: exporting.points } : {})}
         />
       )}
-      <VocabularyDialog open={vocabularyOpen} terms={vocabulary.terms} onSave={vocabulary.save} onClose={() => setVocabularyOpen(false)} />
+      <VocabularyDialog open={!!vocabularyOpen} terms={vocabulary.terms} onSave={vocabulary.save} onClose={() => setVocabularyOpen((now) => (now === vocabularyOpen ? undefined : now))} />
     </>
   );
 }

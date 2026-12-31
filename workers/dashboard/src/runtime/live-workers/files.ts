@@ -1,6 +1,9 @@
 import type { BackendApp, FileApp } from "../backend/app";
-import { actorCall, refusal } from "./calls";
-import { createLiveWorker, type LiveWorkerEntry } from "./hosts";
+import { limited } from "../../platform/cloud/answer-limit";
+import { noAnswer } from "../../platform/cloud/refusal";
+import { CloudError, lostAnswer } from "../../platform/cloud/request";
+import { actorCall, mayBeDone, refusal } from "./calls";
+import { createLiveWorker, type LiveWorkerEntry, type Sending } from "./hosts";
 import { cloudSide } from "../backend/cloud";
 import { dropWarmedInfo } from "../backend/warm-info";
 import { dropLiveWorkersCache } from "./cache";
@@ -61,12 +64,30 @@ export async function isBlank(app: BackendApp, id: string): Promise<boolean | un
   }
 }
 
-/** A shell call on one LiveWorker, on the host its id names. Throws the host's refusal, as a CloudError. */
-export async function liveWorkerCall(app: FileApp, id: string, call: "_delete" | "_restore", body?: unknown): Promise<void> {
+/** What a change that failed with `e` throws. Its answer lost, it may be done all the same, unless this device was offline before (`online`). */
+function changeFailed(id: string, e: unknown, online: boolean): unknown {
+  if (!lostAnswer(e)) return e;
+  const answered = e instanceof CloudError && e.code !== "cloud-unavailable";
+  return online || answered ? mayBeDone(id) : new CloudError("unreachable", noAnswer());
+}
+
+/** A shell call on one LiveWorker, on the host its id names. Limited, and throws the host's refusal, as a CloudError. */
+export async function liveWorkerCall(app: FileApp, id: string, call: "_delete" | "_restore", body?: unknown): Promise<{ title?: string } | null> {
   dropWarmedInfo(id);
-  const res = await actorCall(app, id, call, "POST", body ?? {});
-  if (!res.ok) throw refusal(res, await res.json().catch(() => null));
-  dropLiveWorkersCache(app.did);
+  const online = navigator.onLine;
+  // Its answer counts for the lists however late it comes.
+  return limited("change", () => mayBeDone(id), async () => {
+    const res = await actorCall(app, id, call, "POST", body ?? {});
+    const said = await res.json().catch(() => null);
+    if (!res.ok) throw refusal(res, said);
+    dropLiveWorkersCache(app.did);
+    // Put back, but the name it has by now was lost on the way.
+    if (!said && call === "_restore") throw mayBeDone(id);
+    return said;
+  }).catch((e: unknown) => {
+    dropLiveWorkersCache(app.did);
+    throw changeFailed(id, e, online);
+  });
 }
 
 /** What the shell puts in a file it made for the person: a call of its LiveWorker's as JSON, or bytes. Its answer's JSON, if any. Throws its refusal. */
@@ -82,23 +103,30 @@ export async function liveWorkerRequest(app: BackendApp, id: string, path: strin
  * file's owner said yes. `more`: the copy isn't whole yet, and the next step goes on with it.
  */
 export async function forkStep(app: FileApp, id: string, body: { app?: string; hash?: string; fork?: string }): Promise<{ more: string } | { id: string; title: string }> {
-  const res = await actorCall(app, id, "_fork", "POST", body);
-  const out = (await res.json().catch(() => null)) as { fork?: string; id?: string; title?: string; error?: string; message?: string } | null;
-  if (!res.ok || !out) throw refusal(res, out);
-  if (res.status === 202 && out.fork) return { more: out.fork };
-  if (!out.id) throw refusal(res, null);
-  dropLiveWorkersCache(app.did);
-  if (body.app) dropLiveWorkersCache(body.app);
-  return { id: out.id, title: out.title ?? "" };
+  const online = navigator.onLine;
+  const changed = () => [app.did, ...(body.app ? [body.app] : [])].forEach(dropLiveWorkersCache);
+  try {
+    const res = await actorCall(app, id, "_fork", "POST", body);
+    const out = (await res.json().catch(() => null)) as { fork?: string; id?: string; title?: string; error?: string; message?: string } | null;
+    if (!res.ok) throw refusal(res, out);
+    if (res.status === 202 && out?.fork) return { more: out.fork };
+    // Made, but which file it is was lost on the way.
+    if (!out?.id) throw mayBeDone(id);
+    changed();
+    return { id: out.id, title: out.title ?? "" };
+  } catch (e) {
+    changed();
+    throw changeFailed(id, e, online);
+  }
 }
 
-/** A new LiveWorker of this app on the default host, made by the shell (`home`: its home file there; `draft`: unsaved draft; `once`: createLiveWorker). Throws the host's refusal. */
+/** A new LiveWorker of this app on the default host, made by the shell (`home`: its home file there; `draft`: unsaved draft; `once`: createLiveWorker; `sending`: Sending). Throws the host's refusal. */
 export async function newLiveWorker(
   app: BackendApp,
   name: string,
-  { home = false, host, title, folder, draft = false, exact = false, once }: { home?: boolean | "if-free"; host?: string; title?: string; folder?: string; draft?: boolean; exact?: boolean; once?: string } = {},
+  { home = false, host, title, folder, draft = false, exact = false, named = false, once, sending }: { home?: boolean | "if-free"; host?: string; title?: string; folder?: string; draft?: boolean; exact?: boolean; named?: boolean; once?: string; sending?: Sending } = {},
 ): Promise<LiveWorkerEntry & { host: string }> {
-  const res = await createLiveWorker(app, name, cloudSide(app), { home, host, title, folder, draft, exact, once });
+  const res = await createLiveWorker(app, name, cloudSide(app), { home, host, title, folder, draft, exact, named, once, sending });
   const body = (await res.json().catch(() => null)) as (LiveWorkerEntry & { host: string; error?: string; message?: string }) | null;
   if (!res.ok || !body) throw refusal(res, body);
   dropLiveWorkersCache(app.did);

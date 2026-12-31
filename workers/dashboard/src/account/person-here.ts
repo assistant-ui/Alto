@@ -4,7 +4,7 @@ import { accountNow, onAccountChanged, onSignIn, personNow, signOutUnderWay, use
 import { committed, META, req, store } from "../platform/storage/db";
 import { deviceStore } from "../platform/storage/device-store";
 import { PERSON_KEY, signInEnded } from "./sign-in/sign-in";
-import { signOutNoted } from "./sign-in/signing-out";
+import { signingOutFor } from "./sign-in/signing-out";
 
 /** Their id; "" for nobody; undefined where this browser never knew. */
 const last = deviceStore<string | undefined>(PERSON_KEY, (kept) => (typeof kept === "string" ? kept : undefined));
@@ -25,7 +25,7 @@ export const personHere = (): string | null | undefined => {
  */
 const mayKeep = (user: string): boolean => {
   const now = accountNow();
-  return now.status === "signed-in" && now.user.id === user && last.read() === user && !signOutUnderWay() && signOutNoted()?.user !== user;
+  return now.status === "signed-in" && now.user.id === user && last.read() === user && !signOutUnderWay() && !signingOutFor(user);
 };
 
 const forgets = new Set<() => void>();

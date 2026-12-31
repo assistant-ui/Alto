@@ -293,8 +293,10 @@ const InboxHost = resource((file: InboxFile) => {
       if (!canWrite(this) || !session) throw new StatewireReject("Only the agent of a thread's session answers in it.", { code: "forbidden" });
       const thread = find(threadId, session);
       checkId(id, "message");
-      if (state.messages.some((m) => m.id === id)) return { id };
       const kept = words(text);
+      const had = state.messages.find((m) => m.id === id);
+      if (had && (had.thread !== thread.id || had.from !== "agent" || had.text !== kept)) throw new StatewireReject("That id is another message's. Send a new one.", { code: "taken" });
+      if (had) return { id };
       if (replyTo !== undefined && !state.messages.some((m) => m.id === replyTo && m.thread === thread.id)) throw new StatewireReject("replyTo names a message of this thread.", { code: "bad-reply-to" });
       add(thread, { id, thread: thread.id, at: Date.now(), from: "agent", by: thread.session!.provider || thread.session!.name, text: kept, ...(replyTo ? { replyTo } : {}) });
       return { id };
@@ -342,7 +344,7 @@ const InboxHost = resource((file: InboxFile) => {
       }),
       reply: tool({
         description: `Answers in one of your threads, up to ${MAX_CHARS} characters: { thread, text, replyTo?: the message you answer, id?: your own id for it, so a retry adds nothing }. Answers its id.`,
-        parameters: { type: "object", properties: { thread: { type: "string" }, text: { type: "string" }, replyTo: { type: "string" }, id: { type: "string" } }, required: ["thread", "text"] },
+        parameters: { type: "object", properties: { thread: { type: "string" }, text: { type: "string" }, replyTo: { type: "string" }, id: { type: "string" } }, required: ["thread", "text"], additionalProperties: false },
         execute: ({ thread, text, replyTo, id }, { caller }) => commands.as(caller).reply(thread, id ?? crypto.randomUUID(), text, replyTo),
       }),
     },

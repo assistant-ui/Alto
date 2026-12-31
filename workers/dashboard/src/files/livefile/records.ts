@@ -13,7 +13,9 @@ import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/l
 import { onPersonHere, onlyPersonHere, personHere, personKnown } from "../../account/person-here";
 import { signingIn } from "../../account/sign-in/sign-in";
 import { tabMemo } from "../../shell/tabs/tab-memo";
+import { getTabPath } from "../../shell/tabs/tabs";
 import { listingCurrent } from "../../runtime/live-workers/cache";
+import { DRIVE_CHANGED } from "../listing/cloud-cache";
 import { cloudTree, WHOLE } from "../listing/cloud-tree";
 
 export interface LiveFile {
@@ -43,8 +45,8 @@ export interface LiveFile {
   /** A draft made without an account (guest.ts): this browser's alone, until somebody signs in here or it is deleted. */
   guest?: true;
   /**
-   * It was one, or began in its page (`unmade`), and is `of`'s now: its pages may keep here what the file doesn't have yet. That
-   * goes as `of` signs out, who is told of it first (account/sign-in/left-in-apps.ts), and once somebody else signs in.
+   * It was one, or began in its page (`unmade`), and is `of`'s now: its pages may keep here what the file doesn't have yet. When
+   * that goes: account/sign-in/left-in-apps.ts forgetUnsent. As `of` signs out they are told of it first.
    */
   drafted?: true;
   /**
@@ -58,6 +60,8 @@ export interface LiveFile {
   folder?: string;
   /** Shown in Files and in the tab; the app's name when missing. */
   title?: string;
+  /** Of a file on this device: a person gave it its title (in New, or a rename), so its app doesn't change it (alto.setTitle). The cloud keeps the same of its files itself. */
+  named?: true;
   /** Its title is its owner's name for it, someone else's: only the cloud's listing changes it (AppPane). */
   theirs?: boolean;
   /** Someone else's (`theirs`) that the cloud no longer lists to the person: its owner put it in Trash, or they are off it. In no list of files until it is listed again (noteListed). */
@@ -78,7 +82,14 @@ export interface LiveFile {
   hash?: string;
 }
 
-const liveFilesMemo = tabMemo("live-files", async () => (await req((await store("readonly", LIVE_FILES)).getAll())) as LiveFile[]);
+const liveFilesMemo = tabMemo("live-files", async () => {
+  const all = (await req((await store("readonly", LIVE_FILES)).getAll())) as LiveFile[];
+  // Once in a page, and before the list is shown: what it changes is read again (tabMemo).
+  const some = () => all.some((g) => g.kind === "local" && !g.actor && (g.title || getTabPath(g.id)));
+  await (unnamed ??= some() ? import("./drop-blank").then((m) => m.unnameBlanks(all)).catch(() => {}) : Promise.resolve());
+  return all;
+});
+let unnamed: Promise<void> | undefined;
 
 export const invalidateLiveFilesCache = liveFilesMemo.invalidate;
 
@@ -87,6 +98,8 @@ export const notifyLiveFilesChanged = liveFilesMemo.notify;
 
 /** Calls `fn` whenever live files or Home change, in any shell tab. */
 export const onLiveFilesChanged = liveFilesMemo.onChange;
+// A change to the person's cloud files, by whoever asked for it: no caller of driveChange tells the lists itself.
+if (typeof window !== "undefined") window.addEventListener(DRIVE_CHANGED, (e) => (e as CustomEvent).detail && notifyLiveFilesChanged());
 
 /** Every live file on this device, whoever's: for what is done to the device. What is shown is listLiveFiles. */
 export const allLiveFiles = liveFilesMemo.get;
@@ -240,6 +253,11 @@ export async function getLiveFile(id: string): Promise<LiveFile | undefined> {
  * read who is signed in. Its owner may be refused so for a moment; the files are told as changed once they are known.
  */
 export async function shownHere(g: LiveFile | undefined): Promise<LiveFile | undefined> {
+  // Its name may be one that goes (drop-blank.ts unnameBlanks).
+  if (g?.title && g.kind === "local") {
+    await allLiveFiles();
+    g = ((await req((await store("readonly", LIVE_FILES)).get(g.id))) as LiveFile | undefined) ?? g;
+  }
   if (!g || (await whose())(g) === "ours") return g;
   if (!personKnown()) await loadAccount();
   let is = await whose();
@@ -275,7 +293,7 @@ export async function findLiveWorkerLiveFile(appId: string, liveWorker: string):
   return (await listLiveFiles()).find((g) => g.app === appId && g.kind === "cloud" && g.actor === liveWorker);
 }
 
-export async function updateLiveFile(id: string, patch: Partial<Pick<LiveFile, "title" | "theirs" | "openedAt" | "hash" | "live" | "spare" | "without">>) {
+export async function updateLiveFile(id: string, patch: Partial<Pick<LiveFile, "title" | "named" | "theirs" | "openedAt" | "hash" | "live" | "spare" | "without">>) {
   // One transaction: a change made between a read and a write of its own (takeSpare) would be undone.
   const files = await store("readwrite", LIVE_FILES);
   const g = (await req(files.get(id))) as LiveFile | undefined;

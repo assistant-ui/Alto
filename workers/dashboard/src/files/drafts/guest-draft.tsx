@@ -11,12 +11,15 @@ import { draftGone, signInFrom } from "./guest-files";
 import { ConfirmDialog } from "../../components/home-sheets";
 import { Icon } from "../../components/icon";
 import { ghostButton } from "../../components/button";
-import { frameNotice } from "../../components/looks";
 
 /** The drafts whose words were closed, on this device: they aren't said again of the same one, only a line over its page stays. */
 const CLOSED = "alto:draft-words-closed";
-/** On a phone: the words over the width with Close beside them, and Sign in below. */
-const noticeLook = `${frameNotice} max-sm:grid! max-sm:grid-cols-[1fr_auto] max-sm:gap-x-1! max-sm:gap-y-0.5! max-sm:rounded-2xl! max-sm:py-2! max-sm:[&>span]:text-pretty`;
+/**
+ * The words as a line of their own before the page, as DraftBar is: they take their room from the page and cover none of
+ * it, so nothing an app shows or offers at its top lies under them. Closing them gives the room back. On a phone: the words
+ * over the width with Close beside them, and Sign in below.
+ */
+const noticeLook = "-order-1 flex-none flex items-center gap-1 min-h-10 py-1 pl-4 pr-1.5 border-b border-line bg-background text-ui leading-ui text-foreground [&>span]:flex-1 [&>span]:min-w-0 [&>span]:text-pretty max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:gap-x-1 max-sm:gap-y-0.5 max-sm:py-2";
 const closedIds = (): string[] => {
   try {
     const kept: unknown = JSON.parse(localStorage.getItem(CLOSED) ?? "[]");
@@ -31,7 +34,7 @@ const LOOK_MS = 10 * 60_000;
 
 /**
  * Over the page of a draft made without an account (lib/guest.ts): how long it lasts, or why it couldn't be made, each with
- * Sign in, which comes back to it; and the question Save asks of it (files/drafts/drafts.ts saveTab). `shown`: its pane is in front, for what floats over its page.
+ * Sign in, which comes back to it; and the question Save asks of it (files/drafts/drafts.ts saveTab). `shown`: its pane is in front, for the look whether a draft left open is still there.
  */
 export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: InstalledApp; liveFile: LiveFile; shown: boolean }) {
   const guest = guestOf(useAccount());
@@ -87,7 +90,8 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
           This draft isn&apos;t kept
         </DraftBar>
       )}
-      {words && shown && (
+      {/* In the layout whichever tab is in front, as the line above. */}
+      {words && (
         <div className={noticeLook} role="status" data-guest-draft={refused ? "refused" : gone ? "gone" : "lasts"}>
           <span>{words}</span>
           {/* Nor would a sign-in stay without cookies. */}

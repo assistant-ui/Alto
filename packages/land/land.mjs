@@ -17,7 +17,7 @@
 //      anything else meant that way with pnpm land --undo "<why>", which each landed commit keeps as an `Undo:` trailer.
 //   4. take this machine's turn for the repository (below), then push what it rebased to main (HEAD moved meanwhile, by
 //      a branch switch or a commit, stops it). Main having moved
-//      meanwhile: fetch, rebase, install, check, look at the files and push again, up to 5 times. The pre-push hook's notes ("pre-push: note: …") are passed on
+//      meanwhile (git says so, or after another refusal a fetch shows it): fetch, rebase, install, check, look at the files and push again, up to 5 times. The pre-push hook's notes ("pre-push: note: …") are passed on
 //   5. say which landed files .github/CODEOWNERS gives to someone else, and to whom (noteOwners); it stops nothing
 // Turns: with many lands on one machine, main moved under each push and five refused pushes ended a land. So the last
 // part, from a fetch of main to the push, is one land at a time for a repository (its origin), first come first
@@ -457,8 +457,14 @@ export async function land({ name, check, landed, argv = process.argv.slice(2), 
     );
   }
 
-  /** Pushes commit `sha` to main: "landed", "moved" (main moved first: try again), or throws. */
-  async function push(sha) {
+  /**
+   * Pushes commit `sha`, rebased onto `base`, to main: "landed", "moved" (main moved first: try again), or throws.
+   * Git says itself when main moved, but only if the push gets that far: a pre-push hook that needs the remote's main
+   * here (TraceHub's) refuses first, in its own words. So after any other failure main is fetched once: with `sha` on
+   * it, the push got there and only its answer was lost (landed, also with somebody else's work on top since); no longer
+   * `base`, it moved, whatever was said; still `base`, the failure is what it says.
+   */
+  async function push(sha, base) {
     step = "push";
     const r = await run("git", ["push", "--porcelain", "origin", `${sha}:refs/heads/main`]);
     if (r.code === 0) {
@@ -467,6 +473,8 @@ export async function land({ name, check, landed, argv = process.argv.slice(2), 
       return "landed";
     }
     if (/\[rejected\].*\((fetch first|non-fast-forward)\)|\[remote rejected\].*(cannot lock|incorrect old value|failed to update ref)/.test(r.out)) return "moved";
+    const now = await fetchMain().catch(() => base);
+    if (now !== base) return (await run("git", ["merge-base", "--is-ancestor", sha, now])).code === 0 ? "landed" : "moved";
     throw new Error(`git push failed:\n${r.out.trim()}`);
   }
 
@@ -516,7 +524,7 @@ export async function land({ name, check, landed, argv = process.argv.slice(2), 
         await stillAt(prepared);
       }
       await lookOver(main, prepared);
-      const result = await push(prepared);
+      const result = await push(prepared, main);
       if (result === "landed") {
         release();
         phase("push", attempt > 1 ? `try ${attempt}` : "");

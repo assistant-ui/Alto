@@ -13,9 +13,10 @@ import { focusFrame, opening } from "../../runtime/sandbox/frame-focus";
 import { leaveFrame } from "../../runtime/sandbox/leave-frame";
 import { followEntry } from "../../files/browser/drive-entry";
 import { grantsToOpen, readPaneRecord } from "../../files/opening/pane-record";
-import { signIn } from "../../account/sign-in/sign-in";
+import { ownJar, signIn } from "../../account/sign-in/sign-in";
 import { isIos } from "../pwa";
 import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
+import { STORAGE_BLOCKED } from "../../../../../packages/protocol/src/storage-blocked";
 import {
   closeTab,
   getTabPath,
@@ -39,12 +40,16 @@ import { listDevApps } from "../../developer/dev-store";
 import type { BlankError } from "../../../../sandbox/src/blank";
 import { isExploreApp } from "../../apps/catalog/public-apps";
 import { STORE_WAIT_MS, giveUpStore, storeRole } from "../../apps/catalog/store-role";
+import { tabFrames } from "./close-ask";
 import { openingPath, ready } from "./opening";
 import { contentShown, frameGone, going, refused, resumeOpen, shown as tellShown, type OpenStages } from "../../platform/telemetry/timing-watch";
 import { PageSkeleton } from "../../components/skeleton-reveal";
 import { getLiveFile, listLiveFiles, notifyLiveFilesChanged, onLiveFilesChanged, updateLiveFile, type LiveFile } from "../../files/livefile/records";
 import { dropCloudTreeCache } from "../../files/listing/cloud-cache";
+import { isBlank } from "../../files/livefile/blank";
+import { dropBlank } from "../../files/livefile/drop-blank";
 import { liveFileTitle } from "../../files/livefile/names";
+import { become } from "../../apps/start/become";
 import { STORE_PATH, startId } from "./tab-ids";
 import { askInsteadOnOpen } from "../../runtime/capabilities/ai-instead";
 import { declaredBy, forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, withFileNetwork, type Grants } from "../../runtime/permissions/permissions";
@@ -155,7 +160,10 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
   const restartAt = useRef<string | undefined>(undefined);
   const route = useRef({ active, side, navigate });
   route.current = { active, side, navigate };
-  const [navigation] = useState(() => tabNavigation(id, location.key, () => route.current));
+  const [navigation] = useState(() => tabNavigation(id, location.key, () => route.current, () => !fileless.current));
+  /** It runs no file yet (blank.ts). */
+  const fileless = useRef(false);
+  fileless.current = !!app && !!liveFile && isBlank(app, liveFile);
   // The mic, the clipboard and the local network go into the frame only once the app has the grant (frameAllowFor in
   // src/runtime/permissions/permissions.ts); alto.voice needs no delegation. The app asks for the clipboard when it needs it; an app
   // that declares the local network is asked about as it opens, before it launches, and not again once dismissed (requestPermission).
@@ -530,9 +538,16 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unlisted]);
 
+  /** A message is over the frame's page, which holds nothing of the person's. */
+  const covered = unread || access === "needs-account" || access === "needs-start";
   // A link opened this file (tabs.ts relaunchTab).
   const runs = useRef(false);
   runs.current = loaded && !error && !access;
+  // What is asked before the person closes this tab (close-ask.ts): a page they wrote in, never one still on its way. Also while
+  // the person is signed out of its file, say: what they wrote since is in the page alone.
+  const written = useRef(false);
+  written.current = loaded && !error && !covered;
+  useEffect(() => tabFrames(id, () => (written.current ? frames() : [])), [id]);
   useEffect(
     () =>
       onRelaunch((tab) => {
@@ -567,7 +582,6 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
   };
 
   // Under a message the frame takes no key or focus.
-  const covered = unread || access === "needs-account" || access === "needs-start";
   useEffect(() => {
     if (frame.current) frame.current.inert = covered;
   }, [covered, generation, loaded]);
@@ -614,12 +628,13 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
   }, [app, grants, fileNetwork]);
 
   useEffect(() => {
-    if (app && loaded) navigation.ownHistory();
-  }, [active, app, loaded, navigation]);
-
-  useEffect(() => {
     navigation.follow(location);
   }, [active, side, app, location, navigate, navigation]);
+
+  // After follow: a page sent to a step has heard by that who owns its history, and doesn't say once more where it was.
+  useEffect(() => {
+    if (app && loaded) navigation.ownHistory();
+  }, [active, app, loaded, navigation]);
 
   // What the header tab shows: name, icon and tooltip. While a queued update activates, the installed
   // app's, by that update's name and icon.
@@ -705,6 +720,8 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
           {errorCode === "service-worker-unavailable" && isIos() && window.location.protocol === "https:" ? <OpenInSafari id={id} live={liveFile?.live} /> : <p>{error}</p>}
           {/* Its publisher can't be reached to check it: the person may make the build that is here their own. */}
           {errorCode === "publisher-unavailable" && app && <ForkButton app={app} />}
+          {/* The browser's setting: once they have allowed it, the same press opens the app. */}
+          {errorCode === STORAGE_BLOCKED && <Button onClick={() => setGeneration((g) => g + 1)}>Try again</Button>}
           {isStore && <StoreInstead onPress={instead} />}
         </div>
       ) : access === "needs-account" && app ? (
@@ -712,7 +729,17 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
         <div className={appMessage} role="status">
           <h2><AppName name={app.name} did={app.bundleId} /></h2>
           <p>{accountNeeded(app)}</p>
-          <Button onClick={() => signIn(`/apps/${startId(app.id)}`)}>{signInLabel}</Button>
+          <Button onClick={() => {
+            // The start page has this tab from now on, as they may come back without an account too.
+            const blank = !!liveFile && isBlank(app, liveFile);
+            if (blank) become(id, startId(app.id), navigate, true);
+            // First: the page goes with the sign-in, and what it hasn't written with it.
+            const gone = blank ? dropBlank(id).catch(() => {}) : undefined;
+            const go = () => signIn(`/apps/${startId(app.id)}`);
+            // Safari's installed app opens the sign-in from the tap alone.
+            if (!gone || ownJar()) return go();
+            void Promise.race([gone, new Promise((late) => setTimeout(late, 1000))]).then(go);
+          }}>{signInLabel}</Button>
         </div>
       ) : access === "needs-start" && app ? (
         <div className={appMessage} role="status">

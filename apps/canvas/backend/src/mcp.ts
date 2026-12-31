@@ -3,7 +3,7 @@ import { tool, type StatewireMcp } from "statewire/mcp";
 import { markOf, mayGo, notDone } from "alto-ui/as-seen";
 import type { McpCommands } from "../../../shared/mcp";
 import { endsOf, middle, turn, type Pt } from "../../shared/geometry";
-import { COLORS, fieldsOf, FILLS, KINDS, SHAPES, type Item, type Patch, type Settings, type State } from "../../shared/board";
+import { COLORS, DEFAULTS, fieldsOf, FILLS, itemOf, KINDS, settle, SHAPES, type Item, type Kind, type Patch, type Settings, type State } from "../../shared/board";
 import type { Commands } from "./host";
 
 /**
@@ -29,6 +29,8 @@ export const ITEM = {
   description: "An item of the board, as board items are described in this server's instructions.",
   properties: { id: { type: "string" }, kind: { type: "string", enum: KINDS } },
   required: ["kind"],
+  // known() refuses another name, in words of its kind.
+  additionalProperties: true,
 } as const;
 
 const HELP = `Every item has id, kind, x and y (its top left corner in board pixels, y growing down), w and h (its size), rot (degrees clockwise about its middle), z (its place in the pile, higher is nearer), and maybe group (items sharing one move together) and lock (true keeps it as it is). By kind:
@@ -46,10 +48,13 @@ export function canvasMcpTools({
   state,
   worked,
   commands,
+  sent,
 }: {
   state: State;
   worked: (caller: StatewireHost.Caller, ids: string[], at?: Pt) => void;
   commands: McpCommands<Commands, "add" | "change" | "remove" | "settings">;
+  /** The list an agent sent, or the command's own refusal: asked for before anything here goes through it. */
+  sent: <T>(caller: StatewireHost.Caller, does: string, list: unknown, what: string) => T[];
 }) {
   /**
    * An agent's change of items' words, or their removal: only over the words it read, each by its rev; one that isn't as it
@@ -61,6 +66,12 @@ export function canvasMcpTools({
       return item && "text" in item && item.text && !mayGo({ text: item.text, rev: markOf(item.text) }, rev, typeof to === "string" ? to : undefined) ? [{ id, rev, text: item.text }] : [];
     });
     if (stale.length) throw new StatewireReject(notDone(...stale.map(({ id, rev, text }) => ({ what: `Item ${id}`, named: rev, now: markOf(text), text }))), { code: "stale" });
+  };
+  /** Refuses another kind than the item's, and a field that items of its kind don't have: it would be left out without a word, and the agent believe it done. */
+  const known = (kind: Kind | undefined, sent: object, done: "added" | "changed") => {
+    if (kind && "kind" in sent && sent.kind !== kind) throw new StatewireReject(`A ${kind} can't be made another kind. Nothing was ${done}. Remove it and add a new item instead.`, { code: "invalid" });
+    const strange = kind && Object.keys(sent).find((key) => key !== "rev" && key !== "kind" && !fieldsOf(kind).includes(key));
+    if (strange) throw new StatewireReject(`A ${kind} has no ${strange}. Nothing was ${done}. Its fields are ${fieldsOf(kind).join(", ")}.`, { code: "invalid" });
   };
   return {
     list: tool({
@@ -76,34 +87,44 @@ export function canvasMcpTools({
       execute: ({ ids }) => ({ items: state.items.filter((i) => (ids as string[]).includes(i.id)).map(withRev) }),
     }),
     add: tool({
-      description: "Puts items on the board. Each needs its kind; the rest is filled in when left out: an id, a place at the board's middle, a usual size and look, and the top of the pile. To join two items, add a line with from and to as their ids. Answers the ids, in order, and as revs, by id, the rev of each with words, which change and remove ask for.",
-      parameters: { type: "object", properties: { items: { type: "array", items: ITEM } }, required: ["items"] },
+      description: "Puts items on the board. Each needs its kind; the rest is filled in when left out: an id, a place at the board's middle, a usual size and look, and the top of the pile. To join two items, add a line with from and to as their ids. Answers the ids added or already there as sent, in order, and revs by id for their words, which change and remove ask for. If a different item, there or among yours, has an id you sent, yours and any lines you sent with that id as from or to are left out. kept lists all the ids left out. Read the existing item with get before adding yours under a new id.",
+      parameters: { type: "object", properties: { items: { type: "array", items: ITEM } }, required: ["items"], additionalProperties: false },
       execute: async ({ items }, { caller }) => {
-        const named = (Array.isArray(items) ? items : []).map((item) => ({ ...(item as object), id: (item as { id?: string } | null)?.id ?? crypto.randomUUID() }));
-        const done = commands.as(caller).add(named as Item[]);
-        // Of the words it sent alone: under an id that was there already, others may stand, which it hasn't read.
-        const revs = Object.fromEntries((named as { id: string; text?: unknown }[]).flatMap(({ id, text }) => (typeof text === "string" && text && state.items.some((i) => i.id === id && "text" in i && i.text === text) ? [[id, markOf(text)]] : [])));
+        const named = sent(caller, "add to it", items, "the items").map((item) => ({ ...(item as object), id: (item as { id?: string } | null)?.id ?? crypto.randomUUID() })) as Item[];
+        const first = new Map(state.items.map((i) => [i.id, i]));
+        const taken = new Set<string>();
+        for (const item of named) {
+          known(KINDS.find((kind) => kind === item.kind), item, "added");
+          // Compare as the board keeps it. The page fits the height to the words and the board gives it a place in the pile.
+          const there = first.get(item.id);
+          if (!there) first.set(item.id, item);
+          else if (JSON.stringify(itemOf({ ...item, h: item.h ?? there.h, z: item.z ?? there.z })) !== JSON.stringify(itemOf(there))) taken.add(item.id);
+        }
+        const kept: string[] = [];
+        const adding: Item[] = [];
+        for (const item of named) {
+          const blocked = item.kind === "line" && ((item.from && taken.has(item.from)) || (item.to && taken.has(item.to)));
+          if (taken.has(item.id) || blocked) kept.push(item.id);
+          else adding.push(item);
+        }
+        const done = commands.as(caller).add(adding);
+        const revs = Object.fromEntries(adding.flatMap((item) => "text" in item && item.text && state.items.some((i) => i.id === item.id && "text" in i && i.text === item.text) ? [[item.id, markOf(item.text)]] : []));
         await done;
-        const ids = named.map((i) => i.id);
+        const ids = adding.map((i) => i.id);
         worked(caller, ids);
-        return { ids, revs };
+        return { ids, revs, ...(kept.length && { kept }) };
       },
     }),
     change: tool({
       description: "Changes items: { changes: [{ id, x, y }, { id, rev, text }] }, each change an item's id and the fields to change, as list shows them. One with text needs rev, the one list, get, add or change answered for the item: where somebody has changed its words since, the whole call is refused, with what they say now. null takes group, lock, from or to away. A change for an item that is gone does nothing. Answers the ids changed, and the new revs of those rewritten, by id.",
-      parameters: { type: "object", properties: { changes: { type: "array", items: { type: "object", description: "The item's id, and the fields to change: any that list shows of it.", properties: { id: { type: "string" }, x: { type: "number" }, y: { type: "number" }, text: { type: "string", description: "Its new words. Send rev with them." }, rev: { type: "string", description: "The item's, as you read it." } }, required: ["id"] } } }, required: ["changes"] },
+      parameters: { type: "object", properties: { changes: { type: "array", items: { type: "object", description: "The item's id, and the fields to change: any that list shows of it.", properties: { id: { type: "string" }, x: { type: "number" }, y: { type: "number" }, text: { type: "string", description: "Its new words. Send rev with them." }, rev: { type: "string", description: "The item's, as you read it." } }, required: ["id"], additionalProperties: true } } }, required: ["changes"], additionalProperties: false },
       annotations: { idempotentHint: true },
       execute: async ({ changes }, { caller }) => {
-        const all = (Array.isArray(changes) ? changes : []) as (Patch & { rev?: unknown })[];
-        // Unknown ones would be left out without a word, and the agent believe them done.
-        for (const c of all) {
-          const kind = c && state.items.find((i) => i.id === c.id)?.kind;
-          const strange = kind && Object.keys(c).find((key) => key !== "rev" && key !== "kind" && !fieldsOf(kind).includes(key));
-          if (strange) throw new StatewireReject(`A ${kind} has no ${strange}. Nothing was changed. Its fields are ${fieldsOf(kind).join(", ")}.`, { code: "invalid" });
-        }
+        const all = sent<Patch & { rev?: unknown }>(caller, "change it", changes, "the changes");
+        for (const c of all) known(c && state.items.find((i) => i.id === c.id)?.kind, c, "changed");
         const rewritten = all.filter((c) => c && "text" in c);
         asRead(rewritten);
-        const done = commands.as(caller).change(Array.isArray(changes) ? all.map((c) => (c && typeof c === "object" ? (({ rev: _, ...patch }) => patch as Patch)(c) : c)) : (changes as Patch[]));
+        const done = commands.as(caller).change(all.map((c) => (c && typeof c === "object" ? (({ rev: _, ...patch }) => patch as Patch)(c) : c)));
         // Before anything is waited for: another call may change them.
         const revs = Object.fromEntries(rewritten.flatMap(({ id, text }) => state.items.flatMap((i) => (i.id === id && "text" in i && typeof i.text === "string" && i.text === text ? [[id, markOf(i.text)]] : []))));
         const made = await done;
@@ -113,19 +134,22 @@ export function canvasMcpTools({
     }),
     remove: tool({
       description: "Takes items off the board, by their ids. They are gone for everyone on it. revs: for each item with words, by its id, the rev list, get, add or change answered for it. Where somebody has changed the words of one since, the whole call is refused, with what it says now.",
-      parameters: { type: "object", properties: { ids: { type: "array", items: { type: "string" } }, revs: { type: "object" } }, required: ["ids"] },
+      parameters: { type: "object", properties: { ids: { type: "array", items: { type: "string" } }, revs: { type: "object", additionalProperties: { type: "string" } } }, required: ["ids"], additionalProperties: false },
       annotations: { destructiveHint: true, idempotentHint: true },
-      execute: async ({ ids, revs }, { caller }) => {
-        asRead((Array.isArray(ids) ? ids : []).map((id) => ({ id: id as string, rev: (revs as Record<string, unknown> | undefined)?.[id as string] })));
-        const at = Array.isArray(ids) ? tipOf(ids, state.items) : undefined;
-        const removed = await commands.as(caller).remove(ids as string[]);
+      execute: async ({ ids: list, revs }, { caller }) => {
+        const ids = sent<string>(caller, "remove from it", list, "the ids");
+        asRead(ids.map((id) => ({ id, rev: (revs as Record<string, unknown> | undefined)?.[id] })));
+        const at = tipOf(ids, state.items);
+        // The lines joined to them let go, at once with it: nothing is waited for between what was read and the remove.
+        const { change } = settle({ remove: ids }, state.items, new Map(state.items.map((i) => [i.id, i])));
+        const [removed] = await Promise.all([commands.as(caller).remove(ids), change && commands.as(caller).change(change)]);
         worked(caller, [], at);
         return removed;
       },
     }),
     settings: tool({
       description: "The board's settings, after changing those sent: bg (plain, dots, grid, lines), grid (its step), snap, guides, and what new items start as (penColor, penSize, markerColor, markerSize, fill, stroke, strokeSize, noteFill, textSize, font, lineColor, lineRoute, lineEnd). With none sent it only reads them.",
-      parameters: { type: "object", properties: {} },
+      parameters: { type: "object", properties: Object.fromEntries(Object.keys(DEFAULTS).map((name) => [name, {}])), additionalProperties: false },
       annotations: { idempotentHint: true },
       execute: (patch, { caller }) => commands.as(caller).settings(patch as Partial<Settings>),
     }),

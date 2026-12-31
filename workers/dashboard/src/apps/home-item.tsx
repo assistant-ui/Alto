@@ -3,7 +3,7 @@ import { onAppsChanged } from "./records/store";
 import type { AppSummary } from "./records/model";
 import { appOnHome } from "../shell/home/actions";
 import { getHomeLayout } from "../shell/home/layout";
-import { neverOnHome, slotKeys } from "./catalog/public-apps";
+import { neverOnHome, slotOf } from "./catalog/public-apps";
 import { failed, say } from "../shell/panels/say";
 import { shownName } from "../../../../packages/protocol/src/shown-name";
 import { MenuItem } from "../components/menu";
@@ -25,9 +25,9 @@ export function useOnHome(): (app: AppSummary) => { on: boolean; label: string; 
     };
   }, []);
   return (app) => {
-    const slot = slotKeys([app]).get(app.id);
     if (app.brought || neverOnHome(app)) return null;
     if (!hidden) return undefined;
+    const slot = slotOf(app.bundleId);
     const on = !hidden.some((key) => key === app.id || key === slot);
     const name = shownName(app.name, app.bundleId);
     return {

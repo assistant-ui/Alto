@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { commitFirst, composing, escapes } from 'alto-ui/keys';
 import { DocBlockHandle } from './doc-block-handle';
 import { DocSelectionToolbar, type DocTextFormat } from './doc-selection-toolbar';
@@ -135,8 +135,9 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
   const elements = useRef(new Map<string, HTMLElement>());
   const focusNext = useRef<{ id: string; at: 'start' | 'end' } | null>(null);
 
-  /* After a block is added, removed or retyped, the caret goes where the edit left it. */
-  useEffect(() => {
+  /* After a block is added, removed or retyped, the caret goes where the edit left it: in the same draw, as an effect still
+     waiting from the draw before would look for it too early. */
+  useLayoutEffect(() => {
     const next = focusNext.current;
     if (!next) return;
     focusNext.current = null;

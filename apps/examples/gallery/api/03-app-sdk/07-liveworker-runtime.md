@@ -48,6 +48,7 @@ On Alto Cloud a method that throws can send its error message to the page as `40
 | A member’s request or method call | `user` is their ID in this app. `role` is `"owner"`, `"editor"` or `"viewer"`. `roles` is the role list. |
 | A CLI or agent | Check the member role as usual. You may see `via: "cli"` or `via: "mcp"`. A relayed agent session can have `session.id`. A client’s own display name proves nothing about the person. |
 | A WebSocket message | The role of the person who opened it. Accept the socket in `fetch`. The host closes affected sockets with code `4403` on a role change or loss of access, and with `4401` once the token a socket was opened with has run out, about every 10 minutes for a page. Connect again when a socket closes. |
+| A page that only shows the file (a card in Library, a preview, `alto.embedFile`) | `"viewer"`, whatever the person’s role in the file. A connection or another file can only be read from such a request (`GET`, `HEAD`): anything else is refused. Don’t list the person as present or mark anything as read or opened from it. |
 | Another file | `via: "file"` and `from.file` identify the calling file. Check the role in the destination. |
 | A signed URL or an anonymous Git request | `signed: true` or `web: true` with empty `roles`. No member identity. Restrict the routes you serve. |
 | A scheduled job | The file owner’s role and `scheduled` with the job ID. No interactive request. |
@@ -77,7 +78,7 @@ A former author can still have a name here after losing access. Use the caller�
 
 ## Records and startup
 
-`this.ctx.storage.sql.exec(query, ...values)` runs SQLite statements. Bind values with `?`. Read a cursor with `.one()` for exactly one row or `.toArray()` for a list. For small settings use the synchronous `this.ctx.storage.kv.get(key)`, `put(key, value)` and `delete(key)`. The host can recreate the JavaScript object between requests.
+`this.ctx.storage.sql.exec(query, ...values)` runs SQLite statements. Bind values with `?`. Read a cursor with `.one()` for exactly one row or `.toArray()` for a list. For small settings use the synchronous `this.ctx.storage.kv.get(key)`, `put(key, value)` and `delete(key)`. The host can recreate the JavaScript object between requests. Alto Cloud stops a backend that nobody uses, its `setTimeout` and `setInterval` timers with it: often at once, after about ten to twenty minutes at the latest. It can take half an hour while work given to `this.ctx.waitUntil()` isn’t done, and after `fetch` gave an answer whose `content-length` is over 1 MB, or one without that header that isn’t JSON (such as `new Response("ok")`): Alto can’t see when such an answer has been sent. To run something later, use [`schedule()`](#scheduled-work).
 
 Alto Cloud allows 256 MiB for the file’s SQLite database, including key-value data. Writes that would grow it past that limit fail (`507 storage-full` if uncaught). Keep large attachments in [blob storage](#attachments).
 
@@ -245,7 +246,7 @@ A timeout can follow a successful write. Send a unique operation ID and have the
 
 **Both require the owner to [open the file to the web](#/backends/public-requests) on Alto Cloud.** Without approval, asking for a URL can throw `not-allowed`. Closing access or moving the file to Trash invalidates both kinds of URL for good.
 
-- `await this.env.alto.webhookUrl()` returns a URL for server-to-server POSTs. Verify the provider’s signature in `onWebhook(request)` before acting. The cloud limits the body to 1 MiB. Return a `Response`. The sender gets the status, content type and first 2,000 characters of text. Custom reply headers don’t pass through.
+- `await this.env.alto.webhookUrl()` returns a URL for server-to-server POSTs. Verify the provider’s signature in `onWebhook(request)` before acting. On Alto Cloud, the handler gets the query the sender used, in `request.url`. The cloud limits the body to 1 MiB. Return a `Response`. The sender gets the status, content type and first 2,000 characters of text. Custom reply headers don’t pass through. A delivery that an update or restart cuts off midway isn’t run again: the sender gets a 503. Not every sender tries again (GitHub doesn’t by itself), so read what you may have missed from the service when it matters.
 - `await this.env.alto.signUrl("/album.pdf", { ttlSeconds: 300 })` returns a URL for a program, such as curl, a package manager or another server, to GET or HEAD that path. **On Alto Cloud it doesn’t work in a browser.** Opening it shows Alto’s own page, and a page’s `fetch` is refused. Use a path without a query or fragment. The lifetime is 1–3,600 seconds, 900 by default. A file without an address or a host without support can return `undefined`.
 
 **For a person’s download,** add a button to your app and run this on the page when they press it. This works with the file’s regular access controls, even if it’s closed to the web.

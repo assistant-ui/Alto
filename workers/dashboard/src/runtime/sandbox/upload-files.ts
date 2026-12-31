@@ -13,12 +13,10 @@ import { addedByPerson } from "../permissions/first-open";
 import { classesOf } from "../../files/picker/picker";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
 import { driveChange, dropCloudTreeCache } from "../../files/listing/cloud-cache";
+import { notifyLiveFilesChanged } from "../../files/livefile/records";
 import { discardByDid } from "../live-workers/calls";
+import type { UploadAsk } from "./upload-ask";
 import { keptForm, wholeCharacters } from "../../../../../packages/protocol/src/file-names";
-
-/** What Library asks about one on its way by the id it gave it, before that. `uploads` in alto.files.all() says this shell has it. */
-export const UPLOADING = "uploading:";
-export const STOP_UPLOAD = "stop-upload:";
 
 const MARKDOWN = { did: "did:web:alto-os.com:apps:markdown", name: "Markdown" };
 const PREVIEW = { did: "did:web:alto-os.com:apps:preview", name: "Preview" };
@@ -97,10 +95,10 @@ async function sendParts(to: Filling, name: string, file: File, onShare: (share:
 /** The file's own no, not a host that is off for a moment. */
 const isFinal = (status: unknown) => typeof status === "number" && (status < 500 || status === 507);
 /** Once more, a few times, after a failure that may pass. */
-async function again(work: () => Promise<void>, signal?: AbortSignal): Promise<void> {
+async function again(work: () => Promise<unknown>, signal?: AbortSignal): Promise<void> {
   for (let tries = 0; ; tries++) {
     try {
-      return await work();
+      return void (await work());
     } catch (e) {
       if (signal?.aborted || tries === 3 || (e instanceof CloudError && isFinal(e.details.status))) throw e;
       await new Promise((done) => setTimeout(done, 500 * 2 ** tries));
@@ -124,18 +122,6 @@ const going = new Map<string, { share: number; stop: AbortController }>();
 /** How much of one is there, 0 to 1. */
 export const uploadShare = (id: string): { share: number } => ({ share: going.get(id)?.share ?? 0 });
 export const stopUpload = (id: string): void => going.get(id)?.stop.abort();
-
-/** Library's ask: a file of the person's, and where it goes. */
-export interface UploadAsk {
-  upload: string;
-  file: File;
-  host: string;
-  folder: string;
-}
-export const isUpload = (key: unknown): key is UploadAsk => {
-  const k = key as Partial<UploadAsk> | null;
-  return typeof k === "object" && !!k && typeof k.upload === "string" && k.file instanceof File && typeof k.host === "string" && typeof k.folder === "string";
-};
 
 /** Makes the file, and answers its key in alto.files.all(). */
 export async function uploadFile({ upload, file, host, folder }: UploadAsk): Promise<{ key: string }> {
@@ -168,6 +154,8 @@ export async function uploadFile({ upload, file, host, folder }: UploadAsk): Pro
       }
       throw stop.signal.aborted ? new CloudError("cancelled", "Stopped.") : e;
     }
+    // In the cloud, its save said so (driveChange).
+    if (!inCloud) notifyLiveFilesChanged();
     return { key: id };
   } finally {
     going.delete(upload);

@@ -33,6 +33,8 @@ export interface RelayDelivery {
   headers: [string, string][];
   /** The body's bytes. */
   body: Uint8Array;
+  /** The query the sender used ('' or '?…'), to put on the URL of the request handed to onWebhook. */
+  search?: string;
   /** Its last try: keepMs runs out before another. A throw now drops it. */
   last?: boolean;
 }
@@ -63,7 +65,7 @@ export function relayClient(options: {
     const res = await call(`${relay.pull}?wait=${waitS}`, { signal });
     if (res.status === 410) throw new RelayExpired("The relay expired: nobody pulled it for 30 days.");
     if (!res.ok) throw new Error(`The relay answered ${res.status}.`);
-    const { deliveries } = (await res.json()) as { deliveries: { seq: number; at: number; headers: [string, string][]; body: string; last?: boolean }[] };
+    const { deliveries } = (await res.json()) as { deliveries: { seq: number; at: number; headers: [string, string][]; body: string; search?: string; last?: boolean }[] };
     let handled = 0;
     /** Handled or dropped: acknowledged by seq, never by a range, which would take the ones put aside too. */
     const seqs: number[] = [];
@@ -75,7 +77,7 @@ export function relayClient(options: {
     };
     try {
       for (const d of deliveries) {
-        const delivery: RelayDelivery = { seq: d.seq, at: d.at, headers: d.headers, body: fromBase64(d.body), ...(d.last && { last: true }) };
+        const delivery: RelayDelivery = { seq: d.seq, at: d.at, headers: d.headers, body: fromBase64(d.body), search: d.search ?? "", ...(d.last && { last: true }) };
         try {
           await onDelivery(delivery);
           handled++;

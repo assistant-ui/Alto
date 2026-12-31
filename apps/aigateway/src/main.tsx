@@ -7,7 +7,8 @@ import { alto, type LiveWorker } from "@alto-os/sdk";
 import { AppName } from "alto-ui/app-name";
 import { errorText } from "alto-ui/error-text";
 import { Button, confirm, Input } from "alto-ui";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Notice } from "alto-ui/kit/notice";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import type { SavedKey, Usage } from "../backend/src/index";
 import { PROVIDERS, standIn, type Provider } from "../shared/providers";
@@ -42,7 +43,7 @@ function ProviderKeys({ provider, keys, onChange }: { provider: Provider; /** Ev
   const save = (e: FormEvent) => {
     e.preventDefault();
     const key = draft.trim();
-    if (key) void onChange(() => worker!.call<SavedKey[]>("setKey", provider, key)).then((ok) => ok && setDraft(""));
+    if (key) void onChange(() => worker!.call<SavedKey[]>("setKey", provider, key)).then((ok) => ok && setDraft((now) => (now === draft ? "" : now)));
   };
   return (
     <div className="border-b py-1.5">
@@ -91,36 +92,51 @@ function ProviderKeys({ provider, keys, onChange }: { provider: Provider; /** Ev
 
 let worker: LiveWorker | undefined;
 
+function read<T>(reads: { current: number }, method: string, set: (answer: T) => void, say: (problem?: string) => void) {
+  const n = ++reads.current;
+  void worker!.call<T>(method).then((answer) => n === reads.current && (set(answer), say()), (e: unknown) => n === reads.current && say(errorText(e)));
+}
+
 function Gateway() {
+  /** None until they are first read. */
   const [keys, setKeys] = useState<SavedKey[]>();
-  const [usage, setUsage] = useState<Usage[]>([]);
+  /** None until the counts are first read. */
+  const [counted, setCounted] = useState<Usage[]>();
+  const usage = counted ?? [];
+  /** Why a key wasn't saved or removed. */
   const [problem, setProblem] = useState<string>();
-  const load = useCallback(async () => {
-    try {
-      const [k, u] = await Promise.all([worker!.call<SavedKey[]>("keys"), worker!.call<Usage[]>("usage")]);
-      setKeys(k);
-      setUsage(u);
-      setProblem(undefined);
-    } catch (e) {
-      setProblem(errorText(e));
-    }
+  /** Why the keys couldn't be read, until they are. */
+  const [unread, setUnread] = useState<string>();
+  /** Why the calls couldn't be read, until they are. */
+  const [uncounted, setUncounted] = useState<string>();
+  /** The latest read of each: an earlier one answering late is dropped. A save or removal answers with the keys or reads them again. */
+  const keyReads = useRef(0);
+  const usageReads = useRef(0);
+  const load = useCallback(() => {
+    read<SavedKey[]>(keyReads, "keys", (now) => (setKeys(now), setProblem(undefined)), setUnread);
+    read(usageReads, "usage", setCounted, setUncounted);
   }, []);
   // Read again when the person comes back: calls meanwhile rest keys and wake them.
   useEffect(() => {
-    void load();
+    load();
     window.addEventListener("focus", load);
     return () => window.removeEventListener("focus", load);
   }, [load]);
   const change = async (work: () => Promise<SavedKey[]>) => {
     try {
       setKeys(await work());
+      keyReads.current++;
       setProblem(undefined);
+      setUnread(undefined);
       return true;
     } catch (e) {
       setProblem(errorText(e));
+      // The change may have reached the file even if its answer never came back.
+      read(keyReads, "keys", setKeys, setUnread);
       return false;
     }
   };
+  const again = { label: "Try again", run: load };
   const today = new Date().toISOString().slice(0, 10);
   return (
     <>
@@ -130,17 +146,20 @@ function Gateway() {
         for, or for a model AI Gateway can't match to a provider, Alto asks you before that first one answers instead. Change your answer in Alto Settings, under App permissions. With several keys for a provider, calls
         stay on one, and move to the next when it is refused or rate limited.
       </p>
-      {(Object.keys(PROVIDERS) as Provider[]).map((p) => (
-        <ProviderKeys key={p} provider={p} keys={keys ?? []} onChange={change} />
+      {keys && (Object.keys(PROVIDERS) as Provider[]).map((p) => (
+        <ProviderKeys key={p} provider={p} keys={keys} onChange={change} />
       ))}
+      {unread && <Notice tone="problem" title="Couldn't read your keys" action={again}>{unread}</Notice>}
       {problem && <p className="py-2 text-meta text-destructive">{problem}</p>}
       <h2 className="pt-6 pb-2 text-title">Calls, last 30 days</h2>
+      {uncounted && <Notice tone="problem" title="Couldn't read the calls" action={again}>{uncounted}</Notice>}
+      {usage.length > 0 && <p className="pb-2 text-meta text-muted-foreground">Each day starts at midnight UTC, {clock(Date.parse(today))} here.</p>}
       {usage.length === 0 ? (
-        <p className="py-2 text-muted-foreground">No app has called through AI Gateway yet.</p>
+        counted && <p className="py-2 text-muted-foreground">No app has called through AI Gateway yet.</p>
       ) : (
         usage.map((u) => (
           <div key={`${u.day} ${u.app}`} className="flex items-baseline gap-2 border-b py-2 text-meta">
-            <span className="w-24 shrink-0 text-muted-foreground">{u.day === today ? "Today" : u.day}</span>
+            <span className="w-24 shrink-0 text-muted-foreground">{u.day === today ? "Today (UTC)" : u.day}</span>
             <span className="min-w-0 flex-1 truncate" title={u.app}>
               {appLabel(u.app)}
             </span>

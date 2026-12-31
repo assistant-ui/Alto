@@ -20,8 +20,10 @@ import { useOnce } from "alto-ui/once";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type StatewireClient } from "statewire";
+import { cut } from "../../../packages/protocol/src/cut";
+import { typedName } from "../../shared/typed-name";
 import type { Commands } from "../backend/src/host";
-import { LIMITS, type Message, type State, type Thread } from "../shared/community";
+import { LIMITS, NEW_NAME, type Message, type State, type Thread } from "../shared/community";
 import { useAgents } from "./agents";
 import { Bar, ChannelStart, ThreadHead, ThreadPanel, ThreadStart } from "./bar";
 import { downloadCopy, importCopy } from "./copy";
@@ -32,10 +34,10 @@ import { ForumView } from "./forum";
 import type { Documents } from "./history";
 import { MemberList, rankOf } from "./members";
 import { optimistic, setOptimisticSelf } from "./optimistic";
-import { clock, drawn, saw, version } from "./saw";
+import { clock, drawn, now, saw, version } from "./saw";
 import { ChannelList, CommunityMenu } from "./sidebar";
 import { StreamView } from "./stream";
-import { keepDrafts, openDrafts, unsent } from "./unsent";
+import { keepDrafts, openDrafts, unsent, type Answered } from "./unsent";
 import { useMentions } from "./use-mentions";
 import { useSend } from "./use-send";
 
@@ -67,7 +69,7 @@ function LiveCommunity({ worker }: { worker: LiveWorker }) {
     );
     return () => void (on = false);
   }, [connection.degraded, connection.status, worker]);
-  if (gone) return <Out />;
+  if (gone) return <Out threads={state?.threads ?? []} />;
   if (!state) return <Waiting connection={connection} worker={worker} what="community" />;
   return <CommunityPage worker={worker} state={state} send={commands as unknown as Send} outbox={outbox} documents={documents} me={me} canEdit={canEdit} connection={connection} live={live} />;
 }
@@ -81,6 +83,9 @@ const lastShown = () => {
     return undefined;
   }
 };
+
+/** How long after a community was made it still takes its file's name: its first open. */
+const STARTS_MS = 60_000;
 
 function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, connection, live }: { worker: LiveWorker; state: State; send: Send; outbox: StatewireClient.Outbox; documents?: Documents; me?: string; canEdit: boolean; connection: Connection; live: boolean }) {
   drawn(state);
@@ -111,11 +116,11 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
 
   const problem = (e: unknown) => setToasts([{ id: Date.now(), text: errorText(e), problem: true }]);
   /** As `run`, for the open dialog. Refused as somebody changed it since, it stays with what was typed, and saves over that the next time. */
-  const save = (work: Promise<unknown>) =>
+  const save = (work: Promise<unknown>, from = base.current) =>
     work.then(
       () => true,
       (e: unknown) => {
-        if (refusedAs(e) === "changed") base.current.v = version();
+        if (refusedAs(e) === "changed") from.v = version();
         problem(e);
         return false;
       },
@@ -129,6 +134,12 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
   const mentions = (me ? state.mentions[me] : Object.values(state.mentions)[0]) ?? [];
   // The community's name is the file's, set at each open. Only the name: Alto keeps it as what the file is called.
   useEffect(() => void alto.setTitle(state.community.name).catch(() => {}), [state.community.name]);
+  // One made just now (its first open made it) starts with the name its file was given in New. After that the two go their own ways.
+  useEffect(() => {
+    if (!me || rank !== "owner" || state.community.name !== NEW_NAME || now() - state.community.at > STARTS_MS) return;
+    const seen = saw();
+    void typedName(worker.id).then((name) => (name ? send.communityEdit({ name: cut(name, LIMITS.communityName) }, seen) : undefined)).catch(() => {});
+  }, [me, rank]);
   // The unread mentions, on Alto's tab; none once this view goes (removed from the community).
   useEffect(() => {
     alto.setBadge(mentions.length);
@@ -154,7 +165,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
   /** What a dialog adds, by the dialog: once however often it is tried, and never later, when the dialog may be gone. */
   const sendOnce = useOnce(outbox);
   // What went wrong before is over once it is tried again.
-  const once: typeof sendOnce = (key, send) => (setToasts([]), sendOnce(key, send));
+  const once: typeof sendOnce = (key, send, how) => (setToasts([]), sendOnce(key, send, how));
   const { pending, returned, lost, uploads, hasUnsent, post, sendMessage, arrived, keepLost, dismissLost } = useSend({
     worker,
     state,
@@ -250,7 +261,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
     onAttach: (files: File[]) => uploads.add(id, files),
     onRetryUpload: (u: Parameters<typeof uploads.retry>[0]) => (setToasts([]), void uploads.retry(u)),
     onRemoveUpload: uploads.remove,
-    onSend: (text: string, replyTo?: string) => sendMessage(channel!.id, id, text, replyTo),
+    onSend: (text: string, replyTo?: Answered) => sendMessage(channel!.id, id, text, replyTo),
     onArrived: arrived,
     onRetry: post,
     onEdit: (m: Message, text: string, at?: number) => run(send.edit(m.id, text, saw(at))),
@@ -399,10 +410,11 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
         run={run}
         problem={problem}
         deletePost={deletePost}
-        onCloseEditing={() => setEditing(undefined)}
+        onLost={keepLost}
+        onCloseEditing={() => setEditing((now) => (now === editing ? undefined : now))}
         onCloseDeleting={() => setDeleting(undefined)}
-        onOpenChannel={(id) => openChannel(id)}
-        onOpenThread={openThread}
+        onOpenChannel={(id) => base.current.of === editing && openChannel(id)}
+        onOpenThread={(id) => base.current.of === editing && openThread(id)}
       />
       <Toasts connection={connection} canEdit={canEdit} toasts={[...lost, ...toasts, ...mentionToasts]} onClose={(id) => (dismissLost(id), setToasts((all) => all.filter((t) => t.id !== id)), dismissMention(id))} />
     </Stopped>
@@ -416,8 +428,8 @@ const NONE = new Set<string>();
 const after = (list: { id: string }[], moved: { id: string }, index: number) => ({ after: index > 0 ? list.filter((t) => t.id !== moved.id).slice(0, index).at(-1)?.id ?? null : null });
 
 /** For someone who was removed: only that, and what they wrote on this page and hadn't sent, to take with them. */
-function Out() {
-  const [words] = useState(() => unsent.all());
+function Out({ threads }: { threads: Thread[] }) {
+  const [words] = useState(() => unsent.all((id) => threads.some((t) => t.id === id)));
   if (!words.length) return <Alone>You were removed from this community.</Alone>;
   return (
     <div className="alone">

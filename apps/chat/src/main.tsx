@@ -10,9 +10,10 @@ import { Add01Icon, AiMagicIcon, ArchiveIcon, ArchiveArrowUpIcon, AtIcon, ArrowD
 import { alto, CloudError, LiveWorker, type AssistantContext, type EmbeddedSelection } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AppName } from "alto-ui/app-name";
+import { byDay } from "alto-ui/by-day";
 import { commitFirst, composing } from "alto-ui/keys";
 import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
-import { keep, kept } from "alto-ui/kept";
+import { change, keep, kept } from "alto-ui/kept";
 import { onPageBack } from "alto-ui/on-page-away";
 import { ownKept, type Follow } from "alto-ui/own-kept";
 import { ownPicture } from "alto-ui/own-picture";
@@ -22,6 +23,7 @@ import { ClaudeLogo, OpenaiLogo } from "alto-ui/kit/logos";
 import { Panels, usePanels } from "alto-ui/kit/panels";
 import { Float, menuKey, useAt } from "alto-ui/kit/sign-menu";
 import { useCanWrite } from "alto-ui/live";
+import { saveName } from "alto-ui/save-name";
 import { useFoot } from "alto-ui/use-foot";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -29,12 +31,13 @@ import { useStatewire, type Statewire, type StatewireClient } from "statewire";
 import { leaves, look, mine, mineIs } from "./mine";
 import { keptOver } from "./over-restart";
 import { useDictation } from "./dictation";
+import type { MayRestart } from "alto-ui/dictate";
 import { isIdea, someIdeas, type Idea } from "./ideas";
 import { useGateway } from "./gateway";
 import { addKey, askForKey, KEYS_PAGE, useKeyNeeded } from "./key";
 import { askable, chatModel, CLAUDE_MODELS, DEFAULT_CHAT_MODEL, GPT_MODELS } from "./models";
 import type { OldMessage } from "../../../workers/dashboard/src/lib/chats.ts";
-import { byDay, marked, MAX_TITLE, type Attached, type Head, type Linked, type Listed, type Made, type Message, type Part, type State, type Stop, sameFavorite } from "../shared/chat";
+import { marked, MAX_TITLE, type Attached, type Head, type Linked, type Listed, type Made, type Message, type Part, type State, type Stop, sameFavorite } from "../shared/chat";
 import type { Commands } from "../backend/src/host";
 import type { Place } from "./pick";
 import { markOf } from "alto-ui/as-seen";
@@ -122,13 +125,21 @@ interface Held {
   rev: number;
   failed?: string;
 }
-/** What is written and not sent, and what it links to: the person's own, as others may use this browser too (start). */
-/** How the page on screen follows it. */
+/** How the page on screen follows what is kept for the person (mine.ts), once it is there to. */
 const following: Follow = { left: () => {}, known: () => {} };
 /** A message the account hasn't said it has: the box it was sent from, where it goes, and its words, with what they link to, while they aren't back in that box. */
 type Unsent = { id: string; box: string; chat: string; text?: string; links?: Named[] };
 const unsent = () => mine.kept<Unsent[]>("unsent") ?? [];
-const note = (id: string, now?: Unsent) => mine.keep("unsent", [...unsent().filter((m) => m.id !== id), ...(now ? [now] : [])], "now");
+// Other windows note theirs in the same list.
+const note = (id: string, now?: Unsent) =>
+  mine.change<Unsent[]>(
+    "unsent",
+    (was = []) => {
+      const all = [...was.filter((m) => m.id !== id), ...(now ? [now] : [])];
+      return all.length ? all : undefined;
+    },
+    "now",
+  );
 /** An answer being written, by this page or another here. */
 interface Run {
   stop(): void;
@@ -210,16 +221,19 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     // The names come with the tools, of one tab: what else is known of the front may be a moment ahead or behind.
     return { id, ...(offer?.tools.length && { file: { key: offer.key, names: JSON.stringify({ app: offer.app, ...(offer.file !== undefined && { file: offer.file }) }), tools: offer.tools, call: offer.begin(chat, { worked: workedInFiles(held[chat]?.messages ?? []), message: id }).call } }) };
   };
-  /** The conversations whose words Alto was told are in another's, on this page, so that it isn't asked for each answer: "<from> <to>". Told again on another page, nothing changes in the account. What one read after it was linked isn't in the words that were. */
+  /**
+   * The links Alto was told of on this page, so that it isn't asked for each answer: "<message> <from> <to>". By the message, as one
+   * linked again later comes with what it read since. Another page, or this one
+   * after a reload, tells the old links again: what the linked one read since then counts too, so Alto may ask once more than needed, never less.
+   */
   const toldLinked = useRef(new Set<string>()).current;
   /** Tells Alto that `chat` has what each conversation linked in `messages` had read in files. One that is gone may have read any. */
   const tellLinked = async (chat: string, messages: readonly Message[]) => {
-    const linked = new Set(messages.flatMap((m) => (m.from === "person" ? (m.files ?? []) : [])).flatMap(({ link }) => (link?.kind === "chat" ? [link.to] : [])));
-    for (const from of linked) {
-      if (toldLinked.has(`${from} ${chat}`)) continue;
+    const links = messages.flatMap((m) => (m.from === "person" ? (m.files ?? []).flatMap(({ link }) => (link?.kind === "chat" ? [{ from: link.to, told: `${m.id} ${link.to} ${chat}` }] : [])) : [])).filter(({ told }) => !toldLinked.has(told));
+    for (const from of new Set(links.map((l) => l.from))) {
       const worked = await readAll(worker, from).then(workedInFiles, (e: unknown) => refusedAs(e) === "gone" || Promise.reject(e));
       await alto.experimental.assistant.copied(from, chat, { worked, toWorked: workedInFiles(messages) });
-      toldLinked.add(`${from} ${chat}`);
+      for (const l of links) if (l.from === from) toldLinked.add(l.told);
     }
   };
 
@@ -241,8 +255,11 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   const fresh = !head && !shown && !(loading && open);
   /** Nothing can come now: why is said over the box, where a narrow page shows it too. */
   const cant = loading && connection.degraded;
-  /** Counts the times a message went back to its box, or out of it, or an idea was put there: the box starts again with what is in it. */
+  /** Counts the times an idea was put in the box, or what was written elsewhere went there: the box starts again with what is in it. */
   const [boxes, setBoxes] = useState(0);
+  /** The same for each box a message went back to, or out of: another one on the page keeps its cursor. */
+  const [backs, setBacks] = useState<Record<string, number>>({});
+  const startAgain = (box: string) => setBacks((all) => ({ ...all, [box]: (all[box] ?? 0) + 1 }));
   /** Counts the times it became known whose words are kept here: the box on the page takes up what is in it. */
   const [known, setKnown] = useState(0);
   const go = useCallback((id: string | undefined) => {
@@ -487,24 +504,26 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
         if (here) go(undefined);
         boxGoes(chat);
         putBack("new", text, own);
-        setBoxes((n) => n + 1);
+        startAgain("new");
         setToasts([{ id: Date.now(), text: `That conversation was deleted since, so your message is back in ${here ? "the box" : "the box of a new one"}.`, problem: true }]);
         return false;
       }
+      const at = named();
       if (chat !== open) {
         // Its conversation is none after all: what was written there meanwhile goes to the new one's box too.
-        putBack("new", mine.kept(`text:${chat}`) ?? "", attached.get(chat) ?? [], mine.kept(`links:${chat}`) ?? []);
-        go(undefined);
+        boxGoes(chat);
+        // They may have gone to another one meanwhile, and be writing there.
+        if (at === chat) go(undefined);
       }
       putBack(box, text, own);
-      setBoxes((n) => n + 1);
+      startAgain(box);
       note(id, { id, box, chat });
       // Statewire would send one that waits once it is connected again. One on its way can't be taken back.
       for (const { id: waits, command } of now.current.outbox.entries)
         try {
           if ((command.params[1] as Message | undefined)?.id === id) outbox.remove(waits);
         } catch {}
-      setToasts([{ id: Date.now(), text: carriedOut(e) ? "Your account didn't confirm this message, so it is back in the box. Send it again once Chat is connected: it is kept only once." : errorText(e), problem: true, unsent: true }]);
+      setToasts([{ id: Date.now(), text: carriedOut(e) ? "Your account didn't confirm this message, so it is back in the box. Send it again once Chat is connected: it is kept only once." : errorText(e), ...(chat !== open && at && at !== chat && { detail: "Your message is in the box of a new conversation." }), problem: true, unsent: true }]);
       return false;
     }
     note(id);
@@ -579,8 +598,16 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   async function fork(chat: Head) {
     const id = newId();
     try {
-      await alto.experimental.assistant.copied(chat.id, id, { worked: workedInFiles(await readAll(worker, chat.id)) });
-      await commands.fork(chat.id, id);
+      const tell = async () => alto.experimental.assistant.copied(chat.id, id, { worked: workedInFiles(await readAll(worker, chat.id)) });
+      await tell();
+      // A file from before this answers nothing.
+      const made: { turn: string | null } | undefined = await commands.fork(chat.id, id);
+      // Once more with it there: what was read in a file in between is in it too. A copy the account wasn't told of doesn't stay,
+      // unless somebody wrote in it since (Saw).
+      await tell().catch(async (e: unknown) => {
+        const gone = made && (await commands.remove(id, { turn: made.turn, original: null, own: [] }).then(() => true, () => false));
+        throw gone ? e : new Error(`Alto couldn't note what the copy of “${chat.title}” has read, and the copy is in your list. Delete it, then fork again.`);
+      });
       // Read again once it is in the list, which may come later than the answer.
       setHeld((all) => ({ ...all, [id]: { messages: all[chat.id]?.messages ?? [], rev: 0 } }));
       setReading(undefined);
@@ -594,13 +621,14 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     onPin: (chat) => void mark(chat, { pinned: !chat.pinned }),
     onFork: (chat) => void fork(chat),
     onArchive: archive,
-    onSave: (h) => void originalFile(worker, h.id).then((file) => { const url = URL.createObjectURL(file); saveFile(url, `${h.title.replace(/[^\p{L}\p{N} ]+/gu, " ").trim().slice(0, 60) || "Conversation"}.jsonl`); setTimeout(() => URL.revokeObjectURL(url), 60_000); }).catch(problem),
+    onSave: (h) => void originalFile(worker, h.id).then((file) => { const url = URL.createObjectURL(file); saveFile(url, saveName(h.title, ".jsonl", "Conversation")); setTimeout(() => URL.revokeObjectURL(url), 60_000); }).catch(problem),
     onDelete: setDeleting,
   };
 
-  // Alto starts the page again for a new build only while no answer is being written.
+  // Alto starts the page again for a new build only while no answer is being written, and nothing attached waits to be
+  // sent: a file in a box is only in this page (its words are kept, mine.ts).
   const busy = Object.keys(runs).length > 0;
-  useEffect(() => alto.onRestart(() => (busy ? false : undefined)), [busy]);
+  useEffect(() => alto.onRestart(() => (busy || holdsFiles() ? false : undefined)), [busy]);
 
   // Conversations of Alto's own chat in this browser. Asked about once; after that they are in the list, to read, move or
   // delete, as long as there are any: nothing else shows them. What the account has of each is in the list's own heads.
@@ -628,9 +656,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   const [compared, setCompared] = useState(() => kept<Record<string, Compared>>("compared") ?? {});
   const compare = (id: string, as: Compared) =>
     setCompared((all) => {
-      const now = { ...all, [id]: as };
-      keep("compared", now);
-      return now;
+      change<Record<string, Compared>>("compared", (was) => ({ ...was, [id]: as }));
+      return { ...all, [id]: as };
     });
   const kind = ({ id, at }: Here): Kept => {
     const there = state.chats.find((c) => c.id === idOf(id));
@@ -738,7 +765,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
           if (unsent().find((o) => o.id === m.id)?.text === undefined) return;
           putBack(m.box, text, [], links ?? []);
           note(m.id, m);
-          setBoxes((n) => n + 1);
+          startAgain(m.box);
         });
   }, [known]);
   // What the person said to Chat elsewhere in Alto is in a new conversation's box, after what is there, once it is known
@@ -755,7 +782,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
           mine.keep("text:new", all.text, "now");
           // The browser's storage is full, or off.
           if (mine.kept("text:new") !== all.text) return false;
-          mine.keep("said", [...had, id].slice(-20), "now");
+          mine.change<string[]>("said", (was = []) => [...was.filter((one) => one !== id), id].slice(-20), "now");
         }
         setReading(undefined);
         setLink(undefined);
@@ -768,7 +795,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   following.left = () => (attached.clear(), setBoxes((n) => n + 1));
   // What they had written before is in the boxes again, over what they wrote since.
   following.known = (before, now) => {
-    if (now.has("unsent")) mine.keep("unsent", [...(before<Unsent[]>("unsent") ?? []), ...(now.get("unsent") as Unsent[])], "now");
+    const waiting = now.get("unsent") as Unsent[] | undefined;
+    if (waiting) mine.change<Unsent[]>("unsent", (_, there = []) => [...there.filter((m) => !waiting.some((w) => w.id === m.id)), ...waiting], "now");
     for (const box of new Set([...now.keys()].flatMap((key) => /^(?:text|links):(.*)$/.exec(key)?.[1] ?? []))) {
       const all = joined({ text: before(`text:${box}`) ?? "", links: before(`links:${box}`) ?? [] }, { text: (now.get(`text:${box}`) as string | undefined) ?? "", links: (now.get(`links:${box}`) as Named[] | undefined) ?? [] });
       putIn(box, all.text, all.links);
@@ -789,12 +817,12 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
         if (!out && left && there === messages.at(-1)) return;
         note(id);
         sentAfterAll();
-        setBoxes((n) => n + 1);
+        startAgain(box);
         if (!left && box === "new" && fresh && !reading) go(chat);
       }, () => {});
     }
     return () => void (current = false);
-  }, [state.chats, fresh, reading, boxes, known, worker, go]);
+  }, [state.chats, fresh, reading, boxes, backs, known, worker, go]);
   const oldAgain = async (listed: boolean) => {
     const chats = listed ? await listOld() : undefined;
     const here = chats?.map(({ id, at }) => ({ id, at })) ?? (await hereOld()).here;
@@ -896,10 +924,11 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     return { ...(!loading && { chats: state.chats.filter((c) => !c.archived).map(({ id, title, at, pinned, forked }) => ({ id, title, at, ...(pinned && { pinned }), ...(forked && { forked }), ...(ids.has(id) && { running: true as const }) })) }), ...(open && { open }), ...(earlier && { earlier }) };
   }, [state.chats, loading, answering, open, earlier]);
   const inHead = useHistory(listed, (id) => (setReading(undefined), go(id)));
-  /** Whether the page may start again now: no answer is being written. */
-  const mayRestart = () => !Object.keys(now.current.runs).length;
+  /** Before the page starts again for the microphone: an answer being written is cut by it, and a file in a box is only here until it is sent or taken out. */
+  const midAnswer = () => Object.keys(now.current.runs).length > 0;
+  const mayRestart = () => (holdsFiles() ? ("unsent" as const) : undefined);
   const composer = canEdit && !reading && (
-    <Composer known={known} key={`${boxes} ${fresh ? "to-new" : `to-${open}`}`} chat={fresh ? "new" : open!} empty={fresh} onWriting={setWriting} running={running} waiting={!fresh && (!shown || (!head && shown.rev === 0))} model={model} gateway={gateway} onModel={pick} needsKey={needsKey} onBefore={beforehand} onSend={ask} onStop={() => running?.stop()} chats={state.chats} read={(chat) => readAll(worker, chat)} quote={selection !== left ? selection : null} onQuoted={(gone) => setLeft(gone ? selection : null)} about={fresh && front?.draft ? front.app.name : undefined} onProblem={problem} mayRestart={mayRestart} places={hosts.length > 0 ? placesOf(hosts, refused) : undefined} onPlace={setPlace} onElsewhere={fresh ? undefined : startOn} host={fresh ? placed : undefined} onStarted={(thread) => (setPlace(undefined), placed && setWatched(placed.id, thread))} onTold={told} {...stars} />
+    <Composer known={known} key={`${boxes} ${backs[fresh ? "new" : open!]} ${fresh ? "to-new" : `to-${open}`}`} chat={fresh ? "new" : open!} empty={fresh} onWriting={setWriting} running={running} waiting={!fresh && (!shown || (!head && shown.rev === 0))} model={model} gateway={gateway} onModel={pick} needsKey={needsKey} onBefore={beforehand} onSend={ask} onStop={() => running?.stop()} chats={state.chats} read={(chat) => readAll(worker, chat)} quote={selection !== left ? selection : null} onQuoted={(gone) => setLeft(gone ? selection : null)} about={fresh && front?.draft ? front.app.name : undefined} onProblem={problem} mayRestart={mayRestart} answering={midAnswer} places={hosts.length > 0 ? placesOf(hosts, refused) : undefined} onPlace={setPlace} onElsewhere={fresh ? undefined : startOn} host={fresh ? placed : undefined} onStarted={(thread) => (setPlace(undefined), placed && setWatched(placed.id, thread))} onTold={told} {...stars} />
   );
   return (
     <>
@@ -910,7 +939,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       >
         <section className="chat" aria-label={reading?.chat.title ?? head?.title ?? (fresh ? "New conversation" : "Conversation")}>
           {watching && watched ? (
-            <Watch key={`${watching.id} ${watched.thread}`} host={watching} thread={watched.thread} hosts={hosts.length > 0 ? hosts : undefined} onElsewhere={hosts.length > 0 ? startOn : undefined} onProblem={told} mayRestart={mayRestart} {...stars} />
+            <Watch key={`${watching.id} ${watched.thread}`} host={watching} thread={watched.thread} hosts={hosts.length > 0 ? hosts : undefined} onElsewhere={hosts.length > 0 ? startOn : undefined} onProblem={told} mayRestart={mayRestart} answering={midAnswer} {...stars} />
           ) : reading ? (
             <>
               <Thread
@@ -1170,9 +1199,9 @@ function List({ old, chats, loading, open, hosts, watched, onWatch, onHide, runn
           <SidebarSection label="Recents" keepAs="recents" end={filter} act={!pinned.length && add}>
             {!shown.length && !(old && !chats.length) && <p className="chat-none">{set ? "Nothing matches." : chats.length ? "Nothing else yet." : "No conversations yet."}</p>}
             {view.group === "date"
-              ? byDay(shown.filter((c) => c.at)).map(([day, some]) => (
-                  <SidebarGroup key={day} label={day}>
-                    {order(some).map(row)}
+              ? byDay(shown.filter((c) => c.at), (c) => c.at).map(({ day, label, items }) => (
+                  <SidebarGroup key={day} label={label}>
+                    {order(items).map(row)}
                   </SidebarGroup>
                 ))
               : shown.map(row)}
@@ -1333,6 +1362,9 @@ function Thread({ chat, held, original, running, made, onProblem, onLink, at, pa
   );
 }
 
+/** What a browser shows as a picture and nothing else. */
+const PICTURES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
 /** A moved conversation's messages as they were. */
 interface Original {
   /** The messages it has: what was said since the move has no other form than the one shown. */
@@ -1342,15 +1374,15 @@ interface Original {
 }
 
 function Asked({ message, original, onLink }: { message: Extract<Message, { from: "person" }>; original?: Original; onLink?: (link: Linked) => void }) {
-  /** What was attached, as it was: a picture in its full size in a page of its own, anything else saved. */
+  /** What was attached, as it was: a picture in its full size in a page of its own, anything else saved: an SVG in a page of its own could run a script as Chat. */
   const open = (i: number) => {
     const page = window.open("", "_blank");
     original!.of(message.id).then(async (m) => {
       const part = (m.attachments ?? []).flatMap((a) => (a.content ?? []).filter((p) => (p.type === "image" && p.image.startsWith("data:")) || (p.type === "text" && p.text)))[i];
       const blob = part?.type === "image" ? await (await fetch(part.image)).blob() : new Blob([part?.type === "text" ? part.text : ""], { type: "text/plain" });
       const url = URL.createObjectURL(blob);
-      if (page) page.location.href = url;
-      else saveFile(url, message.files![i]!.name);
+      if (page && PICTURES.has(blob.type)) page.location.href = url;
+      else (page?.close(), saveFile(url, message.files![i]!.name));
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }).catch((e: unknown) => (page?.close(), original!.onProblem(e)));
   };
@@ -1556,6 +1588,8 @@ function inFront(front: AssistantContext | null): string | undefined {
 
 /** What is attached in each box of this page and not sent yet, by its conversation, as its words are kept. */
 const attached = new Map<string, Attached[]>();
+/** Whether a box here has a file that isn't sent. */
+const holdsFiles = () => [...attached.values()].some((files) => files.length > 0);
 /** The words of a box, and what is linked in them, in place of those it had. The box shows them once it starts again. */
 function putIn(chat: string, text: string, links: Named[]) {
   mine.keep(`text:${chat}`, text || undefined);
@@ -1610,7 +1644,7 @@ function atEnd(box: TagBox) {
 /** What this browser has to pick from: Claude's models, and ChatGPT's while an app holds the AI gateway role (models.ts). */
 const ownModels = (gateway: boolean | undefined): Provider[] => [{ id: "claude", name: "Claude", icon: ClaudeLogo, models: CLAUDE_MODELS.map((m) => ({ ...m, about: m.description })) }, ...(gateway ? [{ id: "openai", name: "ChatGPT, with AI Gateway", icon: OpenaiLogo, models: GPT_MODELS.map((m) => ({ ...m, about: "With AI Gateway" })) }] : [])];
 
-function Composer({ known, chat, empty, onWriting, running, waiting, model, gateway, onModel, needsKey, onBefore, onSend, onStop, onProblem, mayRestart, quote, onQuoted, about, chats, read, places, onPlace, onElsewhere, host, onStarted, onTold, favorites, onFavor, offers }: Stars & {
+function Composer({ known, chat, empty, onWriting, running, waiting, model, gateway, onModel, needsKey, onBefore, onSend, onStop, onProblem, mayRestart, answering, quote, onQuoted, about, chats, read, places, onPlace, onElsewhere, host, onStarted, onTold, favorites, onFavor, offers }: Stars & {
   /** The computer a new conversation is to run on, in place of this browser: the same box starts an agent there, with the words in it alone. */
   host?: Host;
   onStarted: (thread: string) => void;
@@ -1640,8 +1674,9 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
   onSend: (text: string, files: Attached[], quoted: Attached[], early?: Early) => Promise<boolean>;
   onStop: () => void;
   onProblem: (e: unknown) => void;
-  /** Whether the page may start again now: no answer is being written. */
-  mayRestart: () => boolean;
+  /** The kit's dictate's, before the page starts again for the microphone: a file in a box is unsent, and an answer being written is `answering`. */
+  mayRestart: MayRestart;
+  answering: () => boolean;
   /** What is selected in the app in front; it goes along with a message, unless the person takes it off. */
   quote: EmbeddedSelection | null;
   /** It went along or was taken off, or is back as the message couldn't be kept. */
@@ -1685,14 +1720,17 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
   }, []);
 
   const add = async (list: Iterable<File>) => {
+    const refused: string[] = [];
     for (const file of list) {
       try {
         const one = await attach(file);
         change([...(attached.get(chat) ?? []), one]);
       } catch (e) {
-        onProblem(e);
+        refused.push(errorText(e));
       }
     }
+    // In one, as the next one said takes the place of the last.
+    if (refused.length) onProblem(new Error(refused.join(" ")));
   };
   // The "@" menu, over the box: what is picked is a tag in the words, and goes with the message while it is there.
   const form = useRef<HTMLFormElement>(null);
@@ -1702,9 +1740,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
   const [row, setRow] = useState(0);
   const at = Math.min(row, links.rows.length - 1);
   useEffect(() => setRow(0), [query, links.tab]);
-  useEffect(() => {
-    if (query !== undefined && !links.any && !links.waiting) sign.close();
-  });
+  const offered = links.any || links.waiting;
   /** All that was linked in this box, one of a name, also what the words name no more: an undo brings that back. */
   const [named, setNamed] = useState<Named[]>(() => mine.kept(`links:${chat}`) ?? []);
   const name = (next: Named[]) => (setNamed(next), mine.keep(`links:${chat}`, next.length ? next : undefined));
@@ -1714,7 +1750,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
     name([{ name: own, link }, ...named.filter((n) => n.name !== own)]);
     sign.put(`${own} `);
   };
-  const { listening, onDictate, drop: hush } = useDictation({ into: () => box.current!, write: type, at: () => ({ host: host?.id, pick: hostPick }), mayRestart, onProblem: (problem) => onProblem(new Error(problem)) });
+  const { listening, onDictate, drop: hush } = useDictation({ into: () => box.current!, write: type, at: () => ({ host: host?.id, pick: hostPick }), mayRestart, answering, onProblem: (problem) => onProblem(new Error(problem)) });
   /** The conversations that are linked are being read, or Alto asks for the AI key. The box keeps its words until that is done, and can't be changed. */
   const [reading, setReading] = useState(false);
   const refocus = useRef(false);
@@ -1819,7 +1855,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
         docked={!empty}
         text={text}
         hints={host ? [hint] : [hint, "Type @ to link a file, app or chat"]}
-        field={<TagField box={box} label="Message" value={text} tags={host ? NO_TAGS : named.map(tagOf)} onChange={sign.typed} onSelect={sign.selected} onKeyDown={onKey} />}
+        field={<TagField box={box} label="Message" value={text} tags={host ? NO_TAGS : named.map(tagOf)} onChange={(el) => sign.typed(el, offered)} onSelect={sign.selected} onKeyDown={onKey} />}
         files={shown}
         held={!ready}
         listening={listening}
@@ -1832,7 +1868,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
         add={
           !host && <Menu label="Add" side="top" width={260} trigger={<IconButton icon={Add01Icon} label="Files and links" data-plus />}>
             <Item icon={Attachment01Icon} onSelect={() => picker.current!.click()}>Attach files</Item>
-            <Item icon={AtIcon} shortcut="@" onSelect={sign.toggle}>Link a file, app or chat</Item>
+            <Item icon={AtIcon} shortcut="@" onSelect={() => sign.toggle(offered)}>Link a file, app or chat</Item>
           </Menu>
         }
         tray={

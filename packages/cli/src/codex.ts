@@ -1,4 +1,3 @@
-// A copy of assistant-ui/board packages/cli/src/codex.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * `board install codex`: the board plugin in Codex, on and with its hooks trusted, in one command that needs no screen.
  * Codex runs a plugin's hooks only once a person trusts them, and the only place to do that is `/hooks` in its TUI, so a
@@ -48,7 +47,7 @@ export function findCodex(env: NodeJS.ProcessEnv = process.env, app: string | un
 /** The checkout this CLI runs from: its root holds the marketplace (`.agents/plugins/marketplace.json`). */
 function checkoutRoot(): string {
   const root = fileURLToPath(new URL("../../..", import.meta.url));
-  if (!existsSync(join(root, ".agents", "plugins", "marketplace.json"))) throw new CodexError(`This board CLI isn't running from a checkout of assistant-ui/board (no .agents/plugins/marketplace.json in ${root}).`);
+  if (!existsSync(join(root, ".agents", "plugins", "marketplace.json"))) throw new CodexError(`This board CLI isn't running from a checkout of assistant-ui/inbox (no .agents/plugins/marketplace.json in ${root}).`);
   return resolve(root);
 }
 
@@ -77,8 +76,9 @@ function listHooks(bin: string, env: NodeJS.ProcessEnv, cwd: string, plugin: str
     child.on("error", (error) => finish(new CodexError(`codex app-server didn't start: ${error.message}`)));
     child.on("close", (code) => finish(new CodexError(`codex app-server ended (exit ${code}) before it listed the hooks.${err ? ` It said: ${err.trim().slice(-400)}` : ""}`)));
     child.stdin.on("error", () => {});
-    child.stderr.on("data", (d) => (err += d));
-    child.stdout.on("data", (d) => {
+    // setEncoding: a character whose bytes come in two chunks stays whole.
+    child.stderr.setEncoding("utf8").on("data", (d) => (err += d));
+    child.stdout.setEncoding("utf8").on("data", (d) => {
       buffer += d;
       for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
         const line = buffer.slice(0, at).trim();

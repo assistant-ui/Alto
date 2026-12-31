@@ -15,13 +15,13 @@ import { beside, same } from "../shared/versions";
 import { showMarks } from "alto-ui/hidden-marks";
 import { changes, draftSoon, message, put, setMessage } from "./changes";
 import { slugOf } from "./clone-view";
-import { baseName, committed, head, moveTo, oidAt, parentDir } from "./committed";
+import { baseName, committed, head, oidAt, parentDir, show } from "./committed";
 import { go } from "./navigation";
 import { render } from "./render";
 import { NEW_NAME, rename } from "./repo-name";
 import { repo } from "./repository";
 import { fail, say } from "./say";
-import { type Answer, branch, meta, redraw, setAsking, setCreating, setEditing, setIsFile, setPath, setShownBranch, setView } from "./state";
+import { type Answer, meta, redraw, setAsking, setCreating, setEditing, setIsFile, setPath, setView } from "./state";
 
 // --- Files in and out
 
@@ -81,8 +81,8 @@ async function placeOf(p: string, into: string): Promise<string> {
   return at;
 }
 
-/** Stages uploaded files; a file with changes not committed yet is replaced only once the person says so. False: cancelled. */
-async function stageFiles(files: Map<string, Uint8Array>, into: string, label: string): Promise<boolean> {
+/** Stages files uploaded on a page drawn from the commit `from`; a file with changes not committed yet is replaced only once the person says so. False: cancelled. */
+async function stageFiles(from: string | undefined, files: Map<string, Uint8Array>, into: string, label: string): Promise<boolean> {
   if (!files.size) {
     say("There were no files to add.");
     return false;
@@ -112,7 +112,7 @@ async function stageFiles(files: Map<string, Uint8Array>, into: string, label: s
       }
   }
   // All of them or none: a folder that can't be read throws before the first is staged.
-  const was = new Map(await Promise.all([...at.keys()].map(async (p) => [p, await oidAt(p)] as const)));
+  const was = new Map(await Promise.all([...at.keys()].map(async (p) => [p, await oidAt(from, p)] as const)));
   for (const [p, data] of at) put(p, data, was.get(p) ?? null);
   if (!message) setMessage(label);
   draftSoon();
@@ -134,31 +134,31 @@ async function nameAfter(fileName: string) {
 }
 
 export const imports = {
-  async zip(into = "") {
+  async zip(at: string | undefined, into = "") {
     const [file] = await pick({ accept: ".zip,application/zip" });
     if (!file) return;
     try {
-      if (await stageFiles(filesFromZip(new Uint8Array(await file.arrayBuffer())), into, `Import ${file.name}`)) await nameAfter(file.name);
+      if (await stageFiles(at, filesFromZip(new Uint8Array(await file.arrayBuffer())), into, `Import ${file.name}`)) await nameAfter(file.name);
     } catch (e) {
       fail(e);
     }
   },
-  async folder(into = "") {
+  async folder(at: string | undefined, into = "") {
     const files = await pick({ folder: true, multiple: true });
     if (!files.length) return;
     const top = (files[0]!.webkitRelativePath || files[0]!.name).split("/")[0]!;
     try {
       // Into an empty repository the folder is the project; into a folder of one, it keeps its name.
-      if ((await stageFiles(await filesFromPick(files, { keepTop: !!head }), into, `Import ${top}`)) && !head) await nameAfter(top);
+      if ((await stageFiles(at, await filesFromPick(files, { keepTop: !!head }), into, `Import ${top}`)) && !head) await nameAfter(top);
     } catch (e) {
       fail(e);
     }
   },
-  async files(into = "") {
+  async files(at: string | undefined, into = "") {
     const files = await pick({ multiple: true });
     if (!files.length) return;
     try {
-      await stageFiles(await filesFromPick(files, { keepTop: true }), into, files.length === 1 ? `Add ${files[0]!.name}` : `Add ${files.length} files`);
+      await stageFiles(at, await filesFromPick(files, { keepTop: true }), into, files.length === 1 ? `Add ${files[0]!.name}` : `Add ${files.length} files`);
     } catch (e) {
       fail(e);
     }
@@ -169,8 +169,7 @@ export const imports = {
     say(`Importing ${file.name}…`, 0);
     try {
       await repo.importBundle(new Uint8Array(await file.arrayBuffer()));
-      setShownBranch(await repo.defaultBranch());
-      moveTo(await repo.head(branch));
+      await show(await repo.defaultBranch());
       await nameAfter(file.name);
       const n = (await repo.branches()).length;
       say(`Imported ${n} ${n === 1 ? "branch" : "branches"} with their history.`);

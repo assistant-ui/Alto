@@ -4,7 +4,7 @@ import { CHAT_ENTRY } from "../../../apps/catalog/public-apps";
 import { watchAiGateway } from "../../../account/roles-account";
 import { addAiKey, askForAiKey, watchKeyNeeded } from "../../../agents/assistant/ai-key";
 import { giveTold } from "../../../agents/assistant/told";
-import { watchInstalled } from "../../../apps/install/app-install";
+import { waited } from "../../../platform/browser/stale-chunks";
 import type { Front } from "../../../agents/assistant/assistant";
 import { frameUses } from "../../../agents/assistant/offers";
 import { watchAgents, type AgentsWatch } from "../../../agents/sessions/agent-start";
@@ -124,7 +124,7 @@ export function frameWatches(front: Front | undefined, embed: EmbedOf | undefine
       let over = false;
       let off = () => {};
       watches.set(id, () => ((over = true), off()));
-      void watchInstalled(app, data.dids, (here) => !over && !signal.aborted && post({ type: "alto:installed", id, here })).then(
+      void waited(import("../../../apps/install/app-install")).then((m) => m.watchInstalled(app, data.dids, (here) => !over && !signal.aborted && post({ type: "alto:installed", id, here }))).then(
         (stop) => (over || signal.aborted ? stop() : (off = stop)),
         (e: unknown) => pushLog(app.id, { level: "warn", text: `alto.onInstalled hears nothing: ${e instanceof Error ? e.message : String(e)}`, time: Date.now() }),
       );

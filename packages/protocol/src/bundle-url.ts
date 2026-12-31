@@ -28,7 +28,7 @@ export const BUNDLE_BY_HASH = /^\/api\/cloud\/bundles\/([^/]+)\/((?:[0-9a-f]{64}
 export const BUNDLE_FILES = /^\/api\/cloud\/bundles\/([^/]+)\/((?:[0-9a-f]{64}){1,2})\/files$/;
 
 /** The store whose Worker answers BUNDLE_FILES for the builds BUNDLES_ORIGIN serves. */
-export const STORE_ORIGIN = "https://appos.assistant-ui.workers.dev";
+export const STORE_ORIGIN = "https://alto-os.com";
 
 /** Where a build at `url` answers BUNDLE_FILES: for a build BUNDLES_ORIGIN serves, its path on STORE_ORIGIN. */
 export function bundleFilesUrl(url: string): string | undefined {

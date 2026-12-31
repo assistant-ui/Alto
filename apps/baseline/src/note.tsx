@@ -2,7 +2,7 @@
 import { Cancel01Icon, Delete02Icon, DragDropVerticalIcon, Image01Icon, Upload01Icon, UserIcon } from "@hugeicons/core-free-icons";
 import { ago } from "alto-ui/ago";
 import { pictureOf } from "alto-ui/attach";
-import { Avatar, Icon, IconButton, Pop, Tip } from "alto-ui/kit";
+import { Avatar, Icon, IconButton, pastedFiles, Pop, Tip } from "alto-ui/kit";
 import { BgChoice } from "alto-ui/kit/bg-choice";
 import { BACKGROUNDS, bgColors, bgGradient } from "alto-ui/kit/bg-colors";
 import { AltoLogo } from "alto-ui/kit/logos";
@@ -20,7 +20,8 @@ export type Pick = File | string;
 export const small = async (pick: Pick) => (typeof pick === "string" ? pick : pictureOf(pick, { side: 800, asIs: 100_000, most: 180_000 }));
 /** The files somebody pasted or dropped, if any: the browser then does nothing with them itself. */
 export function filesOf(e: ClipboardEvent | DragEvent): File[] {
-  const files = [...("clipboardData" in e ? e.clipboardData : e.dataTransfer).files];
+  // Words copied with a picture of them go in a text box: beside the notes they have nowhere to go.
+  const files = !("clipboardData" in e) ? [...e.dataTransfer.files] : e.target instanceof HTMLTextAreaElement ? pastedFiles(e) : [...e.clipboardData.files];
   if (files.length) (e.preventDefault(), e.stopPropagation());
   return files;
 }
@@ -80,7 +81,8 @@ type Does = {
   canEdit: boolean;
   onChange: (text: string, from: string) => Promise<Kept>;
   /** Puts a picture on it, or takes it off. */
-  onPicture: (pick: Pick | null) => void;
+  /** `more`: others came with it, which one note has no place for. */
+  onPicture: (pick: Pick | null, more?: boolean) => void;
   onLook: () => Promise<string>;
   onRemove: () => void;
   moves: ReturnType<typeof useMoves>;
@@ -90,8 +92,8 @@ export function NoteCard({ note, by, flagged, canEdit, onChange, onPicture, onLo
   const draft = useSharedDraft(note.text, onChange, { required: !note.picture });
   const give = (e: ClipboardEvent | DragEvent) => {
     if (!canEdit) return;
-    const [file] = filesOf(e);
-    if (file) onPicture(file);
+    const [file, ...others] = filesOf(e);
+    if (file) onPicture(file, others.length > 0);
   };
   return (
     <li className="note" data-id={note.id} data-flagged={flagged || undefined} data-held={moves.held === note.id || undefined} style={{ order: moves.order(note.id) }} onPaste={give} onDrop={give}>

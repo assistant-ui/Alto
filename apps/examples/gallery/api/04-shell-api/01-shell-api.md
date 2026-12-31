@@ -1,6 +1,6 @@
 # Shell API
 
-The **shell** is what shows and runs apps. Alto’s own window is one, and your website can be one with `@alto-os/shell`. This reference describes 0.0.11. For a complete project, [embed a counter](#/embed-an-app). For code inside the counter, see the [App SDK](../03-app-sdk/01-app-sdk.md).
+The **shell** is what shows and runs apps. Alto’s own window is one, and your website can be one with `@alto-os/shell`. This reference describes {{versions.shell}}. For a complete project, [embed a counter](#/embed-an-app). For code inside the counter, see the [App SDK](../03-app-sdk/01-app-sdk.md).
 
 | Entry point | Use it for |
 | --- | --- |
@@ -11,7 +11,7 @@ The **shell** is what shows and runs apps. Alto’s own window is one, and your 
 
 ## AltoApp
 
-`AltoApp` takes `AltoAppProps`. Pass the options below, plus an optional `className` and `style` for the wrapper and `title` for the iframe. Give the wrapper a height. The title defaults to the app name once known.
+`AltoApp` takes `AltoAppProps`. Pass the options below, plus an optional `className` and `style` for the wrapper and `title` for the iframe. Give the wrapper a height. The title defaults to the app name once known. If the app can’t load, the frame says so and has a **Try again** button.
 
 ```jsx
 import { AltoApp } from "@alto-os/shell/react";
@@ -28,7 +28,7 @@ export function Counter() {
 }
 ```
 
-Use a client component. Changes to `src`, `did`, `salt` or `sandbox` start a new embed. The component compares a URL by its text, a remote by its URL and start path, and bytes by object identity. Keep byte arrays stable across renders. To change either store, remount the component with a different React `key`.
+Use a client component. Changes to `src`, `did`, `salt`, `sandbox` or `unstable_network` start a new embed. The component compares a URL by its text, a remote by its URL and start path, and bytes by object identity. Keep byte arrays stable across renders. To change either store, remount the component with a different React `key`.
 
 ## embedApp
 
@@ -57,12 +57,12 @@ export function mountCounter(iframe, status) {
 
 - With no `onPermissionRequest` callback, `embedApp` denies [permission requests](#/embed-options/handle-permissions) set to `"prompt"`.
 - `update(options)` **replaces** the current `LiveOptions`. Pass every live setting you still need. Omitted properties return to their defaults.
-- `await erase()` unloads the frame and asks the sandbox to clear this copy’s local data. Confirm with the person first. It can fail with `not-ready` before the app has been identified. It leaves hosted files and your site’s own stores alone.
+- `await erase()` unloads the frame and asks the sandbox to clear this copy’s local data. Confirm with the person first. It can fail with `not-ready` before the app has been identified. With `unstable_network` it clears every copy your site has of the app. If one is open elsewhere, that copy keeps its data and `erase()` fails with `still-open`. It leaves hosted files and your site’s own stores alone.
 - `destroy()` releases listeners and pending work, flushes queued reports and blanks the iframe. Call it on unmount, including after an erase. It leaves the iframe element in the page.
 
 ## Fixed options
 
-These six settings belong to one embed. To change them, destroy it and create another.
+These seven settings belong to one embed. To change them, destroy it and create another.
 
 | Option | Value |
 | --- | --- |
@@ -70,6 +70,7 @@ These six settings belong to one embed. To change them, destroy it and create an
 | `did` | The full ID from your [signed release](#/distribute), such as `did:web:example.com:apps:reader`. A different signing identity fails with `wrong-app`. Omit `did` for a remote website. |
 | `sandbox` | Sandbox origin template containing `{key}`. Most sites can omit it. |
 | `salt` | A stable private value for a signed copy. See [copy origins](02-shell-loader.md#copyorigin). |
+| `unstable_network` | Experimental. `"none"` [keeps the app from other servers](#/embed-an-app/keep-the-app-from-other-servers), or doesn’t open it. |
 | `trustStore` | Where the site remembers app identity and update history. See [trust](02-shell-loader.md#trust). |
 | `spendStore` | Where the page keeps AI usage estimates. See [spending](03-shell-services.md#spending). |
 
@@ -80,6 +81,8 @@ These six settings belong to one embed. To change them, destroy it and create an
 | Option | What it controls |
 | --- | --- |
 | `colorScheme` | `ColorSchemePreference`, either `"system"` (default) or a `ColorScheme` of `"light"` or `"dark"` |
+| `data` | Experimental. JSON for [`alto.onData`](../03-app-sdk/01-app-sdk.md#receive-data), at most 64 KB in UTF-8. Each change replaces the whole value without reloading the app. |
+| `onHeight(height)` | Experimental. A page given `data` reports its content height in CSS pixels, once and as it changes. |
 | `services` | `Services`: an optional `ai` function, and the experimental `unstable_tools`, [your own data and actions](#/embed-an-app/offer-the-app-your-own-data) made with `unstable_tool`, which refuse with an `unstable_ToolError`. A website supplies its own. |
 | `permissions` | How the page answers capability requests |
 | `spendLimit` | Estimated US dollars per app per UTC day. Defaults to $5. |
@@ -87,6 +90,10 @@ These six settings belong to one embed. To change them, destroy it and create an
 | `onVerified`, `onLoad`, `onError`, `onLog` | Load and diagnostic callbacks |
 | `forwardErrors` | A string or `URL` for batched [error reports](03-shell-services.md#error-reports). Off by default. |
 | `unstable_dbat` | Experimental [sign-in broker](02-shell-loader.md#experimental-sign-in). Omit for ordinary embeds. |
+
+The first `data` arrives before the app’s first paint if it calls `alto.onData` as its script starts. The same JSON text sends nothing. Omitting `data` leaves the current page alone and gives the next page nothing. To clear a value, send `null`.
+
+`embedApp` and `update` throw a `TypeError` if `JSON.stringify` can’t produce JSON and a `RangeError` if the text is too large. [Try changing the data](#/without-react).
 
 ## Permission prompts
 
@@ -116,9 +123,20 @@ For a bundle, `app.release?.version` is a string (`"0"` when omitted). Compare b
 | `fetch-failed` | Was the bundle URL reachable from this page? Did a cross-origin response allow the read? |
 | `not-a-bundle` | Did a redirect or rewrite return HTML? |
 | `unsigned` | Does this source require a signed bundle? Is the unsigned URL on this page’s origin? |
+| `bad-url`, `bad-sandbox`, `bad-salt` | An option isn’t valid. The message says what it has to look like. |
 | `wrong-app`, `wrong-build` | Compare the deployment with the expected identity and build. Keep the check in place. |
 | `bad-signature`, `bad-identity` | Use a known good release and inspect the publisher’s packaging step. |
-| `no-sandbox` | Check your page’s own address first. It has to be on HTTPS, or on `http://localhost` or `http://127.0.0.1`. Then check connectivity and whether your page’s frame policy permits the sandbox. |
+| `identity` | The publisher’s DID document doesn’t list the key that signed this bundle, or lists it no longer. Compare the document with the key you sign with, then publish a release signed with a listed key. |
+| `publisher-unavailable` | The publisher’s DID document couldn’t be read, and the app needs it now: on its first open, on the first open of a new release, after a withdrawn key, or a week after the last check. Check that it’s online and sends `Access-Control-Allow-Origin: *`. |
+| `rollback`, `same-build`, `below-floor` | `src` serves an older build than this copy already ran, another bundle with the same build number, or a build below the publisher’s minimum. Raise `build` with every release. |
+| `verify`, `mismatch` | The bundle or one of its files doesn’t match its signature. Upload the release again, and check that nothing between your host and the browser changes it. |
+| `no-sandbox` | Check your page’s own address first. It has to be on HTTPS, or on `http://localhost` or `http://127.0.0.1`. If your page’s frame policy blocks the sandbox, the message names the address to add. Otherwise check connectivity. |
+| `storage-blocked` | The browser gives the app’s frame no storage, as some do with third-party cookies blocked. The message tells the visitor how to allow it. `<AltoApp>` shows it. |
+| `service-worker-unavailable` | The browser runs no service worker for the app. The message says why. Try a normal window or another browser. |
+| `network-not-limited` | You passed `unstable_network: "none"`, and this browser can’t keep an app from other servers. Chrome 159 and later can. |
+| `network-not-checked` | The same option, but the browser couldn’t be checked. This happens offline or on a very slow connection. Try again. |
+| `framed` | Your page is in a frame of another site. An app with `unstable_network` opens only where your own pages are around it. |
+| `too-many` | Ten copies of an app with `unstable_network` are open on your site already, in all tabs together. |
 | `not-kept` | The browser window doesn’t keep the app’s files, as some private windows do. Try a normal window. |
 | `not-opened` | The app was started four times and didn’t come up. Reload the page. If it stays, check the bundle and its signature. |
 

@@ -17,15 +17,16 @@ const clock = (at: number) => `${5 + Math.floor(at)}:${String(Math.round((at % 1
 
 type Said = { id: string; mine?: boolean; text: string };
 const HELLO: Said = { id: "0", text: "The ferry is an hour late, so I moved it. Shall I move dinner too?" };
-const START = { ferry: LATE - 1, dinner: 2.5 };
+const START = 2.5;
 
 export default function AgentDay() {
   const root = useRef<HTMLElement>(null);
   const seen = useInView(root);
-  const [{ ferry, dinner }, setPlan] = useState(START);
+  const [dinner, setDinner] = useState(START);
   const [talk, setTalk] = useState<Said[]>([]);
   /** What it is about to say, and to do. */
   const [next, setNext] = useState<{ text: string; dinner?: number } | "hello" | undefined>("hello");
+  const ferry = next === "hello" ? LATE - 1 : LATE;
   const [chips, setChips] = useState<string[]>([]);
   const [held, setHeld] = useState(false);
   const day = useRef<HTMLDivElement>(null);
@@ -35,11 +36,10 @@ export default function AgentDay() {
     if (!seen || !next) return;
     const then = setTimeout(() => {
       if (next === "hello") {
-        setPlan({ ...START, ferry: LATE });
         setTalk([HELLO]);
         setChips(["Yes, please", "No, keep it"]);
       } else {
-        if (next.dinner !== undefined) setPlan((was) => ({ ...was, dinner: next.dinner! }));
+        if (next.dinner !== undefined) setDinner(next.dinner);
         setTalk((was) => [...was, { id: String(was.length), text: next.text }]);
       }
       setNext(undefined);
@@ -48,7 +48,7 @@ export default function AgentDay() {
   }, [seen, next]);
 
   const say = (text: string) => {
-    if (text === "Start over") return setPlan(START), setTalk([]), setChips([]), setNext("hello");
+    if (text === "Start over") return setDinner(START), setTalk([]), setChips([]), setNext("hello");
     setTalk([...talk, { id: String(talk.length), mine: true, text }]);
     setChips(["Start over"]);
     if (text === "No, keep it") setNext({ text: `Okay, dinner stays at ${clock(dinner)}. You can drag it if you change your mind.` });
@@ -57,7 +57,7 @@ export default function AgentDay() {
 
   /** Dinner was put somewhere by hand. */
   const moved = (at: number) => {
-    if (at === START.dinner && !talk.length) return;
+    if (at === START && !talk.length) return;
     const soon = at < LANDS;
     setChips(soon ? ["Move it to 8:30", "Start over"] : ["Start over"]);
     setNext({ text: soon ? `I see dinner at ${clock(at)}, but the ferry only lands at ${clock(LANDS)}.` : `I see you moved dinner to ${clock(at)}. That works.` });
@@ -73,7 +73,7 @@ export default function AgentDay() {
     onPointerMove: (e: PointerEvent) => {
       if (!from.current) return;
       const hour = day.current!.offsetHeight / HOURS;
-      setPlan({ ferry, dinner: snap(from.current.at + (e.clientY - from.current.y) / hour) });
+      setDinner(snap(from.current.at + (e.clientY - from.current.y) / hour));
     },
     onPointerUp: () => {
       if (from.current && from.current.at !== dinner) moved(dinner);
@@ -86,7 +86,7 @@ export default function AgentDay() {
       if (!by) return;
       e.preventDefault();
       const at = snap(dinner + by);
-      setPlan({ ferry, dinner: at });
+      setDinner(at);
       if (at !== dinner) moved(at);
     },
   };

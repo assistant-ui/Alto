@@ -5,8 +5,11 @@
 import { useEffect, useRef, useState, createElement } from "react";
 import { guestOf, loadAccount, useAccount } from "../../account/session";
 import { wasSignedIn } from "../../files/opening/last-opened";
+import "./shown";
 
-const BROKER_NAME = "dbat";
+// Not "dbat" nor "dbat-N": those are what unstable_dbatBroker (packages/shell/src/dbat.ts freeName) gives other hosts' brokers,
+// which may be framed first, and an app finds its broker by frame name.
+const BROKER_NAME = "dbat-shell";
 
 let mounted = false;
 /** Asks that wait for the broker of somebody signed in (shellBroker). */
@@ -61,7 +64,8 @@ export function DbatBroker() {
       const d = e.data as { type?: unknown; error?: unknown } | null;
       if (d?.type === "dbat:ready") {
         setShown(false);
-        frame.postMessage({ type: "dbat:token", client_id: `${location.origin}/oauth-client.json` }, location.origin);
+        // `shows`: the broker asks this page which of its frames only show a file (shown.ts), before each token.
+        frame.postMessage({ type: "dbat:token", client_id: `${location.origin}/oauth-client.json`, shows: true }, location.origin);
       } else if (d?.type === "dbat:error" && d.error === "interaction_required") setShown(true);
       else if (d?.type === "dbat:token") setShown(false);
     };

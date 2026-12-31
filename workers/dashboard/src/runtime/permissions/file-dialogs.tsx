@@ -73,7 +73,7 @@ function DeleteDialog({ prompt }: { prompt: DeletePrompt }) {
         <button type="button" className="ghost" autoFocus onClick={() => answerDeletePrompt(prompt.id, false)}>
           Cancel
         </button>
-        <button type="button" className="danger" disabled={!armed} onClick={() => answerDeletePrompt(prompt.id, true, files.flatMap((f) => (kept.includes(f.key) ? [] : [f.key])))}>
+        <button type="button" className={prompt.harmless ? undefined : "danger"} disabled={!armed} onClick={() => answerDeletePrompt(prompt.id, true, files.flatMap((f) => (kept.includes(f.key) ? [] : [f.key])))}>
           {prompt.action}
           {files.length > kept.length && ` and ${files.length - kept.length} ${files.length - kept.length === 1 ? "file" : "files"}`}
         </button>

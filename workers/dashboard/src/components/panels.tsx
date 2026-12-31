@@ -71,7 +71,7 @@ function PanelToggle({ side, close = false }: { side: Side; close?: boolean }) {
   );
 }
 
-export function PanelHeader({ title, end }: { title: ReactNode; end?: ReactNode }) {
+function PanelHeader({ title, end }: { title: ReactNode; end?: ReactNode }) {
   return (
     // Over the panel's body; and what's in it can go by the header's own width.
     <header className="panel-header relative z-1 flex-none h-10 flex items-center gap-2 py-0 px-2 text-body leading-body text-foreground [container-type:inline-size]">
@@ -81,7 +81,7 @@ export function PanelHeader({ title, end }: { title: ReactNode; end?: ReactNode 
   );
 }
 
-export function PanelBody({ scroll = true, children }: { scroll?: boolean; children?: ReactNode }) {
+function PanelBody({ scroll = true, children }: { scroll?: boolean; children?: ReactNode }) {
   return (
     <div className="panel-body flex flex-col flex-1 min-h-0 overflow-hidden data-scroll:overflow-auto data-scroll:[scrollbar-width:thin]" data-scroll={scroll ? "" : undefined}>
       {children}
@@ -158,7 +158,7 @@ function CollapsiblePanel({ id, side, size, open, children }: {
 }
 
 /** A side panel on a phone: a modal sheet from its edge. What's in it is there only while the sheet is. */
-export function PanelSheet({ side, label, header, close, open, onClose, children }: {
+function PanelSheet({ side, label, header, close, open, onClose, children }: {
   side: "left" | "right";
   /** What the sheet is called. */
   label: string;

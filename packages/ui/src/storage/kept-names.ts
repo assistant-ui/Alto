@@ -14,6 +14,12 @@ export const COPIES = "copies:";
 export const UNSENT = "unsent:";
 /** As long as that is kept when nobody opens the file: a page reads nothing older, and Alto names nothing older as unsaved. */
 export const UNSENT_MS = 24 * 3600_000;
+/**
+ * After who a person is (OWN and they), before a file's LiveWorker and a place: the commands a page sent that its file hasn't
+ * answered (packages/sdk/src/statewire/keep-unsent.ts), as `{ at, waits, value }`. `waits`: how many of them, with the
+ * refusals nobody has been told of yet. Kept as long as UNSENT_MS.
+ */
+export const UNSENT_COMMANDS = "unsent-commands:";
 /** The same, of `file` alone. */
 export const unsentKey = (file: string): string => `${UNSENT}${file}:`;
 /** Where the pages of an app say that one is over. */

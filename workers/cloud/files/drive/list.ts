@@ -17,7 +17,7 @@ const OPTIONAL_MS = 2_000;
 const LATE_MS = 1_000;
 
 /** One app's part. `silent`: its store didn't answer, so what is there isn't known. */
-type AppFiles = { app: string; files: object[]; trash: object[]; namesUnread?: true } | { app: string; silent: true };
+type AppFiles = { app: string; files: object[]; trash: object[]; actors?: true; namesUnread?: true } | { app: string; silent: true };
 
 /** A late RPC can still settle. Check before starting another call on its behalf. */
 async function within<T>(ms: number, work: (check: () => void) => Promise<T>): Promise<T> {
@@ -121,13 +121,13 @@ export async function listFiles(exports: CloudExports, user: string, accountHand
       return timed("storeMs", () => appStore(exports, keptDid(kept)).fileList(user));
     });
     check();
-    if (!listed) return { files: [], trash: [] };
+    if (!listed) return { files: [], trash: [], listed: false };
     // The app's newest build here, for a device without it.
     const { liveWorkers, trashed } = listed;
     const app = { did, src: bundleUrl(listed.did, listed.hash) };
     // Someone else's: its name and its address; which of their folders it is in stays theirs.
     let namesUnread = false;
-    const theirs = new Map<string, { title?: string; path?: string; nameGap?: "title" | "path" }>();
+    const theirs = new Map<string, { title?: string; path?: string; named?: true; nameGap?: "title" | "path" }>();
     const owners = new Map<string, { app: string; id: string }[]>();
     for (const { owner, id } of liveWorkers) {
       if (!owner || owner === user) continue;
@@ -148,11 +148,12 @@ export async function listFiles(exports: CloudExports, user: string, accountHand
         }
         for (const d of got) {
           const path = d && pathOf(theirHandle ?? null, d.path);
-          if (d) theirs.set(d.id, { title: d.name, ...(path ? { path } : {}), ...(theirHandle === undefined && { nameGap: "path" as const }) });
+          if (d) theirs.set(d.id, { title: d.name, ...(d.named ? { named: true as const } : {}), ...(path ? { path } : {}), ...(theirHandle === undefined && { nameGap: "path" as const }) });
         }
       }),
     );
     return {
+      listed: true,
       namesUnread,
       // Who is in the shared ones is /actors/people.
       files: liveWorkers.map(({ owner, ...f }) => ({ ...f, app, ...(owner && owner !== user ? theirs.get(f.id) : named.get(`${kept} ${f.id}`)) })),
@@ -167,7 +168,9 @@ export async function listFiles(exports: CloudExports, user: string, accountHand
     try {
       const all = await within(STORE_MS, (check) => Promise.all(kept.map((k) => read(k, app, check))));
       if (all.some((part) => part.files.length)) firstFileMs ??= Date.now() - began;
-      return { app, files: all.flatMap((a) => a.files), trash: all.flatMap((a) => a.trash), ...(all.some((a) => a.namesUnread) && { namesUnread: true as const }) };
+      // A public DID can cover several stores. Only a single matching store can stand in for the app's own /actors.
+      const actors = kept.length === 1 && all[0]!.listed && (await batch.storageDid(app)) === kept[0];
+      return { app, ...(actors && { actors: true as const }), files: all.flatMap((a) => a.files), trash: all.flatMap((a) => a.trash), ...(all.some((a) => a.namesUnread) && { namesUnread: true as const }) };
     } catch (e) {
       log("files-store-silent", { app, ms: Date.now() - began, message: e instanceof Error ? e.message.slice(0, 200) : String(e) });
       return { app, silent: true };

@@ -16,6 +16,7 @@ import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { asSeen, markOf, notDone, SHOWN } from "alto-ui/as-seen";
 import { kindOf } from "alto-ui/file-kinds";
+import { encodingOf, NOT_WORDS } from "alto-ui/file-text";
 import { mayRename, PART, type Original, type Saw } from "alto-ui/original";
 import { begin, idOf, nameOf, type Store } from "alto-ui/original-host";
 
@@ -111,7 +112,10 @@ const PreviewHost = resource((file: PreviewFile) => {
     const kind = kindOf(o.name, o.type);
     const is = `${o.name} (${kind}, ${o.size} bytes)`;
     // Of another kind that is all read could say. Words that can't be had, as another file comes just then, are as good as too long.
-    const words = kind !== "text" && kind !== "table" ? is : o.size > SHOWN ? "" : await file.store.bytes(0, o.size).then((all) => `${is}\n\n${new TextDecoder().decode(all)}`, () => "");
+    const isText = kind === "text" || kind === "table";
+    const all = isText && o.size <= SHOWN ? await file.store.bytes(0, o.size).then((bytes) => wordsOf(bytes, encodingOf(bytes)), () => undefined) : undefined;
+    if (all && !all.clean) reject(`Nothing was done. The file here is ${is} now, not the one you read. ${NO_REV}`, "stale");
+    const words = !isText ? is : all ? `${is}\n\n${all.text}` : "";
     reject(notDone({ what: "The file here", named: rev, now: o.id, text: words, ...(!words && { why: `The file here is ${is} now, not the one you read.` }) }), "stale");
   };
   const mcp = useMcpServer({
@@ -131,7 +135,7 @@ const PreviewHost = resource((file: PreviewFile) => {
         },
       }),
       read: tool({
-        description: `The words of a text or a table (kind text or table), from byte \`from\` (0 unless given), up to ${MAX_READ} bytes at a time. Answers next, the byte to read on from, while there is more, and part_of, to send along with it. The last part has its rev, which write asks for. Other kinds have no words to read here.`,
+        description: `The words of a text or a table (kind text or table), from byte \`from\` (0 unless given), up to ${MAX_READ} bytes at a time. Answers next, the byte to read on from, while there is more, and part_of, to send along with it. The last part has its rev, which write asks for. A file that isn't all text in UTF-8, or in UTF-16 with its byte order mark, has no_rev instead, which says why. Other kinds have no words to read here.`,
         parameters: { type: "object", properties: { from: { type: "integer", minimum: 0 }, bytes: { type: "integer", minimum: 4, maximum: MAX_READ }, part_of: { type: "string", description: "With from: what the part before answered." } } },
         annotations: { readOnlyHint: true },
         execute: async ({ from = 0, bytes = MAX_READ, part_of }: { from?: number; bytes?: number; part_of?: string }) => {
@@ -142,19 +146,23 @@ const PreviewHost = resource((file: PreviewFile) => {
           // Says that all before `at` was read, of this very file.
           const upTo = (at: number) => markOf([o.id, at]);
           if (part_of !== undefined && part_of !== upTo(from)) reject("This isn't where the part before ended, or somebody has put another file here since. Read it from the beginning.", "stale");
-          const all = await file.store.bytes(from, from + bytes);
-          const more = from + all.length < o.size;
+          const encoding = encodingOf(await file.store.bytes(0, 3));
+          // UTF-16 is read from a whole unit on.
+          const at = encoding?.startsWith("utf-16") ? from - (from % 2) : from;
+          const all = await file.store.bytes(at, at + bytes);
+          const more = at + all.length < o.size;
           // A character cut in two at the end is the next read's.
-          const whole = more ? wholeCharacters(all) : all.length;
-          const text = new TextDecoder().decode(all.subarray(0, whole));
-          // The rev goes only to whoever has had all of it.
+          const whole = more ? wholeCharacters(all, encoding) : all.length;
+          const { text, clean } = wordsOf(all.subarray(0, whole), encoding, at > 0);
+          // The rev goes only to whoever has had all of it, as it is: words that were lost in the reading would be lost in what is written over it.
           const had = from === 0 || part_of !== undefined;
-          return more ? { text, next: from + whole, ...(had && { part_of: upTo(from + whole) }) } : { text, ...(had && { rev: o.id }) };
+          const no_rev = had && !clean && NO_REV;
+          return { text, ...(more && { next: at + whole }), ...(no_rev ? { no_rev } : had && (more ? { part_of: upTo(at + whole) } : { rev: o.id })) };
         },
       }),
       write: tool({
-        description: `Puts a text or a table here, in place of what is there, which is gone for everyone on the file. name's extension picks the viewer: notes.md, data.csv, main.py. Up to 1 MB. \`rev\`: the one read or write answered for what is there, or info where it is no text; none where nothing is. Refused where somebody has put another there since, with what that is. Answers what is there now, with its rev.`,
-        parameters: { type: "object", properties: { name: { type: "string" }, text: { type: "string" }, rev: { type: "string" } }, required: ["name", "text"] },
+        description: `Puts a text or a table here, in place of what is there, which is gone for everyone on the file. name's extension picks the viewer: notes.md, data.csv, main.py. Up to 1 MB, kept as UTF-8 whatever was there. \`rev\`: the one read or write answered for what is there, or info where it is no text; none where nothing is. Refused where somebody has put another there since, with what that is. Answers what is there now, with its rev.`,
+        parameters: { type: "object", properties: { name: { type: "string" }, text: { type: "string" }, rev: { type: "string" } }, required: ["name", "text"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ name, text, rev }: { name: string; text: string; rev?: string }, { caller }) => {
           const kind = kindOf(nameOf(name), "");
@@ -177,7 +185,7 @@ const PreviewHost = resource((file: PreviewFile) => {
       }),
       rename: tool({
         description: "Renames the original. Its extension picks the viewer, so keep it.",
-        parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+        parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ name }: { name: string }, { caller }) => commands.as(caller).rename(name),
       }),
@@ -188,8 +196,25 @@ const PreviewHost = resource((file: PreviewFile) => {
   return { state, commands, mcp };
 });
 
-/** How many of `bytes` are whole UTF-8 characters. */
-function wholeCharacters(bytes: Uint8Array): number {
+const NO_REV = "This isn't all text in UTF-8, or in UTF-16 with its byte order mark, so its words can't all be read and there is no rev to write over it with. Ask a person to put it here again, saved as UTF-8.";
+
+/** The words of a text's bytes, and whether they are all in `encoding` (UTF-8 for none). `on`: they go on from others, so a byte order mark is a character of theirs. */
+function wordsOf(bytes: Uint8Array, encoding?: string, on = false): { text: string; clean: boolean } {
+  try {
+    const text = new TextDecoder(encoding, { fatal: true, ignoreBOM: on }).decode(bytes);
+    return { text, clean: !NOT_WORDS.test(text) };
+  } catch {
+    return { text: new TextDecoder(encoding, { ignoreBOM: on }).decode(bytes), clean: false };
+  }
+}
+
+/** How many of `bytes` are whole characters in `encoding` (UTF-8 for none). */
+function wholeCharacters(bytes: Uint8Array, encoding?: string): number {
+  if (encoding?.startsWith("utf-16")) {
+    const units = bytes.length - (bytes.length % 2);
+    // The first half of a pair waits for the second.
+    return (bytes[units - (encoding === "utf-16le" ? 1 : 2)]! & 0xfc) === 0xd8 ? units - 2 : units;
+  }
   for (let back = 1; back <= Math.min(4, bytes.length); back++) {
     const b = bytes[bytes.length - back]!;
     if ((b & 0xc0) === 0x80) continue;

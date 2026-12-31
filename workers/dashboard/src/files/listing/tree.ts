@@ -1,3 +1,4 @@
+import { silentAppNames } from "alto-ui/files";
 import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { signedOutOf } from "../../runtime/live-workers/saved-hosts";
 import { liveWorkerHosts, type LiveWorkerHost } from "../../runtime/live-workers/hosts";
@@ -40,11 +41,8 @@ function missingOf(apps: AppSummary[], parts: { host: FileHost; value?: Listed; 
   const states = new Map<FileHost, ListingState>();
   for (const { host, value, over } of parts) if (!over || !value || value.unread) states.set(host, !over ? "loading" : signedOutOf(host) ? "signed-out" : "unreachable");
   if (!cloud || !states.has(CLOUD) || (states.get(CLOUD) === "unreachable" && !cloud.silent.size)) return { states, namesUnread: cloud?.namesUnread };
-  const names = apps.filter((a) => cloud.silent.has(a.bundleId)).map((a) => a.name);
-  // The cloud keeps no names of apps that aren't here.
-  const others = [...cloud.silent].filter((did) => !apps.some((a) => a.bundleId === did)).length;
-  const words = [...names, ...(others ? [`${others} ${names.length ? "other " : ""}${others > 1 ? "apps" : "app"}`] : [])];
-  return { states, namesUnread: cloud.namesUnread, late: cloud.late, silent: cloud.silent, ...(words.length ? { silentApps: new Intl.ListFormat("en").format(words) } : {}) };
+  const silentApps = silentAppNames([...cloud.silent], apps.map((a) => ({ did: a.bundleId, name: a.name })));
+  return { states, namesUnread: cloud.namesUnread, late: cloud.late, silent: cloud.silent, ...(silentApps ? { silentApps } : {}) };
 }
 
 async function treeOf(all: ReturnType<typeof together>, missing: Missing): Promise<FileTree> {

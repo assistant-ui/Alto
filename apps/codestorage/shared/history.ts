@@ -39,6 +39,12 @@ export function madeBy(c: Commit): { name: string; email: string; time?: number 
   return { name: a?.name ?? "", email: a?.email ?? "", ...(Number.isFinite(at) && { time: at! * 1000 }) };
 }
 
+/** What the clock said where madeBy's person made a commit, as `git log` has it: its date and time read as UTC (ms); undefined where it doesn't say when. */
+export function madeThere(c: Commit): number | undefined {
+  const { time } = madeBy(c);
+  return time === undefined ? undefined : time - ((c.commit.author ?? c.commit.committer)?.timezoneOffset || 0) * 60_000;
+}
+
 /** A commit as a list sends it: without its raw text or signature, which the pages don't show (two thirds of the bytes). */
 export const leanCommit = (c: Commit): Commit => ({ oid: c.oid, commit: { ...c.commit, gpgsig: undefined }, payload: "" });
 
@@ -50,6 +56,8 @@ export interface CommitInfo {
   email: string;
   /** None: it doesn't say. */
   time?: number;
+  /** What the clock there said (madeThere). */
+  there?: number;
 }
 
 export interface Contributor {
@@ -69,7 +77,10 @@ export interface Activity {
   more: boolean;
   /** Most commits first. */
   contributors: Contributor[];
-  /** Commits per day, oldest first: [days since 1970 (UTC), commits]. */
+  /** The oldest and the newest commit: when each was made, and what the clock there said (madeThere). None where no commit says when. */
+  first?: { time: number; there: number };
+  last?: { time: number; there: number };
+  /** Commits per day, oldest first: [days since 1970, commits], by the date where each was made. */
   days: [number, number][];
 }
 
@@ -113,7 +124,7 @@ interface FolderAt {
 
 const infoOf = (c: Commit): CommitInfo => {
   const { name, ...rest } = madeBy(c);
-  return { oid: c.oid, subject: c.commit.message.trim().split("\n")[0] ?? "", author: name, ...rest };
+  return { oid: c.oid, subject: c.commit.message.trim().split("\n")[0] ?? "", author: name, ...rest, there: madeThere(c) };
 };
 /** When it was committed, for the order of a walk: one that doesn't say comes last. */
 const committed = (c: Commit) => c.commit.committer?.timestamp || 0;
@@ -191,7 +202,7 @@ export async function log(repo: HistoryRepo, branch: string, depth = 300, path?:
  * reach have none.
  */
 export function lastCommits(repo: HistoryRepo, commit: string, dir = ""): Promise<Record<string, CommitInfo>> {
-  const key = (oid: string) => `last2:${oid}:${dir}`;
+  const key = (oid: string) => `last3:${oid}:${dir}`;
   return repo.remember(key(commit), async () => {
     const folder = folders(repo, dir);
     // From an earlier commit's answer: what each newer commit changed in the folder, oldest first, the newest winning.
@@ -257,12 +268,14 @@ export function lastCommits(repo: HistoryRepo, commit: string, dir = ""): Promis
 
 /** How many commits lead to `commit`, by whom, and on which days. */
 export function activity(repo: HistoryRepo, commit: string): Promise<Activity> {
-  const key = (oid: string) => `activity:${oid}`;
+  const key = (oid: string) => `activity3:${oid}`;
   return repo.remember(key(commit), async () => {
     const people = new Map<string, Contributor>();
     const days = new Map<number, number>();
     let commits = 0;
     let more = false;
+    let first: Activity["first"];
+    let last: Activity["last"];
     const tally = (c: Commit, newer: boolean) => {
       commits++;
       const a = madeBy(c);
@@ -276,13 +289,16 @@ export function activity(repo: HistoryRepo, commit: string): Promise<Activity> {
         if (newer) Object.assign(p, { name: a.name, email: a.email });
       } else people.set(id, { name: a.name, email: a.email, commits: 1, first: t, last: t });
       if (t === undefined) return;
-      const day = Math.floor(t / 86_400_000);
+      const there = madeThere(c)!;
+      if (!first || t < first.time) first = { time: t, there };
+      if (!last || t > last.time) last = { time: t, there };
+      const day = Math.floor(there / 86_400_000);
       days.set(day, (days.get(day) ?? 0) + 1);
     };
     // An earlier commit's counts plus the commits since, when they all fit.
     const found = await since<Activity>(repo, commit, key);
     if (found && !found.base.more && found.base.commits + found.after.length <= ACTIVITY_MAX) {
-      commits = found.base.commits;
+      ({ commits, first, last } = found.base);
       for (const p of found.base.contributors) people.set(personKey(p), { ...p });
       for (const [day, n] of found.base.days) days.set(day, n);
       for (const c of found.after) tally(c, true);
@@ -300,6 +316,8 @@ export function activity(repo: HistoryRepo, commit: string): Promise<Activity> {
       commits,
       more,
       contributors: [...people.values()].sort((x, y) => y.commits - x.commits || (y.last ?? 0) - (x.last ?? 0)),
+      first,
+      last,
       days: [...days].sort((x, y) => x[0] - y[0]),
     };
   });

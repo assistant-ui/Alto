@@ -23,12 +23,16 @@ export function LayersPanel() {
   const editor = useEditor();
   const doc = useEditorState((s) => s.doc);
   const selection = useEditorState((s) => s.selection);
+  const readOnly = useEditorState((s) => s.readOnly);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [focusId, setFocusId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  /** The name its field began with: left as it was, it puts nothing over a name somebody gave meanwhile. */
+  const began = useRef("");
   const [drop, setDrop] = useState<{ id: string; zone: DropZone } | null>(null);
   const dragged = useRef<string[]>([]);
   const treeRef = useRef<HTMLDivElement>(null);
+  if (readOnly && renaming) setRenaming(null);
   const rows = flatten(doc, collapsed);
 
   // Reveal layers selected on the canvas. Runs on selection changes only, so collapsing by hand sticks.
@@ -58,12 +62,14 @@ export function LayersPanel() {
       End: () => focusRow(rows.at(-1)?.node.id),
       ArrowRight: () => (isContainer(node) && collapsed.has(node.id) ? toggleCollapsed(node.id) : focusRow(rows[i + 1]?.depth === row.depth + 1 ? rows[i + 1]?.node.id : undefined)),
       ArrowLeft: () => (isContainer(node) && !collapsed.has(node.id) && childrenOf(doc, node.id).length ? toggleCollapsed(node.id) : focusRow(node.parentId ?? undefined)),
-      Enter: () => setRenaming(node.id),
-      F2: () => setRenaming(node.id),
-      Delete: () => deleteSelection(editor),
-      Backspace: () => deleteSelection(editor),
-      h: () => setProps(node, { visible: !node.visible }),
-      l: () => setProps(node, { locked: !node.locked }),
+      ...(!readOnly && {
+        Enter: () => setRenaming(node.id),
+        F2: () => setRenaming(node.id),
+        Delete: () => deleteSelection(editor),
+        Backspace: () => deleteSelection(editor),
+        h: () => setProps(node, { visible: !node.visible }),
+        l: () => setProps(node, { locked: !node.locked }),
+      }),
     };
     const run = !e.metaKey && !e.ctrlKey && !e.altKey ? (keys[e.key] ?? (e.shiftKey ? undefined : keys[shortcutKey(e)])) : undefined;
     if (!run) return;
@@ -109,7 +115,7 @@ export function LayersPanel() {
             const selected = selection.includes(node.id);
             const hasChildren = isContainer(node) && childrenOf(doc, node.id).length > 0;
             const tabbable = focusId ? focusId === node.id : i === 0;
-            const zone = drop?.id === node.id ? drop.zone : null;
+            const zone = !readOnly && drop?.id === node.id ? drop.zone : null;
             return (
               <div
                 key={node.id}
@@ -118,12 +124,12 @@ export function LayersPanel() {
                 aria-level={depth + 1}
                 aria-selected={selected}
                 aria-expanded={hasChildren ? !collapsed.has(node.id) : undefined}
-                aria-keyshortcuts="Enter H L Delete"
+                aria-keyshortcuts={readOnly ? undefined : "Enter H L Delete"}
                 tabIndex={tabbable ? 0 : -1}
-                draggable={renaming !== node.id}
+                draggable={!readOnly && renaming !== node.id}
                 onFocus={() => setFocusId(node.id)}
                 onClick={(e) => editor.select(e.shiftKey || e.metaKey || e.ctrlKey ? (selected ? selection.filter((id) => id !== node.id) : [...selection, node.id]) : [node.id])}
-                onDoubleClick={() => setRenaming(node.id)}
+                onDoubleClick={() => !readOnly && setRenaming(node.id)}
                 onKeyDown={(e) => e.target === e.currentTarget && onKeyDown(e, row, i)}
                 onDragStart={(e) => {
                   // Text dragged out of the name field starts a drag here too: it moves no layer.
@@ -133,6 +139,7 @@ export function LayersPanel() {
                   e.dataTransfer.setData("text/plain", node.name);
                 }}
                 onDragOver={(e) => {
+                  if (readOnly) return;
                   e.preventDefault();
                   const next = zoneFor(e, node);
                   if (drop?.id !== node.id || drop.zone !== next) setDrop({ id: node.id, zone: next });
@@ -171,18 +178,21 @@ export function LayersPanel() {
                     autoFocus
                     aria-label="Layer name"
                     defaultValue={node.name}
-                    onFocus={(e) => e.currentTarget.select()}
+                    onFocus={(e) => {
+                      began.current = e.currentTarget.value;
+                      e.currentTarget.select();
+                    }}
                     onClick={(e) => e.stopPropagation()}
                     onBlur={(e) => {
                       setRenaming(null);
                       const name = e.currentTarget.value.trim();
-                      if (name && name !== node.name) setProps(node, { name });
+                      if (name && e.currentTarget.value !== began.current && name !== node.name) setProps(node, { name });
                     }}
                     onKeyDown={(e) => {
                       e.stopPropagation();
                       if (e.key === "Enter" && !composing(e) && !commitFirst(e)) e.currentTarget.blur();
                       if (escapes(e)) {
-                        e.currentTarget.value = node.name;
+                        e.currentTarget.value = began.current;
                         e.currentTarget.blur();
                       }
                     }}
@@ -196,11 +206,12 @@ export function LayersPanel() {
                   tabIndex={-1}
                   aria-label={node.locked ? `Unlock ${node.name}` : `Lock ${node.name}`}
                   aria-pressed={node.locked}
+                  disabled={readOnly}
                   onClick={(e) => {
                     e.stopPropagation();
                     setProps(node, { locked: !node.locked });
                   }}
-                  className={`flex size-6 items-center justify-center rounded-sm text-dim hover:text-fg ${node.locked ? "" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100"}`}
+                  className={`flex size-6 pointer-coarse:size-7 items-center justify-center rounded-sm text-dim hover:text-fg disabled:pointer-events-none ${node.locked ? "" : "opacity-0 disabled:invisible group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100 pointer-coarse:opacity-100"}`}
                 >
                   <Icon name={node.locked ? "lock" : "unlock"} className="size-3.5" />
                 </button>
@@ -209,11 +220,12 @@ export function LayersPanel() {
                   tabIndex={-1}
                   aria-label={node.visible ? `Hide ${node.name}` : `Show ${node.name}`}
                   aria-pressed={!node.visible}
+                  disabled={readOnly}
                   onClick={(e) => {
                     e.stopPropagation();
                     setProps(node, { visible: !node.visible });
                   }}
-                  className={`flex size-6 items-center justify-center rounded-sm text-dim hover:text-fg ${node.visible ? "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100" : ""}`}
+                  className={`flex size-6 pointer-coarse:size-7 items-center justify-center rounded-sm text-dim hover:text-fg disabled:pointer-events-none ${node.visible ? "opacity-0 disabled:invisible group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100 pointer-coarse:opacity-100" : ""}`}
                 >
                   <Icon name={node.visible ? "eye" : "eyeOff"} className="size-3.5" />
                 </button>

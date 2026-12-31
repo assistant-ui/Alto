@@ -12,8 +12,9 @@ const pageEdit = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("delete") }),
 ]);
 export type PageEdit = z.infer<typeof pageEdit>;
-export type Change = Op[] | PageEdit | { type: "import"; name: string; design: Design } | "undo" | "redo";
-export type Sheet = { id: string; name: string; slot: number };
+export type Change = Op[] | PageEdit | { type: "import"; name: string; design: Design; from?: string } | "undo" | "redo";
+/** `from`: the imported file's page it came from, by which another try knows it is here. Kept in its versions, so an undo takes it off. */
+export type Sheet = { id: string; name: string; slot: number; from?: string };
 export type Receipt = { revision: number; inserted: string[]; page: string };
 type FileState = { pages: Sheet[]; revision: number; undo: string | null; redo: string | null };
 export type Atomic = <T>(work: () => T) => T;
@@ -126,9 +127,11 @@ export class Store {
       const empty = pages.length === 1 && !page.slot;
       if (pages.length >= 100) throw new Error("A file holds up to 100 pages.");
       const doc = readDesign(changes.design);
+      const from = z.string().max(100).optional().parse(changes.from);
       if (empty) {
         page.slot = this.write(doc);
         page.name = name.parse(changes.name);
+        if (from) page.from = from;
         return page.id;
       }
       const base = this.page(page);
@@ -154,7 +157,7 @@ export class Store {
       }
       if (additions) for (const other of pages) other.slot = this.write(combine(this.page(other), doc));
       const slot = this.write(combine(doc, base));
-      const next = { id: uid(), name: name.parse(changes.name), slot };
+      const next = { id: uid(), name: name.parse(changes.name), slot, ...(from && { from }) };
       pages.splice(index + 1, 0, next);
       return next.id;
     }

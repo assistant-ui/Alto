@@ -189,6 +189,7 @@ async function guildMember(env: DiscordEnv, discord: string, log: Log, fetchImpl
   try {
     const res = await fetchImpl(`${API}/guilds/${DISCORD_GUILD}/members/${discord}`, {
       headers: { Authorization: `Bot ${env.ALTO_DISCORD_BOT_TOKEN}` },
+      redirect: "manual",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     await res.body?.cancel();
@@ -205,7 +206,8 @@ async function guildMember(env: DiscordEnv, discord: string, log: Log, fetchImpl
 
 /** A call of the joining flow; put off by Discord (429) for no longer than WAIT_MS, it is sent once more. */
 async function patiently(fetchImpl: typeof fetch, url: string, init: () => RequestInit): Promise<Response> {
-  const send = () => fetchImpl(url, { ...init(), signal: AbortSignal.timeout(TIMEOUT_MS) });
+  // Never on to where a redirect points: these calls carry a secret or a token, and such an answer is none (not ok).
+  const send = () => fetchImpl(url, { ...init(), redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
   const res = await send();
   const wait = Number(res.headers.get("retry-after") ?? NaN) * 1000;
   if (res.status !== 429 || !(wait <= WAIT_MS)) return res;
@@ -306,6 +308,7 @@ export async function discordFinish(
         method: "POST",
         headers: { Authorization: basic, "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ token, token_type_hint: "access_token" }),
+        redirect: "manual",
         signal: AbortSignal.timeout(TIMEOUT_MS),
       }).then((r) => r.body?.cancel(), () => {}),
     );

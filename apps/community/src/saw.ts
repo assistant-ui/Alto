@@ -15,9 +15,12 @@ export const drawn = (state: State) => void (v = state.v);
 export const clock = (now: number | undefined, asked: number) => void (now !== undefined && (ahead = now - (asked + Date.now()) / 2));
 export const sent = (id: string) => void (own.push(id), own.splice(0, own.length - 200));
 
+/** Now, by the file's clock. */
+export const now = () => Date.now() + ahead;
+
 /** What the page has now, for a dialog to keep from when it opened. */
 export const version = () => v;
 /** For a change to what the page showed at `at`: now, or as its dialog opened. */
 export const saw = (at = v): Saw => ({ page, ...(at !== undefined && { v: at }) });
 /** For a delete: `n`, the newest message in what goes. `anyway`: it was held back once, and newer words don't hold it again. */
-export const sawAll = (n: number, anyway: boolean): Saw => ({ ...saw(), n, own, ...(!anyway && { at: Date.now() + ahead }) });
+export const sawAll = (n: number, anyway: boolean): Saw => ({ ...saw(), n, own, ...(!anyway && { at: now() }) });

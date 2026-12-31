@@ -61,22 +61,32 @@ const inForm = (path: string, form: "NFC" | "NFD") =>
   });
 
 /**
- * The paths a request for `path` is answered from, in order, for either kind of bundle the sandbox serves (this one, and
- * the sandbox's store.ts lookup): the path, `index.html` under a directory path, for a navigation the primary
- * document, "/" and "/index.html", so client-side routes survive a reload, and last the path as a file is
- * listed, without the escapes encodeURIComponent makes and a URL's pathname doesn't (but %2F, %5C and %25): Next's
- * webpack build asks for `[slug]/page.js` as `%5Bslug%5D/page.js` and for `@modal/page.js` as `%40modal/page.js`.
- * After those, but before a navigation's primary document, comes the path in the other Unicode form: macOS can list a
- * Korean or accented file name decomposed, and a page's typed link to it is composed.
+ * Both bundle readers try the requested path and a directory's `index.html` before the file without a trailing
+ * slash. Next stores a prerendered route at `/st/a` even when requested as `/st/a/`. After those, `/about` gets
+ * `about.html`, as on static hosts: SvelteKit and others write their pages so. `/about/` doesn't, as hosts differ
+ * there. `html` is false where only a file at the path itself counts: a server route there goes before `about.html`.
+ * For a navigation, the primary document, "/" and "/index.html" let client-side routes survive a reload.
+ *
+ * macOS can list a Korean or accented file name decomposed when the link is composed. Next's webpack build asks
+ * for `[slug]/page.js` as `%5Bslug%5D/page.js` and `@modal/page.js` as `%40modal/page.js`. Keep %2F, %5C and %25 escaped.
  */
-export function bundlePaths(path: string, navigate: boolean, primary: string | undefined): string[] {
+export function bundlePaths(path: string, navigate: boolean, primary: string | undefined, html = true): string[] {
   const plain = (p: string) => p.replace(/%(?:24|26|2B|2C|3A|3B|3D|40|5B|5D|7C)/gi, decodeURIComponent);
   const forms = [inForm(path, "NFC"), inForm(path, "NFD")].filter((p) => p !== path);
-  const others = new Set(forms.flatMap((p) => (p.endsWith("/") ? [p, `${p}index.html`, plain(p)] : [p, plain(p)])));
-  const paths = [path];
-  if (path.endsWith("/")) paths.push(`${path}index.html`);
-  if (navigate) paths.push(...others, ...[primary, "/", "/index.html"].filter((p): p is string => !!p));
-  if (plain(path) !== path) paths.push(plain(path));
-  if (!navigate) paths.push(...others);
+  const names = new Set([path]);
+  const listed = plain(path);
+  if (!navigate || path.endsWith("/")) names.add(listed);
+  for (const p of forms) names.add(p).add(plain(p));
+  const paths: string[] = [];
+  for (const p of names) {
+    paths.push(p);
+    if (p.endsWith("/")) paths.push(`${p}index.html`);
+  }
+  if (/[^/]\/$/.test(path)) {
+    for (const p of names) paths.push(p.slice(0, -1));
+  }
+  if (html && !path.endsWith("/")) for (const p of new Set(names).add(listed)) paths.push(`${p}.html`);
+  if (navigate) paths.push(...[primary, "/", "/index.html"].filter((p): p is string => !!p));
+  if (!names.has(listed)) paths.push(listed);
   return paths;
 }

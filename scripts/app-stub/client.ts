@@ -27,6 +27,12 @@ const stub = {
   /** The SDK's ask() tries the stub first. Return undefined to ask the shell. */
   ask: (type: string, data: Record<string, unknown>): Promise<unknown> | undefined =>
     type === "alto:connections" && (data.op === "fetch" || data.op === "list") ? connection(data) : undefined,
+  /**
+   * Set by a check, for answers that come late or never: called once the backend has handled a request, before the page
+   * hears. The page waits for what it returns; where it throws, the answer is lost, and a WebSocket closes. `body` is the
+   * request's, or the message a WebSocket brought.
+   */
+  hold: undefined as ((path: string, body: unknown) => unknown) | undefined,
 };
 Object.assign(window, { altoStub: stub });
 
@@ -54,6 +60,14 @@ backend.fetch = async (path: string | Request, init: RequestInit = {}) => {
   }
   // As a page goes, as the SDK sends it then (packages/sdk/src/page/leaving.ts).
   const answer = await fetch(`/__alto${path}`, { ...init, headers, ...(leaving.now && { keepalive: true }) });
+  if (stub.hold) {
+    // As a fetch still on its way, it ends as soon as its signal aborts.
+    const { signal } = init;
+    signal?.throwIfAborted();
+    const over = new AbortController();
+    const aborted = new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { signal: over.signal }));
+    await Promise.race([aborted, (async () => stub.hold?.(path, init.body))()]).finally(() => over.abort());
+  }
   // As the SDK hands it on: the stub's server names the role, as the cloud does.
   return appAnswer(answer);
 };
@@ -65,7 +79,21 @@ backend.connect = async (path: string, protocols: string | string[] = []) => {
     u.searchParams.set("stub_user", sharedWith);
     u.searchParams.set("stub_role", shared);
   }
-  return new WebSocket(u.href, list);
+  const ws = new WebSocket(u.href, list);
+  let line: Promise<unknown> = Promise.resolve();
+  let held = 0;
+  // Ahead of the page's own listeners: a held message is dispatched again after its wait, in the order they came, unless the socket has closed.
+  ws.addEventListener("message", (e) => {
+    if (!e.isTrusted || (!stub.hold && !held)) return;
+    e.stopImmediatePropagation();
+    held++;
+    line = Promise.all([(async () => stub.hold?.(path, e.data))(), line]).then(() => {
+      held--;
+      if (ws.readyState === WebSocket.OPEN) ws.dispatchEvent(new MessageEvent("message", { data: e.data }));
+    });
+    line.catch(() => ws.close());
+  });
+  return ws;
 };
 installLiveFiles();
 alto.liveWorkers.open = async (id) => Object.assign(new LiveWorker(id), { roles: [shared ?? ("owner" as const)] });

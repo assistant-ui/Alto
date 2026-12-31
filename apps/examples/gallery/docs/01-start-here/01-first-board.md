@@ -6,8 +6,8 @@ Sketch a Saturday walk in Canvas. You can try it signed out in this browser. For
 
 [Open Alto](https://alto-os.com/). If you’re asked, choose **Continue as guest**. Home starts empty, so add Canvas first.
 
-1. Choose **Explore** in the sidebar. On a phone, open the top-left menu and tap **Explore**.
-2. Under **Studio**, choose **+** beside **Canvas**. Then choose **Home** in the same menu or sidebar. Canvas now has an icon there.
+1. On Home, choose **Explore**. If you’re signed in, it’s in the sidebar, or in the top-left menu on a phone.
+2. Under **Studio**, choose **+** beside **Canvas**. A guest goes straight back to Home. If you’re signed in, choose **Home** yourself. Canvas now has an icon there.
 3. Right-click **Canvas** and choose **New file**. On a phone, touch and hold the icon, then tap **New file**.
 
 A blank board opens. Its tab says **Canvas.canvas** until you name it.

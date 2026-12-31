@@ -1,5 +1,5 @@
 import aui from "./aui.json";
-import { isStorePath } from "../store";
+import { isStorePath, normalize, STORE_ONLY_DIRS } from "../store";
 import type { Env } from "./env";
 import { isPageLoad } from "./request";
 
@@ -8,6 +8,7 @@ import { isPageLoad } from "./request";
  * alto-os.com (the Worker alto). Both run the same build; each origin's sign-in is its own (host-only cookies), and the cloud takes either's tokens (AUI_AUDIENCE).
  */
 export const ALTO_ORIGIN = "https://alto-os.com";
+export const ALTO_ORIGINS: readonly string[] = [ALTO_ORIGIN, aui.origin];
 /** The origin client that serves `request`: alto-os.com's on that host, aui.json's everywhere else. */
 export const clientOriginOf = (request: Request) => (new URL(request.url).origin === ALTO_ORIGIN ? ALTO_ORIGIN : aui.origin);
 
@@ -21,6 +22,9 @@ export const clientOriginOf = (request: Request) => (new URL(request.url).origin
  */
 const STAYS = ["/api/", "/dbcr/", "/dbat/", "/oauth/", "/.well-known/", "/mint/", "/accounts", "/settings/atproto", "/settings/connections"];
 
+/** The address of a store-only app's folder itself (/apps/board): no file of the store, and a page like any other app's. */
+const isStoreFolder = (pathname: string) => STORE_ONLY_DIRS.has(/^\/apps\/([^/]+)\/?$/.exec(normalize(pathname))?.[1] ?? "");
+
 /**
  * A page load of the shell on an origin it moved from: a 301 to the same page at ALTO_MOVED_TO (alto-os.com since
  * Dec 17: Simon, AUI-1052, "should go away", and the browser data people had there is dropped). An installed app (PWA)
@@ -29,7 +33,7 @@ const STAYS = ["/api/", "/dbcr/", "/dbat/", "/oauth/", "/.well-known/", "/mint/"
 export function movedTo(request: Request, env: Env): Response | undefined {
   const to = env.ALTO_MOVED_TO;
   const url = new URL(request.url);
-  if (!to || url.origin === to || !isPageLoad(request) || isStorePath(url.pathname)) return undefined;
+  if (!to || url.origin === to || !isPageLoad(request) || (isStorePath(url.pathname) && !isStoreFolder(url.pathname))) return undefined;
   if (STAYS.some((p) => url.pathname === p.replace(/\/$/, "") || url.pathname.startsWith(p))) return undefined;
   return new Response(null, { status: 301, headers: { Location: `${to}${url.pathname}${url.search}` } });
 }

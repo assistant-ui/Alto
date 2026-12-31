@@ -1,3 +1,5 @@
+import { leaveDecided } from "../../shell/tabs/work";
+
 /**
  * How long an app's page stays, hidden, after its tab closed: the app's own autosave (Markdown's, Frame's, half a
  * second after the last edit) runs and commits while its frame is alive.
@@ -81,6 +83,8 @@ export function goWithoutFrames(go: () => void, then = go): void {
   const again = (ms: number) => void (timer = setTimeout(() => (then(), again(2 * ms)), ms));
   // Not as the browser brings it back.
   window.addEventListener("pagehide", () => clearTimeout(timer), { once: true });
+  // This leave is decided: the browser doesn't ask the person whether to stay, for text held in the page (holdText).
+  leaveDecided();
   go();
   again(AGAIN_MS);
 }

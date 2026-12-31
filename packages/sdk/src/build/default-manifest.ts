@@ -44,6 +44,9 @@ function packageName(projectDir: string): string | undefined {
 /** Where both build tools bundle an app's server, in its build's output (the page fetches it at /_alto/server.js). */
 export const SERVER_MAIN = "_alto/server.js";
 
+/** A page that runs the server needs `process.env`. Leave the cloud's own `process` alone. */
+export const SERVER_BANNER = `globalThis.process??={env:{NODE_ENV:"production"}};`;
+
 /**
  * Throws when an app's manifest still keeps Alto's fields under "appos", their name before the rename: a build reads
  * only "alto", so it would ship without them (no did, no actors, no apis…). Old builds keep loading; a new one renames.

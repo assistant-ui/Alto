@@ -1,4 +1,4 @@
-import { Button, cn, SEGMENT, SEGMENT_ON, SEGMENTS, Textarea } from "alto-ui";
+import { Button, cn, confirm, SEGMENT, SEGMENT_ON, SEGMENTS, Textarea } from "alto-ui";
 import { Copy, Download, Pencil, Trash2 } from "lucide-react";
 import { type ReactNode } from "react";
 import { formatSize } from "alto-ui/files";
@@ -8,6 +8,7 @@ import { beside } from "../shared/versions";
 import { Boundary } from "alto-ui/boundary";
 import { hasMarks, showMarks } from "alto-ui/hidden-marks";
 import { shortcutKey } from "alto-ui/keys";
+import { codeKey } from "alto-ui/use-code-text";
 import { plural } from "./ui";
 import { BranchPicker } from "./branch-picker";
 import { bytesOf, changes, countEdit, put, stage, stageText, undo } from "./changes";
@@ -52,8 +53,9 @@ function CodeBlock({ text: written, html }: { text: string; html?: string }) {
   );
 }
 
-/** A text box for a file: ⌘S keeps it, Tab types a tab. */
+/** A text box for a file: ⌘S keeps it, Tab and Enter indent as in the other code editors (alto-ui/use-code-text). */
 export function Editor({
+  name,
   text,
   label,
   placeholder,
@@ -62,6 +64,8 @@ export function Editor({
   autoFocus = true,
   ref,
 }: {
+  /** The file's: how it is indented goes by it (codeKey). */
+  name: string;
   text: string;
   label: string;
   placeholder?: string;
@@ -81,23 +85,19 @@ export function Editor({
       placeholder={placeholder}
       className="field-sizing-fixed min-h-[60vh] resize-y rounded-none border-0 px-4 py-3 font-mono text-meta leading-5 focus-visible:ring-0 dark:bg-transparent"
       onKeyDown={(e) => {
-        const area = e.currentTarget;
         if ((e.metaKey || e.ctrlKey) && shortcutKey(e) === "s") {
           e.preventDefault();
-          void onDone(area.value);
-        } else if (e.key === "Tab" && !e.shiftKey) {
-          e.preventDefault();
-          // As typed, so Undo takes it back; setRangeText where the browser has no insertText.
-          if (!document.execCommand("insertText", false, "\t")) area.setRangeText("\t", area.selectionStart, area.selectionEnd, "end");
-        }
+          void onDone(e.currentTarget.value);
+        } else codeKey(e, name);
       }}
     />
   );
 }
 
 export async function fileView(p: string): Promise<ReactNode> {
-  const st = await statusOf(p);
-  const data = await bytesOf(p);
+  const at = head;
+  // Both read `head` at once: it may be another by the first answer.
+  const [st, data] = await Promise.all([statusOf(p), bytesOf(p)]);
   return (
     <div className={PAGE}>
       <div className={TOOLBAR}>
@@ -118,7 +118,7 @@ export async function fileView(p: string): Promise<ReactNode> {
               }
             />
           )}
-          {await fileBox(p, data, st)}
+          {await fileBox(at, p, data, st)}
         </>
       )}
     </div>
@@ -127,7 +127,7 @@ export async function fileView(p: string): Promise<ReactNode> {
 
 export const Editing = ({ children }: { children: ReactNode }) => <span className="flex items-center gap-2 text-muted-foreground [&_svg]:size-4">{children}</span>;
 
-async function fileBox(p: string, data: Uint8Array | null, st: Status | undefined): Promise<ReactNode> {
+async function fileBox(at: string | undefined, p: string, data: Uint8Array | null, st: Status | undefined): Promise<ReactNode> {
   if (data === null)
     return (
       <Box
@@ -163,7 +163,7 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
         const other = changes.get(p);
         const its = other && new TextDecoder().decode(other).replace(/\r\n?/g, "\n");
         if (other && its !== from() && its !== value) put(beside(p, "other device", changes), other, null);
-        if (!(await stageText(p, value, data))) return;
+        if (!(await stageText(at, p, value, data))) return;
       }
       keepEdit(on, p);
       setEditing(false);
@@ -193,6 +193,7 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
       >
         {hasMarks(left?.text ?? text) && <Marks>{"This has hidden characters that change the order it reads in. They can't be shown while you edit it."}</Marks>}
         <Editor
+          name={p}
           ref={(e) => {
             area = e;
             if (e && began.get(e)?.path !== p) began.set(e, { path: p, text: left?.was ?? text.replace(/\r\n?/g, "\n") });
@@ -210,7 +211,9 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
   const lines = text ? codeLines(text) : [];
   const loc = lines.filter((l) => l.trim()).length;
   const remove = async () => {
-    await stage(p, null);
+    // Restore brings back what is committed, not these.
+    if (changes.has(p) && !(await confirm({ title: `Delete ${showMarks(baseName(p))}?`, text: "It has changes you haven't committed. Those can't be brought back.", action: "Delete" }))) return;
+    await stage(at, p, null);
     if (st === "added") return openPath(parentDir(p), false);
     await render();
   };

@@ -219,6 +219,32 @@ In an app of your own, a Content-Security-Policy in the page’s `<head>` helps 
 
 It blocks the page’s fetches, images, scripts and other loads from other servers, and forms sent to them. It also blocks inline scripts, so keep the app’s scripts in files of their own. It isn’t a lock. A script in the app can still send data out by navigating its frame, with a link, a download or a new window, over WebRTC, or from a worker loaded from a file.
 
+## Keep the app from other servers
+
+With `unstable_network: "none"` (experimental, from `@alto-os/shell` 0.0.13), the app reaches only its own files and what your site offers it. If its publisher withdraws the key that signed it, version 0.0.14 and later also refuse it in an embed that is already open. With 0.0.13, reload the page.
+
+```js
+embedApp(frame, {
+  src: "/orders.wbn",
+  services: { unstable_tools: tools },
+  unstable_network: "none",
+  onError: (error) => { status.textContent = error.message; },
+});
+```
+
+In Chrome 159 and later, and in Edge, the browser itself keeps the app from every other server (Edge has the same engine, but we haven’t tested it). In other browsers the app doesn’t open, and `onError` gets the code `network-not-limited`. To run it there anyway, embed it again without the option.
+
+**What this doesn’t cover:**
+
+- The app can still show something false, and anyone looking at the page can copy what it shows.
+- Your own tools and error reports go where you send them.
+- Other frames on your page can take messages from the app and pass them on. Don’t put a frame you don’t trust beside it.
+- Side channels, such as timing, stay open.
+
+The app opens no links or windows, frames none of its own pages and gets no microphone. It has its own browser storage, apart from the same app without the option. A second copy open at the same time, in another tab too, has storage of its own. Your site can have ten copies of one app open. The next gets the code `too-many`. If another site shows your page in a frame, the app doesn’t open there.
+
+Cloudflare, which serves these addresses, may receive the browser’s own reports of failed requests to them. They go to Cloudflare, not to the app’s author.
+
 ## Serve a signed bundle
 
 Sign the app to use its signing identity across URLs or embed it on other sites. Each site still has its own copy. With the [Alto CLI](06-developer-tools/01-cli.md#install), make a key once, then sign the file you packed in step 3. The `hello` folder itself has no web app manifest, which a signed app needs. `alto-sdk pack` adds one.

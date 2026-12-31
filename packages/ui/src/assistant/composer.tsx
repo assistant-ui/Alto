@@ -3,13 +3,13 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAppName } from "../files/app-name";
 import { errorText } from "../text/error-text";
 import { commitFirst, composing } from "../input/keys";
-import { ComposerFiles, Icon, IconButton, Item, keep, Menu, StripeMeter, Sub, Tip, type AnyIcon } from "../kit";
+import { ComposerFiles, Icon, IconButton, Item, keep, Menu, pastedFiles, StripeMeter, Sub, Tip, type AnyIcon } from "../kit";
 import { Float, menuKey, useAt, type SignRow } from "../kit/sign-menu";
 import type { Offers } from "./ask-alto";
 import { isBusy, useAssistant, type Assistant, type Given } from "./assistant";
 import { MAKERS, MODELS, PERMISSIONS, setAssistantLook, THINKING, useAssistantLook } from "./assistant-look";
 import { ACCEPT, attach } from "./attach";
-import { canDictate, dictate } from "./dictate";
+import { canDictate, dictate, type MayRestart } from "./dictate";
 import { chipOf } from "./messages";
 
 /** The highest the field gets before it scrolls. */
@@ -91,7 +91,7 @@ function Suggestions({ assistant, items, about, busy, onBegin }: { assistant: As
 }
 
 /** What is attached, over the field, as tall as its words up to a few lines, between the plus and what dictates and sends, or stops what is being answered. */
-export function Composer({ assistant, placeholder, useOffers, more }: { assistant: Assistant; placeholder: string; useOffers: UseOffers; more?: More }) {
+export function Composer({ assistant, placeholder, useOffers, more, mayRestart }: { assistant: Assistant; placeholder: string; useOffers: UseOffers; more?: More; mayRestart: MayRestart }) {
   const app = useAppName();
   const words = useAssistant(assistant, (a) => a.words);
   const files = useAssistant(assistant, (a) => a.files);
@@ -131,7 +131,8 @@ export function Composer({ assistant, placeholder, useOffers, more }: { assistan
       const file = await read();
       if (waits.current.has(id)) assistant.give(file);
     } catch (e) {
-      if (waits.current.has(id)) setProblem(errorText(e));
+      // Of several added at once, each one refused is said.
+      if (waits.current.has(id)) setProblem((was) => (was ? `${was} ${errorText(e)}` : errorText(e)));
     }
     leave(id);
   };
@@ -147,9 +148,7 @@ export function Composer({ assistant, placeholder, useOffers, more }: { assistan
   const offers = useOffers(query?.trim().toLowerCase(), UPLOAD);
   const at = Math.min(row, offers.rows.length - 1);
   useEffect(() => setRow(0), [query, offers.tab]);
-  useEffect(() => {
-    if (query !== undefined && !offers.any && !offers.waiting) close();
-  });
+  const offered = offers.any || !!offers.waiting;
   const pick = (row: SignRow) => {
     if (row.kind === "upload") return put(""), picker.current!.click();
     const picked = offers.pick(row, sign.byButton);
@@ -161,6 +160,8 @@ export function Composer({ assistant, placeholder, useOffers, more }: { assistan
 
   // Dictation: what is said goes after what is in the field, until the person types.
   const [hearing, setHearing] = useState<{ stop(): void; drop(): void }>();
+  const may = useRef(mayRestart);
+  may.current = mayRestart;
   const speak = () => {
     setProblem(undefined);
     setHearing(
@@ -171,7 +172,8 @@ export function Composer({ assistant, placeholder, useOffers, more }: { assistan
           setHearing(undefined);
           if (why) setProblem(why);
         },
-        mayRestart: () => !assistant.busy,
+        answering: () => assistant.busy,
+        mayRestart: () => may.current(),
       }),
     );
   };
@@ -221,7 +223,7 @@ export function Composer({ assistant, placeholder, useOffers, more }: { assistan
         )}
         <div className="chat-field">
           <input ref={picker} type="file" hidden multiple accept={ACCEPT} onChange={(e) => (add([...e.target.files!]), (e.target.value = ""))} />
-          <IconButton icon={Add01Icon} label="Attach" side="top" data-plus aria-expanded={useOffers === useNothing ? undefined : query !== undefined} onClick={useOffers === useNothing ? () => picker.current!.click() : sign.toggle} />
+          <IconButton icon={Add01Icon} label="Attach" side="top" data-plus aria-expanded={useOffers === useNothing ? undefined : query !== undefined && offered} onClick={useOffers === useNothing ? () => picker.current!.click() : () => sign.toggle(offered)} />
           <textarea
             ref={field}
             rows={1}
@@ -230,12 +232,13 @@ export function Composer({ assistant, placeholder, useOffers, more }: { assistan
             enterKeyHint="send"
             value={words}
             onFocus={() => assistant.set({ slim: false })}
-            onChange={(e) => sign.typed(e.target)}
+            onChange={(e) => sign.typed(e.target, offered)}
             onSelect={(e) => sign.selected(e.currentTarget)}
             onPaste={(e) => {
-              if (!e.clipboardData.files.length) return;
+              const pasted = pastedFiles(e);
+              if (!pasted.length) return;
               e.preventDefault();
-              add([...e.clipboardData.files]);
+              add(pasted);
             }}
             onKeyDown={(e) => {
               if (query !== undefined && offers.any && menuKey(e, { rows: offers.rows, at, onAt: setRow, onPick: pick, onTab: offers.next, onClose: close })) return e.preventDefault();

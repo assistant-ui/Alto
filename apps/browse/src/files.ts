@@ -2,10 +2,12 @@
 import { alto, type FileIndex, type IndexedFile, type IndexedFolder, type TrashedFile } from "@alto-os/sdk";
 import { shownEnding } from "alto-ui/file-kinds";
 import { findByName } from "alto-ui/find";
-import { byName, canMove, folderOf, moveTargets as targetsOn, pathTo, sharedHow, sharesAgain, type BackTo } from "alto-ui/files";
+import { byName, canMove, dropMoves, fileAt, folderAt, folderOf, isDraft, moveTargets as targetsOn, pathTo, sharedHow, sharesAgain, silentDids, stateOf, unlisted as unlistedOn, type BackTo } from "alto-ui/files";
 import { answerWith, type From, type ListedApp, type Told } from "alto-ui/app-info/says";
 
 answerWith((key) => alto.files.openInApp(key));
+
+const listNames = new Intl.ListFormat("en");
 
 /** Where the pane is: Library, which is everything, Trash, or a folder on a host ("" is the host's top). */
 export type Place = { at: "library" } | { at: "trash" } | { at: "folder"; host: string; folder: string };
@@ -97,18 +99,12 @@ export const samePlace = (a: Place, b: Place) => a.at === b.at && (a.at !== "fol
 export const folderId = (host: string, id: string) => (id ? `folder:${host}:${id}` : `location:${host}`);
 const locationEntries = (index: FileIndex) => index.hosts.map((h): Entry => ({ id: folderId(h.id, ""), kind: "location", name: h.label, folder: { id: "", host: h.id, name: h.label, parent: "" } }));
 const folderEntry = (folder: IndexedFolder): Entry => ({ id: folderId(folder.host, folder.id), kind: "folder", name: folder.name, folder });
-/**
- * What the shell says of a host whose files aren't all in the index: it is still being asked ("loading"), or it couldn't
- * be. Undefined for one that answered, and from a shell that says nothing of it (it waits for every host).
- */
-export const stateOf = (index: FileIndex, host: string) => (index.hosts.find((h) => h.id === host) as { state?: "loading" | "unreachable" } | undefined)?.state;
 const hostsThat = (index: FileIndex, state: "loading" | "unreachable") => index.hosts.filter((h) => stateOf(index, h.id) === state);
 
 /** Whether who is in the shared files is still being asked (the shell's `peopleComing`, in no SDK type yet): the files are all here. */
 export const peopleComing = (index: FileIndex) => (index as { peopleComing?: true }).peopleComing === true;
 
-/** The same for what a place, or a search, shows: a folder's host alone, else every host. Trash is read apart from them (trashUnread). */
-const missingFrom = (index: FileIndex, place: Place, query: string, state: "loading" | "unreachable") => hostsThat(index, state).filter((h) => shows(place, query, h.id));
+/** Whether a place, or a search, shows a host's files: a folder its own host's, else every host's. Trash is read apart from them (trashUnread). */
 const shows = (place: Place, query: string, host: string) => place.at !== "trash" && (!!query || place.at === "library" || host === place.host);
 
 /** Whether there is a Trash here: a guest has none. */
@@ -118,19 +114,11 @@ export const trashUnread = (trash: TrashedFile[]) => (trash as { sessionsUnread?
 
 /**
  * What of the Alto cloud isn't in the index while the rest is (the shell's, in no SDK type yet): the apps, by DID, whose store
- * is still being asked (`filesComing`), and the ones whose store didn't answer (`silentDids`). `kept`: the hosts still being asked whose files were all here before.
+ * is still being asked (`filesComing`). `kept`: the hosts still being asked whose files were all here before.
  */
-type CloudParts = { filesComing?: string[]; silentDids?: string[]; kept?: string[] };
+type CloudParts = { filesComing?: string[]; kept?: string[] };
 const partsOf = (index: FileIndex) => index as CloudParts;
 export const filesComing = (index: FileIndex) => partsOf(index).filesComing ?? [];
-export const silentDids = (index: FileIndex) => partsOf(index).silentDids ?? [];
-/** The cloud's apps that didn't answer, in words: "Canvas and 1 other app". Undefined when all did. */
-export function silentApps(index: FileIndex): string | undefined {
-  const dids = silentDids(index);
-  const names = (appsOf(index) ?? []).filter((a) => dids.includes(a.did)).map((a) => a.name);
-  const others = dids.length - names.length;
-  return dids.length ? new Intl.ListFormat("en").format([...names, ...(others > 0 ? [`${others} ${names.length ? "other " : ""}${others > 1 ? "apps" : "app"}`] : [])]) : undefined;
-}
 
 /** Whether a host's files were all here when it was last asked, or are now. */
 const isWhole = (index: FileIndex, host: string) => partsOf(index).kept?.includes(host) || (!stateOf(index, host) && !(host === "cloud" && filesComing(index).length));
@@ -145,19 +133,14 @@ export function isCounted(index: FileIndex, host: string): boolean {
 }
 
 /** What to say of the files that couldn't be listed of what a place, or a search, shows. Undefined when none. */
-export function unlisted(index: FileIndex, place: Place, query: string): string | undefined {
-  const hosts = missingFrom(index, place, query, "unreachable").map((h) => h.label);
-  const apps = shows(place, query, "cloud") ? silentApps(index) : undefined;
-  if (!hosts.length) return apps && `Couldn't list the files of ${apps}.`;
-  return `Couldn't list the files on ${new Intl.ListFormat("en").format(hosts)}${apps ? `, nor those of ${apps}` : ""}.`;
-}
+export const unlisted = (index: FileIndex, place: Place, query: string) => unlistedOn(index, (host) => shows(place, query, host));
 
 /** The same two for one app's files, wherever each is: whether some may still come, and what to say of those that couldn't be listed. */
 export const appAwaited = (index: FileIndex, did: string) =>
   index.hosts.some((h) => !isWhole(index, h.id) && (stateOf(index, h.id) === "loading" || (h.id === "cloud" && filesComing(index).includes(did))));
 export function appUnlisted(index: FileIndex, did: string): string | undefined {
   const hosts = hostsThat(index, "unreachable").map((h) => h.label);
-  if (hosts.length) return `Couldn't list the files on ${new Intl.ListFormat("en").format(hosts)}.`;
+  if (hosts.length) return `Couldn't list the files on ${listNames.format(hosts)}.`;
   return silentDids(index).includes(did) ? "Couldn't list its files." : undefined;
 }
 
@@ -373,36 +356,41 @@ export function dropsNot(entries: Entry[]): string {
   if (apps && apps < entries.length) return "Apps and files are deleted separately";
   return entries.length > 1 ? "These can't be deleted together" : "This can't be deleted";
 }
-/** Why these can't move at once (sharedTargets), in a few words. */
-export function movesNot(index: FileIndex, entries: Entry[]): string {
+/** The shared host of a movable selection, or why it cannot move. No destinations are needed to show the action. */
+export function moveSelection(index: FileIndex, entries: Entry[]): { host: string } | string {
   if (entries.some((e) => e.kind !== "file" && e.kind !== "folder")) return "Only files and folders can move";
-  const fixed = entries.find((e) => e.kind === "file" && !canMove(index, e.file));
-  return fixed ? `${fixed.name} can't be moved` : "These are in different locations";
-}
-
-/** Where several things may all move to: files and folders of one host, each the person's to move. Undefined where they can't. */
-export function sharedTargets(index: FileIndex, entries: Entry[]): { host: string; targets: ReturnType<typeof moveTargets> } | undefined {
   const hosts = new Set<string>();
   for (const e of entries) {
     if (e.kind === "folder") hosts.add(e.folder.host);
-    else if (e.kind === "file" && canMove(index, e.file)) hosts.add(e.file.host);
-    else return undefined;
+    if (e.kind === "file") {
+      if (!canMove(index, e.file)) return `${e.name} can't be moved`;
+      hosts.add(e.file.host);
+    }
   }
-  const [host, ...others] = hosts;
-  if (!host || others.length) return undefined;
+  const [host] = hosts;
+  return host && hosts.size === 1 ? { host } : "These are in different locations";
+}
+
+export function sharedTargets(index: FileIndex, entries: Entry[]): { host: string; targets: ReturnType<typeof moveTargets> } | undefined {
+  const selection = moveSelection(index, entries);
+  if (typeof selection === "string") return undefined;
+  const { host } = selection;
   // Never into one of the folders that move, or under it.
-  const under = entries.flatMap((e) => (e.kind === "folder" ? [new Set(moveTargets(index, host, e.folder.id).map((t) => t.value))] : []));
-  return { host, targets: moveTargets(index, host).filter((t) => under.every((ok) => ok.has(t.value))) };
+  const excluded = new Set(entries.flatMap((e) => (e.kind === "folder" ? [e.folder.id] : [])));
+  return { host, targets: moveTargets(index, host, excluded) };
 }
 
 /** What goes when `entries` move to a folder of their host: a folder takes what is in it along, and nothing goes into a folder that moves, or under it. */
-export function going<T extends { kind: "file" | "folder"; key: string }>(index: FileIndex, things: T[], host: string, into: string): T[] {
+export function going<T extends { kind: "file" | "folder"; key: string }>(index: FileIndex, things: T[], host: string, into: string, via: "drop" | "menu"): T[] {
   const folders = new Set(things.flatMap((t) => (t.kind === "folder" ? [t.key] : [])));
   const within = (folder: string) => pathTo(index, host, folder).some((d) => folders.has(d.id));
   if (within(into)) return [];
   return things.filter((t) => {
-    const file = t.kind === "file" ? index.files.find((f) => f.key === t.key) : undefined;
-    return !within((file ? folderOf(index, file) : index.folders.find((d) => d.host === host && d.id === t.key)?.parent) ?? "");
+    const file = t.kind === "file" ? fileAt(index, t.key) : undefined;
+    const parent = file ? folderOf(index, file) : folderAt(index, host, t.key)?.parent;
+    if (parent && within(parent)) return false;
+    // Only a menu choice saves a draft at its current location.
+    return dropMoves(index, t, host, into) || (via === "menu" && !!file && isDraft(file));
   });
 }
 
@@ -417,8 +405,8 @@ export const countOf = (entries: Entry[]) =>
     .join(", ");
 
 /** Where something on a host may move to (alto-ui/files moveTargets): its top by the host's name, a folder by its path. */
-export const moveTargets = (index: FileIndex, host: string, except?: string): { value: string; label: string; folder?: IndexedFolder }[] =>
-  targetsOn(index, host, except).map((t) => ({ value: t.id, label: t.path.length ? t.path.join(" › ") : hostLabel(index, host), folder: index.folders.find((d) => d.host === host && d.id === t.id) }));
+export const moveTargets = (index: FileIndex, host: string, except?: string | ReadonlySet<string>): { value: string; label: string; folder?: IndexedFolder }[] =>
+  targetsOn(index, host, except).map((t) => ({ value: t.id, label: t.path.length ? t.path.join(" › ") : hostLabel(index, host), folder: folderAt(index, host, t.id) }));
 
 const BY_LINK = "shared by link";
 /** Whether a link opens the file for whoever has it: one shared by link alone, or the person's own with a share link that works now (the shell's `link`, in no SDK type yet). */

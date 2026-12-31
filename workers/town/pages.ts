@@ -1,5 +1,6 @@
 // alto.town's pages: HTML drawn here and nowhere else, with no script, image or font. What a person wrote (an app's
 // name, description and version) goes in as text, on one line, through `html`, which escapes every value.
+import { firstLetter } from "alto-ui/first-letter";
 import { cleanText } from "../../packages/protocol/src/shown-name";
 import { TOWN, townPage } from "../cloud/town-did";
 import type { ShownApp } from "../cloud/apps/publishing/mint";
@@ -56,7 +57,7 @@ ${body}
 
 const line = (v: string | undefined, max: number) => cleanText(v, max);
 const appName = (app: ShownApp) => line(app.name, 60) ?? app.slug;
-const tile = (name: string) => html`<span class="tile" aria-hidden="true">${[...name][0]!.toUpperCase()}</span>`;
+const tile = (name: string) => html`<span class="tile" aria-hidden="true">${firstLetter(name)}</span>`;
 const report = (what: string) => html`<a href="mailto:${CONTACT}?subject=${encodeURIComponent(`Report ${what}`)}">Report</a>`;
 
 export function personPage(name: string, apps: ShownApp[]): string {

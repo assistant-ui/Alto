@@ -1,5 +1,6 @@
 // What may be attached to a message for a model: pictures, made as small as the model looks at them, and text files. An app
 // that keeps pictures of its own makes them small with pictureOf (Baseline).
+import { textOf } from "../files/file-text";
 
 /** A picture (a data: address) or a text file, as it was attached. */
 export type Attached = { name: string; type: "image" | "text"; data: string };
@@ -42,6 +43,8 @@ export async function pictureOf(file: File, { side: longest, asIs, most }: { sid
     // A see-through picture is on white, as a JPEG has no see-through.
     pen.fillStyle = "#fff";
     pen.fillRect(0, 0, canvas.width, canvas.height);
+    // The usual, "low", leaves a large picture with jagged lines. (A canvas forgets this with each new size.)
+    pen.imageSmoothingQuality = "medium";
     pen.drawImage(picture, 0, 0, canvas.width, canvas.height);
     const data = canvas.toDataURL("image/jpeg", quality);
     if (data.length > most && side > longest / 4) continue;
@@ -53,8 +56,7 @@ export async function pictureOf(file: File, { side: longest, asIs, most }: { sid
 /** A file as it is attached; throws in words for one the assistant can't read. */
 export async function attach(file: File): Promise<Attached> {
   if (PICTURES.includes(file.type)) return { name: file.name, type: "image", data: await pictureOf(file, { side: SIDE, asIs: SMALL, most: MAX_PICTURE }) };
-  const text = await file.text();
-  if (text.includes("\0")) throw new Error(`${file.name} can't be read: only pictures and text files can.`);
+  const text = await textOf(file);
   if (text.length > MAX_TEXT) throw new Error(`${file.name} is too long: a text file may have ${MAX_TEXT.toLocaleString("en")} characters.`);
   return { name: file.name, type: "text", data: text };
 }

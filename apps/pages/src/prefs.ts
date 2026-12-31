@@ -1,6 +1,6 @@
 // How this person likes pages shown and written, on this device. The page's own storage keeps it: a browser that empties
 // that brings back the usual look, and nothing of a page is lost. How a page itself is set is the file's (shared/doc.ts PageLook).
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export const SIZES = [
   { value: "small", label: "Small" },
@@ -44,15 +44,26 @@ const glassy = (on: boolean) => document.documentElement.toggleAttribute("data-g
 glassy(prefsKept().glass);
 export function usePrefs(): [Prefs, (change: Partial<Prefs>) => void] {
   const [prefs, setPrefs] = useState(prefsKept);
-  const change = (to: Partial<Prefs>) => {
-    const next = { ...prefs, ...to };
+  const show = (next: Prefs) => {
     setPrefs(next);
     glassy(next.glass);
+  };
+  // Another window changed them.
+  useEffect(() => {
+    const changed = (e: StorageEvent) => (e.key === PREFS || e.key === null) && show(prefsKept());
+    addEventListener("storage", changed);
+    return () => removeEventListener("storage", changed);
+  }, []);
+  const change = (to: Partial<Prefs>) => {
+    // Over what is kept now: another window may have changed the others.
+    let next = { ...prefsKept(), ...to };
     try {
       localStorage.setItem(PREFS, JSON.stringify(next));
     } catch {
       // It holds until the page closes.
+      next = { ...prefs, ...to };
     }
+    show(next);
   };
   return [prefs, change];
 }

@@ -1,6 +1,6 @@
 import { KindIcon } from "alto-ui/kit/file-kind";
 import { createElement, useEffect, useMemo, useState } from "react";
-import { copyOf } from "../../../app-moves";
+import { copiesOf } from "../../../app-moves";
 import type { InShell } from "../../../explore/explore";
 import type { App } from "../../../explore/app-details";
 import { listApps, onAppsChanged } from "../records/store";
@@ -28,7 +28,7 @@ export function useStore(add: ReturnType<typeof useAdding>["add"]): (NonNullable
   const [all, setMine] = useState<AppSummary[]>([]);
   const [coming, setComing] = useState(true);
   const { removing } = useRemovals();
-  const mine = useMemo(() => all.filter((a) => !removing.has(a.id)), [all, removing]);
+  const mine = useMemo(() => copiesOf(all.filter((a) => !removing.has(a.id))), [all, removing]);
   useEffect(() => {
     if (!signedIn) return;
     let stale = false;
@@ -61,9 +61,9 @@ export function useStore(add: ReturnType<typeof useAdding>["add"]): (NonNullable
     coming,
     more,
     catalog: catalog && { href: "/apps/catalog.json", icon: createElement(KindIcon, { path: "catalog.json" }) },
-    copy: ({ did }) => copyOf(mine, did),
-    has: ({ did }) => !!copyOf(mine, did),
+    copy: ({ did }) => mine(did),
+    has: ({ did }) => !!mine(did),
     add: (app) => void add(app, () => install(app)),
-    open: ({ did }) => void launch(copyOf(mine, did)!.id),
+    open: ({ did }) => void launch(mine(did)!.id),
   };
 }

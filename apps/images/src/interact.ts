@@ -4,7 +4,7 @@ import { composing, escapes, shortcutKey } from "alto-ui/keys";
 import { MODAL } from "alto-ui/kit";
 import { useEffect, useRef, useState } from "react";
 import { REACH } from "../shared/agent";
-import { at, scaleOf, type Cut, type Look, type Mark, type Matrix, type Size, type Stroke } from "../shared/picture";
+import { at, scaleOf, type Cut, type Look, type Mark, type MarkEdit, type Matrix, type Size, type Stroke } from "../shared/picture";
 import type { Place } from "./comments";
 import type { History } from "./history";
 import { draws, PEN, thinned, type Pen } from "./marks";
@@ -54,6 +54,12 @@ export function useTools(pictureId: string | undefined, cut: Cut | null | undefi
     if (own.current !== pictureId) clearHistory();
     own.current = pictureId;
   }, [pictureId]);
+  // Its field takes what is typed as it goes too, and by then the tool may be left.
+  const inHand = useRef(tool);
+  inHand.current = tool;
+  const setSize = (size: Look["size"]) => {
+    if (inHand.current === "resize") setDraft({ size });
+  };
   const setHand = (change: Partial<Pen>) => {
     if (change.hand) setPicked(undefined);
     const next = { ...pen, ...change };
@@ -67,7 +73,7 @@ export function useTools(pictureId: string | undefined, cut: Cut | null | undefi
     keep("brush", next);
   };
 
-  return { tool, draft, setDraft, pen, brush, picked, setPicked, live, setLive, stroke, setStroke, writing, setWriting, place, setPlace, part, setPart, showing, setShowing, pins, setPins, own, leave, pick, setHand, changeBrush };
+  return { tool, draft, setDraft, setSize, pen, brush, picked, setPicked, live, setLive, stroke, setStroke, writing, setWriting, place, setPlace, part, setPart, showing, setShowing, pins, setPins, own, leave, pick, setHand, changeBrush };
 }
 
 export type Tools = ReturnType<typeof useTools>;
@@ -81,10 +87,11 @@ type StagePressContext = {
   unit: number;
   onPaint: (stroke: Stroke) => void;
   onMark: (mark: Mark) => void;
+  onChange: (mark: Mark, to: MarkEdit) => void;
 };
 
 /** What a press on the picture does for the active tool (erase, comment, or markup). */
-export function stagePress({ tools, marks, matrix, size, frame, unit, onPaint, onMark }: StagePressContext, from: Press): Hand | undefined {
+export function stagePress({ tools, marks, matrix, size, frame, unit, onPaint, onMark, onChange }: StagePressContext, from: Press): Hand | undefined {
   const { tool, brush, pen, picked, writing, setStroke, setPart, setPlace, setPicked, setLive, setWriting } = tools;
   const inside = ({ x, y }: Press) => {
     const [left, top] = at(matrix, x, y);
@@ -123,36 +130,35 @@ export function stagePress({ tools, marks, matrix, size, frame, unit, onPaint, o
   // That press ended the words.
   if (writing) return {};
   if (pen.hand === "text" && !inside(from)) return undefined;
-  return draws({ pen, marks, picked, matrix, size, scale: frame!.scale, pick: setPicked, show: setLive, keep: onMark, write: (one) => (setPicked(undefined), setWriting(one)) }, from);
+  return draws({ pen, marks, picked, matrix, size, scale: frame!.scale, pick: setPicked, show: setLive, keep: onMark, change: onChange, write: (one) => (setPicked(undefined), setWriting(one)) }, from);
 }
 
 /** Editing actions for text entry and the currently picked mark's color and size. */
-export function markEditing(tools: Tools, marks: readonly Mark[], unit: number, onMark: (mark: Mark) => void, onUnmark: (id: string) => void) {
+export function markEditing(tools: Tools, marks: readonly Mark[], unit: number, onChange: (mark: Mark, to: MarkEdit) => void, onUnmark: (id: string) => void) {
   const { pen, picked, live, setWriting, setHand, setPicked, setLive } = tools;
   const chosen = marks.find(({ id }) => id === picked);
   const wrote = (one: Mark, text: string | undefined) => {
     setWriting(undefined);
-    const was = marks.some(({ id }) => id === one.id);
     if (text === undefined || text === one.text) return;
-    if (!text) return void (was && onUnmark(one.id));
-    onMark({ ...one, text });
+    if (!text) return onUnmark(one.id);
+    onChange(one, { text });
     setHand({ hand: "select" });
     setPicked(one.id);
   };
   const recolor = (color: string) => {
     setHand({ color });
-    if (chosen && chosen.color !== color) onMark({ ...chosen, color });
+    if (chosen && chosen.color !== color) onChange(chosen, { color });
   };
   /** The slider at a size, or its `end` there. With a mark picked the drag shows on a copy of it, which goes at the end; the mark, and the pen with it, take a size that is kept. */
   const resize = (to: number, end?: { done: boolean }) => {
     const hold = () => setHand((chosen?.kind ?? pen.hand) === "text" ? { letters: to } : { size: to });
     if (end) setLive(undefined);
     if (!chosen) return end ? undefined : hold();
-    const next = { ...chosen, size: to * unit };
-    if (!end) setLive(next);
+    const size = to * unit;
+    if (!end) setLive({ ...chosen, size });
     else if (end.done) {
       hold();
-      onMark(next);
+      onChange(chosen, { size });
     }
   };
   const sizeNow = live && live.id === picked ? live.size / unit : chosen ? chosen.size / unit : pen.hand === "text" ? pen.letters : pen.size;

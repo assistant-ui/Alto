@@ -20,12 +20,14 @@ Packs an app's folder into an unsigned Alto bundle (.wbn): every file in it,
 served at its path, with <dir>/index.html as the app's page.
 
   <dir>         The folder to pack: a build's output (dist), or a site's own
-                folder as it is ("."). Dot files and folders, files that hold
-                secrets (.env, *.pem, *.key, credentials.json...), the bundle
-                --out names, and node_modules at the top always stay out. A
-                folder with a package.json (a project) also leaves out
-                package.json, lockfiles, every node_modules and what its
-                .gitignore files ignore.
+                folder as it is ("."). Dot files and folders, what a name says
+                holds secrets (.env, *.pem, *.key, credentials.json...), a
+                small file that holds a private key, the bundle --out names,
+                node_modules at the top and what git ignores always stay out.
+                A folder that is itself ignored (dist) is a build's output:
+                the rules above it don't count inside it. A folder with a
+                package.json (a project) also leaves out package.json,
+                lockfiles and every node_modules.
   --out <file>  Where to write it (default dist/app.wbn). "[hash]" in the name
                 becomes the first 12 hex digits of the bundle's SHA-256.
   -h, --help    Show this help.
@@ -61,10 +63,12 @@ async function packCommand(args: string[]): Promise<number> {
   const out = values.out ?? "dist/app.wbn";
   try {
     const r = await pack({ dir, out });
+    for (const note of r.notes) console.warn(`alto: ${note}`);
     if (r.manifest) console.log(`alto: ${dir} has no web app manifest; wrote a default manifest.webmanifest ("${r.manifest.name}") into the bundle`);
     console.log(`alto: packed ${relative(process.cwd(), resolve(dir)) || "."} into ${relative(process.cwd(), r.out)} (${r.files} files, ${Math.round(r.size / 1024)} KB)`);
     return 0;
   } catch (e) {
+    for (const note of (e as { notes?: string[] }).notes ?? []) console.warn(`alto: ${note}`);
     process.stderr.write(`alto-sdk pack: ${(e as Error).message}\n`);
     return 1;
   }

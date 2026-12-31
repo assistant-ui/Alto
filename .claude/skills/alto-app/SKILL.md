@@ -32,7 +32,7 @@ pnpm install
 pnpm app:stub <name>                                                             # the page, live, at the address it prints
 ```
 
-`app:new` copies `apps/baseline`, which already has everything apps share: a live file, roles, agent tools, updates and Ask Alto,
+`app:new` copies `apps/baseline`, which already has everything apps share: a live file, roles, agent tools, updates and an assistant of its own ("Ask" and the app's name; "Ask Alto" is Alto's own button),
 on a page drawn with the kit. Read the files below before you change them, then replace its notes with your app. Mint makes and holds the app's signing key (sign in first: `node apps/mint/cli/mint.ts login`); no key file is made.
 
 | File | Holds |
@@ -40,7 +40,7 @@ on a page drawn with the kit. Read the files below before you change them, then 
 | `backend/src/host.ts` | `Store` (SQLite), the `State` the page shows, the `Commands`, the MCP tools |
 | `backend/src/index.ts` | the LiveWorker. It rarely changes |
 | `src/main.tsx`, `src/styles.css` | the page, and only the CSS that is this app's own |
-| `src/assistant.ts` | Ask Alto: what it is told about the file, and the tools it changes it with, over the page's commands. A tool that changes something says what with `change`, and `loses` where that can't be had back: Permissions, in the chat's options, holds it until the person approves. What it changed that the person hasn't read is marked on the page, with Undo, Ask for change and Accept (`alto-ui/flag`) |
+| `src/assistant.ts` | The app's assistant (`alto-ui/ask-alto` shows it under the app's name, "Ask Baseline"): what it is told about the file, and the tools it changes it with, over the page's commands. A tool that changes something says what with `change`, and `loses` where that can't be had back: Permissions, in the chat's options, holds it until the person approves. What it changed that the person hasn't read is marked on the page, with Undo, Ask for change and Accept (`alto-ui/flag`) |
 | `src/note.tsx` | a note's card, with its small picture |
 | `src/moves.ts`, `shared/order.ts` | dragging a note to another place on the wall |
 | `src/bar.tsx` | the bar (`alto-ui/file-bar`): the file's name with its menu, who is here, Share. Here are the app's own items in that menu. A `--single` app has one file, so give it a bar of its own, without New, Open, Rename and Delete |
@@ -75,6 +75,13 @@ Put it under the category Explore lists it in for the team, by what it is for: `
 - A page or a tool that saves a whole text also says which version of it it changed, and the host refuses a stale one or
   merges it (`alto-ui/merge-lines`; for what agents write, `alto-ui/given-texts`, as IDE does): else typing erases what an agent wrote in the same moment. Try that in
   the stub, an agent's write between the last key and the save.
+- A change to how two people's edits are laid together (`both` in `apps/pages/shared/doc.ts`, `alto-ui/lay-blocks`, `alto-ui/rebase`) is tried with a
+  script of your own, not committed: bundle the merge from before the change and from after it, and give both the same 100,000 or more generated
+  pairs of edits, each in both orders. Have pairs where one or both add words, take some out, mark them, and make the same change; put signs in the words
+  (`[`, `*`, a backtick). Compare the letters, and each letter's marks, link and colors: nothing either one put in may be missing from every copy,
+  and no pair that came out whole in one block may come out as two. Two runs: one with each letter once, so that a letter in the result says
+  whose it is, and one of ordinary words that share letters ("Sam or Susan", "plan" and "plans", the same word twice), where no mark may stand
+  on a word nobody marked, and no marked word may be gone from every copy. Then 30 pairs from real life by hand, with what a person expects written down first.
 - A command names things by id, changes as little as it can, and gives the same result when it is sent twice: the page makes a new thing's id, so adding
   it again adds nothing (baseline's `add` is simpler than that).
 - ⌘S is Alto's: it asks a draft's name and folder, and says Saved. An app with text of its own still to write holds the
@@ -127,7 +134,10 @@ Put it under the category Explore lists it in for the team, by what it is for: `
 - A new build: Alto restarts the page by itself once it looks unused. An app that keeps anything only in the page (a
   draft in a channel that isn't shown, a change on its way) says so with `alto.onRestart(fn)`: save there, then return
   `true` (all saved), `false` (not now, ask again) or nothing (Alto looks for itself, as without it). `true` speaks for
-  every field, an open dialog's too (`apps/markdown/src/main.tsx`, `apps/community/src/main.tsx`).
+  every field, an open dialog's too (`apps/markdown/src/main.tsx`, `apps/community/src/main.tsx`). Alto asks the same
+  before the person closes the tab: on `false`, or while the app is still saving after a moment (the timing is on
+  `onRestart` in `packages/sdk/src/index.ts`), it asks them whether to close anyway. Whatever the app answers, Alto also
+  asks when it finds something the page hasn't sent.
 - A viewer: no controls that change the file, and the bar says "View only" (`useCanWrite`).
 - An empty file, the first thing New shows: one line on what goes here, beside the control that adds it. Opening it
   writes nothing (no seeded rows, no command sent), so Alto can hand a draft left blank out again.
@@ -172,7 +182,8 @@ at real pictures of it. A check script can import `startStub` from `scripts/app-
 repo's Playwright (`channel: "chrome"`). The top of that file says how to call the app's tools as an agent, and its `platform`
 option adds more people, whom the owner's `worker.info()` then lists in `grants`. `?info=fail` in the page's address has `worker.info()` fail.
 The stub answers at once, which hides what goes wrong while the page waits. Where a page reads more as it goes (history, a long
-list), have that answer take a second or two, scroll and type meanwhile, and let one fail.
+list) or saves, have that answer take a second or two, scroll and type meanwhile, and let one be lost: in the page,
+`altoStub.hold = () => new Promise((done) => setTimeout(done, 2000))`, or a `hold` that throws.
 
 - [ ] 1280 and 375 wide, light and dark, each with a menu, a panel and a dialog open
 - [ ] Empty, and with much more in it than usual, long words included

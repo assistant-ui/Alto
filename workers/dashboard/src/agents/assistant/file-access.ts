@@ -28,6 +28,8 @@ export type Answer = "file" | "always" | "both";
 /** The question on screen (file-question.tsx). `file`: none for the first app a conversation makes. `sends`: what the tool sends out of the file, whole; a yes to that is for this one call and kept nowhere. */
 export interface FileQuestion extends AssistantAsk {
   id: number;
+  /** It says that what the assistant writes in this app may be code. */
+  code?: true;
   file?: { name: string; app: string; icon?: string; appKey: string; publisher: string };
   sends?: { tool: string; what: string };
   answer: (how: Answer | undefined) => void;
@@ -55,7 +57,7 @@ async function ask(q: Omit<FileQuestion, "id" | "answer">, signal: AbortSignal):
 const post = (body: Record<string, unknown>) => kept.call<AssistantMay>("repeatable", "", { method: "POST", body: JSON.stringify(body) });
 
 /** Why the assistant may not run `tool` with `input` in the file of `offer`, in words for it; undefined where it may. */
-export async function mayWorkIn({ app, file }: AppOffer, turn: Turn, tool: AssistantTool, input: unknown, signal: AbortSignal): Promise<string | undefined> {
+export async function mayWorkIn({ app, file, tools }: AppOffer, turn: Turn, tool: AssistantTool, input: unknown, signal: AbortSignal): Promise<string | undefined> {
   const { said } = turn;
   if (said.no) return SAID_NO;
   // One that whoever has its link can open has no person's yes to go by.
@@ -63,7 +65,7 @@ export async function mayWorkIn({ app, file }: AppOffer, turn: Turn, tool: Assis
   const now = (await getLiveFile(file.id)) ?? file;
   const name = plainName(liveFileTitle(now, app), 200);
   const appName = shownName(app.name, app.bundleId);
-  const call = { do: "may", chat: turn.chat, app: app.bundleId, file: now.actor ?? `device:${file.id}`, name, appName, ...(turn.worked && { worked: true }) };
+  const call = { do: "may", chat: turn.chat, app: app.bundleId, file: now.actor ?? `device:${file.id}`, name, appName, ...(turn.worked && { worked: true }), ...(!tool.writes && { code: true }) };
   const shown = { name, app: appName, icon: app.icon, appKey: app.key, publisher: authorLine(app) };
   try {
     const may = await post(call);
@@ -72,9 +74,12 @@ export async function mayWorkIn({ app, file }: AppOffer, turn: Turn, tool: Assis
     said.asked = true;
     // Whether it may work here at all comes first, and alone: the press on what a tool sends out counts for nothing else.
     if ("ask" in may) {
-      const how = await ask({ ...may.ask, file: shown }, signal);
+      // Each question in an app with a tool that writes code says so, whichever tool it is for, as the yes is then for those too. The one place
+      // that decides it: the account hears `coded` of a question that said it, and of no other. A viewer's assistant only reads.
+      const code = !may.ask.viewer && tools.some((t) => !t.writes);
+      const how = await ask({ ...may.ask, ...(code && { code }), file: shown }, signal);
       if (!how) return refused(said, signal);
-      const done = await post({ ...call, how: may.ask.yes ? (how === "always" ? "always" : "file") : "on", named: may.ask.named, ...(how === "both" && may.ask.both && { both: true }) });
+      const done = await post({ ...call, how: may.ask.yes ? (how === "always" ? "always" : "file") : "on", named: may.ask.named, ...(how === "both" && may.ask.both && { both: true }), ...(code && { coded: true }) });
       if (may.ask.yes) void kept.load(true);
       // Something was read meanwhile that the question didn't name: that is asked at their next message.
       if (!("ok" in done)) return ASKED;

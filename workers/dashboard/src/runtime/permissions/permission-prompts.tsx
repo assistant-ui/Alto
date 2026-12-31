@@ -16,7 +16,7 @@ import { NotConfirmed } from "../../account/identity/device-key";
 import { useSetUpWords } from "../../platform/desktop/mac-app";
 import { appOn, appsOn, cantStart, PROVIDER_NAMES } from "../../../../cloud/agents/sessions/protocol";
 import { newFolderIn, readHosts, type AgentbaseHostView } from "../../agents/sessions/session-client";
-import { Name } from "../../components/file-name";
+import { Name, QuotedName } from "../../components/file-name";
 import { installAddress } from "./prompt-looks";
 import { SetupDialog, InsteadDialog, PromptDialog } from "./capability-dialogs";
 import { ConnectionDialog, LeaveDialog, ConnectHostDialog } from "./connection-dialogs";
@@ -146,7 +146,9 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
       description={<p>{prompt.publisher}</p>}
     >
       <p className={noticeLine}>
-        {PROVIDER_NAMES[provider] ?? provider} starts on the host you pick, in a session named “{prompt.name}” with {prompt.appName}’s file open. {prompt.appName} sees only that session and when the agent ends a turn, never your files or what the agent does on that host.
+        <span>
+          {PROVIDER_NAMES[provider] ?? provider} starts on the host you pick, in a session named <QuotedName max={80}>{prompt.name}</QuotedName> with {prompt.appName}’s file open. {prompt.appName} sees only that session and when the agent ends a turn, never your files or what the agent does on that host.
+        </span>
       </p>
       {prompt.brief && (
         <>

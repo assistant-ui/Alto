@@ -301,11 +301,6 @@
 .kept-line .notice-words {
   min-width: 0;
 }
-.kept-line[data-narrow]:not([data-whole]) .notice-words > p {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
 .kept-under {
   position: relative;
   flex: 1;

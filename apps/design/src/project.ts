@@ -1,9 +1,11 @@
+import { saveName } from "alto-ui/save-name";
 import { exportJsx } from "../shared/output";
 import type { Design, Layer } from "../shared/model";
 
-export function download(name: string, blob: Blob) {
+/** Hands the person a file: `name` with `ending` (".png"). */
+export function download(name: string, ending: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
-  Object.assign(document.createElement("a"), { href: url, download: name.replace(/[/\\:*?"<>|]/g, "_") }).click();
+  Object.assign(document.createElement("a"), { href: url, download: saveName(name, ending, "Design") }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
@@ -18,5 +20,5 @@ export async function buildApp(doc: Design, board: Layer) {
     "app.js": transform(source, { transforms: ["jsx"], production: true }).code,
   };
   const archive = zipSync(Object.fromEntries(Object.entries(files).map(([path, data]) => [path, strToU8(data)])));
-  download(board.name + ".zip", new Blob([new Uint8Array(archive)], { type: "application/zip" }));
+  download(board.name, ".zip", new Blob([new Uint8Array(archive)], { type: "application/zip" }));
 }

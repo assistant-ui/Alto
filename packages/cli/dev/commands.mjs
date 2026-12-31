@@ -41,6 +41,7 @@ import { readJson, writePrivate } from "./private-files.mjs";
 import { coalesce, devServer } from "./server.mjs";
 import { installedDir } from "../src/edition.ts";
 import { printable } from "../src/remote.ts";
+import { quoted, shellWord } from "../src/shell.ts";
 import { DEFAULT_SITE, OLD_SITE, siteOf } from "../src/site.ts";
 import { isDisplayVersion, MAX_BUILD } from "../../app-bundle/src/swbn/release.ts";
 
@@ -82,8 +83,10 @@ async function load(target, opts) {
     return { path, bytes, slot: basename(path).replace(/\.wbn$/i, ""), declared: declaredDid(manifest), manifest };
   }
   const root = (opts.build && build(path, repo)) || appRoot(path);
-  const bytes = pack(root, isBuildOutput(root, path));
+  const { bytes, notes } = pack(root, isBuildOutput(root, path), root === path);
   // Here and not in pack: `alto secrets` packs a build only to read its DID.
+  for (const line of notes.lines) console.error(line);
+  if (notes.error) die(notes.error);
   const reader = readWbn(bytes);
   const wrong = packedBundleError(reader);
   if (wrong) die(wrong);
@@ -433,8 +436,6 @@ async function dev(target, opts) {
   process.on("SIGTERM", stop);
 }
 
-const shellQuote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
-
 /** This Node as PATH names it (a stable link like /opt/homebrew/bin/node, not a versioned folder an upgrade removes). */
 function nodePath() {
   const real = realpathSync(process.execPath);
@@ -514,7 +515,7 @@ function gitSetupFor(raw) {
   // Give git the path to the CLI that Node started. installedDir finds the stable install path
   // because a later update can delete the current release folder.
   const cli = installedDir(realpathSync(process.argv[1] ?? fileURLToPath(import.meta.url)));
-  const helper = `!${shellQuote(nodePath())} ${shellQuote(cli)} git-credential --origin ${shellQuote(u.origin)}`;
+  const helper = `!${quoted(nodePath())} ${quoted(cli)} git-credential --origin ${quoted(u.origin)}`;
   const key = `credential.${u.origin}`;
   const git = (...args) => execFileSync("git", ["config", "--global", ...args], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
   /** The global values of one of the origin's settings, oldest first. */
@@ -560,7 +561,7 @@ function gitSetupFor(raw) {
   for (const h of after) {
     console.error(`\nWarning: git also runs the credential helper "${h.value}" (${h.scope} config) for ${u.origin}, after Alto's.`);
     console.error("It gets git's store, with Alto's token, and may keep it. Set it for the hosts it's for (credential.<url>.helper),");
-    console.error(`or remove it there; for the global config, running alto git-setup ${u.origin} again puts Alto's section last.`);
+    console.error(`or remove it there; for the global config, running alto git-setup ${shellWord(u.origin)} again puts Alto's section last.`);
   }
 }
 

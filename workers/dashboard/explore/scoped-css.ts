@@ -91,7 +91,7 @@ function rules(css: string, dark?: (inside: string) => string): { inside: string
 }
 
 /** `at`: the class of the element it is kept in, for an app's own styles. */
-export function scopeCss(css: string, at?: string): string {
+function scopeCss(css: string, at?: string): string {
   const root = at ? `.${at}` : ROOT;
   // A dark rule stays where it was among the others, in a scope of its own.
   const dark = at ? (inside: string) => `}\n@scope (:root[data-theme="dark"] ${root}) {\n${inside}}\n@scope (${root}) {\n` : undefined;

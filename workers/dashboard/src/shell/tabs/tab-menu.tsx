@@ -34,7 +34,7 @@ const startOn = async (file: TabFile, h: { id: string; name: string }, name: str
  * A file's agent rows: Add agent (one of the person's other live sessions, or a new one on one of their online
  * computers), then each session that has it open, to show or remove. `name` names the file and a new session.
  */
-export function AgentItems({ file, agents, name }: { file: TabFile; agents: FileAgents; name: string }) {
+function AgentItems({ file, agents, name }: { file: TabFile; agents: FileAgents; name: string }) {
   const { attached, others, hosts, offline } = agents;
   const setUp = useSetUpWords(agents.mayAdd);
   return (
@@ -87,7 +87,7 @@ export function AgentItems({ file, agents, name }: { file: TabFile; agents: File
 }
 
 /** Add, for a tab whose app is only opened, then a line. */
-export function AddItem({ app }: { app?: AppSummary }) {
+function AddItem({ app }: { app?: AppSummary }) {
   return (
     app && (
       <>

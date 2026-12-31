@@ -14,7 +14,7 @@ import { ArrowUpRight, GitPullRequest, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { ALTO_TOKEN, isUnavailable, routeGithubThroughAlto } from "./github";
-import { MOVE_WORDS, moveOf, openStore, sameRef, type Saved, type Store } from "./store";
+import { MOVE_WORDS, moveOf, newer, openStore, sameRef, type Saved, type Store } from "./store";
 import { fetchPr, parsePrRef, type PrRef } from "../vendor/src/github";
 import { Markdown } from "../vendor/web/src/markdown";
 
@@ -78,7 +78,7 @@ function SummaryView({ s, onAgain, busy, unsaved, onSave }: { s: Saved; onAgain?
             GitHub <ArrowUpRight className="size-3.5" aria-hidden />
           </a>
         </div>
-        <p className="mt-1 text-[15px] leading-snug font-medium">{s.title}</p>
+        <p className="mt-1 text-[15px] leading-snug font-medium break-words">{s.title}</p>
       </header>
       <div className="px-5 py-5 sm:px-6">
         <Markdown key={s.key} text={s.markdown} />
@@ -115,14 +115,22 @@ function App({ store }: { store: Store }) {
   const { worker } = store;
   const moved = useMoveIn(read && !!worker?.roles.includes("owner"), () => [moveOf(store, worker!, saved, setSaved)], MOVE_WORDS);
   const [input, setInput] = useState("");
-  const [shown, setShown] = useState<string>();
+  /** The one whose page is open. A saved one is found by its key, as it is by now; one that isn't saved stays as it is. */
+  const [shown, setShown] = useState<Saved>();
   const [log, setLog] = useState<string[]>([]);
   const [busy, setBusy] = useState<string>();
   // How the last try ended, when not with a summary: in words, or with no GitHub in Alto for this app ("connect": Connect
   // GitHub shows above the form). One state, so the two never show together.
   const [ended, setEnded] = useState<{ words: string } | "connect">();
   const setProblem = (words: string | undefined) => setEnded(words === undefined ? undefined : { words });
-  const [unsaved, setUnsaved] = useState<Unsaved>();
+  // Each pull request's newest summary that isn't saved: in the list with the others, as another run would cost again.
+  const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
+  // Saved after all, its answer lost.
+  const left = unsaved.filter((u) => !saved.some((s) => s.key === u.entry.key && s.at === u.entry.at));
+  if (left.length < unsaved.length) setUnsaved(left);
+  // One that another window has a newer one of waits behind that.
+  const waiting = left.filter((u) => !saved.some(newer(u.entry, u.replacing))).map((u) => u.entry);
+  const listed = [...waiting, ...saved.filter((s) => !waiting.some((w) => sameRef(w.ref, s.ref)))];
   const abort = useRef<AbortController>(undefined);
 
   useEffect(() => {
@@ -131,7 +139,7 @@ function App({ store }: { store: Store }) {
   }, [store]);
   const name = useAppName();
   useEffect(() => {
-    const title = saved.find((s) => s.key === shown)?.ref ?? name;
+    const title = saved.find((s) => s.key === shown?.key)?.ref ?? name;
     if (title) void alto.setTitle(title).catch(() => {});
   }, [shown, saved, name]);
 
@@ -139,20 +147,21 @@ function App({ store }: { store: Store }) {
   async function save(entry: Saved, replacing?: Saved) {
     try {
       const list = await store.put(entry, replacing);
-      setUnsaved(undefined);
+      setUnsaved((all) => all.filter((u) => !sameRef(u.entry.ref, entry.ref)));
       setSaved(list);
-      setShown(list.find((p) => sameRef(p.ref, entry.ref))?.key);
+      setShown(list.find((p) => sameRef(p.ref, entry.ref)));
     } catch (e) {
-      setUnsaved({ entry, replacing, why: errorText(e), retry: isRetryable(e) });
-      setShown(entry.key);
+      setUnsaved((all) => [{ entry, replacing, why: errorText(e), retry: isRetryable(e) }, ...all.filter((u) => !sameRef(u.entry.ref, entry.ref))]);
+      setShown(entry);
     }
   }
 
   async function run(ref: PrRef, again = false) {
     const name = label(ref);
     const existing = saved.find((s) => sameRef(s.ref, name));
-    if (existing && !again) {
-      setShown(existing.key);
+    const there = listed.find((s) => sameRef(s.ref, name));
+    if (there && !again) {
+      setShown(there);
       setProblem(undefined);
       return;
     }
@@ -213,7 +222,8 @@ function App({ store }: { store: Store }) {
     void run(ref);
   }
 
-  const current = unsaved && unsaved.entry.key === shown ? unsaved.entry : saved.find((s) => s.key === shown);
+  const held = left.find((u) => u.entry === shown);
+  const current = held?.entry ?? saved.find((s) => s.key === shown?.key);
 
   const body: ReactNode = (
       <>
@@ -248,28 +258,33 @@ function App({ store }: { store: Store }) {
             s={current}
             busy={!!busy}
             onAgain={canWrite ? () => void run(parsePrRef(current.ref), true) : undefined}
-            unsaved={current === unsaved?.entry ? unsaved : undefined}
-            onSave={() => unsaved && void save(unsaved.entry, unsaved.replacing)}
+            unsaved={held}
+            onSave={() => held && void save(held.entry, held.replacing)}
           />
         )}
-        {!busy && !current && saved.length > 0 && (
+        {!busy && !current && listed.length > 0 && (
           <section className="mx-auto mt-8 max-w-3xl" aria-label="Summaries">
             <h2 className="mb-2 text-[12.5px] font-medium text-muted-foreground">Summaries</h2>
             <ul className="divide-y divide-border rounded-lg border border-border bg-card">
-              {saved.map((s) => (
+              {listed.map((s) => (
                 <li key={s.key} className="flex items-center gap-3 px-4 py-2.5">
-                  <button type="button" onClick={() => setShown(s.key)} className="min-w-0 flex-1 text-left">
+                  <button type="button" onClick={() => setShown(s)} className="min-w-0 flex-1 text-left">
                     <span className="block truncate text-[13.5px] font-medium">{s.markdown.match(/^# (.+)$/m)?.[1] ?? s.title}</span>
-                    <span className="block truncate font-mono text-[12px] text-muted-foreground">{s.ref}</span>
+                    <span className="block truncate font-mono text-[12px] text-muted-foreground">
+                      {s.ref}
+                      {waiting.includes(s) && <span className="text-rose-600 dark:text-rose-400"> · Not saved</span>}
+                    </span>
                   </button>
                   {canWrite && (
                     <button
                       type="button"
                       aria-label={`Remove ${s.ref}`}
-                      onClick={async () =>
-                        (await confirm({ title: `Remove the summary of ${s.ref}?`, text: "A new one means summarizing it again.", action: "Remove" })) &&
-                        void store.remove(s.key).then(setSaved, (e: unknown) => setProblem(errorText(e)))
-                      }
+                      onClick={async () => {
+                        if (!(await confirm({ title: `Remove the summary of ${s.ref}?`, text: "A new one means summarizing it again.", action: "Remove" }))) return;
+                        // One that isn't saved goes alone: the saved one before it is in the list again.
+                        if (waiting.includes(s)) setUnsaved((all) => all.filter((u) => u.entry !== s));
+                        else void store.remove(s.key).then(setSaved, (e: unknown) => setProblem(errorText(e)));
+                      }}
                       className="-mr-2 grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
                     >
                       <Trash2 className="size-4" />
@@ -280,7 +295,7 @@ function App({ store }: { store: Store }) {
             </ul>
           </section>
         )}
-        {!busy && !current && saved.length === 0 && (
+        {!busy && !current && listed.length === 0 && (
           <p className="mx-auto mt-6 max-w-3xl text-[13.5px] leading-relaxed text-muted-foreground">
             {canWrite
               ? "Paste a pull request. Claude reads it (the diff, the files after it and linked issues) and writes one page: what changed, how, and the API changes. It runs on your Anthropic key from Alto Settings → AI & voice."

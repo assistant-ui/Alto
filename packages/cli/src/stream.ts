@@ -1,4 +1,3 @@
-// A copy of assistant-ui/board packages/cli/src/stream.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * `board stream`: the events lane of every attached board as lines an agent follows. The board plugin's monitor runs it
  * for the whole of a Claude Code session (`board codex` for a Codex one); an agent starts one itself only as `board connect` says (its Monitor on `board stream --for 29m`, connect.ts).
@@ -43,6 +42,7 @@ import { ALIVE_MS, MISSED_MAX, alive, logLine, recapLine, startLog, writeRecap }
 import { inboxOf, itemLine, unreadWhy } from "./agent-inbox.ts";
 import { showPaired } from "./pairing.ts";
 import { printable } from "./remote.ts";
+import { shellWord } from "./shell.ts";
 
 const DEBOUNCE_MS = 200;
 /** A reader's own ping (`board ping`): proof it hears the lane, never news for an agent. */
@@ -450,7 +450,7 @@ export async function stream(
               const { found, unread } = await inboxOf([board]);
               const downMs = Date.now() - restarted!.stoppedAt;
               const path = writeRecap(replaying!, { downMs, waiting: unread[0] ? [`${board.prefix} couldn't be asked, so something may wait: ${unreadWhy(unread[0])} (alto inbox asks again.)`] : found.map(itemLine), board: board.prefix, missed: briefs.flatMap((b) => lines([b])) });
-              pending.push(Promise.resolve({ seq: got.seq, board: board.prefix, type: "missed.recap", text: recapLine(downMs, briefs.length, path), next: `read ${path}` }));
+              pending.push(Promise.resolve({ seq: got.seq, board: board.prefix, type: "missed.recap", text: recapLine(downMs, briefs.length, path), next: `read ${shellWord(path)}` }));
             } else for (const b of briefs) pending.push(Promise.resolve({ ...b, missed: true } as Brief));
             if (got.started) {
               from = got.seq;

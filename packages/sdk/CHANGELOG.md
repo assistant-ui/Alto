@@ -8,6 +8,332 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- Experimental. `alto.onData(fn)` gives the app the JSON the page embedding it supplies, now and each time it changes.
+- `fileEvents` clears out old events once in a hundred, not at every event: a command that raises many takes about half as
+  many SQLite statements. A file now keeps up to about 1,100 of each event instead of 1,000.
+- `statewireFile` leaves it to Statewire to let a page go that is far behind: update `statewire` to 0.38.8 together with
+  the SDK. Such a page now hears what became of up to 4,096 changes it made meanwhile, not only of the newest 256.
+- `alto.github.permission` and `env.alto.github.permission` throw when GitHub's rate limit was reached. Before, a limit
+  that GitHub answered with a 403 came back as `null`, as if the person had no access to the repository.
+- In Firefox, a page listed in `alto.companion` opens every time. Before, it opened only the first time: from then on
+  its frame showed "This file could not be saved", because Alto mistook the page's request for a download's. For the
+  same reason, removing such an app took ten seconds and left behind what its companion page had stored, and an app
+  that deletes all its IndexedDB databases and reloads showed that text for good. Now removing an app takes its
+  companion page's data too, and an app that deleted its databases starts again, as in Chrome and Safari. Firefox's
+  network log lists these pages with a 404, and they open all the same. This holds for every app, whatever version it
+  is built with, and needs no new build.
+
+## 0.0.17
+
+What changes:
+
+1. Next.js: `next build` and `alto-sdk pack` name more of what an app leaves out or keeps as built: pages with timed
+   revalidation or server actions, `redirects`, cookies in workspace helpers, a site built for a sub-path.
+2. Statewire: a page that was more than 30 seconds behind its file hears what became of its newest 256 changes. For this,
+   build your app again.
+3. `alto.agents.canStart()` says whether the person can start an agent. Experimental.
+
+Everything that changed:
+
+- `onWebhook(request)`: a delivery through the webhook relay to a personal host keeps the query the sender used, as one
+  to a file in the Alto cloud already does. The host kit's `RelayDelivery` has it as `search` ('' or `?…`), for the host
+  to put on the URL of the request it hands to `onWebhook`. Deliveries that were waiting before have `''`.
+- `statewireFile`: a page that was more than 30 seconds behind its file hears what became of the newest 256
+  changes it made meanwhile. Before, all but the last could come back as failed ("command result expired"), though the
+  file had them. Older ones still do.
+- `withAlto` now warns about time-based revalidation on App Router and Pages Router pages, including the default
+  interval from `"use cache"`. It lists timed route handlers served as bundle files separately. These pages and
+  responses stay as built until the next app update. Metadata files such as `/sitemap.xml` get their own warning,
+  without the suggestion to make the route dynamic.
+- `alto.agents.canStart()`, experimental: whether the person has a host that runs agents, or may connect one, so an app can
+  leave out its button for `alto.agents.start` where Alto's sheet would have nothing to pick. It never asks the person
+  anything: until they allowed the app agent sessions it is `undefined`.
+- In the Alto cloud, a file is woken about six times an hour while a WebSocket stays open to it for longer than a page's
+  does: a command line's or an agent's.
+- In the Alto cloud, a backend that nobody uses stops, its `setTimeout` and `setInterval` timers with it, after about ten
+  to twenty minutes at the latest. A timer kept it running until the next deploy. An open connection is use. Work given
+  to `ctx.waitUntil()` has half an hour, and so has an answer of `fetch` whose `content-length` is over 1 MB, or
+  one without that header that isn't JSON (such as `new Response("ok")`): Alto can't see when it has been sent. For later
+  work, use `schedule()`.
+- `withAlto` now warns about cookies in workspace helpers that a route bundles from outside the app folder.
+  The build can also warn about a string like `"request.cookies"` in a file that imports `next/server`.
+- `withAlto`: `next build` now also names pages with a part that waits for the request (`cacheComponents`), pages with
+  server actions, and `redirects`, `rewrites` and `headers` in `next.config`, and says what to do instead. Before, it
+  said nothing about them, and you saw it only in the installed app: a "Loading…" that stays, a button that ends in an
+  error, a link that opens the start page. With `cacheComponents`, a page Next built nothing of is now named as a
+  dynamic page. A `basePath`, which leaves no page at `/`, still stops the build, but the error now names it. Before, it
+  was `An app needs an index.html at its root`. The bundles themselves don't change.
+- `alto-sdk pack` and `pack()` stop for a site built for a sub-path, such as `/repo/` on GitHub Pages: they name the
+  path that `index.html` loads, and say to build the site with `/` as its base path. `withAlto` does the same for an
+  `assetPrefix` such as `/cdn`. Any other script or stylesheet that a page loads and the bundle doesn't have is a note,
+  and the pack goes on: one whose name has another case, one in `node_modules`, or the tag of Vercel's analytics.
+  Before, nothing was said, and the app could open as a blank page. A page's `<base href>` now counts, also for the
+  files that the pack left out. The pack reads HTML character references in script and stylesheet paths once,
+  so `src="/R&amp;D/a.js"` finds `/R&D/a.js` in the bundle.
+- `alto.experimental.assistant` (experimental: it may change or go at any time): a tool says what it `writes` in the file,
+  `onReady(fn)` tells whether the person's assistant works there, and `open({ toggle: true })` closes the panel again. So far
+  Alto passes on only what its own apps offer.
+- A page whose sign-in ended connects again as soon as the person is signed in once more, also when they did that in
+  another tab: what `cloudTransport` still holds goes then, with no press on Try again, and the SDK's sign-in sheet closes
+  by itself.
+
+## 0.0.16
+
+What changes:
+
+1. Next.js: `NextRequest` and `NextResponse` work in route handlers as in Next, `forbidden()` and `unauthorized()` answer,
+   and a `<Link>` to a file or a feed opens it. Client-side navigation always reads the app's pages from the app's own
+   address. For all of this, build your app again.
+2. Vite: HTML pages copied from `public/` can call the app's server. Build your app again for this too.
+3. In every app, without a new build: `/about` opens `about.html`, an app that unregisters service workers or clears its
+   caches keeps working, and deleting a file on this device leaves the data of the app's other files.
+
+Everything that changed:
+
+- `withAlto`: a route handler can use `NextRequest` and `NextResponse` from `next/server` as in Next:
+  `request.nextUrl.clone()`, all of `request.cookies`, and `cookies` on an answer, also on one from
+  `NextResponse.json()` or `NextResponse.redirect()`. Before, `clone()` and an answer's `cookies.set()` ended in a 500,
+  a change to `request.nextUrl` itself was lost, and `NextResponse.redirect()` left out the headers you gave it. As in
+  Next, it now throws for an address that isn't absolute (write `new URL("/path", request.url)`) or a status that isn't
+  a redirect's. An app also builds when it imports `connection`, `URLPattern`, `userAgent` or `userAgentFromString` from
+  there. Before, `next build` ended with `No matching export`, and so the site's own build failed too. The last two
+  bring the parser of the app's own Next, 18 KB, only where they are imported or a package `require()`s `next/server`.
+  A cookie that a route sets still isn't kept, and an app's requests carry none. The build now warns about
+  `request.cookies` and `response.cookies` from `next/server` as it does for `cookies()` from `next/headers`.
+  The warning names each route or helper file once, even when it imports `NextRequest` only as a type.
+  It now catches cookie use after a quote in a regular expression or template and in routes and helpers under
+  folders named `public`, `build`, `dist` or `out`.
+- A page that a build wrote as `about.html` opens at `/about`, and `items/1.html` at `/items/1`, as on static hosts and
+  in `vite preview`. SvelteKit's `adapter-static`, Next's `output: "export"`, Astro with `build.format: "file"` and
+  VitePress with `cleanUrls` write pages that way. Before, a plain link to `/about`, a reload there, and a tab or a link
+  that opens the app there showed the start page, and a `fetch` of it, as Astro's client router, Turbo and htmx make on
+  a click, got a 404. A file at the address itself still comes first, and for a `fetch` so does a route of the app's
+  server. An address without such a file opens the start page as before, so client-side routes survive a reload. If your
+  start page draws `/about` itself and the app has an `about.html` too, a reload there now shows that file. This holds
+  for every app, whatever version it is built with, and needs no new build.
+- `alto({ server })`: HTML pages copied from `public/` can call the app's server as soon as they load, just like
+  `index.html`. Before, a request from one of those pages waited a minute and ended in a 504. Rebuild the app with
+  this version to pick up the fix.
+- `alto({ server })` and `withAlto` leave HTML fragments in `public/` unchanged. The root `index.html` always gets the
+  page script. Other pages start with `<!doctype html>`, `<!doctypehtml>`, `<html>` or `<head>`. Vite entries that start
+  with `<!doctypehtml>` now stay in standards mode and get the page script even without `<html>` or `<head>`. Loading
+  the script twice now runs the server only once per request. Rebuild the app to pick up these fixes.
+- `withAlto` now honors `experimental.authInterrupts` in `next.config`. With it enabled, a route handler answers 403
+  when it calls `forbidden()` from `next/navigation` and 401 when it calls `unauthorized()`. Before, both calls led to
+  a 500. Rebuild the app to pick up the fix.
+- An app that clears its caches at startup can reopen offline after its service worker restarts, even when it needs
+  the boot page. App pages, their own frames and companion pages can't read or delete Alto's caches for checked
+  files and scripts, the boot page and fonts, the companion page and metadata. No rebuild is needed.
+- An app that unregisters service workers as it starts no longer removes Alto's own, which serves the app. Many an app
+  has such a line from the time when it had one itself: each app made with Create React App from 2018 to 2020 calls
+  `serviceWorker.unregister()`, and others go through `navigator.serviceWorker.getRegistrations()`. Before, a
+  `location.reload()` and a link to another of the app's pages led back to its start page, its own page in an `<iframe>`
+  stayed empty, a link with `download` saved nothing in Firefox and Safari, and the app didn't open offline. One that
+  then reloads restarted over and over. Now `getRegistrations()` and `getRegistration()` find nothing, as on the app's
+  own site, and `unregister()` on the registration from `ready` changes nothing and answers `false`. An app that reloads
+  whatever it answers still restarts over and over: reload only if it answers `true`. This also covers pages listed in
+  `alto.companion`. It holds for every app, whatever version it is built with.
+- Deleting a file that is only on this device no longer takes what your app keeps here for its other files. Before, when
+  no other file was only on this device, Alto erased everything the app had stored here (`localStorage`, IndexedDB,
+  caches), also for its files on a host, and an open one went blank. With `alto.movesIn`, that included what your app
+  hadn't moved into a file's LiveWorker yet. Now Alto erases it all only when the app has no other file here. Otherwise
+  your app gets the deleted file's id in `alto.onLiveFileRemoved` at its next launch, as it already did when another
+  file was only on this device, and deletes that file's data itself. Without that callback the data stays until the app
+  is removed, or until its last file here is deleted and was only on this device too. This holds for every app, whatever
+  version it is built with, and needs no new build.
+- `liveWorker.oauth`: the first `signIn()` after the person signed out of Alto and in again takes them to the provider.
+  Before, for somebody who had signed in to a provider in the last two weeks, in any app, the tab left and came straight
+  back: the `status` was still `"signed-out"`, with no `error` to say why, and only the next `signIn()` got there. This
+  holds for every app, whatever version it is built with, and needs no new build.
+- An agent can connect to a file at its `alto-os.com` address, the one that "Copy file address" in Library gives, with
+  `/mcp` after it. Before, a client built on the MCP TypeScript SDK stopped before the sign-in, saying
+  `Protected resource … does not match expected …`, and only the file's older address worked, the one at
+  `appos.assistant-ui.workers.dev`. This holds for every app, whatever version it is built with, and needs no new build.
+- `alto.files.restore(key)` (the Files app and Library) answers the name the file has now, which is suffixed if another
+  file took its own. An older Alto doesn't say.
+- `withAlto`: a `<Link>`, `router.push()` or `router.replace()` to a file in `public/`, or to a feed that a route
+  handler made at build time, opens that file. Before, it opened the app's start page, at an address that ended in
+  `.rsc` (`/feed.xml.rsc`). A link to a page that isn't in the build, such as a slug that `generateStaticParams` left
+  out, still opens the start page, now at the link's own address. A link from the App Router to a page in `pages/` no
+  longer logs `Failed to fetch RSC payload`. This takes a new build of the app with this version.
+- `withAlto`: a client-side navigation or prefetch reads its page from the app's own address, whatever the link's path
+  looks like. This takes a new build of the app with this version.
+
+## 0.0.15
+
+What changes:
+
+1. Next.js route handlers do more of what they do in Next. `next/headers` and `next/cache` work, `redirect()` and
+   `notFound()` answer, and work given to `after()` runs to its end in the Alto cloud. A handler that imports `next/og`
+   still stops the build, which now says why and what to do. For all of this, build your app again.
+2. In a Vite app with a server and several pages, every page that Vite builds can call the server. So can a page that
+   the app shows in a frame of its own, in Next.js apps as well. Build your app again for this too.
+3. In Firefox, files and answers that take longer than a minute arrive, in every app and without a new build.
+
+Everything that changed:
+
+- `withAlto`: a route handler that calls `redirect()`, `permanentRedirect()` or `notFound()` from `next/navigation`
+  answers as in Next: 307 or 308 with the address you gave, or 404 without a body. It answered 500, and the app's log
+  had `NEXT_REDIRECT` or `NEXT_HTTP_ERROR_FALLBACK;404`. The same goes for a redirect that Next makes at build time
+  (`dynamic = "force-static"`, or generated params). After a form's POST the redirect is a 303, as in Next: the browser
+  opens the address and doesn't post the form there too.
+- `withAlto`: an app builds when a route handler, or a package it uses, imports from `next/cache`. Before, `next build`
+  ended with `Could not resolve "node:stream"`, and so the site's own build failed too. Next caches nothing in Alto: a
+  page stays as it was built until the app's next update, and a handler runs for every request. So `revalidatePath` and
+  `revalidateTag` do nothing, and the build names the files that import them. A function given to `unstable_cache` or
+  marked `"use cache"` runs each time. `updateTag` and `refresh` throw in a route handler, as in Next.
+- `withAlto`: `headers()` and `cookies()` from `next/headers` work in a route handler and read the request being
+  answered. Before, they answered 500, and the log said `cookies was called outside a request scope`. `cookies()` is
+  always empty, and a cookie set there lasts for that request only: Alto sends an app's server no cookies and keeps none
+  from it. The build names the files that import it. `draftMode()` is never on. In the Alto cloud each request has its
+  own context, as in Next. A page has none, so where the handlers run in the page (a site's embed, a tab of its own)
+  they answer one at a time once one imports `next/headers`: each waits until the one before it has returned its
+  Response. There, call both before the handler returns: later, in a stream or in `after()`, they throw, or read the
+  request of a handler that runs at that moment. Don't call them in a stream's `pull()` or `cancel()`, in the cloud
+  either: those run for the stream's reader, without the request, and they throw. Read them in the handler and use the
+  values in the stream. An app that doesn't import `next/headers` runs as before.
+- `withAlto`: in the Alto cloud, work given to `after()` from `next/server` runs to its end, also when the handler
+  answers with a stream, redirects or throws. Before, what was still waiting when the response ended was dropped, with
+  no error. The cloud gives it up to 30 seconds after the response is over. A function now starts there once the
+  response is over, as in Next, so it can read what the handler or its stream set. It started at once before, and still
+  does when `after()` is called later than the handler (in its stream, or in other `after()` work) and in a page (a site's
+  embed, a tab of its own). In a page the work runs while that page is open. In the cloud, an answer
+  whose handler gives `after()` a function has a `Content-Length` only if the handler set one. The function then starts
+  as soon as the handler has returned.
+- `withAlto`: a route handler that imports `next/og` stops the build with the route, the file and what to do: have Next
+  make the picture at build time, with an `opengraph-image` file or `dynamic = "force-static"`. Before, the build ended
+  with `Could not resolve "node:stream"`. Any other `next/*` module that a handler imports, but `next/server`,
+  `next/headers`, `next/cache` and `next/navigation`, is named by the build with its routes: it is Next's own code,
+  untried in Alto's route handlers.
+- `alto({ server })`: in an app of several pages, each page that Vite builds can call the app's server as `index.html`
+  does. Before, on any other page a request to one of the server's routes waited a minute and ended in a 504. This takes
+  a new build of the app with this version. In 0.0.15 this excluded HTML files copied from `public/`.
+- `withAlto` and `alto({ server })`: a page of the app that another of its pages shows in a frame (a live preview, a
+  print view) can call the app's routes and the AI gateway's address, as it can on its own. The page around it answers
+  as it does its own calls: in Alto with the app's server in the cloud, elsewhere with the module in that page. Before,
+  each call to a route ended after 40 seconds in `503 cloud-unavailable`, also on a site that embeds the app, and a call
+  to the gateway got no answer at all. This takes a new build of the app with this version.
+- In Firefox, what takes longer than a minute to load now arrives: the scripts that a page or a web worker starts with,
+  a file of the app's bundle (a model, a WebAssembly build, a video) that one of them reads or a link with `download`
+  saves, and the rest of a big bundle after its first open, which is then kept for use offline. For an app from a web
+  address, so does an answer that its server takes longer than a minute to begin or 30 seconds to send. So does a call
+  to the AI gateway's address from an app without a server. Firefox stopped Alto's service worker in the middle. What
+  had arrived of a bundle's file was lost, so on a slow line it never came, however often the person tried. A link with
+  `download` whose route redirects to another origin, which 0.0.14 still names as failing, now saves such a file too.
+  This also covers pages listed in `alto.companion` and the files they load, including their startup scripts. It holds
+  for every app, whatever version it is built with.
+- `cloudTransport`: an open page now sends its small ping every 10 seconds also while changes keep coming in from
+  others, not only while its file is quiet. A page that only watches a busy file is so told apart from one that is gone.
+  Nothing for you to change.
+- `cloudTransport`: on a draft made without an account, the retrying connection has `code: "guest-pages"` while the draft
+  has all the pages it takes, and a page whose place a newer one took stops with `code: "guest-displaced"`.
+
+## 0.0.14
+
+What changes:
+
+1. A pack may hold fewer files than with 0.0.13. `alto-sdk pack`, `pack()` and `alto()` now leave out what git ignores in
+   every folder they pack, with or without a `package.json`: by the folder's own `.gitignore` files, by those above it
+   up to the repository's top, by `.git/info/exclude` and by your own ignore file. In a build's output (a
+   folder that a rule above names, such as `dist` or `dist/*`, or one that a build packs itself) the rules above it
+   don't count; its own `.gitignore` files and the rules on keys and secrets do. More names that say keys
+   or secrets stay out whatever a `.gitignore` says, and so does a file that holds a private key. A folder called
+   `secrets` or `credentials` stays out whole from every folder you name yourself, a `dist` too; an output that
+   `alto()` or `withAlto` packs keeps it. The pack says what it left out, by name: read that once after
+   you update, and look at what a bundle you packed before holds.
+2. A pack can stop where it went through before: when a page's script or stylesheet tag loads a file that was left
+   out, when a rule leaves out `index.html`, and when a `.gitignore` has a line with a bracket git can't read. Each
+   names the file or the rule's line.
+3. `pack()` prints nothing about what it left out: it returns those sentences as `notes`. Print them where you call it.
+4. Closing a tab: an app that is still saving after about a second now counts as "not now", so the person is asked.
+5. In Alto, a page that goes away by itself (a link to the app's next page, `location.href`, `location.reload()`) now
+   lets the microphone go and stops its AI calls.
+6. `alto.experimental.hosts` is out of the types.
+
+Everything that changed:
+
+- In Alto, a page that goes away by itself (a link to the app's next page, `location.href`, `location.reload()`) lets the
+  microphone go and stops its AI calls. Before, `alto.voice.transcribe` went on listening until the app restarted or its
+  tab was closed, as no page was left to call its `stop()`, and a model's answer ran to its end. This holds for every
+  app, whatever version it is built with.
+- The same when the page gives way to a document that is no page of the app's: its own PDF, picture or text file, or an
+  address the frame doesn't load, about ten seconds after that loaded. A page that starts listening or a call before its `load` event keeps it. This holds
+  for every app, whatever version it is built with.
+- `withAlto` and `alto({ server })`: in Firefox, an answer that a route streams for longer than 30 seconds arrives
+  whole. If the page made no other request meanwhile, Firefox stopped Alto's service worker, and the reader got a normal
+  end in the middle of the answer, with no error: a model's answer broke off mid-sentence. Calls to the AI gateway's
+  address broke off the same way. An answer that takes longer than a minute to begin now arrives in Firefox too, for the
+  page's own request and for a link with `download`. Such a link still fails there if its route redirects to another
+  origin, the file takes longer than about a minute and the page makes no other request. This holds for every app,
+  whatever version it is built with.
+- In Firefox, `fetch` with `keepalive: true` to the app's own address, a route or a file of its bundle, is answered as
+  in other browsers. It ended in a 404: a route of the app that takes Sentry's reports (`tunnel`) or PostHog's events
+  (`api_host`) missed those from Firefox, and a save that an app sent so as its tab was hidden was lost. A call made
+  just as the page leaves can still be lost there. This holds for every app, whatever version it is built with.
+- In Safari, a file that an app saves (a link with `download`) is no longer lost now and then. Such a download could
+  fail, more often the longer the person took to say where to save the file. This holds for every app, whatever version
+  it is built with.
+- `cloudTransport`: while a draft made without an account has to wait, the retrying connection has `code:
+  "guest-fast"`, so a page can say that and not "Offline".
+- `alto.experimental.hosts` is out of the types: it is private to Alto's own Chat, and any other app is refused.
+- `alto-sdk pack`, `pack()` and `alto()` warn when a script of the page starts by importing a package by name
+  (`@alto-os/sdk`, say) and the page has no import map: no browser can load that script. The app packed without a word,
+  and the script never ran.
+- `alto-sdk pack` and `pack()` skip a byte order mark at the start of a `.gitignore`, as git does. Windows PowerShell 5
+  and older Notepad write one when they save a file as UTF-8. Before, a rule on the file's first line was lost, and
+  what it ignores was in the bundle, which everybody who opens the app can read.
+- `alto-sdk pack` and `pack()` read brackets in a `.gitignore` as git does: a named class such as `[[:digit:]]`, a `]`
+  first in a bracket (`z[]].txt`), and a range that runs backwards (`foo-[9-0].txt`), which stopped the pack with an
+  error. A run of more than two stars is read as `**`. Git minds the case of a rule on Linux and not on a Mac or on
+  Windows, so a file stays out when either reading ignores it: `BUILD/` leaves out `build/`, and a `!` rule brings a
+  file back only when it matches the name's case. A line with a bracket that never closes, or with a `[:name:]` git
+  doesn't know, stops the pack with its line number: git ignores nothing by such a line. Look at what a bundle packed
+  before holds if your `.gitignore` has such rules.
+- `alto-sdk pack`, `pack()` and `alto()` leave out more of what a name says holds keys or secrets, whatever a `.gitignore` says: a private key
+  (`*.p8` too), a password store or list (`*.kdbx`, `htpasswd`), an environment file (`env.local`, `*.env`), a file
+  or a folder named for secrets or credentials (`secrets.yaml`, `credentials`, `*.secrets.json`), a cloud account's or
+  a service account's keys (`accessKeys.csv`, `rootkey.csv`, `serviceAccountKey.json`, `*-firebase-adminsdk-*.json`,
+  `client_secret_*.json`), `kubeconfig`, `*.tfstate`, `*.tfvars`, and a copy of any of them (`.bak`, `.old`, `.orig`).
+  A file that holds a private key stays out whatever its name: a net, not a promise. A folder called `secrets` or
+  `credentials` stays out whole from every folder you name yourself, a `dist` too: rename it if the app needs it. In
+  an output that its own build packs (`alto()`, `withAlto`) or that `alto` finds, its name doesn't count, and a line
+  says that it went in. A file whose name may say a secret and
+  that an app may ship on purpose goes in and is named: `token.json`, `auth.json`, `*.asc`, `*.gpg`, `*.sqlite`,
+  `*.db`, `*.sql`, `*.ovpn`, `wp-config.php` and a few more.
+- What git ignores stays out of every folder they pack, with or without a `package.json`: by the folder's own
+  `.gitignore` files, by those above it up to the repository's top, by `.git/info/exclude` and by your own ignore
+  file. Outside a git repository only the `.gitignore` files inside the folder count. Where a rule above names the
+  folder you pack or its contents (`dist`, `dist/*`), it is a build's output: the rules above it don't count inside
+  it, and a line names what they would have left out and that went in, for a build's own pack too. Where a rule above ignores a folder it is in, or everything
+  (`*`), only that rule doesn't count, and a line names it. A `.gitignore` of nothing but `*` in the folder itself,
+  as a build writes one, doesn't count either. An `index.html` that a rule leaves out stops the pack, with the rule's
+  file and line.
+- They say what they left out: by name, up to five and then how many more.
+  `pack()` returns those sentences as `notes` (`PackResult`) and prints none of them itself; when it stops, its
+  error has them as `notes`; `alto-sdk pack` and the
+  builds print them.
+  The pack fails when a page's script or stylesheet tag loads a file that was left out, since that page would
+  break; for a picture or any other file a tag loads it says so and packs.
+- Closing a tab: an app that is still saving after about a second counts as "not now", so the person is asked. Before,
+  the tab closed. This holds for every app, whatever version it is built with.
+
+## 0.0.13
+
+What breaks:
+
+1. Update `statewire` to 0.38.7 together with the SDK. Older versions no longer fit.
+2. Changes made while a page is disconnected no longer fail. They wait and are sent once it is connected again, so tell
+   people on the page that they are disconnected. To turn this off, pass `keepCommandsOnStop: false` to `cloudTransport`.
+3. `alto.shareFile()` takes no argument and makes no new links. Use `alto.share()`.
+4. TypeScript may ask for small changes: `alto.checkForUpdate()` now has a fixed list of answers. Agent sessions that no
+   host lists are now "starting" or "offline", not "idle".
+5. Packing now stops if the manifest names a backend file that isn't in the bundle. Before, the deploy failed instead.
+
+Everything that changed:
+
+- `alto.onRestart`: Alto now also asks before the person closes the app's tab. With `false`, it asks them whether to
+  close anyway; with `true`, or no answer within about a second, the tab closes as before, unless Alto itself sees
+  something the page hasn't sent yet. Nothing to change in an app.
 - `alto.experimental.site()`: what the website that embeds the app offers it (`services.unstable_tools` of
   `@alto-os/shell` 0.0.12). `tools()` lists it and `call(name, input)` calls one. In Alto, in a tab of its own and on a site
   that offers nothing, the list is empty and a call rejects with `"not-offered"`. Experimental: it may change or go.
@@ -23,7 +349,6 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
     or reject: an answer from Alto Cloud that names neither rejects with `"unreachable"`.
   - `LiveFile` has `unmade` (the file begins in the page and isn't made yet) and `guest` (a draft made without an account).
   - `alto.files.openInApp()` (the Files app and Library) answers a record, not nothing.
-
 - `alto.agents`: a session (`AgentSession`) may say why its agent doesn't answer now, in `why` (experimental: it may
   change or go at any time): `"limit"`, its usage limit is used up until `until` (ISO 8601); `"asks"`, its start waits for
   the person's yes on its host; `"stopped"`. A session that none of the person's hosts lists is no longer `"idle"`: it is
@@ -35,7 +360,6 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - `alto.shareFile()` makes no new link any more, for anybody: it rejects with code `"no-new-links"` and a message the
   person can read. This holds for every app, whatever version it is built with. A file that already has such a link still
   answers it, and opening and editing by a link is as before. Share with `alto.share()`, which opens Alto's Share sheet.
-
 - `alto.experimental.assistant` (experimental: it may change or go at any time): `offer({ tools, starters })` says what the
   person's assistant may use in the file the page shows, each tool with a name, a description, a JSON Schema and an
   `execute` that runs in the page, as the person. `open()` opens the assistant's panel at a press. Alto asks the person
@@ -47,22 +371,28 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   to Trash with it, and moves the others to where the folder was. A no is a CloudError "cancelled".
 - `alto.onRestart`: in a page with several listeners, a `false` (not now) counts though another one throws or takes too
   long to save. Before, it was lost, and Alto could restart the page over work the app had said isn't saved.
+  Alto now says how long it waits for the answer, and the `false` goes out shortly before that: sign-out, which waits
+  3 s, hears it too.
 - `statewireFile`: a page that falls far behind its file loads the file afresh, by itself, instead of working through all it
   missed. What it hadn't sent yet goes out once it is back, each command once.
 - `backend.fetch` and `liveWorker.fetch`: an answer without a body (204, 205, 304) arrives as one. For a person signed in to
   the Alto cloud it threw a TypeError.
+- `alto.github.fetch` and `alto.connections.fetch("github", …)`: where GitHub takes only a GitHub App's own token, as at
+  `/repos/{owner}/{repo}/installation`, its 401 arrives as any answer does, with its body, whatever version the app is
+  built with. It rejected with `"reconnect"`, and the person was signed out of GitHub in every app.
 - `alto.LanguageModel`: a tool call cut off at the output limit, before its input was complete, doesn't run any more. It ran
   with `{}` as its input. Now the model is told to send it again with less in it, and `stopWhen` finds it in `calls` with an
   `error`. The answer's other calls run as before.
-- Install `statewire` 0.38.7 beside it: before 0.38.2, sorting, reversing or moving objects in a host's state list could
+- Install `statewire` 0.38.7 or a later 0.38 beside it. Before 0.38.2, sorting, reversing or moving objects in a host's state list could
   leave one there twice and lose another. An element of a list that has moved or gone can't be written to any more: read
   it again after changing the list. Pages and hosts on 0.38.1 and 0.38.3 work with each other.
 - `cloudTransport`: what was sent before the connection stopped ("Disconnected") isn't given up any more. It goes out once
   connected again, each command once, and its promise stays open until then, so say on the page that it is disconnected.
   Turn it off with `keepCommandsOnStop: false` where a command sets a whole text that somebody else may have changed
-  meanwhile. It needs a statewire after 0.38.5, as 0.38.7 is: until then such a command fails with "lost", as before.
+  meanwhile. It needs `statewire` 0.38.7.
 - `backend.fetch` and `liveWorker.fetch`: a call that changes something and starts as the page goes (`pagehide`) now
   outlives the page, so an app's last save there arrives: Safari cancelled it. Up to 64 KB in all; what is longer goes as before.
+- `cloudTransport`: waiting commands over 1 MB together are sent in parts where there is no WebSocket. The host refused them.
 - `alto()` and `withAlto`: a comment that names an Alto API is no call of it any more. The build added the API to the
   manifest's `alto.apis`, and people were asked for something the app doesn't use. An entry an earlier build told you to
   add for a comment alone can go.
@@ -70,17 +400,41 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   that isn't in the bundle. It packed, and the deploy refused it.
 - `withAlto`: a request whose path ends in a slash reaches a route handler with the params Next gives. `/api/a/b/` gave
   `[...slug]` an empty last segment (`["a", "b", ""]`), and a route with `dynamicParams = false` answered 404 for a path
-  it had generated. An `[[...slug]]` with nothing in it, as at `/docs/` or `/`, is left out of the params, as in Next.
+  it had generated. If Next packed the answer as a file at `/st/a`, the sandbox also serves it at `/st/a/` after
+  checking for `/st/a/index.html`. An `[[...slug]]` with nothing in it, as at `/docs/` or `/`, is left out of the params, as in Next.
   It was `[""]`.
+- `withAlto` and `alto({ server })`: a route may take longer than a minute before it answers. After 60 s the page's
+  request got a 504 ("Alto: the app's page did not answer."), though the handler ran on to its end: a model answer that
+  isn't streamed, an export, an import, or a link with `download` to such a route. Now only the browser sets the limit
+  for the page's own requests. In Firefox, either a page request or a link with `download` can fail after about a
+  minute if the page makes no other request. Chrome allows five minutes for both. In every browser, Alto reports a
+  failed download after five minutes without a reply from the service worker.
 - `alto({ server })`: a server that imports React, or anything else that reads `process.env`, now also works where the
   app's page runs it: on a site that embeds the app, and in a tab of its own. Every route answered 502 there.
   `fetch(request, env)` gets an empty `env` on a page, so your answer for a missing setting is sent. It was `undefined`.
-  In the built server `process.env.NODE_ENV` is now `"production"`, unless your Vite config defines it. In the Alto cloud
-  it was unset, and React ran its development build.
-- `liveWorker.oauth`: when the person allowed all your scopes at GitHub, Microsoft or Google, the file is signed in, however
-  the provider writes them back: `repo,gist`, `User.Read` for `user.read`, a refresh token for `offline_access`, a URL for
-  `email` and `profile`. It ended in `error: "scope"`, on every try. A scope they didn't allow still ends in that error.
-  This holds for every app, whatever version it is built with.
+  In the built server `process.env.NODE_ENV` is now `"production"` even if your Vite config defines it differently.
+  In the Alto cloud it was unset, and React ran its development build.
+- `liveWorker.oauth` no longer reports `error: "scope"` when GitHub separates scopes with commas (`repo,gist`) or
+  returns just `user` when you asked for both `user` and `user:email`. On GitHub, `repo` covers `public_repo` and
+  `admin:enterprise` covers `manage_runners:enterprise`, `manage_billing:enterprise`, and `read:enterprise`.
+  Alto also accepts Microsoft's `User.Read` for `user.read` and a refresh token for `offline_access`, and Google's URLs
+  for `email` and `profile`. A scope the person didn't allow still ends in that error. This holds for every app,
+  whatever version it is built with.
+- Safari and Firefox no longer end what else an app has under way as it saves a file: a request, an upload, an answer
+  that is still streaming, an `EventSource`, in Firefox a WebSocket too, and the page's own loading. The file now comes
+  through a hidden frame of the app's origin. An app whose Content-Security-Policy refuses that frame (`frame-src 'none'`,
+  or `default-src 'none'` without a `frame-src`) saves files as before, which still ends the rest: allow `'self'` in
+  `frame-src`. This holds for every app, whatever version it is built with.
+- `onWebhook(request)`: in the Alto cloud, `request.url` now has the query the sender used, such as a `?from=stripe` you
+  add to the URL you hand out, or the `validationToken` by which Microsoft Graph checks it. It was dropped. A redirect
+  the handler answers now goes to the sender as that status, without its `Location`. Alto followed it: the handler ran
+  again, and the sender got that second answer. This holds for every app, whatever version it is built with.
+- `cloudTransport`: when the owner takes the person off the file, the stopped connection has `code: "not-member"`, and that
+  isn't sent as an error of the app's any more.
+- `alto.experimental.hosts` is private to Alto's own Chat, for the agents on the person's hosts. Any other app is refused, so
+  don't build on it: it may change or go at any time, without notice.
+- `alto.files.folders` (the Files app and Library): `addToHome`, `rename`, `move` and `delete` answer. They did what they
+  were asked and then rejected with `"timeout"`.
 
 ## 0.0.12
 

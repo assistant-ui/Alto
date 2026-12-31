@@ -80,15 +80,16 @@ export function useCommunityMcp({ file, state, reaches, agentOf, within, sibling
       "A community, like a Discord server, in one file: channels of messages and the people in it. channels lists the channels, members the people, read a channel's or a thread's messages, or a forum's posts, file a file on one; send writes in a channel, a thread or a post, thread starts one from a message, edit and delete change your own messages, react puts an emoji on anyone's, and export answers the whole community as one document. Messages are Markdown; an @ and a member's whole name mentions them. An agent session is added by the community's owner or an admin, and then is a member of its own, with its own name: it reads and writes in its channels and where someone mentions it, and hears of that through the message and post events. " + AGENT_RULES,
     tools: {
       channels: tool({
-        description: "The community's channels, in the sidebar's order: each one's id, name, kind (text, or forum: it holds posts), a forum's tags, topic, category, whether only admins post in it, and slowMode: the seconds one person waits between messages (0: none). An agent gets its own channels, and with mentionedIn those where someone mentions it: the channel's id, or the threads', which are all it reaches there; and you: its name here, what it hears, the messages that mention it and that it wrote nothing after (unanswered), and the rules it keeps.",
+        description: `The community's channels, in the sidebar's order: each one's id, name, kind (text, or forum: it holds posts), a forum's tags, topic, category, whether only admins post in it, and slowMode: the seconds one person waits between messages (0: none). An agent gets its own channels, and with mentionedIn those where someone mentions it: the channel's id, or the threads', which are all it reaches there; and you: its name here, what it hears, the messages that mention it and that it wrote nothing after (unanswered, the newest ${UNANSWERED}: more says whether older ones are left out, which read has), and the rules it keeps.`,
         parameters: { type: "object", properties: {} },
         annotations: { readOnlyHint: true },
         execute: (_, { caller }) => {
           const a = agentOf(caller);
           const named = a ? file.store.named(a.id) : [];
+          const asked = a ? file.store.unanswered(a.id, UNANSWERED + 1) : [];
           return {
             community: state.community.name,
-            ...(a ? { you: { name: a.name, hears: a.mode, unanswered: file.store.unanswered(a.id, UNANSWERED), rules: AGENT_RULES } } : {}),
+            ...(a ? { you: { name: a.name, hears: a.mode, unanswered: asked.slice(0, UNANSWERED), more: asked.length > UNANSWERED, rules: AGENT_RULES } } : {}),
             channels: [null, ...[...state.categories].sort((a, b) => a.pos - b.pos).map((c) => c.id)].flatMap((cat) =>
               siblings(cat).filter((c) => !a || a.channels.includes(c.id) || named.some((n) => n.channel === c.id)).map((c) => ({ id: c.id, name: c.name, kind: c.forum ? "forum" : "text", ...(c.forum ? { tags: [...c.tags] } : {}), topic: c.topic, category: cat === null ? null : (state.categories.find((x) => x.id === cat)?.name ?? null), adminsOnly: c.adminsOnly, slowMode: c.slow, ...(a && !a.channels.includes(c.id) ? { mentionedIn: named.filter((n) => n.channel === c.id).map((n) => n.thread ?? c.id) } : {}) })),
             ),
@@ -145,18 +146,18 @@ export function useCommunityMcp({ file, state, reaches, agentOf, within, sibling
       }),
       send: tool({
         description: `Writes a message in a channel (its id or name), or in a thread or post of it, in Markdown, up to ${LIMITS.chars.toLocaleString("en")} characters: { channel, thread?: the thread's or post's id (a forum needs one), text, replyTo?: the message it answers, id?: your own id for it, so a retry adds nothing }. Answers its id.`,
-        parameters: { type: "object", properties: { channel: { type: "string" }, thread: { type: "string" }, text: { type: "string" }, replyTo: { type: "string" }, id: { type: "string" } }, required: ["channel", "text"] },
+        parameters: { type: "object", properties: { channel: { type: "string" }, thread: { type: "string" }, text: { type: "string" }, replyTo: { type: "string" }, id: { type: "string" } }, required: ["channel", "text"], additionalProperties: false },
         execute: ({ channel, thread, text, replyTo, id }, { caller }) => commands.as(caller).send(channelOf(channel).id, id ?? crypto.randomUUID(), text, replyTo, undefined, thread),
       }),
       thread: tool({
         description: `Starts a thread from a channel's message: { message: its id, title: up to ${LIMITS.title} characters }. Answers the thread's id, for send and read; a message that has one already answers that one's.`,
-        parameters: { type: "object", properties: { message: { type: "string" }, title: { type: "string" } }, required: ["message", "title"] },
+        parameters: { type: "object", properties: { message: { type: "string" }, title: { type: "string" } }, required: ["message", "title"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ message, title }, { caller }) => commands.as(caller).threadNew(crypto.randomUUID(), message, title),
       }),
       "post.solve": tool({
         description: "Marks a forum's post solved: { thread: the post's id }. Only your own post, or as an agent one whose author asks you to, in a message there that mentions you.",
-        parameters: { type: "object", properties: { thread: { type: "string" } }, required: ["thread"] },
+        parameters: { type: "object", properties: { thread: { type: "string" } }, required: ["thread"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ thread }, { caller }) => commands.as(caller).threadEdit(thread, { solved: true }),
       }),
@@ -173,19 +174,19 @@ export function useCommunityMcp({ file, state, reaches, agentOf, within, sibling
       }),
       edit: tool({
         description: "Gives one of your messages new words: { id, text }.",
-        parameters: { type: "object", properties: { id: { type: "string" }, text: { type: "string" } }, required: ["id", "text"] },
+        parameters: { type: "object", properties: { id: { type: "string" }, text: { type: "string" } }, required: ["id", "text"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ id, text }, { caller }) => commands.as(caller).edit(id, text),
       }),
       delete: tool({
         description: "Deletes one of your messages by its id. One a reply quotes shows as \"Message deleted\".",
-        parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+        parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false },
         annotations: { destructiveHint: true, idempotentHint: true },
         execute: ({ id }, { caller }) => commands.as(caller).delete(id),
       }),
       react: tool({
         description: `Puts one emoji on a message, as you: { id: the message's, emoji }. on: false takes yours off again. A message takes at most ${LIMITS.reactions} different ones.`,
-        parameters: { type: "object", properties: { id: { type: "string" }, emoji: { type: "string" }, on: { type: "boolean" } }, required: ["id", "emoji"] },
+        parameters: { type: "object", properties: { id: { type: "string" }, emoji: { type: "string" }, on: { type: "boolean" } }, required: ["id", "emoji"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ id, emoji, on }, { caller }) => commands.as(caller).react(id, emoji, on ?? true),
       }),

@@ -3,12 +3,23 @@
 import { plainWord } from "./file-kinds";
 import type { FileIndex, IndexedFile, IndexedFolder } from "@alto-os/sdk";
 
+const byKey = new WeakMap<readonly IndexedFile[], Map<string, IndexedFile>>();
+export function fileAt(index: FileIndex, key: string) {
+  let files = byKey.get(index.files);
+  if (!files) {
+    files = new Map();
+    for (const file of index.files) if (!files.has(file.key)) files.set(file.key, file);
+    byKey.set(index.files, files);
+  }
+  return files.get(key);
+}
+
 /** Names in the order people read them: numbers by value ("2" before "10"), case and accents not counting. */
 export const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
 type Folders = { folders: readonly IndexedFolder[] };
 const byHost = new WeakMap<readonly IndexedFolder[], Map<string, Map<string, IndexedFolder>>>();
-function folderAt(index: Folders, host: string, id: string) {
+function foldersOn(index: Folders, host: string) {
   let hosts = byHost.get(index.folders);
   if (!hosts) {
     hosts = new Map();
@@ -19,7 +30,11 @@ function folderAt(index: Folders, host: string, id: string) {
     }
     byHost.set(index.folders, hosts);
   }
-  return hosts.get(host)?.get(id);
+  return hosts.get(host);
+}
+
+export function folderAt(index: Folders, host: string, id: string) {
+  return foldersOn(index, host)?.get(id);
 }
 
 /** Files by name, or from the newest, where two that tie go by name. (Browse orders folders and apps with them, its own way.) */
@@ -37,21 +52,23 @@ export function pathTo(index: Folders, host: string, folder: string): IndexedFol
     seen.add(at);
     const d = folderAt(index, host, at);
     if (!d) break;
-    out.unshift(d);
+    out.push(d);
     at = d.parent;
   }
-  return out;
+  return out.reverse();
 }
 
 /**
  * Where something on a host may move to: the top (`path` empty) and every folder, by the names from the top down to it,
  * but never `except` or a folder in it. The top first, then by path. Each app words the top and joins the names its way.
  */
-export function moveTargets(index: Folders, host: string, except?: string): { id: string; path: string[] }[] {
+export function moveTargets(index: Folders, host: string, except?: string | ReadonlySet<string>): { id: string; path: string[] }[] {
   const out: { id: string; path: string[] }[] = [{ id: "", path: [] }];
-  for (const d of index.folders.filter((x) => x.host === host)) {
+  const excluded = typeof except === "string" ? new Set([except]) : except;
+  for (const d of index.folders) {
+    if (d.host !== host) continue;
     const path = pathTo(index, host, d.id);
-    if (except && path.some((p) => p.id === except)) continue;
+    if (excluded?.size && path.some((p) => excluded.has(p.id))) continue;
     out.push({ id: d.id, path: path.map((p) => p.name) });
   }
   const byPath = (a: string[], b: string[]): number => {
@@ -78,11 +95,36 @@ export const canRename = (index: FileIndex, f: IndexedFile): boolean => ownsFile
 /** Whether a file has a Share sheet to open: one in the Alto cloud, someone else's once its app is here. */
 export const canShare = (index: FileIndex, f: IndexedFile) => f.host === "cloud" && !f.workspace && (!f.install || ownsFile(index, f));
 
-/** A size in bytes, as people read it: "512 B", "3.4 KB", "1.2 MB". */
+/**
+ * What the shell says of a host whose files aren't all in the index: it is still being asked ("loading"), or it couldn't
+ * be. Undefined for one that answered, and from a shell that says nothing of it (it waits for every host).
+ */
+export const stateOf = (index: FileIndex, host: string) => (index.hosts.find((h) => h.id === host) as { state?: "loading" | "unreachable" } | undefined)?.state;
+/** The cloud's apps whose store didn't answer, by DID (in no SDK type yet): the index has the other apps' files. */
+export const silentDids = (index: FileIndex) => (index as { silentDids?: string[] }).silentDids ?? [];
+const listNames = new Intl.ListFormat("en");
+/** The cloud's apps that didn't answer, in words: "Canvas and 1 other app". Undefined when all did. */
+export function silentAppNames(dids: readonly string[], apps: readonly { did: string; name: string }[] = []): string | undefined {
+  if (!dids.length) return;
+  const names = apps.filter((a) => dids.includes(a.did)).map((a) => a.name);
+  const others = dids.filter((did) => !apps.some((a) => a.did === did)).length;
+  return listNames.format([...names, ...(others ? [`${others} ${names.length ? "other " : ""}${others > 1 ? "apps" : "app"}`] : [])]);
+}
+export const silentApps = (index: FileIndex) => silentAppNames(silentDids(index), (index as { apps?: { did: string; name: string }[] }).apps);
+/** What to say of the files that couldn't be listed, on the hosts `shown` takes. Undefined when none. */
+export function unlisted(index: FileIndex, shown: (host: string) => boolean): string | undefined {
+  const hosts = index.hosts.filter((h) => stateOf(index, h.id) === "unreachable" && shown(h.id)).map((h) => h.label);
+  const apps = shown("cloud") ? silentApps(index) : undefined;
+  if (!hosts.length) return apps && `Couldn't list the files of ${apps}.`;
+  return `Couldn't list the files on ${listNames.format(hosts)}${apps ? `, nor those of ${apps}` : ""}.`;
+}
+
+/** A size in bytes, as people read it: "512 B", "3.4 KB", "1.2 MB", "5.0 GB". */
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 }
 
 /** How a file is shared or stored, beyond its host ("shared with you"), or "" when its host is all there is to say. */
@@ -94,15 +136,15 @@ export function sharedHow(f: IndexedFile): string {
 export const isDraft = (f: IndexedFile): boolean => (f as { draft?: true }).draft === true;
 
 /** Whether the person may move a file: theirs, with a folder there to go to. A draft can go to the top too: moving it saves it. */
-export const canMove = (index: FileIndex, f: IndexedFile): boolean => ownsFile(index, f) && (isDraft(f) || index.folders.some((d) => d.host === f.host));
+export const canMove = (index: FileIndex, f: IndexedFile): boolean => ownsFile(index, f) && (isDraft(f) || foldersOn(index, f.host) !== undefined);
 
 /**
  * Whether a drop of a dragged file or folder on `folder` of `host` moves it: not where it is already, nor a folder on
  * itself. A draft let go where it was dragged from stays a draft; saving it at the top is Move to…'s, which asks.
  */
 export function dropMoves(index: FileIndex, dragged: { kind: "file" | "folder"; key: string }, host: string, folder: string): boolean {
-  if (dragged.kind === "folder") return dragged.key !== folder && index.folders.find((d) => d.host === host && d.id === dragged.key)?.parent !== folder;
-  const f = index.files.find((x) => x.key === dragged.key);
+  if (dragged.kind === "folder") return dragged.key !== folder && folderAt(index, host, dragged.key)?.parent !== folder;
+  const f = fileAt(index, dragged.key);
   return !f || f.host !== host || folderOf(index, f) !== folder;
 }
 

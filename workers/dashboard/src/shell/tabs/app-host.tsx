@@ -21,10 +21,14 @@ import { closeSide, sideNow } from "../windows/windows";
 import { useOpenings } from "./opening";
 import { allLiveFiles, filesOfOthers, listLiveFiles, onLiveFilesChanged } from "../../files/livefile/records";
 import { isBuiltinId } from "./tab-ids";
-import { useAccount } from "../../account/session";
+import { leftByPress, othersHere, personNow, useAccount } from "../../account/session";
+import { unsavedTabs } from "./close-ask";
 import { tabInfoOf } from "./tab-info";
 import { SideWindow } from "../windows/side-window";
 import { TabPane } from "./tab-pane";
+
+/** The tabs whose file was cleared from this device while the page was closed to somebody else: what is written there is nowhere else, so they stay for their person, to copy. */
+const goneMeanwhile = new Set<string>();
 
 /**
  * Open tabs' panes. Only active, side-window, start-page, and recently used
@@ -58,12 +62,20 @@ export function AppHost({ side, children }: { side?: string; /** Drawn over the 
     lastUser.current = user;
   }, [user]);
 
-  // Tabs of deleted live files close, and those of another account's files are put away until it is signed in again; sleeping tabs keep their header name, icon and tooltip fresh from IndexedDB.
+  // Tabs of deleted live files close, and those of another account's files are put away until it is signed in again. But one with
+  // work that isn't saved stays while nobody is, unless they pressed Sign out: its person's sign-in ended as they wrote, and it would be lost. Sleeping tabs keep their header name, icon and tooltip fresh from IndexedDB.
   useEffect(() => {
-    const sync = () =>
-      void Promise.all([listLiveFiles(), listApps(), allLiveFiles(), filesOfOthers()]).then(([liveFiles, apps, all, others]) => {
+    const sync = () => {
+      const person = personNow();
+      void Promise.all([listLiveFiles(), listApps(), allLiveFiles(), filesOfOthers()]).then(async ([liveFiles, apps, all, gone]) => {
+        const held = person === null && !leftByPress() ? await unsavedTabs(tabs.filter((t) => gone.has(t))) : undefined;
+        // Another is here meanwhile, or somebody is back: the files are told as changed for them.
+        if (personNow() !== person) return;
+        const others = held?.size ? new Set([...gone].filter((id) => !held.has(id))) : gone;
         const byFile = new Map(liveFiles.map((g) => [g.id, g]));
         const here = new Set(all.map((g) => g.id));
+        // Somebody else is here, and this page waits for its own person (sign-in/keep-open.ts): it stays as they left it.
+        if (othersHere()) return tabs.forEach((t) => !isBuiltinId(t) && !here.has(t) && goneMeanwhile.add(t));
         const side = sideNow();
         if (side && others.has(side)) closeSide();
         const byApp = new Map(apps.map((a) => [a.id, a]));
@@ -71,6 +83,7 @@ export function AppHost({ side, children }: { side?: string; /** Drawn over the 
           if (isBuiltinId(t)) continue;
           const g = byFile.get(t);
           if (!g) {
+            if (goneMeanwhile.has(t)) continue;
             if (!here.has(t)) closeTab(t);
             else if (others.has(t)) putTabAway(t);
             else continue;
@@ -88,6 +101,7 @@ export function AppHost({ side, children }: { side?: string; /** Drawn over the 
         }
         bringTabsBack((id) => byFile.has(id), (id) => !here.has(id));
       });
+    };
     sync();
     const offApps = onAppsChanged(sync);
     const offLiveFiles = onLiveFilesChanged(sync);

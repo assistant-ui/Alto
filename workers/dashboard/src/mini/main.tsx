@@ -6,11 +6,11 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import "./mini.css";
-import { type Account, accountNow, appToken, isUnread, loadAccount, onSignIn, signOutUnderWay, UNREAD_WORDS, useAccount } from "../account/session";
+import { type Account, accountNow, appToken, isUnread, leftByPress, loadAccount, onSignIn, personOfPage, signOutUnderWay, UNREAD_WORDS, useAccount } from "../account/session";
 import { early } from "../account/early";
 import { startOverForNextPerson } from "../account/identity/next-person";
 import { finishSignOut, watchSignOut } from "../account/sign-in/sign-out";
-import { onSigningOut, signOutNoted } from "../account/sign-in/signing-out";
+import { onSigningOut, signingOutFor, signOutNoted } from "../account/sign-in/signing-out";
 import { backInTab } from "../account/back";
 import { tellArrived } from "../account/sign-in/arrived";
 import { personHere } from "../account/person-here";
@@ -85,6 +85,16 @@ function clearOthers(user: string): void {
   }
 }
 
+/**
+ * From when the page fetches what nobody waits for: a moment after the app shows, or, where none does, after a while.
+ * Before, it would take the line from the app, which is still loading on a slow one.
+ */
+let appShown = () => {};
+const quiet = new Promise<void>((done) => {
+  appShown = () => setTimeout(done, 2000);
+  setTimeout(done, 10_000);
+});
+
 /** A sign-out begun in any tab, as this page hears of it (start). */
 const notedHeard = new Set<() => void>();
 const onNoted = (fn: () => void) => (notedHeard.add(fn), () => void notedHeard.delete(fn));
@@ -142,12 +152,23 @@ function Mini({ first, whose, known }: { first?: Open; whose?: string; known?: P
     window.addEventListener(OPEN_HERE, other);
     return () => window.removeEventListener(OPEN_HERE, other);
   }, []);
-  useEffect(() => void (document.title = title && title !== app.name ? `${title} · ${app.name}` : app.name), [title]);
+  // Their sign-in ended by itself: the file stays under what is said, as they may have written since, and goes on once they are back. Somebody
+  // else's sign-out takes nothing from them.
+  const ended = !!open && !!owner && owner === personOfPage() && !seeker && account.status !== "loading" && !signingOutFor(owner) && !leftByPress();
   const signedOut = account.status === "signed-out" || (account.status === "unavailable" && (!account.unreachable || noted !== undefined));
+  const shut = signedOut || (away && !seeker);
+  // The file's name is its person's: with nobody read as signed in, the browser's tab names none.
+  useEffect(() => void (document.title = shut ? "Alto" : title && title !== app.name ? `${title} · ${app.name}` : app.name), [title, shut]);
   return (
     <div className="mini">
       <main className="mini-page">
         <Mark />
+        {/* One place for it, or it would start anew as they come back. */}
+        {open && (ended || !shut) && (
+          <div style={{ display: "contents" }} inert={ended}>
+            <Frame key={`${owner} ${open.id}`} open={open} account={account} owner={owner} known={!somebody && owner === whose ? known : undefined} onTitle={setTitle} onGone={() => (keepLast(app, owner, undefined), setView(undefined))} onOther={() => setView(undefined)} />
+          </div>
+        )}
         {signedOut ? (
           <Says title={app.name} text={`Sign in to use ${app.name}. It keeps your files in your account.`} act="Sign in" onAct={signInHere} />
         ) : away && !seeker ? (
@@ -156,9 +177,7 @@ function Mini({ first, whose, known }: { first?: Open; whose?: string; known?: P
           <Says title={`${app.name} can't open`} text={view.problem} act="Try again" onAct={() => (setTurn((n) => n + 1), setView(undefined))} other="Open Alto" onOther={openAlto} />
         ) : view && "none" in view ? (
           <Says title={app.name} text="Open one of your files, or start a new one." act="New" onAct={() => void import("./find").then((m) => m.newFile(app)).then((id) => id && setView({ open: { id } })).catch(failed)} other="Your files" onOther={() => wantMenu(true)} />
-        ) : (
-          open && <Frame key={`${owner} ${open.id}`} open={open} account={account} owner={owner} known={!somebody && owner === whose ? known : undefined} onTitle={setTitle} onGone={() => (keepLast(app, owner, undefined), setView(undefined))} onOther={() => setView(undefined)} />
-        )}
+        ) : undefined}
       </main>
       <DbatBroker />
       <Chrome open={open?.id} />
@@ -281,6 +300,7 @@ function Frame({ open, account, owner, known, onTitle, onGone, onOther }: { open
               if (!theirs || over) return;
               iframe.inert = false;
               performance.mark("alto:mini-shown");
+              appShown();
               setShown(true);
               focusFrame(iframe);
               // From here on whoever is signed in is known, and what follows is theirs.
@@ -375,7 +395,7 @@ function start() {
   requestAnimationFrame(() => {
     startOverForNextPerson();
     void startHosts();
-    watchSignOut();
+    watchSignOut(quiet);
     finishSignOut();
     onSignIn((now) => now === "signing-out" && askServerNext());
     // The server looks at the sign-in, as it would before a page: this one may be the browser's own copy.
@@ -397,7 +417,7 @@ function start() {
       if (served && accountNow().status === "signed-in" && !signOutUnderWay() && !signOutNoted()) r.active?.postMessage({ type: "OWN_PAGE", page: miniRoot(app) });
     }, () => {});
   };
-  setTimeout(later, 3000);
+  void quiet.then(later);
 }
 
 // The build may put this file with others that Alto's window loads: only the page of an app by itself starts it (apps.ts ownPage).

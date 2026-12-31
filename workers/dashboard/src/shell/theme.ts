@@ -132,10 +132,32 @@ export function shellScheme(): ColorScheme {
   return typeof matchMedia === "function" && matchMedia(DARK).matches ? "dark" : "light";
 }
 
+/** The scheme the page last showed. */
+let shown: ColorScheme | undefined;
+
+/**
+ * Safari on an iPhone or iPad colors its own bars, and the strip under the clock, by what it finds fixed at the page's
+ * edges, and looks once: the shell is fixed there, so after a change of scheme the bars kept the old color until the page
+ * was loaded again, whatever theme-color said. A strip of the new ground at each edge, for a moment, has it look
+ * again. Tried in the iPhone simulator (iOS 27.3, Dec 29, 2026): a strip 1px high, or a clear one, doesn't.
+ */
+function tintBars(ground: string): void {
+  if (typeof CSS === "undefined" || !CSS.supports("-webkit-touch-callout", "none")) return;
+  for (const edge of ["top", "bottom"]) {
+    const strip = document.createElement("div");
+    strip.style.cssText = `position:fixed;left:0;right:0;${edge}:0;height:14px;z-index:2147483647;pointer-events:none;background:${ground}`;
+    document.body.append(strip);
+    setTimeout(() => strip.remove(), 400);
+  }
+}
+
 function apply() {
   const scheme = shellScheme();
+  const ground = scheme === "dark" ? "#0a0a0a" : "#ffffff";
   document.documentElement.dataset.theme = scheme;
-  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) meta.content = scheme === "dark" ? "#0a0a0a" : "#ffffff";
+  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) meta.content = ground;
+  if (shown && shown !== scheme) tintBars(ground);
+  shown = scheme;
   for (const listener of listeners) listener();
 }
 

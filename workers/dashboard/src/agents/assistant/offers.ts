@@ -19,8 +19,8 @@ import { sha256Hex } from "../../../../../packages/app-bundle/src/swbn/digest";
 import { plainName } from "../../../../../packages/protocol/src/shown-name";
 import { plainly } from "../../lib/plainly";
 import { OWN_ASSISTANT, isAltoApp } from "../../../../../packages/app-bundle/src/app-roles";
-import { isUnread, loadAccount } from "../../account/session";
-import type { Front } from "./assistant";
+import { loadAccount, personNow } from "../../account/session";
+import { assistantRole, type Front } from "./assistant";
 import { CANT_CHECK, mayMake, mayWorkIn, noteCopy } from "./file-access";
 
 const TOOLS_MAX = 16;
@@ -52,10 +52,6 @@ export class OfferError extends Error {
     super(message);
   }
 }
-/** A conversation that worked in files, where nobody can be asked about them any more. */
-const NOT_ASKED = "This conversation has worked in the person's files, and Alto can't ask them about those here any more. It can't make or change an app. A new conversation can.";
-/** One conversation's words can't go into another while what either read in files can't be written down. */
-const NOT_KEPT = "One of these conversations has worked in the person's files, and Alto can't keep track of that here any more. It can't be copied or linked.";
 const GONE = () => new OfferError("gone", "The person has something else in front now, so nothing more can be done there. What was under way may have happened: it isn't known.");
 
 /** What the app of a tab offers now. */
@@ -80,7 +76,14 @@ function readOffer(v: unknown): Pick<AppOffer, "tools" | "starters"> {
   const tools = v.tools.map((t: unknown) => {
     if (!isObject(t) || typeof t.name !== "string" || !/^[a-z0-9_]{1,59}$/.test(t.name) || typeof t.description !== "string" || !isObject(t.inputSchema)) throw new Error("A tool has a name (1 to 59 small letters, digits or _), a description and an inputSchema.");
     if (deep(t.inputSchema, DEPTH_MAX)) throw new Error("A tool's inputSchema is nested too deep.");
-    return { name: t.name, description: plainly(t.description), inputSchema: t.inputSchema, ...(t.outside === true && { outside: true as const }) };
+    // Each thing a tool says of itself, so that one the shell doesn't read here can't be added unseen.
+    return {
+      name: t.name,
+      description: plainly(t.description),
+      inputSchema: t.inputSchema,
+      outside: t.outside === true ? (true as const) : undefined,
+      writes: t.writes === "nothing" || t.writes === "words" ? (t.writes as "nothing" | "words") : undefined,
+    } satisfies Record<keyof AssistantTool, unknown>;
   });
   if (new Set(tools.map((t) => t.name)).size < tools.length) throw new Error("Two tools have the same name.");
   if (v.starters.length > STARTERS_MAX || v.starters.some((s) => typeof s !== "string" || !s.trim() || s.length > STARTER_MAX)) throw new Error(`starters are at most ${STARTERS_MAX} lines of up to ${STARTER_MAX} characters.`);
@@ -101,8 +104,8 @@ async function fileKey(app: InstalledApp, file: LiveFile | undefined): Promise<s
   return (await sha256Hex(new TextEncoder().encode(`alto:assistant-file\n${account.user.id}\n${which}`))).slice(0, 32);
 }
 
-/** The offers of the page in one tab's frame. `tell` hears what it offers now, null for nothing; `open`: the person pressed there for the panel. */
-export function frameOffers({ app, file, started, post, tell, open }: { app(): Promise<InstalledApp>; file?: LiveFile; started(): Promise<void>; post(m: { type: string } & ToOffering): void; tell(offer: AppOffer | null): void; open(): void }) {
+/** The offers of the page in one tab's frame, until `over`. `tell` hears what it offers now, null for nothing; `open`: the person pressed there for the panel, or (`toggle`) to have it open or closed. */
+export function frameOffers({ app, file, started, post, tell, open, over }: { app(): Promise<InstalledApp>; file?: LiveFile; started(): Promise<void>; post(m: { type: string } & ToOffering): void; tell(offer: AppOffer | null): void; open(toggle: boolean): void; over: AbortSignal }) {
   let id = crypto.randomUUID();
   /** Asked for until it is known. */
   let key: string | undefined;
@@ -133,12 +136,34 @@ export function frameOffers({ app, file, started, post, tell, open }: { app(): P
   const newPage = () => {
     turn++;
     id = crypto.randomUUID();
+    ready = undefined;
     tell(null);
     for (const { fail } of [...running.values()]) fail(GONE());
   };
+  /** What the page was last told: whether the person's assistant works with what it offers. */
+  let ready: boolean | undefined;
+  let following = false;
+  /** Tells one of Alto's own apps, which then needs no assistant of its own: this one opens here, may work in this person's files, and in this one (file-access.ts mayWorkIn). */
+  const tellReady = async () => {
+    const [by, roles] = await Promise.all([app(), loadRoles()]);
+    if (over.aborted || !isAltoApp(by.bundleId)) return;
+    const now = !!file && !file.live && roles?.files === true && assistantRole.now()?.did === OWN_ASSISTANT;
+    // While the account can't be read, what it said last stands. With nobody signed in, it is no.
+    if (now === ready || (!roles && ready !== undefined && personNow() !== null)) return;
+    post({ type: "alto:experimental-assistant", ready: (ready = now) });
+  };
+  /** From when it listens or offers something, as that changes too: in Settings, or on another device. */
+  const follow = () => {
+    if (following) return void tellReady();
+    following = true;
+    const offs = [onRolesChanged(() => void tellReady()), assistantRole.subscribe(() => void tellReady())];
+    over.addEventListener("abort", () => offs.forEach((off) => off()));
+    void tellReady();
+  };
   return {
-    async hear(m: Partial<Record<"offer" | "answer" | "output" | "error" | "open", unknown>> | FromOffering) {
-      if ("open" in m) return open();
+    async hear(m: Partial<Record<"offer" | "answer" | "output" | "error" | "open" | "listen", unknown>> | FromOffering) {
+      if ("open" in m) return open(m.open === "toggle");
+      if ("listen" in m) return follow();
       if ("answer" in m) {
         const call = typeof m.answer === "string" ? running.get(m.answer) : undefined;
         if (!call) return;
@@ -165,6 +190,7 @@ export function frameOffers({ app, file, started, post, tell, open }: { app(): P
           return next;
         };
         tell({ id, key, app: by, ...(file && { file }), ...offer, call });
+        follow();
       } catch (e) {
         tell(null);
         pushLog(by.id, { level: "warn", text: `alto.experimental.assistant.offer wasn't taken: ${e instanceof Error ? e.message : String(e)}`, time: Date.now() });
@@ -254,15 +280,6 @@ export function frameUses(front: Front | undefined, app: InstalledApp, post: (m:
     if (!takeForTurn([await pressed, await loose], PRESS_MS)) return undefined;
     return { offer: of, chat, ...(worked && { worked }), until: performance.now() + TURN_MS, calls: 0, said: saidFor(message) };
   };
-  /** Whether the assistant works in files for this person at all. Where it doesn't, no conversation of theirs has read one. Throws while that can't be told. */
-  const worksInFiles = async (): Promise<boolean> => {
-    const account = await loadAccount();
-    if (isUnread(account)) throw new Error("unread");
-    if (account.status !== "signed-in") return false;
-    const roles = await loadRoles();
-    if (!roles) throw new Error("unread");
-    return roles.files === true;
-  };
   const call = async (id: string, by: unknown, tool: unknown, input: unknown) => {
     const stop = new AbortController();
     const offer = now();
@@ -289,12 +306,14 @@ export function frameUses(front: Front | undefined, app: InstalledApp, post: (m:
       calls.delete(id);
     }
   };
-  /** What a conversation goes on to: `does` answers why not. */
-  /** `off`: what to answer where the assistant doesn't work in files for this person: nothing to ask there, unless the conversation read some while it did. */
-  const other = async (id: string, does: (signal: AbortSignal) => Promise<string | undefined>, off?: string) => {
+  /**
+   * What a conversation goes on to: `does` answers why not. The person's account says what each conversation has read, its own steps don't:
+   * words come from linked ones and copies too. So it is asked every time, also of somebody whose assistant works in no file, or not any more.
+   */
+  const other = async (id: string, does: (signal: AbortSignal) => Promise<string | undefined>) => {
     const stop = new AbortController();
     others.set(id, stop);
-    const no = app.bundleId === OWN_ASSISTANT ? await worksInFiles().then((works) => (works ? does(stop.signal) : off)).catch(() => CANT_CHECK) : CANT_CHECK;
+    const no = app.bundleId === OWN_ASSISTANT ? await does(stop.signal).catch(() => CANT_CHECK) : CANT_CHECK;
     others.delete(id);
     say(no ? { done: id, error: { code: "denied", message: no } } : { done: id });
   };
@@ -313,8 +332,8 @@ export function frameUses(front: Front | undefined, app: InstalledApp, post: (m:
         turn = { id, now };
         void now.then((t) => say({ begun: id, ok: !!t }));
       }
-      else if ("making" in m && typeof m.making === "string") void other(m.making, (signal) => mayMake(String(m.chat), m.worked === true, saidFor(m.message), signal), m.worked === true ? NOT_ASKED : undefined);
-      else if ("copied" in m && typeof m.copied === "string") void other(m.copied, () => noteCopy(String(m.from), String(m.to), m.worked === true, m.toWorked === true), m.worked === true || m.toWorked === true ? NOT_KEPT : undefined);
+      else if ("making" in m && typeof m.making === "string") void other(m.making, (signal) => mayMake(String(m.chat), m.worked === true, saidFor(m.message), signal));
+      else if ("copied" in m && typeof m.copied === "string") void other(m.copied, () => noteCopy(String(m.from), String(m.to), m.worked === true, m.toWorked === true));
       else if ("ask" in m && typeof m.ask === "string" && !calls.has(m.ask)) void call(m.ask, m.turn, m.tool, m.input);
     },
     /** Alto asks for the AI key before the message of the turn that just began goes off. */

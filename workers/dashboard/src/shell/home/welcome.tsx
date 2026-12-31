@@ -18,7 +18,7 @@ const LINES: { icon: AnyIcon; title: string; text: string }[] = [
   { icon: UserIcon, title: "No account needed to try it", text: guestDraftsOn() ? "What you make in Canvas and Stickies is a draft, deleted 24 hours after it was last open. Sign in to keep it." : "Sign in so your work isn't cleared." },
 ];
 
-/** In two sides as Explore's video card is, the words and the video, which has the dialog's right to its edges; without the room for that, the video is under the title. */
+/** In two sides, the words and the video, which has the dialog's right to its edges; without the room for that, the video is under the title. */
 const sides = "min-[861px]:[&.dialog]:w-[min(1080px,100vw_-_32px)] min-[861px]:[&>*]:box-border min-[861px]:[&>:is(.dialog-body,.dialog-actions)]:w-100 min-[861px]:[--dialog-gutter:28px]";
 const videoSide = "relative mt-5 rounded-lg overflow-hidden aspect-[16/9] min-[861px]:absolute min-[861px]:inset-y-0 min-[861px]:right-0 min-[861px]:left-100 min-[861px]:mt-0 min-[861px]:rounded-none min-[861px]:aspect-auto";
 

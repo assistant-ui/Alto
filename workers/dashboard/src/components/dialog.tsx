@@ -17,6 +17,11 @@ type DialogProps = Omit<ComponentPropsWithoutRef<"dialog">, "open" | "onClose" |
   ref?: RefObject<HTMLDialogElement | null>;
   onClose: () => void;
   dismissOnBackdrop?: boolean;
+  /**
+   * What was pressed in it is on its way: nothing closes it, no Escape, no press beside it and not its own close(). Its owner does, by
+   * rendering it no more. Nobody gets out meanwhile, so what it waits for has an end (platform/cloud/answer-limit.ts), or it is held by useHeld.
+   */
+  busy?: boolean;
   /** Start keyboard navigation at the top of a long dialog. */
   focusHeading?: boolean;
   heading?: ReactNode;
@@ -26,12 +31,28 @@ type DialogProps = Omit<ComponentPropsWithoutRef<"dialog">, "open" | "onClose" |
   actions?: ReactNode;
 };
 
+/** How long work with no end of its own holds a dialog: as long as a change is waited for (answer-limit.ts). */
+const HELD_MS = 60_000;
+/** Whether what is `running` still holds the dialog it was pressed in (busy). After HELD_MS it goes on without: the dialog says so (STILL_ON) and can be closed. */
+export function useHeld(running: boolean): boolean {
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    if (!running) return;
+    const timer = setTimeout(() => setOver(true), HELD_MS);
+    return () => (clearTimeout(timer), setOver(false));
+  }, [running]);
+  return running && !over;
+}
+export const STILL_ON = "This is taking a while. You can close this: it goes on while Alto is open.";
+
 /** A mounted dialog is modal. Escape, focus restoration and method="dialog" are native.
  * Custom layouts without a heading supply their own aria-label or aria-labelledby. */
 export function Dialog({
   ref,
   onClose,
+  onCancel,
   dismissOnBackdrop,
+  busy,
   focusHeading,
   heading,
   icon,
@@ -89,9 +110,12 @@ export function Dialog({
       className={`${dialogSurface} ${className}`.trim()}
       aria-labelledby={heading != null ? titleId : props["aria-labelledby"]}
       aria-describedby={description != null ? descriptionId : props["aria-describedby"]}
+      closedby={busy ? "none" : undefined}
+      // Escape, in a browser without closedby. Chromium lets a page refuse it once in a row alone: onClose has the next.
+      onCancel={(e) => (busy && e.target === e.currentTarget ? e.preventDefault() : onCancel?.(e))}
       // Its own close alone: React passes on that of a dialog opened from inside this one.
-      onClose={(e) => e.target === e.currentTarget && onClose()}
-      onClick={(e) => dismissOnBackdrop && besideDialog(e) && e.currentTarget.close()}
+      onClose={(e) => e.target === e.currentTarget && (busy ? e.currentTarget.showModal() : onClose())}
+      onClick={(e) => dismissOnBackdrop && !busy && besideDialog(e) && e.currentTarget.close()}
     >
       {actions == null ? (
         content

@@ -15,6 +15,7 @@ export function FileInput({ accept, maxSize, prompt, hint, action = "Choose a fi
   accept?: string | string[];
   /** The largest file it takes, in bytes. */
   maxSize?: number;
+  /** What it says about dropping, which a touch screen leaves out: `hint` has to make sense without it. */
   prompt: string;
   hint?: string;
   action?: string;
@@ -41,7 +42,7 @@ export function FileInput({ accept, maxSize, prompt, hint, action = "Choose a fi
     >
       <FileInputDropzone className="file-input-zone flex flex-col items-center gap-1 py-6 px-4 [border:1px_dashed_var(--placeholder)] rounded-lg text-muted-foreground text-center [transition:border-color_150ms_ease-out,background-color_150ms_ease-out] data-drag-accept:border-foreground data-drag-accept:bg-muted [&.file-input-zone]:data-drag-reject:border-danger data-drag-reject:text-danger [&>.button]:mt-2 motion-reduce:[transition:none]!">
         <Icon name="upload-01" size={20} />
-        <p className="file-input-prompt mt-1 mx-0 mb-0 text-foreground font-book [.file-input-zone[data-drag-reject]>&]:text-inherit">{prompt}</p>
+        <p className="file-input-prompt pointer-coarse:hidden mt-1 mx-0 mb-0 text-foreground font-book [.file-input-zone[data-drag-reject]>&]:text-inherit">{prompt}</p>
         {hint && <p className="file-input-hint m-0 text-caption leading-caption">{hint}</p>}
         <FileInputTrigger render={<Button className="secondary" />}>{action}</FileInputTrigger>
       </FileInputDropzone>

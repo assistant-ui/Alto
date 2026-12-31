@@ -9,8 +9,8 @@ import { Avatar, type AnyIcon } from "alto-ui/kit";
 import { linkIcon, SignMenu, type SignRow } from "alto-ui/kit/sign-menu";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { PageMark } from "./glyphs";
-import { linkOf } from "./inline";
-import type { Listed } from "./main";
+import { linkOf } from "../shared/inline";
+import type { Listed } from "./page-tree";
 import { readPage } from "./reach";
 
 /** The tabs of the "@" menu, and the days it offers, by how far off they are. */

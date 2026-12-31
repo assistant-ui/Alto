@@ -3,6 +3,7 @@
 // guess at a command it hasn't heard back about, and a board kept in this browser all change a board the same way.
 
 import { lay, layAgain } from "alto-ui/lay";
+import { lineBox, type ById } from "./geometry";
 
 /** The inks: a line, a pen, words. `ink` is the page's own, dark on a light board and light on a dark one. */
 export const COLORS = ["ink", "gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"] as const;
@@ -254,10 +255,20 @@ export function settingsOf(raw: unknown): Partial<Settings> | string {
 /** The numbers in an item's stroke, if it is one. */
 export const pointsOf = (item: Item) => (item.kind === "pen" ? item.points.length : 0);
 
+/**
+ * Makes `items` the list `next`, place by place. Never a new list in its stead, which goes to every page whole, with all
+ * the strokes that stay where they are. For the lowest of many short notes that is less than the places are, by about
+ * a fifth.
+ */
+function put(items: Item[], next: readonly Item[]): void {
+  for (const [i, item] of next.entries()) if (items[i] !== item) items[i] = item;
+  if (items.length > next.length) items.splice(next.length);
+}
+
 /** Lowest first, as they are painted. A board is nearly always in order already. */
 function pile(state: State) {
   const { items } = state;
-  for (let i = 1; i < items.length; i++) if (items[i]!.z < items[i - 1]!.z) return void (state.items = [...items].sort((a, b) => a.z - b.z));
+  for (let i = 1; i < items.length; i++) if (items[i]!.z < items[i - 1]!.z) return put(items, [...items].sort((a, b) => a.z - b.z));
 }
 
 /** Adds `items`, each checked already, to the board: one whose id is there adds nothing. Answers those added. */
@@ -307,13 +318,38 @@ export function changeItems(state: State, patches: Patch[], was: Record<string, 
 }
 
 /**
+ * `op` with the lines it leaves behind kept true: a line joined to something that moves keeps where its ends came to,
+ * and one joined to something removed lets go of it and stays where it was.
+ */
+export function settle<T extends { change?: Patch[]; remove?: string[]; saw?: Record<string, string> }>(op: T, items: readonly Item[], byId: ById): T & { change?: Patch[] } {
+  // One somebody has written in since `saw` stays, with the lines joined to it.
+  const removed = new Set(op.remove?.filter((id) => op.saw?.[id] === undefined || op.saw[id] === (byId.get(id) as { text?: string } | undefined)?.text));
+  const after = new Map(byId);
+  for (const patch of op.change ?? []) {
+    const item = after.get(patch.id);
+    if (item) after.set(patch.id, { ...item, ...patch } as Item);
+  }
+  const moved = new Set((op.change ?? []).filter((p) => ["x", "y", "w", "h", "rot"].some((key) => key in p)).map((p) => p.id));
+  const more: Patch[] = [];
+  for (const item of items) {
+    if (item.kind !== "line" || removed.has(item.id)) continue;
+    const line = after.get(item.id) as LineItem;
+    const lost = { ...(line.from && removed.has(line.from) ? { from: null } : {}), ...(line.to && removed.has(line.to) ? { to: null } : {}) };
+    if (Object.keys(lost).length) more.push({ id: line.id, ...lineBox(item, byId), ...lost });
+    else if ((line.from && moved.has(line.from)) || (line.to && moved.has(line.to))) more.push({ id: line.id, ...lineBox(line, after) });
+  }
+  return more.length ? { ...op, change: [...(op.change ?? []), ...more] } : op;
+}
+
+/**
  * Takes the items named off the board. `saw`: the words each had for whoever takes it off, by its id: one somebody else has
  * written in since stays (a remove can arrive long after it was made). Answers the ids that went.
  */
 export function removeItems(state: State, ids: string[], saw: Record<string, string> = {}): string[] {
   const stays = (item: Item | undefined) => !!item && "text" in item && typeof saw?.[item.id] === "string" && item.text !== saw[item.id];
-  const gone = new Set(ids.filter((id) => !stays(state.items.find((i) => i.id === id))));
+  const there = new Map(state.items.map((i) => [i.id, i]));
+  const gone = new Set(ids.filter((id) => !stays(there.get(id))));
   const removed = state.items.filter((i) => gone.has(i.id)).map((i) => i.id);
-  if (removed.length) state.items = state.items.filter((i) => !gone.has(i.id));
+  if (removed.length) put(state.items, state.items.filter((i) => !gone.has(i.id)));
   return removed;
 }

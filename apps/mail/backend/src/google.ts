@@ -3,7 +3,7 @@
 // Below: Gmail's messages, as Mail shows them.
 import type { GoogleAccount, GoogleApp } from "../../../shared/google/account";
 import { gmail } from "../../../shared/google/clients";
-import { COMMON_FOLDERS, MailError, type MailAccount, type MailFolder, type MailList, type MailMessage, type MailSource, type MailSummary } from "./types";
+import { COMMON_FOLDERS, MailError, type MailAccount, type MailBody, type MailFolder, type MailList, type MailMessage, type MailPart, type MailSource, type MailSummary } from "./types";
 
 /** What Mail reads of Google. */
 export const GMAIL: GoogleApp = {
@@ -25,7 +25,8 @@ const header = (p: Part | undefined, name: string) => p?.headers?.find((h) => h.
 /** Gmail's base64url body, decoded in the part's charset (UTF-8 when it names none Workers know). */
 function decodeBody(data: string, contentType: string | undefined): string {
   const bin = atob(data.replace(/-/g, "+").replace(/_/g, "/"));
-  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   const charset = /charset="?([^";\s]+)/i.exec(contentType ?? "")?.[1] ?? "utf-8";
   try {
     return new TextDecoder(charset).decode(bytes);
@@ -34,23 +35,55 @@ function decodeBody(data: string, contentType: string | undefined): string {
   }
 }
 
-/** The message's text and HTML bodies (the first of each that isn't a file), and its files. */
-function bodiesOf(root: Part | undefined) {
-  let text: string | undefined;
-  let html: string | undefined;
-  const attachments: MailMessage["attachments"] = [];
-  const walk = (p: Part) => {
+type Words = { text?: string; html?: string };
+const isWords = (p: MailPart): p is Words => !p.message;
+
+/** Plain text as HTML, for words that stand in for an HTML form. */
+const asHtml = (text = "") => `<div style="white-space:pre-wrap">${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</div>`;
+
+/**
+ * One of several forms of the same words (alternative), or a body and what it uses (related): the first form with HTML,
+ * with the first plain one as its text. A message inside only one of the forms is kept.
+ */
+function oneForm(forms: MailPart[][]): MailPart[] {
+  const html = forms.find((f) => f.some((p) => isWords(p) && p.html !== undefined));
+  const text = forms.find((f) => f.some((p) => isWords(p) && p.text !== undefined));
+  let one = html ?? text ?? [];
+  if (html && text && html !== text) {
+    const plain = text.flatMap((p) => (isWords(p) && p.text !== undefined ? [p.text] : [])).join("\n");
+    const first = html.findIndex(isWords);
+    one = html.map((p, i) => (isWords(p) ? { html: p.html ?? asHtml(p.text), ...(i === first && { text: plain }) } : p));
+  }
+  if (one.some((p) => p.message)) return one;
+  return [...one, ...(forms.find((f) => f.some((p) => p.message)) ?? []).filter((p) => p.message)];
+}
+
+/**
+ * What a message says, in order, and its files. Its words can come in several parts, as with a file put between two
+ * paragraphs. A message inside it (one it forwards, one that couldn't be delivered) can be anybody's: it is a part of
+ * its own, with its own parts and files, never mixed with the words around it.
+ * What this returns is kept: a change to it takes a new MESSAGES in index.ts.
+ */
+function bodyOf(root: Part | undefined): MailBody {
+  const attachments: MailBody["attachments"] = [];
+  const walk = (p: Part): MailPart[] => {
     const type = (p.mimeType ?? "").toLowerCase();
     if (p.filename) {
       attachments.push({ filename: p.filename, ...(p.mimeType && { mimeType: p.mimeType }), ...(typeof p.body?.size === "number" && { size: p.body.size }) });
-      return;
+      return [];
     }
-    if (p.body?.data && type === "text/plain" && text === undefined) text = decodeBody(p.body.data, header(p, "Content-Type"));
-    else if (p.body?.data && type === "text/html" && html === undefined) html = decodeBody(p.body.data, header(p, "Content-Type"));
-    for (const c of p.parts ?? []) walk(c);
+    if (type === "message/rfc822" || type === "message/global") {
+      const inner = p.parts?.[0];
+      const said = (name: string) => header(inner, name);
+      return [{ message: { from: said("From"), subject: said("Subject"), date: said("Date"), ...bodyOf(inner) } }];
+    }
+    if (p.body?.data && type === "text/plain") return [{ text: decodeBody(p.body.data, header(p, "Content-Type")) }];
+    if (p.body?.data && type === "text/html") return [{ html: decodeBody(p.body.data, header(p, "Content-Type")) }];
+    const parts = (p.parts ?? []).map(walk).filter((said) => said.length);
+    // Under any other type (mixed, report, signed), every part, in order.
+    return /^multipart\/(alternative|related)$/.test(type) ? oneForm(parts) : parts.flat();
   };
-  if (root) walk(root);
-  return { text, html, attachments };
+  return { parts: root ? walk(root) : [], attachments };
 }
 
 function summaryOf(m: GmailMessage, account: string): MailSummary {
@@ -107,7 +140,6 @@ export class GoogleSource implements MailSource {
     if (!GMAIL_ID.test(own)) throw new MailError("invalid", "That isn't a Gmail message id.");
     const account = await this.#account();
     const m = (await this.google.get(`/messages/${own}?format=full`)) as unknown as GmailMessage;
-    const { text, html, attachments } = bodiesOf(m.payload);
     let thread: MailSummary[] = [];
     if (m.threadId && GMAIL_ID.test(m.threadId)) {
       const t = (await this.google.get(`/threads/${m.threadId}?format=metadata&${META}`).catch(() => ({}))) as { messages?: GmailMessage[] };
@@ -119,9 +151,7 @@ export class GoogleSource implements MailSource {
       ...summaryOf(m, account),
       ...(cc && { cc }),
       ...(replyTo && { replyTo }),
-      text: text ?? "",
-      ...(html && { html }),
-      attachments,
+      ...bodyOf(m.payload),
       thread,
       url: `https://mail.google.com/mail/u/${encodeURIComponent(account)}/#all/${own}`,
     };

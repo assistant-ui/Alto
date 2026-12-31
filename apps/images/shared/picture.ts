@@ -25,6 +25,8 @@ export type Stroke = { id: string; kind: (typeof STROKES)[number]; size: number;
 export const MARKS = ["pen", "marker", "arrow", "line", "rect", "ellipse", "text"] as const;
 /** Something drawn on the picture. `size`: how thick its line is, or how high its letters are. Words stand around their one point, upright however the picture is turned. */
 export type Mark = { id: string; kind: (typeof MARKS)[number]; color: string; size: number; points: Points; text?: string };
+/** What an edit changes of a mark that is there, and nothing else: a whole mark is none, since the rest of it may have changed since. */
+export type MarkEdit = Partial<Pick<Mark, "color" | "size" | "points" | "text">> & { id?: never };
 
 export type Note = { id: string; by: { user: string; agent: boolean }; at: number; edited?: true; text: string; reactions: { emoji: string; users: string[] }[] };
 /** A comment and its answers, on a point of the picture or on a part of it (`w`, `h`). */

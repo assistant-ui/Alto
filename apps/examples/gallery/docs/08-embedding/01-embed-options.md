@@ -42,6 +42,18 @@ Refresh. You should see **Guest counter is ready.** Change `src` to a missing fi
 
 `colorScheme` can be `"light"`, `"dark"` or `"system"`. Inside the app, use `prefers-color-scheme` and CSS `color-scheme`. Your page can’t style individual elements inside the frame.
 
+## Pass data to the app
+
+Pass `data` to `<AltoApp>` or `embedApp` (experimental). Give it at most 64 KB of JSON. Only share data you trust the app to see.
+
+```jsx
+<AltoApp src="/candidate.wbn" data={candidate} onHeight={setHeight} style={{ height }} />
+```
+
+Inside the app, call [`alto.onData`](#/app-sdk/receive-data) as the script starts. The first value arrives before the app’s first paint. Change `data` to replace the whole value. The app keeps running.
+
+The app reports its content height to `onHeight` in CSS pixels. Let the body fit its contents so the frame can shrink too. [Try it without React](#/without-react).
+
 ## Handle permissions
 
 A website can grant `ai` and `clipboard`. The default embed has no Alto file, LiveWorker or voice service. Inside your app, use `await alto.onSite()` to recognize a website embed. For features such as dictation, show your own controls on the website or offer a way to open the app in Alto.
@@ -59,7 +71,7 @@ With a custom prompt, `onPermissionRequest({ capability, app })` returns a boole
 
 ## Update or remove a frame
 
-The React component updates the theme, services, permissions and callbacks without reloading the app. Changing `src`, `did`, `sandbox` or `salt` can start it again.
+The React component updates the theme, data, services and callbacks without reloading the app. Taking away clipboard access or changing `src`, `did`, `sandbox`, `salt` or `unstable_network` can start it again.
 
 With `embedApp(iframe, options)`, keep the returned handle.
 
@@ -101,6 +113,8 @@ If your page sends a Content-Security-Policy, let it show the sandbox’s frames
 ```text
 frame-src https://*.apps.auiusercontent.com
 ```
+
+Without it, `onError` gets `no-sandbox` at once, with the address to add.
 
 A policy that also limits `connect-src` or `default-src` has to allow the address the bundle comes from, and any it redirects to. For a bundle on your own site that is `'self'`. A `did:web` app also needs its publisher’s domain, and a `did:plc` app `https://plc.directory`. Without it the app still opens while online, but not offline, and your page can’t check the publisher’s keys. `onError` isn’t called for this while the app opens. The browser’s console shows the blocked request.
 

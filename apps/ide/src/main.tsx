@@ -122,6 +122,8 @@ function Project({ worker }: { worker: LiveWorker }) {
   const [removing, setRemoving] = useState<{ open: boolean; file?: File }>({ open: false });
   /** The file whose other version is shown, where someone else changed the lines typed here. */
   const [comparing, setComparing] = useState<{ open: boolean; id?: string }>({ open: false });
+  /** How often their version was taken for what was typed here, by file. */
+  const [taken, setTaken] = useState<Record<string, number>>({});
   /** The files this page is renaming: the path the project had last confirmed (`from`), the names asked for since, and how many are on their way. */
   const [renaming] = useState(() => new Map<string, { from: string; asked: string[]; going: number }>());
   /** Whether the person did anything here since they last named a file: a refusal then doesn't take their place. */
@@ -305,7 +307,8 @@ function Project({ worker }: { worker: LiveWorker }) {
           </div>
         )}
         {current ? (
-          <Editor key={current.id} path={current.path} text={textOf(current)} readOnly={!canEdit} onType={(text) => edits.type(current, text)} />
+          // The others stay out of sight, so after only a look at another file one has its place, its caret and its Undo.
+          open.map((f) => <Editor key={f.id} hidden={f !== current} path={f.path} text={textOf(f)} readOnly={!canEdit} taken={taken[f.id]} onType={(text) => edits.type(f, text)} />)
         ) : (
           <div className="alone">
             <p>{files.length ? "No file open." : "No files yet."}</p>
@@ -356,7 +359,7 @@ function Project({ worker }: { worker: LiveWorker }) {
         width={720}
         foot={
           <>
-            <button type="button" className="outline-btn" onClick={() => (edits.takeTheirs(compared!), setComparing({ open: false, id: compared!.id }))}>
+            <button type="button" className="outline-btn" onClick={() => (edits.takeTheirs(compared!), setTaken((now) => ({ ...now, [compared!.id]: (now[compared!.id] ?? 0) + 1 })), setComparing({ open: false, id: compared!.id }))}>
               Use theirs
             </button>
             <button type="button" className="solid-btn" onClick={() => (edits.keepMine(compared!), setComparing({ open: false, id: compared!.id }))}>

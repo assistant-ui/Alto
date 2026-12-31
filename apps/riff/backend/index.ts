@@ -110,11 +110,14 @@ export class Recording extends DurableObject<Env> {
 
   #rev = () => this.ctx.storage.kv.get<number>("rev") ?? 0;
 
-  /** The revision (0: never saved), how many transcript lines, which runs in order, and when the recording began. */
-  read(): { rev: number; lines: number; runs: string[]; createdAt?: number } {
+  /** The revision (0: never saved) and the `version` of the save that made it, when known, how many transcript lines, which runs in order, and when the recording began. */
+  read(): { rev: number; version?: string; lines: number; runs: string[]; createdAt?: number } {
     this.#upgrade();
     const createdAt = this.ctx.storage.kv.get<number>("createdAt");
-    return { rev: this.#rev(), lines: this.ctx.storage.kv.get<number>("lines") ?? 0, runs: this.ctx.storage.kv.get<string[]>("runs") ?? [], ...(createdAt !== undefined && { createdAt }) };
+    const rev = this.#rev();
+    // A build from before `made` saves without it, so it may be of an older revision.
+    const made = this.ctx.storage.kv.get<{ rev: number; version: string }>("made");
+    return { rev, lines: this.ctx.storage.kv.get<number>("lines") ?? 0, runs: this.ctx.storage.kv.get<string[]>("runs") ?? [], ...(made?.rev === rev && { version: made.version }), ...(createdAt !== undefined && { createdAt }) };
   }
 
   /**
@@ -161,6 +164,7 @@ export class Recording extends DurableObject<Env> {
       this.#sql(`DELETE FROM staged`);
       const rev = this.#rev() + 1;
       this.ctx.storage.kv.put("rev", rev);
+      this.ctx.storage.kv.put("made", { rev, version });
       if (this.ctx.storage.kv.get("createdAt") === undefined && typeof createdAt === "number") this.ctx.storage.kv.put("createdAt", createdAt);
       return rev;
     });

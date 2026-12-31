@@ -1,10 +1,7 @@
-// The pages a person can start from: each a name, an icon and what it is for, and its writing as lines of Markdown
-// (clip.ts reads a line as a block, the same way it reads pasted lines). A list's mark alone ("-", "1.", "- [ ]") is an
-// empty row of that list, and an empty line an empty line of text to write on. They are about Alto, filled in, so that each
-// shows what a page can be: Scorekeeper, the app the guides make, is the one they plan, launch and decide about. Picking one
-// fills an empty page, or starts a new page when this one has writing on it (main.tsx). Alto shows them on the app's start page too, by their names
-// in the manifest's alto.templates.
-import { fenceAt, fromText, type Loose } from "./clip";
+// Each template has a name, an icon, a description and a Markdown document. The examples follow Scorekeeper,
+// the app the guides make. Picking a template fills an empty page or starts a new one if the page has writing.
+// Alto also shows the templates on the app's start page by their names in the manifest's alto.templates.
+import { fromText } from "./clip";
 import { PIECES } from "./pieces";
 
 export interface Template {
@@ -73,6 +70,7 @@ Click anywhere and type. **Enter** starts a new block: a paragraph, a heading, a
 - **Tab** sets a list's row in
   - like this, and **Shift Tab** brings it back out.
 > A quote stands apart from the rest, with a line beside it.
+
 > [!NOTE] A **callout** is a note that stands out, on a ground of its own. Its grip's menu gives it a background and a text color, and a press on its icon picks another.
 \`\`\`
 Code keeps its spacing and its letters.
@@ -538,27 +536,4 @@ Scorekeeper: two names, a big +1 for each, and Undo. One file is one match, so b
   },
 ];
 
-/**
- * A template's writing as blocks, with no ids yet: a line each, the lines between two fences of three backticks one
- * block of code, or a sandbox where the fence says so (clip.ts's fenceAt: a fence a file, one after another), and the
- * lines of a Markdown table one table.
- */
-export function templateBlocks(template: Template): Loose[] {
-  const lines = template.text.split("\n");
-  const out: Loose[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    const fence = line.startsWith("```") ? fenceAt(lines, i) : undefined;
-    if (fence) {
-      out.push(fence.block);
-      i = fence.end;
-    } else if (line.startsWith("|")) {
-      let end = i;
-      while (lines[end + 1]?.startsWith("|")) end++;
-      out.push(...fromText(lines.slice(i, end + 1).join("\n")));
-      i = end;
-    } else if (!line) out.push({ kind: "text", text: "" });
-    else out.push(...fromText(/^(-|\d+\.|- \[[ x]\]|>)$/.test(line) ? `${line} ` : line));
-  }
-  return out;
-}
+export const templateBlocks = (template: Template) => fromText(template.text);

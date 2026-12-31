@@ -22,6 +22,9 @@ export const TOOLS = [
 
 export type Tool = (typeof TOOLS)[number]["tool"];
 
+/** The tools a viewer is shown. */
+export const VIEWER_TOOLS: readonly Tool[] = ["move", "hand"];
+
 export const TOOL_KEYS: Record<string, Tool> = Object.fromEntries(TOOLS.map((t) => [t.key.toLowerCase(), t.tool]));
 
 export const TOOL_CURSORS: Record<Tool, string> = Object.fromEntries(TOOLS.map((t) => [t.tool, t.cursor])) as Record<Tool, string>;
@@ -56,8 +59,11 @@ interface PenState {
 export interface EditorState {
   /** The committed document. */
   doc: Doc;
-  /** What a gesture in progress would produce; drawn instead of `doc` until committed or cancelled. */
-  preview: (Doc & { move?: { base: Doc; ids: readonly string[] } }) | null;
+  /**
+   * What a gesture in progress would produce; drawn instead of `doc` until committed or cancelled. `base`: what it began
+   * from, with the same layers in the same order, so the canvas redraws just those that differ.
+   */
+  preview: (Doc & { base?: Doc }) | null;
   history: History;
   selection: string[];
   tool: Tool;
@@ -160,7 +166,7 @@ export class Editor {
     }
     if (!text) this.touched = false;
     const before = this.state.doc;
-    const inverse = keepingPlace(before, result.doc, result.inverse);
+    const inverse = keepingPlace(before, result.doc, result);
     this.set({ ...cleared, doc: result.doc, history: text ? recordText(this.state.history, inverse, text, before, result.doc) : record(this.state.history, inverse), selection: existing(result.doc, selection) });
     return this.send?.(changesOnly(before, ops));
   }
@@ -189,12 +195,13 @@ export class Editor {
     const { doc, selection } = this.state;
     if (nodes === doc.nodes) return;
     const of = (all: Record<string, SceneNode>, id: string) => all[id] as unknown as Record<string, unknown> | undefined;
-    if (this.state.history.undo.at(-1)?.some((op) => op.type === "set" && Object.keys(op.props).some((key) => !Object.is(of(doc.nodes, op.id)?.[key], of(nodes, op.id)?.[key])))) this.touched = true;
+    if (this.state.history.undo.at(-1)?.ops.some((op) => op.type === "set" && Object.keys(op.props).some((key) => !Object.is(of(doc.nodes, op.id)?.[key], of(nodes, op.id)?.[key])))) this.touched = true;
     this.set({ doc: { ...doc, nodes }, selection: existing({ ...doc, nodes }, selection) });
   }
 
   /** Shows `doc` in place of the committed document while a gesture runs. */
   showPreview(doc: EditorState["preview"], extra: Partial<Pick<EditorState, "guides" | "dropTargetId">> = {}) {
+    if (this.state.readOnly && doc) return;
     this.set({ preview: doc, guides: extra.guides ?? [], dropTargetId: extra.dropTargetId ?? null });
   }
 
@@ -244,6 +251,7 @@ export class Editor {
   }
 
   setTool(tool: Tool) {
+    if (this.state.readOnly && !VIEWER_TOOLS.includes(tool)) return;
     this.set({ tool, hoverId: null });
   }
 

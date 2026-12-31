@@ -5,6 +5,7 @@ import { MAX_IMAGE_CHARS } from "../shared/board";
 
 type Picture = { data: string; w: number; h: number };
 
+export const NO_PICTURE = "That file isn't a picture a board can show.";
 /** The kinds a board keeps as they are, when small enough. Anything else the browser can show is drawn again as one of them. */
 const KEPT = /^image\/(png|jpeg|webp|gif)$/;
 /** The longest side a picture is drawn again at, and what it shrinks by until its data fits. */
@@ -24,7 +25,7 @@ export async function pictureOf(file: Blob, max = MAX_IMAGE_CHARS): Promise<Pict
   try {
     const img = new Image();
     img.src = url;
-    await img.decode().catch(() => Promise.reject(new Error("That file isn't a picture a board can show.")));
+    await img.decode().catch(() => Promise.reject(new Error(NO_PICTURE)));
     const { naturalWidth: w, naturalHeight: h } = img;
     if (KEPT.test(file.type)) {
       const data = await read(file);
@@ -35,9 +36,15 @@ export async function pictureOf(file: Blob, max = MAX_IMAGE_CHARS): Promise<Pict
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(w * k));
       canvas.height = Math.max(1, Math.round(h * k));
-      canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
-      // WebP keeps what is see-through. A browser that can't write it answers another kind, and the picture goes as a JPEG.
+      const pen = canvas.getContext("2d")!;
+      pen.drawImage(img, 0, 0, canvas.width, canvas.height);
+      // WebP keeps what is see-through. Where the browser can't write it, or it is too large, the picture goes as a JPEG, on white.
       for (const type of ["image/webp", "image/jpeg"]) {
+        if (type === "image/jpeg") {
+          pen.globalCompositeOperation = "destination-over";
+          pen.fillStyle = "#fff";
+          pen.fillRect(0, 0, canvas.width, canvas.height);
+        }
         const data = canvas.toDataURL(type, 0.86);
         if (data.startsWith(`data:${type}`) && data.length <= max) return { data, w, h };
       }

@@ -1,5 +1,5 @@
 import type { AgentSession } from "@alto-os/sdk";
-import { refusedAs } from "alto-ui/error-text";
+import { errorText, refusedAs } from "alto-ui/error-text";
 import { ChoiceField, Confirm, Switch, TooLong } from "alto-ui/kit";
 import type { useOnce } from "alto-ui/once";
 import { useRef, useState } from "react";
@@ -23,13 +23,6 @@ export type Deleting =
 
 /** What a dialog that changes something takes: `save` says whether it went, and `base` has State's count as the dialog showed it. */
 type Saving = { save: (work: Promise<unknown>) => Promise<boolean>; base: { v?: number } };
-
-/** Whether `work` worked; what went wrong is said. */
-const tried = (work: Promise<unknown>, problem: (e: unknown) => void) =>
-  work.then(
-    () => true,
-    (e: unknown) => (problem(e), false),
-  );
 
 function ChannelDialog({ editing, categories, send, once, save, base, onClose, onDone }: Saving & { editing: Extract<Editing, { what: "channel" }>; categories: Category[]; send: Send; once: ReturnType<typeof useOnce>; onClose: () => void; onDone: (id: string) => void }) {
   const c = editing.channel;
@@ -187,6 +180,7 @@ export function CommunityDialogs({
   run,
   problem,
   deletePost,
+  onLost,
   onCloseEditing,
   onCloseDeleting,
   onOpenChannel,
@@ -205,10 +199,12 @@ export function CommunityDialogs({
   heldBack: Set<string>;
   send: Send;
   once: ReturnType<typeof useOnce>;
-  save: (work: Promise<unknown>) => Promise<boolean>;
+  save: (work: Promise<unknown>, from?: { v?: number }) => Promise<boolean>;
   run: (work: Promise<unknown>) => Promise<boolean>;
   problem: (e: unknown) => void;
   deletePost: (t: Thread) => boolean | undefined;
+  /** What the person wrote has no place any more: what happened, and their words. */
+  onLost: (what: string, text: string) => void;
   onCloseEditing: () => void;
   onCloseDeleting: () => void;
   onOpenChannel: (id: string) => void;
@@ -246,15 +242,26 @@ export function CommunityDialogs({
   return (
     <>
       {editing?.what === "channel" && <ChannelDialog editing={editing} categories={categories} onClose={onCloseEditing} onDone={onOpenChannel} send={send} once={once} save={save} base={base} />}
-      {editing?.what === "agent" && <AgentDialog agent={editing.agent} channel={editing.channel} channels={ordered} send={send} sessions={sessions} problem={(e) => void save(Promise.reject(e))} base={base} onClose={onCloseEditing} />}
+      {editing?.what === "agent" && <AgentDialog agent={editing.agent} channel={editing.channel} channels={ordered} send={send} sessions={sessions} problem={(e) => void save(Promise.reject(e), base)} base={base} onClose={onCloseEditing} />}
       {editing?.what === "category" && <CategoryDialog category={editing.category} onClose={onCloseEditing} send={send} once={once} save={save} base={base} />}
       {editing?.what === "community" && <CommunityDialog name={state.community.name} about={state.community.about} removed={state.removed ?? {}} onBack={(id) => void run(send.unkick(id, saw()))} onClose={onCloseEditing} send={send} save={save} base={base} />}
       {editing?.what === "post" && (
         <PostDialog
           channel={state.channels.find((c) => c.id === editing.channel.id) ?? editing.channel}
+          threads={state.threads}
           mentionable={mentionable}
           onClose={onCloseEditing}
-          onPost={(dialog, title, tags, text) => tried(once(dialog, (id) => (sentHere(id), send.postNew(id, editing.channel.id, title, tags, text, saw()))).then(({ id }) => onOpenThread(id)), problem)}
+          onLost={(text) => onLost("That post may not have gone through.", text)}
+          onPost={({ id: as, title, tags, text }, sent) =>
+            once(as, (id) => (sentHere(id), send.postNew(id, editing.channel.id, title, tags, text, saw(), sent)), { as }).then(
+              ({ id }) => (onOpenThread(id), "posted"),
+              (e: unknown) => {
+                const again = ["changed", "deleted", "taken"].includes(refusedAs(e) ?? "");
+                problem(again ? new Error(`${errorText(e)} Press Post again to make yours a new post.`) : e);
+                return again ? "again" : "failed";
+              },
+            )
+          }
         />
       )}
       {editing?.what === "threadNew" && (

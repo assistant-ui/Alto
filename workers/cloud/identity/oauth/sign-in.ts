@@ -4,9 +4,9 @@
 //   https://<host>/dbcr/<app DID>/callback
 //
 // Registering that URL on an OAuth client allows exactly that app on that host: the provider's redirect list is the
-// trust list, so the host keeps no allowlist of its own. The host only routes the code: the file's runtime (makeOAuth,
-// env.alto inside the app's backend) made the PKCE verifier, keeps it sealed in the file, and redeems the code at the
-// app's token endpoint itself. The code never passes through a page or a shell, and the shell never sees the provider's
+// trust list, so the host keeps no allowlist of its own. The host makes the PKCE verifier, redeems the code at the
+// app's token endpoint and keeps the tokens (kept-sign-ins.ts), all outside the app's backend, which gets an access
+// token and nothing else. The code never passes through a page or a shell, and the shell never sees the provider's
 // page address (its state and challenge): the page gets only the host's /dbcr/<DID>/start?flow=…, which redirects there,
 // and the shell the provider's host, to name it in its question (flowHost).
 //
@@ -23,7 +23,7 @@
 //   op "start"          the owner in person: { startUrl }, a flow for 10 minutes, once
 // The host's routes, from the person's browser, signed in to the host:
 //   GET /dbcr/<DID>/start?flow=…[&redirect_uri&state: the shell's way back]   sets the flow cookie, 302 to the provider
-//   GET /dbcr/<DID>/callback?code&state (or ?error&state)                     the code to the file's runtime, 302 back to the shell
+//   GET /dbcr/<DID>/callback?code&state (or ?error&state)                     the code to the file's sign-ins, 302 back to the shell
 import { parseDid } from "../../../../packages/app-bundle/src/swbn/identity.ts";
 import { parseLiveWorkerId } from "../../../../packages/protocol/src/live-workers.ts";
 import { isPlatformHost, isPublicHost } from "../../../../packages/app-bundle/src/swbn/identity.ts";
@@ -58,6 +58,18 @@ export interface OAuthDefinition {
   clientSecret?: string;
 }
 
+/** The longest token URL: a sign-in is kept under it (kept-sign-ins.ts), and a host's keys have a limit. */
+const TOKEN_URL_CHARS = 400;
+
+/**
+ * Whether `revoke` may end a sign-in made at `token`: only on the token URL's own origin. It is sent the refresh
+ * token, and the app names it; a provider that ends sign-ins on another host gets no such call from here.
+ */
+export function revokesFor(revoke: string, token: string): boolean {
+  const [r, t] = [URL.parse(revoke), URL.parse(token)];
+  return !!r && !!t && r.protocol === "https:" && t.protocol === "https:" && r.origin === t.origin;
+}
+
 /** An endpoint: https (http on this machine, for a test), no credentials or fragment. */
 function endpoint(raw: unknown): string | undefined {
   if (typeof raw !== "string" || raw.length > 2048) return undefined;
@@ -75,6 +87,7 @@ export function oauthDefinition(raw: unknown): OAuthDefinition | string {
   if (!authorize) return "authorize is the provider's authorization URL, https.";
   if (!token) return "token is the provider's token URL, https.";
   if (d.revoke !== undefined && !revoke) return "revoke is the provider's revocation URL, https.";
+  if (token.length > TOKEN_URL_CHARS) return `token is at most ${TOKEN_URL_CHARS} characters.`;
   if (typeof d.clientId !== "string" || !CLIENT_ID_NAME.test(d.clientId)) return "clientId names a config value ending in _CLIENT_ID (like GOOGLE_CLIENT_ID), not the id.";
   if (d.clientSecret !== undefined && (typeof d.clientSecret !== "string" || !CLIENT_SECRET_NAME.test(d.clientSecret))) return "clientSecret names a config value ending in _CLIENT_SECRET (like GOOGLE_CLIENT_SECRET), not the secret.";
   const scopes = d.scopes;
@@ -90,7 +103,7 @@ export function oauthDefinition(raw: unknown): OAuthDefinition | string {
       params[k] = v;
     }
   }
-  return { authorize, token, ...(revoke ? { revoke } : {}), scopes: scopes as string[], params, clientId: d.clientId, ...(typeof d.clientSecret === "string" ? { clientSecret: d.clientSecret } : {}) };
+  return { authorize, token, ...(revoke && revokesFor(revoke, token) ? { revoke } : {}), scopes: scopes as string[], params, clientId: d.clientId, ...(typeof d.clientSecret === "string" ? { clientSecret: d.clientSecret } : {}) };
 }
 
 /** Providers whose sign-in page is on another host than their token URL: an app that lists the second may send its person to the first. */

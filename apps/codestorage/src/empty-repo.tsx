@@ -26,11 +26,11 @@ export function Start() {
       <p className="text-muted-foreground">{head === undefined && branch !== DEFAULT_BRANCH ? showMarks(`${branch} has no commits yet.`) : "Start it with files. They're ready to commit once you add them."}</p>
       {canWrite && (
         <div className="flex flex-wrap gap-2">
-          <Button onClick={() => void startWithReadme()}>Start with a README</Button>
-          <Button variant="outline" onClick={() => void imports.zip()}>
+          <Button onClick={() => void startWithReadme(undefined)}>Start with a README</Button>
+          <Button variant="outline" onClick={() => void imports.zip(undefined)}>
             Import a .zip
           </Button>
-          <Button variant="outline" onClick={() => void imports.folder()}>
+          <Button variant="outline" onClick={() => void imports.folder(undefined)}>
             Import a folder
           </Button>
           {empty && (

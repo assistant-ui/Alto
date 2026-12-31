@@ -120,7 +120,10 @@ class HostSocket {
   }
 }
 
-/** A browser counts presses within 6 s as one, so Alto hears of a second one only after: until then the call is asked again. */
+/**
+ * An Alto from before Dec 30, 2026, still open in a tab, takes one call for each press, and presses within 6 s count as one:
+ * until then the call is asked again. Alto since then refuses none for that. This can go Jan 15, 2027, with "no-press" in Chat.
+ */
 const PRESS_AGAIN_MS = 700;
 const PRESS_TRIES = 11;
 
@@ -148,7 +151,7 @@ export const experimentalHosts = (ask: AskHosts, refused: (e: Refusal) => Error)
   return {
     /**
      * Starts an agent on a host with the person's first words, once they said yes in Alto's own window: its
-     * conversation. This and the two below only right at the person's press, one for each. Reject with a CloudError.
+     * conversation. This and those below only as the person asks for it. Reject with a CloudError.
      */
     start: async (on: string, how: { harness: string; model?: string; effort?: string; message: HostWords }): Promise<{ thread: string }> => ({ thread: (await call(on, { do: "start", how })).thread! }),
     /**

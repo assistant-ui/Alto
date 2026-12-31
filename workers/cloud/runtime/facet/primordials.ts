@@ -46,9 +46,9 @@ for (const name of ["RpcPromise", "RpcProperty", "RpcStub", "ServiceStub"]) {
 // in: its listeners run in that context, so env.alto answers as the person whose request accepted it, and the
 // platform finds it by that person (alto.js #close). Set up before app.js runs, with the built-ins as they were then.
 // What it exports is the app's own sockets and the contexts they were accepted in: nothing the app didn't have.
-const WM = WeakMap;
-const WM_GET = WeakMap.prototype.get;
-const WM_SET = WeakMap.prototype.set;
+export const WM = WeakMap;
+export const WM_GET = WeakMap.prototype.get;
+export const WM_SET = WeakMap.prototype.set;
 const ACCEPT = WebSocket.prototype.accept;
 const ADD = WebSocket.prototype.addEventListener;
 const REMOVE = WebSocket.prototype.removeEventListener;
@@ -96,6 +96,7 @@ function sweep(ended) {
 }
 const method = (name, value) => DEFINE(WebSocket.prototype, name, { __proto__: null, value, writable: true, configurable: true });
 method("accept", function accept(...args) {
+  if (APPLY(SET_HAS, paired, [this]) && full?.()) throw new ERROR("alto: this draft has too many pages open.");
   const out = APPLY(ACCEPT, this, args);
   const run = APPLY(SNAPSHOT, AsyncLocalStorage, []);
   APPLY(WM_SET, contexts, [this, run]);
@@ -112,8 +113,10 @@ method("accept", function accept(...args) {
 const paired = new WeakSet();
 const SET_HAS = WeakSet.prototype.has;
 const SET_ADD = WeakSet.prototype.add;
-if (globalThis.WebSocketPair)
+if (globalThis.WebSocketPair) {
+  const { prototype } = globalThis.WebSocketPair;
   globalThis.WebSocketPair = new Proxy(globalThis.WebSocketPair, {
+    __proto__: null,
     construct(Pair, args) {
       const pair = construct(Pair, args);
       APPLY(SET_ADD, paired, [pair[0]]);
@@ -121,14 +124,64 @@ if (globalThis.WebSocketPair)
       return pair;
     },
   });
+  // A pair leads to this one too, not to the runtime's own.
+  DEFINE(prototype, "constructor", { __proto__: null, value: globalThis.WebSocketPair, writable: true, configurable: true });
+}
 let told;
-/** Calls fn with each socket of a WebSocketPair the app accepts from now on and the run of its accept's context, before any fn given earlier. */
+/** Calls fn with each socket of a WebSocketPair the app accepts from now on and the run of its accept's context, before any fn given earlier, which are called even if this one throws. */
 export function onAccepted(fn) {
   const before = told;
   told = (ws, run) => {
-    fn(ws, run);
-    before?.(ws, run);
+    try {
+      fn(ws, run);
+    } finally {
+      before?.(ws, run);
+    }
   };
+}
+const PROMISE_THEN = Promise.prototype.then;
+let began;
+/** Calls fn as a listener of such a socket begins to run, and what fn returns once it has run. Before any fn given earlier. */
+export function onListen(fn) {
+  const before = began;
+  began = () => {
+    const mine = fn();
+    const theirs = before?.();
+    return mine && theirs ? () => (mine(), theirs()) : (mine ?? theirs);
+  };
+}
+/** Calls go, and done once it has run: as its promise settles, if it gave one. */
+export function until(go, done) {
+  let out;
+  try {
+    out = go();
+  } catch (e) {
+    done();
+    throw e;
+  }
+  if (out instanceof PROMISE) APPLY(PROMISE_THEN, out, [done, done]);
+  else done();
+  return out;
+}
+// What the app starts by a timer runs as a listener of its sockets does: timed, in a draft made without an account
+// (onListen). What it queues as microtasks runs before the time is taken. The platform's own timers are SET_TIMEOUT's.
+const timed = (fn) =>
+  function (...args) {
+    const ran = began?.();
+    const go = () => APPLY(fn, this, args);
+    return ran ? until(go, ran) : go();
+  };
+for (const name of ["setTimeout", "setInterval"]) {
+  const real = globalThis[name];
+  globalThis[name] = function (fn, ...rest) {
+    return APPLY(real, this, [typeof fn === "function" ? timed(fn) : fn, ...rest]);
+  };
+}
+let full;
+/** fn says whether the object may take no more sockets (a draft made without an account has a few): accept then throws. */
+export function onFull(fn) {
+  const before = full;
+  full = () => fn() || !!before?.();
 }
 /** A listener that runs in its socket's accept context, once accepted: one per socket and listener, so a remove finds it. */
 function inContext(ws, listener) {
@@ -144,7 +197,9 @@ function inContext(ws, listener) {
       const fn = typeof listener === "function" ? listener : listener.handleEvent;
       const self = typeof listener === "function" ? this : listener;
       const run = APPLY(WM_GET, contexts, [ws]);
-      return run ? run(() => APPLY(fn, self, args)) : APPLY(fn, self, args);
+      const go = () => (run ? run(() => APPLY(fn, self, args)) : APPLY(fn, self, args));
+      const ran = began?.();
+      return ran ? until(go, ran) : go();
     };
     APPLY(WM_SET, mine, [listener, w]);
   }

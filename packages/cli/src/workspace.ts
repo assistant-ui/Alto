@@ -1,4 +1,3 @@
-// A copy of assistant-ui/board packages/cli/src/workspace.ts: change it there, then pnpm -C packages/cli sync:board.
 /**
  * A person's board workspace (apps/board/src/actor/workspace.ts): one actor that links the boards they work across and
  * holds their Inbox. Attaching it here attaches its Inbox (inbox.json, as `board inbox attach` does) and every board it
@@ -19,7 +18,6 @@ import type { Moved, NamedDate } from "./dates.ts";
 import type { Session, SessionCommandResult, SessionView } from "./session.ts";
 import { followPersonal } from "./inbox.ts";
 
-/** One board of the workspace (apps/board/src/actor/workspace.ts LinkedBoard). */
 /** A board the workspace links (apps/board/src/actor/workspace.ts LinkedBoard): `name` only as last kept; the board's own is shown. */
 export type LinkedBoard = { prefix: string; name?: string; url: string; actor?: string; linkedAt: number };
 /** A project of one of its boards: the board's prefix and the project's id there (apps/board/src/actor/workspace.ts ProjectRef). */
@@ -28,10 +26,10 @@ export type ProjectRef = { board: string; project: string };
 export type DateToolAnswer = { date?: NamedDate; was?: NamedDate; removed?: NamedDate; changed: boolean; dates: NamedDate[]; done: { board: string; moved: Moved[] }[]; pending: { board: string; why: string }[]; unreached: { board: string; why: string }[] };
 export type WorkspaceInfo = { kind: string; protocol: string; boards: LinkedBoard[]; projectLinks?: ProjectRef[][]; head: number; unplaced: number; writeFirst?: boolean; moved?: { to: { actor?: string; url?: string }; at: number }; importing?: true };
 
-/** The workspace over HTTP: its own routes under `/api/workspace/` (its Inbox's, under `/api/inbox/`, are InboxClient's). */
 /** Its owner's own settings (apps/board/src/actor/workspace.ts WorkspaceMe). */
 export type WorkspaceMe = { github?: string | null; agentName?: string };
 
+/** The workspace over HTTP: its own routes under `/api/workspace/` (its Inbox's, under `/api/inbox/`, are InboxClient's). */
 export class WorkspaceClient extends BoardClient {
   protected override readonly area: string = "workspace";
   protected override readonly mcpArea: string = "workspace";

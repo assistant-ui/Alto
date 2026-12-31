@@ -120,7 +120,7 @@
 //
 // Pure: no DOM, no IndexedDB. The shell wires it up where it keeps its saved hosts.
 import { CLOUD, HOST_RE, SIGN_IN_ENDED, liveWorkerId, hostLiveWorkerId, parseHostLiveWorkerId, type LiveWorkerRef } from "../../../../../packages/protocol/src/live-workers";
-import { ownHome, type LiveWorkerEntry, type LiveWorkerHost, type LiveWorkerHostRequest, type HostFile, type HostedApp } from "./hosts";
+import { ownHome, type LiveWorkerEntry, type LiveWorkerHost, type LiveWorkerHostRequest, type HostFile, type HostedApp, type Sending } from "./hosts";
 import { bundleHash } from "../../../../../packages/app-bundle/src/swbn/verify";
 import type { ErrorReport } from "../../../../../packages/protocol/src/error-reports";
 import { ROLE_CAP_HEADER, isPlatformHeader } from "../../../../../packages/protocol/src/cloud-headers";
@@ -533,10 +533,10 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
     return ref && liveWorkerId({ host: this.id, ...ref });
   }
 
-  async create(app: HostedApp, name: string, { home = false }: { home?: boolean | "if-free" } = {}): Promise<{ id: string }> {
-    let res = await this.#withBundle(app, "POST", `/actors/${name}${home ? "?home" : ""}`);
+  async create(app: HostedApp, name: string, { home = false, sending }: { home?: boolean | "if-free"; sending?: Sending } = {}): Promise<{ id: string }> {
+    let res = await this.#withBundle(app, "POST", `/actors/${name}${home ? "?home" : ""}`, undefined, sending);
     // "if-free" (New): a 200 is the home file there already, not a new one; a plain new file then.
-    if (home === "if-free" && res.status === 200) res = await this.#withBundle(app, "POST", `/actors/${name}`);
+    if (home === "if-free" && res.status === 200) res = await this.#withBundle(app, "POST", `/actors/${name}`, undefined, sending);
     if (!res.ok) throw await errorOf(res);
     const id = this.#whole(((await res.json()) as { id?: unknown }).id);
     if (!id) throw new HostError("bad-actor", "The host sent no usable live file id.");
@@ -717,13 +717,14 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
   }
 
   /** A request that runs the app's code: sends the bundle once if the host asks for it. */
-  async #withBundle(app: HostedApp, method: string, path: string, req?: LiveWorkerHostRequest): Promise<Response> {
+  async #withBundle(app: HostedApp, method: string, path: string, req?: LiveWorkerHostRequest, sending?: Sending): Promise<Response> {
     const hash = app.hosted ? app.hosted.hash : app.bundle ? await bundleHash(app.bundle) : undefined;
-    const go = () => this.#send(app, method, path, req, hash);
+    const go = () => (sending?.(true), this.#send(app, method, path, req, hash));
     let res = await go();
     if (res.status === 409 && (app.bundle || app.hosted) && hash) {
       const body = (await res.clone().json().catch(() => null)) as { error?: string } | null;
       if (body?.error === "bundle-unknown") {
+        sending?.(false);
         await this.#upload(app, hash);
         res = await go();
       }

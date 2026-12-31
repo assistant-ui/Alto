@@ -1,4 +1,5 @@
 // Harvest item types, limits, mark/facts parsing, and SQLite row mappers.
+import { LINK_CHARS, NOTE_CHARS, noteLength } from "../../shared/limits.ts";
 
 /** Park and kill are a person's buttons; an agent also says in-progress, snoozed, fixed, invalid or needs-owner. */
 export const STATES = ["new", "in-progress", "snoozed", "park", "kill", "fixed", "invalid", "needs-owner"] as const;
@@ -90,10 +91,7 @@ export const MAX_BYTES = 1024 * 1024;
 export const MAX_TEXT_BYTES = 100 * MAX_BYTES;
 /** How much of each item's text a list carries; get() has all of it. */
 export const PREVIEW_CHARS = 4000;
-/** An agent's note on its mark, and its links (a PR, a card): short, so a list's answer has room for text. */
-const NOTE_CHARS = 500;
 const MAX_LINKS = 3;
-const LINK_CHARS = 200;
 const MAX_FROM_CHARS = 1000;
 /** An http(s) URL, a card key (AUI-421) or a GitHub ref (assistant-ui/alto#120). */
 const LINK = /^(?:https?:\/\/\S+|[A-Z][A-Z0-9]{0,15}-\d{1,9}|[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,9})$/;
@@ -182,6 +180,8 @@ export interface Listed {
   text: string;
   /** The whole text's length in characters (code points, as SQLite counts them). */
   size: number;
+  /** A list's cut text: where the rest starts, as `from` takes it. */
+  rest?: number;
   /** When a post under its key last replaced its text (ISO): a read in parts that sees it change starts again. */
   updated?: string;
   note?: string;
@@ -253,8 +253,7 @@ export function parseMark(o: Record<string, unknown>): Omit<Mark, "at"> | { erro
   if (!isState(o.status)) return { error: `status is one of ${STATES.join(", ")}.` };
   const note = typeof o.note === "string" ? o.note.trim() : "";
   if (!note && o.status !== "in-progress") return { error: "Say why in a note: every status but in-progress needs one." };
-  // Its JSON, so an escaped note can't crowd a list's answer either.
-  if (JSON.stringify(note).length > NOTE_CHARS + 2) return { error: `A note is at most ${NOTE_CHARS} characters.` };
+  if (noteLength(note) > NOTE_CHARS) return { error: `A note is at most ${NOTE_CHARS} characters.` };
   const links = o.links === undefined ? [] : o.links;
   if (!Array.isArray(links) || links.length > MAX_LINKS || !links.every((l) => typeof l === "string" && l.length <= LINK_CHARS && LINK.test(l)))
     return { error: `A link is a URL, a card key (AUI-1) or owner/repo#n, up to ${MAX_LINKS}.` };

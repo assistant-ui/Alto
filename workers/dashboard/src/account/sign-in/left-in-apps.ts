@@ -1,41 +1,68 @@
 // What a person left in the apps of this device, as they sign out. An open app hears of the sign-out and clears its own
 // (alto-ui/own-kept); one that is closed can't, so Alto erases it there, on the app's erase page, with no app opened.
 // Before that, what an open app is still sending to its file goes first: it would be lost with the sign-in.
-import { listApps } from "../../apps/records/store";
-import { WORK_MS, workIn, workOf, type Work } from "../../apps/updates/build-moves";
+import { UNSENT_MS } from "../../../../../packages/ui/src/storage/kept-names";
+import type { InstalledApp } from "../../apps/records/model";
+import { listApps, updateApp } from "../../apps/records/store";
+import { WORK_MS, workIn, workOf, type Work } from "../../apps/updates/saved-work";
 import { liveFileTitle } from "../../files/livefile/names";
 import { personNow } from "../session";
 import { signOut, THIS_WINDOW, UNSAVED_ASK, WINDOW_LOCK } from "./sign-out";
-import { unsentOf, unsentOfLeaverGone } from "../../files/drafts/local-drafts";
+import { unsentOf, unsentOfFilesGone } from "../../files/drafts/local-drafts";
+import { inCloud, type LiveFile } from "../../files/livefile/records";
 import { askSure } from "../../files/trash/delete-question";
-import { eraseOwn, openFrames } from "../../runtime/sandbox/erase";
+import { eraseEnded, eraseOwn, openFrames } from "../../runtime/sandbox/erase";
 import { sayWhile } from "../../shell/panels/say";
 import { SHELL_LOCK } from "../../shell/pwa";
+import { textHeld } from "../../shell/tabs/work";
 import { noteSigningOut, notedHere } from "./signing-out";
+import { quotedName } from "../../../../../packages/protocol/src/shown-name";
 
-/** Pages at once: each is a site of its own to load, beside the page the person sees. */
-const AT_ONCE = 3;
 /**
- * Erases what the apps that ran here (`only`: these of them) keep for a person alone, up to `before`. The ids of those that
- * couldn't be reached. `user`: who signed out, where it is still theirs to lose: what the pages of their files kept here that
- * the files don't have goes too, in every app (files/drafts/local-drafts.ts unsentOfLeaverGone).
+ * Clears what people left on this device alone, in all three places of it: their words to agents, what the pages of their files
+ * keep that the files don't have, and what apps keep for a person. This is the one way to clear it, so that nobody who does
+ * forgets a place. `spared`: the people whose words and files stay; an app's own storage names no people (the erase page), and
+ * goes by time alone.
+ *   "signed-out"  somebody pressed Sign out, at `before`: all that was there then, everybody's, and nothing written since,
+ *                 however late this comes, by each thing's own time. So nobody is spared by name.
+ *   "ended"       a sign-in ended by itself, at `before` (ended.ts): only the copies of what files have, and what was sent
+ *                 to agents and answered.
+ *   "day"         a day after that: the rest, once it is a day old, written before `since`: when somebody was signed in again.
+ *   "signed-in"   somebody signed in: words, and drafts others took. An app clears its own of others as it opens for them
+ *                 (alto-ui/own-kept), and a file that isn't made yet is nobody else's to see (records.ts whose).
+ * `again`: the apps that couldn't be reached the last time; the words went then. `missed`: those that couldn't be now.
  */
-export async function forgetInApps(before: number, only?: readonly string[], user?: string): Promise<string[]> {
-  const apps = (await listApps()).filter((app) => app.sandbox && (!only || only.includes(app.id)));
-  const missed: string[] = user ? await unsentOfLeaverGone(user, before).catch(() => apps.map((app) => app.id)) : [];
+export function forgetUnsent(when: "signed-out" | "ended" | "day" | "signed-in", spared: readonly string[], before = Date.now(), again?: readonly string[], since = before): { words: Promise<void>; missed: Promise<string[]> } {
+  const words = again ? Promise.resolve() : import("../../agents/sessions/agent-commands").then((m) => m.forgetWords(spared, when === "ended", when === "signed-out" ? before : undefined)).catch(() => {});
+  return { words, missed: forgetInFiles(when, spared, before, since, again) };
+}
+
+async function forgetInFiles(when: Parameters<typeof forgetUnsent>[0], spared: readonly string[], before: number, since: number, only?: readonly string[]): Promise<string[]> {
+  const here = personNow();
+  // A made file on a host of somebody's own is shown to everybody on this device: nothing of others stays with it.
+  const stays = (g: LiveFile) => spared.includes(g.of ?? "") && (g.of === here || !!g.unmade || inCloud(g));
+  const goes = (g: LiveFile) => !stays(g) && g.createdAt <= since && !(when === "signed-in" && g.unmade);
+  const apps = when === "signed-in" ? [] : (await listApps()).filter((app) => app.sandbox && (!only || only.includes(app.id)));
+  const missed = when === "ended" ? [] : await unsentOfFilesGone(goes, when === "day" ? Date.now() - UNSENT_MS : when === "signed-out" ? before : undefined).catch(() => apps.map((app) => app.id));
+  /** An app's note of having kept something for one of them, where no page said so again after `before`. */
+  const gone = (note: NonNullable<InstalledApp["keepsUnsent"]>[number]) => typeof note !== "string" && !spared.includes(note.user) && note.at <= since;
+  // Three erase pages at a time (runtime/sandbox/erase.ts).
   await Promise.all(
-    Array.from({ length: AT_ONCE }, async () => {
-      for (let app = apps.shift(); app; app = apps.shift()) {
-        const { id } = app;
-        await eraseOwn(app, before).catch(() => missed.push(id));
-      }
+    apps.map(async (app) => {
+      await (when === "signed-out" ? eraseOwn(app, before) : eraseEnded(app, before, since)).then(
+        // What its pages kept of their unsent commands went with it: the app keeps none for them any more.
+        // Off the list as it is stored now: somebody else may have been noted on it while this page was waited for. And
+        // only a note from before they signed out: one they made since, signed in again, is of what the erase left there.
+        () => (when === "ended" ? undefined : updateApp(app.id, { keepsUnsent: (noted) => noted?.filter((note) => !gone(note)) }, { when: (stored) => !!stored.keepsUnsent?.some(gone) })),
+        () => missed.push(app.id),
+      );
     }),
   );
   return [...new Set(missed)];
 }
 
-/** Whether the work in the apps open in this window is saved. */
-export const workHere = (): Promise<Work> => workIn([...openFrames().values()].flatMap((its) => [...its]));
+/** Whether the work in the apps open in this window is saved, and what is typed in Alto's own pages (holdText). */
+export const workHere = async (): Promise<Work> => workOf([await workIn([...openFrames().values()].flatMap((its) => [...its])), textHeld() ? "unsaved" : "saved"]);
 
 /** How long the other windows have to answer: as long as their apps may take, and a moment to load the part that asks them. */
 const OTHERS_MS = WORK_MS + 1_000;
@@ -73,7 +100,7 @@ async function workElsewhere(): Promise<Work> {
 const SAVE_MS = 8_000;
 /** How long it may take before they hear why they aren't signed out yet. */
 const QUIET_MS = 1_000;
-/** How long the look at what closed pages left may take: the apps' erase pages have 3 s of it (erase.ts unsentKept). */
+/** How long the look at what closed pages left takes at most (local-drafts.ts unsentOf): each app's erase page has 3 s from when it starts, three at a time (erase.ts unsentKept); one not through by then is not known, and what the others said counts. */
 const CLOSED_MS = 5_000;
 /** How long they have to answer. Nobody who walked away stays signed in, nor does an app keep them so. */
 const ANSWER_MS = 20_000;
@@ -82,12 +109,12 @@ const ANSWER_MS = 20_000;
 const known = <T>(look: Promise<T>, ms: number): Promise<T | "unknown"> => Promise.race([look.catch(() => "unknown" as const), new Promise<"unknown">((late) => setTimeout(late, ms, "unknown"))]);
 
 /** What the pages of `user`'s files that are closed left on this device and the files don't have, in words for the question. None: nothing. */
-async function leftWords(user: string): Promise<{ kept: boolean; text: string } | undefined> {
-  const { kept, unknown } = await unsentOf(user);
+async function leftWords(user: string, gone: AbortSignal): Promise<{ kept: boolean; text: string } | undefined> {
+  const { kept, unknown } = await unsentOf(user, CLOSED_MS, gone);
   if (!kept.length && !unknown.length) return undefined;
   const apps = await listApps();
   const named = (files: typeof kept) => {
-    const names = files.map((g) => `“${liveFileTitle(g, apps.find((a) => a.id === g.app))}”`);
+    const names = files.map((g) => quotedName(liveFileTitle(g, apps.find((a) => a.id === g.app))));
     return names.length === 1 ? names[0]! : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names[0]} and ${names.length - 1} more files`;
   };
   const it = (files: typeof kept) => (files.length === 1 ? "it" : "them");
@@ -99,7 +126,8 @@ async function leftWords(user: string): Promise<{ kept: boolean; text: string } 
 
 /**
  * Whether to sign `user` out. Without a question only where every place that can hold work of theirs said that it is saved:
- * the apps open here and in the other windows, waited for up to SAVE_MS, and what closed pages left on this device. A place that
+ * the apps open here and in the other windows and what is typed in Alto's own pages there (workHere), waited for up to SAVE_MS,
+ * and what closed pages left on this device. A place that
  * doesn't answer, or fails, is not known, and the person is asked. False: they said Cancel.
  */
 async function sure(user: string): Promise<boolean> {
@@ -117,6 +145,7 @@ async function sure(user: string): Promise<boolean> {
     }
   };
   let left: Awaited<ReturnType<typeof leftWords>> | "unknown";
+  const gone = new AbortController();
   let unsay: (() => void) | undefined;
   let quiet: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -125,11 +154,14 @@ async function sure(user: string): Promise<boolean> {
     });
     if ((await Promise.race([cancelled, known(look(), SAVE_MS)])) === true) return false;
     over = true;
-    const closed = await Promise.race([cancelled, known(leftWords(user), CLOSED_MS)]);
+    // The look ends itself at CLOSED_MS, with what it found by then: a moment more is only for the listing around it.
+    const closed = await Promise.race([cancelled, known(leftWords(user, gone.signal), CLOSED_MS + 1_000)]);
     if (closed === true) return false;
     left = closed;
   } finally {
     over = true;
+    // Cancelled, or through: no app's page is opened for it after this.
+    gone.abort();
     clearTimeout(quiet);
     unsay?.();
   }
@@ -138,7 +170,7 @@ async function sure(user: string): Promise<boolean> {
   const by = Date.now() + ANSWER_MS;
   noteSigningOut({ user, by });
   const text = [
-    open === "unsaved" && "Your last changes in an open app aren't saved yet. If you sign out now, they're lost.",
+    open === "unsaved" && "Your last changes aren't saved yet. If you sign out now, they're lost.",
     open === "unknown" && `${here === "unknown" ? "An open app" : "Another Alto window"} didn't say whether your changes there are saved. If they aren't and you sign out now, they're lost. To be sure, cancel and look there first.`,
     left === "unknown" ? "Alto couldn't check this device for unsaved changes. If there are any and you sign out now, they're lost." : left?.text,
   ];

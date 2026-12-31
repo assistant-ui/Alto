@@ -1,0 +1,22 @@
+import type { Sql, statewireFile } from "@alto-os/sdk/statewire";
+import { DurableObject } from "cloudflare:workers";
+
+type Query = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
+type Serve = ReturnType<typeof statewireFile>;
+
+// Keep the file and its event store from creation. The host needs env.alto, available only on the first request.
+export function statewireApp<File>(open: (query: Query, sql: Sql) => File, host: (file: File, env: unknown, sql: Sql) => Serve) {
+  return class extends DurableObject {
+    #file = open((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray(), this.ctx.storage.sql);
+    #host?: Serve;
+
+    fetch(request: Request): Promise<Response> {
+      this.#host ??= host(this.#file, this.env, this.ctx.storage.sql);
+      return this.#host(request);
+    }
+
+    onMcp(request: Request): Promise<Response> {
+      return this.fetch(request);
+    }
+  };
+}

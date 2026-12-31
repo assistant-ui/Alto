@@ -28,6 +28,7 @@ import { GivenTexts } from "alto-ui/given-texts";
 import type { Once } from "alto-ui/once-host";
 import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
+import { PieceEdits, PIECES } from "../../../shared/piece-edits";
 import { cleanTitle, htmlProblem, KINDS, MAX_CHARS, MAX_TITLE, titleProblem, type Kind, type Problem } from "../../shared/kinds";
 
 /** The artifact as the page lists it. `at`: when it was last written. `version`: names this text of its HTML, and no other. */
@@ -53,11 +54,14 @@ export class Store {
   readonly #sql: Sql;
   /** The HTML agents were given last. */
   readonly given: GivenTexts;
+  /** What agents change of it by piece. */
+  readonly edits: PieceEdits;
 
   constructor(sql: Sql) {
     this.#sql = sql;
     sql(`CREATE TABLE IF NOT EXISTS artifact (one INTEGER PRIMARY KEY CHECK (one = 1), title TEXT NOT NULL, kind TEXT NOT NULL, html TEXT NOT NULL, version TEXT NOT NULL, at INTEGER NOT NULL)`);
     this.given = new GivenTexts(sql, "html");
+    this.edits = new PieceEdits(sql);
   }
 
   /** The artifact; undefined while the file holds none. */
@@ -110,9 +114,6 @@ const CHANGED = {
   },
   required: ["title", "kind", "change"],
 } as const;
-
-/** How many times `piece` is in `text`, one after another. */
-const count = (text: string, piece: string) => text.split(piece).length - 1;
 
 /** Refuses a caller who may not change the file. A tool asks first too, so a viewer hears that and not what else is wrong. */
 function writer(who: StatewireHost.Ctx) {
@@ -229,7 +230,7 @@ const ArtifactsHost = resource((file: File) => {
       }),
       make: tool({
         description: `Gives an empty file its artifact: its title (up to ${MAX_TITLE} characters), its kind and its HTML, one document of up to ${MAX_CHARS} characters. Answers its version. A file that holds another already keeps that, and says so without its version: read it, then write or edit changes it.`,
-        parameters: { type: "object", properties: { title: { type: "string" }, kind: { type: "string", enum: KINDS }, html: { type: "string" } }, required: ["title", "kind", "html"] },
+        parameters: { type: "object", properties: { title: { type: "string" }, kind: { type: "string", enum: KINDS }, html: { type: "string" } }, required: ["title", "kind", "html"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ title, kind, html }, { caller }) => {
           const answer = await commands.as(caller).make(title, kind as Kind, html);
@@ -241,7 +242,7 @@ const ArtifactsHost = resource((file: File) => {
       }),
       write: tool({
         description: `Replaces the artifact's whole HTML. \`version\`: the one read, make or write answered for the HTML you changed. Lines changed since then by someone else are kept, and the answer is then \`merged\`, with the \`html\` the artifact has now. Refused, with its HTML and version, when they changed the same lines as you: make your change in that HTML and write again. Up to ${MAX_CHARS} characters. Answers the new version.`,
-        parameters: { type: "object", properties: { html: { type: "string" }, version: { type: "string" } }, required: ["html"] },
+        parameters: { type: "object", properties: { html: { type: "string" }, version: { type: "string" } }, required: ["html"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ html, version }, { caller }) => {
           writer({ caller } as StatewireHost.Ctx);
@@ -264,27 +265,22 @@ const ArtifactsHost = resource((file: File) => {
         },
       }),
       edit: tool({
-        description: "Replaces one piece of the artifact's HTML as it is now: `old_text`, which is in it exactly once, becomes `new_text`. For a small change, in place of writing the whole of it again; it takes no version, and answers none: read has the one for a write after it.",
-        parameters: { type: "object", properties: { old_text: { type: "string" }, new_text: { type: "string" } }, required: ["old_text", "new_text"] },
-        execute: async ({ old_text, new_text }, { caller }) => {
+        description: "Replaces one piece of the artifact's HTML as it is now: `old_text`, which is in it exactly once, becomes `new_text`. For a small change, in place of writing the whole of it again; it takes no version, and answers none: read has the one for a write after it. The same edit sent again right after isn't made twice, and answers `already`.",
+        parameters: { type: "object", properties: PIECES, required: ["old_text", "new_text"], additionalProperties: false },
+        annotations: { idempotentHint: true },
+        execute: async (pieces, { caller }) => {
           writer({ caller } as StatewireHost.Ctx);
           const { artifact, page } = found();
-          if (typeof old_text !== "string" || !old_text || typeof new_text !== "string") throw new StatewireReject("Send old_text, the HTML to replace, and new_text, what it becomes.", { code: "empty" });
-          const times = count(page.html, old_text);
-          if (times !== 1) {
-            // Sent again after its answer was lost, the old text is gone and the new one is there: it is done already.
-            if (!times && new_text && count(page.html, new_text) === 1) return { edited: true };
-            throw new StatewireReject(times ? `old_text is in ${artifact.title} ${times} times. Send more of the HTML around it, so it is there once.` : `old_text isn't in ${artifact.title}. read answers its HTML.`, { code: times ? "ambiguous" : "not-found" });
-          }
-          const next = page.html.replace(old_text, () => new_text);
-          const written = await commands.as(caller).write(next, page.version);
-          file.store.given.give({ version: written.version, text: next });
-          return { edited: true };
+          return file.store.edits.edit({ name: artifact.title, text: page.html, version: page.version }, pieces, caller, async (next) => {
+            const { version } = await commands.as(caller).write(next, page.version);
+            file.store.given.give({ version, text: next });
+            return version;
+          });
         },
       }),
       rename: tool({
         description: `Gives the artifact another title, up to ${MAX_TITLE} characters.`,
-        parameters: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
+        parameters: { type: "object", properties: { title: { type: "string" } }, required: ["title"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ title }, { caller }) => commands.as(caller).rename(title),
       }),

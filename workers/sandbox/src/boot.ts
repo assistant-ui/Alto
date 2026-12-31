@@ -3,6 +3,7 @@ import { browserDidFetch, DID_CORS_HEADER, prefetchDid } from "../../../packages
 import { BUNDLE_HASH, isSigned, isWebBundle } from "../../../packages/app-bundle/src/swbn/integrity";
 import { formatKey } from "../../../packages/app-bundle/src/swbn/keys";
 import { normalizeAppUrl } from "../../../packages/protocol/src/remote-app-url";
+import { STORAGE_BLOCKED, STORAGE_BLOCKED_MESSAGE } from "../../../packages/protocol/src/storage-blocked";
 import { BOOT_LOCK, BOOT_VERSION, FRAME_TOKEN_KEY, KEEP_LABEL, OPEN_PATH, originLabel, sealedHost } from "./config";
 import { hold, type Hold } from "./sealed";
 import { registerAppWorker } from "./service-worker";
@@ -54,7 +55,8 @@ import { bundleBatch, cacheStorageBytes, checkedBundleUrl, DEV_ORIGINS, primeScr
 //   boot   -> parent  alto:loaded { hash, primaryPath, identity }, then
 //                     navigates once the parent answers
 //   parent -> boot    alto:loaded:reply   the parent took it (or LOADED_WAIT_MS passed)
-//   boot   -> parent  alto:error { message, code }
+//   boot   -> parent  alto:error { message, code }  code "storage-blocked": the browser gives this frame no storage
+//                     (packages/protocol/src/storage-blocked.ts), so nothing opens here until the person allows it
 //   parent -> boot    alto:stage { bundle, apply, current?, trust? }  an update
 //                     (the shell's stage, @alto-os/shell's stageApp): the same checks as
 //                     alto:load, and the build must be newer than `current` (the release the parent runs,
@@ -287,7 +289,9 @@ async function navigate(
   if (head) await primeScripts(head).catch(() => {});
   markFrame(origin);
   // A sealed page takes no redirect, which the quick open answers with (sw.ts).
-  location.replace(SEALED ? (path ?? loaded.primaryPath) : checkedOpen(loaded, path ?? loaded.primaryPath));
+  // The bundle names its primary path. With the origin in front of one that begins with "/", it stays on this origin.
+  const to = path ?? (loaded.primaryPath.startsWith("/") ? loaded.primaryPath : "/");
+  location.replace(location.origin + (SEALED ? to : checkedOpen(loaded, to)));
 }
 
 /**
@@ -330,11 +334,27 @@ async function urlBundleAllowed(url: unknown, parent: string): Promise<string> {
   return id;
 }
 
+/**
+ * Whether `error` is the browser refusing this frame its storage: the database or the service worker was denied, and so is
+ * localStorage, which a browser that keeps anything for this frame hands out.
+ */
+function storageBlocked(error: unknown): boolean {
+  const denied = (error as { code?: unknown } | null)?.code === "service-worker-unavailable" || (error instanceof DOMException && ["SecurityError", "UnknownError", "NotSupportedError", "NotAllowedError"].includes(error.name));
+  if (!denied) return false;
+  try {
+    localStorage.getItem("");
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 function fail(origin: string, error: unknown) {
   busy = false;
-  const code = (error as { code?: unknown })?.code;
+  const blocked = storageBlocked(error);
+  const code = blocked ? STORAGE_BLOCKED : (error as { code?: unknown })?.code;
   // An app opening on a device: the device's words, not the checker's (verify.ts names the DID document it missed).
-  let message = code === "publisher-unavailable" ? PUBLISHER_REQUIRED : error instanceof Error ? error.message : String(error);
+  let message = blocked ? STORAGE_BLOCKED_MESSAGE : code === "publisher-unavailable" ? PUBLISHER_REQUIRED : error instanceof Error ? error.message : String(error);
   if (error instanceof PublisherUnavailableError && navigator.onLine) {
     // Online, the publisher is down or refuses browsers: the person can only wait, so the why goes to the console.
     console.warn(`${error.message} If the publisher is up, it must send ${DID_CORS_HEADER}.`);

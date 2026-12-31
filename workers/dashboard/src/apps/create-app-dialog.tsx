@@ -214,7 +214,7 @@ export default function CreateAppDialog({ onClose, onSubmit }: {
                 accept={[".svg", "image/svg+xml"]}
                 maxSize={MAX_ICON_BYTES}
                 prompt="Drag and drop an SVG here"
-                hint="Or paste its code"
+                hint="You can paste SVG code too"
                 action="Choose an SVG"
                 onFile={(file) => void file.text().then(setSvg)}
               />
@@ -238,7 +238,7 @@ export default function CreateAppDialog({ onClose, onSubmit }: {
               <FileInput
                 accept="image/*"
                 prompt="Drag and drop an image here"
-                hint="It is cropped to a square"
+                hint="Images are cropped to a square"
                 action="Choose an image"
                 onFile={(file) => setImage({ file, src: URL.createObjectURL(file) })}
               />

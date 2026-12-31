@@ -12,17 +12,17 @@ import { cloudWord } from "../live-workers/hosts";
 /** The cloud's answer for an address (resolvePath): the file's app (DID), its LiveWorker, the person's role. */
 export type FileAt = { app: string; id: string; role: string; hash?: string };
 
-export const NOT_A_FILE = "This isn't the address of a file in Alto.";
-export const NOT_HERE = "Nothing is at this address, or it isn't shared with you.";
-export const signInToSee = () => `Sign in to ${cloudWord()} to see this file.`;
-export const NOT_NOW = "This file can't be reached right now.";
-export const NOT_EMBEDDABLE = "This app doesn't allow its files to be shown in other apps.";
+const NOT_A_FILE = "This isn't the address of a file in Alto.";
+const NOT_HERE = "Nothing is at this address, or it isn't shared with you.";
+const signInToSee = () => `Sign in to ${cloudWord()} to see this file.`;
+const NOT_NOW = "This file can't be reached right now.";
+const NOT_EMBEDDABLE = "This app doesn't allow its files to be shown in other apps.";
 
 /**
  * The path of a file's address, as the cloud resolves it: a URL on this shell's `origin` or a path, naming a handle and
  * at least a name. The app's page after "/-" is not the file and is left off. Undefined for anything else.
  */
-export function addressPath(address: string, origin: string): string | undefined {
+function addressPath(address: string, origin: string): string | undefined {
   let url: URL;
   try {
     url = new URL(address, origin);

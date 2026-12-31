@@ -1,6 +1,6 @@
 // The store's apps and the repository's that aren't here, for Search and the Apps page, and for where an app in
 // Library is from: read for whoever the server lets read each list, and kept while the shell runs.
-import { copyOf } from "../../../app-moves";
+import { copiesOf, copyOf, firstOf, firstPartyDids } from "../../../app-moves";
 import { CATEGORIES, OTHER_CATEGORY } from "../../../explore/categories";
 import { getApp, listApps } from "../records/store";
 import { getHomeLayout, type SavedHome } from "../../shell/home/layout";
@@ -98,25 +98,39 @@ export async function otherLists(rest?: Promise<unknown>): Promise<{ read?: List
   return now.read ? { read: now.read } : !now.failed && Date.now() - now.asked < COMING_MS ? { coming: true } : {};
 }
 
-/** Where an app here is from, and its category: null where the store doesn't list it. Undefined while the lists can't be read. */
-export function listedAs(read: Listed[] | undefined, app: Pick<AppSummary, "bundleId">): { from?: From; category: string | null } | undefined {
-  if (!read) return undefined;
-  const one = read.find(({ app: c }) => copyOf([app], c.id));
-  return { ...(one ? { from: one.from } : {}), category: one ? categoryOf(one.app, one.from) : null };
+/** Every DID the app `did` is known by, its own first. */
+const didsOf = (did: string) => [did, ...firstPartyDids(did)];
+
+/** Where an app here is from, and its category: null where the store doesn't list it. Undefined while the lists can't be read. Goes through the lists once, for all the apps asked about. */
+export function listedAs(read: Listed[] | undefined): (app: Pick<AppSummary, "bundleId">) => { from?: From; category: string | null } | undefined {
+  if (!read) return () => undefined;
+  // The first in the lists that is the app, under whichever of its DIDs.
+  const by = new Map<string, Listed>();
+  for (const one of read) for (const did of didsOf(one.app.id)) if (!by.has(did)) by.set(did, one);
+  return ({ bundleId }) => {
+    const one = by.get(bundleId);
+    return { ...(one ? { from: one.from } : {}), category: one ? categoryOf(one.app, one.from) : null };
+  };
 }
 
 /** The one of `home`'s that only the person's other devices have that is the app `did`. */
-const awayOf = (home: SavedHome, did: string) => home.away?.find(({ app }) => copyOf([{ bundleId: app.did }], did));
+const awayOf = (home: SavedHome) => {
+  const first = firstOf(home.away ?? [], ({ app }) => app.did);
+  return (did: string) => first(didsOf(did));
+};
 /** Whether it is on Home: its icon there is one the person takes off and puts back as any other's. */
 const elsewhere = (home: SavedHome, away: { key: string }) => ({ otherDevice: true as const, ...(home.hidden?.includes(away.key) ? {} : { onHome: true as const }) });
 
 /** The ones that aren't among the person's `apps`: the lists', once they are read, and the ones on their Home from their other devices, at once. */
 export function othersOf(read: Listed[] | undefined, apps: readonly AppSummary[], home: SavedHome): OtherApp[] {
-  const listed = listedOf(read ?? [], apps).map((one) => {
-    const away = awayOf(home, one.did);
+  const here = copiesOf(apps);
+  const awayAs = awayOf(home);
+  const listed = listedOf(read ?? [], here).map((one) => {
+    const away = awayAs(one.did);
     return away ? { ...one, ...elsewhere(home, away) } : one;
   });
-  const more = (home.away ?? []).filter(({ app }) => !copyOf(apps, app.did) && !copyOf(listed.map((one) => ({ bundleId: one.did })), app.did));
+  const inList = firstOf(listed, (one) => one.did);
+  const more = (home.away ?? []).filter(({ app }) => !here(app.did) && !inList(didsOf(app.did)));
   return [
     ...listed,
     ...more.map(({ key, app }): OtherApp => ({
@@ -130,9 +144,9 @@ export function othersOf(read: Listed[] | undefined, apps: readonly AppSummary[]
     })),
   ];
 }
-const listedOf = (read: Listed[], apps: readonly AppSummary[]): OtherApp[] =>
+const listedOf = (read: Listed[], here: (did: string) => AppSummary | undefined): OtherApp[] =>
   read
-    .filter(({ app }) => !copyOf(apps, app.id))
+    .filter(({ app }) => !here(app.id))
     .map(({ app, from, icon }) => ({
       key: OTHER + app.id,
       did: app.id,
@@ -151,7 +165,7 @@ async function otherApp(key: string): Promise<CatalogApp> {
   const { read } = await otherLists();
   const one = parseDid(key.slice(OTHER.length)) && read?.find(({ app }) => OTHER + app.id === key);
   if (!one) {
-    const away = awayOf(await getHomeLayout(), key.slice(OTHER.length));
+    const away = awayOf(await getHomeLayout())(key.slice(OTHER.length));
     if (away) return awayEntry(away.app);
     throw new CloudError("no-app", "That app isn't listed any more.");
   }
@@ -177,7 +191,7 @@ export async function addOther(key: string): Promise<string> {
 }
 /** Puts the icon of one from another device on Home, or takes it off. */
 export async function otherOnHome(key: string, on: boolean): Promise<void> {
-  const away = awayOf(await getHomeLayout(), key.slice(OTHER.length));
+  const away = awayOf(await getHomeLayout())(key.slice(OTHER.length));
   if (!away) throw new CloudError("no-app", "That app isn't on your other devices any more.");
   await (on ? showOnHome : hideFromHome)([away.key]);
 }
@@ -242,7 +256,8 @@ export async function otherSays(key: string): ReturnType<typeof hostedListing> {
 export async function appsElsewhere(): Promise<InstalledApp[]> {
   const [apps, home] = await Promise.all([listApps(), getHomeLayout()]);
   // One from a URL keeps its files on its own server.
-  const theirs = (home.away ?? []).filter(({ app }) => !app.url && !copyOf(apps, app.did));
+  const here = copiesOf(apps);
+  const theirs = (home.away ?? []).filter(({ app }) => !app.url && !here(app.did));
   const read = await Promise.all(
     theirs.map(async ({ app: { did, name, icon } }): Promise<InstalledApp | undefined> => {
       const key = OTHER + did;

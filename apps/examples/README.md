@@ -26,8 +26,8 @@ Run `pnpm dev` at the repository root and open [localhost:10031/docs](http://loc
 - If you change a code block with a filename, check [the starter projects](../../workers/dashboard/explore/starters.ts). The ZIP uses that code verbatim. Keep working examples complete and check them outside the workspace against the packages on npm.
 - Run `pnpm explore:build`, `pnpm -C apps/examples build` and `pnpm -C apps/examples api-coverage` at the root. Check the article in the browser, including narrow screens, and its Markdown at `/explore/docs/slug.md`. The generated files are in `workers/dashboard/dist/explore/`.
 
-`pnpm explore:build` uses Farm.js and the `@farming-labs/farmjs` adapter for `@farming-labs/docs` to render
-the index and each article as HTML. You can read and scroll that page while the controls load.
+`pnpm explore:build` uses React to render the index and each article as HTML.
+You can read and scroll the page while the controls load.
 The reader reuses the first article, fetches chapters when you open other articles or search,
 and leaves the app directory until you visit Explore.
 Keep editing the shared Markdown. Vite serves your changes during development.
@@ -232,12 +232,10 @@ gallery, including its guides or package versions, needs an app release too.
 To build the app and compare it with the App Store without publishing, run this from the repository root.
 
 ```sh
-pnpm app publish examples --check --did did:web:alto-os.com:apps:examples
+pnpm app publish examples --check
 ```
 
-Wait for the host to commit the [app’s identity change](../../workers/dashboard/app-moves.ts)
-before putting the new DID in [manifest.json](manifest.json). Once the manifest names the committed DID,
-land the changes on main and use the [first-party release process](../../scripts/app-publish.mjs).
+Land the changes on main and use the [first-party release process](../../scripts/app-publish.mjs).
 Verify the released version by opening the app link and downloading a project.
 
 Bakeoff’s runner takes its own copy of `gallery/docs/` when it builds.

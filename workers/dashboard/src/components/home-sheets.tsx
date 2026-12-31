@@ -3,14 +3,14 @@ import { useRef, useState } from "react";
 import { folderPicture, type FolderLook } from "alto-ui/folder";
 import { FileName } from "./file-name";
 import { IconButton, ghostButton } from "./button";
-import { Dialog, dialogActions } from "./dialog";
+import { Dialog, dialogActions, STILL_ON, useHeld } from "./dialog";
 import { AppIcon } from "./app-icon";
 import { Icon } from "./icon";
 import { Skeleton } from "./skeleton-reveal";
 import { WIDGET_SLOT } from "../files/browser/file-widgets";
 import type { HomeDrag } from "../shell/home/use-home-drag";
 import { chooses } from "alto-ui/marquee";
-import { appFieldError, appGrid, homeGridCells, iconLift, sheetLook, widgetCard } from "./looks";
+import { appFieldError, appGrid, homeGridCells, iconLift, noticeLine, sheetLook, widgetCard } from "./looks";
 
 
 
@@ -356,7 +356,8 @@ function openHandlers(a: AppsItem, longPress: ReturnType<typeof useLongPress>) {
  * Are you sure? For deleting data, its action in red; `harmless` for one that takes nothing away, in the plain primary
  * (a fork). `decline`: what the way out says. An onConfirm that answers a promise keeps the dialog up while it runs, its action
  * saying `busy` (else its own name) and nothing else to press, so a slow delete never reads as one that did nothing;
- * the caller closes it when that settles. `text`: a paragraph, or a list of short points.
+ * the caller closes it when that settles. After a while it can be closed though the work goes on (useHeld), so the
+ * caller then closes this one alone. `text`: a paragraph, or a list of short points.
  */
 export function ConfirmDialog({
   title,
@@ -378,19 +379,20 @@ export function ConfirmDialog({
   onConfirm: () => void | Promise<unknown>;
 }) {
   const [running, setRunning] = useState(false);
+  const held = useHeld(running);
   return (
     <Dialog
       className={sheetLook}
       role="alertdialog"
-      dismissOnBackdrop={!running}
-      onCancel={(e) => running && e.preventDefault()}
+      dismissOnBackdrop
+      busy={held}
       onClose={onClose}
       heading={title}
       description={typeof text === "string" ? <p>{text}</p> : <ul className="m-0 pl-4 flex flex-col gap-1.5 list-disc">{text.map((point) => <li key={point}>{point}</li>)}</ul>}
       actions={
         <>
-          <button className={ghostButton} autoFocus disabled={running}>
-            {decline}
+          <button className={ghostButton} autoFocus disabled={held}>
+            {running && !held ? "Close" : decline}
           </button>
           <button
             type="button"
@@ -408,7 +410,13 @@ export function ConfirmDialog({
           </button>
         </>
       }
-    />
+    >
+      {running && !held && (
+        <p className={noticeLine} role="status">
+          {STILL_ON}
+        </p>
+      )}
+    </Dialog>
   );
 }
 

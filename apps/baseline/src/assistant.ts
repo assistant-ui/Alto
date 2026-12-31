@@ -66,7 +66,7 @@ export class NotesAssistant extends Assistant {
       tool({
         name: "add",
         description: "Adds a note, for everyone on the file. Answers its id.",
-        inputSchema: { type: "object", properties: { text }, required: ["text"] },
+        inputSchema: { type: "object", properties: { text }, required: ["text"], additionalProperties: false },
         change: ({ text }: { text: string }) => ({ title: "Add a note", lines: [{ now: text }] }),
         act: async (sent: { text: string }, read) => {
           const text = sent.text.trim();
@@ -79,7 +79,7 @@ export class NotesAssistant extends Assistant {
       tool({
         name: "change",
         description: "Changes what a note says, for everyone on the file.",
-        inputSchema: { type: "object", properties: { id: { type: "integer" }, text }, required: ["id", "text"] },
+        inputSchema: { type: "object", properties: { id: { type: "integer" }, text }, required: ["id", "text"], additionalProperties: false },
         // One that takes words out could lose them: the page's Undo is there only until it is closed.
         change: ({ id, text }: { id: number; text: string }) => {
           const was = this.desk.notes.find((note) => note.id === id)?.text;

@@ -1,7 +1,7 @@
 // The apps a person hasn't added, as the shell lists them beside their own: Apps and
 // Search.
 import { useEffect, useMemo, useState } from "react";
-import { copyOf } from "../../../app-moves";
+import { copiesOf } from "../../../app-moves";
 import { getHomeLayout } from "../../shell/home/layout";
 import type { AppSummary } from "../records/model";
 import { useAssistant } from "../../agents/assistant/assistant";
@@ -29,6 +29,7 @@ export interface Other {
  */
 export function useOthers(apps: AppSummary[] | undefined, on = true): { others: Other[]; coming: boolean; failed: boolean } {
   const account = useAccount().status;
+  const here = useMemo(() => copiesOf(apps ?? []), [apps]);
   const guest = account === "signed-out" || account === "unavailable";
   const store = useStorePlace().did;
   const assistant = useAssistant()?.did;
@@ -38,7 +39,7 @@ export function useOthers(apps: AppSummary[] | undefined, on = true): { others: 
   useEffect(() => {
     if (!on || !apps || account === "loading") return;
     if (guest) {
-      const starters = STARTERS.flatMap((raw) => catalogEntry(raw) ?? []).filter((c) => !copyOf(apps, c.id));
+      const starters = STARTERS.flatMap((raw) => catalogEntry(raw) ?? []).filter((c) => !here(c.id));
       setOthers(starters.map((c) => ({ did: c.id, name: c.name, icon: c.icon, description: c.description, open: () => openStoreApp(c), add: () => storeApp(c).then(({ id }) => addedByPerson(id)) })));
       return setRead(true);
     }
@@ -61,7 +62,7 @@ export function useOthers(apps: AppSummary[] | undefined, on = true): { others: 
       stale = true;
       clearTimeout(timer);
     };
-  }, [on, apps, account, guest, store, assistant]);
+  }, [on, apps, account, guest, store, assistant, here]);
   // One added since they were read is the person's.
-  return { others: useMemo(() => others.filter((o) => !copyOf(apps ?? [], o.did)), [others, apps]), coming: on && !!apps && !read, failed: on && may && read === "failed" };
+  return { others: useMemo(() => others.filter((o) => !here(o.did)), [others, here]), coming: on && !!apps && !read, failed: on && may && read === "failed" };
 }

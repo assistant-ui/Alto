@@ -341,7 +341,7 @@ export class Tree {
     // Theirs again: the address it had here is no other file's.
     this.sql.exec(`UPDATE was_file SET kept = NULL WHERE app = ? AND id = ?`, app, id);
     if (draft) {
-      this.sql.exec(`INSERT INTO files (app, id, folder, name, draft, created) VALUES (?, ?, ?, ?, 1, ?)`, app, id, ROOT, baseName(base), now);
+      this.sql.exec(`INSERT INTO files (app, id, folder, name, named, draft, created) VALUES (?, ?, ?, ?, ?, 1, ?)`, app, id, ROOT, baseName(base), named ? 1 : null, now);
       return this.get(app, id)!;
     }
     if (folder !== ROOT && !this.#folder(folder)) folder = ROOT;
@@ -371,7 +371,7 @@ export class Tree {
 
   /**
    * Renames a file. A person's name (`auto` false) is refused on a taken name and sticks; an app's
-   * (alto.setTitle, `auto`) takes the next free one, and only while nobody renamed the file. `soon` gets an
+   * (alto.setTitle, `auto`) takes the next free one, and only while no person named the file, in New or later. `soon` gets an
    * address an app's leaves that is remembered (leftByApp) only if somebody else is on the file (MOVED).
    */
   rename(app: string, id: string, raw: unknown, { auto = false, from, soon }: { auto?: boolean; from?: string; soon?: (left: Departure) => void } = {}): DriveFile {

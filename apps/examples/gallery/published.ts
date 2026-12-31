@@ -1,6 +1,13 @@
 // The Code tab and ZIPs use versions installed and built from npm. A workspace bump
 // can reach the website before npm finishes publishing that version.
-export const versions = { sdk: "0.0.12", shell: "0.0.11" } as const;
+export const versions = { sdk: "0.0.17", shell: "0.0.14" } as const;
+
+/** A page's text with these versions in place of `{{versions.sdk}}` and `{{versions.shell}}`. A minimum ("0.0.10 or later") stays written by hand. */
+export const withVersions = (text: string) =>
+  text.replace(/\{\{versions\.(\w+)\}\}/g, (whole, name: string) => {
+    if (!Object.hasOwn(versions, name)) throw new Error(`docs: ${whole} names no version`);
+    return versions[name as keyof typeof versions];
+  });
 
 /** Tutorials with downloadable starter files. The website checks this list when it builds the projects. */
 export const starters = [
@@ -35,7 +42,7 @@ npm run build
 \`\`\`
 
 The build writes \`alto-${slug}/app/dist/app.wbn\`. To preview it, install the [Alto CLI](#/cli/install). Stay in \`app/\` and run \`alto dev . --no-build\`. Open the private link it prints on this computer.`;
-  const tryIt = readme.split(/^## Notes$/m)[0].split(/^## Try it$/m)[1]?.trim();
+  const tryIt = readme.split(/^## Notes$/m)[0]!.split(/^## Try it$/m)[1]?.trim();
   const steps = [`## Run locally\n\n${run}`, ...(tryIt ? [`## Try it\n\n${tryIt}`] : [])];
   return steps.join("\n\n");
 }
@@ -45,7 +52,7 @@ const HIGHLIGHTS: Record<string, string[]> = {
   hello: ["app/vite.config.ts"],
   nextjs: ["app/next.config.ts"],
   pack: ["app/package.json"],
-  "without-react": ["host/src/host.ts"],
+  "without-react": ["host/src/host.ts", "app/main.ts"],
   "error-reports": ["host/api/reports.ts"],
   ai: ["host/src/host.tsx", "app/main.tsx"],
   "ai-gateway": ["host/src/host.tsx", "host/api/ai.ts"],

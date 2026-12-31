@@ -47,14 +47,16 @@ import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { STATUSES, type Change, type Proposal, type Status, type VersionMeta } from "./schema";
-import type { Store } from "./store";
+import type { Proposals } from "./proposals";
+import { MOST_PROPOSALS, type Store } from "./store";
 import { Refusal, byOf } from "./validate";
-import type { Reviews } from "./reviews";
+import { MOST_REVIEWS, type Reviews } from "./reviews";
 import { REVIEW_SCHEMA, type Review } from "./reviews-schema";
 
 /** The file as the MCP server reads and writes it. Blueprints gives it. */
 interface BlueprintsFile {
   store: Store;
+  proposals: Proposals;
   /** The file's events (@alto-os/sdk/statewire's fileEvents): the LiveWorker raises one for each change eventOf names. */
   events: FileEvents;
   /** Each change as it is recorded; returns the function that stops it. */
@@ -158,7 +160,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
     edit(blueprint: string | undefined, kind: string | undefined, text: string, reason: string, by?: string, base?: number) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors change blueprints here.", { code: "forbidden" });
       return run(() => {
-        const p = file.store.edit({ blueprint, kind, text, reason, base, by: byOf(by, "an agent"), via: "mcp" });
+        const p = file.proposals.edit({ blueprint, kind, text, reason, base, by: byOf(by, "an agent"), via: "mcp" });
         if (p.version === undefined) return { proposal: p.id, status: p.status };
         // Laid over a newer version than it read, the one it makes has words in it that the agent hasn't seen.
         return { proposal: p.id, status: p.status, ...(p.version === (base ?? 0) + 1 ? { version: p.version } : { merged: true, note: "Somebody had changed other lines since: they stay. Read it before you edit it again." }) };
@@ -167,25 +169,25 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
     revise(id: number, text: string, reason: string, by?: string, base?: number) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors revise here.", { code: "forbidden" });
       return run(() => {
-        const p = file.store.revise(id, { text, reason, base, by: byOf(by, "an agent") });
+        const p = file.proposals.revise(id, { text, reason, base, by: byOf(by, "an agent") });
         return { proposal: p.id, revision: p.revision, status: p.status };
       }, this.caller);
     },
     reply(id: number, text: string, by?: string) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors reply here.", { code: "forbidden" });
-      return run(() => ({ note: file.store.reply(id, { text, by: byOf(by, "an agent") }).id }), this.caller);
+      return run(() => ({ note: file.proposals.reply(id, { text, by: byOf(by, "an agent") }).id }), this.caller);
     },
     withdraw(id: number, by?: string) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors withdraw here.", { code: "forbidden" });
-      return run(() => ({ proposal: file.store.withdraw(id, byOf(by, "an agent")).id, status: "withdrawn" }), this.caller);
+      return run(() => ({ proposal: file.proposals.withdraw(id, byOf(by, "an agent")).id, status: "withdrawn" }), this.caller);
     },
     proposeConstraint(blueprint: string, id: number | undefined, text: string | undefined, remove: boolean | undefined, reason: string, by?: string) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors propose constraints here.", { code: "forbidden" });
-      return run(() => ({ proposal: file.store.constrain({ blueprint, id, text, remove, reason, by: byOf(by, "an agent"), via: "mcp", owner: false }).proposal!.id, status: "pending" }), this.caller);
+      return run(() => ({ proposal: file.proposals.constrain({ blueprint, id, text, remove, reason, by: byOf(by, "an agent"), via: "mcp", owner: false }).proposal!.id, status: "pending" }), this.caller);
     },
     remove(id: string, reason: string, by?: string) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors propose removing a blueprint here.", { code: "forbidden" });
-      return run(() => ({ proposal: file.store.remove(id, { reason, by: byOf(by, "an agent"), via: "mcp", owner: false }).proposal!.id, status: "pending" }), this.caller);
+      return run(() => ({ proposal: file.proposals.remove(id, { reason, by: byOf(by, "an agent"), via: "mcp", owner: false }).proposal!.id, status: "pending" }), this.caller);
     },
     setCode(id: string, code: unknown) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors bind code here.", { code: "forbidden" });
@@ -209,10 +211,13 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
       "Blueprints: the owner's philosophies (how they judge work) and the specs of their software (one Markdown text per system, written as how it is now). A spec keeps goals, shape and the decisions the owner cares about, in short plain sentences; details stay in the code. A spec is not a constraint. The only constraints are the records in a blueprint's constraints list (read_blueprint lists them): hard rules the owner made. Nothing else is one, not even their own words, and you never write one into a text. read_blueprint, then edit with the whole new text and a one-line reason (rewrite it in place: never append a log, and prefer cutting to adding). A spec's edit applies at once and the owner reads it as a diff. A philosophy's change waits for the owner as a proposal, and so do propose_constraint (when a constraint is missing, or one doesn't fit) and remove_blueprint. A comment from the owner sends a change back to you: read_proposal, then revise it or reply (or withdraw a proposal). None of these tools decides. When you review a change (a pull request or commits) against a philosophy, file_review it: each hunch quotes the opening words of one of its lines (or is not in the philosophy), with a verdict. list_reviews and read_review read reviews, the owner's answers and misses, and trust per principle; only the owner answers, on the page. set_garden keeps the gardener's own record of its last look at a blueprint. wait_for_events waits for proposed, decided, answered and missed.",
     tools: {
       list_blueprints: tool({
-        description: "Every blueprint (its id, title, kind, the code it describes, how many changes wait) and the changes still open. read_blueprint has a text, and the version that edit asks for.",
+        description: `Every blueprint (its id, title, kind, the code it describes, how many changes wait) and the changes still open, newest first, at most ${MOST_PROPOSALS}: more says whether older ones are left out. read_blueprint has a text, and the version that edit asks for.`,
         parameters: { type: "object", properties: {} },
         annotations: { readOnlyHint: true },
-        execute: () => ({ blueprints: file.store.list().map(({ version: _v, ...bp }) => bp), open: file.store.proposals({ status: "open" }).map(bare) }),
+        execute: () => {
+          const { rows, more } = file.store.proposals({ status: "open" });
+          return { blueprints: file.store.list().map(({ version: _v, ...bp }) => bp), open: rows.map(bare), more };
+        },
       }),
       read_blueprint: tool({
         description: "A blueprint's text as it is now (or an older version), its constraints, its open changes and its history.",
@@ -221,7 +226,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
         execute: ({ id: name, version }, { caller }) =>
           run(() => {
             const bp = file.store.get(name);
-            const open = file.store.proposals({ status: "open", blueprint: name }).map(bare);
+            const open = file.store.proposals({ status: "open", blueprint: name }).rows.map(bare);
             if (!bp) {
               if (open.length) return { id: name, version: 0, text: "", open, history: [] };
               throw new Refusal(404, "not-found", `No blueprint ${name}.`);
@@ -235,10 +240,13 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
           }),
       }),
       list_proposals: tool({
-        description: "Changes, newest first: open ones (pending: a proposal waiting for the owner; returned: back with the owner's comment) unless a status is named (applied: edits in effect).",
+        description: `Changes, newest first: open ones (pending: a proposal waiting for the owner; returned: back with the owner's comment) unless a status is named (applied: edits in effect). At most ${MOST_PROPOSALS}: more says whether older ones are left out.`,
         parameters: { type: "object", properties: { status: { type: "string", enum: ["open", "all", ...STATUSES] }, blueprint: { type: "string" } } },
         annotations: { readOnlyHint: true },
-        execute: ({ status, blueprint }) => ({ proposals: file.store.proposals({ status: (status ?? "open") as Status, blueprint }).map(bare) }),
+        execute: ({ status, blueprint }) => {
+          const { rows, more } = file.store.proposals({ status: (status ?? "open") as Status, blueprint });
+          return { proposals: rows.map(bare), more };
+        },
       }),
       read_proposal: tool({
         description: "One change: its whole text, its conversation (the owner's comments, your replies), and its unified diff (an edit's: what it changed; a proposal's: what acknowledging it now would change).",
@@ -267,6 +275,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
             base: { type: "integer", description: "The version you wrote it against, as read_blueprint answered it. A new blueprint needs none." },
           },
           required: ["text", "reason"],
+          additionalProperties: false,
         },
         execute: ({ blueprint, kind, text, reason, by: who, base }, { caller }) => commands.as(caller).edit(blueprint, kind, text, reason, who, base),
       }),
@@ -283,12 +292,13 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
             by,
           },
           required: ["blueprint", "reason"],
+          additionalProperties: false,
         },
         execute: ({ blueprint, id: n, text, remove, reason, by: who }, { caller }) => commands.as(caller).proposeConstraint(blueprint, n, text, remove, reason, who),
       }),
       remove_blueprint: tool({
         description: "Proposes removing a blueprint (one that describes nothing any more): it waits for the owner, and its versions stay in its history. Answers its number.",
-        parameters: { type: "object", properties: { id: { type: "string", description: "The blueprint's id." }, reason: { type: "string", description: "Why, in one line." }, by }, required: ["id", "reason"] },
+        parameters: { type: "object", properties: { id: { type: "string", description: "The blueprint's id." }, reason: { type: "string", description: "Why, in one line." }, by }, required: ["id", "reason"], additionalProperties: false },
         execute: ({ id: name, reason, by: who }, { caller }) => commands.as(caller).remove(name, reason, who),
       }),
       revise: tool({
@@ -297,17 +307,18 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
           type: "object",
           properties: { id, text: { type: "string" }, reason: { type: "string", description: "Why, in one line: what changed since." }, by, base: { type: "integer", description: "The version you wrote it against, as read_blueprint answered it. A returned edit needs it; a proposal's is its own unless you send one." } },
           required: ["id", "text", "reason"],
+          additionalProperties: false,
         },
         execute: ({ id: n, text, reason, by: who, base }, { caller }) => commands.as(caller).revise(n, text, reason, who, base),
       }),
       reply: tool({
         description: "Words on a change, for the owner (an answer to their comment); its text stays as it is, and a returned change is answered.",
-        parameters: { type: "object", properties: { id, text: { type: "string" }, by }, required: ["id", "text"] },
+        parameters: { type: "object", properties: { id, text: { type: "string" }, by }, required: ["id", "text"], additionalProperties: false },
         execute: ({ id: n, text, by: who }, { caller }) => commands.as(caller).reply(n, text, who),
       }),
       withdraw: tool({
         description: "Takes back a proposal that waits (an edit is in effect: revise it or reply instead).",
-        parameters: { type: "object", properties: { id, by }, required: ["id"] },
+        parameters: { type: "object", properties: { id, by }, required: ["id"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ id: n, by: who }, { caller }) => commands.as(caller).withdraw(n, who),
       }),
@@ -319,25 +330,26 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
             id: { type: "string", description: "The blueprint's id (harvest)." },
             code: {
               type: "array",
-              items: { type: "object", properties: { repo: { type: "string", description: "owner/name" }, paths: { type: "array", items: { type: "string" } } }, required: ["repo", "paths"] },
+              items: { type: "object", properties: { repo: { type: "string", description: "owner/name" }, paths: { type: "array", items: { type: "string" } } }, required: ["repo", "paths"], additionalProperties: false },
             },
           },
           required: ["id", "code"],
+          additionalProperties: false,
         },
         annotations: { idempotentHint: true },
         execute: ({ id: name, code }, { caller }) => commands.as(caller).setCode(name, code),
       }),
       set_garden: tool({
         description: "The gardener's own record of its last look at a blueprint (what it read, when, at which commit), as an object it shapes itself; read_blueprint answers it with the text as it is now. Replaces what was set. Never part of the text.",
-        parameters: { type: "object", properties: { id: { type: "string", description: "The blueprint's id (harvest)." }, garden: { type: "object" } }, required: ["id", "garden"] },
+        parameters: { type: "object", properties: { id: { type: "string", description: "The blueprint's id (harvest)." }, garden: { type: "object", additionalProperties: true } }, required: ["id", "garden"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ id: name, garden }, { caller }) => commands.as(caller).setGarden(name, garden),
       }),
       list_reviews: tool({
-        description: "Hunch reviews, newest first (each without its hunches), and trust per principle over its last reviews: how often the owner agreed. blueprint: only those judged against that philosophy.",
+        description: `Hunch reviews, newest first (each without its hunches), at most ${MOST_REVIEWS}: more says whether older ones are left out. And trust per principle over its last reviews: how often the owner agreed. blueprint: only those judged against that philosophy.`,
         parameters: { type: "object", properties: { blueprint: { type: "string", description: "A philosophy's id." } } },
         annotations: { readOnlyHint: true },
-        execute: ({ blueprint }) => ({ reviews: file.reviews.list(blueprint), trust: file.reviews.trust(blueprint) }),
+        execute: ({ blueprint }) => ({ ...file.reviews.list(blueprint), trust: file.reviews.trust(blueprint) }),
       }),
       read_review: tool({
         description: "One review: its hunches, the owner's answers (agree or not, per hunch) and misses (hunches it didn't have), and the principles of its philosophy.",
@@ -352,7 +364,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
       }),
       file_review: tool({
         description: "Files your review of one change against a philosophy: first write each hunch (a suspicion the philosophy raises about the change), then check it against the code for its verdict. Each hunch quotes the opening words of one line of the philosophy as it is now. The owner answers each hunch on the page. Answers the review.",
-        parameters: { type: "object", properties: { ...REVIEW_SCHEMA, by }, required: ["subject", "philosophy", "summary", "hunches"] },
+        parameters: { type: "object", properties: { ...REVIEW_SCHEMA, by }, required: ["subject", "philosophy", "summary", "hunches"], additionalProperties: false },
         execute: ({ by: who, ...review }, { caller }) => commands.as(caller).fileReview(review, who),
       }),
     },

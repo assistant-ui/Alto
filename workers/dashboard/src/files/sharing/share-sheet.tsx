@@ -9,6 +9,7 @@
 // dialog, so they sit above it and the keyboard reaches them. A file still on this device (nobody signed in, or no
 // host has it yet) has nobody to share it with: its sheet is the same one, with the person alone on it, nothing in it
 // to press, and what to do first, which signed out is Sign in.
+import { initials } from "alto-ui/first-letter";
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Skeleton, SkeletonWait } from "../../components/skeleton-reveal";
 import { typedSegments } from "../../../../../packages/protocol/src/address";
@@ -28,7 +29,7 @@ import { fileName } from "../../../../../packages/protocol/src/shown-name";
 import { parseLiveWorkerId, type GrantRole, type Role } from "../../../../../packages/protocol/src/live-workers";
 import { eraseAppData } from "../../runtime/sandbox/erase";
 import { signIn } from "../../account/sign-in/sign-in";
-import { accessChange, initials, linkAccess, linkToCopy, type LinkAccess, type ShareLinkRow } from "./link-access";
+import { accessChange, linkAccess, linkToCopy, type LinkAccess, type ShareLinkRow } from "./link-access";
 import { AGENT_VIA, type AgentVia } from "../../../../../packages/protocol/src/agent-scopes";
 import { Avatar } from "../../components/avatar";
 import { Dialog, dialogActions } from "../../components/dialog";
@@ -83,8 +84,8 @@ interface State {
   agents?: Agent[];
   owner: string;
   roles: Record<string, GrantRole>;
-  /** People invited who haven't answered (no access yet): the owner's view only. */
-  invited: Record<string, { role: GrantRole; expiresAt: number; handle?: string; name?: string }>;
+  /** People invited who haven't answered (no access yet), each by their id and the handle the owner typed for them (`typed`), if they typed one: the owner's view only. */
+  invited: Record<string, { role: GrantRole; expiresAt: number; typed?: string }>;
   people: Person[];
   links: ShareLinkRow[];
   /** Its owner can hand it over here, and may have asked somebody (`declined`: this person declined it lately). Undefined: not here, nothing to them, or it couldn't be read. */
@@ -101,6 +102,8 @@ interface Change {
   done: (now: State) => boolean;
   said: (now?: State) => string;
 }
+/** An Alto ID as Accounts shows it: 32 letters and digits, or one with a "_" from before (handles never have one). */
+const ALTO_ID = /^(?:[A-Za-z0-9]{32}|[A-Za-z0-9-]*_[A-Za-z0-9_-]+)$/;
 const FROM_BEFORE = "What you see here is from before: close it and open it again.";
 
 const ROLE: Record<Role, string> = { owner: "Owner", editor: "Editor", viewer: "Viewer" };
@@ -280,23 +283,26 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
     if (!raw || !state) return;
     const role = inviteRole;
     let id = "";
-    let name = "";
+    // As they typed them: who it is shows once they are on the file.
+    let typed = "";
     let pending = false;
+    const shown = (now?: State) => {
+      const p = now?.roles[id] ? now.people.find((p) => p.id === id) : undefined;
+      return p?.name ?? (p?.handle ? `@${p.handle}` : typed);
+    };
     const links = replacedLink();
     void run(
       {
         make: async (b) => {
           try {
-            // A handle (@ada), else an Alto ID as Accounts shows it (ids have a "_", handles never do).
-            const found = await personByHandle(raw).catch((err: unknown) => {
-              if (!/^[A-Za-z0-9-]*_[A-Za-z0-9_-]+$/.test(raw)) throw err;
-              return { id: raw, handle: undefined as string | undefined, name: undefined as string | undefined };
-            });
-            name = found.name ?? (found.handle ? `@${found.handle}` : found.id);
-            if (found.id === state.owner) throw new Error(`${name} owns this file.`);
+            // Text in the form of an Alto ID is one, and is never looked up as a handle: a handle can be spelled like
+            // somebody's ID. With "@" it is always a handle.
+            const found = ALTO_ID.test(raw) ? { id: raw, handle: undefined } : await personByHandle(raw);
+            typed = found.handle ? `@${found.handle}` : found.id;
+            if (found.id === state.owner) throw new Error(`${typed} owns this file.`);
             id = found.id;
             const lowers = state.roles[id] === "editor" && role === "viewer";
-            const r = await shareCall<{ pending?: string; rotated?: unknown }>(b, liveWorker, "_members", "POST", { user: id, role }, lowers ? `${name} may still be an editor` : undefined);
+            const r = await shareCall<{ pending?: string; rotated?: unknown }>(b, liveWorker, "_members", "POST", { user: id, role, ...(found.handle ? { typed: found.handle } : {}) }, lowers ? `${nameOf(id)} may still be an editor` : undefined);
             pending = !!r.pending;
             links.heard(r);
           } finally {
@@ -308,7 +314,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
           setWho((w) => (w.trim() === raw ? "" : w));
           const as = role === "editor" ? "an editor" : "a viewer";
           // Someone with no link to the owner yet is invited: no access until they accept in their Home.
-          return pending || (now && id in now.invited) ? `Invited ${name} as ${as}. They get access once they accept.` : state.roles[id] ? `${name} is ${as} now.${links.notice(now)}` : `Added ${name} as ${as}.`;
+          return pending || (now && id in now.invited) ? (typed.startsWith("@") ? `Invited ${typed} as ${as}. They get access once they accept.` : `Invited the Alto ID ${typed} as ${as}. Nobody gets it if the ID is mistyped; for a handle, put @ in front.`) : state.roles[id] ? `${nameOf(id)} is ${as} now.${links.notice(now)}` : `Added ${shown(now)} as ${as}.`;
         },
       },
       setInviteError,
@@ -476,7 +482,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
                 {ROLE[inviteRole]}
               </MenuButton>
             </div>
-            <button type="submit" className={sharingSecondary} disabled={!who.trim()}>
+            <button type="submit" className={`${sharingSecondary} aria-disabled:opacity-50 aria-disabled:cursor-default`} disabled={!who.trim()} aria-disabled={busy || undefined}>
               Invite
             </button>
           </form>
@@ -517,11 +523,12 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
                       setOpen={setMenu}
                       name={`${name}'s role`}
                       label={`${name}'s role: ${ROLE[role]}`}
+                      busy={busy}
                       value={role}
                       choices={[
                         { value: "editor", label: "Editor", check: true },
                         { value: "viewer", label: "Viewer", check: true },
-                        ...(state.isOwner && state.handOver && !state.handOver.ask ? [{ value: "hand-over" as const, label: "Hand over file…", separator: true }] : []),
+                        ...(state.isOwner && state.handOver && !state.handOver.ask ? [{ value: "hand-over" as const, label: "Hand over file…", separator: true, asks: true }] : []),
                         { value: "remove", label: "Remove", danger: true, separator: true },
                       ]}
                       onPick={(v) => (v === "remove" ? remove(id) : v === "hand-over" ? setHanding(id) : setRole(id, v))}
@@ -540,14 +547,14 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
           {Object.keys(state.invited).length > 0 && (
             <ul className={sharingPeople} aria-label="Invited">
               {Object.entries(state.invited).map(([id, i]) => {
-                const name = i.name ?? (i.handle ? `@${i.handle}` : id);
+                const name = i.typed ? `@${i.typed}` : id;
                 return (
                   <li key={id} data-invited={id}>
-                    <Avatar label={name} text={initials(i.name ?? i.handle ?? id)} />
+                    <Avatar label={name} text={initials(name)} />
                     <span className={sharingWho}>
                       <span className={sharingName} translate="no">{name}</span>
                       <small>
-                        Invited (pending) as {ROLE[i.role]} · until {day(i.expiresAt)}
+                        {i.typed ? "" : "Alto ID · "}Invited (pending) as {ROLE[i.role]} · until {day(i.expiresAt)}
                       </small>
                     </span>
                     {state.isOwner && (
@@ -640,6 +647,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
                 name="Link access"
                 label={`Link access: ${ACCESS[access]}`}
                 disabled={here}
+                busy={busy}
                 value={access}
                 choices={(["none", "viewer", "editor"] as const).map((v) => ({ value: v, label: ACCESS[v], check: true }))}
                 onPick={setAccess}
@@ -659,7 +667,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
       )}
       <form method="dialog" className={`${dialogActions} sharing-foot [&.sharing-foot]:m-0`}>
         <p className={sharingStatus} role="status">
-          {error ? "" : note}
+          {error ? "" : note || (busy && "Saving…")}
         </p>
         {error && (
           <p className={`${sharingStatus} [&.error]:text-danger error [.home-invited_&]:basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui`} role="alert">
@@ -704,6 +712,8 @@ interface Choice<T extends string> {
   danger?: boolean;
   /** A rule above it. */
   separator?: boolean;
+  /** It opens a question first, so it can be picked while a change is on its way too. */
+  asks?: boolean;
 }
 
 /** A button that opens a menu of choices (the shell's Menu), inside the sheet next to it. */
@@ -719,6 +729,7 @@ function MenuButton<T extends string>({
   align = "end",
   className = "",
   disabled,
+  busy,
   children,
 }: {
   id: string;
@@ -735,6 +746,8 @@ function MenuButton<T extends string>({
   className?: string;
   /** It shows what it is set to, and opens nothing. */
   disabled?: boolean;
+  /** A change is on its way: another picked now would be lost (`run`). */
+  busy?: boolean;
   children: ReactNode;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -766,7 +779,8 @@ function MenuButton<T extends string>({
             <Fragment key={c.value}>
               {c.separator && <MenuSeparator />}
               <MenuItem
-                danger={c.danger}
+                danger={c.danger && !busy}
+                disabled={busy && !c.asks}
                 checked={c.check ? c.value === value : undefined}
                 onClick={() => {
                   if (!c.check || c.value !== value) onPick(c.value);

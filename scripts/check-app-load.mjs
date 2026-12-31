@@ -21,6 +21,7 @@ import http from "node:http";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { chromium } from "playwright";
+import { asPeopleHaveIt, drew } from "../infra/health/browser.mjs";
 import { checkAppBackend, within } from "./checks/check-app-backend.mjs";
 
 const FILE = "Check-load";
@@ -77,7 +78,7 @@ export async function checkAppLoad(dist, { timeoutMs }) {
   const app = `http://localhost:${page.address().port}`;
   const top = await listen((_req, res) => res.writeHead(200, { "content-type": "text/html" }).end(shell(app, hello)));
   const problems = backend ? await checkAppBackend(backendFile, { alto: manifest.alto, timeoutMs }) : [];
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(await asPeopleHaveIt(chromium));
   const load = async () => {
     const tab = await browser.newPage();
     const thrown = [];
@@ -88,12 +89,7 @@ export async function checkAppLoad(dist, { timeoutMs }) {
     // What throws a moment after the first render (an effect, a rejected boot call).
     await tab.waitForTimeout(1_500);
     const frame = tab.frames().find((f) => f.url().startsWith(app));
-    const seen = frame
-      ? await frame.evaluate(() => ({
-          sheets: [...document.querySelectorAll("[data-alto-sheet]")].map((h) => h.shadowRoot?.querySelector("h2")?.textContent ?? "a sheet"),
-          drawn: !!document.body && document.body.querySelectorAll("*:not(script):not(style):not(link)").length > 0,
-        }))
-      : undefined;
+    const seen = frame && { sheets: await frame.evaluate(() => [...document.querySelectorAll("[data-alto-sheet]")].map((h) => h.shadowRoot?.querySelector("h2")?.textContent ?? "a sheet")), drawn: await frame.evaluate(drew) };
     const calls = await tab.evaluate(() => window.calls);
     for (const t of new Set(thrown)) problems.push(`it threw: ${t}`);
     if (!seen) problems.push("its frame never loaded");

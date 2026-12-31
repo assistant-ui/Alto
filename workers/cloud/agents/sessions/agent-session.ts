@@ -72,18 +72,18 @@ export class AgentSession extends DurableObject<Env> {
       log,
       connections: {
         list: (owner) => exports.GithubAccount.getByName(owner).list(SESSION_CALLER, "custom"),
-        call: async (owner, connection, request) => textAnswer(await exports.GithubAccount.getByName(owner).call(SESSION_CALLER, connection, request, true)),
+        call: async (owner, connection, request, by) => textAnswer(await exports.GithubAccount.getByName(owner).call({ ...SESSION_CALLER, ...(by && { agent: by }) }, connection, request, true)),
       },
       files: {
-        upstream: (f, message, session, signal) => upstream(exports, f, message, session, signal),
+        upstream: (f, message, session, signal, sending) => upstream(exports, f, message, session, signal, sending),
         available: (owner, max) => available(exports, owner, max),
         toOpen: (path, role, owner, origin) => fileToOpen({ path, role }, owner, origin, exports),
         ended: (f, session) => ended(exports, f, session.id),
         turnEnded: (f, session, turn) => turnEnded(exports, f, session, turn),
         alone: (f, owner) => alone(exports, f, owner),
-        leave: async ({ id, owner }, mark) => {
+        leave: async ({ id, owner }) => {
           const placed = await exports.AgentTrace.getByName(id).placement(owner);
-          if (placed) await exports.AgentbaseHost.getByName(placed.host).leave(owner, id, mark);
+          if (placed) await exports.AgentbaseHost.getByName(placed.host).leave(owner, id);
         },
       },
     };
@@ -139,11 +139,13 @@ export class AgentSession extends DurableObject<Env> {
   setPair(user: string, pair: SessionPair | null) {
     return this.#core.setPair(user, pair);
   }
-  setApart(user: string, mark: string) {
-    return this.#core.setApart(user, mark);
+  /** Only the host that runs its agent says so (AgentbaseHost #sayApart). */
+  keepApart(user: string, word: { rev: number; on: boolean }) {
+    return this.#core.keepApart(user, word);
   }
-  notApart(user: string, mark: string) {
-    return this.#core.notApart(user, mark);
+  /** Whether the agent of `grant` is still connected: a connection asks that had to renew its sign-in first (connections/custom.ts). */
+  connected(grant: string) {
+    return this.#core.connected(grant);
   }
   setPinned(user: string, on: boolean) {
     return this.#core.setPinned(user, on);
@@ -403,7 +405,7 @@ async function alone(exports: CloudExports, f: OpenFile, owner: string): Promise
 const idFor = async (f: OpenFile, id: string) => (f.own ? sessionIdIn(f.app, id) : id);
 
 /** One request to a file's MCP server through its app runner, as its owner's agent in the session. */
-async function upstream(exports: CloudExports, f: OpenFile, message: unknown, session: { id: string; owner: string; by?: { grant: string; client: string; name: string } }, signal?: AbortSignal): Promise<Response> {
+async function upstream(exports: CloudExports, f: OpenFile, message: unknown, session: { id: string; owner: string; by?: { grant: string; client: string; name: string } }, signal?: AbortSignal, sending?: () => void): Promise<Response> {
   const ref = parseLiveWorkerId(f.lw);
   if (!ref || ref.host !== "cloud") throw new UpstreamError("This file isn't in the Alto cloud.");
   const target = { kind: "actor" as const, className: ref.name, name: ref.key, path: "/mcp" };
@@ -414,7 +416,7 @@ async function upstream(exports: CloudExports, f: OpenFile, message: unknown, se
     client: {},
     session: { id: await idFor(f, session.id), role: f.role, ...(session.by ?? {}) },
   };
-  return ask(exports, f, target, call, message, signal);
+  return ask(exports, f, target, call, message, signal, sending);
 }
 
 /** One request to the MCP server of a file of `user`'s, for the shell alone, before any session has it open (Call.beside). */
@@ -425,18 +427,20 @@ export async function askBeside(exports: CloudExports, f: { app: string; lw: str
 }
 
 /** `message` posted to a file's /mcp through its app runner. */
-function ask(exports: CloudExports, f: { app: string; lw: string }, target: Call["target"], call: Call, message: unknown, signal?: AbortSignal): Promise<Response> {
+function ask(exports: CloudExports, f: { app: string; lw: string }, target: Call["target"], call: Call, message: unknown, signal?: AbortSignal, sending?: () => void): Promise<Response> {
   const body = JSON.stringify(message);
   return toRunner(
     // The file's app as fileToOpen mapped it (did-alias.ts) when it was opened.
     () => appRunner(exports, keptDid(f.app), target),
-    () =>
-      new Request(`https://alto-cloud.internal/v1/actor/${f.lw}/mcp`, {
+    () => {
+      sending?.();
+      return new Request(`https://alto-cloud.internal/v1/actor/${f.lw}/mcp`, {
         method: "POST",
         headers: { "x-alto-call": JSON.stringify(call), "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" },
         body,
         ...(signal ? { signal } : {}),
-      }),
+      });
+    },
     { whole: true },
   );
 }

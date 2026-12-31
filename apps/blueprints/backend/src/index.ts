@@ -9,14 +9,17 @@
 // other caller with owner or editor is an agent, and may edit, propose, revise, reply and withdraw, never decide.
 //
 //   Signed in, through Alto (the page, an agent's CLI token, a host's own calls):
-//     GET  /blueprints                        { blueprints, waiting, back, removed }: each blueprint (no text); what
-//                                             waits for the owner, oldest first (proposals, and edits he hasn't looked
-//                                             at); what went back to its author with his comment; the removed ones
-//     GET  /blueprints/<id>[?version=n]       { blueprint, text, version, constraints, open, history }: open changes
-//                                             with how each would land now (landing: baseText, merged or null for a
-//                                             conflict). The owner's or an editor's read without a version is a
+//     GET  /blueprints                        { blueprints, waiting, waitingMore, back, backMore, removed }: each
+//                                             blueprint (no text); what waits for the owner, the oldest 200 (proposals,
+//                                             and edits he hasn't looked at); what went back to its author with his
+//                                             comment, the newest 100; the removed ones. waitingMore, backMore: whether
+//                                             there are others
+//     GET  /blueprints/<id>[?version=n]       { blueprint, text, version, constraints, open, waiting, waitingMore, history }:
+//                                             open changes with how each would land now (landing: baseText, merged or
+//                                             null for a conflict); waiting, waitingMore: as above, of this one. The owner's or an editor's read without a version is a
 //                                             use, which the gardener's schedule counts.
-//     GET  /proposals[?status=&blueprint=]    newest first; open ones unless a status (or all) is named
+//     GET  /proposals[?status=&blueprint=]    { proposals, more }: the newest 100; open ones unless a status (or all) is
+//                                             named. more: whether there are older ones
 //     GET  /proposals/<id>                    { proposal, notes, landing, diff, seen, since? }: diff is unified, from the
 //                                             text before to the text it makes (or from its base, in conflict); seen,
 //                                             the revision the owner last looked at; since, a proposal's diff from that
@@ -41,11 +44,12 @@
 //     POST /proposals/<id>/comment { revision?, text }              the owner in person: back to its author
 //     POST /blueprints/<id>/code { code }                           the code it describes (an agent)
 //     POST /blueprints/<id>/garden { garden }                       the gardener's record of its last look (an agent)
-//     GET  /reviews[?blueprint=]              { reviews, trust }: hunch reviews, newest first, and trust per
-//                                             principle over its last reviews
+//     GET  /reviews[?blueprint=]              { reviews, more, trust }: the newest 200 hunch reviews, whether there
+//                                             are older ones, and trust per principle over its last reviews
 //     GET  /reviews/<id>                      { review, answers, misses, principles }: principles are the philosophy's
 //     POST /reviews { subject, philosophy, summary, hunches, needsSimon?, by? }   an agent files its review
-//     POST /reviews/<id>/answer { hunch, agree, note? }              the owner in person: agree or disagree with a verdict
+//     POST /reviews/<id>/answer { hunch, agree, note?, was? }        the owner in person: agree or disagree with a verdict;
+//                                             was: the answer as read ({ agree, note? }), refused (409) once it changed
 //     POST /reviews/<id>/miss { text, principle? }                  the owner in person: a hunch the review missed
 //     POST /reviews/<id>/miss/<m>/remove                            the owner in person: takes miss m (m1, m2, …) back
 //     GET  /changes?after=<seq>&limit=        { changes, head }: what happened, in order, for a host that tells its
@@ -59,6 +63,7 @@ import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { canWrite, fileEvents, type FileEvents } from "@alto-os/sdk/statewire";
 import { blueprintsHost, callerNow, eventOf, forAgent } from "./mcp";
 import { STATUSES, type Change, type Proposal, type Sql, type Status } from "./schema";
+import { Proposals } from "./proposals";
 import { Store, seenOf } from "./store";
 import { ID, Refusal, byOf, ruleText, titleOf } from "./validate";
 import { unified } from "./diff";
@@ -103,6 +108,7 @@ const reviewPath = /^\/reviews\/(\d{1,12})(?:\/(answer|miss)|\/miss\/(m\d{1,6})\
 
 export class Blueprints extends DurableObject<Env> {
   #store: Store;
+  #proposals: Proposals;
   #reviews: Reviews;
   #changed = new Set<(change: Change) => void>();
   /** The file's MCP events: each change raises its own (eventOf), told by the host once it is up, kept before. */
@@ -122,6 +128,7 @@ export class Blueprints extends DurableObject<Env> {
         for (const l of this.#changed) l(change);
       },
     );
+    this.#proposals = new Proposals(this.#store, run);
     this.#reviews = new Reviews(this.#store, run);
   }
 
@@ -135,6 +142,7 @@ export class Blueprints extends DurableObject<Env> {
     this.#host ??= blueprintsHost(
       {
         store: this.#store,
+        proposals: this.#proposals,
         events: this.#events,
         onChange: (listener) => {
           this.#changed.add(listener);
@@ -171,6 +179,7 @@ export class Blueprints extends DurableObject<Env> {
 
   async #route(request: Request, url: URL, path: string, who: Who): Promise<Response> {
     const store = this.#store;
+    const proposals = this.#proposals;
     const method = request.method;
     const body = async () => {
       const b = (await request.json().catch(() => null)) as Record<string, unknown> | null;
@@ -186,12 +195,16 @@ export class Blueprints extends DurableObject<Env> {
     };
 
     const summary = (p: Proposal) => this.#summary(p);
-    if (path === "/blueprints" && method === "GET") return json({ blueprints: store.list(), waiting: store.waiting().map(summary), back: store.proposals({ status: "returned" }).map(summary), removed: store.removed() });
+    if (path === "/blueprints" && method === "GET") {
+      const waiting = store.waiting();
+      const back = store.proposals({ status: "returned" });
+      return json({ blueprints: store.list(), waiting: waiting.rows.map(summary), waitingMore: waiting.more, back: back.rows.map(summary), backMore: back.more, removed: store.removed() });
+    }
     if (path === "/constraints" && method === "GET") return json({ constraints: store.constraints(url.searchParams.get("blueprint") ?? undefined) });
     if (path === "/constraints" && method === "POST") {
       writer();
       const b = await body();
-      const r = store.constrain({ blueprint: b.blueprint, id: b.id, text: b.text, remove: b.remove, was: b.was, reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
+      const r = proposals.constrain({ blueprint: b.blueprint, id: b.id, text: b.text, remove: b.remove, was: b.was, reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
       return r.proposal ? json({ proposal: summary(r.proposal) }, 201) : json({ constraint: r.constraint ?? null });
     }
     if (path === "/changes" && method === "GET") {
@@ -202,11 +215,12 @@ export class Blueprints extends DurableObject<Env> {
     if (path === "/proposals" && method === "GET") {
       const s = url.searchParams.get("status") ?? "open";
       if (s !== "open" && s !== "all" && !(STATUSES as readonly string[]).includes(s)) return fail(400, "bad-status", `status is open, all or one of ${STATUSES.join(", ")}.`);
-      return json({ proposals: store.proposals({ status: s as Status, blueprint: url.searchParams.get("blueprint") ?? undefined }).map(summary) });
+      const { rows, more } = store.proposals({ status: s as Status, blueprint: url.searchParams.get("blueprint") ?? undefined });
+      return json({ proposals: rows.map(summary), more });
     }
     if (path === "/reviews" && method === "GET") {
       const blueprint = url.searchParams.get("blueprint") ?? undefined;
-      return json({ reviews: this.#reviews.list(blueprint), trust: this.#reviews.trust(blueprint) });
+      return json({ ...this.#reviews.list(blueprint), trust: this.#reviews.trust(blueprint) });
     }
     if (path === "/reviews" && method === "POST") {
       writer();
@@ -227,13 +241,13 @@ export class Blueprints extends DurableObject<Env> {
       const name = await this.#ownerName(who.user);
       if (rp[3]) return json({ removed: this.#reviews.unmiss(id, rp[3], name) });
       const b = await body();
-      if (rp[2] === "answer") return json(this.#reviews.answer(id, { hunch: b.hunch, agree: b.agree, note: b.note, by: name }));
+      if (rp[2] === "answer") return json(this.#reviews.answer(id, { hunch: b.hunch, agree: b.agree, note: b.note, was: b.was, by: name }));
       return json({ miss: this.#reviews.miss(id, { text: b.text, principle: b.principle, by: name }) }, 201);
     }
     if (path === "/edits" && method === "POST") {
       writer();
       const b = await body();
-      const p = store.edit({ blueprint: b.blueprint, kind: b.kind, text: b.text, reason: b.reason, base: b.base, by: by(b), via: who.via });
+      const p = proposals.edit({ blueprint: b.blueprint, kind: b.kind, text: b.text, reason: b.reason, base: b.base, by: by(b), via: who.via });
       return json({ proposal: summary(p) }, 201);
     }
 
@@ -244,7 +258,7 @@ export class Blueprints extends DurableObject<Env> {
         if (method !== "POST") return fail(405, "method", "POST.");
         writer();
         const b = await body();
-        const r = store.remove(id, { version: b.version, reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
+        const r = proposals.remove(id, { version: b.version, reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
         return r.proposal ? json({ proposal: summary(r.proposal) }, 201) : json({ version: r.version });
       }
       if (bp[2] === "restore") {
@@ -261,11 +275,13 @@ export class Blueprints extends DurableObject<Env> {
       }
       if (method !== "GET") return fail(405, "method", "GET.");
       const blueprint = store.get(id);
+      const { rows, more: waitingMore } = store.waiting(id);
+      const waiting = rows.map(summary);
       if (!blueprint) {
         // A blueprint that waits for its first version: only its proposals.
-        const open = store.proposals({ status: "open", blueprint: id });
+        const open = store.proposals({ status: "open", blueprint: id }).rows;
         if (!open.length) return fail(404, "not-found", `No blueprint ${id}.`);
-        return json({ blueprint: null, id, constraints: [], open: open.map((p) => this.#view(p)), history: [] });
+        return json({ blueprint: null, id, constraints: [], open: open.map((p) => this.#view(p)), waiting, waitingMore, history: [] });
       }
       const v = url.searchParams.get("version");
       const version = v === null ? blueprint.version : Number(v);
@@ -282,7 +298,9 @@ export class Blueprints extends DurableObject<Env> {
         ...(v !== null && version > 1 && { previous: store.versionText(id, version - 1) }),
         ...(!blueprint.text && { removed: true }),
         constraints: store.constraints(id),
-        open: store.proposals({ status: "open", blueprint: id }).map((p) => this.#view(p)),
+        open: store.proposals({ status: "open", blueprint: id }).rows.map((p) => this.#view(p)),
+        waiting,
+        waitingMore,
         history: store.history(id),
         reviews: this.#reviews.countFor(id),
         ...(blueprint.garden && { garden: blueprint.garden }),
@@ -302,18 +320,18 @@ export class Blueprints extends DurableObject<Env> {
       const b = await body();
       if (action === "revise" || action === "reply" || action === "withdraw") {
         writer();
-        if (action === "revise") return json({ proposal: summary(store.revise(id, { text: b.text, reason: b.reason, base: b.base, by: by(b) })) });
-        if (action === "reply") return json({ note: store.reply(id, { text: b.text, by: by(b) }) });
-        return json({ proposal: summary(store.withdraw(id, by(b))) });
+        if (action === "revise") return json({ proposal: summary(proposals.revise(id, { text: b.text, reason: b.reason, base: b.base, by: by(b) })) });
+        if (action === "reply") return json({ note: proposals.reply(id, { text: b.text, by: by(b) }) });
+        return json({ proposal: summary(proposals.withdraw(id, by(b))) });
       }
       simon();
       const name = await this.#ownerName(who.user);
       if (action === "acknowledge") {
-        const { proposal, version, constraint } = store.acknowledge(id, b.revision, name, { current: b.current, rule: b.rule });
+        const { proposal, version, constraint } = proposals.acknowledge(id, b.revision, name, { current: b.current, rule: b.rule });
         return json({ proposal: summary(proposal), ...(version !== undefined && { version }), ...(constraint && { constraint }) });
       }
-      if (action === "reject") return json({ proposal: summary(store.reject(id, { revision: b.revision, note: b.note, by: name })) });
-      return json({ proposal: summary(store.comment(id, { revision: b.revision, text: b.text, by: name })) });
+      if (action === "reject") return json({ proposal: summary(proposals.reject(id, { revision: b.revision, note: b.note, by: name })) });
+      return json({ proposal: summary(proposals.comment(id, { revision: b.revision, text: b.text, by: name })) });
     }
     return fail(404, "not-found", "Not found.");
   }

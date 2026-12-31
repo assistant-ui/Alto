@@ -1,7 +1,6 @@
-// Software as a service turns into software as a file: an app behind a sign-in, on somebody's server, comes off its cable and is a file of your own.
+// From SaaS to SaaF, software as a service to software as a file: an app behind a sign-in, on somebody's server, comes off its cable and is a file of your own.
 import { Folder01Icon, PencilEdit02Icon, SentIcon, SquareLock02Icon } from "@hugeicons/core-free-icons";
 import { Icon } from "alto-ui/kit/icons";
-import { TextSwap } from "alto-ui/kit/motion";
 import { Scrubber } from "alto-ui/kit/scrubber";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { calm, useInView } from "./parts/playing";
@@ -20,6 +19,7 @@ export default function ServiceToFile() {
   const [far, setFar] = useState(0);
   const [theirs, setTheirs] = useState(false);
   const run = useRef(0);
+  const dragging = useRef(false);
   const now = useRef(far);
   now.current = far;
 
@@ -36,48 +36,56 @@ export default function ServiceToFile() {
     run.current = requestAnimationFrame(step);
   };
   useEffect(() => () => cancelAnimationFrame(run.current), []);
-  // By itself it goes there and back, until somebody takes it.
+  // By itself it goes one way, once each time it comes into view, until somebody takes it.
   useEffect(() => {
-    if (!seen || theirs) return;
+    if (theirs) return;
     if (calm()) return setFar(1);
-    let to: 0 | 1 = now.current > 0.5 ? 0 : 1;
-    let wait: ReturnType<typeof setTimeout>;
-    const next = () => {
-      go(to);
-      to = to ? 0 : 1;
-      wait = setTimeout(next, TAKES + (to ? 2400 : 4200));
-    };
-    wait = setTimeout(next, 1400);
+    if (!seen) {
+      cancelAnimationFrame(run.current);
+      return setFar(0);
+    }
+    const wait = setTimeout(go, 1400, 1);
     return () => clearTimeout(wait);
   }, [seen, theirs]);
 
+  const value = far * 100;
   const file = far > 0.5;
   const take = (to: 0 | 1) => (setTheirs(true), go(to));
   return (
     <section ref={root} className="widget service-to-file" data-file={file || undefined} style={{ "--p": far } as CSSProperties} aria-label="From software as a service to software as a file">
       <div className="service-to-file-words">
-        <h2>
+        <small>From SaaS to SaaF</small>
+        {/* Both words stay, so what it was can be read beside what it is. */}
+        <h2 aria-label={`Software as a ${file ? "file" : "service"}`}>
           Software as a <br />
-          <TextSwap>{file ? "file" : "service"}</TextSwap>
+          <s>service</s> <b>file</b>
         </h2>
         <p>
           <span aria-hidden={file}>The app is on their server, behind their sign-in, for as long as you pay.</span>
           <span aria-hidden={!file}>The app is a file, and it’s yours. Keep it, send it, change it.</span>
         </p>
-        <div className="service-to-file-slide">
-          <button type="button" aria-pressed={!file} onClick={() => take(0)}>Service</button>
+        <div className="service-to-file-slide" onPointerDownCapture={(e) => {
+          if (e.isPrimary && !e.button && (e.target as Element).closest(".scrubber")) dragging.current = true;
+        }}>
+          <button type="button" aria-pressed={!file} onClick={() => take(0)}>SaaS</button>
           <Scrubber
             bare
-            label="From service to file"
-            value={Math.round(far * 100)}
+            label="From SaaS to SaaF"
+            value={value}
+            format={(v) => v.toFixed(0)}
             onChange={(to) => {
               cancelAnimationFrame(run.current);
               setTheirs(true);
-              setFar(to / 100);
+              // A key or a screen reader steps toward one end, even halfway through a slide.
+              setFar(dragging.current ? to / 100 : to > value ? 1 : 0);
             }}
-            onEnd={(to) => go(to > 50 ? 1 : 0)}
+            onEnd={(to) => {
+              if (!dragging.current) return;
+              dragging.current = false;
+              go(to > 50 ? 1 : 0);
+            }}
           />
-          <button type="button" aria-pressed={file} onClick={() => take(1)}>File</button>
+          <button type="button" aria-pressed={file} onClick={() => take(1)}>SaaF</button>
         </div>
       </div>
       <div className="service-to-file-art" aria-hidden>

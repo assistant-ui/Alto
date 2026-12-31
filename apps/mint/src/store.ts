@@ -5,7 +5,7 @@ import type { Deployment as Deployed, Promotion } from "../../../workers/cloud/a
 
 export type App = MintApp;
 export type Deployment = Deployed & { links: Links };
-/** `catalog`: its page on alto.town, or the catalog of a store from before. */
+/** `catalog`: its page on alto.town. */
 export type Store = { slug: string; created: number; catalog: string };
 /** An app with its newest deploys, and what was put in production, the newest first. */
 export type Detail = { app: App; deployments: Deployment[]; promotions: Promotion[] };

@@ -1,4 +1,4 @@
-// Farm prerenders the same links and artwork that the interactive reader displays.
+// The static page and the interactive reader share the same links and artwork.
 import type { ReactNode } from "react";
 import { docPath, type Doc, type sections as sectionsOf } from "./doc-list.ts";
 import { DocStarts } from "./doc-starts.tsx";

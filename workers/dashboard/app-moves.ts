@@ -32,11 +32,15 @@ export const newDid = (app: string) => `did:web:${NEW_HOST}:apps:${app}`;
 export const newFeedPath = (app: string) => `/apps/${app}/feed.json`;
 
 /**
- * Alto examples was published in a Mint store until it moved here: its old DID, whose document Mint serves,
- * with AltoMovedTo once `proof` is here (the old key's: mint key sign-move). Landing the proof
- * starts the move, as one in app-moves.json does; taking it out within 72 hours cancels it.
+ * Alto examples was published in a store of Mint's until Dec 30, 2026, when it moved here: its old DID, whose document
+ * (from-mint.json) and last feed are served at its old address for good (the Worker's fromMint).
  */
-export const FROM_MINT: { app: string; did: string; proof?: string } = { app: "examples", did: "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples", proof: "lmMCbEXNtovRzS12t0LEaLDgztHUEbV8R2poMvrVLRZylxJtSfAzxzBrCf-aYF5lsaBa1k4w8w6Q3wmzmWcBnMmXUn_sfz2liXbhDivHqXPHZfIywF1t5Mo2mfQQPmlw" };
+export const FROM_MINT = {
+  app: "examples",
+  did: "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples",
+  /** The one build its last feed lists: the cloud keeps it (AppBuilds.#makeRoom). */
+  last: { version: "0.0.349", build: 349, hash: "0d0aefd3b7f008402e4db5aca2ddb3638cc8f473d3369eb5b3265080d2ea1854" },
+};
 
 /** The ops the did:keys of Riff, Indexical and PR Summaries signed for their move here (Dec 24, 2026), by app folder. */
 export const KEYED: Readonly<Record<string, { did: string }>> = { ...keyed, [FROM_MINT.app]: FROM_MINT };
@@ -55,8 +59,35 @@ export function firstPartyDids(did: string): string[] {
  * holds it back: it is the same app all along, never one to add again.
  */
 export function copyOf<T extends { bundleId?: string }>(apps: Iterable<T>, did: string): T | undefined {
-  const here = [...apps];
-  return here.find((a) => a.bundleId === did) ?? here.find((a) => a.bundleId !== undefined && firstPartyDids(did).includes(a.bundleId));
+  const here: readonly T[] = Array.isArray(apps) ? apps : [...apps];
+  const exact = here.find((a) => a.bundleId === did);
+  if (exact) return exact;
+  const aliases = firstPartyDids(did);
+  return here.find((a) => a.bundleId !== undefined && aliases.includes(a.bundleId));
+}
+
+/** copyOf, to ask of the same `apps` for many DIDs: they are gone through once. */
+export function copiesOf<T extends { bundleId?: string }>(apps: Iterable<T>): (did: string) => T | undefined {
+  const first = firstOf(apps, (a) => a.bundleId);
+  return (did) => first([did]) ?? first(firstPartyDids(did));
+}
+/** Of `all`, the first in its order that has any of the DIDs asked for. */
+export function firstOf<T>(all: Iterable<T>, didOf: (one: T) => string | undefined): (dids: readonly string[]) => T | undefined {
+  const by = new Map<string, { at: number; one: T }>();
+  let at = 0;
+  for (const one of all) {
+    const did = didOf(one);
+    if (did !== undefined && !by.has(did)) by.set(did, { at, one });
+    at++;
+  }
+  return (dids) => {
+    let first: { at: number; one: T } | undefined;
+    for (const did of dids) {
+      const hit = by.get(did);
+      if (hit && (!first || hit.at < first.at)) first = hit;
+    }
+    return first?.one;
+  };
 }
 
 /** The proof each app's old key signed (scripts/app-moves.mjs prove), by app folder: with ALTO_APPS_MOVED set, landing one starts that app's move. */

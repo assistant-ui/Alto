@@ -43,9 +43,9 @@ export function bucketOf({ endpoint, id, secret, bucket = BUCKET }) {
       const signingKey = ["auto", "s3", "aws4_request"].reduce(hmac, hmac(`AWS4${secret}`, at.slice(0, 8)));
       const signature = createHmac("sha256", signingKey).update(["AWS4-HMAC-SHA256", at, scope, sha256(request)].join("\n")).digest("hex");
       const { host: _, ...sent } = headers;
-      const res = await fetch(url, { method, body, headers: { ...sent, authorization: `AWS4-HMAC-SHA256 Credential=${id}/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}` }, signal: AbortSignal.timeout(20_000) }).catch((e) => ({ ok: false, status: e.message }));
+      const res = await fetch(url, { method, body, headers: { ...sent, authorization: `AWS4-HMAC-SHA256 Credential=${id}/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}` }, signal: AbortSignal.timeout(20_000) }).catch((e) => ({ ok: false, status: e.message, cause: e }));
       if (res.ok || (method === "GET" && res.status === 404)) return res;
-      if (tries === 3 || (res.status >= 400 && res.status < 500 && res.status !== 429)) throw new Error(`built-files: ${method} ${key} in ${bucket}: ${res.status}`);
+      if (tries === 3 || (res.status >= 400 && res.status < 500 && res.status !== 429)) throw new Error(`built-files: ${method} ${key} in ${bucket}: ${res.status}`, { cause: res.cause });
       await new Promise((r) => setTimeout(r, 300 * tries));
     }
   };

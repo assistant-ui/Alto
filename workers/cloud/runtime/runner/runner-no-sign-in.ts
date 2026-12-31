@@ -6,8 +6,8 @@ import { type cappedStream, readRequestCapped, readTextStart } from "../../platf
 import { LIMITS } from "../../platform/config";
 import { log } from "../../platform/log";
 import { appAnswer, appHeaders, signedOut, type Call } from "../requests";
-import { FileGone } from "./runner-errors";
-import { CallUnrun, RUNNER_RESET, isRestart, resetAnswer } from "./runner-reset";
+import { FileGone, Unreached } from "./runner-errors";
+import { DELIVERY_BACK, RUNNER_RESET, isRestart, resetAnswer } from "./runner-reset";
 
 type BodyStream = ReturnType<typeof cappedStream>;
 
@@ -19,6 +19,7 @@ interface WebFile {
   over(key: "signed-rate" | "hook-rate" | "open-web-rate", ms: number, limit: number): boolean;
   deliverAccess(): Promise<void>;
   deliverSessionEvents(): Promise<void>;
+  /** The app's fetch(); Unreached for what never got to it. */
   fetch(request: () => Request): Promise<Response>;
   webAnswer(res: Response, at: number, until?: number): Response;
   measure(): Promise<void>;
@@ -84,14 +85,19 @@ export class RunnerNoSignIn {
     let res: Response;
     try {
       res = await this.#file.fetch(() =>
-        new Request("https://actor.invalid/_webhook", { method: "POST", headers, body }),
+        new Request(`https://actor.invalid/_webhook${new URL(request.url).search}`, { method: "POST", headers, body, redirect: "manual" }),
       );
-    } catch (e) {
+    } catch (thrown) {
+      const e = thrown instanceof Unreached ? thrown.why : thrown;
       if (e instanceof FileGone) return none();
-      // A deploy's reset or a dropped connection: the sender retries a 503 (resetAnswer).
+      // An update, a deploy's reset or a dropped connection. One the app never got goes back to the edge, which sends it
+      // once more (toWebhook). One it may have begun is answered 503 and not run twice; whether it comes again is up to
+      // its sender.
       const cut = isRestart(e);
+      const unrun = cut && thrown instanceof Unreached;
       log(cut ? "webhook-cut" : "webhook-error", { app: meta.app, message: e instanceof Error ? e.message.slice(0, cut ? 200 : undefined) : String(e) });
-      res = cut ? resetAnswer(request.method, e instanceof CallUnrun) : fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
+      if (unrun && request.headers.get(DELIVERY_BACK) === "1") return new Response(body, { status: 503, headers: { [DELIVERY_BACK]: String(body.byteLength), ...NO_STORE } });
+      res = cut ? resetAnswer(request.method, unrun) : fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
     }
     log("request", { app: meta.app, kind: "webhook", class: meta.className, status: res.status, ms: Date.now() - started });
     // The sender learns the status and a short body; nothing the app set in headers goes out. Only that much of the

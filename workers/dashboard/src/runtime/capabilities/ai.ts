@@ -78,6 +78,7 @@ async function modelFor(
   hint: string | undefined,
   meter: ReturnType<typeof callMeter>,
   options: Record<string, unknown>,
+  signal: AbortSignal,
 ): Promise<{ model: ShellModel; end?: (answered: boolean) => void }> {
   const account = await loadAccount();
   if (account.status === "signed-in") return { model: cloudModel(did, hint) };
@@ -88,6 +89,7 @@ async function modelFor(
   const model = await keyModel(hint);
   const id = model.modelId ?? DEFAULT_MODEL;
   const spent = await localSpent(did);
+  signal.throwIfAborted();
   // From the read to the hold, nothing awaits: two calls can't both pass on the same total. The hold is what the call
   // may cost at the model the shell calls (id), whatever the app hinted, its output cut to what the limit has left.
   const held = holdSpend(did, spent, limitMicros(limit), meter.costOf(id));
@@ -103,9 +105,9 @@ async function modelFor(
     end: (answered) => {
       if (ended) return;
       ended = true;
-      // The hold goes once the spend is written, so a call starting between sees one or the other.
-      if (answered) void addLocalSpend(did, meter.cost(id)).then(release, release);
-      else release();
+      // Counted before the hold goes, so a call starting now sees one of them; what the device couldn't keep counts on this page.
+      if (answered) void addLocalSpend(did, meter.cost(id)).catch(() => {});
+      release();
     },
   };
 }
@@ -142,7 +144,7 @@ export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigur
       if (!(await allowed())) throw new CapabilityError("denied", "AI is turned off for this app. Turn it on in Alto Settings.");
       const options = sanitizeAiOptions(msg.options);
       const meter = callMeter(options);
-      const { model, end } = await modelFor(did, typeof msg.model === "string" ? msg.model : undefined, meter, options);
+      const { model, end } = await modelFor(did, typeof msg.model === "string" ? msg.model : undefined, meter, options, abort.signal);
       // Charged once the model answered, or the call was stopped after it went out: either may have been billed.
       let answered = false;
       // The model called, else the app's: what prices the call for the app until the stream names the one that
@@ -174,9 +176,11 @@ export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigur
       send({ done: true });
     } catch (err) {
       const error = plainError(err);
-      // The shell offers Settings itself; the app only sees the code.
-      if (error.code === "not-configured" && !(err instanceof OtherProviderError)) onNotConfigured?.();
-      if (error.code === "over-limit") onOverLimit?.();
+      // A stopped call still gets its error, but nobody needs to change settings for it.
+      if (!abort.signal.aborted) {
+        if (error.code === "not-configured" && !(err instanceof OtherProviderError)) onNotConfigured?.();
+        if (error.code === "over-limit") onOverLimit?.();
+      }
       send({ error });
     } finally {
       doneHold?.();

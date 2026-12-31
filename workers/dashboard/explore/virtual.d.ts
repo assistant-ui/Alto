@@ -24,6 +24,7 @@ declare module "*.css?scoped";
 declare module "*.css?scoped=app-info";
 declare module "*.css?scoped=welcome-film";
 declare module "*.css?scoped=explore-video";
+declare module "*.css?scoped=explore-idea";
 declare module "*.css?scoped=ex-today";
 declare module "*.css?scoped=accounts-dialog";
 declare module "*.css?scoped=video-dialog";

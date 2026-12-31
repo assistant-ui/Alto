@@ -97,7 +97,7 @@ class MoveError extends ShellError {
 type Shape = { keyPath: string | string[] | null; autoIncrement: boolean; indexes: { name: string; keyPath: string | string[]; unique: boolean; multiEntry: boolean }[] };
 
 /** One database, `from` into `to`: what `to` lacks added (`to` made at `from`'s version when it isn't there), checked, then `from` deleted. */
-export async function moveDatabase(from: string, to: string): Promise<void> {
+async function moveDatabase(from: string, to: string): Promise<void> {
   const old = await open(from);
   try {
     const stores = [...old.objectStoreNames];

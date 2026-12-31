@@ -20,7 +20,7 @@ Both downloads contain code your friend can read and pass on. Check for private 
 
 ## Send a later change
 
-Editing the draft leaves your friend’s copy alone. Use the **original draft**, choose **Update home screen app** and send a fresh download. Have them open the new file the same way. Alto recognizes it as an update. Test a visible change together, such as a new **Undo** button. If you delete the draft, you can’t update the app any more for anyone who has it, unless you [saved its release key](#update-from-another-computer).
+Editing the draft leaves your friend’s copy alone. Use the **original draft**, choose **Update home screen app** and send a fresh download. Have them open the new file the same way. Alto recognizes it as an update. Test a visible change together, such as a new **Undo** button. If you delete the draft, you can’t update the copies you sent as a file any more, unless you [saved its release key](#update-from-another-computer). A public page stays yours: you can [publish to it again from any browser](../05-building-apps/02-publish-an-app.md#update-the-page-from-another-browser).
 
 If your friend wants to change the code too, send both downloads. They can keep your app alongside their own version. Your updates reach only your app. Changes to their code stay in theirs.
 
@@ -34,7 +34,7 @@ Use this to continue on another computer or give someone their own starting poin
 2. Transfer the ZIP. To update the app you already gave people from the other computer, [take its release key along](#update-from-another-computer) too.
 3. On the other computer, [open the ZIP in the editor](../05-building-apps/03-fork-an-app.md#start-with-a-zip). Try a small change and check the preview.
 
-On its own, the imported draft makes **a new app**, even if you keep the name. **Add to home screen** creates a separate copy. It can’t update the first app or its public page. A ZIP is safe to give to someone else: it never contains the key.
+On its own, the imported draft makes **a new app**, even if you keep the name. **Add to home screen** creates a separate copy. It can’t update the copies people got from you as a file. A public page is different: signed in to the same account, you can [update it from this draft’s app](../05-building-apps/02-publish-an-app.md#update-the-page-from-another-browser). A ZIP is safe to give to someone else: it never contains the key.
 
 ## Update from another computer
 

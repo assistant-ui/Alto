@@ -3,7 +3,7 @@
 //
 // Where the mail comes from (MailSource): the person's Gmail, signed in from this file with the
 // host's sign-in (env.alto.oauth(gmail)): the page signs in with liveWorker.oauth(gmail),
-// the runtime keeps the tokens sealed in this file, and this code only asks for a token. The Google OAuth client is the
+// the host keeps the sign-in itself, outside this backend, and this code only asks for a token. The Google OAuth client is the
 // publisher's (its secrets GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET) or the one the file's owner gave the host. Until a
 // sign-in, none: the page asks for it.
 //
@@ -22,7 +22,7 @@ import { GMAIL, GoogleSource } from "./google";
 import { MailError, type MailFolder, type MailList, type MailMessage, type MailSource } from "./types";
 import { ownerInApp, type Caller } from "../../../shared/owner-in-app";
 
-export type { MailFolder, MailList, MailMessage, MailSummary } from "./types";
+export type { InnerMessage, MailBody, MailFolder, MailList, MailMessage, MailPart, MailSummary } from "./types";
 
 export interface Status {
   /** Where this file reads mail from now. */
@@ -39,11 +39,15 @@ const MAX_LIMIT = 50;
 const KEEP_LISTS = 40;
 const KEEP_MESSAGES = 500;
 const MAX_KEPT_CHARS = 2_000_000;
+/** What a kept message's key starts with. A message kept is not read again, so what changes in one takes a new version here. */
+const MESSAGES = "message:v3";
 
 export class Mail extends DurableObject {
   #sql = (() => {
     const sql = this.ctx.storage.sql;
     sql.exec(`CREATE TABLE IF NOT EXISTS kept (key TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL)`);
+    // Messages of another version, which nothing reads.
+    sql.exec(`DELETE FROM kept WHERE kind = 'message' AND key NOT GLOB ?`, `${MESSAGES}:*`);
     return sql;
   })();
 
@@ -81,11 +85,15 @@ export class Mail extends DurableObject {
 
   // ---- What was read, kept
 
-  async #keep(kind: "list" | "message", key: string, value: unknown) {
+  /** How often what was kept was dropped (forgetKept): what was asked for before that isn't kept after it. */
+  #forgotten = 0;
+
+  async #keep(kind: "list" | "message", key: string, value: unknown, forgotten: number) {
     let body = JSON.stringify(value);
     if (body.length > MAX_KEPT_CHARS) return;
     const vault = await this.#openVault();
     if (vault) body = await vault.seal(`kept:${key}`, body);
+    if (forgotten !== this.#forgotten) return;
     const at = Date.now();
     this.#sql.exec(`INSERT INTO kept (key, kind, at, body) VALUES (?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET at = excluded.at, body = excluded.body`, key, kind, at, body);
     const most = kind === "list" ? KEEP_LISTS : KEEP_MESSAGES;
@@ -108,9 +116,10 @@ export class Mail extends DurableObject {
       const kept = await this.#kept<T>(key);
       if (kept) return { ...kept.value, at: kept.at };
     }
+    const forgotten = this.#forgotten;
     try {
       const value = await live();
-      await this.#keep(kind, key, value);
+      await this.#keep(kind, key, value, forgotten);
       return { ...value, at: Date.now() };
     } catch (e) {
       const kept = await this.#kept<T>(key);
@@ -150,17 +159,20 @@ export class Mail extends DurableObject {
   }
 
   /** One message. A message doesn't change once read, so the kept copy answers first; `refresh` reads it again. */
-  async message(id: unknown, opts?: { refresh?: unknown }): Promise<Kept<{ message: MailMessage }>> {
+  async message(id: unknown, opts?: { refresh?: unknown }): Promise<Kept<{ message: MailMessage & { text: string } }>> {
     this.#person();
     if (typeof id !== "string" || id.length > 500) throw new MailError("invalid", "Name a message.");
     const source = await this.#needSource();
-    return this.#read("message", `message:${source.kind}:${id}`, async () => ({ message: await source.message(id) }), { keptFirst: opts?.refresh !== true });
+    const read = await this.#read("message", `${MESSAGES}:${source.kind}:${id}`, async () => ({ message: await source.message(id) }), { keptFirst: opts?.refresh !== true });
+    // A page opened before Dec 30, 2026 knows no parts, and shows this.
+    return { ...read, message: { ...read.message, text: "Reload Mail to read this email." } };
   }
 
   /** Drops every list and message kept from Gmail: the page calls it when the person signs out. */
   async forgetKept(): Promise<void> {
     this.#person();
-    this.#sql.exec(`DELETE FROM kept WHERE key LIKE '%:google:%' OR key LIKE 'list:google:%' OR key LIKE 'message:google:%' OR key = 'folders:google'`);
+    this.#forgotten++;
+    this.#sql.exec(`DELETE FROM kept WHERE key LIKE '%:google:%' OR key LIKE 'list:google:%' OR key = 'folders:google'`);
   }
 
   fetch(): Response {

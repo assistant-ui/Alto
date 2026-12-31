@@ -18,6 +18,7 @@
  */
 import { Usage, flag, has, parseArgs } from "./args.ts";
 import { bearer, deviceHeaders, forgetToken } from "./auth.ts";
+import { shellWord } from "./shell.ts";
 import { Refused, answerOf, hostOrigin, type Out } from "./host.ts";
 import { DEFAULT_SITE, OLD_SITE, signedInSite } from "./site.ts";
 
@@ -194,7 +195,7 @@ export async function driveCommand(given: string[], io: Out): Promise<number> {
       const which = rest.join(" ");
       if (!which.trim()) throw new Usage("Usage: alto drive rm <file> (<file>: its id, its path or its name; alto drive ls lists them).");
       const file = await trashFile(host, which);
-      io.out(json ? JSON.stringify({ ...file, trashed: true }) : `Moved ${JSON.stringify(file.name)} to Trash (${file.id}): alto drive restore ${file.id} brings it back within 30 days.`);
+      io.out(json ? JSON.stringify({ ...file, trashed: true }) : `Moved ${JSON.stringify(file.name)} to Trash (${file.id}): alto drive restore ${shellWord(file.id)} brings it back within 30 days.`);
       return 0;
     }
     case "restore": {

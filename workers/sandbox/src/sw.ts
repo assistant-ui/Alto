@@ -33,7 +33,7 @@ import { AI_GATEWAY_HOST } from "../../../packages/protocol/src/ai-gateway";
 import { seal, stopped, type Hold } from "./sealed";
 import { getDb, APP_ORIGIN, LABEL, SEALED, labelFor, originProof, remoteApp } from "./sw/origin";
 import { sourceFor, ranged, rangeApp } from "./sw/range-app";
-import { type Asker, serveRemote, isDocument, serve, text, relayToPage, asFile, emptyPage } from "./sw/answers";
+import { type Asker, stayUp, passOn, serveRemote, isDocument, serve, text, relayToPage, asFile, emptyPage } from "./sw/answers";
 import { COMPANION_PAGE, companionPage, keepCompanionPages, refreshBoot, serveBootFile } from "./sw/boot-cache";
 
 declare const self: ServiceWorkerGlobalScope;
@@ -325,16 +325,18 @@ async function forServer(url: URL): Promise<boolean> {
  * Whether the verified bundle has a file at `path`. A file wins over a server
  * route at its path, as files do in `next start` and on Vercel: a catch-all
  * route (`/[...path]`) leaves the app's public files and scripts to the bundle.
+ * `todos.html` doesn't count as one at `/todos`: an app can have both that page
+ * and a route there, and fetches the route.
  */
 async function inBundle(path: string): Promise<boolean> {
   try {
     const database = await getDb();
     const meta = await servedMeta(database, false);
     const bundle = await rangeApp(false, meta);
-    if (bundle) return !!bundle.find(path, false);
+    if (bundle) return !!bundle.find(path, false, false);
     // Only whether a file is there: serveApp checks the row itself, and refuses one changed since the bundle was verified.
     if (!(await verifiedBundle(database, meta))) return false;
-    return !!(await lookup(database, path, { navigate: false }));
+    return !!(await lookup(database, path, { navigate: false, html: false }));
   } catch {
     return false;
   }
@@ -382,7 +384,7 @@ self.addEventListener("fetch", (event) => {
   // An app with alto.server: its route handlers (any method) and its model calls go to its page.
   const maybeServer = request.mode !== "navigate" && (same ? !url.pathname.startsWith(RESERVED_PREFIX) : url.hostname === AI_GATEWAY_HOST);
   if (maybeServer && (!isGet || !same)) {
-    event.respondWith(forServer(url).then((yes) => (yes ? relayToPage(event) : fetch(request))));
+    event.respondWith(stayUp(forServer(url).then((yes) => (yes ? relayToPage(event) : fetch(request).then(passOn))), event.clientId));
     return;
   }
   if (!same || !isGet) return;
@@ -417,7 +419,9 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  const answer = maybeServer ? toServer(url).then((yes) => (yes ? relayToPage(event) : serveApp(event, url))) : serveApp(event, url).then(asFile);
+  const answer = maybeServer
+    ? stayUp(toServer(url).then((yes) => (yes ? relayToPage(event) : serveApp(event, url))), event.clientId)
+    : stayUp(serveApp(event, url)).then(asFile);
   if (event.clientId) {
     reading.set(event.clientId, (reading.get(event.clientId) ?? 0) + 1);
     const read = () => {
@@ -438,9 +442,20 @@ const reading = new Map<string, number>();
  * bundle files always win over server routes, so an in-memory range bundle match bypasses routesOf() immediately.
  */
 async function toServer(url: URL): Promise<boolean> {
-  if (served && ranged?.bundle?.find(url.pathname, false)) return false;
+  if (served && ranged?.bundle?.find(url.pathname, false, false)) return false;
   return (await forServer(url)) && !(await inBundle(url.pathname));
 }
+
+/**
+ * A file this worker gives away, held for five minutes. WebKit passes on only the Blob's address, in an answer and (up to
+ * Safari 26) in a message to a page in another process, and reads the bytes later: an answer's once it knows where to save the
+ * file, which it may ask the person. If the garbage collector takes the Blob first, the file is lost. No browser says when it
+ * has read one, so it is held as long as the page waits for a file and keeps the frame it comes to (downloads.ts).
+ */
+const holdFile = (file: Blob): Blob => {
+  setTimeout(() => {}, 300_000, file);
+  return file;
+};
 
 /** The files pages of this origin save, each for its one navigation here (downloads.ts give). */
 const handed = new Map<string, { blob: Blob; name: string; given?: () => void }>();
@@ -455,7 +470,8 @@ function giveHanded(id: string): Response {
   // A named file goes without its type: WebKit would put that type's ending on the name. One with no name goes with it, for
   // the browser to choose both (asFile says why never as application/octet-stream).
   const type = name || /^(application\/octet-stream\b.*)?$/i.test(file.blob.type) ? "application/x-download" : file.blob.type;
-  return new Response(file.blob, { headers: { "content-type": type, "content-disposition": name ? `attachment; filename*=UTF-8''${name}` : "attachment", "x-content-type-options": "nosniff" } });
+  // A page with an embedder policy lets only answers that have one into its frames, a download too.
+  return new Response(holdFile(file.blob), { headers: { "content-type": type, "content-disposition": name ? `attachment; filename*=UTF-8''${name}` : "attachment", "cross-origin-embedder-policy": "require-corp", "x-content-type-options": "nosniff" } });
 }
 
 /** How many redirects of the app's server a download follows. */
@@ -477,7 +493,7 @@ async function saveFile(event: ExtendableMessageEvent, clientId: string, href: s
     const to: string | null = own && [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get("location") : null;
     if (to === null) {
       if (!res.ok) return { error: `${res.status} ${(await res.text()).slice(0, 200)}` };
-      return { blob: await res.blob(), name: dispositionName(res.headers.get("content-disposition")) };
+      return { blob: holdFile(await res.blob()), name: dispositionName(res.headers.get("content-disposition")) };
     }
     void res.body?.cancel().catch(() => {});
     const next: URL | null = URL.parse(to, url);
@@ -487,13 +503,6 @@ async function saveFile(event: ExtendableMessageEvent, clientId: string, href: s
   return { error: "it redirects too many times" };
 }
 
-/**
- * A parent's quick open (workers/dashboard/src/runtime/sandbox/sandbox.ts), with no boot page: OPEN_PATH?bundle=<the build the
- * boot page last told it this origin serves>&path=<a page>. The page opens only if this origin serves that build, as
- * its signed head says (or an unsigned bundle's bytes, or an app from a URL's address), never as a stored record says:
- * the app writes those, and could keep the build it is running when the parent has moved on, or another app's. Else
- * answer alto:empty here, even offline, so the parent boots the app with its own records (boot.ts).
- */
 /**
  * The META snapshots quick opens checked, by navigation (resultingClientId, which a same-origin redirect keeps), for the
  * page each redirect opens (takeQuickOpen): that page is served from what was checked, so the app's code can't rewrite
@@ -509,6 +518,14 @@ function takeQuickOpen(event: Asker, url: URL): OriginMeta | undefined {
   return handed && handed.targetPath === url.pathname && Date.now() - handed.at < QUICK_OPEN_MS ? handed.meta : undefined;
 }
 
+/**
+ * A quick open: a parent's (packages/shell/src/sandbox-frame.ts directOpenUrl), with no boot page, or the boot page's own
+ * (boot.ts checkedOpen). OPEN_PATH?bundle=<the build the boot page last said this origin serves>&path=<a page>&key=<a key
+ * that may have signed it, one or more for a signed app>. The page opens only if this origin serves that build, as
+ * its signed head says (or an unsigned bundle's bytes, or an app from a URL's address), never as a stored record says:
+ * the app writes those, and could keep the build it is running when the parent has moved on, or another app's. Else
+ * answer alto:empty here, even offline, so the parent boots the app with its own records (boot.ts).
+ */
 async function quickOpen(event: FetchEvent, url: URL): Promise<Response> {
   let reason: EmptyReason;
   const path = appPath(url.searchParams.get("path"));
@@ -666,7 +683,7 @@ self.addEventListener("message", (event) => {
     if (!(event.source && "type" in event.source && event.source.type === "window")) return;
     const port = event.ports[0];
     event.waitUntil(
-      saveFile(event, event.source.id, data.url).then(
+      stayUp(saveFile(event, event.source.id, data.url), event.source.id).then(
         (file) => port?.postMessage(file),
         (error) => port?.postMessage({ error: String(error) } satisfies SavedFile),
       ),
@@ -713,7 +730,7 @@ self.addEventListener("message", (event) => {
     const fetchStream = data.fetch === true;
     const port = event.ports[0];
     event.waitUntil(
-      (async () => {
+      stayUp((async () => {
         let streaming: Promise<number> | undefined;
         try {
           const database = await getDb();
@@ -744,7 +761,7 @@ self.addEventListener("message", (event) => {
         } catch {
           port?.postMessage(false);
         }
-      })(),
+      })()),
     );
     return;
   }
@@ -777,21 +794,28 @@ function companionFetch(event: FetchEvent, app: string): void {
   const own = url.origin === self.location.origin;
   if (own && url.pathname.startsWith(ASSETS_PREFIX)) return event.respondWith(companionPage(event, url.pathname));
   if ((!own && url.origin !== app) || url.pathname.startsWith(RESERVED_PREFIX)) return;
-  if (request.mode !== "navigate") return event.respondWith(serveApp(event, url));
+  if (request.mode !== "navigate") {
+    return event.respondWith(stayUp(serveApp(event, url), event.clientId));
+  }
   const nonce = url.searchParams.get(COMPANION_PARAM);
   const bundleHash = nonce ? allowed.get(nonce) : undefined;
   if (own && (!nonce || !bundleHash)) return event.respondWith(companionPage(event, COMPANION_PAGE));
   if (!own || !nonce || !bundleHash) return;
   allowed.delete(nonce);
   pinned = bundleHash;
-  event.respondWith(
-    (async () => {
-      const database = await getDb();
-      const verified = await verifiedBundle(database, await servedMeta(database, true));
-      // Not the app's bundle (now dropped): companion.ts gets it again.
-      if (!verified) return fetch(request);
-      if (!verified.companion.includes(url.pathname)) return text(403, `Alto: ${url.pathname} isn't a page this app opens on its companion origin (alto.companion).`);
-      return serveApp(event, url);
-    })(),
-  );
+  // Checking the manifest can itself take a slow range read, before serveApp reads the page.
+  const openPage = async () => {
+    const database = await getDb();
+    const verified = await verifiedBundle(database, await servedMeta(database, true));
+    // Not the app's bundle (now dropped): companion.ts gets it again.
+    if (!verified) return fetch(request);
+    if (!verified.companion.includes(url.pathname)) {
+      return text(
+        403,
+        `Alto: ${url.pathname} isn't a page this app opens on its companion origin (alto.companion).`,
+      );
+    }
+    return serveApp(event, url);
+  };
+  event.respondWith(stayUp(openPage()));
 }

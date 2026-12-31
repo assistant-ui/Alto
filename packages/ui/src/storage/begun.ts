@@ -82,7 +82,8 @@ function resting(worker: Pick<LiveWorker, "info">) {
 let dayOver = false;
 /**
  * Opens LiveWorker `id`. The cloud may not be able to tell for a moment what a draft made without an account may do
- * ("try-again"): nothing is wrong with it then, so it is asked again, and nothing said until that lasts. `draft`: draftOf.
+ * ("try-again"), or the draft has to wait a moment ("guest-fast"): nothing is wrong with it then, so it is asked again,
+ * and nothing said until that lasts. `draft`: draftOf.
  */
 export async function openFile(id: string, draft: string | undefined): Promise<LiveWorker> {
   const until = Date.now() + TELL_MS;
@@ -90,7 +91,7 @@ export async function openFile(id: string, draft: string | undefined): Promise<L
     try {
       return await alto.liveWorkers.open(id);
     } catch (e) {
-      if (!draft || !(e instanceof CloudError) || e.code !== "try-again" || Date.now() + wait > until) throw e;
+      if (!draft || !(e instanceof CloudError) || (e.code !== "try-again" && e.code !== "guest-fast") || Date.now() + wait > until) throw e;
       // Not all pages at once: whoever can't tell may have too much to do.
       await new Promise((done) => setTimeout(done, wait * (0.5 + Math.random())));
     }
@@ -253,7 +254,7 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
       if (queue.over) return;
       queue.leaves = () => queue.keep();
       queue.leaves();
-      if (now.current.lost) leaveIn(tab, allKey(queue.file), now.current.whole());
+      if (now.current.lost && queue.whole) leaveIn(tab, allKey(queue.file), now.current.whole());
     };
     const hidden = () => (document.visibilityState === "hidden" ? leave() : back());
     // In sight again, or back as it was from the browser's own memory of it.
@@ -267,8 +268,13 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
     document.addEventListener("visibilitychange", hidden);
     // Alto's erase page says so.
     const told = typeof BroadcastChannel === "function" ? new BroadcastChannel(BEGUN_CHANNEL) : undefined;
-    told?.addEventListener("message", (e: MessageEvent<{ file?: unknown; over?: unknown }>) => {
-      if (e.data?.file !== queue.file || !e.data.over) return;
+    told?.addEventListener("message", (e: MessageEvent<{ file?: unknown; over?: unknown; before?: unknown }>) => {
+      if (e.data?.file !== queue.file) return;
+      if (typeof e.data.before === "number") {
+        leaveIn(tab, allKey(queue.file), []);
+        return queue.keepSince(e.data.before);
+      }
+      if (!e.data.over) return;
       back();
       queue.over = true;
     });

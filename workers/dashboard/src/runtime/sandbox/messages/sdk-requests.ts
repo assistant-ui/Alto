@@ -13,7 +13,10 @@ interface SdkRequest {
    * calls do, and those are counted where they are told apart: by alto:files-do's op, or right before the sheet opens.
    */
   shellAction: "always" | "when it asks" | "never";
-  /** An unpressed app's page doesn't wait with it (first-open.ts waitsForPress). One only from a press as it is waits for none. */
+  /**
+   * An unpressed app's page doesn't wait with it (first-open.ts waitsForPress). True for a request that never asks the
+   * person and makes nothing, so a page can await it before it draws, and for one that comes only from a press as it is.
+   */
   beforePress: boolean;
   /** A frame that only draws may send it (picture.ts). */
   inPicture: boolean;
@@ -32,6 +35,7 @@ interface OwnRules {
 /** The SDK requests the shell accepts. */
 export const SDK_REQUESTS = {
   "alto:hello": { api: "none", readOnly: true, shellAction: "never", beforePress: true, inPicture: true, needsClick: false, wantsFile: false },
+  "alto:data": { rules: "its own", inPicture: false },
   "alto:removed-done": { api: "none", readOnly: true, shellAction: "never", beforePress: true, inPicture: true, needsClick: false, wantsFile: false },
   "alto:new-grain": { api: "files", readOnly: false, shellAction: "always", beforePress: false, inPicture: false, needsClick: false, wantsFile: true },
   "alto:open-grain": { api: "files", readOnly: false, shellAction: "always", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
@@ -55,14 +59,16 @@ export const SDK_REQUESTS = {
   "alto:files-close-open-web": { api: "files", readOnly: false, shellAction: "never", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
   "alto:files-do": { api: "files", readOnly: false, shellAction: "when it asks", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
   "alto:set-title": { api: "none", readOnly: false, shellAction: "never", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
+  "alto:keeps-unsent": { api: "none", readOnly: false, shellAction: "never", beforePress: true, inPicture: false, needsClick: false, wantsFile: false },
   "alto:share-sheet": { api: "none", readOnly: false, shellAction: "always", beforePress: true, inPicture: false, needsClick: "The Share sheet opens only from the person's click or key press in the app, within a few seconds of it.", wantsFile: false },
   "alto:share-file": { api: "files", readOnly: false, shellAction: "never", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
   "alto:sign-in": { api: "none", readOnly: false, shellAction: "always", beforePress: true, inPicture: false, needsClick: "Alto's sign-in opens only from the person's click or key press in the app, within a few seconds of it.", wantsFile: false },
   "alto:check-update": { api: "none", readOnly: true, shellAction: "never", beforePress: true, inPicture: false, needsClick: false, wantsFile: false },
   "alto:dbat-broker": { api: "none", readOnly: true, shellAction: "never", beforePress: true, inPicture: true, needsClick: false, wantsFile: false },
   "alto:dbat-build": { api: "none", readOnly: true, shellAction: "never", beforePress: false, inPicture: true, needsClick: false, wantsFile: false },
-  "alto:dbat-connect": { api: "none", readOnly: true, shellAction: "when it asks", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
+  "alto:dbat-connect": { api: "none", readOnly: false, shellAction: "when it asks", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
   "alto:agents-start": { api: "agents", readOnly: false, shellAction: "always", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
+  "alto:agents-can-start": { api: "agents", readOnly: false, shellAction: "never", beforePress: true, inPicture: false, needsClick: false, wantsFile: false },
   "alto:agents-list": { api: "agents", readOnly: false, shellAction: "never", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
   "alto:agents-end": { api: "agents", readOnly: false, shellAction: "never", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
   "alto:agents-attach": { api: "agents", readOnly: false, shellAction: "when it asks", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },

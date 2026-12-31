@@ -1,6 +1,7 @@
 // Where a picture is asked for in words: in an empty file, and as a tool over the picture there is, which it can change.
 import { ImageAdd02Icon, PencilEdit02Icon, RectangleHorizontalIcon, RectangleVerticalIcon, SquareIcon } from "@hugeicons/core-free-icons";
 import { keep, kept } from "alto-ui/kept";
+import { escapes } from "alto-ui/keys";
 import { Composer, Icon, IconButton, Item, Menu, TrayButton } from "alto-ui/kit";
 import { useEffect, useRef, useState } from "react";
 import { CLAUDE, MODELS, modelOf, SHAPES, shapeOf, type Shape } from "./make";
@@ -45,7 +46,7 @@ export function Maker({ start, tool, busy, onMake, onFiles, onClose }: { start?:
   // Claude draws and doesn't retouch.
   const by = change && model.id === CLAUDE ? MODELS[0] : model;
   return (
-    <div className="maker" onKeyDown={(e) => e.key === "Escape" && !e.defaultPrevented && onClose?.()}>
+    <div className="maker" onKeyDown={(e) => escapes(e) && !e.defaultPrevented && onClose?.()}>
       <Composer
         ref={form}
         label={change ? "What should change in the picture" : "Describe a picture"}

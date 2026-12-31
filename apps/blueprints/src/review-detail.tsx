@@ -5,12 +5,13 @@ import { Button, cn, ConfirmButton, Input, Select } from "alto-ui";
 import { LineCounts } from "alto-ui/diff";
 import { errorText } from "alto-ui/error-text";
 import { escapes } from "alto-ui/keys";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { MAX_ANSWER_NOTE } from "../shared/limits";
 import type { Answer, Evidence, Hunch, Miss, Review } from "../backend/src/reviews-schema";
 import { inline } from "./markdown";
 import { call, Colophon, Header, isOwner, Lede, Link, plural, post, Row, Screen, Section, Tag, Time } from "./page";
 import { shortRef } from "./review-list";
+import { keepMiss, keepNote, keptMiss, keptNote, thisVisit, refresh, setShown, signedOut } from "./state";
 import { TooLong } from "./too-long";
 
 type Shown = { review: Review; answers: Answer[]; misses: Miss[]; principles: string[] };
@@ -36,6 +37,9 @@ function evidenceHref(r: Review, e: Evidence, anchors: Map<string, string>): str
   return undefined;
 }
 
+/** An answer as it was read: what a note is written against. */
+type Was = Pick<Answer, "agree" | "note">;
+
 export type ReviewData = { shown: Shown; anchors: Map<string, string> };
 
 export async function loadReview(id: number): Promise<ReviewData> {
@@ -51,59 +55,94 @@ export async function loadReview(id: number): Promise<ReviewData> {
   return { shown, anchors };
 }
 
+/**
+ * Review `id` read again once you answered. When the screen changed meanwhile, what's on it now is read once more, so an
+ * older answer never has the last word.
+ */
+async function readAgain(id: number) {
+  const onScreen = thisVisit();
+  const s = onScreen();
+  if (s?.name !== "review" || s.shown.review.id !== id) return;
+  const fresh = await call<Shown>(`/reviews/${id}`);
+  if (onScreen() === s) setShown({ ...s, shown: { ...s.shown, ...fresh } });
+  else if (onScreen()) refresh();
+  return fresh;
+}
+
 const ACTIONS = "flex flex-wrap items-center gap-2";
+/** A hunch's note is typed apart for each answer: why you disagree is no note on agreeing. */
+const noteOf = (hunch: Hunch, agree: boolean) => `${hunch.id} ${agree}`;
 
 /** /r/<id>: Verify, then Compare. */
 export function ReviewScreen({ data }: { data: ReviewData }) {
-  const [shown, setShown] = useState(data.shown);
-  /** Which read of the review is the newest: one that answers after a newer one (or the page's) never has the last word. */
-  const reads = useRef(0);
-  useEffect(() => {
-    reads.current++;
-    setShown(data.shown);
-  }, [data]);
-  const readAgain = async () => {
-    const n = ++reads.current;
-    const fresh = await call<Shown>(`/reviews/${data.shown.review.id}`);
-    if (n === reads.current) setShown((old) => ({ ...old, ...fresh }));
-  };
-  /** The hunch whose note field is open, the answer it goes with (the one just sent, before the review reads it back), and what's typed in it. */
-  const [noting, setNoting] = useState<{ hunch: string; agree: boolean; text: string }>();
+  /** The hunch whose note field is open, the answer it goes with (the one just sent, before the review reads it back), the note it opened with and the answer it changes, and what's typed on this page and not saved, by noteOf. A note that came along, or was typed before, is only in keptNote. */
+  const [{ noting, typed }, setNotes] = useState<{ noting?: { hunch: string; agree: boolean; was?: string; base: Was }; typed: Readonly<Record<string, string | undefined>> }>({ typed: {} });
+  /** The missed hunch as typed on this page; till then, what is kept of it (keptMiss) shows. */
+  const [missTyped, setMiss] = useState<{ text: string; principle: string }>();
+  /** Signed out: nothing they typed stays on the page. */
+  const person = signedOut();
+  const [by, setBy] = useState(person);
+  if (by !== person) {
+    setBy(person);
+    setNotes({ typed: {} });
+    setMiss(undefined);
+  }
   /** The hunch whose answer is on its way (its buttons show it, nothing spins). */
   const [sending, setSending] = useState<string>();
   const [problem, setProblem] = useState<{ hunch: string; text: string }>();
-  const [missText, setMissText] = useState("");
-  const [missPrinciple, setMissPrinciple] = useState("");
   const [missBusy, setMissBusy] = useState(false);
-  /** What the missed-hunch field holds now: an add that answers clears only the words it sent. */
-  const missNow = useRef({ text: missText, principle: missPrinciple });
-  missNow.current = { text: missText, principle: missPrinciple };
   const [missProblem, setMissProblem] = useState<string>();
-  const { review: r, answers, misses, principles } = shown;
+  const { review: r, answers, misses, principles } = data.shown;
+  const miss = missTyped ?? keptMiss(r.id) ?? { text: "", principle: "" };
+  const missText = miss.text;
+  /** What the missed-hunch field holds now: an add that answers clears only the words it sent. */
+  const missNow = useRef(miss);
+  missNow.current = miss;
   /** The principle picked, while the menu still offers it: one renamed or gone meanwhile reads and sends as none. */
-  const picked = principles.includes(missPrinciple) ? missPrinciple : "";
+  const picked = principles.includes(miss.principle) ? miss.principle : "";
   const id = r.id;
   const s = r.subject;
   /** Only the owner answers and adds misses: anyone else reads. */
   const owner = isOwner();
 
+  const typeMiss = (next: typeof miss) => (keepMiss(id, next), setMiss(next));
+
   /** One tap: the answer is recorded (a disagreement opens the note field); the review is read again. */
-  async function answer(h: Hunch, agree: boolean, said: Answer | undefined, note?: string) {
+  async function answer(h: Hunch, agree: boolean, said: Answer | undefined, note?: string, was?: Was) {
     if (sending) return;
     setSending(h.id);
     setProblem(undefined);
     try {
       const keep = note ?? (said?.agree === agree ? said.note : undefined);
-      await post(`/reviews/${id}/answer`, { hunch: h.id, agree, ...(keep && { note: keep }) });
+      await post(`/reviews/${id}/answer`, { hunch: h.id, agree, ...(keep && { note: keep }), was });
       setSending(undefined);
-      // A disagreement opens its note field; a saved note closes it, unless more was typed meanwhile (kept, not lost).
-      setNoting((now) =>
-        note === undefined ? (!agree ? { hunch: h.id, agree, text: said?.note ?? "" } : now?.hunch === h.id ? undefined : now) : now?.hunch === h.id && now.text.trim() === note ? undefined : now,
-      );
-      await readAgain();
+      // Signed out meanwhile: what follows keeps no note of theirs.
+      if (person !== signedOut()) return;
+      // A disagreement opens its note field, with the note of the answer before it; a saved note closes it, unless other words were typed meanwhile (kept, not lost).
+      const at = noteOf(h, agree);
+      const draft = keptNote(id, at);
+      // The answer before it is replaced, and its note with it: that is a draft now, unless one was typed under this answer.
+      const carried = note === undefined && !agree && said?.agree && (draft ? draft.carried : !typed[at]?.trim()) ? said.note : undefined;
+      if (carried) keepNote(id, at, { text: carried, carried: true });
+      // It stays under its own answer too, for whoever goes back to that one, unless the field was changed there, or emptied.
+      const back = said && said.agree !== agree ? noteOf(h, said.agree) : undefined;
+      const there = back && keptNote(id, back);
+      const replaced = back && typed[back] === undefined && (!there || there.carried || there.replaced) ? said?.note : undefined;
+      if (back && replaced) keepNote(id, back, { text: replaced, replaced: true });
+      if (note !== undefined && (draft?.text.trim() ?? note) === note) keepNote(id, at);
+      setNotes((now) => {
+        if (note === undefined && !agree) return { noting: { hunch: h.id, agree, was: said?.note, base: { agree, note: keep } }, typed: carried ? { ...now.typed, [at]: undefined } : now.typed };
+        if (note !== undefined && (now.typed[at]?.trim() ?? note) !== note) return now;
+        return { noting: now.noting?.hunch === h.id ? undefined : now.noting, typed: note === undefined ? now.typed : { ...now.typed, [at]: undefined } };
+      });
+      await readAgain(id);
     } catch (e) {
       setSending(undefined);
       setProblem({ hunch: h.id, text: errorText(e) });
+      // Changed meanwhile: the note typed stays, now against the answer as it is (said in the problem).
+      if (!was || (e as { code?: string }).code !== "changed") return;
+      const now = (await readAgain(id).catch(() => undefined))?.answers.find((a) => a.hunch === h.id);
+      if (now) setNotes((n) => (n.noting?.hunch === h.id ? { ...n, noting: { ...n.noting, base: now } } : n));
     }
   }
 
@@ -112,13 +151,14 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
     if (missBusy || !text) return;
     setMissBusy(true);
     setMissProblem(undefined);
+    // What is sent stays in the field, whatever another window types meanwhile.
+    setMiss(miss);
     try {
       await post(`/reviews/${id}/miss`, { text, ...(picked && { principle: picked }) });
-      if (missNow.current.text.trim() === text) {
-        setMissText("");
-        setMissPrinciple("");
-      }
-      await readAgain();
+      // Kept until here: the answer may be lost, and the same words added again are still one.
+      if (keptMiss(id)?.text.trim() === text) keepMiss(id);
+      if (missNow.current.text.trim() === text) setMiss(undefined);
+      await readAgain(id);
     } catch (e) {
       setMissProblem(errorText(e));
     }
@@ -130,7 +170,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
     setMissProblem(undefined);
     try {
       await post(`/reviews/${id}/miss/${m.id}/remove`, {});
-      await readAgain();
+      await readAgain(id);
     } catch (e) {
       setMissProblem(errorText(e));
     }
@@ -142,14 +182,24 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
   const philosophy = r.philosophy.version ? `version ${r.philosophy.version}` : `its proposal #${r.philosophy.proposal}`;
 
   function noteField(h: Hunch, said: Answer | undefined) {
-    const field = noting!;
-    const label = field.agree === false ? "Why? One line, optional." : "A note, one line.";
+    const { agree, was = "", base } = noting!;
+    const at = noteOf(h, agree);
+    const draft = keptNote(id, at);
+    const saved = (draft?.carried || draft?.replaced) && said?.agree === agree ? said.note : undefined;
+    const text = typed[at] ?? saved ?? draft?.text ?? was;
+    const skip = () => {
+      keepNote(id, at);
+      setNotes({ typed: { ...typed, [at]: undefined } });
+    };
+    const label = agree === false ? "Why? One line, optional." : "A note, one line.";
     return (
       <form
         className="flex flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (field.text.trim().length <= MAX_ANSWER_NOTE) void answer(h, field.agree, said, field.text.trim());
+          // As it was: nothing to save, and it may have changed in another window.
+          if (agree === base.agree && text.trim() === (base.note ?? "")) return skip();
+          if (text.trim().length <= MAX_ANSWER_NOTE) void answer(h, agree, said, text.trim(), { agree: base.agree, note: base.note });
         }}
       >
         <Input
@@ -157,17 +207,20 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
           aria-label={label}
           placeholder={label}
           enterKeyHint="done"
-          value={field.text}
+          value={text}
           className="h-control-lg"
-          onChange={(e) => setNoting({ ...field, text: e.target.value })}
-          onKeyDown={(e) => escapes(e) && setNoting(undefined)}
+          onChange={(e) => {
+            keepNote(id, at, { text: e.target.value });
+            setNotes({ noting, typed: { ...typed, [at]: e.target.value } });
+          }}
+          onKeyDown={(e) => escapes(e) && skip()}
         />
-        <TooLong text={field.text} most={MAX_ANSWER_NOTE} />
+        <TooLong text={text} most={MAX_ANSWER_NOTE} />
         <div className={ACTIONS}>
-          <Button type="submit" disabled={!!sending || field.text.trim().length > MAX_ANSWER_NOTE}>
+          <Button type="submit" disabled={!!sending || text.trim().length > MAX_ANSWER_NOTE}>
             Save note
           </Button>
-          <Button type="button" variant="ghost" className="text-muted-foreground" onClick={() => setNoting(undefined)}>
+          <Button type="button" variant="ghost" className="text-muted-foreground" onClick={skip}>
             Skip
           </Button>
         </div>
@@ -195,7 +248,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
           {button(true)}
           {button(false)}
           {said && !open && (
-            <Button variant="ghost" className="text-muted-foreground" onClick={() => setNoting({ hunch: h.id, agree: said.agree, text: said.note ?? "" })}>
+            <Button variant="ghost" className="text-muted-foreground" onClick={() => setNotes({ noting: { hunch: h.id, agree: said.agree, was: said.note, base: said }, typed })}>
               {said.note ? "Edit note" : "Add a note"}
             </Button>
           )}
@@ -342,10 +395,10 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
               if (missText.trim().length <= MAX_ANSWER_NOTE) void addMiss();
             }}
           >
-            <Input aria-label="A hunch you had that it missed" placeholder="A hunch you had that it missed" enterKeyHint="done" value={missText} className="h-control-lg" onChange={(e) => setMissText(e.target.value)} />
+            <Input aria-label="A hunch you had that it missed" placeholder="A hunch you had that it missed" enterKeyHint="done" value={missText} className="h-control-lg" onChange={(e) => typeMiss({ ...miss, text: e.target.value })} />
             <TooLong text={missText} most={MAX_ANSWER_NOTE} />
             <div className="flex gap-2">
-              <Select aria-label="Its principle" value={picked} onChange={(e) => setMissPrinciple(e.target.value)} className="h-control-lg flex-1">
+              <Select aria-label="Its principle" value={picked} onChange={(e) => typeMiss({ ...miss, principle: e.target.value })} className="h-control-lg flex-1">
                 <option value="">No principle</option>
                 {principles.map((q) => (
                   <option key={q} value={q}>

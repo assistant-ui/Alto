@@ -18,6 +18,7 @@ that works for an hour (`env.alto.signUrl`), once the file's owner has allowed i
 sandboxed frame, after a press. One that is a single SVG is an icon: it shows as a picture at once, in smaller boxes.
 
 Ask Registry, in the corner (`alto-ui/ask-alto`, `src/assistant.ts`), reads the team's components and Alto's, and adds or
-changes the team's for who can. The kit's code comes to it in `/kit-code.json` (`kit-code.ts`), its styles from the page.
+changes the team's for who can. Where Alto's own assistant works in this file, its eyes are there instead, and it has the same
+tools (`src/offer.ts`). The kit's code comes to it in `/kit-code.json` (`kit-code.ts`), its styles from the page.
 
 See it with `pnpm app:stub registry`. Release: `pnpm app publish registry` (Mint signs it).

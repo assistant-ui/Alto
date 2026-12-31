@@ -5,17 +5,22 @@
 // the file hasn't answered yet over the document it has (optimistic), so typing never waits. Nothing is kept here.
 import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
+import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
 import { shortcutKey } from "alto-ui/keys";
 import { Toasts } from "alto-ui/kit/toasts";
 import { carryCaret } from "alto-ui/lay-blocks";
 import { useCanWrite } from "alto-ui/live";
+import { MovedCaret } from "alto-ui/moved-caret";
+import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
+import { cut } from "../../../packages/protocol/src/cut";
 import { openAppFile } from "../../shared/open-file";
+import { typedName } from "../../shared/typed-name";
 import { apply, BLOCKS, diff, MAX, readEdit, type Block, type Edit } from "../shared/doc";
 import type { Commands, State } from "../backend/src/host";
 import { DocEditor } from "./base/doc-editor";
@@ -66,8 +71,8 @@ function Doc({ worker }: { worker: LiveWorker }) {
   const [saving, setSaving] = useState(0);
   const [problem, setProblem] = useState<string>();
   // Every edit goes to the file as it is made. A name being typed in the bar isn't one yet: Alto looks for itself.
-  const unsent = useRef(0);
-  useEffect(() => alto.onRestart(() => (unsent.current ? false : document.activeElement instanceof HTMLInputElement ? undefined : true)), []);
+  const [sending] = useState(() => new Sending());
+  useEffect(() => alto.onRestart(async () => ((await sending.settled()) ? (document.activeElement instanceof HTMLInputElement ? undefined : true) : false)), []);
   /** How many edits the file refused, and the block of the last one, shown again once the editor is drawn anew. */
   const [refused, setRefused] = useState({ times: 0, block: "" });
   const [outline, setOutline] = useState(true);
@@ -83,8 +88,18 @@ function Doc({ worker }: { worker: LiveWorker }) {
   const caret = state && caretNow();
   useLayoutEffect(() => {
     const to = caret && carryCaret(caret, { id: caret.id, type: "paragraph", text: caret.words }, blocks, BLOCKS);
-    if (to && to.id !== caret.id) putCaret(to);
+    // Not where an edit made here in the same draw has already put it in another block.
+    if (to && to.id !== caret.id && (caretNow() ?? caret).id === caret.id) putCaret(to);
   });
+  // A document with nothing in it yet starts with the name its file was given, in New say.
+  const shown = useRef(state);
+  shown.current = state;
+  useEffect(() => {
+    const blank = () => !!shown.current && !shown.current.title && !shown.current.order.length;
+    if (!blank() || !canEdit) return;
+    void typedName(worker.id).then((name) => name && blank() && send({ title: cut(oneLine(name), MAX.title) })).catch(() => {});
+    // Only as the page opens: a title taken out later stays out.
+  }, [!state]);
   if (!state) return null;
 
   const headings = blocks.flatMap((b): DocOutlineHeading[] => (b.type in LEVELS && b.text?.trim() ? [{ id: b.id, text: b.text, level: LEVELS[b.type as keyof typeof LEVELS] }] : []));
@@ -102,14 +117,14 @@ function Doc({ worker }: { worker: LiveWorker }) {
       return setProblem(errorText(e));
     }
     if (!Object.keys(edit).length) return;
-    setSaving(++unsent.current);
-    commands
-      .edit(edit)
+    sending
+      .add(commands.edit(edit))
       .then(
         () => setProblem(undefined),
         (e: unknown) => setProblem(errorText(e)),
       )
-      .finally(() => setSaving(--unsent.current));
+      .finally(() => setSaving(sending.size));
+    setSaving(sending.size);
   }
 
   const visible = blocks.length ? blocks : START;
@@ -129,7 +144,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
     // A long list moves the caret's paragraph out of sight.
     requestAnimationFrame(() => target.scrollIntoView({ block: "nearest" }));
   }
-  /** The browser's own Undo doesn't know the paste: it would take back what was typed before it. What someone else changed stays. */
+  /** Undo in a block (alto-ui/own-undo) doesn't know the paste: it would take back what was typed before it. What someone else changed stays. */
   function undoPaste(event: React.KeyboardEvent) {
     if (shortcutKey(event) !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.target !== pasted.current?.under) return;
     const from = pasted.current.list.filter((b) => JSON.stringify(state!.blocks[b.id]) === JSON.stringify(b));
@@ -149,12 +164,12 @@ function Doc({ worker }: { worker: LiveWorker }) {
         send({ ...diff(blocks, next), ...(!blocks.length && { from: START }) });
       }}
       title={state.title}
-      onTitleChange={(title) => send({ title: oneLine(title) })}
+      onTitleChange={(title) => send({ title: oneLine(title), titleFrom: state.title })}
       readOnly={!canEdit}
       header={
         <DocTopBar
           title={state.title}
-          onRename={canEdit ? (title) => send({ title: oneLine(title) }) : undefined}
+          onRename={canEdit ? (title, titleFrom) => send({ title: oneLine(title), titleFrom }) : undefined}
           status={problem ?? (!canEdit ? "View only" : saving ? "Saving" : "Saved")}
           outlineOpen={outline}
           onOutlineOpenChange={roomy && headings.length ? setOutline : undefined}
@@ -173,6 +188,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
   return (
     <div className="os-root docs" onPaste={paste} onKeyDown={undoPaste}>
       <Toasts connection={connection} canEdit={canEdit} toasts={[]} onClose={() => {}} />
+      <MovedCaret />
       {editor}
     </div>
   );

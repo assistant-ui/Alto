@@ -7,15 +7,67 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
+- Experimental. `<AltoApp>` and `embedApp` take `data` (up to 64 KB of JSON) and `onHeight`. Change the data without
+  reloading the app and follow the height of its content.
+- When one app embeds another, the outer app asks its shell to open the inner app's links. Pages such as GitHub
+  and sign-in pages could fail to open in a popup that inherited the outer app's sandbox.
+- `<AltoApp>` shows an app at its first paint, also while an image in it still loads. In Chrome and Firefox every app came
+  1.5 s after its page had loaded, with "Loading…" standing there meanwhile. In Firefox, as in Safari, the first paint is
+  the first text or image: an app that draws on a canvas alone still comes 1.5 s after its load.
+- With a frame that your site hides until `onLoad` (`visibility: hidden`, `opacity: 0`, `display: none`), `onLoad` comes when
+  the app's page has loaded, or sooner, once it has text or an image. It came 1.5 s after the load in Chrome and Firefox,
+  and in Safari with `display: none`. An app that draws only after its load can still be empty then; `alto.delayShow()`
+  holds it back, as before.
+- An `<AltoApp>` in a box that your site hides with `visibility: hidden` is hidden with it, also once its app is there. The
+  app showed through.
+- An app read whole from a URL (its host can't be read by range) is checked file by file before it runs: a cut or
+  damaged download is read once more, past the browser's cache, and then says so (`fetch-failed`) instead of opening.
+- `unstable_dbatBroker` takes `shows(frame)`: say `"viewer"` for a frame of your page that only shows a file, `null` for an
+  app's own frame. The token of a frame that only shows then says so, and the host runs its calls as a viewer's at most.
+  With `shows`, the host gives a frame a token only while that frame is on your page. It takes a sandbox whose script
+  says `secrets` in its hello, as Alto's does: a page of an app loaded before it did is loaded once more by itself, and
+  in a sandbox that never says it (`sandbox`, another deployment's) an app gets no token from such a host.
+  On a host from before this, `shows` has no effect: every frame gets a full token, as today, and none is loaded again.
+- When the app's page goes away by itself (a link to the app's next page, `location.href`, `location.reload()`), its AI
+  calls end: the `signal` your `services.ai` gets aborts, as when the app restarts or you destroy the embed. Such a call
+  ran to its end, at your site's cost, with nobody left to read the answer.
+- They end too when the page gives way to a document that is no page of the app's: its own PDF, picture or text file,
+  or an address the frame doesn't load, about ten seconds after that loaded. And for an app shown inside another app: the call went up to the page above,
+  where nothing ended it when the inner page went or you destroyed the embed.
+
+## 0.0.14
+
+- With `unstable_network: "none"`, an app whose publisher withdrew its key is refused in an embed that is already open too,
+  and `onError` gets `"identity"`. The page had to be reloaded for that. It counts for every copy your site has of the app.
+- If the URL serves another app by the time such an embed starts over, `onVerified` names that app, and it opens at an address
+  of its own. It didn't open.
+
+## 0.0.13
+
+- `<AltoApp>` has a **Try again** button when the app couldn't load. It opens the app anew.
+- When the page's own Content-Security-Policy blocks the sandbox, `onError` gets `"no-sandbox"` at once, and its message
+  names what to add to `frame-src`. It came after 15 seconds and named no reason.
+- Experimental: `unstable_network: "none"` keeps the app from every server but its own address. Chrome 159 and later hold
+  it to that; in a browser that can't, the app doesn't open and `onError` gets `"network-not-limited"`.
+
+## 0.0.12
+
+- Where the browser gives the app's frame no storage (third-party cookies blocked, in a browser that keeps nothing of
+  its own for such a frame), `onError` gets `"storage-blocked"`, and its message says how to allow it.
+  `<AltoApp>` shows that message. It was `"sandbox"` with the browser's own sentence, or a note about service workers.
 - Experimental: a site can offer the app it embeds its own data and actions, with `services.unstable_tools`. Each is made
   with `unstable_tool`: a zod (or other Standard Schema) `inputSchema` and `outputSchema`, `needsPress` for one that takes
   the person's press in the app, and `execute`, whose `shown` holds the ids this app was shown. `unstable_ToolError` tells
   the app why not. An app reaches only what is named there.
+- An app that starts while its tab is out of sight, or while the device sleeps, gets its full time to answer once it is in view
+  again, before `onError` says `"no-sandbox"`.
 - Brokers for two hosts (`unstable_dbatBroker`) each have a frame name of their own, also when the second is made before
   the first one's host has answered. Both were `dbat` then, so apps reached only the one whose host answered first: token
   asks to the other failed after two minutes.
 - An app's `spendLimit` also holds where a visitor's `localStorage` for your site is full: what the page couldn't store
   still counts while it is open. It didn't, so the app could spend past the limit for as long as the page stayed open.
+  The page stores it once there is room again, on top of what another tab stored meanwhile. A custom `spendStore` says
+  that it couldn't keep a value by throwing from `set`, and each store has its own count of what it couldn't keep.
 
 ## 0.0.11
 

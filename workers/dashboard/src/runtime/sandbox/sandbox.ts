@@ -1,27 +1,24 @@
+import { frameBoot } from "./frame-boot";
 import { frameVisibility } from "./frame-visibility";
-import { drawsWith, leavesKeyboard, NOT_IN_PICTURE, PICTURE_FLAGS } from "./picture";
+import { drawsWith, keyboardIn, leavesKeyboard, NOT_DRAWN, NOT_IN_PICTURE, PICTURE_FLAGS } from "./picture";
 import { openSettings } from "../../shell/settings/open";
 import { getApp, onAppsChanged, updateApp } from "../../apps/records/store";
-import { sandboxTrust, type InstalledApp, type VerifiedSummary } from "../../apps/records/model";
+import type { InstalledApp, VerifiedSummary } from "../../apps/records/model";
 import { authorLine } from "../../apps/catalog/publisher";
-import { asTrust, canOpenCached, PUBLISHER_REQUIRED, type Trust } from "../../../../../packages/app-bundle/src/swbn/identity";
 import { backendApp } from "../backend/app";
 import { serveBackend } from "../backend/port";
-import { saveHosted } from "../../apps/install/install-hosted";
-import { checkLoadedBuild } from "./loaded-build";
-import { hex, sha256, sha256Hex } from "../../../../../packages/app-bundle/src/swbn/digest";
 import { CloudError } from "../../platform/cloud/request";
 import { loadAccount, onSignIn } from "../../account/session";
 import { isFirstContent, type FirstContent } from "../../../../../packages/protocol/src/perf-reports";
 import { fileHost } from "../../../../../packages/protocol/src/file-host.ts";
 import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { liveWorkerHost } from "../live-workers/hosts";
-import { fileAppErrorReport, fileAppPerfReport, fileShellCount, fileShellError, noLongerOpens, reportOpenRefusal } from "../../platform/telemetry/error-filing";
+import { fileAppErrorReport, fileAppPerfReport, fileShellCount } from "../../platform/telemetry/error-filing";
 import { getLiveFile, type LiveFile } from "../../files/livefile/records";
 import { keepsFilesOnHosts } from "../../files/create";
 import { saveTab } from "../../files/drafts/drafts";
 import { noHosts } from "../../files/picker/picker";
-import { PERMISSIONS } from "../../files/library";
+import { PERMISSIONS } from "../../files/permissions-key";
 import { isExploreApp } from "../../apps/catalog/public-apps";
 import { onStoreShown, toldTo } from "../../apps/catalog/store-shown";
 import { assistantNow, closeChat, openChat, toggleChat, type Front } from "../../agents/assistant/assistant";
@@ -29,7 +26,6 @@ import { appDids } from "../../agents/sessions/agent-start";
 import { liveFileUrl } from "../../files/livefile/protocol";
 import { serveLiveFile } from "../../files/livefile/serve";
 import { logFromMessage, markRunning, pushLog } from "./logs";
-import { updateNow } from "../../apps/updates/now";
 import { noteOpen } from "../../apps/updates/open";
 import { whenQuiet } from "../../apps/updates/build-moves";
 import { externalUrl, openPage } from "../../../../../packages/shell/src/external-link";
@@ -42,27 +38,25 @@ import { askToRaiseLimit, askToSetUpAi, refreshAccountGrants, requestPermission 
 import { declares, notDeclared } from "../../../../../packages/app-bundle/src/swbn/manifest";
 import { mayAct, RATE_LIMITED, isShellAction, type SheetGate } from "../../shell/shell-actions";
 import { askInstead } from "../capabilities/ai-instead";
-import { identitySummary } from "../../../../../packages/app-bundle/src/swbn/verify";
 import { onThemeChanged, theme } from "../../shell/theme";
-import { checkHostedHead, watchKeys, createSandboxFrame, confirmTrust, directOpenUrl, READY_TIMEOUT_MS, watchBoot, type BootErrorData, type BootLoadedData, type FramePost, type SandboxFrameOptions } from "../../../../../packages/shell/src/sandbox-frame";
+import { reloadUnlessSecretGoes, type FramePost } from "../../../../../packages/shell/src/sandbox-frame";
 import type { StoreBoot } from "../../apps/install/store-boot";
 import type { BlankError } from "../../../../sandbox/src/blank";
 import { ask as askKept, askKey, keep, keepKey } from "../../platform/storage/kept";
-import { bootTarget, runsOn } from "./origins";
 import { SDK_REQUESTS, sdkRequest, READ_ONLY } from "./messages/sdk-requests";
 import { Signs, signWords } from "./sign-words";
 import type { serveEmbeds, EmbeddedSelection, EmbedOf } from "./embeds";
 import { addShellPart, askToLeave } from "../dbat/dbcr";
 import { hostSignIn } from "./sign-in-start";
 import { takeOpenStart } from "../../shell/tabs/opening";
-import { sandboxOrigin, NO_APP_HOST } from "./origin";
 import { trackFrame } from "./erase";
+import { frameShows } from "../dbat/shown";
 import { openShare } from "../../files/sharing/open-share";
 import { ownFile, told, cloudRequest } from "./messages/sdk-handler";
 import { framePorts } from "./messages/ports";
 import { frameCapabilities } from "./messages/capabilities";
 import { frameAccess } from "./messages/access";
-import { OWN_ASSISTANT } from "../../../../../packages/app-bundle/src/app-roles";
+import { OWN_ASSISTANT, isAltoApp } from "../../../../../packages/app-bundle/src/app-roles";
 import { frameWatches } from "./messages/watches";
 import { frameOffers, type AppOffer } from "../../agents/assistant/offers";
 import { DEVICE, hostLabel } from "../../files/location";
@@ -71,9 +65,6 @@ import { makeBegun, moveToHost } from "../../files/move-to-host";
 import { signInPage } from "../../account/identity/access";
 import { tellAgreed } from "../backend/cloud";
 import { uploadedBuild } from "../backend/builds";
-import { warmBackend } from "../backend/warm-info";
-import { appHash, isHosted } from "../../apps/bundles/bytes";
-import { readHosted, takeRead } from "../../apps/bundles/hosted";
 
 /**
  * Whose an app's device key is here (keepKey): the person signed in to Alto, "" on a shell with no one
@@ -109,11 +100,6 @@ function clickedIn(iframe: HTMLIFrameElement): boolean {
   return ((activation?.isActive ?? true) && document.activeElement === iframe) || pressedIn(iframe);
 }
 
-/** True when the origin belongs to this app alone, so what it holds is ours. */
-function isPrivateOrigin(origin: string, key: string) {
-  return new URL(origin).hostname.split(".")[0] === key;
-}
-
 /** How an open reached the app. */
 type OpenPath =
   | "direct" // iframe pointed straight at the app; no boot page
@@ -126,7 +112,7 @@ export interface OpenTiming {
   path: OpenPath;
 }
 
-export type LocationHandler = (path: string, step: { push: boolean; state: unknown; owned?: boolean; leaving: boolean; from?: [number, number]; by?: number }) => boolean | void;
+export type LocationHandler = (path: string, step: { push: boolean; state: unknown; owned?: unknown; loaded?: unknown; returned?: number; leaving: boolean; from?: [number, number]; by?: number }) => boolean | void;
 
 export interface LaunchHandlers {
   onError: (message: string, code?: string) => void;
@@ -138,9 +124,9 @@ export interface LaunchHandlers {
   /**
    * The app's page moved (load, pushState, hash change). `step`: a step the shell takes into its own history, with the
    * page's history state, once the shell owns the page's history (alto:own-history). `owned`: whether the page says
-   * the shell owns it now (undefined from an older sandbox). `leaving`: it goes to `path`, another page of the app's,
-   * which reports next. `from`: how far the page it left was scrolled. `by`: the app's own history.go(by).
-   * True when a step was added for it.
+   * the shell owns it now, and `loaded`: whether this is the page's first report (both undefined from an older sandbox,
+   * and as the page sent them). `returned`: when it began to load, for a Back or Forward of the browser's. `leaving`: it goes to `path`, another page of the app's, which reports next. `from`: how
+   * far the page it left was scrolled. `by`: the app's own history.go(by). True when a step was added for it.
    */
   onLocation?: LocationHandler;
   /** The count the app wants on its tab (alto.setBadge), a whole number, 0 or more; 0 as each launch or reboot starts. */
@@ -248,36 +234,6 @@ const BEFORE_KNOWN = new Set(["alto:painted", "alto:hold", "alto:release"]);
 /** How often an app's badge changes on its tab at most (alto.setBadge). */
 const BADGE_MS = 250;
 
-/** The moves to a gone build's newest going on now (launch's moveOn), by app and build. */
-const movesGoing = new Map<string, Promise<boolean>>();
-
-const installing = new Map<string, Promise<void>>();
-
-/** The shell owns the lock, so an app navigating away from its boot page cannot leave the next frame waiting. */
-async function firstCopy(key: string, signal: AbortSignal, start: () => Promise<void>) {
-  if (navigator.locks) {
-    let entered = false;
-    try {
-      return await navigator.locks.request(key, { signal }, () => {
-        entered = true;
-        return start();
-      });
-    } catch (error) {
-      if (entered || signal.aborted) throw error;
-    }
-  }
-  const previous = installing.get(key);
-  const current = Promise.resolve(previous).catch(() => {}).then(() => {
-    if (!signal.aborted) return start();
-  });
-  installing.set(key, current);
-  try {
-    await current;
-  } finally {
-    if (installing.get(key) === current) installing.delete(key);
-  }
-}
-
 /** Each running launch's way to hear and answer its app no more, but for its open files, where the app's last words go. */
 const quiets = new Set<() => void>();
 /** Alto stopped: no app's page gets anything from it any more, and what one had going, the microphone or an answer of AI, ends. */
@@ -296,7 +252,7 @@ export const quietApps = (): void => quiets.forEach((quiet) => quiet());
 export function launch(
   iframe: HTMLIFrameElement,
   app: InstalledApp,
-  { onError: shown, onAppLoaded, onContent, onHide, onLocation, onBadge, onRestart, onIdentity, onAccess, onOpenFile, onSelection, onOffer, onDrawn, onBlank, onAssistantKey }: LaunchHandlers,
+  { onError, onAppLoaded, onContent, onHide, onLocation, onBadge, onRestart, onIdentity, onAccess, onOpenFile, onSelection, onOffer, onDrawn, onBlank, onAssistantKey }: LaunchHandlers,
   { startPath, persist = true, covers = false, liveFile, embed, picture = false, untouched = false, front, early, paints = false, hold, looked = () => document.visibilityState === "visible", seen: shows = Promise.resolve(), known, markSpace, keptCopy }: LaunchOptions = {},
 ): () => void {
   // Settles once the person sees the frame (LaunchOptions.seen); stopped unseen, it is refused, ending every wait on it.
@@ -309,11 +265,9 @@ export function launch(
   /** Until it is known whose the frame is (LaunchOptions.known); each message waits in its turn. */
   let awaited = known?.catch(() => false);
   void awaited?.then((theirs) => theirs && (awaited = undefined));
-  /** Whether what the boot page checked is kept, so the app's next frame opens at once: a picture's too, though it isn't an opening of the app (`persist`). */
-  const keeps = persist || picture;
-  let installed: (() => void) | undefined;
-  let stopSilent: (() => void) | undefined;
   const abort = new AbortController();
+  const viewer = !picture && embed?.role === "viewer";
+  const onlyShows = picture || viewer;
   // An app a link brought waits for the person's first press in it for whatever needs one.
   const waiting = unpressed(app);
   /** The person's presses in this app. */
@@ -323,12 +277,18 @@ export function launch(
   const pressed = waiting ? Promise.race([firstPress(presses, app, abort.signal), new Promise<void>((done) => (saidYes = done))]) : Promise.resolve();
   pressed.catch(() => {});
   /**
-   * The one way to wait for that press. In a browser that doesn't say where a press was, one here may not be sure (another
-   * app is in sight too): then Alto asks, so that no wait is without an end the person can see. After a no, a press asks
-   * again a minute later at the earliest.
+   * Each wait has an end the person can see. Where the browser can't say which frame they pressed, Alto asks in
+   * the app itself. A shown file directs them there instead. A picture waits for no press in any browser.
    */
   const started = (): Promise<void> => {
-    if (waiting && !TELLS_PRESS && !settled && !disposed) unsure ??= setInterval(askStarted, 500);
+    if (waiting && !settled && !disposed && (picture || !TELLS_PRESS)) {
+      if (onlyShows) {
+        const message = "Open this file in its app once, then try again here.";
+        visibility.startRefused(picture, () => onError(picture ? NOT_DRAWN : message));
+        return Promise.reject(new CloudError("read-only", message));
+      }
+      unsure ??= setInterval(askStarted, 500);
+    }
     return pressed;
   };
   let unsure: ReturnType<typeof setInterval> | undefined;
@@ -342,7 +302,7 @@ export function launch(
   };
   const askStarted = () => {
     // It is said over the page already (covers), and no press reaches it there.
-    if (picture || access.problem === "needs-start" || access.problem === "needs-account") return;
+    if (access.problem === "needs-start" || access.problem === "needs-account") return;
     if (performance.now() < quietUntil || !(pressedIn(iframe) || presses.mayBePressed())) return;
     quietUntil = Infinity;
     void presses.settled()
@@ -401,42 +361,8 @@ export function launch(
     !pressed ? { error: "needs-user-gesture", message: needs } : !mayAct(app.id) ? { error: "rate-limited", message: RATE_LIMITED } : undefined;
   /** Whether the person sees the frame, once they do; false when it stopped before. */
   const shownYet = () => seen.then(() => true, () => false);
-  // Every way this frame can't open the app is a refusal the person didn't choose: shown, and filed under the app.
-  const onError = (message: string, code?: string) => {
-    installed?.();
-    reportOpenRefusal(app, code, message, liveFile?.actor);
-    shown(message, code);
-  };
-  // Set once the app is placed: an app still on an old label is put on its origin first, where it
-  // starts fresh. Until then no message is the app's.
-  let origin = "";
   const start = takeOpenStart();
   let disposed = false;
-  let path: OpenPath = "boot-cached";
-  let hash = app.hash;
-  // The build this frame runs is gone from its host (its feed keeps only its newest builds): the app moves to the
-  // feed's newest whatever its update setting (an app set to ask or off kept a build that no longer exists, so there is
-  // nothing left to ask: its setting holds for the next update), with every check an update makes
-  // (updateNow), and its frame relaunches there. One move per build: a build moved to that is gone too, or a feed with
-  // nothing newer, shows the error instead of booting again. True once it moved.
-  const moves = new Map<string | undefined, Promise<boolean>>();
-  const moveOn = () => {
-    const from = app.bundleHash;
-    let move = moves.get(from);
-    if (!move) {
-      // Frames of one app that find its build gone at once (two of its files) share one move: a second ask would be
-      // within updateNow's wait, answer none, and fail its frame.
-      const key = `${app.id} ${from}`;
-      move = movesGoing.get(key);
-      if (!move) {
-        move = isHosted(app) && !app.followsUrl ? updateNow(app.id).then(async (r) => r.status === "updated" && (await getApp(app.id))?.bundleHash !== from, () => false) : Promise.resolve(false);
-        movesGoing.set(key, move);
-        void move.finally(() => movesGoing.delete(key));
-      }
-      moves.set(from, move);
-    }
-    return move;
-  };
   const ports = framePorts();
   const access = frameAccess({ liveFile, embed, onAccess, onRestart, startNow, post: (message) => frame.post(message), signal: abort.signal });
   // Until its first press an app a link brought gets no file, and most draw nothing before they have one: a blank page gives
@@ -473,35 +399,10 @@ export function launch(
     const ms = Math.round(performance.now() - start);
     performance.measure("alto:open", { start, end: performance.now() });
     appVisible(app.bundleId);
+    const { path } = opening;
     console.info(`[alto] ${app.name} ready in ${ms} ms (${path})`);
     onAppLoaded({ ms, path });
   }, onHide, onBlank);
-
-  let verifyKeys = false;
-  let bootKey: string | undefined;
-  const keyed = () => (bootKey ? { key: bootKey } : {});
-  // Every boot starts hidden: a reboot (a gone build, revoked keys, a direct open with nothing stored) hides a frame
-  // that showed.
-  const boot = (recheck = false, bootUrl?: string) => {
-    clearBadge();
-    visibility.reset();
-    verifyKeys = recheck;
-    frame.clear();
-    path = "boot-cached";
-    if (bootUrl) {
-      frame.openBoot(bootUrl);
-      return;
-    }
-    // Resolves the app's placed origin and copy key for salted origins.
-    void bootTarget(app).then(
-      ({ url, key }) => {
-        if (disposed) return;
-        bootKey = key;
-        frame.openBoot(url);
-      },
-      (error: unknown) => onError(error instanceof Error ? error.message : String(error)),
-    );
-  };
 
   // The pages of other apps this frame shows, from its first alto:embed; none for a shown page.
   let embeds: ReturnType<typeof serveEmbeds> | undefined;
@@ -512,181 +413,17 @@ export function launch(
         started,
         post: (message) => frame.post(message),
         tell: onOffer,
-        // As the assistant's key (below): only a press in this very app opens it.
-        open: () => void presses.settled().then(() => (presses.now() ? showing(openChat) : undefined)).catch(() => {}),
+        // As the assistant's key (below): only a press in this very app opens it, or where the browser doesn't say
+        // (Safari, Firefox) any press while this app has the focus, which an app of any maker's can take itself: such an app can open or close the panel
+        // then, and no more, as a turn in it begins by its own press alone. With the panel open that frame has the focus, so one of Alto's own apps is
+        // believed that it was pressed.
+        open: (toggle) => void presses.settled().then(() => (presses.now() || (!TELLS_PRESS && (clickedIn(iframe) || (isAltoApp(app.bundleId) && presses.mayBePressed()))) ? showing(toggle ? toggleChat : openChat) : undefined)).catch(() => {}),
+        over: abort.signal,
       })
     : undefined;
   const watches = frameWatches(front, embed, liveFile, (message) => frame.post(message), abort.signal);
   /** The app went back or forward by itself (alto:location `by`), with no press since its last step. */
   let wentAlone = false;
-  /** The boot page's alto:ready: what it should load. */
-  let bootGen = 0;
-  const answerReady = async (gen: number) => {
-    hash ??= await sha256Hex(app.bundle);
-    if (disposed || gen !== bootGen) return;
-    if (app.remote) {
-      // An app from a URL: the boot page checks the origin is its URL's.
-      frame.post({ type: "alto:remote", url: app.remote.url, start: app.remote.start, path: startPath });
-    } else if (app.bundleUrl) {
-      // An app its host serves: the boot page reads its head (streamed when cold), checks it like an install,
-      // and the service worker streams and serves the rest. Pinned to its build (`hash`) unless it follows its URL.
-      path = "boot-range";
-      const pin = !app.followsUrl && app.bundleHash ? { hash: app.bundleHash } : {};
-      frame.post({
-        type: "alto:load-range",
-        url: app.bundleUrl,
-        did: app.bundleId,
-        ...pin,
-        ...(pin.hash && { parts: takeRead(pin.hash) }),
-        ...keyed(),
-        path: startPath,
-        ...(verifyKeys ? { recheck: true } : {}),
-        trust: sandboxTrust(app),
-      });
-    } else {
-      // `bundleHash` pins the build: `hash` is only the label the origin keeps it under, which the app's code can write.
-      const bundleHash = await appHash(app);
-      if (disposed || gen !== bootGen) return;
-      frame.post({ type: "alto:open", hash, bundleHash, ...keyed(), path: startPath, ...(verifyKeys ? { recheck: true } : {}), trust: sandboxTrust(app) });
-    }
-  };
-
-  let stopChecking: (() => void) | undefined;
-  const observe = (trust: Trust | undefined, build: string | undefined) => {
-    stopChecking?.();
-    stopChecking = watchKeys(trust, (next, revoked) => {
-      app = { ...app, trust: next };
-      const checkedAt = trust?.identity?.verifiedAt;
-      if (keeps) void saveApp(app.id, { trust: next, ...(revoked && { sandbox: undefined }) }, {
-        when: (saved) => saved.hash === build && saved.bundleId === app.bundleId && saved.trust?.identity?.verifiedAt === checkedAt,
-      });
-      trust = next;
-      if (!revoked) return;
-      frame.clear("about:blank");
-      ports.reset();
-      boot(true);
-    });
-  };
-
-  /**
-   * The boot page's alto:loaded. Its origin is the app's, whose code can answer in its place (AUI-888): another window
-   * of the app's origin can script a fresh boot page, and the origin's records are the app's to write. So the shell
-   * keeps nothing the answer says: the build must be the one the shell holds (or, for a bundle that follows its URL,
-   * the one the shell reads there itself), and the identity is the shell's own read of the DID (confirmTrust). An
-   * answer naming another build is a failed boot: the frame goes.
-   */
-  const handleBootLoaded = (data: BootLoadedData) => {
-    bootGen++;
-    verifyKeys = false;
-    const loadedApp = app;
-    const kept = app.trust;
-    // The build the shell asked for: its own hash of what it holds (answerReady), or the one its host was read as.
-    const expected = hash ?? app.hash;
-    // Not shown until the build checks out (reveal waits on it; no message of the app's ends it). A boot begun since
-    // answers for itself.
-    const gen = bootGen;
-    visibility.checking();
-    void (async () => {
-      const bundleHash = loadedApp.remote ? loadedApp.hash : await appHash(loadedApp).catch(() => undefined);
-      const url = loadedApp.followsUrl ? loadedApp.bundleUrl : undefined;
-      const check = await checkLoadedBuild(data, { hash: expected, bundleHash }, url ? {
-        did: loadedApp.bundleId,
-        // Its keys as its DID lists them now, so the publisher's new key goes through.
-        read: async () => {
-          const read = await readHosted(url, loadedApp.bundleId);
-          return { ...read, rangeHash: `range:${hex(await sha256(read.head.block))}` };
-        },
-      } : undefined).catch((error: unknown) => ({ status: "unconfirmed" as const, error }));
-      if (disposed || gen !== bootGen) return;
-      if (check.status === "mismatch") return refuseBuild();
-      visibility.checked();
-      // Couldn't read the app's URL to confirm a move: it runs, and its records stay on the build they pin, which the
-      // next open checks again.
-      if (check.status === "unconfirmed") {
-        // Watched for revoked keys all the same, by the trust it has.
-        observe(app.trust, expected);
-        pushLog(app.id, { level: "warn", text: `${app.name} couldn't be checked against ${url ? new URL(url).host : "its URL"}: it opens as loaded, and is checked again next time.`, time: Date.now() });
-        return;
-      }
-      if (check.read && persist) await saveHosted(check.read, loadedApp.source ?? { kind: "url", value: url! }, { followsUrl: true });
-      const trust = await confirmTrust(loadedApp.bundleId, (await getApp(loadedApp.id))?.trust ?? kept, asTrust(data.trust));
-      if (disposed) return;
-      const identity = trust?.identity ? (identitySummary(trust.identity) as VerifiedSummary) : undefined;
-      if (identity) onIdentity?.(identity);
-      if (trust) app = { ...app, trust };
-      observe(trust, check.hash);
-      // A moved build's record and its checked copy are saved together: a picture, which doesn't move the record, saves neither.
-      if (!keeps || !data.primaryPath || (check.read && !persist)) return;
-      await saveApp(loadedApp.id, {
-        hash: check.hash,
-        problem: undefined,
-        sandbox: {
-          origin,
-          hash: check.hash,
-          primaryPath: data.primaryPath,
-          identity,
-          ...(check.bundleHash ? { bundleHash: check.bundleHash } : {}),
-        },
-        ...(trust ? { trust } : {}),
-        // Another tab may have updated the app since this frame began to load.
-      }, { when: (saved) => saved.hash === loadedApp.hash || saved.hash === check.hash });
-    })().finally(installed);
-  };
-
-  /** The boot page opened another build than the shell runs: the frame goes, as for a boot that failed. */
-  const refuseBuild = () => {
-    clearBadge();
-    frame.clear("about:blank");
-    ports.reset();
-    const problem = `${app.name} opened a different build from the one installed. Open it again to reinstall it.`;
-    pushLog(app.id, { level: "error", text: problem, time: Date.now() });
-    if (persist) void updateApp(app.id, { problem, sandbox: undefined }, { when: (saved) => saved.hash === app.hash });
-    onError(problem, "mismatch");
-    visibility.failed();
-  };
-
-  const handleBootError = async (data: BootErrorData) => {
-    installed?.();
-    bootGen++;
-    // A stale boot page's refusal never gets here: the frame opens it once more (staleBootPage).
-    let moved = false;
-    const code = data.code;
-    // Gone from its host, or below the floor its publisher's DID document sets now (keepFloor): its newest build.
-    // One that doesn't move shows AppView's TooOld, whose Update asks again.
-    if (code === "gone" || code === "below-floor") {
-      // Off the boot page first: the relaunch on the new build sets the same URL, which wouldn't load it again.
-      frame.clear("about:blank");
-      moved = await moveOn();
-    }
-    if (disposed) return;
-    // Moved: no error, the frame stays on its loading state and boots the new build (a shell that relaunches on the
-    // change, like AppView, may get there first and dispose this).
-    const next = moved ? await getApp(app.id) : undefined;
-    if (disposed) return;
-    if (next) {
-      app = next;
-      hash = next.hash;
-      boot();
-      return;
-    }
-    // Only text: whatever else a message carries never reaches the page as it is.
-    let problem = data.message || "Unknown error";
-    // An app read from its URL that couldn't be read (no code: the boot page's fail) and that this device has no copy
-    // of yet: say so plainly, offline above all.
-    if (app.bundleUrl && code === undefined) {
-      const host = new URL(app.bundleUrl).host;
-      problem = navigator.onLine
-        ? `${app.name} loads from ${host}, which can't be read right now. Try again in a moment. (${problem})`
-        : `You're offline. ${app.name} loads from ${host}, and opens offline only once it has run on this device.`;
-    }
-    pushLog(app.id, { level: "error", text: problem, time: Date.now() });
-    // App info shows what's kept: for an app that can no longer open, the words the person gets, not the check's.
-    const shownProblem = noLongerOpens(code) ? `${app.name} can no longer open.` : code === "below-floor" ? `This version of ${app.name} is too old to open.` : problem;
-    if (persist) void updateApp(app.id, { problem: shownProblem, sandbox: undefined }, { when: (saved) => saved.hash === app.hash });
-    onError(problem, code);
-    visibility.failed();
-  };
-
   /**
    * When the person last clicked or typed in this app, as the shell sees it, a few times a second, for an app that may
    * sign in. A sign-in's redirect may come later than the click's few seconds: the host's start is a round trip, and its
@@ -786,7 +523,8 @@ export function launch(
       if (request?.wantsFile) void wantsFile();
       try {
         await started();
-      } catch {
+      } catch (e) {
+        if (!disposed) reply(told(e));
         return;
       }
     }
@@ -798,7 +536,7 @@ export function launch(
       const shares = (msg.type === "alto:share-sheet" && !msg.actor) || msg.type === "alto:share-file";
       const actor = shares ? await moveIn() : undefined;
       if (!actor) {
-        const said = await cloudRequest(app, liveFile, msg, gate, embed, currentApp, onOpenFile, watches.agents, looked, press, picture);
+        const said = await cloudRequest(app, liveFile, msg, gate, embed, currentApp, onOpenFile, watches.agents, looked, press, picture, event.source ? { frame: event.source as Window, origin: event.origin, reloadUnlessSecretGoes: () => reloadUnlessSecretGoes(iframe) } : undefined);
         if (msg.type !== "alto:hello") return said;
         const file = said.grain as Record<string, unknown> | undefined;
         const kept = file && (await keptCopy?.());
@@ -848,8 +586,8 @@ export function launch(
       serveBackend(port, {
         current: async () => backendApp(await currentApp()),
         // The app's server made a model call the cloud refused: ask, or offer Settings or a higher limit.
-        onAiRefused: async (refused) => {
-          if (picture || !(await shownYet())) return;
+        onAiRefused: onlyShows ? undefined : async (refused) => {
+          if (!(await shownYet())) return;
           const a = await currentApp();
           // The account has no yes for it (a Reset on another device, say): read it again, then ask.
           if (refused === "ask") void refreshAccountGrants().then(() => requestPermission(a, "ai"));
@@ -860,8 +598,8 @@ export function launch(
         onAccess: access.answered,
         // The app asked to change who a file is shared with: the Share sheet opens for the person instead, through
         // alto.share()'s own gate (the person's click in this frame, one of this app's files), never around it.
-        onShareCall: (liveWorker) => {
-          if (picture || !clickedIn(iframe)) {
+        onShareCall: onlyShows ? undefined : (liveWorker) => {
+          if (!clickedIn(iframe)) {
             pushLog(app.id, { level: "warn", text: `The Share sheet didn't open: ${NEEDS_SHARE_GESTURE}`, time: Date.now() });
             return;
           }
@@ -893,12 +631,11 @@ export function launch(
 
   const onMessage = async (type: string, data: Record<string, unknown>, event: MessageEvent, post: FramePost): Promise<void> => {
     if (awaited && !BEFORE_KNOWN.has(type) && !(await awaited)) return;
-    if (picture && !drawsWith(type, data, event.ports, post)) return;
+    if (type === "alto:focus" || (type === "alto:pressed" && (viewer || data.key))) keyboardIn(iframe, event);
+    if (onlyShows && !drawsWith(type, data, event.ports, post, picture)) return;
     presses.hear(event);
     post = visibility.track(data.id, post);
     if (type === "alto:pressed") maySwap = true;
-    // Alto's agent on each page says it before anything of the app's runs.
-    if (type === "alto:hello" && data.preflight === true) (capabilities.newPage(), offers?.newPage());
     if (sdkRequest(type)) return answerSdk(event, post);
     switch (type) {
       case "alto:content":
@@ -953,7 +690,7 @@ export function launch(
       case "alto:gone":
         // From the app's page: a file of its build is gone. An app may say it falsely; it could already ask
         // for its newest build (alto:check-update), which is all this does.
-        void moveOn();
+        void opening.moveOn();
         break;
       case "alto:log": {
         const entry = logFromMessage(data as Parameters<typeof logFromMessage>[0]);
@@ -974,7 +711,9 @@ export function launch(
           onLocation?.(data.path, {
             push: data.push === true,
             state: data.state ?? null,
-            owned: typeof data.owned === "boolean" ? data.owned : undefined,
+            owned: data.owned,
+            loaded: data.loaded,
+            returned: Number.isFinite(data.returned) ? (data.returned as number) : undefined,
             leaving: data.leaving === true,
             by: Number.isSafeInteger(data.by) ? (data.by as number) : undefined,
             from: Array.isArray(data.from) && data.from.length === 2 && data.from.every(Number.isFinite) ? (data.from as [number, number]) : undefined,
@@ -1024,7 +763,7 @@ export function launch(
         return front || app.bundleId === OWN_ASSISTANT ? watches.offered(app, data, presses.settled().then(() => presses.latest()), "begin" in data ? presses.forTurn() : undefined) : offers?.hear(data);
       case "alto:experimental-hosts":
         if (embed || app.remote) return post({ type, line: data.line, closed: { code: "forbidden", message: READ_ONLY }, ended: true });
-        return capabilities.hosts(data, post, presses.settled().then(() => presses.latest()));
+        return capabilities.hosts(data, post);
       case "alto:connections":
         return capabilities.connections(data, event, post);
       case "alto:permission":
@@ -1046,8 +785,10 @@ export function launch(
         visibility.report(data.error);
         break;
       case "alto:perf-report":
-        // The page's slow frames and web vitals, filed under this frame's app, as its errors.
-        fileAppPerfReport(app, (data as { report?: unknown }).report);
+        // The page's slow frames and web vitals, filed under this frame's app, as its errors. Not a picture's frame held
+        // up outside its page: an app's pictures start together on one thread, and each tells of the same wait.
+        const { report } = data as { report?: { outside?: unknown } | null };
+        if (!picture || !report?.outside) fileAppPerfReport(app, report);
         break;
       case "alto:embed":
       case "alto:embed-end":
@@ -1178,37 +919,21 @@ export function launch(
       }
     }
   };
-  const handlers: SandboxFrameOptions = {
+  const opening = frameBoot(iframe, app, {
+    startPath, persist, picture, viewer, liveFile, early,
+    signal: abort.signal, visibility, clearBadge, resetPorts: ports.reset, saveApp,
+    onApp: (next) => (app = next), onIdentity, onError,
+  }, {
     // The shell's theme: a choice is the frame's; System, the device's, as the shell's color scheme takes "system".
     colorScheme: theme(),
-    onBootReady: () => {
-      stopSilent?.();
-      const gen = ++bootGen;
-      void answerReady(gen);
-    },
-    onNeedBundle: (post) => {
-      path = "boot-transfer";
-      // Copy, so the stored bundle is not detached by the transfer.
-      const bundle = app.bundle.slice(0);
-      post({ type: "alto:load", bundle, ...keyed(), path: startPath, trust: sandboxTrust(app) }, [bundle]);
-    },
-    onBootLoaded: handleBootLoaded,
-    onBootError: (data) => void handleBootError(data),
-    onEmpty: () => {
-      // The direct URL found nothing stored; boot the long way (boot hides the empty page again if it showed).
-      if (keeps) void updateApp(app.id, { sandbox: undefined });
-      boot();
-    },
-    onStuck: (error, reason) => {
-      fileShellError(reason === "missing" ? "not-kept" : `not-opened/${reason}`, "An app was started again and again, and didn't open");
-      void handleBootError(error);
-    },
     onDocumentLoad: () => {
       embeds?.reset();
       // Another page of the app's: what the last one said of itself is over, and this one says its own.
       visibility.documentLoaded();
     },
     onAppLoad: visibility.loaded,
+    // The page before is gone, whether the next is the app's or not (onPageLeft).
+    onPageLeft: () => (capabilities.newPage(), offers?.newPage()),
     ...(picture && { flags: PICTURE_FLAGS }),
     refuseOpen: () => {
       if (picture) return NOT_IN_PICTURE;
@@ -1235,8 +960,8 @@ export function launch(
     },
     // What still waits for a press as the frame goes ends with it.
     onMessage: (type, data, event, post) => void onMessage(type, data, event, post).catch((e: unknown) => disposed || Promise.reject(e)),
-  };
-  const frame = early?.frame ?? createSandboxFrame(iframe, handlers);
+  });
+  const { frame } = opening;
   // A frame booted early started on "system".
   frame.setColorScheme(theme());
   // Explore hears whose info is open beside it.
@@ -1247,111 +972,13 @@ export function launch(
   const offShown = isExploreApp(app.bundleId) && !embed ? onStoreShown(tellShown) : undefined;
   const offTheme = onThemeChanged(() => frame.setColorScheme(theme()));
 
-  /** True on a direct open. Otherwise the boot page reports when the copy is ready. */
-  const open = (placed: InstalledApp, initialBootUrl?: string, initialKey?: string) => {
-    if (disposed) return;
-    app = placed;
-    bootKey = initialKey;
-    if (NO_APP_HOST) return void handleBootError({ code: "unavailable", message: NO_APP_HOST });
-    origin = sandboxOrigin(runsOn(app));
-    const sameOrigin = frame.origin === origin;
-    frame.setOrigin(origin);
-    const known = app.sandbox;
-    const fresh = !!app.remote || canOpenCached(app.bundleId, app.trust?.identity);
-    if (!fresh && app.trust?.identity && !navigator.onLine) {
-      void handleBootError({ code: "publisher-unavailable", message: PUBLISHER_REQUIRED });
-      return;
-    }
-    if (!app.remote) {
-      const warmActors = !startPath?.includes("alto-actor=")
-        ? liveFile?.actor
-          ? [liveFile.actor]
-          : (liveFile?.actors ?? [])
-        : [];
-      warmBackend(backendApp(app), warmActors);
-    }
-    if (
-      fresh &&
-      known?.bundleHash &&
-      known.origin === origin &&
-      known.hash === app.hash &&
-      // A checked copy of another build than the record's: the boot checks it, and moves the record whole.
-      (!app.bundleHash || known.bundleHash === app.bundleHash) &&
-      isPrivateOrigin(origin, runsOn(app))
-    ) {
-      early?.attach(handlers, false);
-      path = "direct";
-      // The service worker opens the page only if it serves the build the boot page last checked (quickOpen), and
-      // answers a page the bundle doesn't hold with its primary document, as the boot page's landing. No salt here: the
-      // service worker serves the app the boot page bound this origin to, and the app never sees it.
-      frame.openDirect(directOpenUrl(origin, known.bundleHash, startPath ?? known.primaryPath, app.trust?.identity?.keys));
-      observe(app.trust, known.hash);
-      if (app.followsUrl && app.bundleUrl && persist) {
-        // Offline-first stale-while-revalidate: open immediately from cache, then check the URL's head in the background
-        // so a newer build is picked up on the next open.
-        const id = app.id;
-        void checkHostedHead(app.bundleUrl, { did: app.bundleId, rangeHash: known.hash }, { signal: abort.signal }).then((res) => {
-          if (!disposed && res.status === "changed") void updateApp(id, { sandbox: undefined });
-        });
-      }
-      return true;
-    }
-    if (!early?.attach(handlers, sameOrigin)) boot(false, initialBootUrl);
-  };
-  const startPlaced = async ({ app: placed, url, key, origin }: Awaited<ReturnType<typeof bootTarget<InstalledApp>>>) => {
-    const build = placed.bundleHash ?? placed.hash;
-    if (disposed) return;
-    if (!keeps || placed.remote || placed.sandbox || !build || !isPrivateOrigin(origin, runsOn(placed))) return void open(placed, url, key);
-    const lock = `alto:install:${JSON.stringify([origin, placed.id, placed.bundleId, build])}`;
-    const wait = new AbortController();
-    const stop = () => wait.abort();
-    abort.signal.addEventListener("abort", stop, { once: true });
-    const stopWaiting = watchBoot(120_000, stop);
-    let started = false;
-    try {
-      await firstCopy(lock, wait.signal, async () => {
-        if (wait.signal.aborted) return;
-        stopSilent = watchBoot(READY_TIMEOUT_MS, () => {
-          stop();
-          if (!started || disposed) return;
-          frame.clear("about:blank");
-          void handleBootError({ code: "unavailable", message: "The app's boot page didn't answer. Open it again." });
-        });
-        const done = new Promise<void>((resolve) => {
-          installed = resolve;
-          wait.signal.addEventListener("abort", () => resolve(), { once: true });
-        });
-        const saved = await Promise.race([getApp(placed.id).catch(() => undefined), done]);
-        if (wait.signal.aborted || disposed) return;
-        started = true;
-        // Reuse only the persisted copy and trust for the same build. The usual direct-open checks still decide.
-        const same = saved?.sandbox && saved.bundleId === placed.bundleId && saved.hash === placed.hash && saved.bundleHash === placed.bundleHash && runsOn(saved) === runsOn(placed);
-        const current = same ? { ...placed, sandbox: saved.sandbox, trust: saved.trust } : placed;
-        if (!open(current, url, key)) await done;
-      });
-    } catch (error) {
-      if (!wait.signal.aborted) throw error;
-    } finally {
-      installed = undefined;
-      stopSilent?.();
-      stopWaiting();
-      abort.signal.removeEventListener("abort", stop);
-    }
-    if (!started && !disposed) onError("The app didn't finish installing. Open it again.");
-  };
-  // Placed first, as every boot of an installed app is (bootTarget): after the cut, an app on an old label
-  // opens on its new origin. An app this Alto is moving to another DID opens once that's done, as it then is
-  // (afterMove).
-  void import("../../apps/moves/did-moves")
-    .then(({ afterMove }) => afterMove(app, getApp))
-    .then((current) => bootTarget(current))
-    .then(startPlaced)
-    .catch((error: unknown) => !disposed && onError(error instanceof Error ? error.message : String(error)));
+  opening.start();
 
   if (persist) noteOpen(app.id, abort.signal);
   const unmark = markRunning(app.id);
-  const offKeyboard = untouched ? leavesKeyboard(iframe) : undefined;
+  const offKeyboard = untouched || viewer ? leavesKeyboard(iframe) : undefined;
   const untrack = trackFrame(app.id, iframe);
+  const unshown = frameShows(iframe, onlyShows);
   const quiet = () => {
     ports.stopCalls();
     frame.dispose();
@@ -1365,9 +992,10 @@ export function launch(
     offSignIn();
     unseen(new CloudError("closed", "The app closed before it showed."));
     untrack();
+    unshown();
     abort.abort();
     stopMove?.();
-    stopChecking?.();
+    opening.dispose();
     unmark();
     offKeyboard?.();
     offApps();

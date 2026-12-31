@@ -11,7 +11,8 @@
 // - the trust this page keeps for its copy (TrustStore), sent with every open, and kept from an answer only as this
 //   page's own read of the DID confirms it (confirmTrust, AUI-888); the DID read again while the app runs (watchKeys)
 // - the boot page's messages taken only from the boot page (BOOT_STATES)
-// - the frame shown at the page's first paint, once its alto.delayShow() holds are released
+// - the frame shown at the page's first paint, or in a frame out of sight once it has something to show or its load is
+//   done (alto:unseen), and once its alto.delayShow() holds are released
 //
 // The addresses it contacts, for a page's Content-Security-Policy (docs/08-embedding/01-embed-options.md):
 //   frame-src     the sandbox: https://*.apps.auiusercontent.com, or the page's own `sandbox`
@@ -39,12 +40,14 @@
 //   host -> boot  alto:loaded:reply         the boot page waits for it (up to a second), then navigates to the app
 //   app  -> host  alto:painted, alto:hold { hold }, alto:release { hold }   FCP and alto.delayShow() holds before onPainted
 //   app  -> host  alto:location { path }, alto:restart (it opens again where it was)
+//   host -> app   alto:unseen { load }   the frame is out of sight till onPainted, where a browser may report no paint:
+//                 the page says alto:painted once it has text or an image, and with `load` at its load, whatever it has
 //   app  -> host  anything else: onMessage
 import { asTrust, canOpenCached, PUBLISHER_REQUIRED, parseDid, type Trust } from "../../app-bundle/src/swbn/identity.ts";
-import { browserTrustStore, checkPage, checkSalt, copyId, copyOf, eraseCopy, keepTrust, preconnectSandbox, readTrust, EmbedError, type TrustStore } from "./copies.ts";
+import { browserTrustStore, checkPage, checkSalt, copyId, copyOf, eraseCopy, frameSource, keepTrust, preconnectSandbox, readTrust, EmbedError, type TrustStore } from "./copies.ts";
 import { dropEmbedRecord, EMBED_CACHE_PREFIX, manifestKept, readEmbedCache, readEmbedKey, writeEmbedRecord, type EmbedCacheEntry } from "./embed-cache.ts";
 import { bytesHash, isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../app-bundle/src/swbn/integrity.ts";
-import { verifyHead } from "../../app-bundle/src/swbn/range.ts";
+import { checkAllFiles, truncated, verifyHead } from "../../app-bundle/src/swbn/range.ts";
 import { sha256Hex, sha512Hex } from "../../app-bundle/src/swbn/digest.ts";
 import { checkUpdateUrl } from "../../app-bundle/src/swbn/updates.ts";
 import { readBundleAt, type BundleAt } from "./read-hosted.ts";
@@ -52,7 +55,9 @@ import { type Release } from "../../app-bundle/src/swbn/release.ts";
 import { readBundleMeta } from "./bundle-meta.ts";
 import { BASE_FRAME_ALLOW, frameAllow, readManifest, type FramePermission } from "../../app-bundle/src/swbn/manifest.ts";
 import { type ColorSchemePreference } from "./color-scheme.ts";
-import { checkHostedHead, watchKeys, createSandboxFrame, confirmTrust, directOpenUrl, READY_TIMEOUT_MS, watchBoot } from "./sandbox-frame.ts";
+import { checkHostedHead, watchKeys, createSandboxFrame, confirmTrust, directOpenUrl, READY_TIMEOUT_MS, watchBoot, type SandboxFrameOptions } from "./sandbox-frame.ts";
+import { SEALED_FLAGS } from "../../../workers/sandbox/src/config.ts";
+import { claimSealed, eraseSealed, expireWithdrawn, publisherOf, unlisted } from "./sealed.ts";
 
 export { EmbedError, type TrustStore } from "./copies.ts";
 
@@ -107,6 +112,8 @@ export interface LoadOptions {
   trustStore?: TrustStore;
   /** The sandbox origin template, with `{key}` for the app's label (EmbedOptions.sandbox). */
   sandbox?: string;
+  /** The app reaches no server, or doesn't open (EmbedOptions.unstable_network). */
+  unstable_network?: "none";
   /** This page's salt (keepSalt): the app runs on its salted origin. Not for an app from a URL. */
   salt?: string;
   /** Light or dark for the app's page (the frame's CSS color-scheme). Default "system". */
@@ -129,21 +136,23 @@ export interface LoadOptions {
   onMessage?: (type: string, data: Record<string, unknown>, event: MessageEvent, post: Post) => void;
   /** The bundle checked out; the frame is booting it. Once per app and origin. */
   onReady?: (app: EmbeddedApp) => void;
-  /** The app's page is ready to show: painted, with its alto.delayShow() holds released. */
+  /** The app's page is ready to show: painted (or loaded, in a frame you hide), with its alto.delayShow() holds released. */
   onPainted?: (app: EmbeddedApp) => void;
   onError?: (error: EmbedError) => void;
   /** The app's page moved (its alto:location). */
   onLocation?: (path: string) => void;
   /**
-   * The app's page went: the loader pointed the frame elsewhere (booted it again, cleared it). What this page held for
-   * it (its ports) can end.
+   * The app's page went: the loader pointed the frame elsewhere (booted it again, cleared it), or the page gave way
+   * by itself, to its next page or to a document that is no page of the app's. What this page held for it (its ports)
+   * can end.
    */
   onUnload?: () => void;
   /**
-   * Opens a link the app asks for (alto.openExternal): true when it opened. Default: an https page off this page's
-   * origin, with no name or password in front of its host, as a new top-level page.
+   * Open a link (alto.openExternal) at once and return whether it opened. To pass it up, return a promise of
+   * { error, message } on refusal or nothing on success. Default: an https page off this page's origin, with
+   * no name or password in front of its host, as a new top-level page.
    */
-  openExternal?: (url: unknown) => boolean;
+  openExternal?: SandboxFrameOptions["openExternal"];
 }
 
 export interface LoadedApp {
@@ -188,33 +197,49 @@ export interface LoadedBundle {
 
 /**
  * Fetches a bundle and checks it as far as the host can. Signed: a valid
- * head, every signature valid, a DID the sandbox runs; the
- * sandbox checks it again, fully (keys for did:web/did:plc, the label,
+ * head, every signature valid, a DID the sandbox runs, and from a URL
+ * every file as the head names it, so a cut or damaged download is never
+ * the app; the sandbox checks it again, fully (keys for did:web/did:plc, the label,
  * downgrades), before it runs. Unsigned: a .wbn from this page's own
  * origin, whose URL becomes its identity; the sandbox checks that too.
+ * An answer that isn't the bundle is asked for once more, past the
+ * browser's cache, which may have kept it.
  */
 export async function loadBundle(src: string | URL | ArrayBuffer | Uint8Array, signal?: AbortSignal, fetcher: typeof fetch = fetch): Promise<LoadedBundle> {
-  let bytes: ArrayBuffer;
-  let url: string | undefined;
-  if (typeof src === "string" || src instanceof URL) {
-    url = new URL(src, location.href).href;
-    const failed = (why: string) => new EmbedError("fetch-failed", `Could not load ${url}: ${why}`);
+  if (typeof src !== "string" && !(src instanceof URL)) return checkWhole(src instanceof Uint8Array ? (new Uint8Array(src).buffer as ArrayBuffer) : src.slice(0));
+  const url = new URL(src, location.href).href;
+  const failed = (why: string) => new EmbedError("fetch-failed", `Could not load ${url}: ${why}`);
+  const read = async (init?: RequestInit): Promise<LoadedBundle | { bad: unknown }> => {
     const offline = () => (navigator.onLine === false ? "this device has no network" : undefined);
     const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
-    const res = await fetcher(url, { signal, credentials: "omit" }).catch((e: unknown) => {
+    const res = await fetcher(url, { signal, credentials: "omit", ...init }).catch((e: unknown) => {
       if (signal?.aborted) throw e;
       // A fetch that got no answer is a TypeError in every browser; a fetcher of the page's own may say more itself.
       throw failed(e instanceof TypeError ? `${offline() ?? "no answer came that this page may read (the network, its host, or its CORS headers)"} (${e.message}).` : messageOf(e));
     });
     if (!res.ok) throw failed(`${res.status} ${res.statusText}`);
-    bytes = await res.arrayBuffer().catch((e: unknown) => {
-      if (signal?.aborted) throw e;
-      throw failed(`the download broke off${offline() ? `, and ${offline()}` : ""} (${messageOf(e)}).`);
-    });
-    if (!bytes.byteLength) throw failed("the answer was empty.");
-  } else {
-    bytes = src instanceof Uint8Array ? (new Uint8Array(src).buffer as ArrayBuffer) : src.slice(0);
-  }
+    try {
+      const bytes = await res.arrayBuffer().catch((e: unknown) => {
+        throw signal?.aborted ? e : failed(`the download broke off${offline() ? `, and ${offline()}` : ""} (${messageOf(e)}).`);
+      });
+      if (!bytes.byteLength) throw failed("the answer was empty.");
+      return await checkWhole(bytes, { url, failed });
+    } catch (e) {
+      // What it is, and not how it came, is the same the next time.
+      if (signal?.aborted || (e instanceof EmbedError && (e.code === "unsigned" || e.code === "bad-identity"))) throw e;
+      return { bad: e };
+    }
+  };
+  const first = await read();
+  if (!("bad" in first)) return first;
+  const again = await read({ cache: "reload" });
+  if ("bad" in again) throw again.bad;
+  return again;
+}
+
+/** A bundle's bytes, checked as loadBundle says. `from`: where they were read, with how to say that they came wrong. */
+async function checkWhole(bytes: ArrayBuffer, from?: { url: string; failed: (why: string) => EmbedError }): Promise<LoadedBundle> {
+  const url = from?.url;
   const view = new Uint8Array(bytes);
   const hash = await sha256Hex(bytes);
   if (!isSigned(view)) {
@@ -231,7 +256,13 @@ export async function loadBundle(src: string | URL | ArrayBuffer | Uint8Array, s
     signed = parseSignedBundle(view);
     await verifySignatures(signed);
   } catch (e) {
+    if (from && truncated(e)) throw from.failed(`the download was cut (${bytes.byteLength} bytes).`);
     throw new EmbedError("bad-signature", `The bundle's signature does not check out: ${(e as Error).message}`);
+  }
+  if (from) {
+    await checkAllFiles({ read: async (start, end) => view.subarray(start, end) }, { signed, base: signed.app.base }).catch((e: unknown) => {
+      throw from.failed(`the download was cut or damaged (${bytes.byteLength} bytes): ${e instanceof Error ? e.message : String(e)}`);
+    });
   }
   if (!parseDid(signed.did)) {
     throw new EmbedError("bad-identity", `"${signed.did}" is not a DID Alto runs (did:key, did:web, did:plc).`);
@@ -461,6 +492,33 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   let copy: { id: string; salt?: string } | undefined;
   const pinned = isUrl(src) ? src : undefined;
   const wantDid = "did" in src ? src.did : undefined;
+  const sealed = options.unstable_network === "none";
+  /** The sealed address this embed has, for as long as its frame may show the app. */
+  let claim: Promise<{ label: string; free: () => void }> | undefined;
+  /** The label of the app it is for. */
+  let claimedFor: string | undefined;
+  const unclaim = () => void claim?.then(({ free }) => free(), () => {});
+  const sealedAs = (label: string) => {
+    if (claimedFor !== label) {
+      // The URL serves another app by now: it gets an address of its own, and the one before is free once its page is gone.
+      // Nothing here opens the old app after that: another embed may have its address, and the new one may get none.
+      if (claim) {
+        bundle = undefined;
+        copy = undefined;
+        stopChecking?.();
+        stopSilent?.();
+        frame.clear("about:blank");
+        unload();
+        unclaim();
+      }
+      claimedFor = label;
+      claim = claimSealed(label);
+    }
+    return claim!.then((c) => c.label);
+  };
+  /** The app's DID document, for the boot page a sealed embed has open: read anew for each (openInBoot). */
+  let publisher: Awaited<ReturnType<typeof publisherOf>>;
+  const published = () => (publisher ? { publisher } : {});
   let cacheKey: string | undefined;
   let checkedSalt: string | undefined;
 
@@ -498,7 +556,9 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
     if (!destroyed) options.onUnload?.();
   };
 
-  const allowFor = (permissions?: FramePermission[]) => {
+  // A browser's own voice service hears a sealed app's microphone and sends it on.
+  const allowFor = (permissions?: FramePermission[]) => (sealed ? allowOf(permissions).split(";").filter((f) => !/microphone|speech/i.test(f)).join(";") : allowOf(permissions));
+  const allowOf = (permissions?: FramePermission[]) => {
     if (typeof options.allow === "string") return options.allow;
     if (options.allow) return options.allow(permissions);
     const extra = frameAllow(permissions, () => false);
@@ -538,15 +598,25 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   const bootTries = Math.max(1, options.bootTries ?? 1);
   let tries = 1;
   let bootOpen = false;
+  /** This page's own Content-Security-Policy blocked the frame: said once, at once, and nothing is waited for. */
+  let blocked = false;
+  const onBlocked = (e: SecurityPolicyViolationEvent) => {
+    if (blocked || destroyed || e.disposition !== "enforce" || !/^(?:frame|child|default)-src/.test(e.effectiveDirective)) return;
+    if (!frame.origin || !URL.canParse(e.blockedURI) || new URL(e.blockedURI).origin !== frame.origin) return;
+    blocked = true;
+    fail(new EmbedError("no-sandbox", `This page's Content-Security-Policy doesn't let it frame the app. Add ${frameSource(options.sandbox)} to its frame-src.`));
+  };
+  document.addEventListener("securitypolicyviolation", onBlocked);
   const armSilent = (origin: string) => {
     stopSilent?.();
+    if (blocked) return;
     // A sandbox that refuses to be framed (frame-ancestors) or is down never says so.
     stopSilent = watchBoot(timeoutMs, () => {
       if (destroyed) return;
       if (bootOpen && tries < bootTries && bootUrl) {
         tries++;
         unload();
-        frame.openBoot(bootUrl, { allow: (loadedAllow = allowFor(bundle?.permissions ?? bootPermissions)) });
+        openBoot(bootUrl, bundle?.permissions ?? bootPermissions);
         return armSilent(origin);
       }
       fail(new EmbedError("no-sandbox", `The sandbox at ${origin} did not answer${tries > 1 ? ` (${tries} tries)` : ""}. Check that it is reachable and lets ${location.origin} frame it.`));
@@ -554,8 +624,12 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   };
   /** The allow the frame's last load took: a browser reads it at navigation, so it holds until the next load. */
   let loadedAllow = "";
+  /** Counts boot pages: what was read for one is never sent to the next. */
+  let bootPages = 0;
   const openBoot = (url: string, permissions?: FramePermission[]) => {
     bootOpen = true;
+    bootPages++;
+    publisher = undefined;
     frame.openBoot(url, { allow: (loadedAllow = allowFor(permissions)) });
   };
   const openDirect = (url: string, permissions?: FramePermission[]) => {
@@ -590,6 +664,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
     stopChecking = watchKeys(trust, (next, revoked) => {
       void keepTrust(trustStore, trustOrigin, (trust = next));
       if (!revoked) return;
+      if (sealed) void expireWithdrawn(trustStore, trustOrigin, (signers) => signers.every((key) => next.identity!.signers.includes(key))).catch(() => {});
       recheckKeys = true;
       resetReveal();
       frame.clear("about:blank");
@@ -617,11 +692,28 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   const sendBundleNow = () => {
     if (!bundle || !("bytes" in bundle)) return;
     const bytes = bundle.bytes.slice(0);
-    if (bundle.signed) frame.post({ type: "alto:load", bundle: bytes, trust, ...keyed(), ...landing() }, [bytes]);
+    if (bundle.signed) frame.post({ type: "alto:load", bundle: bytes, trust, ...published(), ...keyed(), ...landing() }, [bytes]);
     else frame.post({ type: "alto:load-url", bundle: bytes, url: bundle.id, ...landing() }, [bytes]);
   };
 
-  const openInBoot = () => void trustReady().then(openInBootNow);
+  const openInBoot = async () => {
+    const page = bootPages;
+    await trustReady();
+    if (sealed && bundle?.signed) {
+      // The publisher's list as it is now: it may have dropped a key since the app opened. One that can't be read goes as
+      // that, and the sandbox then goes by the record it is sent, as it does where it reads the document itself.
+      const { id } = bundle;
+      const { origin } = frame;
+      const read = await publisherOf(id).catch(() => undefined);
+      if (read) await expireWithdrawn(trustStore, origin, unlisted(id, read)).catch(() => {});
+      // This page's record as it is kept now: another embed, or another tab, may have seen a key withdrawn meanwhile.
+      const kept = await readTrust(trustStore, origin);
+      if (destroyed || page !== bootPages) return;
+      publisher = read;
+      trust = kept;
+    }
+    openInBootNow();
+  };
   const openInBootNow = () => {
     if (!bundle) return;
     if ("remote" in bundle) {
@@ -630,7 +722,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
     }
     if ("bytes" in bundle) {
       // `bundleHash` pins the build: `hash` is only the label the copy keeps it under, which the app's code can write.
-      frame.post({ type: "alto:open", hash: bundle.hash, bundleHash: bundle.build, ...trusted(), ...keyed(), ...rechecked(), ...landing() });
+      frame.post({ type: "alto:open", hash: bundle.hash, bundleHash: bundle.build, ...trusted(), ...published(), ...keyed(), ...rechecked(), ...landing() });
       return;
     }
     // As Alto opens an app its host serves: pinned to the build this page read.
@@ -640,9 +732,11 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   const frame = createSandboxFrame(iframe, {
     colorScheme: options.colorScheme ?? "system",
     openExternal: options.openExternal,
+    // An address can carry anything the app puts in it.
+    ...(sealed && { flags: SEALED_FLAGS, refuseOpen: () => ({ error: "unavailable", message: "This site keeps this app to itself, so it can't open links." }) }),
     onBootReady: () => {
       stopSilent?.();
-      if (bundle) openInBoot();
+      if (bundle) void openInBoot();
       else if (earlyState) {
         earlyState.ready = true;
         // Start the publisher DID lookup while openBundle finishes streaming (the worker registers on alto:open/load).
@@ -650,6 +744,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       }
     },
     onNeedBundle: () => sendBundle(),
+    onPageLeft: unload,
     onBootLoaded: (data) => {
       landAt = undefined;
       recheckKeys = false;
@@ -696,7 +791,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
             if (online && navigator.onLine !== false) markUnread(new URL(from.url).origin, true);
             bundle = whole;
             // alto:open first: the copy the sandbox verified and stored on an earlier visit opens as it is.
-            openInBoot();
+            void openInBoot();
           })
           .catch((e) => {
             if (!abort.signal.aborted) fail(e);
@@ -750,6 +845,12 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
           if (typeof data.hold === "string" && holds.delete(data.hold)) settle();
           return;
         case "alto:location":
+          // The page's first word. Told that its frame is out of sight, where a browser may report no paint, it says itself
+          // when it can be shown: in a frame this page hides, at its load. In <AltoApp>'s, inert until it is shown, once it has
+          // something to show (there "Loading…" stands meanwhile), unless the frame has no layout to look for that in.
+          if (!shown && (iframe.inert || iframe.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) === false)) {
+            frame.post({ type: "alto:unseen", load: !iframe.inert || iframe.checkVisibility?.() === false });
+          }
           at = data.path;
           if (typeof data.path === "string" && data.path.startsWith("/")) options.onLocation?.(data.path);
           return;
@@ -798,6 +899,8 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       earlyState = undefined;
       const startEarly = async (did: string, permissions?: FramePermission[]) => {
         if (!reading || stale() || !matchesDid(did) || !parseDid(did) || earlyState?.did === did) return;
+        // A sealed one's address is claimed once the app is known for certain.
+        if (sealed) return;
         const early = await copyOf(did, options.sandbox, checkedSalt).catch(() => undefined);
         if (!reading || stale() || !early || earlyState?.did === did) return;
         earlyState = { origin: early.origin, did, key: early.key, permissions, ready: false };
@@ -813,7 +916,8 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       }
       if (stale()) return;
       // A late alto:ready opens whatever is in bundle. Keep the candidate private until its DID and origin are checked.
-      const candidate = await openBundle(src, abort.signal, fetcher, startEarly, cached, cacheKey).finally(() => {
+      if (sealed && isRemote(src)) throw new EmbedError("bad-url", "An app from a URL needs its server, so unstable_network can't be \"none\" for it.");
+      const candidate = await (sealed && !isRemote(src) ? loadBundle(isUrl(src) ? src.url : src.bytes, abort.signal, fetcher) : openBundle(src, abort.signal, fetcher, startEarly, cached, cacheKey)).finally(() => {
         reading = false;
       });
       if (stale()) return;
@@ -821,7 +925,9 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       if (pinned?.hash && "build" in candidate && candidate.build !== pinned.hash) throw new EmbedError("wrong-build", `This bundle is another build than ${pinned.hash.slice(0, 12)}….`);
       // Only a signed app takes the salt (takesSalt, which copyOf applies).
       const salt = checkedSalt;
-      const { origin, boot, key } = await copyOf(candidate.id, options.sandbox, salt);
+      const { origin, boot, key } = await copyOf(candidate.id, options.sandbox, salt, sealed ? sealedAs : undefined);
+      // Claimed as this embed went.
+      if (destroyed) unclaim();
       if (stale()) return;
       bundle = candidate;
       bootUrl = boot;
@@ -842,7 +948,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       if (reusedEarly) {
         if (early.ready) {
           stopSilent?.();
-          openInBoot();
+          void openInBoot();
         }
       } else {
         openBoot(boot, bundle.permissions);
@@ -864,10 +970,11 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
     checkedSalt = isRemote(src) ? undefined : checkSalt(options.salt);
     const srcUrl = pinned ? checkUpdateUrl(new URL(pinned.url, location.href).href) : undefined;
     const cachedUrl = typeof srcUrl === "object" ? srcUrl.href : undefined;
-    cacheKey = cachedUrl && pinned ? cacheKeyOf(cachedUrl, pinned) : undefined;
+    // A sealed one opens from its boot page alone, which looks at the browser first: nothing is kept for a direct open.
+    cacheKey = cachedUrl && pinned && !sealed ? cacheKeyOf(cachedUrl, pinned) : undefined;
     const cached = cacheKey ? readEmbedCache(cacheKey) : undefined;
     // A URL of one build opens directly only if that build is the one the sandbox stored.
-    if (cachedUrl && cached?.primaryPath && matchesDid(cached.did) && (!pinned?.hash || pinned.hash === cached.hash)) {
+    if (!sealed && cachedUrl && cached?.primaryPath && matchesDid(cached.did) && (!pinned?.hash || pinned.hash === cached.hash)) {
       const url = cachedUrl;
       // Offline-first direct open: launch immediately from the sandbox's verified local copy (0 network requests),
       // then check the bundle's 64 KiB head in the background so newer builds are picked up on the next open.
@@ -933,16 +1040,21 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       unload();
       frame.clear(null);
       loadedAllow = "";
-      await eraseCopy(copy.id, options.sandbox, copy.salt);
+      const { id, salt } = copy;
+      if (claim) await eraseSealed((await claim).label, !destroyed, (as) => eraseCopy(id, options.sandbox, salt, as));
+      else await eraseCopy(id, options.sandbox, salt);
     },
     destroy() {
       destroyed = true;
       stopChecking?.();
       stopSilent?.();
       clearTimeout(paintWait);
+      document.removeEventListener("securitypolicyviolation", onBlocked);
       abort.abort();
       frame.clear(null);
       frame.dispose();
+      // Only after frame.clear took the frame out of the page: the address is then nobody's, and free for the next.
+      unclaim();
       iframe.allow = ownAllow;
     },
   };

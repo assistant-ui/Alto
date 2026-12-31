@@ -108,9 +108,10 @@ const CHECK_READ = 16 * 1024 * 1024;
  * Reads every file of a bundle's head from `source` and checks each against its hash, and that nothing follows
  * but the bundle's length (as verifyBundle checks a whole one): what a store that never holds the bundle whole checks
  * before it keeps it (deploy.ts verifyDeployRange). Files close together are read in one
- * range; one bigger than CHECK_READ is hashed as a stream (DigestStream, in Workers).
+ * range; one bigger than CHECK_READ is hashed as a stream (DigestStream, in Workers), or whole where there is none (a page,
+ * which has the whole bundle in hand).
  */
-export async function checkAllFiles(source: RangeSource, head: RangeHead): Promise<void> {
+export async function checkAllFiles(source: RangeSource, head: Pick<RangeHead, "signed" | "base">): Promise<void> {
   const index = head.signed.app.index;
   const entries = [...index].sort((a, b) => a.offset - b.offset);
   const mismatch = (url: string) => new BundleRangeError(`${url} does not match the bundle's signed hashes.`, "mismatch");
@@ -125,7 +126,12 @@ export async function checkAllFiles(source: RangeSource, head: RangeHead): Promi
     const first = entries[i]!;
     if (first.length > CHECK_READ) {
       const Digest = (crypto as unknown as { DigestStream?: new (alg: string) => WritableStream<Uint8Array> & { digest: Promise<ArrayBuffer> } }).DigestStream;
-      if (!Digest) throw new BundleRangeError(`${first.url} is too big to check here.`);
+      if (!Digest) {
+        const whole = await source.read(head.base + first.offset, head.base + first.offset + first.length);
+        if (whole.length !== first.length || !equal(await sha256(whole), first.sha256)) throw mismatch(first.url);
+        i++;
+        continue;
+      }
       const digest = new Digest("SHA-256");
       const writer = digest.getWriter();
       for (let at = 0; at < first.length; at += CHECK_READ) {

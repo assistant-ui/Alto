@@ -77,7 +77,7 @@ The score lives in memory and starts over on reload. Use browser storage only fo
 
 ## Who will ship updates?
 
-**Decide before you send the first copy.** The ZIP saves your code, not the key that lets this browser update the app. To update from another computer too, [save the release key](../02-apps-and-files/06-send-an-app.md#update-from-another-computer).
+**Decide before you send the first copy.** The ZIP saves your code, not the key that lets this browser update the app. To update from another computer too, [save the release key](../02-apps-and-files/06-send-an-app.md#update-from-another-computer). A published page needs only your account: you can [update it from another browser](02-publish-an-app.md#update-the-page-from-another-browser).
 
 - **I’ll keep using this browser.** Keep the original draft. [Send the tally directly](../02-apps-and-files/06-send-an-app.md) or [publish a page](02-publish-an-app.md).
 - **We’ll release from a project folder.** [Move the code to your editor](../06-developer-tools/02-local-development.md#start-from-an-alto-draft) and [choose a signing key or domain](../06-developer-tools/03-distribute.md#choose-an-identity) for the first release. People who already installed the browser version would need to install a separate app.

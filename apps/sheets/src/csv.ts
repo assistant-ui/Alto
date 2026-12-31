@@ -1,6 +1,4 @@
-// Rows of text in and out of CSV (import and export) and tab-separated text (copy and paste, as Google Sheets and
-// Excel put a range on the clipboard). A field with the separator, a quote or a line break in it is in quotes, its
-// quotes doubled.
+import { literal, parseNumber } from "../shared/sheet";
 
 // A leading quote on the clipboard is literal unless the first unescaped quote after it ends the field.
 function isQuotedTsvField(text: string, start: number): boolean {
@@ -11,8 +9,8 @@ function isQuotedTsvField(text: string, start: number): boolean {
   return next === undefined || next === "\t" || next === "\r" || next === "\n";
 }
 
-/** The rows of `text`, separated by `separator`: "," for CSV, "\t" for what Google Sheets and Excel copy. */
-export function parseRows(text: string, separator: "," | "\t"): string[][] {
+/** The rows of `text`, separated by `separator`: "," or ";" for CSV, "\t" for what Google Sheets and Excel copy. */
+export function parseRows(text: string, separator: "," | ";" | "\t"): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -31,17 +29,17 @@ export function parseRows(text: string, separator: "," | "\t"): string[][] {
         i++;
         continue;
       }
-      if (separator === ",") {
+      if (separator !== "\t") {
         while (text[i + 1] === " " || text[i + 1] === "\t") i++;
         const next = text[i + 1];
-        if (next !== undefined && next !== "," && next !== "\r" && next !== "\n") {
+        if (next !== undefined && next !== separator && next !== "\r" && next !== "\n") {
           throw new Error(`CSV row ${quoted} has text after a closing quote. Add a comma or line break, or end the file at the quote.`);
         }
       }
       quoted = undefined;
       continue;
     }
-    if (ch === '"' && field === "" && (separator === "," || isQuotedTsvField(text, i))) {
+    if (ch === '"' && field === "" && (separator !== "\t" || isQuotedTsvField(text, i))) {
       quoted = rows.length + 1;
     } else if (ch === separator) {
       row.push(field);
@@ -60,28 +58,43 @@ export function parseRows(text: string, separator: "," | "\t"): string[][] {
     row.push(field);
     rows.push(row);
   }
-  if (separator === "," && quoted) throw new Error(`CSV row ${quoted} is missing a closing quote.`);
+  if (separator !== "\t" && quoted) throw new Error(`CSV row ${quoted} is missing a closing quote.`);
   return rows;
 }
 
-const FORMULA_LIKE = /^'*[=+\-@\t\r]/;
+/** OWASP's list (community.owasp.org/attacks/CSV_Injection). The last four are the full-width = + - and @. */
+const FORMULA_LIKE = /^'*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
 
 /** Protect formula-like text on copy and export. Numbers such as -5 bypass this helper. */
 export const asText = (text: string) => (FORMULA_LIKE.test(text) ? `'${text}` : text);
 
-/** A cell consumes one leading apostrophe, so double a literal one on paste and import. */
-export const asInput = (field: string) =>
-  field.startsWith("'") && !FORMULA_LIKE.test(field) ? `'${field}` : field;
+/** A number in an accounting format as Sheets spells it: " $ (1,234.50) " is -$1,234.50, " $ 5.00 " is $5.00. Undefined for other text. */
+function accounting(field: string): string | undefined {
+  const plain = field.trim().replace(/^(\$?)\s*\((.*)\)$/, "-$1$2").replace(/^(-?\$)\s+/, "$1");
+  return plain !== field.trim() && parseNumber(plain) !== undefined ? plain : undefined;
+}
 
-/** `rows` as text, separated by `separator`, a line each, CSV's way: "\r\n" between lines. */
-export function formatRows(rows: string[][], separator: "," | "\t"): string {
-  const quote = (field: string) =>
-    field.includes(separator) ||
-    /["\r\n]/.test(field) ||
-    (separator === "," && /^\s|\s$/.test(field))
-      ? `"${field.replaceAll('"', '""')}"`
-      : field;
-  return rows
-    .map((row) => (row.length === 1 && row[0] === "" ? '""' : row.map(quote).join(separator)))
-    .join(separator === "," ? "\r\n" : "\n");
+/** What a field that is pasted or imported puts in its cell. A cell consumes one leading apostrophe, so a literal one is doubled. */
+export const asInput = (field: string) =>
+  field.startsWith("'") && !FORMULA_LIKE.test(field) ? `'${field}` : (accounting(field) ?? field);
+
+/**
+ * What each field of a CSV file puts in its cell. Where the comma is the decimal sign, Excel separates fields with ";":
+ * a file is read so only when that gives every row the same columns and "," doesn't. Its fields with a comma stay text:
+ * 1,500 there is one and a half.
+ */
+export function inputsOf(csv: string): string[][] {
+  const even = (separator: "," | ";") => {
+    try {
+      const rows = parseRows(csv, separator);
+      const [first = 0, ...rest] = rows.map((row) => row.length).filter((n, i) => n > 1 || rows[i]![0]);
+      return first > 1 && rest.every((n) => n === first) ? rows : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const semicolons = even(",") ? undefined : even(";");
+  return semicolons
+    ? semicolons.map((row) => row.map((field) => (field.includes(",") && typeof literal(asInput(field)) === "number" ? `'${field}` : asInput(field))))
+    : parseRows(csv, ",").map((row) => row.map(asInput));
 }

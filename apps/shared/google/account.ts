@@ -3,8 +3,8 @@
 // this one code.
 //
 // The sign-in is the host's (Alto host-owned sign-in): the page asks liveWorker.oauth(app.client) where it stands and
-// signs in from there; Google sends the code to the host's /dbcr/<app DID>/callback, and the file's runtime redeems it,
-// keeps the tokens sealed in the file, and refreshes them. Here, env.alto.oauth(app.client).token() is all there is:
+// signs in from there; Google sends the code to the host's /dbcr/<app DID>/callback, and the host redeems it,
+// keeps the tokens itself, outside this backend, and refreshes them. Here, env.alto.oauth(app.client).token() is all there is:
 // a fresh access token, or none while the file isn't signed in. The client is the publisher's (its secrets
 // GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, `alto secrets`) or the one the file's owner gave the host; no id is
 // in the code.

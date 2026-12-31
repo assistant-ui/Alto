@@ -14,8 +14,10 @@ const csp = {
   "style-src": "'self' 'unsafe-inline'",
   "img-src": "'self' data: blob:",
   "font-src": "'self'",
-  "connect-src": "'self' data: https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*",
-  "frame-src": "'none'",
+  "connect-src":
+    "'self' data: https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*",
+  // The sandbox saves files through a same-origin frame so Firefox and WebKit keep Chat's requests open.
+  "frame-src": "'self'",
   "form-action": "'none'",
 };
 

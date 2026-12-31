@@ -30,21 +30,6 @@ export type Listed = {
   earlier?: true;
 };
 
-/** "Today", "Yesterday", or the day: how a list groups conversations. */
-export function dayOf(at: number): string {
-  const day = new Date(at).setHours(0, 0, 0, 0);
-  const today = new Date().setHours(0, 0, 0, 0);
-  if (day === today) return "Today";
-  if (day >= today - 90_000_000) return "Yesterday";
-  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-/** These by day, the newest first. */
-export function byDay<Chat extends { at: number }>(chats: Chat[]): [day: string, chats: Chat[]][] {
-  const days = new Map<string, Chat[]>();
-  for (const c of [...chats].sort((a, b) => b.at - a.at)) days.set(dayOf(c.at), [...(days.get(dayOf(c.at)) ?? []), c]);
-  return [...days];
-}
-
 /** What a message links to: `to` is a file's or an app's address in Alto, or the id of a conversation here. `icon`: an app's own, a data: address, and `color` the one it is known by. */
 export type Linked = { kind: "file" | "app" | "chat"; to: string; app?: { did: string; name: string; ext?: string }; icon?: string; color?: string };
 /** A picture (a data: address) or a text file, as it was attached, or something linked, with what the assistant may know of it as its text. */

@@ -28,6 +28,8 @@ declare module "cloudflare:workers" {
   }
   export interface FacetStub {
     fetch(request: Request): Promise<Response>;
+    /** The rows since the last word that count for the file's date. Undefined: not counted yet, which is not "none". */
+    __altoDatedSince(): Promise<number | undefined>;
     // RPC methods of the wrapped app class (wrap).
     [method: string]: any;
   }

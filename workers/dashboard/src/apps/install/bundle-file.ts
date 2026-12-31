@@ -21,22 +21,33 @@ function appFileName(app: Pick<AppSummary, "name" | "version" | "build">): strin
 /**
  * Saves the app's stored bundle, unchanged: the bundle its origin verified.
  * A did:key app keeps its DID and origin wherever it is installed next. Its author, about to hand it out, hears that only
- * its key can sign an update of it.
+ * its key can sign an update of it. A failure is said here, with the app's name: no caller says it again, and whoever
+ * waits for the end gets it either way.
  */
 export async function downloadApp(id: string): Promise<void> {
-  const app = await getApp(id);
-  if (!app) throw new Error(`No installed app with id ${id}`);
-  // An app its host serves: its bundle from there, checked.
-  const bytes = await appBytes(app);
-  const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = appFileName(app);
-  document.body.append(a);
-  a.click();
-  a.remove();
-  if (app.signedHere && canPublish(app)) say((await canSaveKey(app.signedHere)) ? "To update this app from another computer, save its release key, in its menu." : "Updates for this app can only come from this browser.");
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  let name = "the app";
+  let hint: string | undefined;
+  try {
+    const app = await getApp(id);
+    if (!app) throw new Error("It is no longer installed.");
+    name = app.name;
+    // An app its host serves: its bundle from there, checked.
+    const bytes = await appBytes(app);
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = appFileName(app);
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    hint = app.signedHere && canPublish(app) ? app.signedHere : undefined;
+  } catch (e) {
+    return say(`Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`, true);
+  }
+  // Saved by now: a key that can't be looked up is no failed download, and nothing is said of it.
+  const savable = hint ? await canSaveKey(hint).catch(() => undefined) : undefined;
+  if (savable !== undefined) say(savable ? "To update this app from another computer, save its release key, in its menu." : "Updates for this app can only come from this browser.");
 }
 
 /**

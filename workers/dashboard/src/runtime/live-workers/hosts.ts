@@ -9,6 +9,7 @@
 // through CloudSide). The others are backends the shell is signed in to;
 // they plug in with registerLiveWorkerHost.
 import type { LazyBundle } from "../../apps/install/cloud-bundles";
+import { noAnswer } from "../../platform/cloud/refusal";
 import { wholeCharacters } from "../../../../../packages/protocol/src/file-names.ts";
 import { CLOUD, CLOUD_NAME, parseLiveWorkerId, type LiveWorkerRef, type Role } from "../../../../../packages/protocol/src/live-workers.ts";
 import type { ErrorReport } from "../../../../../packages/protocol/src/error-reports";
@@ -60,7 +61,7 @@ export interface HostFile extends LiveWorkerEntry {
   app: AppRef;
   /** A share link of the user's own file works now (the cloud's GET /api/cloud/actors alone). */
   link?: true;
-  /** The user's own file: somebody gave it its name, not its app's title or Alto's number (the same route alone). */
+  /** Somebody gave the file its name, not its app's title or Alto's number (the same route alone). */
   named?: true;
 }
 
@@ -94,6 +95,12 @@ export interface LiveWorkerHostRequest {
   signal?: AbortSignal;
 }
 
+/**
+ * For whoever waits on a create: hears `true` right before the request that makes the file goes out, and `false` when it was refused
+ * for want of the app's build, which goes up first and may take any time. Throws where nobody waits any more: nothing is sent then.
+ */
+export type Sending = (now: boolean) => void;
+
 /** The app on the other end of the handle. */
 export interface HostedApp {
   did: string;
@@ -122,7 +129,7 @@ export interface LiveWorkerHost {
    * `home`: the user's home file of this app there, made the first time (POST /actors/<Class>?home). "if-free" (New):
    * a new file always, the home file only while there is none.
    */
-  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free" }): Promise<{ id: string }>;
+  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free"; sending?: Sending }): Promise<{ id: string }>;
   /** The user's LiveWorkers of this app there. It and `files` fail when the host doesn't answer in time, or `signal` gives up on it. */
   list(app: HostedApp, signal?: AbortSignal): Promise<LiveWorkerEntry[]>;
   /** The user's LiveWorkers there of every app, each with its app (GET /files). */
@@ -146,7 +153,7 @@ let defaultHost = CLOUD;
 
 /** Adds a host; returns its removal. */
 export function registerLiveWorkerHost(host: LiveWorkerHost): () => void {
-  if (!parseLiveWorkerId(`${host.id}-A-a`) || host.id === CLOUD) throw new Error(`"${host.id}" can't name a host.`);
+  if (!parseLiveWorkerId(`${host.id}-A-a`) || host.id === CLOUD) throw new Error(`${host.id} can't name a host.`);
   hosts.set(host.id, host);
   return () => {
     if (hosts.get(host.id) === host) hosts.delete(host.id);
@@ -198,7 +205,7 @@ export function setDefaultLiveWorkerHost(id: string | undefined): void {
 /** How the router reaches the Alto cloud for this app. */
 export interface CloudSide {
   /** The handle path under /api/cloud/app/v1, as the cloud worker reads it. */
-  fetch(path: string, init: { method: string; headers?: Headers; body?: ArrayBuffer; signal?: AbortSignal }): Promise<Response>;
+  fetch(path: string, init: { method: string; headers?: Headers; body?: ArrayBuffer; signal?: AbortSignal; sending?: Sending }): Promise<Response>;
   signedIn(): Promise<boolean>;
   /** Whether the app's manifest declares alto.actors. The cloud runs only those; an app without them has none there. */
   declared(): Promise<boolean>;
@@ -249,7 +256,7 @@ export async function listOnHosts(app: HostedApp, cloud: CloudSide, others: Live
     else missing.push(CLOUD);
   }
   const entries = [...remote, ...(await theirs).flat()];
-  return { entries: await withLinks(entries, cloud), missing };
+  return { entries, missing };
 }
 
 /** What an app hears when a host doesn't answer: which one is the shell's to know, and only its own pages say it. */
@@ -264,7 +271,7 @@ export async function routeLiveWorker(app: HostedApp, req: LiveWorkerHostRequest
   if (pathname === "/actors" && req.method === "GET") {
     const listed = await listOnHosts(app, cloud, liveWorkerHosts(), req.signal);
     // Which hosts are off is the shell's to know, not an app's.
-    return listed && "entries" in listed ? json({ actors: listed.entries }) : listed;
+    return listed && "entries" in listed ? json({ actors: await withLinks(listed.entries, cloud) }) : listed;
   }
 
   const create = /^\/actors\/([A-Z][A-Za-z0-9_]{0,63})$/.exec(pathname);
@@ -316,8 +323,10 @@ export async function createLiveWorker(
     folder,
     draft = false,
     exact = false,
+    named = false,
     once,
-  }: { home?: boolean | "if-free"; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; folder?: string; draft?: boolean; exact?: boolean; once?: string } = {},
+    sending,
+  }: { home?: boolean | "if-free"; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; folder?: string; draft?: boolean; exact?: boolean; named?: boolean; once?: string; sending?: Sending } = {},
 ): Promise<Response> {
   // `host`: one the user picked (the shell's New); else the default.
   const host = hosts.get(on ?? defaultHost);
@@ -325,24 +334,25 @@ export async function createLiveWorker(
   if (host) {
     let id: string;
     try {
-      ({ id } = await host.create(app, name, { home }));
+      ({ id } = await host.create(app, name, { home, sending }));
     } catch (e) {
       // A host's refusal ({ code, status }) or no answer at all.
       const { code, status } = e as { code?: unknown; status?: unknown };
       const message = e instanceof Error ? e.message : String(e);
       return typeof code === "string" && typeof status === "number" && status >= 400 && status < 600
         ? json({ error: code, message }, status)
-        : json({ error: "no-answer", message: `${host.id} didn't answer: ${message}` }, 503);
+        : json({ error: "no-answer", message: e instanceof TypeError ? noAnswer("once", host.id) : `${host.id} didn't answer: ${message}` }, 503);
     }
     return json({ id, name, role: "owner", host: host.id, ...(home === true && { home: true }), url: await cloud.link(id) }, 201);
   }
   // ?name=: what the new file is called (the name the user gave in New, else the app's; then " (2)", …),
   // ?folder=: where in their files (the cloud's Drive; the top when absent), and ?draft=1 for an unsaved draft.
-  // ?exact=1: a person typed the name, so a taken one is refused ("name-taken"), not numbered.
+  // ?exact=1: a person typed the name, so a taken one is refused ("name-taken"), not numbered. ?named=1: a person typed
+  // it earlier, so a taken one is numbered. Either way no app renames it (alto.setTitle).
   // A title kept on this device before Dec 29, 2026 may end in half an emoji.
   const label = wholeCharacters(title ?? app.name ?? "");
-  const q = [home === "if-free" ? "home=if-free" : home ? "home" : "", draft && !home ? "draft=1" : "", label ? `name=${encodeURIComponent(label)}` : "", label && exact ? "exact=1" : "", folder ? `folder=${encodeURIComponent(folder)}` : "", once ? `once=${once}` : ""].filter(Boolean).join("&");
-  const res = await cloud.fetch(`/actors/${name}${q ? `?${q}` : ""}`, { method: "POST", headers, signal });
+  const q = [home === "if-free" ? "home=if-free" : home ? "home" : "", draft && !home ? "draft=1" : "", label ? `name=${encodeURIComponent(label)}` : "", label && exact ? "exact=1" : "", label && named ? "named=1" : "", folder ? `folder=${encodeURIComponent(folder)}` : "", once ? `once=${once}` : ""].filter(Boolean).join("&");
+  const res = await cloud.fetch(`/actors/${name}${q ? `?${q}` : ""}`, { method: "POST", headers, signal, sending });
   if (!res.ok) return res;
   const made = (await res.json()) as { id: string; name: string; role: Role; home?: true };
   return json({ ...made, host: CLOUD, url: await cloud.link(made.id) }, res.status);

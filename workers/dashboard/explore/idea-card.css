@@ -1,0 +1,51 @@
+/* The piece beside the video, in the kit's tokens. Of the kit's page styles, which .explore-idea has as if it were a page, it is only a card here. */
+.ex-foot > .explore-idea {
+  display: grid;
+  height: auto;
+  overflow: visible;
+  background: none;
+  color-scheme: light;
+}
+[data-theme="dark"] .ex-foot > .explore-idea {
+  color-scheme: dark;
+}
+/* As high as the video beside it: the picture, one line, and the slider, whose ends say what its other words do. */
+.explore-idea > .widget.service-to-file {
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: none;
+  height: auto;
+  min-height: 256px;
+}
+.explore-idea .service-to-file-art {
+  order: -1;
+  margin: 8px 12px 0;
+}
+/* Without the room over and under what is on it. */
+.explore-idea .service-to-file-stage {
+  height: 26em;
+  font-size: min(100cqw / 52, 100cqh / 26);
+}
+.explore-idea .service-to-file-stage > * {
+  margin-top: -2em;
+}
+.explore-idea .service-to-file-cable {
+  height: 30em;
+}
+.explore-idea .service-to-file-words {
+  padding: 4px 20px 14px;
+}
+.explore-idea .service-to-file-words > :is(small, p),
+.explore-idea .service-to-file h2 > br {
+  display: none;
+}
+.explore-idea .service-to-file h2 {
+  margin: 0;
+  font-size: 19px;
+  letter-spacing: -0.4px;
+  line-height: 26px;
+}
+.explore-idea .service-to-file-slide {
+  height: 28px;
+  margin-top: 4px;
+}

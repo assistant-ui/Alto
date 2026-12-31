@@ -6,7 +6,7 @@ export const MARKS = ["bold", "italic", "underline", "strike", "code", "highligh
 export type Mark = (typeof MARKS)[number];
 export const BIT: Record<Mark, number> = { bold: 1, italic: 2, underline: 4, strike: 8, code: 16, highlight: 32 };
 
-import { COLORS, linkEnd, MAX_LINK, type Color } from "../shared/doc";
+import { COLORS, lineBreaks, linkEnd, MAX_LINK, type Color } from "./doc";
 
 /** The colors words can be written in, and stand on: a name each (doc.ts), which the page draws in its own light and dark (styles.css). */
 export { COLORS, type Color };
@@ -64,7 +64,7 @@ export const pageOf = (href: string | undefined): string | undefined => (href &&
 
 /** Somebody on the page, tagged in its words: "person:" and their id in this app. */
 const PERSON = /^person:[\w.:-]{1,128}$/;
-export const personOf = (href: string | undefined): string | undefined => (href && PERSON.test(href) ? href.slice(7) : undefined);
+const personOf = (href: string | undefined): string | undefined => (href && PERSON.test(href) ? href.slice(7) : undefined);
 
 /** A day in the words: "date:" and the day, as "date:2026-12-26". Its words say it as the one who wrote it writes days. */
 const DATE = /^date:(\d{4}-\d\d-\d\d)$/;
@@ -86,10 +86,10 @@ export const inAlto = (href: string | undefined): "file" | "app" | "chat" | unde
   return did ? (id ? "file" : "app") : /^\/chat\/./.test(url.pathname) ? "chat" : undefined;
 };
 
-/** A link a page may hold: http, https or mailto, with https put before a bare address; or one to another page, a person or a day. Undefined for anything else. */
+/** A link a page may hold: http, https or mailto, with https put before a bare address; or one to another page, a person or a day. Undefined for anything else, also for an address relative to where the words came from (./a.md, #top): a page is nowhere for it to lead from. */
 export function linkOf(typed: string): string | undefined {
   const text = typed.trim();
-  if (!text || /\s/.test(text)) return undefined;
+  if (!text || /\s|^\.{1,2}\/|^[/?#]/.test(text)) return undefined;
   if (PAGE.test(text) || isTag(text)) return text;
   const href = /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`;
   if (!/^(https?:\/\/|mailto:)[^\s]+$/i.test(href) || href.replace(/%2[89]/g, ")").length > MAX_LINK) return undefined;
@@ -99,18 +99,44 @@ export function linkOf(typed: string): string | undefined {
 
 // Markdown
 
-type Token = { t: "text"; s: string } | { t: "code"; s: string } | { t: "**"; open: boolean; close: boolean } | { t: "*"; open: boolean; close: boolean } | { t: "~~" } | { t: "==" } | { t: "color"; name?: Color } | { t: "bg"; name?: Color } | { t: "<u>" } | { t: "</u>" } | { t: "[" } | { t: "]("; href: string };
+/** Four or more of one sign in a row, in Markdown from outside: whether a space comes before them, whether one is on both sides, and whether they are text (fromMarkdown). */
+type Row = { signs: number; spaced: boolean; alone: boolean; text?: boolean };
+/** `row`: the row a sign is in, and `left` how many of it are left from there on. */
+type Sign = { open: boolean; close: boolean; row: Row | undefined; left: number };
+type Token = { t: "text"; s: string } | { t: "code"; s: string } | ({ t: "**" | "*" | "~~" | "==" } & Sign) | { t: "color"; name?: Color } | { t: "bg"; name?: Color } | { t: "<u>" } | { t: "</u>" } | { t: "[" } | { t: "]("; href: string };
+
+/** What each sign marks its words as. */
+const SIGN = { "**": BIT.bold, "*": BIT.italic, "~~": BIT.strike, "==": BIT.highlight };
 
 const space = (ch: string | undefined) => ch === undefined || /\s/.test(ch);
-/** A color's tag at the start of what is given: its start, with one of the names, or its end. */
-const TAG = new RegExp(`^<(?:(/)(color|bg)|(?:(color|bg) (${COLORS.join("|")})))>`);
+/** A color's tag at the start of what is given: its start, with one of the names, or its end. Made when it is read with: doc.ts reads with this file too, and may load after it. */
+const tagOf = () => new RegExp(`^<(?:(/)(color|bg)|(?:(color|bg) (${COLORS.join("|")})))>`);
 
+const openingNumber = (dot: RegExp) => new RegExp(String.raw`^([^\S\n]*\d+)${dot.source}(?=\s|$)`);
+export const OPENING_NUMBER = openingNumber(/\./);
 /** Only a block read from Markdown treats the dot in "1986\. A year" as escaped. Stored words keep the backslash. */
-export const ESCAPED_NUMBER = /^([^\S\n]*\d+)\\\.(?=\s|$)/;
-type NumberEscapes = "first" | "each";
+export const ESCAPED_NUMBER = openingNumber(/\\\./);
+/** Markdown from outside, not a page's own: which of its lines can start with an escaped number. */
+type Outside = { numbers?: "first" | "each" };
 
-function tokens(md: string, numbers?: NumberEscapes): Token[] {
+/**
+ * Where the code whose first backtick is at `start` ends: the next backtick with no backslash before it, or -1. Nothing
+ * else in it marks words. One right after the first is no code: the two are text, and with no end so is all the rest.
+ */
+function codeEnd(text: string, start: number): number {
+  for (let i = start + 1; i < text.length; i++) {
+    if (text[i] === "`") return i;
+    if (text[i] === "\\" && (text[i + 1] === "`" || text[i + 1] === "\\")) i++;
+  }
+  return -1;
+}
+
+function tokens(md: string, outside?: Outside): Token[] {
   const out: Token[] = [];
+  const TAG = tagOf();
+  const numbers = outside?.numbers;
+  let row: Row | undefined;
+  let rowEnd = 0;
   const text = (s: string) => {
     const last = out.at(-1);
     if (last?.t === "text") last.s += s;
@@ -118,6 +144,11 @@ function tokens(md: string, numbers?: NumberEscapes): Token[] {
   };
   for (let i = 0; i < md.length; ) {
     const ch = md[i]!;
+    if (outside && i >= rowEnd && (ch === "*" || ch === "~" || ch === "=")) {
+      rowEnd = i + 1;
+      while (md[rowEnd] === ch) rowEnd++;
+      row = rowEnd - i < 4 ? undefined : { signs: rowEnd - i, spaced: space(md[i - 1]), alone: space(md[i - 1]) && space(md[rowEnd]) };
+    }
     // A code span can run across quoted lines. Let its reader below take those lines whole.
     const number =
       numbers &&
@@ -131,25 +162,17 @@ function tokens(md: string, numbers?: NumberEscapes): Token[] {
       i += 2;
     } else if (ch === "`") {
       // A code's words are plain, but for a backslash before a backtick or another backslash.
-      let s = "";
-      let j = i + 1;
-      for (; j < md.length && md[j] !== "`"; j++) {
-        if (md[j] === "\\" && (md[j + 1] === "`" || md[j + 1] === "\\")) j++;
-        s += md[j];
-      }
-      if (j < md.length && s) out.push({ t: "code", s });
-      else text(md.slice(i, j + 1));
-      i = j + 1;
+      const end = codeEnd(md, i);
+      if (end > i + 1) out.push({ t: "code", s: md.slice(i + 1, end).replace(/\\([`\\])/g, "$1") });
+      else text(md.slice(i, end < 0 ? undefined : end + 1));
+      i = end < 0 ? md.length : end + 1;
     } else if (ch === "*") {
       const n = md[i + 1] === "*" ? 2 : 1;
       // It opens before a word and closes after one: "2 * 3" is a star.
-      out.push({ t: n === 2 ? "**" : "*", open: !space(md[i + n]), close: !space(md[i - 1]) });
+      out.push({ t: n === 2 ? "**" : "*", open: !space(md[row ? rowEnd : i + n]), close: row ? !row.spaced : !space(md[i - 1]), row, left: rowEnd - i });
       i += n;
-    } else if (md.startsWith("~~", i)) {
-      out.push({ t: "~~" });
-      i += 2;
-    } else if (md.startsWith("==", i)) {
-      out.push({ t: "==" });
+    } else if (md.startsWith("~~", i) || md.startsWith("==", i)) {
+      out.push({ t: ch === "~" ? "~~" : "==", open: true, close: !row?.spaced, row, left: rowEnd - i });
       i += 2;
     } else if (ch === "<" && TAG.test(md.slice(i, i + 16))) {
       // A color's start, <color red> or <bg red>, or its end, </color> or </bg>.
@@ -179,9 +202,22 @@ function tokens(md: string, numbers?: NumberEscapes): Token[] {
   return out;
 }
 
-/** A block's inline Markdown as runs. A mark with no end is the characters it was written with. */
-export function fromMarkdown(md: string, numbers?: NumberEscapes): Run[] {
-  const all = tokens(md, numbers);
+/**
+ * A block's inline Markdown as runs. A mark with no end is the characters it was written with.
+ *
+ * In Markdown from `outside`, so are four or more of one sign ("****1234", "==== Notes ===="), unless they end a mark
+ * that is open, as in "**API*****v2***". A page's own words are read without this: two people who format one word
+ * at once can leave "*****API*****".
+ */
+export function fromMarkdown(md: string, outside?: Outside): Run[] {
+  const all = tokens(lineBreaks(md), outside);
+  // Between a space and a word, four or five of "=" or "~" can be where one mark ends and the next begins: "==one ====two==".
+  const ends = new Set<string>();
+  for (const token of all.toReversed()) {
+    if (token.t !== "~~" && token.t !== "==") continue;
+    if (token.row?.spaced) token.close = !token.row.alone && token.row.signs < 6 && ends.has(token.t);
+    if (token.close) ends.add(token.t);
+  }
   const runs: Run[] = [];
   let marks = 0;
   let href: string | undefined;
@@ -192,16 +228,14 @@ export function fromMarkdown(md: string, numbers?: NumberEscapes): Run[] {
   all.forEach((token, i) => {
     if (token.t === "text") add(token.s);
     else if (token.t === "code") add(token.s, BIT.code);
-    else if (token.t === "**" || token.t === "*") {
-      const bit = token.t === "**" ? BIT.bold : BIT.italic;
-      if (marks & bit ? token.close : token.open && later(i, (t) => t.t === token.t && t.close)) marks ^= bit;
-      else add(token.t);
-    } else if (token.t === "~~") {
-      if (marks & BIT.strike || later(i, (t) => t.t === "~~")) marks ^= BIT.strike;
-      else add("~~");
-    } else if (token.t === "==") {
-      if (marks & BIT.highlight || later(i, (t) => t.t === "==")) marks ^= BIT.highlight;
-      else add("==");
+    else if ("row" in token) {
+      const { t, row, open, close, left } = token;
+      const on = marks & SIGN[t];
+      if (row && (row.text || left > 3) && !(on && close)) {
+        row.text = true;
+        add(t);
+      } else if (on ? close : open && later(i, (o) => "row" in o && o.t === t && o.close)) marks ^= SIGN[t];
+      else add(t);
     } else if (token.t === "color" || token.t === "bg") {
       // A color lasts to its end, or to the next one of its kind. One with no end is the characters it was written with.
       const { t, name } = token;

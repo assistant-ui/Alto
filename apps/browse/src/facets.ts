@@ -1,8 +1,9 @@
 // How Browse sorts, groups, tabs and filters what is in a place: order modes, Default-view tabs, and filter facets.
 import { type FileIndex, type IndexedFile } from "@alto-os/sdk";
-import { byName } from "alto-ui/files";
+import { daysAgo } from "alto-ui/ago";
+import { byName, silentDids, stateOf } from "alto-ui/files";
 import { FROMS, saidOf, startsOn, toolCount, type AppUpdates, type ListedApp, type Said, type Told } from "alto-ui/app-info/says";
-import { accountOn, appsOf, cameOf, countIn, entriesIn, fileEntry, filesComing, filesOf, folderEntries, fromOf, hasLink, hostLabel, listsApps, onHome, peopleIn, saysFrom, silentDids, stateOf, type Entry, type Place } from "./files";
+import { accountOn, appsOf, cameOf, countIn, entriesIn, fileEntry, filesComing, filesOf, folderEntries, fromOf, hasLink, hostLabel, listsApps, onHome, peopleIn, saysFrom, type Entry, type Place } from "./files";
 
 export type SortBy = "name" | "kind" | "from" | "author" | "category" | "size" | "date";
 /** What things are in order of. Sizes and dates run from the largest and the newest; `back`: the other way. */
@@ -227,10 +228,10 @@ export function choicesIn(facets: Facet[], entries: Entry[]): Choices[] {
 
 const NEVER = "Not opened on this device";
 const DAYS = ["Today", "Previous 7 days", "Previous 30 days", "Earlier", NEVER];
-/** The days a date is in, by the calendar. No "Yesterday": ago() counts hours, and would say it of another day at times. */
+/** The days a date is in, by the calendar. No "Yesterday": a file opened yesterday can still say "20 hours ago". */
 function daysOf(at: number | undefined): string {
   if (at === undefined) return NEVER;
-  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400_000);
+  const days = daysAgo(at, Date.now());
   return DAYS[days <= 0 ? 0 : days <= 7 ? 1 : days <= 30 ? 2 : 3]!;
 }
 

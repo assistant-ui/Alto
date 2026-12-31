@@ -11,14 +11,14 @@ import { shellOnlyCall } from "../../packages/protocol/src/shell-calls";
 import { DBAT_TOKEN_TYPE, dbatVerifyingKey, verifyDbatToken } from "./identity/auth/dbat";
 import { type Deployed } from "./apps/deployment/deploy";
 import { sha256Hex } from "../../packages/app-bundle/src/swbn/digest";
-import { AI_REFUSED_HEADER, AI_SINCE_HEADER, CLIENT_IP_HEADER, DEVICE_HEADER, ROLE_CAP_PARAM, SERVER_REDIRECT_HEADER, SHELL_CALL_HEADER, roleCapOf } from "../../packages/protocol/src/cloud-headers";
+import { AI_REFUSED_HEADER, AI_SINCE_HEADER, ASKED_ORIGIN_HEADER, CLIENT_IP_HEADER, DEVICE_HEADER, ROLE_CAP_PARAM, SERVER_REDIRECT_HEADER, SHELL_CALL_HEADER, roleCapOf } from "../../packages/protocol/src/cloud-headers";
 import { isDisplayVersion, parseBuild } from "../../packages/app-bundle/src/swbn/release";
 import { hostsText } from "../../packages/app-bundle/src/swbn/network";
 import { APP_PROTOCOL, API_PREFIX, OriginError, bearerOf, checkShell, parseTarget, proofOf, type InstanceTarget } from "./routing";
 import { proofKey } from "./identity/auth/auth";
 import { liveWorkerId, parseLiveWorkerId, type Role } from "../../packages/protocol/src/live-workers";
-import { resourceMetadataUrl, sha256B64 } from "./identity/oauth/oauth";
-import { COMPATIBILITY_DATE, configVersion, serverModules } from "./runtime";
+import { askedOrigin, resourceMetadataUrl, sha256B64 } from "./identity/oauth/oauth";
+import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, configVersion, serverModules } from "./runtime";
 import { isOldObject, toRunner } from "./runtime/runner/runner-reset";
 import { leaving, readRequestCapped } from "./platform/bodies";
 import { ALTO_GATEWAY_KEY } from "./ai/gateway";
@@ -26,13 +26,13 @@ import { ROOT, baseName } from "./files/drive/tree";
 import { sealAnswer } from "./identity/auth/signed-url";
 import { withoutCookies } from "./identity/auth/cookies";
 import { FILE_TOKEN_TYPE, TokenError, peekTokenType, verifyFileToken, verifyAppToken } from "./identity/auth/token";
-import { NO_STORE, fail, json } from "./answers";
+import { NO_STORE, draftFail, fail, json } from "./answers";
 import type { AppPerson } from "./identity/accounts/people";
 import type { KeysRefusal } from "./apps/store/app-builds";
 import { sessionOfPath, sessionPath, sessionTokenFits } from "./agents/sessions/protocol";
 import { AGENT_REFUSED } from "./names";
 import { GUEST_NO_MS, askAgainAt, guestMay, isGuest, nextDay } from "./files/guests/guest-id";
-import { DAY_OVER } from "../../packages/protocol/src/guest-calls";
+import { DAY_OVER, DRAFT_ANSWER } from "../../packages/protocol/src/guest-calls";
 import { guestApp } from "./files/guests/guest";
 import { readableRedirect } from "./runtime/network/server-redirect";
 import { type Call, signedOut, withoutParams, withoutPlatformHeaders } from "./runtime/requests";
@@ -95,13 +95,13 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // An app's own DBAT token (workers/cloud/identity/auth/dbat.ts), from the app's origin: its call never passed through the shell.
     // Else the app token the shell adds to what an app sends through it, from the shell's origin (or a CLI's).
     const direct = peekTokenType(token) === DBAT_TOKEN_TYPE;
-    let claims: { sub: string; aud: string; exp?: number; lbl: string; name?: string; img?: string; via?: "cli"; cnf?: { jkt: string } };
+    let claims: { sub: string; aud: string; exp?: number; lbl: string; name?: string; img?: string; via?: "cli"; cnf?: { jkt: string }; cap?: "viewer" };
     if (direct) {
       try {
         // Each is a trip to an object of its own, which may be far away: at once.
         const [key] = await Promise.all([dbatVerifyingKey(this.ctx.exports), movesRead(this.ctx.exports)]);
         const c = await verifyDbatToken(token, [key], shellOrigins(this.env));
-        claims = { sub: c.sub, aud: c.aud, exp: c.exp, lbl: await labelForId(c.aud) };
+        claims = { sub: c.sub, aud: c.aud, exp: c.exp, lbl: await labelForId(c.aud), ...(c.cap ? { cap: c.cap } : {}) };
         if (c.own) {
           // It names the person by their id in the app: whose that is, only the app's store says.
           const key = `${c.aud} ${c.sub}`;
@@ -152,6 +152,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (direct && shellOnlyCall(url.pathname.slice(API_PREFIX.length - 1), request.method)) {
       return fail("shell-only", "Only Alto itself makes this call. An app can't delete, restore, fork, join or share a file, or change its web access, storage, agents or network.", 403);
     }
+    // A file that is only shown (a picture of it, or one another app shows) runs as a viewer at most, and only reads. A
+    // page's own token says so itself (DbatClaims.cap), as the broker heard it from the shell, so the page can't leave it
+    // out; the request's own word (ROLE_CAP_HEADER) only lowers, so any caller may send it.
+    const cap = claims.cap ?? roleCapOf(request);
     // Someone without an account (guest.ts): their own drafts of two apps, which their runners check are theirs.
     const guest = isGuest(claims.sub);
     if (guest) {
@@ -180,7 +184,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
         if (more) shutUntil.delete(key);
         else shutUntil.set(key, { ...shut, until });
       }
-      if (until) return fail("guest-day", DAY_OVER, 429, { until: Math.max(until, Date.now() + 5_000) });
+      if (until) return draftFail("guest-day", DAY_OVER, 429, { until: Math.max(until, Date.now() + 5_000) });
     }
     if (target.kind === "whoami") return json({ user: await this.#idIn(app, claims.sub), app: claims.aud });
     if (target.kind === "agree") {
@@ -200,7 +204,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       if (request.method !== "GET") return fail("method", "GET.", 405);
       const liveWorkers = await appStore(this.ctx.exports, app).liveWorkersOf(claims.sub);
       // So the user's other devices list them without the app (ShellEntry GET /actors).
-      if (liveWorkers.length) await this.ctx.exports.Inbox.getByName(claims.sub).noteApp(app);
+      if (liveWorkers.length && !cap) await this.ctx.exports.Inbox.getByName(claims.sub).noteApp(app);
       // Whose a shared one is, who is in it and whether a link to it works stay the shell's (its GET /actors and /actors/people).
       return json({ actors: liveWorkers.map(({ id, name, role, home, size, openWeb, storage, shared, updated }) => ({ id, name, role, home, size, openWeb, storage, shared, updated })) });
     }
@@ -214,8 +218,6 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const version = clientVersion(request.headers.get("x-alto-client-version") ?? url.searchParams.get("alto_v") ?? "");
     const build = clientBuild(request.headers.get("x-alto-client-build") ?? url.searchParams.get("alto_b") ?? "");
     const hash = request.headers.get("x-alto-client-hash") ?? url.searchParams.get("alto_h") ?? "";
-    // A file another app shows (alto.embedFile) runs as a viewer at most: the cap only lowers, so any caller may send it.
-    const cap = roleCapOf(request);
     const device = request.headers.get(DEVICE_HEADER) ?? "";
     // The platform's, as the x-alto-client-* headers are (forwardedHeaders): app code never sees them in its URL.
     url.search = withoutParams(url.search, CLIENT_PARAMS);
@@ -269,10 +271,11 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       try {
         const drive = this.ctx.exports.Drive.getByName(claims.sub);
         // ?exact: the name as a person typed it in New, which is refused when it is taken. Without it the next free one is made: "Plan (2)".
+        // ?named: a person typed it too, but earlier, so nobody is there to be refused (move-to-host.ts makeBegun). Either way it is theirs: no app changes it.
         if (url.searchParams.has("exact") && !draft) {
           const { error } = await drive.change({ op: "new", app, id, name: title, folder });
           if (error) return fail(error.code, error.message, error.status);
-        } else await drive.add(app, id, title, folder, draft ? { draft: true } : undefined);
+        } else await drive.add(app, id, title, folder, { draft, named: url.searchParams.has("named") });
       } catch {
         log("drive-add-failed", { app: claims.aud });
         return fail("drive-unavailable", "Couldn't make the file. Try again.", 503);
@@ -292,7 +295,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       ...(!direct && claims.via !== "cli" && request.headers.get(SHELL_CALL_HEADER) === "1" ? { shell: true as const } : {}),
       ...(direct ? { direct: { exp: claims.exp! } } : { exp: claims.exp }),
       ...(!direct && DEVICE.test(device) ? { device } : {}),
-      ...(cap ? { cap } : {}),
+      ...(cap ? { cap, shown: true as const } : {}),
     };
     // Nothing the frame sent about identity reaches the app.
     const headers = forwardedHeaders(request);
@@ -320,10 +323,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (guest && res.status === 429 && target.kind === "actor") {
       const said = (await res.clone().json().catch(() => null)) as { error?: unknown; until?: unknown; needs?: unknown } | null;
       if (shutUntil.size >= 10_000) shutUntil.clear();
-      if (said?.error === "guest-day" && typeof said.until === "number") {
+      if (said?.error === DRAFT_ANSWER.day && typeof said.until === "number") {
         shutUntil.set(`${claims.sub} ${target.name}`, { until: said.until, needs: typeof said.needs === "number" ? said.needs : 0, day: nextDay() });
         // Without what it needs, which is ours to know.
-        res = fail("guest-day", DAY_OVER, 429, { until: said.until });
+        res = draftFail("guest-day", DAY_OVER, 429, { until: said.until });
       }
     }
     if (res.status !== 201) await unmake();
@@ -360,14 +363,15 @@ export class AppEntry extends WorkerEntrypoint<Env> {
    * itself on every request, so a revoke or an end takes effect at once; the token goes no further than here.
    */
   async #atSession(request: Request, url: URL): Promise<Response> {
-    const origin = shellOrigins(this.env)[0] ?? "";
+    const origins = shellOrigins(this.env);
+    const origin = origins[0] ?? "";
     const asked = url.pathname.slice(API_PREFIX.length - 1);
     const id = sessionOfPath(asked);
-    // The challenge names the session's one resource, also for its /static.
-    const pathname = id ? sessionPath(id) : asked;
+    // The challenge names the session's one resource, also for its /static, at the origin asked at.
+    const resource = `${askedOrigin(request.headers.get(ASKED_ORIGIN_HEADER), origins)}${id ? sessionPath(id) : asked}`;
     const challenge = (invalid: boolean) => {
       const headers = new Headers({ "Content-Type": "application/json", ...NO_STORE });
-      headers.set("WWW-Authenticate", `Bearer resource_metadata="${resourceMetadataUrl(`${origin}${pathname}`)}"${invalid ? ', error="invalid_token"' : ""}`);
+      headers.set("WWW-Authenticate", `Bearer resource_metadata="${resourceMetadataUrl(resource)}"${invalid ? ', error="invalid_token"' : ""}`);
       return new Response(JSON.stringify({ error: invalid ? "invalid_token" : "signed-out", message: "Sign in through Alto (the resource metadata in WWW-Authenticate) for a token for this agent session." }), { status: 401, headers });
     };
     const h = request.headers;
@@ -411,7 +415,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
    * secrets as env, the verified user's id in the app (people.ts) as x-alto-user, and the network its
    * manifest lists plus Alto's AI gateway (Gateway, props.user). A call its person's shell didn't send (`fromShell`)
    * runs only a build whose network adds no host to what they allowed (server-network.ts). A call that says it
-   * is from a file that is only shown (`cap`, the page's own word: ROLE_CAP_HEADER) only reads: GET and HEAD, and no AI.
+   * is from a file that is only shown (`cap`: its token's, or the page's own word, ROLE_CAP_HEADER) only reads: GET and HEAD, and no AI.
    */
   async #server(request: Request, url: URL, claims: { aud: string; lbl: string; sub: string }, hash: string, path: string, fromShell: boolean, cap: "viewer" | undefined): Promise<Response> {
     // An app's server knows no roles, so what it does for a viewer can't be left to it: such a call only reads.
@@ -446,7 +450,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // One Worker per user too: its AI gateway serves that user's calls with their key.
     const userTag = (await sha256Hex(new TextEncoder().encode(claims.sub))).slice(0, 32);
     // The config, the platform's modules in it, but the app's code (its bundle's hash) and the bindings (the secrets' rev, the user, the role cap) is in the id.
-    const config = { compatibilityDate: COMPATIBILITY_DATE, mainModule: "alto-server.js", limits: { cpuMs: LIMITS.cpuMs, subRequests: LIMITS.subRequests } };
+    const config = { compatibilityDate: COMPATIBILITY_DATE, compatibilityFlags: [...COMPATIBILITY_FLAGS], mainModule: "alto-server.js", limits: { cpuMs: LIMITS.cpuMs, subRequests: LIMITS.subRequests } };
     const worker = this.env.LOADER.get(`alto-server:${configVersion({ ...config, modules: serverModules("") })}:${hash}:${secrets.rev}:${userTag}${cap ? `:${cap}` : ""}`, async () => ({
       ...config,
       modules: serverModules(code),
@@ -458,7 +462,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     }));
     const headers = forwardedHeaders(request);
     headers.set("x-alto-user", await this.#idIn(kept, claims.sub));
-    const target = new URL(path + url.search, `https://${claims.lbl}.apps.auiusercontent.com`);
+    const target = new URL(`https://${claims.lbl}.apps.auiusercontent.com`);
+    // Set, not resolved: a path that begins with "//" would name another host.
+    target.pathname = path;
+    target.search = url.search;
     let res: Response;
     try {
       res = await worker.getEntrypoint().fetch(new Request(target, { method: request.method, headers, body: write ? request.body : undefined, redirect: "manual" }));

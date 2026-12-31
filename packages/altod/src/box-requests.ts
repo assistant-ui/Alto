@@ -1,6 +1,6 @@
 import type { AgentCaller } from "./agents.ts";
 import { AGENT_HEADER, CAPACITY_REFUSAL, REFUSAL_HEADER, fail, json, readBytes, withCors } from "./http.ts";
-import { isProxyHeader } from "../../protocol/src/cloud-headers.ts";
+import { ROLE_CAP_HEADER, isProxyHeader } from "../../protocol/src/cloud-headers.ts";
 
 export const INTERNAL = "http://altod.internal/file";
 
@@ -11,7 +11,7 @@ export const SIGN_IN_ENDED = new Error("The sign-in this answer was streaming to
 export type Ended = () => Response | undefined;
 
 export function boxRequests(maxBoxes: number, callFile: (id: string, request: Request, ended: Ended) => Promise<Response>) {
-  /** A request for the app's own code, at the file's path `rest`, with a body of at most `max` bytes. `agent`: the agent of the owner's it is from. */
+  /** A request for the app's own code, at the file's path `rest`, with a body of at most `max` bytes. `agent`: the agent of the owner's it is from. `cap`: the most it runs as, where its token says so. */
   async function toApp(
     request: Request,
     id: string,
@@ -19,6 +19,7 @@ export function boxRequests(maxBoxes: number, callFile: (id: string, request: Re
     max: number,
     ended: Ended,
     agent?: AgentCaller,
+    cap?: "viewer",
   ): Promise<Response> {
     const method = request.method;
     const bytes = method === "GET" || method === "HEAD" ? null : await readBytes(request, max);
@@ -33,6 +34,8 @@ export function boxRequests(maxBoxes: number, callFile: (id: string, request: Re
     for (const k of ["authorization", "dpop", "cookie", "host", AGENT_HEADER]) headers.delete(k);
     for (const k of Array.from(headers.keys())) if (k.startsWith("pinboard-") || k.startsWith("pinned-") || isProxyHeader(k)) headers.delete(k);
     if (agent) headers.set(AGENT_HEADER, agent.agent);
+    // The file's own handler reads the cap from the call (files.ts callerOf): a token's is put there, whatever the caller sent.
+    if (cap) headers.set(ROLE_CAP_HEADER, cap);
     // The file's own path, as the shell sent it (already free of dot segments): never decoded and encoded again, which
     // would turn %252e%252e into a ".." the internal URL resolves. The URL it makes must stay inside this file.
     const url = new URL(request.url);

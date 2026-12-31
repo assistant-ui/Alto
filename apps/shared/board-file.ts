@@ -1,9 +1,31 @@
 import { alto, CloudError, type LiveFile, type LiveWorker } from "@alto-os/sdk";
 import { beginning, draftOf, leftOf, madeForKept, openFile, startsHere, type Begun, type Sent } from "alto-ui/begun";
 import { errorText } from "alto-ui/error-text";
+import { unsentKey } from "alto-ui/kept-names";
+import { forgetMove } from "alto-ui/move-in";
 
 export type LiveBoardFile = { worker: LiveWorker; file?: string; begun?: Begun; left?: Sent[]; moveIn: string[] };
 export type BoardFile = LiveBoardFile | { local: string; id?: string } | { problem: string };
+
+/** Where this browser keeps the board of the device file `id`, or with none the signed-out one. */
+const boardKey = (storageKey: string, id?: string) => (id ? `${storageKey}:${id}` : storageKey);
+
+/**
+ * Deletes what this browser keeps of the boards on this device that the person deleted in Alto, which Alto names at the
+ * app's next launch. Called before the app's first Alto call, so Alto names them again until this is done.
+ * `drop`: takes out what the app keeps beside a board, by the board's key.
+ */
+export function dropDeleted(storageKey: string, drop?: (key: string) => void) {
+  alto.onLiveFileRemoved((ids) => {
+    for (const id of ids) {
+      const key = boardKey(storageKey, id);
+      localStorage.removeItem(key);
+      for (const name of Object.keys(localStorage)) if (name.startsWith(unsentKey(id))) localStorage.removeItem(name);
+      forgetMove(key);
+      drop?.(key);
+    }
+  });
+}
 
 export async function openBoard(kind: string, options: {
   /** Base localStorage key for browser-kept boards (`<key>` signed out, `<key>:<id>` for a device file). */
@@ -12,7 +34,7 @@ export async function openBoard(kind: string, options: {
   /** Keys to move into an owned cloud file; defaults to this file's key and the signed-out key when present. */
   moveIn?(prefix: string): string[];
 }): Promise<BoardFile | undefined> {
-  const localKey = (id?: string) => (id ? `${options.storageKey}:${id}` : options.storageKey);
+  const localKey = (id?: string) => boardKey(options.storageKey, id);
   let file: LiveFile | undefined;
   let id: string | undefined;
   try {

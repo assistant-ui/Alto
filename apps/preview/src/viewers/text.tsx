@@ -7,6 +7,7 @@ import { Code } from "alto-ui/kit/code";
 import { CopyButton } from "alto-ui/kit/copy-button";
 import { useEffect, useRef, useState, type ComponentType } from "react";
 import { extensionOf } from "alto-ui/file-kinds";
+import { encodingOf } from "alto-ui/file-text";
 import { Tools, type ViewerProps } from "../viewer";
 
 /** What is shown at most, and what is colored or read as Markdown at most, in bytes: past these the page slows down. */
@@ -34,7 +35,7 @@ export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
       ([bytes, document]) => {
         if (!here) return;
         setDocument(() => document?.default);
-        setText(new TextDecoder().decode(bytes));
+        setText(new TextDecoder(encodingOf(bytes)).decode(bytes));
         tell.current.onReady();
       },
       (e: unknown) => here && tell.current.onFail(errorText(e)),
@@ -63,12 +64,12 @@ export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
           )}
           {!reading && (
             <>
-              <span className="fact">{(text.split("\n").length - (text.endsWith("\n") ? 1 : 0)).toLocaleString()} lines</span>
+              <span className="fact">{size > MOST && "First "}{(text.split("\n").length - (text.endsWith("\n") ? 1 : 0)).toLocaleString()} lines</span>
               <span className="pill-line" />
               <IconButton icon={TextWrapIcon} label="Wrap lines" side="top" on={wrap} onClick={() => setWraps(!wrap)} />
             </>
           )}
-          <CopyButton text={text} label="Copy all" />
+          <CopyButton text={text} label={size > MOST ? "Copy the first 2 MB" : "Copy all"} />
         </Tools>
       )}
     </div>

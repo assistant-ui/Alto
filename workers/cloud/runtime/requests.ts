@@ -3,7 +3,7 @@ import type { InstanceTarget } from "../routing";
 import { parseLiveWorkerId, type Role } from "../../../packages/protocol/src/live-workers";
 import { cappedStream, readJson, readRequestCapped } from "../platform/bodies";
 import type { RoleName } from "../../../packages/app-bundle/src/app-roles";
-import { fail } from "../answers";
+import { draftFail, fail } from "../answers";
 import { AGENT_REFUSED } from "../names";
 import { LIMITS } from "../platform/config";
 import type { Profile } from "../files/sharing/inbox";
@@ -108,6 +108,11 @@ export interface Call {
    */
   cap?: Role;
   /**
+   * From a page that only shows the file (a picture of it, or a file another app shows), by its token or its own word
+   * (AppEntry): with `cap` "viewer". What the platform does for the caller of such a call only reads (CallerTicket.shown).
+   */
+  shown?: true;
+  /**
    * A GET or HEAD at a signed URL (atAddress): no user, no token; the
    * signature the LiveWorker asked for lets it in. `exp` is its expiry (epoch seconds), when an event stream ends;
    * `grant`, the open-web grant it was signed under (its `at`), which must still be the file's.
@@ -157,11 +162,18 @@ export interface CallerTicket {
   from?: Call["from"];
   /** An agent made it (isAgentCall): its grant on this file, or an agent session's relay, reaches no other file. */
   agent?: true;
+  /** From a page that only shows the file (Call.shown): a connection and another file are only read (GET, HEAD), and no service acts for the person. */
+  shown?: true;
   /** Its env.alto.files.fetch calls: how many it made, how many run now, and who waits for one to end. */
   calls: number;
   running: number;
   waiting: (() => void)[];
 }
+
+/** What a call from a page that only shows a file (CallerTicket.shown) hears when its app's code asks the platform to change something for the person. */
+export const SHOWN_ONLY = "This file is only shown to the person now, so nothing is sent or changed for them. They open the file to use it.";
+/** Whether a request with `method` (GET when it names none) only reads. */
+export const readsOnly = (method: unknown): boolean => method === undefined || method === null || (typeof method === "string" && ["GET", "HEAD"].includes(method.toUpperCase()));
 
 /** One request's env.alto.files.fetch calls: in all, at once (the rest wait), and how long each waits for its answer. */
 export const FILE_CALLS = 64;
@@ -231,7 +243,7 @@ export function appHeaders(from: Headers, keep: { authorization?: boolean } = {}
 /** The answer to a write over the storage quota (sealCtx) that the app didn't catch: the platform's code. Undefined for another error. */
 export function storageFull(e: unknown): Response | undefined {
   const message = e instanceof Error ? e.message : String(e);
-  if (message.startsWith("guest-fast: ")) return fail("guest-fast", message.slice("guest-fast: ".length), 429);
+  if (message.startsWith("guest-fast: ")) return draftFail("guest-fast", message.slice("guest-fast: ".length), 429);
   return message.startsWith("storage-full: ") ? fail("storage-full", message.slice("storage-full: ".length), 507) : undefined;
 }
 

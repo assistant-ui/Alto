@@ -17,7 +17,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } fr
 import { join, relative, resolve } from "node:path";
 import { parseSync } from "vite";
 
-export const PACKAGES = ["@alto-os/sdk", "@alto-os/shell"];
+const PACKAGES = ["@alto-os/sdk", "@alto-os/shell"];
 
 /** Per entry ("@alto-os/sdk", "@alto-os/shell/server", …), sorted names. */
 export type Names = Record<string, string[]>;
@@ -69,7 +69,7 @@ export function walk(node: unknown, visit: (n: Node) => void) {
 }
 
 /** What one source file uses of the package, per entry. */
-export function usedNames(file: string, text: string): Names {
+function usedNames(file: string, text: string): Names {
   const used: Record<string, Set<string>> = {};
   const use = (entry: string, name: string) => (used[entry] ??= new Set()).add(name);
   const body = parse(file, text);
@@ -99,7 +99,7 @@ export function usedNames(file: string, text: string): Names {
 }
 
 /** Every .ts and .tsx file under `dir`, node_modules and build output aside. */
-export function sourceFiles(dir: string): string[] {
+function sourceFiles(dir: string): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === "node_modules" || entry.name.startsWith(".") || entry.name === "dist") continue;

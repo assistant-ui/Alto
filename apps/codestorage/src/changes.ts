@@ -7,9 +7,9 @@ import { channel } from "./store";
 import { together } from "./there";
 import { blobId, claim, DOUBT, isNothing, movedOut, nothing, notTheirs, pageLock, part, since, unclaimed, write, type Kept, type Staged } from "./staged";
 import { same } from "../shared/versions";
-import { showMarks } from "alto-ui/hidden-marks";
+import { named } from "alto-ui/named";
 import { plural } from "./ui";
-import { baseName, committed, head, isCommitted, moveTo, oidAt, parentDir, treeAt } from "./committed";
+import { baseName, committed, going, head, isCommitted, oidAt, parentDir, show, showAt, treeAt } from "./committed";
 import { changeEdits, editKey, isOf, type KeptEdits, listOf, reopen } from "./kept-edits";
 import { openPath } from "./navigation";
 import { render } from "./render";
@@ -140,7 +140,7 @@ export function saveStaged(committed?: ReadonlyMap<string, string | null>): Prom
     // one, which a commit asks about (movedUnder): thrown here, the repository wouldn't open.
     for (const p of [...changes.keys()]) {
       if (bases.has(p)) continue;
-      const was = await oidAt(p).catch(() => undefined);
+      const was = await oidAt(head, p).catch(() => undefined);
       if (was !== undefined && !bases.has(p)) bases.set(p, was);
     }
     return others;
@@ -253,7 +253,7 @@ export async function answerWhose(mine: boolean | "undo") {
   await render();
 }
 
-/** Changes `p` to `data`; `was`, what the head shown has there (oidAt), is its base if this is its first change. */
+/** Changes `p` to `data`; `was`, what the commit the page was drawn from has there (oidAt), is its base if this is its first change. */
 export function put(p: string, data: Uint8Array | null, was: string | null) {
   if (!changes.has(p)) bases.set(p, was);
   changes.set(p, data);
@@ -279,16 +279,15 @@ export async function movedUnder(tip: string | undefined, of = changes, was = ba
   return new Map(now.filter(([p, oid]) => oid !== was.get(p)));
 }
 
-export const named = (paths: string[]) => showMarks(paths.length > 3 ? `${paths.slice(0, 3).join(", ")} and ${paths.length - 3} more` : paths.join(", "));
-
 /** Counts edits kept, undone or dropped: one finishing after a later one (a slow ⌘S, then another) stages nothing. */
 let edits = 0;
 export const countEdit = () => ++edits;
 
-export async function stage(p: string, data: Uint8Array | null) {
+/** `at`, here and in stageText: the commit the page was drawn from. The page may be going to another by now. */
+export async function stage(at: string | undefined, p: string, data: Uint8Array | null) {
   const committedFile = await isCommitted(p);
   if (data === null && !committedFile) changes.delete(p);
-  else put(p, data, await oidAt(p));
+  else put(p, data, await oidAt(at, p));
   draftSoon();
 }
 
@@ -296,16 +295,18 @@ export async function stage(p: string, data: Uint8Array | null) {
  * Stages `text`, typed over `from` (the bytes edited), written as `from` was: a text box gives back LF line endings
  * and no byte order mark, so a file whose lines all end in CRLF keeps them, and one with a mark keeps it.
  */
-export async function stageText(p: string, text: string, from: Uint8Array): Promise<boolean> {
+export async function stageText(at: string | undefined, p: string, text: string, from: Uint8Array): Promise<boolean> {
   const mine = ++edits;
   const was = new TextDecoder().decode(from);
   const crlf = was.includes("\r\n") && !/(^|[^\r])\n/.test(was);
   const bom = from[0] === 0xef && from[1] === 0xbb && from[2] === 0xbf;
   const bytes = enc((bom ? "\uFEFF" : "") + (crlf ? text.replace(/\r?\n/g, "\r\n") : text));
-  const base = head && (await isCommitted(p)) ? await repo.read(head, p) : undefined;
-  const baseOid = await oidAt(p);
+  const on = head;
+  const baseOid = await oidAt(at, p);
+  // The file as it was is no change only where the head has it so, too, and is still the head once that is read.
+  const base = at && (await isCommitted(p)) && (await oidAt(on, p)) === baseOid ? await repo.read(at, p) : undefined;
   if (mine !== edits) return false;
-  if (base && same(base, bytes)) changes.delete(p);
+  if (on === head && base && same(base, bytes)) changes.delete(p);
   else put(p, bytes, baseOid);
   draftSoon();
   return true;
@@ -350,9 +351,10 @@ export function readAuthor(): Author | undefined {
 }
 
 export let committing = false;
-/** Commits the changes; `typed` is the author asked for in the bar, else the one kept. */
-export async function commit(typed?: { name: HTMLInputElement; email: HTMLInputElement }) {
+/** Commits the changes to `at`, the branch the button names; `typed` is the author asked for in the bar, else the one kept. */
+export async function commit(at: string, typed?: { name: HTMLInputElement; email: HTMLInputElement }) {
   if (committing) return;
+  if (going !== at) return say(`Not committed: you went to ${going} meanwhile.`);
   const author = typed ? { name: typed.name.value.trim(), email: typed.email.value.trim() } : readAuthor();
   if (!author?.name || !author.email) {
     (author?.name ? typed?.email : typed?.name)?.focus();
@@ -367,7 +369,6 @@ export async function commit(typed?: { name: HTMLInputElement; email: HTMLInputE
   try {
     // The changes go on `tip` only (expect): a path a commit since changed under them stops the commit, once. It then
     // counts as changed on `tip`, so committing again puts this version over theirs.
-    const at = branch;
     let tip = await repo.head(at);
     const [staged, said] = [new Map(changes), message];
     let moved = await movedUnder(tip, staged);
@@ -382,15 +383,15 @@ export async function commit(typed?: { name: HTMLInputElement; email: HTMLInputE
       moved = tip ? await movedUnder(tip, staged, new Map(blobs)) : new Map([...staged.keys()].map((p) => [p, null]));
       skip = !moved.size;
     }
-    if (branch !== at) return say(`Not committed: you went to ${branch} meanwhile.`);
+    if (going !== at) return say(`Not committed: you went to ${going} meanwhile.`);
     if (moved.size) {
       for (const [p, oid] of moved) bases.set(p, oid);
       draftSoon();
-      moveTo(tip);
-      say(`${named([...moved.keys()])} changed on ${branch} since your edit. Commit again to keep your version.`, 0);
+      showAt(at, tip);
+      say(`${named([...moved.keys()])} changed on ${at} since your edit. Commit again to keep your version.`, 0);
       return void (await render());
     }
-    const oid = skip ? undefined : await repo.commit({ branch, message: said, author, changes: staged, expect: tip ?? null });
+    const oid = skip ? undefined : await repo.commit({ branch: at, message: said, author, changes: staged, expect: tip ?? null });
     own.keep(AUTHOR_KEY, author);
     setEditingAuthor(false);
     // What was staged or written meanwhile, here or in another window, isn't in it.
@@ -400,9 +401,10 @@ export async function commit(typed?: { name: HTMLInputElement; email: HTMLInputE
     // One of them changed again, here or there, was changed on this commit: at the next, nobody else has changed it since.
     for (const [p, blob] of blobs) if (changes.has(p)) bases.set(p, blob);
     await saveStaged(blobs);
-    // They may have gone to another branch meanwhile: the page stays at that one's head.
-    if (branch === at) moveTo(oid ?? tip);
+    showAt(at, oid ?? tip);
     say(oid ? `Committed ${oid.slice(0, 7)} to ${at}.` : `${at} has your changes already.`);
+    // Somebody may have committed on it since.
+    if (going === at) await show(at).catch(() => {});
     await render();
   } catch (e) {
     fail(e);
@@ -456,10 +458,10 @@ export const own: Own = ownKept({
     void render();
   },
   // One left open before: its editor again, unless they have gone to another file.
-  known(before, now) {
+  known(_, now) {
     // The commit bar knows its author, and the changes are theirs.
     if (started) void followStaged().then(render, fail);
-    if (now.has(editKey())) return own.change<KeptEdits>(editKey(), (_, there) => [...listOf(now.get(editKey()) as KeptEdits), ...listOf(there ?? before<KeptEdits>(editKey()))]);
+    if (now.has(editKey())) return own.change<KeptEdits>(editKey(), (_, there) => [...listOf(now.get(editKey()) as KeptEdits), ...listOf(there)]);
     if (started) void reopen().then((there) => (there ? render() : undefined));
   },
 });

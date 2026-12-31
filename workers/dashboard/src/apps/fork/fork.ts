@@ -20,7 +20,7 @@ import { innerBundle } from "../../../../../packages/app-bundle/src/swbn/integri
 import { installBundle } from "../install/install-bundle";
 import { filesUnread } from "../../files/listing/unread";
 import { uploadedBuild } from "../../runtime/backend/builds";
-import { listLiveWorkers } from "../../runtime/live-workers/listing";
+import { workersOnHost } from "../../runtime/live-workers/listing";
 
 /** The one confirm before a fork, on every screen that offers it. */
 export function forkConfirm(app: Pick<InstalledApp, "name" | "bundleId">): { title: string; text: string; action: string } {
@@ -86,8 +86,8 @@ interface OwnedFile {
 /** The files of `app` the person owns that can be forked, by id with their names. */
 export async function ownedFiles(app: InstalledApp): Promise<OwnedFile[]> {
   // Only the cloud's can be forked: no other host is asked.
-  const { entries: files, missing } = await listLiveWorkers(backendApp(app), []);
-  if (missing.includes(CLOUD)) throw filesUnread();
+  const files = await workersOnHost(backendApp(app), CLOUD);
+  if (!files) throw filesUnread();
   return files.filter((f) => f.role === "owner" && forkableFile(f.id)).map((f) => ({ id: f.id, title: f.title ?? f.name, ...(f.home ? { home: true as const } : {}) }));
 }
 

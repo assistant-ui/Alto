@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { agoShort } from "alto-ui/ago";
 import "./widget.css";
 import "./ai-news.css";
 
@@ -25,11 +26,6 @@ async function read({ name, feed, pick }: Source, signal: AbortSignal): Promise<
     // WIRED gives the photo as it was taken, and a smaller one for the asking.
     return [{ title, href, from: name, at, image: image?.replace("/master/pass/", "/master/w_720,c_limit/") }];
   });
-}
-
-function ago(at: number): string {
-  const minutes = Math.max(1, Math.round((Date.now() - at) / 60_000));
-  return minutes < 60 ? `${minutes}m ago` : minutes < 1440 ? `${Math.round(minutes / 60)}h ago` : `${Math.round(minutes / 1440)}d ago`;
 }
 
 export default function AiNews({ sources = SOURCES, count = 3 }: { sources?: Source[]; count?: number }) {
@@ -73,7 +69,7 @@ export default function AiNews({ sources = SOURCES, count = 3 }: { sources?: Sou
         <a className="news-lead" href={lead.href} target="_blank" rel="noreferrer">
           {lead.image && <img src={lead.image} alt="" />}
           <small>
-            <b>{lead.from}</b> {ago(lead.at)}
+            <b>{lead.from}</b> {agoShort(lead.at)}
           </small>
           <strong>{lead.title}</strong>
         </a>
@@ -89,7 +85,7 @@ export default function AiNews({ sources = SOURCES, count = 3 }: { sources?: Sou
           <a key={story.href} className="news-row" href={story.href} target="_blank" rel="noreferrer">
             <span>
               <small>
-                <b>{story.from}</b> {ago(story.at)}
+                <b>{story.from}</b> {agoShort(story.at)}
               </small>
               <span>{story.title}</span>
             </span>

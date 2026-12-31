@@ -1,7 +1,9 @@
 import { escapes } from "alto-ui/keys";
+import { tooLong } from "alto-ui/too-long";
 import { Button, cn, Input } from "alto-ui";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { Facts, Item, Mark, State, Step } from "../backend/src/model";
+import { LINK_CHARS, NOTE_CHARS, noteLength } from "../shared/limits";
 
 /** How a mark reads: "Fixed: <note>". */
 const MARKED: Record<State, string> = { new: "Reopened", "in-progress": "In progress", snoozed: "Snoozed", park: "Parked", kill: "Killed", fixed: "Fixed", invalid: "Invalid", "needs-owner": "Needs you" };
@@ -119,25 +121,27 @@ function History({ steps }: { steps: Step[] }) {
   );
 }
 
-/** The reason field under an item's buttons: the triage goes once it says why (for fixed: where). */
-function ReasonForm({ to, note, sending, onNote, onSend, onCancel }: { to: State; note: string; sending: boolean; onNote: (note: string) => void; onSend: () => void; onCancel: () => void }) {
+/** The reason field under an item's buttons: the triage goes once it says why (for fixed: where). For a viewer what was written stays to read. */
+function ReasonForm({ to, note, canEdit, sending, onNote, onSend, onCancel }: { to: State; note: string; canEdit: boolean; sending: boolean; onNote: (note: string) => void; onSend: () => void; onCancel: () => void }) {
   const { question, button } = ASK[to]!;
+  const long = to === "fixed" ? tooLong(note.trim().length, LINK_CHARS, "save it") : tooLong(noteLength(note.trim()), NOTE_CHARS, "save it");
   return (
     <form
       aria-label={question}
-      className="mt-1.5 ml-5.5 flex items-center gap-1"
+      className="mt-1.5 ml-5.5 flex flex-wrap items-center gap-1"
       onSubmit={(e) => {
         e.preventDefault();
-        if (note.trim() && !sending) onSend();
+        if (canEdit && note.trim() && !long && !sending) onSend();
       }}
     >
-      <Input autoFocus aria-label={question} placeholder={question} maxLength={to === "fixed" ? 200 : 500} value={note} className="h-control flex-1" onChange={(e) => onNote(e.target.value)} onKeyDown={(e) => escapes(e) && onCancel()} />
-      <Button type="submit" variant="secondary" disabled={!note.trim() || sending}>
+      <Input autoFocus aria-label={question} placeholder={question} value={note} readOnly={!canEdit} className="h-control min-w-0 flex-1" onChange={(e) => onNote(e.target.value)} onKeyDown={(e) => escapes(e) && onCancel()} />
+      <Button type="submit" variant="secondary" disabled={!canEdit || !note.trim() || !!long || sending}>
         {button}
       </Button>
       <Button type="button" variant="ghost" className="text-muted-foreground" onClick={onCancel}>
         Cancel
       </Button>
+      {long && <p role="status" className="basis-full text-meta text-destructive">{long}</p>}
     </form>
   );
 }
@@ -186,9 +190,9 @@ export function ItemRow({
   const seen = item.facts?.lastSeen ? Date.parse(item.facts.lastSeen) : NaN;
   const at = Number.isNaN(seen) ? item.at : seen;
   const ended = item.state === "snoozed" || item.state === "park" ? item.until : undefined;
-  const actions = ACTIONS.filter((a) => !a.cases || item.source !== "review");
+  const actions = ACTIONS.filter((a) => canEdit && (!a.cases || item.source !== "review"));
   // Not new and in no state a button here undoes (needs you, in progress, snoozed, invalid; a review item's fixed).
-  const elsewhere = item.state !== "new" && !actions.some((a) => a.state === item.state);
+  const elsewhere = canEdit && item.state !== "new" && !actions.some((a) => a.state === item.state);
   return (
     <article className="border-b py-2.5">
       <button type="button" aria-expanded={isOpen} onClick={() => onToggle(item.id)} className="flex w-full items-baseline gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
@@ -213,7 +217,8 @@ export function ItemRow({
         </Button>
       )}
       {isOpen && full?.history && <History steps={full.history} />}
-      {canEdit && (
+      {/* What failed is said to a viewer, too: the text didn't load, or their role went to viewer while they wrote why. */}
+      {(canEdit || error !== undefined) && (
         <div className="mt-1.5 ml-4 flex items-center gap-0.5">
           {actions.map((a) => (
             <Button key={a.state} variant="ghost" size="sm" aria-pressed={item.state === a.state} className="text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground" onClick={() => onChoose(item, a.state)}>
@@ -229,7 +234,7 @@ export function ItemRow({
         </div>
       )}
       {asking && (
-        <ReasonForm to={asking.to} note={asking.note} sending={sending} onNote={onAskingNote} onSend={() => onSend(item, asking.to, asking.note.trim())} onCancel={onCancelAsking} />
+        <ReasonForm to={asking.to} note={asking.note} canEdit={canEdit} sending={sending} onNote={onAskingNote} onSend={() => onSend(item, asking.to, asking.note.trim())} onCancel={onCancelAsking} />
       )}
     </article>
   );

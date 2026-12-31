@@ -147,6 +147,10 @@ function makeConnections(platform) {
       }
       const r = await call("github", GITHUB_API + "/repos/" + owner + "/" + repo);
       if (r.ok.status !== 200) {
+        // A rate limit is a 403 too, and says nothing of the person's access.
+        if (r.ok.status === 429 || (r.ok.status === 403 && (r.ok.headers["x-ratelimit-remaining"] === "0" || /rate limit/i.test(r.ok.body)))) {
+          throw codedError("github", "GitHub's rate limit was reached. Try again in a few minutes.");
+        }
         if ([301, 302, 307, 403, 404].includes(r.ok.status)) return null;
         throw codedError("github", "GitHub answered " + r.ok.status + " for " + owner + "/" + repo + ".");
       }
@@ -474,17 +478,19 @@ function makeAlto(state) {
     /**
      * Experimental. Host-owned sign-in for the provider the client definition describes (OAuthClient in
      * @alto-os/sdk, the same object the page passes to liveWorker.oauth()): token() is a fresh access token for
-     * the file's sign-in, refreshed as needed, or undefined while it isn't signed in. The runtime made the sign-in and
-     * redeemed its code; the app never holds a code, a verifier or a refresh token.
+     * the file's sign-in, refreshed as needed, or undefined while it isn't signed in (and on a host that keeps none). The
+     * host made the sign-in, redeemed its code and keeps it, outside this backend: the app never holds a code, a
+     * verifier, a refresh token or the client's secret. token() rejects for a definition the host can't take.
      */
     oauth(client) {
       return state.oauth.client(client);
     },
     /**
      * Experimental. This app's own sealing key on this host: 32 bytes, base64url, for sealing what the backend keeps
-     * that must not be readable at rest (a person's own OAuth client secret, tokens) when its publisher set no key of
-     * its own. The host derives it from its own master secret and the app's DID (and, on a host with many people, the
-     * file's owner): the same on every start, never another app's. Undefined on a host that gives none.
+     * that must not be readable at rest (a key or a token a person gave the app) when its publisher set no key of
+     * its own. It opens nothing the host keeps: a file's sign-ins (oauth) are the host's, under a key of its own. The
+     * host derives it from its own master secret and the app's DID (and, on a host with many people, the file's
+     * owner): the same on every start, never another app's. Undefined on a host that gives none.
      */
     sealKey() {
       return later(async (p) => (typeof p.sealKey === "function" ? (await p.sealKey()) ?? undefined : undefined));

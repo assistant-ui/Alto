@@ -21,8 +21,11 @@ import { Here, type OpenIn } from "alto-ui/here-host";
 import { readFilter, StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
-import { addComment, apply, editComment, MAX, metadataOf, PEER_COLORS, readWhere, reactComment, readComment, readEdit, removeComment, resolveComment, fileRevs, mediaOf, revOf, revsOf, unreadIn, type Block, type Comment, type CommentInput, type Edit, type Page, type PageLook, type Where } from "../../shared/doc";
+import { elsewhere } from "../../../shared/mcp";
+import { addComment, editComment, keptBlock, MAX, metadataOf, PEER_COLORS, readWhere, reactComment, readComment, readEdit, removeComment, resolveComment, fileRevs, mediaOf, revOf, revsOf, unreadIn, type Block, type Comment, type CommentInput, type Edit, type Page, type PageLook, type Where } from "../../shared/doc";
+import { applyWithComments } from "../../shared/comments";
 import { COMMENT, EDIT, GUIDE, READ, RESOLVE } from "../../shared/tools";
+import { missingIn, strayField } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
 import { isOneLine, oneLine } from "alto-ui/one-line";
 import { GIVING, isSeen, type Named, type Seen } from "../../shared/named";
@@ -98,7 +101,7 @@ export class Store {
 
   read(): Page {
     const [row] = this.#sql(`SELECT title, icon, cover, motion, pinned, parent, details, tags, skill, created, author, look, ids FROM page`);
-    const blocks = Object.fromEntries(this.#sql(`SELECT id, data FROM blocks`).map((r) => [String(r.id), JSON.parse(String(r.data)) as Block]));
+    const blocks = Object.fromEntries(this.#sql(`SELECT id, data FROM blocks`).map((r) => [String(r.id), keptBlock(JSON.parse(String(r.data)) as Block)]));
     const files = Object.fromEntries(this.#sql(`SELECT path, text FROM files`).map((r) => [String(r.path), String(r.text)]));
     return { title: oneLine(String(row?.title ?? "")), icon: String(row?.icon ?? ""), cover: String(row?.cover ?? ""), coverMotion: !!row?.motion, pinned: !!row?.pinned, parent: String(row?.parent ?? ""), details: !!row?.details, look: JSON.parse(String(row?.look ?? "{}")) as PageLook, tags: [...new Set((JSON.parse(String(row?.tags ?? "[]")) as string[]).map(oneLine))], skill: typeof row?.skill === "string" ? oneLine(row.skill) : null, created: Number(row?.created ?? 0), author: String(row?.author ?? ""), blocks, order: (JSON.parse(String(row?.ids ?? "[]")) as string[]).filter((id) => blocks[id]), files };
   }
@@ -190,7 +193,7 @@ const PagesHost = resource((file: PagesFile) => {
 
   /** Lays an edit over the page, keeps it and tells agents, `by` whoever made it. */
   function change(edit: Edit, by: StatewireHost.Caller) {
-    const touched = apply(state, edit);
+    const touched = applyWithComments(state, edit, (comment) => file.page.keep(comment));
     // The first edit is when the page was made, and whoever makes it its author: an edit can't say either.
     if (!state.created) state.created = Date.now();
     if (!state.author && by.auth) state.author = by.auth;
@@ -227,13 +230,15 @@ const PagesHost = resource((file: PagesFile) => {
       } catch (e) {
         throw new StatewireReject((e as Error).message, { code: "invalid" });
       }
+      const had = state.comments.find((c) => c.id === comment.id);
+      if (had && (had.author !== (this.caller.auth ?? "") || (["text", "parent", "block", "quote"] as const).some((k) => had[k] !== comment[k]))) throw new StatewireReject("That id is another comment's. Send a new one.", { code: "taken" });
       // An agent's call says the session it came through, or the program behind it: a page's says neither.
       const claims = this.caller.claims as AltoClaims;
       const made = addComment(state.comments, comment, { author: this.caller.auth ?? "", agent: !!(claims.session ?? claims.client), at: Date.now() });
       if (made) {
         file.page.keep(made);
         file.changed(state, this.caller);
-      } else if (!state.comments.some((c) => c.id === comment.id)) throw new StatewireReject("The page holds as many comments as it can. Delete some first.", { code: "full" });
+      } else if (!had) throw new StatewireReject("The page holds as many comments as it can. Delete some first.", { code: "full" });
       return { comments: state.comments.length };
     },
     resolve(input: { id: string; resolved: boolean }) {
@@ -290,6 +295,8 @@ const PagesHost = resource((file: PagesFile) => {
     } catch {
       return undefined;
     }
+    const stray = strayField(sent as Edit, edit, EDIT.parameters.properties);
+    if (stray) throw new StatewireReject(stray, { code: "invalid" });
     const unread = unreadIn(state, edit, sent);
     if (unread.length) throw new StatewireReject(notDone(...unread), { code: "stale" });
     return edit;
@@ -308,21 +315,29 @@ const PagesHost = resource((file: PagesFile) => {
         annotations: { idempotentHint: true },
         execute: async (sent, { caller }) => {
           const edit = asRead(sent);
+          const missing = edit && missingIn(state.blocks, edit);
           const done = commands.as(caller).edit(sent as Edit);
           // Before anything is waited for: another call may change them.
           const revs = edit && revsOf(state, edit);
-          return { ...(await done), ...revs };
+          return { ...(await done), ...missing, ...revs };
         },
       }),
-      comment: tool({
+      comment: elsewhere({ resolved: "resolve_comment settles a thread, or opens it again." }, tool({
         ...COMMENT,
         annotations: { idempotentHint: true },
         execute: (comment, { caller }) => commands.as(caller).comment(comment as CommentInput),
-      }),
+      })),
       resolve_comment: tool({
         ...RESOLVE,
         annotations: { idempotentHint: true },
-        execute: (thread, { caller }) => commands.as(caller).resolve(thread as { id: string; resolved: boolean }),
+        execute: async (thread, { caller }) => {
+          const { id } = thread as { id: string };
+          const first = state.comments.find((c) => c.id === id);
+          const done = await commands.as(caller).resolve(thread as { id: string; resolved: boolean });
+          if (!first) throw new StatewireReject(`There is no comment ${id} on the page. Nothing was done.`, { code: "missing" });
+          if (first.parent) throw new StatewireReject(`Comment ${id} is an answer. Nothing was done. Its thread's first comment is ${first.parent}.`, { code: "invalid" });
+          return done;
+        },
       }),
     },
     events: { changed },

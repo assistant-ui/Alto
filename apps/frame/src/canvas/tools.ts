@@ -57,10 +57,10 @@ const NAME_CHARS = 40;
 const namedBy = ({ made, node: was }: { made: boolean; node: TextNode }, now: TextNode, text: string) => (made && now.name === cut(was.content, NAME_CHARS) ? { name: cut(text, NAME_CHARS) } : {});
 const placeOf = (doc: Doc, node: TextNode) => ({ world: worldMatrix(doc, node), ancestors: ancestorsOf(doc, node.id).map((a) => a.id) });
 
-/** Starts editing a text node; a new one (not yet in the document) is created when the edit commits. */
+/** Starts editing a text node; a new one (not yet in the document) is created when the edit commits. A viewer can select a text without opening it. */
 export function startTextEdit(editor: Editor, node: TextNode, isNew: boolean) {
-  const { doc } = editor.getState();
-  editor.set({ textEdit: { node, isNew, from: node.content, made: isNew, goes: { text: node.content }, place: isNew ? undefined : placeOf(doc, node) }, selection: isNew ? [] : [node.id] });
+  const { doc, readOnly } = editor.getState();
+  editor.set({ textEdit: readOnly ? null : { node, isNew, from: node.content, made: isNew, goes: { text: node.content }, place: isNew ? undefined : placeOf(doc, node) }, selection: isNew ? [] : [node.id] });
 }
 
 /** A new text node at a world point, inside the frame there. */

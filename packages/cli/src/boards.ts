@@ -1,4 +1,3 @@
-// A copy of assistant-ui/board packages/cli/src/boards.ts: change it there, then pnpm -C packages/cli sync:board.
 /** The boards attached on this machine and a client for each. A key's prefix picks its board. */
 import { cmd } from "./edition.ts";
 import { BoardClient, type Identity } from "./client.ts";
@@ -9,8 +8,15 @@ import { TASK_KEY_PATTERN } from "./protocol.ts";
 
 export type Attached = { prefix: string; entry: BoardEntry; client: BoardClient };
 
-/** Whether two URLs name the same board: a workspace links one by its URL without a trailing slash, boards.json may have one. */
-export const sameBoardUrl = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
+/**
+ * A URL to compare by: without a slash at its end (a workspace links a board without one, boards.json may have one),
+ * and with one address for the Alto site. The site has two, https://alto-os.com and an older one, with the same files
+ * at both (site.ts has them too, but the Board CLI copies this module without it). No other host is the site.
+ */
+const plainUrl = (url: string) => url.replace(/\/+$/, "").replace(/^https:\/\/appos\.assistant-ui\.workers\.dev\//, "https://alto-os.com/");
+
+/** Whether two URLs name the same board, or the same file of another app. */
+export const sameBoardUrl = (a: string, b: string) => plainUrl(a) === plainUrl(b);
 
 export function attached(identity: Identity = identityOf()): Attached[] {
   return Object.entries(boards()).map(([prefix, entry]) => ({ prefix, entry, client: new BoardClient(entry, identity) }));

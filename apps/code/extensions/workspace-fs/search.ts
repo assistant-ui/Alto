@@ -42,7 +42,8 @@ export function fuzzyMatches(pattern: string, path: string): boolean {
 /** The query as a global regular expression. Throws for a pattern that isn't one, which the Search view shows. */
 function queryRegExp(query: TextQuery): RegExp {
   const source = query.isRegExp ? query.pattern : query.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(source, query.isCaseSensitive ? "gm" : "gim");
+  // u as the editor has it for an open file: without it \p{L} is no letter, and an emoji is two characters.
+  return new RegExp(source, query.isCaseSensitive ? "gmu" : "gimu");
 }
 
 /** What ends a word for the editor besides its editor.wordSeparators: spaces and line ends. */
@@ -170,14 +171,16 @@ export function findMatches(text: string, query: TextQuery, wordSeparators: stri
     });
     return matches;
   }
+  // Each line ends in \n alone, as the editor searches an open file, unless the pattern asks for \r.
+  const whole = query.isRegExp && query.pattern.includes("\\r") ? text : lines.join("\n");
   // Offsets in the whole text to lines: each line's start, walked forward as the matches are.
   const starts = [0];
-  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
+  for (let i = whole.indexOf("\n"); i >= 0; i = whole.indexOf("\n", i + 1)) starts.push(i + 1);
   let line = 0;
   const position = (offset: number): Position => {
     while (line + 1 < starts.length && starts[line + 1] <= offset) line++;
     return { line, character: offset - starts[line] };
   };
-  for (const m of text.matchAll(regex)) if (counts(m, text)) add(position(m.index), position(m.index + m[0].length));
+  for (const m of whole.matchAll(regex)) if (counts(m, whole)) add(position(m.index), position(m.index + m[0].length));
   return matches;
 }

@@ -26,13 +26,15 @@ export class RelayQueue {
     // `due`: put aside by the host (later), not given again before it.
     sql.exec(`CREATE TABLE IF NOT EXISTS deliveries (seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, headers TEXT NOT NULL, body BLOB NOT NULL, due INTEGER)`);
     if (!sql.exec(`SELECT name FROM pragma_table_info('deliveries') WHERE name = 'due'`).toArray().length) sql.exec(`ALTER TABLE deliveries ADD COLUMN due INTEGER`);
+    // `search`: the query the sender used ('' or '?…'); rows from before it read ''.
+    if (!sql.exec(`SELECT name FROM pragma_table_info('deliveries') WHERE name = 'search'`).toArray().length) sql.exec(`ALTER TABLE deliveries ADD COLUMN search TEXT NOT NULL DEFAULT ''`);
   }
 
   /** A sender's delivery, or false when RELAY_LIMITS.waiting wait already (put-aside ones not counted). */
-  add(headers: [string, string][], body: ArrayBuffer | Uint8Array, now = Date.now()): boolean {
+  add(headers: [string, string][], body: ArrayBuffer | Uint8Array, search = "", now = Date.now()): boolean {
     this.expire(now);
     if ((this.sql.exec(`SELECT count(*) AS n FROM deliveries WHERE due IS NULL`).toArray()[0]!.n as number) >= RELAY_LIMITS.waiting) return false;
-    this.sql.exec(`INSERT INTO deliveries (at, headers, body) VALUES (?, ?, ?)`, now, JSON.stringify(headers), body);
+    this.sql.exec(`INSERT INTO deliveries (at, headers, body, search) VALUES (?, ?, ?, ?)`, now, JSON.stringify(headers), body, search);
     return true;
   }
 
@@ -46,13 +48,13 @@ export class RelayQueue {
    * Up to 20 to give the host now, in order: not put aside, or put aside and due. A put-aside one given again is no
    * longer aside: the host acknowledges it, or puts it aside again.
    */
-  ready(now = Date.now()): { seq: number; at: number; headers: [string, string][]; body: string; last?: true }[] {
+  ready(now = Date.now()): { seq: number; at: number; headers: [string, string][]; body: string; search: string; last?: true }[] {
     const found = this.sql
-      .exec(`SELECT seq, at, headers, body FROM deliveries WHERE due IS NULL OR due <= ? ORDER BY seq LIMIT 20`, now)
+      .exec(`SELECT seq, at, headers, body, search FROM deliveries WHERE due IS NULL OR due <= ? ORDER BY seq LIMIT 20`, now)
       .toArray()
       .map((r) => {
         const at = r.at as number;
-        const d = { seq: r.seq as number, at, headers: JSON.parse(r.headers as string) as [string, string][], body: b64(new Uint8Array(r.body as ArrayBuffer)) };
+        const d = { seq: r.seq as number, at, headers: JSON.parse(r.headers as string) as [string, string][], body: b64(new Uint8Array(r.body as ArrayBuffer)), search: r.search as string };
         return now >= at + RELAY_LIMITS.keepMs - LAST_MS ? { ...d, last: true as const } : d;
       });
     for (const d of found) this.sql.exec(`UPDATE deliveries SET due = NULL WHERE seq = ? AND due IS NOT NULL`, d.seq);

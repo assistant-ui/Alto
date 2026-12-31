@@ -3,13 +3,21 @@
 //
 //   GET  /.well-known/openid-configuration   issuer, jwks_uri, dbat_frame_endpoint, dbat_signin_endpoint
 //   GET  /.well-known/jwks.json              the key DBAT tokens are signed with
-//   GET  /dbat/frame                         the broker: the one frame of this host a shell embeds (name "dbat"). It
+//   GET  /dbat/frame                         the broker: the one frame of this host a shell embeds (name "dbat-shell" in Alto's own shell). It
 //                                            sends dbat:ready to its parent and the frames beside it; a requester
 //                                            sends { type: "dbat:token", did, chain } (an app) or { type: "dbat:token", client_id } (the shell, its
 //                                            parent, first) to this origin exactly, and the broker answers that window
 //                                            only, on the origin the browser named: { type: "dbat:token", token,
 //                                            expires_in } or { type: "dbat:error", error }
-//                                            Its own host's shell only names itself, and hears nothing back
+//                                            Its own host's shell only names itself, and hears nothing back. With
+//                                            `shows` a shell says which of its frames only show a file, and such a
+//                                            frame's token carries that cap (DbatClaims.cap). shows: true, this host's own shell: it is
+//                                            asked directly (its window.dbatCapOf, with the window that asks).
+//                                            shows: "secret", any shell: it gives each app frame a secret, the
+//                                            frame sends it here ({ type: "dbat:frame", secret }), and the shell is
+//                                            asked { type: "dbat:kind", id, secret, origin: the frame's }, answered
+//                                            { type: "dbat:kind", id, cap: "viewer" | null }, or without a cap
+//                                            for a secret it doesn't stand for: no token then (capOf)
 //   POST /dbat/token                         the broker's own request: a token from the refresh cookie, which it replaces
 //   POST /dbat/refresh                       the same from the broker cookie, which needs storage access: starts a
 //                                            refresh cookie
@@ -172,7 +180,9 @@ async function requesterOf(body: unknown, host: URL, deps: DbatDeps): Promise<{ 
   const shell = webOrigin(b.shell);
   if (typeof b.did !== "string" || !parseDid(b.did) || !isChain(b.chain) || !shell) return "invalid_request";
   if (!(await provesOrigin(origin, { did: b.did, chain: b.chain }, deps.sandboxes))) return "wrong_origin";
-  return { requester: { did: b.did, chain: b.chain, origin, shell }, ownShell: shell === host.origin };
+  // The broker's word, from the shell's: the frame that asks only shows a file.
+  if (b.cap !== undefined && b.cap !== "viewer") return "invalid_request";
+  return { requester: { did: b.did, chain: b.chain, origin, shell, ...(b.cap ? { cap: b.cap } : {}) }, ownShell: shell === host.origin };
 }
 
 // ---- Routes
@@ -284,7 +294,10 @@ body.frame main{margin:0;padding:6px 8px;max-width:none}body.frame .row{margin:0
 const BROKER_SCRIPT = `${CLICK_ARMING_SCRIPT}
 const button = document.getElementById("go"), status = document.getElementById("status"), ui = document.getElementById("ui");
 const say = (t) => (status.textContent = t);
-let shell, shellError, shellAsk, shellWaiters = [], access = false, busy = Promise.resolve();
+let shell, shellError, shellAsk, shellWaiters = [], access = false, busy = Promise.resolve(), shows = false, kindAsks = 0;
+const kinds = new Map();
+// Each app frame's secret from its shell, by the window that gave it.
+const frames = new WeakMap();
 const pending = new Map();
 // The asks that haven't gone out yet, by who asks: an ask is never answered from one that went out before it.
 const waiting = new Map();
@@ -347,12 +360,44 @@ async function serve(source, origin, requester) {
   }
   post(source, { type: "dbat:error", error: r.error }, origin);
 }
+// Whether the frame that asks only shows a file ("viewer"; null: it is an app's own): its token carries that cap (DbatClaims.cap). A
+// shell that names itself with shows says so of each of its frames; one that doesn't has frames of one kind, as ever.
+// shows: true, a shell on this origin: it is asked directly (window.dbatCapOf), about the very window that asked.
+// shows: "secret", a shell on any origin: this page can't hand it a window, so the shell gives each app frame a secret
+// of its own, the frame gives it to this page ({ type: "dbat:frame", secret }: kept by the window it came from, with
+// that window's origin), and this page asks the shell what a token for that secret may do. Only the shell decides. A
+// window that gave no secret, a secret the shell doesn't know or whose frame is gone, an answer that is neither cap,
+// or none, or any other word for shows: no token (temporarily_unavailable, which a page may ask again), never a full
+// one. READY, said at the start and after a tap, says that this page takes secrets, so a shell can tell a host from before.
+const READY = { type: "dbat:ready", secrets: true };
+async function capOf(source, origin) {
+  if (!shows) return null;
+  const known = (cap) => (cap === "viewer" || cap === null ? cap : undefined);
+  if (shows === true) {
+    try { return known(parent.dbatCapOf(source)); } catch { return undefined; }
+  }
+  if (shows !== "secret") return undefined;
+  const held = frames.get(source);
+  if (!held || held.origin !== origin) return undefined;
+  return new Promise((done) => {
+    const id = ++kindAsks;
+    const end = (cap) => { clearTimeout(late); kinds.delete(id); done(known(cap)); };
+    const late = setTimeout(end, 5000);
+    kinds.set(id, end);
+    post(parent, { type: "dbat:kind", id, secret: held.secret, origin }, shell);
+  });
+}
 addEventListener("message", async (e) => {
   const d = e.data;
+  if (d && d.type === "dbat:kind" && e.source === parent && e.origin === shell && kinds.has(d.id)) return kinds.get(d.id)(d.cap);
+  // An app frame's secret from its shell: the browser names the window and the origin it came from.
+  if (d && d.type === "dbat:frame" && typeof d.secret === "string" && d.secret.length <= 128 && e.source && e.source !== parent && parent !== window) return void frames.set(e.source, { secret: d.secret, origin: e.origin });
   if (!d || typeof d !== "object" || d.type !== "dbat:token" || !e.source || parent === window) return;
   // The browser names the sender's origin: that, never words in the message, is whom the answer goes to.
   const origin = e.origin;
   if (e.source === parent && typeof d.client_id === "string") {
+    // A word for shows this page doesn't know is no "nothing said": no app gets a token in such a shell (capOf).
+    shows = d.shows === undefined ? false : d.shows === true || d.shows === "secret" ? d.shows : "unknown";
     // This host's own shell needs no yes, and each app's token checks the sign-in itself: no request of its own.
     if (origin === location.origin) return (shell = origin), shellWaiters.splice(0).forEach((f) => f(shell));
     shellAsk = { client_id: d.client_id, origin };
@@ -367,7 +412,9 @@ addEventListener("message", async (e) => {
   let s = await shellKnown();
   if (!s && shellError && shellAsk) s = (await askForShell(), shell);
   if (!s) return post(e.source, { type: "dbat:error", error: shellError || "temporarily_unavailable" }, origin);
-  serve(e.source, origin, { did: d.did, chain: d.chain, origin, shell: s });
+  const cap = await capOf(e.source, origin);
+  if (cap === undefined) return post(e.source, { type: "dbat:error", error: "temporarily_unavailable" }, origin);
+  serve(e.source, origin, { did: d.did, chain: d.chain, origin, shell: s, ...(cap ? { cap } : {}) });
 });
 // Clickjacking (click-arming.ts): the button counts a click only once the row has been in full view, uncovered, a while.
 const armed = armClicks(button, ui, () => true);
@@ -385,11 +432,11 @@ button.addEventListener("click", async (e) => {
   ui.hidden = true;
   armed.unwatch();
   // Everyone waiting asks again now.
-  for (const [w, o] of pending) post(w, { type: "dbat:ready" }, o);
+  for (const [w, o] of pending) post(w, READY, o);
   pending.clear();
 });
 // The shell names itself now, and an app that asked before this page listened asks again.
-if (parent !== window) for (const w of [parent, ...Array.from({ length: parent.length }, (_, i) => parent[i])]) if (w !== window) w.postMessage({ type: "dbat:ready" }, "*");
+if (parent !== window) for (const w of [parent, ...Array.from({ length: parent.length }, (_, i) => parent[i])]) if (w !== window) w.postMessage(READY, "*");
 `;
 
 /** The name a host's pages show: its own (DbatDeps.hostName), cut to a line, or "Alto". */

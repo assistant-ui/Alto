@@ -1,4 +1,4 @@
-import { drawn, NOT_DRAWN, PICTURE_ALLOW } from "./picture";
+import { drawn, LEAVE_FOCUS, NOT_DRAWN } from "./picture";
 import { getApp, noteShown } from "../../apps/records/store";
 import type { InstalledApp } from "../../apps/records/model";
 import { CloudError } from "../../platform/cloud/request";
@@ -26,6 +26,10 @@ import { fileToEmbed } from "./embed-file";
 import { told } from "./messages/sdk-handler";
 import { launch, type LaunchHandlers, type AccessProblem, type LaunchOptions } from "./sandbox";
 import { fileShown } from "../../files/opening/open-file";
+import { keepsFilesOnHosts } from "../../files/create";
+import { brokerHelloFor } from "../dbat/remote";
+import { onShellHost } from "../../../../../packages/protocol/src/file-host";
+import { beginsInPage } from "../../files/drafts/guest-files";
 import { findFile } from "../../files/listing/tree";
 import { resolvePath } from "../../files/listing/cloud-tree";
 
@@ -60,8 +64,9 @@ function frameIn(
     const frame = document.createElement("iframe");
     frame.referrerPolicy = "no-referrer";
     frame.title = picture && opts.liveFile ? liveFileTitle(opts.liveFile, target) : target.name;
-    if (picture) frame.tabIndex = -1;
-    frame.allow = picture ? PICTURE_ALLOW : frameAllowFor(target.permissions, embed ? { ...grants, clipboard: undefined } : grants, target.apis);
+    if (picture || embed?.role === "viewer") frame.tabIndex = -1;
+    frame.allow = picture ? LEAVE_FOCUS : frameAllowFor(target.permissions, embed ? { ...grants, clipboard: undefined } : grants, target.apis);
+    if (!picture && embed?.role === "viewer") frame.allow += `; ${LEAVE_FOCUS}`;
     box.append(frame);
     const liveFile = opts.liveFile && { ...opts.liveFile, did: target.bundleId };
     try {
@@ -405,6 +410,17 @@ export async function showFileIn(box: HTMLElement, appId: string, liveFile: Live
     return () => {};
   }
   if (!drawn(app.bundleId)) {
+    on.fail(NOT_DRAWN);
+    return () => {};
+  }
+  // A file on this device alone, of an app that keeps its files on hosts, holds nothing to draw: its page would ask for a file.
+  if (liveFile?.kind === "local" && !liveFile.actor && !liveFile.actors && !liveFile.live && keepsFilesOnHosts(app) && !(liveFile.unmade && beginsInPage(app))) {
+    on.fail(NOT_DRAWN);
+    return () => {};
+  }
+  // A file on another host is drawn only where that host hands this page's frames tokens without asking the person
+  // anything: without one its page could only say that it can't reach the file.
+  if (liveFile?.actor && !onShellHost(liveFile.actor) && !(await brokerHelloFor(liveFile.actor, true)).dbat) {
     on.fail(NOT_DRAWN);
     return () => {};
   }

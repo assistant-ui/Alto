@@ -22,6 +22,9 @@ type Page = {
   removed?: true;
   constraints: Constraint[];
   open: View[];
+  /** What waits for you in this blueprint (none from a backend before it said so). */
+  waiting?: Summary[];
+  waitingMore?: boolean;
   history: VersionMeta[];
   reviews?: number;
 };
@@ -54,8 +57,7 @@ export function routeOf(loc: Location): Route {
 
 /** The review bar's open field: a comment, or a rejection's reason. */
 export type Asking = { kind: "comment" | "reject"; text: string };
-/** A constraint you're writing: a new one, or one you change (its id). */
-/** A constraint being written: `was`, the rule as it read when opened (a change's), so a newer one isn't overwritten. */
+/** A constraint being written: a new one, or a change of `id`'s. `was`: the rule as it read when opened, so a newer one isn't overwritten. */
 type Rule = { id?: number; text: string; was?: string };
 /**
  * A blueprint, the change in front, what waits for you (everywhere, in order), and what's open on screen: the review
@@ -63,11 +65,11 @@ type Rule = { id?: number; text: string; was?: string };
  * action said went wrong. `whole`: the whole change in front, not only what's new since you last looked. What came in
  * while you read: `newer`, a version newer than the text on screen; `revised`, the change in front as it is now.
  */
-export type BlueprintShown = { name: "blueprint"; page: Page; waiting: Summary[]; front?: View; whole?: boolean; asking?: Asking; rule?: Rule; busy?: boolean; failed?: string; newer?: number; revised?: View };
-export type HistoryShown = { name: "history"; id: string; page: Page; closed: Summary[]; removing?: boolean; busy?: boolean; failed?: string };
+export type BlueprintShown = { name: "blueprint"; page: Page; waiting: Summary[]; waitingMore?: boolean; front?: View; whole?: boolean; asking?: Asking; rule?: Rule; busy?: boolean; failed?: string; newer?: number; revised?: View };
+export type HistoryShown = { name: "history"; id: string; page: Page; notTaken: Summary[]; removing?: boolean; busy?: boolean; failed?: string };
 /** What a route shows, read whole before it replaces what's on screen. */
 export type Shown =
-  | { name: "list"; blueprints: Listed[]; waiting: Summary[]; back: Summary[]; removed: Removed[]; reviews: ReviewSummary[] }
+  | { name: "list"; blueprints: Listed[]; waiting: Summary[]; waitingMore?: boolean; back: Summary[]; backMore?: boolean; removed: Removed[]; reviews: ReviewSummary[]; more?: boolean }
   | BlueprintShown
   | HistoryShown
   | { name: "version"; id: string; version: number; page: Page }
@@ -79,31 +81,33 @@ export type Shown =
  * A blueprint's page as it is now, which is a read of it, or at version `at`, which isn't: the
  * gardener looks at a blueprint sooner the more it is read, so only opening one counts.
  */
-const pageOf = (id: string, at?: number) => call<Page>(`/blueprints/${id}${at === undefined ? "" : `?version=${at}`}`);
+export const pageOf = (id: string, at?: number) => call<Page>(`/blueprints/${id}${at === undefined ? "" : `?version=${at}`}`);
 
 export async function blueprintShown(id: string, focus?: number, at?: number): Promise<BlueprintShown> {
-  const [page, { waiting }] = await Promise.all([pageOf(id, at), call<{ waiting: Summary[] }>("/blueprints")]);
+  const [page, { waiting, waitingMore }] = await Promise.all([pageOf(id, at), call<{ waiting: Summary[]; waitingMore?: boolean }>("/blueprints")]);
   // The change asked for: an open one, or any other (an edit that waits, one from its history).
   let front = page.open.find((v) => v.proposal.id === focus);
   if (focus !== undefined && !front) {
     const v = await call<View>(`/proposals/${focus}`);
     if (v.proposal.blueprint === id) front = v;
   }
-  return { name: "blueprint", page, waiting, ...(front && { front }) };
+  return { name: "blueprint", page, waiting, waitingMore, ...(front && { front }) };
 }
 
 /** What `route` shows; `at`: a blueprint's, or its history's, at that version (liveRead). */
 export async function load(route: Route, at?: number): Promise<Shown> {
   switch (route.name) {
     case "list": {
-      const [list, { reviews }] = await Promise.all([call<{ blueprints: Listed[]; waiting: Summary[]; back: Summary[]; removed: Removed[] }>("/blueprints"), call<{ reviews: ReviewSummary[] }>("/reviews")]);
-      return { name: "list", ...list, reviews };
+      const [list, { reviews, more }] = await Promise.all([call<{ blueprints: Listed[]; waiting: Summary[]; waitingMore?: boolean; back: Summary[]; backMore?: boolean; removed: Removed[] }>("/blueprints"), call<{ reviews: ReviewSummary[]; more?: boolean }>("/reviews")]);
+      return { name: "list", ...list, reviews, more };
     }
     case "blueprint":
       return blueprintShown(route.id, route.focus, at);
     case "history": {
-      const [page, closed] = await Promise.all([pageOf(route.id, at), call<{ proposals: Summary[] }>(`/proposals?status=all&blueprint=${route.id}`)]);
-      return { name: "history", id: route.id, page, closed: closed.proposals };
+      // Each status by itself: of all, a list answers only the newest, and a spec's many edits would push these out.
+      const closed = (status: string) => call<{ proposals: Summary[] }>(`/proposals?status=${status}&blueprint=${route.id}`);
+      const [page, rejected, withdrawn] = await Promise.all([pageOf(route.id, at), closed("rejected"), closed("withdrawn")]);
+      return { name: "history", id: route.id, page, notTaken: [...rejected.proposals, ...withdrawn.proposals].sort((a, b) => b.updated - a.updated) };
     }
     case "version":
       return { name: "version", id: route.id, version: route.version, page: await pageOf(route.id, route.version) };
@@ -131,9 +135,9 @@ function mergedIn(old: BlueprintShown, fresh: BlueprintShown): BlueprintShown {
     // The proposal as it was, landing on the blueprint (or rule) as it was: a newer one under it is a change too.
     const same = f && f.proposal.revision === old.front.proposal.revision && f.proposal.status === old.front.proposal.status && f.landing?.current === old.front.landing?.current && f.landing?.currentText === old.front.landing?.currentText;
     // The same revision, said more about (a reply, a comment from elsewhere): its words show in place.
-    return { ...old, page: { ...old.page, open: fresh.page.open, constraints: fresh.page.constraints }, waiting: fresh.waiting, ...(same && { front: { ...old.front, notes: f.notes } }), revised: same ? undefined : f };
+    return { ...old, page: { ...old.page, open: fresh.page.open, waiting: fresh.page.waiting, waitingMore: fresh.page.waitingMore, constraints: fresh.page.constraints }, waiting: fresh.waiting, waitingMore: fresh.waitingMore, ...(same && { front: { ...old.front, notes: f.notes } }), revised: same ? undefined : f };
   }
   const newer = fresh.page.blueprint?.version;
   if (newer === old.page.version) return { ...fresh, whole: old.whole };
-  return { ...old, page: { ...old.page, open: fresh.page.open }, waiting: fresh.waiting, newer };
+  return { ...old, page: { ...old.page, open: fresh.page.open, waiting: fresh.page.waiting, waitingMore: fresh.page.waitingMore }, waiting: fresh.waiting, waitingMore: fresh.waitingMore, newer };
 }

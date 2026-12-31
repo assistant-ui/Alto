@@ -28,13 +28,28 @@ export function whereNow(root: HTMLElement | null, picks: string[]): Where | und
   if (picks.length) return { picks: picks.slice(0, 64) };
   const s = getSelection();
   if (!root || !s?.anchorNode || !s.focusNode || !root.contains(s.anchorNode) || !root.contains(s.focusNode)) return undefined;
-  const end = (node: Node, offset: number): [string, number] | undefined => {
+  return stretch([s.anchorNode, s.anchorOffset], [s.focusNode, s.focusOffset]);
+}
+
+/** Words on the page as a place in its blocks, which `rangeIn` finds again on a page that was drawn anew. */
+export type Stretch = Exclude<Where, { picks: string[] }>;
+export function stretch(...ends: [from: [Node, number], to: [Node, number]]): Stretch | undefined {
+  const [at, to] = ends.map(([node, offset]): [string, number] | undefined => {
     const row = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(".blk[data-id]");
     return row ? [row.dataset.id!, offsetOf(row, node, offset)] : undefined;
-  };
-  const at = end(s.anchorNode, s.anchorOffset);
-  const to = end(s.focusNode, s.focusOffset);
+  });
   return at && to ? { at, to } : undefined;
+}
+/** `el`: a block's element. Undefined where a block is gone. */
+export function rangeIn(el: (block: string) => HTMLElement | null | undefined, { at, to }: Stretch): Range | undefined {
+  const [from, upto] = [el(at[0]), el(to[0])];
+  if (!from || !upto) return undefined;
+  const range = document.createRange();
+  range.setStart(...placeAt(from, at[1]));
+  range.setEnd(...placeAt(upto, to[1]));
+  // Selected backwards, the range came out empty: the same two ends the other way round.
+  if (range.collapsed) (range.setStart(...placeAt(upto, to[1])), range.setEnd(...placeAt(from, at[1])));
+  return range;
 }
 
 /** A caret on the page, from the layer's own corner, and how high its line is. `whole`: a block picked whole, as a box instead. */
@@ -66,8 +81,9 @@ export function Peers({ root, el, cursors }: { root: { current: HTMLElement | nu
         });
         continue;
       }
-      const [from, upto] = [el(w.at[0]), el(w.to[0])];
-      if (!from || !upto) continue;
+      const upto = el(w.to[0]);
+      const picked = rangeIn(el, w);
+      if (!upto || !picked) continue;
       const caret = document.createRange();
       caret.setStart(...placeAt(upto, w.to[1]));
       caret.collapse(true);
@@ -77,11 +93,6 @@ export function Peers({ root, el, cursors }: { root: { current: HTMLElement | nu
       const box = caret.getClientRects()[0] ?? { top: rest.top + parseFloat(getComputedStyle(upto).paddingTop), left: rest.left + parseFloat(getComputedStyle(upto).paddingLeft), height: line };
       next[c.id] = [{ top: Math.round(box.top - base.top), left: Math.round(box.left - base.left), high: Math.round(box.height || line) }];
       if (w.at[0] === w.to[0] && w.at[1] === w.to[1]) continue;
-      const picked = document.createRange();
-      picked.setStart(...placeAt(from, w.at[1]));
-      picked.setEnd(...placeAt(upto, w.to[1]));
-      // Selected backwards, the range came out empty: the same two ends the other way round.
-      if (picked.collapsed) (picked.setStart(...placeAt(upto, w.to[1])), picked.setEnd(...placeAt(from, w.at[1])));
       marks[Math.max(0, PEER_COLORS.indexOf(c.color))]!.push(picked);
     }
     // Where the browser has no highlights of this kind, the carets still say where each person is.

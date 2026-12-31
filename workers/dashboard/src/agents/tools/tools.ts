@@ -30,14 +30,14 @@ class ToolError extends ShellError {}
 
 function str(args: ToolArgs, key: string): string {
   const v = args[key];
-  if (typeof v !== "string" || v === "") throw new ToolError(`"${key}" must be a non-empty string`);
+  if (typeof v !== "string" || v === "") throw new ToolError(`${key} must be a non-empty string`);
   return v;
 }
 
 function optNum(args: ToolArgs, key: string): number | undefined {
   const v = args[key];
   if (v === undefined || v === null) return undefined;
-  if (typeof v !== "number" || !Number.isFinite(v)) throw new ToolError(`"${key}" must be a number`);
+  if (typeof v !== "number" || !Number.isFinite(v)) throw new ToolError(`${key} must be a number`);
   return v;
 }
 
@@ -80,7 +80,7 @@ export function createTools(host: ToolHost): Record<string, ToolImpl> {
 
     async write_file(args) {
       const { writeFile } = await devApps();
-      const result = await writeFile(str(args, "appId"), str(args, "path"), String(args.content ?? ""));
+      const result = await writeFile(str(args, "appId"), str(args, "path"), String(args.content ?? ""), undefined);
       return { ok: true, ...result };
     },
 

@@ -35,7 +35,14 @@ for (const path of dropped) rmSync(path);
 for (const sub of readdirSync(types, { recursive: true, withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => join(d.parentPath, d.name)).sort().reverse()) {
   if (readdirSync(sub).length === 0) rmSync(sub, { recursive: true });
 }
-const kept = [...reached].filter((f) => f.startsWith(`${types}/`)).length;
+const keptFiles = [...reached].filter((f) => f.startsWith(`${types}/`));
+// stripInternal drops only declared members: one in an inferred type (an object literal's) stays, for everybody to see.
+const internal = keptFiles.filter((f) => readFileSync(f, "utf8").includes("@internal"));
+if (internal.length) {
+  console.error(`dist/types: marked @internal, but still in what the package ships: ${internal.map((f) => f.slice(types.length + 1)).join(", ")}. Declare its type as an interface's member.`);
+  process.exit(1);
+}
+const kept = keptFiles.length;
 console.log(`dist/types: kept the ${kept} declarations the exports reach; dropped ${dropped.length}${dropped.length ? `: ${dropped.map((f) => f.slice(types.length + 1)).join(", ")}` : ""}.`);
 
 // The entries again, after the trim, as a NodeNext consumer's checker reads them (skipLibCheck off, as tsc's default).

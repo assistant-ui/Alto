@@ -3,6 +3,7 @@ import { type AssistantLine } from "../experimental-assistant.ts";
 import { NO_CHECKED_PARENT, parentOrigin } from "./parent-origin.ts";
 import { CloudError } from "./cloud-error.ts";
 import { fromShell } from "./shell-ask.ts";
+import { postToShell } from "../../../protocol/src/shell-requests.ts";
 
 // --- Shell capabilities: permissions, AI, voice (workers/dashboard/src/runtime/capabilities)
 //
@@ -17,7 +18,7 @@ import { fromShell } from "./shell-ask.ts";
 export type Capability = "ai" | "microphone" | "github" | "atproto" | "clipboard" | "local-network";
 export type PermissionState = "granted" | "denied" | "prompt";
 
-/** One ask of alto.experimental.hosts: `line` names it on the messages both ways. */
+/** @internal One ask of alto.experimental.hosts: `line` names it on the messages both ways. */
 export const hostsLine: AskHosts = (hear) => {
   const type = "alto:experimental-hosts";
   const line = crypto.randomUUID();
@@ -30,9 +31,8 @@ export const hostsLine: AskHosts = (hear) => {
   if (sure) addEventListener("message", onMessage);
   else queueMicrotask(() => hear({ closed: { code: "no-shell", message: "Open this app from Alto." }, ended: true }));
   return {
-    // With the browser's word on whether the person just pressed here, which a call needs.
     say: (m) => {
-      if (sure) window.parent.postMessage({ type, line, ...m }, { targetOrigin: origin ?? "*", includeUserActivation: true } as WindowPostMessageOptions);
+      if (sure) postToShell({ type, line, ...m }, origin ?? "*");
     },
     stop,
   };
@@ -40,9 +40,10 @@ export const hostsLine: AskHosts = (hear) => {
 
 /** alto.experimental.assistant's messages, both ways. */
 export const assistantLine: AssistantLine = {
-  say(m, press) {
-    if (window.parent === window || parentOrigin() === NO_CHECKED_PARENT) return;
-    window.parent.postMessage({ type: "alto:experimental-assistant", ...m }, { targetOrigin: parentOrigin() ?? "*", ...(press && { includeUserActivation: true }) } as WindowPostMessageOptions);
+  say(m) {
+    const origin = parentOrigin();
+    if (window.parent === window || origin === NO_CHECKED_PARENT) return;
+    postToShell({ type: "alto:experimental-assistant", ...m }, origin ?? "*");
   },
   hear: (fn) => addEventListener("message", (e: MessageEvent) => void (fromShell(e) && e.data?.type === "alto:experimental-assistant" && fn(e.data))),
 };
@@ -51,7 +52,7 @@ export const assistantLine: AssistantLine = {
 function shellPort(type: string): MessagePort {
   if (window.parent === window) throw new CloudError("no-shell", "Open this app from Alto.");
   const ch = new MessageChannel();
-  window.parent.postMessage({ type }, parentOrigin() ?? "*", [ch.port2]);
+  postToShell({ type }, parentOrigin() ?? "*", [ch.port2]);
   ch.port1.start();
   return ch.port1;
 }

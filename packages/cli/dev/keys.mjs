@@ -5,6 +5,7 @@ import { didKeyFor, parseDid } from "../../app-bundle/src/swbn/identity.ts";
 import { isWebBundle, signBundle as signApp } from "../../app-bundle/src/swbn/integrity.ts";
 import { compressP384, toMultikey } from "../../app-bundle/src/swbn/keys.ts";
 import { configDir } from "../src/config.ts";
+import { shellWord } from "../src/shell.ts";
 import { die, pathArg, typedIn } from "./arguments.mjs";
 
 // --- Signing keys and app DIDs
@@ -29,7 +30,7 @@ export function publicKeyOf(privateKey) {
 export const multikey = (pub) => toMultikey(pub);
 
 export function readKey(file) {
-  if (!existsSync(file)) die(`No key file at ${file}. Make one with: alto keygen ${file}`);
+  if (!existsSync(file)) die(`No key file at ${file}. Make one with: alto keygen ${shellWord(file)}`);
   const key = crypto.createPrivateKey(readFileSync(file));
   publicKeyOf(key);
   return key;
@@ -129,5 +130,5 @@ export function keygen(target, opts) {
       2,
     ),
   );
-  console.log(`\nThen: alto sign <dir> --key ${relative(typedIn, file) || file} --did ${did}`);
+  console.log(`\nThen: alto sign <dir> --key ${shellWord(relative(typedIn, file) || file)} --did ${shellWord(did)}`);
 }

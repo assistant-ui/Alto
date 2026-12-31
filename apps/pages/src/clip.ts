@@ -1,13 +1,17 @@
 // Blocks in and out as text: lines of Markdown pasted alone read as blocks, and blocks written as Markdown and as HTML,
 // for a copy of whole blocks and for Copy as Markdown. What is pasted with its HTML is Lexical's to read (editor.ts).
 import { TABLE } from "alto-ui/file-rules";
+import { isOneLine } from "alto-ui/one-line";
+import { withoutBom } from "../../shared/bom";
+import { columns } from "../../shared/columns";
+import { formatRows } from "../../shared/format-rows";
 import {
   pathProblem,
   SANDBOX as SANDBOX_LIMITS,
   type SandboxFile,
 } from "../../shared/sandbox/files";
-import { appPage, block, CODES, GRID, gridRows, gridText, LISTS, MAX, mediaOf, mediaText, sandboxFiles, sandboxText, SOLIDS, tableRows, tableText, type Block, type Cell, type Kind, type Media } from "../shared/doc";
-import { BIT, ESCAPED_NUMBER, fromMarkdown, isTag, plain, toMarkdown, type Color, type Run } from "./inline";
+import { appPage, block, CODES, GRID, gridRows, gridText, inlineText, lineBreaks, linkEnd, LISTS, MAX, mediaOf, mediaText, sandboxFiles, sandboxText, SOLIDS, tableRows, tableText, type Block, type Cell, type Kind, type Media } from "../shared/doc";
+import { BIT, ESCAPED_NUMBER, fromMarkdown, isTag, linkOf, OPENING_NUMBER, plain, toMarkdown, type Color, type Run } from "../shared/inline";
 
 /** A block with no id yet. */
 export type Loose = Omit<Block, "id">;
@@ -19,11 +23,11 @@ const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: numb
   ...(LISTS.includes(kind) && more.indent && { indent: Math.min(more.indent, MAX.indent) }),
 });
 
-const FENCE = /^\s*(`{3,})/;
+const FENCE = /^(\s*)(`{3,})[^`]*$/;
 /** A sandbox fence can name a language, one word, before the word sandbox and a file path after it. Any other title is plain code's. */
 const SANDBOX = /^\s*`{3,}\s*(?:[\w+#.-]+\s+)?sandbox(?:\s+(\S+))?\s*$/;
 /** Whether a fence is a sandbox's, another app's page, an example or plain code. */
-export const fenceKind = (line: string): Kind => (SANDBOX.test(line) ? "sandbox" : /^\s*```+\s*app\s*$/.test(line) ? "app" : /^\s*```+\s*[jt]sx\s+example\s*$/.test(line) ? "example" : "code");
+const fenceKind = (line: string): Kind => (SANDBOX.test(line) ? "sandbox" : /^\s*```+\s*app\s*$/.test(line) ? "app" : /^\s*```+\s*[jt]sx\s+example\s*$/.test(line) ? "example" : "code");
 /** The language a fence says for a sandbox's file, by how its path ends. */
 const fenceWord = (path: string) => ({ html: "html", css: "css", js: "js", mjs: "js", jsx: "jsx", ts: "ts", tsx: "tsx", json: "json", svg: "svg", md: "md" })[path.split(".").pop()!.toLowerCase()] ?? "";
 
@@ -53,13 +57,15 @@ export function filesOf(text: string): SandboxFile[] {
  * with no path is a page. Undefined where the fence never closes. Throws if a grid box's name is too
  * long or the named files can't all be kept in one sandbox.
  */
-export function fenceAt(lines: string[], i: number): { block: Loose; end: number } | undefined {
+function fenceAt(lines: string[], i: number): { block: Loose; end: number } | undefined {
   const shut = (from: number) => {
-    const open = FENCE.exec(lines[from]!)?.[1];
+    const open = FENCE.exec(lines[from]!);
     if (!open) return -1;
+    const indent = columns(open[1]!);
     for (let j = from + 1; j < lines.length; j++) {
-      const close = /^\s*(`+)\s*$/.exec(lines[j]!)?.[1];
-      if (close && close.length >= open.length) return j;
+      const close = /^(\s*)(`+)[ \t]*$/.exec(lines[j]!);
+      if (!close || close[2]!.length < open[2]!.length) continue;
+      if (columns(close[1]!) < indent + 4) return j;
     }
     return -1;
   };
@@ -156,11 +162,14 @@ function noteAt(text: string) {
   return { kind: "callout" as const, color, body: rest.trimStart() };
 }
 
-/** Copy as Markdown can put just one quoted link on the clipboard, without a trailing newline. */
-export function isQuotedNoteLink(line: string) {
-  if (!line.startsWith(">")) return false;
-  const text = line.replace(/^>\s?/, "");
-  return noteAt(text)?.kind === "link" && !!fromMarkdown(text)[0]?.href;
+const QUOTE = /^ {0,3}>(\s?)/;
+
+/** A single line can be a comparison like ">50%" even when copied with its final newline. */
+export function isMarkdownPaste(text: string) {
+  const newline = text.indexOf("\n");
+  const quote = QUOTE.exec(text);
+  if (quote && (newline === -1 || newline === text.length - 1)) return quote[1] === " " || quote[1] === "\t";
+  return newline !== -1;
 }
 
 /** A table's rows, or one empty cell where its text can't be read. */
@@ -179,7 +188,11 @@ export function mediaIn(text: string): Media | undefined {
     return undefined;
   }
 }
-const CELL_BREAK = /\r\n?|\n/g;
+const BREAK_TAG = /<br[^\S\r\n]*\/?>/i;
+const CELL_REFERENCE = String.raw`${BREAK_TAG.source}|&#(\d{1,5});`;
+const CELL_WRITE = new RegExp(String.raw`[\\|]|${CELL_REFERENCE}`, "gi");
+const CELL_READ = new RegExp(String.raw`\\[\\|]|\\?(?:${CELL_REFERENCE})`, "gi");
+const CELL_BREAK = /\n/g;
 /** Read escapes in one pass so literal break tags and whitespace references stay text. */
 const cellEscape = (direction: "read" | "write") => (part: string, code: string | undefined, at: number, cell: string) => {
   const value = code ? String.fromCodePoint(Number(code)) : "\n";
@@ -190,24 +203,25 @@ const cellEscape = (direction: "read" | "write") => (part: string, code: string 
 /** Protect just the outermost whitespace on each side from trim(). */
 const toCell = (words: string) =>
   words
-    .replace(/[\\|]|<br[^\S\r\n]*\/?>|&#(\d{1,5});/gi, cellEscape("write"))
+    .replace(CELL_WRITE, cellEscape("write"))
     .replace(CELL_BREAK, "<br>")
     .replace(/^\s|\s$/g, (space) => "&#" + space.charCodeAt(0) + ";");
-const fromCell = (cell: string) =>
-  cell
-    .trim()
-    .replace(/\\[\\|]|\\?(?:<br\s*\/?>|&#(\d{1,5});)/gi, cellEscape("read"));
+const fromCell = (cell: string) => cell.trim().replace(CELL_READ, cellEscape("read"));
+function nextBar(line: string, start = 0): number {
+  for (let i = start; i < line.length; i++) {
+    if (line[i] === "\\") i++;
+    else if (line[i] === "|") return i;
+  }
+  return -1;
+}
 /** A line of a Markdown table as its cells: split at the bars that aren't escaped, without the bars at its ends. */
 function cellsOf(line: string): string[] {
   const row = line.trim();
   const cells: string[] = [];
   let start = row.startsWith("|") ? 1 : 0;
-  for (let i = start; i < row.length; i++) {
-    if (row[i] === "\\") i++;
-    else if (row[i] === "|") {
-      cells.push(fromCell(row.slice(start, i)));
-      start = i + 1;
-    }
+  for (let i; (i = nextBar(row, start)) !== -1; ) {
+    cells.push(fromCell(row.slice(start, i)));
+    start = i + 1;
   }
   if (start < row.length) cells.push(fromCell(row.slice(start)));
   return cells;
@@ -215,18 +229,50 @@ function cellsOf(line: string): string[] {
 /** Whether a line is the one under a Markdown table's headings: |---|:--:|. */
 const ruled = (line: string) => /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(line) && line.includes("-") && line.includes("|");
 
-const ROW = /^(\s*)(?:([-*+])|(\d+)[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/;
+// A Unicode line or paragraph separator belongs to the words, even just after the space following a marker.
+const ROW = /^([^\S\u2028\u2029]*)(?:([-*+])|(\d+)[.)])[^\S\u2028\u2029]+(?:\[([ \txX])\](?:[^\S\u2028\u2029]+|$))?([^\r\n]*)$/;
+const FULL_DATE = /^(?:\d{4}\.\s+\d+\.\s+\d+|\d{1,2}\.\s+\d{1,2}\.\s+\d{4})\b/;
 /**
  * A dotted date would lose its first number as a list item, also with words or a time after it ("2026. 12. 29. 14:00").
  * A whole date after the marker belongs to the item ("1. 2026. 12. 29.", "1. 29. 12. 2026"): it has its year in full,
  * and the marker isn't one.
  */
 const dated = (row: RegExpExecArray) =>
-  /^\s*\d+\.\s+\d+\.(\s|$)/.test(row[0]) && (row[3]!.length === 4 || !/^(?:\d{4}\.\s+\d+\.\s+\d+|\d{1,2}\.\s+\d{1,2}\.\s+\d{4})\b/.test(row[5]!));
-const DIVIDER = /^\s*(-{3,}|\*{3,}|_{3,})\s*$/;
-const HEAD = /^(#{1,6})\s+(.*)$/;
-const EQUATION = /^\s*\$\$(.+)\$\$\s*$/;
+  /^\s*\d+\.\s+\d+\.(\s|$)/.test(row[0]) && (row[3]!.length === 4 || !FULL_DATE.test(row[5]!));
+const DIVIDER = /^\s*([-*_])(?:[ \t]*\1){2,}\s*$/;
+const HEAD = /^ {0,3}(#{1,6})[^\S\u2028\u2029]+/;
+/** One equation, whole on its line: "$$a$$ | $$b$$" is two, in words or in a table's row. An escaped dollar belongs to its math. */
+const EQUATION = /^\s*\$\$((?:\\.|\\(?=\$\$\s*$)|(?!\$\$)[^\\\r\n\u2028\u2029])+)\$\$\s*$/;
+/** What an export from before Dec 30, 2026 put a backslash before, taking it for one equation. */
+const EQUATIONS = /^\s*\$\$.+\$\$\s*$/;
 const MATH_FENCE = /^\s*\$\$\s*$/;
+
+/** A heading has one Markdown line. A break tag in code or a link's address is already literal. */
+function headingText(text: string, direction: "read" | "write"): string {
+  if (!BREAK_TAG.test(text) && !text.includes("\n") && !text.includes("\\#")) return text;
+  const marks = new RegExp(/\\[\\`<\]#]|`(?:[^`\\]|\\[\s\S])*`|\]\(|\\?\n/.source + "|" + BREAK_TAG.source, "gi");
+  let out = "";
+  let start = 0;
+  for (let match; (match = marks.exec(text)); ) {
+    const part = match[0];
+    if (part === "](") {
+      const end = linkEnd(text, marks.lastIndex);
+      if (end >= 0 && linkOf(text.slice(marks.lastIndex, end))) marks.lastIndex = end + 1;
+      continue;
+    }
+    out += text.slice(start, match.index);
+    if (part.startsWith("<")) out += direction === "write" ? "\\" + part : "\n";
+    else if (part === "\\#") out += direction === "write" ? "\\\\#" : "#";
+    else if (part.startsWith("`") && part.includes("\n")) {
+      // Keep the breaks outside the code spans so the tags don't become code.
+      out += part.slice(1, -1).split("\n").map((line) => line && "`" + line + "`").join("<br>");
+    } else if (part.endsWith("\n")) out += part === "\n" ? "<br>" : "\\\\<br>";
+    else out += part;
+    start = marks.lastIndex;
+  }
+  return out + text.slice(start);
+}
+
 /** Escape a closing $$ inside math, including a literal backslash already before it. */
 function mathText(text: string, direction: "read" | "write"): string {
   return text.replace(/[^\r\n]+/g, (line) => {
@@ -235,7 +281,14 @@ function mathText(text: string, direction: "read" | "write"): string {
   });
 }
 const spaces = (indent: string) => indent.replace(/\t/g, "  ");
-/** Escape these lines inside a list's item so a blank line or a nested list can still end it. */
+/** The bullet's own dash can turn the first line of its text into a divider. */
+function bulletText(text: string, direction: "read" | "write"): string {
+  const words = text.replace(/^([ \t]*)\\(?=-)/, "$1");
+  if (direction === "read" && words === text) return text;
+  if (!DIVIDER.test(PREFIX.bullet + words.split("\n", 1)[0])) return text;
+  return direction === "read" ? words : text.replace(/^[ \t]*/, "$&\\");
+}
+/** Lines inside a list's item that get a backslash, so that a blank line or a nested list can still end it. */
 const endsItem = (line: string) =>
   !line.trim() ||
   ROW.test(line) ||
@@ -243,18 +296,23 @@ const endsItem = (line: string) =>
   FENCE.test(line) ||
   /^\s*\$\$/.test(line) ||
   (line.includes("|") && ruled(line));
+/** A backslash before a star or backtick already belongs to inline Markdown. */
+function escapeItemLine(line: string) {
+  const marker = line.replace(/^\\(?![*`])/, "");
+  return endsItem(marker) ? "\\" + line : line;
+}
 
 /** Lines as one block, or as several where one can't hold them all: `rest` is what the others are. */
 function held(kind: Kind, lines: string[], rest: Kind, more?: { checked?: boolean; indent?: number }): Loose[] {
   const numbers = kind === "quote" ? "each" : LISTS.includes(kind) ? "first" : undefined;
-  const whole = loose(kind, fromMarkdown(lines.join("\n"), numbers), more);
+  const whole = loose(kind, fromMarkdown(lines.join("\n"), { numbers }), more);
   if (whole.text.length <= MAX.text || lines.length === 1) return [whole];
   const half = lines.length >> 1;
   return [...held(kind, lines.slice(0, half), rest, more), ...held(rest, lines.slice(half), rest)];
 }
 
 /** A picture, or another file on the page, as a line of Markdown: an image whose address is the page's own, with what a media block says of it. */
-export const MEDIA_LINE = /^!\[((?:[^\]\\]|\\.)*)\]\(media:([A-Za-z0-9-]+)\?([^)\s]*)\)\s*$/m;
+export const MEDIA_LINE = /(?:^|[\r\n])!\[((?:[^\]\\\r\n]|\\[^\r\n])*)\]\(media:([A-Za-z0-9-]+)\?([^)\s]*)\)[^\S\r\n]*(?=$|[\r\n])/;
 function mediaMarkdown(text: string): string {
   const m = mediaIn(text);
   if (!m) return "";
@@ -270,18 +328,42 @@ function mediaLine(line: string): string | undefined {
   return mediaIn(text) && text;
 }
 
+/** Whether a line looks like the start of a block, so a paragraph that begins with it needs a backslash. A date is none. */
+function startsBlock(line: string): boolean {
+  const row = ROW.exec(line);
+  if (row) return !dated(row);
+  return [HEAD, QUOTE, DIVIDER, FENCE, MATH_FENCE, EQUATION, MEDIA_LINE].some((start) => start.test(line));
+}
+
 /** Escape the marker in "1. FC Köln", or a literal backslash already before it. Inline Markdown handles stars and backticks. */
 function paragraph(line: string, direction: "read" | "write"): string {
   const words = line.replace(/^(\s*\d*)\\(?=[.)#>+_!$|:-])/, "$1");
   if (direction === "read" && words === line) return line;
-  const row = ROW.exec(words);
-  const marker = row ? words !== line || !dated(row) : HEAD.test(words) || words.startsWith(">") || DIVIDER.test(words) ||
-    FENCE.test(words) || MATH_FENCE.test(words) || EQUATION.test(words) || MEDIA_LINE.test(words) || (words.includes("|") && ruled(words));
+  const marker = startsBlock(words) || ruled(words) || (words !== line && (ROW.test(words) || EQUATIONS.test(words)));
   if (!marker) return line;
   return direction === "read" ? words : line.replace(/^(\s*\d*)/, "$1\\");
 }
 
-/** Copied text as blocks, read as Markdown: "# ", "- ", "1. ", "- [ ] ", "> ", a fence of at least three backticks, "---", and a table's lines of cells between bars. Throws, with the line, at a block the file wouldn't keep. */
+/** After the document's leading mark is gone, any remaining U+FEFF belongs to the words. */
+function trimParagraph(text: string) {
+  if (!text.includes("\uFEFF")) return text.trim();
+  let start = 0;
+  let end = text.length;
+  while (start < end && /[^\S\uFEFF]/.test(text[start]!)) start++;
+  while (start < end && /[^\S\uFEFF]/.test(text[end - 1]!)) end--;
+  return text.slice(start, end);
+}
+
+/** A SKILL.md, as a skill's page downloads: its name, what it is for, and the Markdown under them. Undefined where its top says more, so it stays as words. */
+export function skillIn(text: string): { name: string; skill: string; under: string } | undefined {
+  const all = lineBreaks(text);
+  const [top, name, said] = /^---\nname: (.+)\ndescription: ("(?:[^"\\]|\\["\\t])*"|[\p{L}\p{N}].*)\n---\n\s*(?=\S)/u.exec(all) ?? [];
+  if (!top) return undefined;
+  const skill: string = said!.startsWith('"') ? JSON.parse(said!) : said!.trim();
+  return skill.length > MAX.skill || !isOneLine(skill) ? undefined : { name: name!.trim(), skill, under: all.slice(top.length) };
+}
+
+/** Read pasted, imported or template Markdown as blocks. Report the source line if a block cannot be saved. */
 export function fromText(text: string): Loose[] {
   const out: Loose[] = [];
   const add = (made: Loose, line: number) => {
@@ -292,8 +374,20 @@ export function fromText(text: string): Loose[] {
     }
     out.push(made);
   };
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
-  const startsTable = (i: number) => lines[i]!.includes("|") && ruled(lines[i + 1] ?? "");
+  const lines = lineBreaks(withoutBom(text)).split("\n");
+  const startsTable = (i: number) => nextBar(lines[i]!) !== -1 && ruled(lines[i + 1] ?? "");
+  /** The line that closes the math opened at line `i`; -1 where none does. */
+  const mathEnd = (i: number) => lines.findIndex((l, j) => j > i && MATH_FENCE.test(l));
+  /** Whether a block starts at line `i`: a fence or math that never closes, or a picture that can't be read, is only words. */
+  const opens = (i: number) => {
+    const line = lines[i]!;
+    if (FENCE.test(line)) return !!fenceAt(lines, i);
+    if (MATH_FENCE.test(line)) return mathEnd(i) > 0;
+    return MEDIA_LINE.test(line) ? !!mediaLine(line) : startsBlock(line);
+  };
+  /** Whether line `i`, set in as `line`, ends the list item above it. A heading, quote or picture there is the item's words. */
+  const leavesItem = (i: number, line: string) =>
+    startsTable(i) || (/^\s*(?:```|\$\$)/.test(line) ? opens(i) : endsItem(line) && !FULL_DATE.test(line.trimStart()));
   let previous: { row: RegExpExecArray; end: number } | undefined;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
@@ -317,21 +411,23 @@ export function fromText(text: string): Loose[] {
       continue;
     }
     if (MATH_FENCE.test(line)) {
-      const close = lines.findIndex((l, j) => j > i && MATH_FENCE.test(l));
+      const close = mathEnd(i);
       if (close > 0) {
         add({ kind: "math", text: mathText(lines.slice(i + 1, close).join("\n"), "read") }, i);
         i = close;
         continue;
       }
     }
-    if (!line.trim()) continue;
-    const note = line.startsWith(">") ? noteAt(line.replace(/^>\s?/, "")) : undefined;
+    const trimmed = trimParagraph(line);
+    if (!trimmed) continue;
+    const quote = QUOTE.test(line);
+    const note = quote ? noteAt(line.replace(QUOTE, "")) : undefined;
     if (note?.kind === "callout") {
       const { body, color } = note;
       const said = body ? [body] : [];
       let j = i + 1;
-      for (; j < lines.length && /^>/.test(lines[j]!); j++) said.push(lines[j]!.replace(/^>\s?/, ""));
-      add({ ...loose("callout", fromMarkdown(said.join("\n"), "each")), ...(color && { color }) }, i);
+      for (; j < lines.length && QUOTE.test(lines[j]!); j++) said.push(lines[j]!.replace(QUOTE, ""));
+      add({ ...loose("callout", fromMarkdown(said.join("\n"), { numbers: "each" })), ...(color && { color }) }, i);
       i = j - 1;
       continue;
     }
@@ -339,7 +435,12 @@ export function fromText(text: string): Loose[] {
     if (startsTable(i)) {
       const rows = [cellsOf(line)];
       let j = i + 2;
-      for (; j < lines.length && lines[j]!.includes("|") && lines[j]!.trim(); j++) rows.push(cellsOf(lines[j]!));
+      // Wait for a row with an unescaped bar so trailing prose like "just a\|b" stays outside the table.
+      for (let at = j; at < lines.length && lines[at]!.includes("|") && !opens(at); at++) {
+        if (nextBar(lines[at]!) === -1) continue;
+        if (at > j && startsTable(at)) break;
+        while (j <= at) rows.push(cellsOf(lines[j++]!));
+      }
       if (rows.length > TABLE.rows || rows.some((row) => row.length > TABLE.columns)) {
         throw new Error(
           `Split the table starting on line ${i + 1}. Each table can have up to ${TABLE.rows} rows and ${TABLE.columns} columns.`,
@@ -352,20 +453,24 @@ export function fromText(text: string): Loose[] {
     const row = ROW.exec(line);
     const head = HEAD.exec(line);
     if (DIVIDER.test(line)) add({ kind: "divider", text: "" }, i);
-    else if (head) add(loose((["h1", "h2", "h3"] as const)[Math.min(head[1]!.length, 3) - 1]!, fromMarkdown(head[2]!, "first")), i);
-    else if (row) {
+    else if (head) {
+      // In an empty heading, the space after the opening hashes also precedes the closing ones.
+      const title = line.replace(/([^ \t])[ \t]+#+[ \t]*$/, "$1").slice(head[0].length);
+      add(loose((["h1", "h2", "h3"] as const)[Math.min(head[1]!.length, 3) - 1]!, fromMarkdown(headingText(title, "read"), { numbers: "first" })), i);
+    } else if (row) {
       const kind = row[4] ? "todo" : row[3] ? "number" : "bullet";
       const indent = spaces(row[1]!);
-      const words = [row[5]!];
       // Its other lines stand under its text: two spaces in after "- ", three after "1. ", or a tab.
-      const prefix = indent + " ".repeat(row[3] ? row[3].length + 2 : 2);
+      const width = row[3] ? row[3].length + 2 : 2;
+      const prefix = indent + " ".repeat(width);
+      const words = [kind === "bullet" ? bulletText(row[5]!, "read") : row[5]!];
       // Some write up to four spaces after the marker, and the other lines as far in.
       const gap = /^\s*(?:[-*+]|\d+[.)])( {2,4})(?! )/.exec(line)?.[1]!.length ?? 1;
       let j = i + 1;
       for (; j < lines.length; j++) {
         const raw = lines[j]!;
         const next = raw.startsWith(row[1]! + "\t") ? prefix + raw.slice(row[1]!.length + 1) : raw.startsWith(prefix) ? raw : raw.replace(/^[ \t]+/, spaces);
-        if (!next.startsWith(prefix) || endsItem(next) || startsTable(j)) break;
+        if (!next.startsWith(prefix) || leavesItem(j, next)) break;
         const more = next.slice(prefix.length).replace(new RegExp(`^ {0,${gap - 1}}`), "");
         words.push(more.startsWith("\\") && endsItem(more.slice(1)) ? more.slice(1) : more);
       }
@@ -377,7 +482,7 @@ export function fromText(text: string): Loose[] {
         const next = ROW.exec(lines[j] ?? "");
         const after = next && !dated(next) && sibling(next, 1);
         if (!before && !after) {
-          add(loose("text", fromMarkdown(line.trim())), i);
+          add(loose("text", fromMarkdown(trimmed, {})), i);
           continue;
         }
       }
@@ -385,13 +490,13 @@ export function fromText(text: string): Loose[] {
       const more = { checked: row[4]?.toLowerCase() === "x", indent: Math.floor(indent.length / 2) };
       for (const made of held(kind, words, "text", more)) add(made, i);
       i = j - 1;
-    } else if (line.startsWith(">")) {
+    } else if (quote) {
       const said: string[] = [];
       let j = i;
-      for (; j < lines.length && lines[j]!.startsWith(">"); j++) said.push(lines[j]!.replace(/^>\s?/, ""));
+      for (; j < lines.length && QUOTE.test(lines[j]!); j++) said.push(lines[j]!.replace(QUOTE, ""));
       for (const made of held("quote", said, "quote")) add(made, i);
       i = j - 1;
-    } else add(loose("text", fromMarkdown(paragraph(line, "read").trim())), i);
+    } else add(loose("text", fromMarkdown(trimParagraph(paragraph(line, "read")), {})), i);
   }
   return out;
 }
@@ -441,20 +546,20 @@ export function toText(blocks: Loose[]): string {
   return blocks
     .map((b, i) => {
       const indent = indents[i]!;
-      let text = b.text;
+      let text = inlineText(b.kind, b.text);
       if (b.kind === "quote" || b.kind === "callout") {
         if (b.kind === "quote" && noteAt(text)?.kind === "callout") text = "\\" + text;
         text = text.split("\n").map(protectNumber).join("\n> ");
       } else if (LISTS.includes(b.kind)) {
         text = protectNumber(text).replace(
           /\n([^\n]*)/g,
-          (_, line: string) =>
-            `\n${indent}${b.kind === "number" ? "   " : "  "}${endsItem(line) ? "\\" : ""}${line}`,
+          (_, line: string) => `\n${indent}${b.kind === "number" ? "   " : "  "}${escapeItemLine(line)}`,
         );
-        if (b.kind !== "todo") text = text.replace(/^([^\S\n]*)(\[[ xX]\])(?=\s|$)/, "$1\\$2");
-        if (b.kind === "number") text = text.replace(/^(\d+)\.(?=\s|$)/, "$1\\.");
+        if (b.kind !== "todo") text = text.replace(/^([^\S\n]*)(\[[ \txX]\])(?=\s|$)/, "$1\\$2");
+        if (b.kind === "bullet") text = bulletText(text, "write");
+        if (b.kind === "number") text = text.replace(OPENING_NUMBER, "$1\\.");
       } else if (b.kind === "h1" || b.kind === "h2" || b.kind === "h3") {
-        text = protectNumber(text);
+        text = headingText(protectNumber(text), "write").replace(/(^|[ \t])(#+[ \t]*)$/, "$1\\$2");
       } else if (b.kind === "text") {
         text = text.replace(/[^\r\n]+/g, (line) => paragraph(line, "write"));
       }
@@ -539,8 +644,14 @@ export function toHtml(blocks: Loose[]): string {
   return out;
 }
 
+/** The words Settings counts and Ask AI reads when whole blocks are selected. */
+export const blockWords = (blocks: Loose[]) => plainBlocks(blocks, (rows) => rows.map((row) => row.join("\t")).join("\n"));
+
+/** A .txt download uses the same tab-separated format as the Sheets clipboard. */
+export const toPlain = (blocks: Loose[]) => plainBlocks(blocks, (rows) => formatRows(rows, "\t"));
+
 /** Blocks as plain text, a line each: no marks on the words, a list's rows with a dot, their number or a box, set in as they are. */
-export function toPlain(blocks: Loose[]): string {
+function plainBlocks(blocks: Loose[], writeTable: (rows: string[][]) => string): string {
   /** The number the next numbered row gets, for each depth. */
   const counts: number[] = [];
   return blocks
@@ -551,8 +662,7 @@ export function toPlain(blocks: Loose[]): string {
         counts.length = depth + 1;
       } else counts.length = LISTS.includes(b.kind) ? Math.min(counts.length, depth) : 0;
       const mark = b.kind === "bullet" ? "\u2022 " : b.kind === "number" ? `${counts[depth]}. ` : b.kind === "todo" ? (b.checked ? "[x] " : "[ ] ") : "";
-      // A table's rows are lines of their cells with a tab between, as a sheet pastes them.
-      if (b.kind === "table") return rowsOf(b.text).map((row) => row.map((cell) => cell.replace(/\s+/g, " ")).join("\t")).join("\n");
+      if (b.kind === "table") return writeTable(rowsOf(b.text));
       // A sandbox's files are their text, one after another, each under its path where there are several.
       if (b.kind === "sandbox") return filesOf(b.text).map((f, _, all) => (all.length > 1 ? `${f.path}\n${f.text}` : f.text)).join("\n\n");
       if (b.kind === "grid") return gridIn(b.text).flat().map((c) => `${c.name}\n${c.html}`).join("\n\n");

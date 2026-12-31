@@ -21,7 +21,9 @@ export interface DbatToken {
 
 export class DbatError extends Error {
   readonly code: string;
-  constructor(code: string) {
+  /** The host couldn't tell for a moment, or didn't answer: asking again may get a token. */
+  readonly temporary: boolean;
+  constructor(code: string, temporary = false) {
     super(
       code === "login_required"
         ? "Sign in to your Alto host first."
@@ -34,6 +36,7 @@ export class DbatError extends Error {
               : `That host refused the request (${code}).`,
     );
     this.code = code;
+    this.temporary = temporary;
     this.name = "DbatError";
   }
 }
@@ -61,10 +64,11 @@ function candidates(frame: string): Window[] {
 export function askBroker(info: BrokerInfo, proof: { did: string; chain: string }, timeoutMs = 120_000): Promise<DbatToken> {
   const host = hostOrigin(info.host);
   if (!host || window.parent === window) return Promise.reject(new DbatError("no_broker"));
-  const targets = candidates(info.frame);
+  // Looked up each time: the shell frames the broker anew as somebody signs in again, and it says dbat:ready then.
+  const targets = () => candidates(info.frame);
   return new Promise((resolve, reject) => {
     const send = () => {
-      for (const w of targets) {
+      for (const w of targets()) {
         try {
           w.postMessage({ type: "dbat:token", did: proof.did, chain: proof.chain }, host);
         } catch {
@@ -76,9 +80,9 @@ export function askBroker(info: BrokerInfo, proof: { did: string; chain: string 
       clearTimeout(timer);
       removeEventListener("message", onMessage);
     };
-    const timer = setTimeout(() => (done(), reject(new DbatError("timeout"))), timeoutMs);
+    const timer = setTimeout(() => (done(), reject(new DbatError("timeout", true))), timeoutMs);
     const onMessage = (e: MessageEvent) => {
-      if (e.origin !== host || !targets.includes(e.source as Window)) return;
+      if (e.origin !== host || !targets().includes(e.source as Window)) return;
       const d = e.data as { type?: unknown; token?: unknown; expires_in?: unknown; error?: unknown } | null;
       if (d?.type === "dbat:token" && typeof d.token === "string") {
         done();
@@ -86,7 +90,8 @@ export function askBroker(info: BrokerInfo, proof: { did: string; chain: string 
       } else if (d?.type === "dbat:ready") send();
       else if (d?.type === "dbat:error" && d.error !== "interaction_required") {
         done();
-        reject(new DbatError(typeof d.error === "string" ? d.error : "failed"));
+        // The host's own word for "not now" (its 503).
+        reject(new DbatError(typeof d.error === "string" ? d.error : "failed", d.error === "temporarily_unavailable"));
       }
     };
     addEventListener("message", onMessage);
@@ -195,6 +200,8 @@ const BEARER_PROTOCOL = "alto.bearer.";
 const APP_PROTOCOL = "alto";
 /** An app's own subprotocol: a token, not the platform's. */
 const OWN_PROTOCOL = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
+/** The one longer subprotocol: cloudTransport's first frame with its dial (statewire-socket.ts firstWithDial), 2,000 bytes as base64url. */
+const FIRST_FRAME = /^statewire\.first\.[A-Za-z0-9_-]{1,2668}$/;
 
 /**
  * A WebSocket to the app's backend, straight from this origin with the app's token: the token in a subprotocol
@@ -204,7 +211,7 @@ const OWN_PROTOCOL = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
 export async function directSocket(b: DirectBackend, path: string, protocols: readonly string[]): Promise<WebSocket> {
   const url = backendUrlAt(b.host, path);
   if (!url) throw new TypeError(`backend.connect takes a path like "/actor/<id>/x", not ${JSON.stringify(path)}.`);
-  const own = protocols.filter((p) => typeof p === "string" && OWN_PROTOCOL.test(p) && !p.startsWith(APP_PROTOCOL));
+  const own = protocols.filter((p) => typeof p === "string" && (OWN_PROTOCOL.test(p) || FIRST_FRAME.test(p)) && !p.startsWith(APP_PROTOCOL));
   if (own.length !== protocols.length) throw new TypeError("backend.connect: subprotocols are tokens, and alto… is the platform's.");
   const [token, hash] = await Promise.all([b.token(false), b.build(false).catch(() => undefined)]);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -220,11 +227,6 @@ export async function directSocket(b: DirectBackend, path: string, protocols: re
   return ws;
 }
 
-/**
- * One call to the app's backend, straight from this origin with the app's token: the shell never sees it. Once more with a
- * new token when the host refused the token, and once more after the shell put the build in the cloud again when the
- * host said it lost it. `body` is bytes, so it can go twice.
- */
 /** `own` with what the host reads of who calls: the app's token, and the build it runs. */
 export function directHeaders(b: Pick<DirectBackend, "version" | "buildNumber" | "cap">, own: Headers, token: string, hash: string | undefined): Headers {
   const h = new Headers(own);
@@ -236,6 +238,11 @@ export function directHeaders(b: Pick<DirectBackend, "version" | "buildNumber" |
   return h;
 }
 
+/**
+ * One call to the app's backend, straight from this origin with the app's token: the shell never sees it. Once more with a
+ * new token when the host refused the token, and once more after the shell put the build in the cloud again when the
+ * host said it lost it. `body` is bytes, so it can go twice.
+ */
 export async function directFetch(b: DirectBackend, path: string, init: { method: string; headers: Headers; body?: ArrayBuffer; signal?: AbortSignal | null }): Promise<Response> {
   const url = backendUrlAt(b.host, path);
   if (!url) throw new TypeError(`backend.fetch takes a path like "/actor/<id>/x", not ${JSON.stringify(path)}.`);

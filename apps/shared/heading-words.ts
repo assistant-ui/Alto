@@ -1,9 +1,9 @@
-// A Markdown heading as plain words, for a title: Markdown's and Slides' pages, and Slides' LiveWorker, which has no
-// document to ask.
-import { Parser, TextRenderer, type Lexer } from "marked";
+// Markdown and Slides read headings as plain words on the page and in their LiveWorkers, which have no document to ask.
+import { Parser, TextRenderer, type Lexer, type Token } from "marked";
+import { cutUntrimmed } from "../../packages/protocol/src/cut";
 import { named } from "./named";
 
-/** A heading's words, without its marks. In code a character's name stays as it is written. */
+/** Plain words without their marks. In code a character's name stays as it is written. */
 class Words extends TextRenderer {
   text({ text }: { text: string }) {
     return named(text);
@@ -14,16 +14,17 @@ class Words extends TextRenderer {
 }
 const parser = new Parser();
 const words = new Words();
+export const inlineWords = (tokens: Token[]) => parser.parseInline(tokens, words);
 
 /** How much of a heading is read: far more than a title shows, and little enough for marked, which reads marks inside marks by calling itself. */
 const SOURCE_MAX = 2000;
-/** The address of a picture written into the text: longer than any words, so it goes before the text is cut. */
+/** Shorten picture addresses only when the heading needs cutting. In code the address itself can be the example. */
 const PICTURE = /([(<])data:image\/[\w.+;=-]*,[^\s)>]*/gi;
 
 /** The first `length` characters of a heading's `text`. A link's address that the cut leaves open is ended there: open, it would be read as words. */
 export function cutHeading(text: string, length: number): string {
   if (text.length <= length) return text;
-  const cut = text.slice(0, length).replace(/[\ud800-\udbff]$/, "");
+  const cut = cutUntrimmed(text, length);
   let start = 0;
   let depth = 0;
   for (let i = 0; i < cut.length; i++) {
@@ -38,7 +39,8 @@ export function cutHeading(text: string, length: number): string {
     } else if (c === "(") depth++;
     else if (c === ")") depth--;
     else if (/\s/.test(c)) {
-      if (/^\s+["'][^"']*$/.test(cut.slice(i))) break;
+      // The cut can fall before, inside or after a quoted title, even halfway through an escape.
+      if (/^\s+(?:(["'])(?:\\.|(?!\1)[^\\])*(?:\1\s*|\\)?)?$/s.test(cut.slice(i))) break;
       depth = 0;
     }
   }
@@ -47,10 +49,10 @@ export function cutHeading(text: string, length: number): string {
 
 /** The words of a heading's `text`, on one line, read by the `lexer` that found it; "" when it has none. */
 export function headingWords(lexer: Lexer, text: string): string {
-  const source = cutHeading(text.replace(PICTURE, "$1data:"), SOURCE_MAX);
+  const source = text.length <= SOURCE_MAX ? text : cutHeading(text.replace(PICTURE, "$1data:"), SOURCE_MAX);
   let title: string;
   try {
-    title = parser.parseInline(lexer.inlineTokens(source), words);
+    title = inlineWords(lexer.inlineTokens(source));
   } catch {
     // It can't be read: as it is written, without its marks and addresses.
     title = source.replace(/!?\[|\]\([^)]*\)?|[\]*_~`]/g, "");

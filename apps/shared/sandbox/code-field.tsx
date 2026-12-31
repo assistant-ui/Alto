@@ -3,6 +3,7 @@
 import { languageOf, readerOf, readTo, runsOf, type Colors } from "alto-ui/code-colors";
 import { useRefusedCaret } from "alto-ui/refused-caret";
 import { useSharedDraft } from "alto-ui/shared-draft";
+import { codeKey, useCodeText } from "alto-ui/use-code-text";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 
 /** A text with its colors, as far as they are known. */
@@ -28,25 +29,29 @@ function moved(was: Colored, text: string): Colored {
   return now;
 }
 
-/** What stands in a code field and hasn't been sent to the page's file yet, by the path of its file. */
-export const unsaved = new Map<string, string>();
+/** What stands in a code field and hasn't been sent to the page's file yet, by the path of its file, and what it was changed `from`: the file may have moved on since. */
+export const unsaved = new Map<string, { text: string; from: () => string }>();
 
 /**
  * One that others may type in too: what they write shows in it, and what is typed is saved in a pause, over what it was
  * changed from (alto-ui/shared-draft).
  */
 export function SharedCode({ text, onSave, ...props }: { path: string; text: string; dark: boolean; canEdit: boolean; onSave: (text: string, from: string) => Promise<boolean> }) {
-  const draft = useSharedDraft(text, onSave, { code: true });
+  const from = useRef<() => string>(undefined);
+  const draft = useSharedDraft(text, onSave, { code: true, over: from });
   useLayoutEffect(() => {
-    if (draft.value !== text) unsaved.set(props.path, draft.value);
+    if (draft.value !== text) unsaved.set(props.path, { text: draft.value, from: from.current! });
     return () => void unsaved.delete(props.path);
   });
   return <CodeField {...props} text={draft.value} draft={draft} />;
 }
 
 /** `hint`: what an empty one shows. `focus`: it opens with the keyboard in it, after what is there. `draft`: the field's own words (SharedCode). */
-export function CodeField({ path, text, dark, canEdit, hint, focus, draft, onType }: { path: string; text: string; dark: boolean; canEdit: boolean; hint?: string; focus?: boolean; draft?: ReturnType<typeof useSharedDraft>; onType?: (text: string) => void }) {
-  const field = useRef<HTMLTextAreaElement>(null);
+export function CodeField({ path, text: file, dark, canEdit, hint, focus, draft, onType }: { path: string; text: string; dark: boolean; canEdit: boolean; hint?: string; focus?: boolean; draft?: ReturnType<typeof useSharedDraft>; onType?: (text: string) => void }) {
+  // Without a draft what is typed goes to `onType`, and what others write goes around the caret, or waits for a word being composed.
+  const { area, text: typed, type, forget: _, ...own } = useCodeText(file, !canEdit, onType ?? (() => {}));
+  const drafted = useRef<HTMLTextAreaElement>(null);
+  const [field, text] = draft ? [drafted, file] : [area, typed];
   useRefusedCaret(field);
   // With a draft the field has its own text, which React doesn't set: a key that comes before React has drawn the last one
   // would have it put the text before back, and the caret at the end. What others write the draft puts in itself (layInto),
@@ -106,21 +111,13 @@ export function CodeField({ path, text, dark, canEdit, hint, focus, draft, onTyp
           className="sandbox-text"
           placeholder={hint}
           aria-label={path}
-          {...(draft ? { ...draft, value: undefined, defaultValue: first } : { value: text, onChange: (e: ChangeEvent<HTMLTextAreaElement>) => onType?.(e.target.value) })}
+          {...(draft ? { ...draft, value: undefined, defaultValue: first } : { ...own, value: text, onChange: (e: ChangeEvent<HTMLTextAreaElement>) => type(e.target.value) })}
           readOnly={!canEdit}
           wrap="off"
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
-          onKeyDown={(e) => {
-            // Tab is two spaces in code, not the way out of it.
-            if (e.key !== "Tab" || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || !canEdit) return;
-            e.preventDefault();
-            const field = e.currentTarget;
-            field.setRangeText("  ", field.selectionStart, field.selectionEnd, "end");
-            // As if it was typed: the field hears no event of its own for it.
-            field.dispatchEvent(new Event("input", { bubbles: true }));
-          }}
+          onKeyDown={(e) => codeKey(e, path)}
         />
       </div>
     </div>

@@ -24,6 +24,8 @@
 const VERSION = self.__ALTO_VERSION__;
 const PRECACHE = self.__ALTO_PRECACHE__;
 const LAZY = self.__ALTO_LAZY__;
+const HASHED = self.__ALTO_HASHED__;
+const SHELL_CACHE = /^(alto|appos)-shell-/;
 const CACHE = `alto-shell-${VERSION}`;
 // Home's page: the shell. Not "/index.html": Workers static assets redirect it.
 const INDEX = "/";
@@ -64,21 +66,39 @@ function proceed() {
   pause = resume = undefined;
 }
 
-// Only hashed assets can reuse the HTTP cache across builds, including during the deferred fill.
+// Only hashed assets can reuse the HTTP cache or a previous shell cache across builds.
 function offlineRequest(path) {
-  return new Request(path, { cache: path.startsWith("/assets/") ? "default" : "reload", priority: "low" });
+  return new Request(path, { cache: HASHED.test(path) ? "default" : "reload", priority: "low" });
+}
+
+async function installFiles(cache, paths, previous) {
+  const missed = await Promise.all(paths.map(async (path) => {
+    if (previous && HASHED.test(path)) {
+      try {
+        const hit = await previous.match(path, { ignoreVary: true });
+        if (hit?.status === 200 && !hit.redirected && hit.url === self.location.origin + path &&
+            !/^text\/html\b/i.test(hit.headers.get("content-type") ?? "") && !/\bno-store\b/i.test(hit.headers.get("cache-control") ?? "")) {
+          await cache.put(path, hit);
+          return;
+        }
+      } catch {}
+    }
+    return offlineRequest(path);
+  }));
+  const requests = missed.filter(Boolean);
+  if (requests.length) await cache.addAll(requests);
 }
 
 /** In this version's cache once every file of LAZY is there: the page of an app by itself is in LAZY, and so is what it loads. No built file has this path. */
 const FILLED = "/__filled";
 const filled = async () => !!(await caches.match(FILLED, { cacheName: CACHE }));
 let filling;
-async function fill(cache) {
+async function fill(cache, previous) {
   const present = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
   const queue = LAZY.filter((path) => !present.has(path));
   while (queue.length) {
     if (pause) await pause;
-    await cache.addAll(queue.splice(0, 2).map(offlineRequest));
+    await installFiles(cache, queue.splice(0, 2), previous);
   }
   await cache.put(FILLED, new Response(""));
 }
@@ -89,7 +109,9 @@ self.addEventListener("install", (event) => {
   if (!self.registration.active) defer(2500);
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
-    await cache.addAll(PRECACHE.map(offlineRequest));
+    const key = (await caches.keys()).findLast((name) => SHELL_CACHE.test(name) && name !== CACHE);
+    const previous = key && await caches.open(key).catch(() => undefined);
+    await installFiles(cache, PRECACHE, previous);
     // Right after a deploy the page can still be the version before's, whose files aren't in this cache: not installed,
     // and the next update check tries again.
     const page = await (await cache.match(INDEX, { ignoreVary: true })).text();
@@ -97,7 +119,7 @@ self.addEventListener("install", (event) => {
       await caches.delete(CACHE);
       throw new Error("The page is another version's");
     }
-    if (self.registration.active) await fill(cache);
+    if (self.registration.active) await fill(cache, previous);
   })());
 });
 
@@ -105,7 +127,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       for (const key of await caches.keys()) {
-        if (/^(alto|appos)-shell-/.test(key) && key !== CACHE) await caches.delete(key);
+        if (SHELL_CACHE.test(key) && key !== CACHE) await caches.delete(key);
       }
       await self.registration.navigationPreload?.enable();
       await self.clients.claim();

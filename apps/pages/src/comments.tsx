@@ -8,6 +8,7 @@ import { nameMatch } from "alto-ui/find";
 import { escapes } from "alto-ui/keys";
 import { commentAuthor, CommentFace, CommentField, CommentThread, CommentTime, Icon, type ThreadComment } from "alto-ui/kit";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { quotePattern } from "../shared/comments";
 import { COMMENTS, type Comment } from "../shared/doc";
 import { usePlaced } from "./placed";
 import { offsetOf, rangeOf, wordsOf } from "./words";
@@ -30,10 +31,10 @@ const shownOf = (c: Comment, by: Writer, me?: string): ThreadComment => ({
   reactions: Object.entries(c.reactions ?? {}).flatMap(([emoji, from]) => (from.length ? [{ emoji, count: from.length, mine: !!me && from.includes(me) }] : [])),
 });
 
-/** The card a new comment is written in, at the words it is about. */
-export const Composer = ({ onSend, onClose }: { onSend: (text: string) => void; onClose: () => void }) => (
+/** The card a new comment is written in, at the words it is about. `block`: theirs, which it is kept by: the words themselves may change. */
+export const Composer = ({ block, readOnly, onSend, onClose }: { block: string; readOnly: boolean; onSend: (text: string) => void; onClose: () => void }) => (
   <div className="pop comment-card is-new" role="dialog" aria-label="New comment">
-    <CommentField label="Add a comment…" focus most={COMMENTS.text} onSend={onSend} onCancel={onClose} />
+    <CommentField label="Add a comment…" keep={block} focus most={COMMENTS.text} readOnly={readOnly} onSend={onSend} onCancel={onClose} />
   </div>
 );
 
@@ -51,7 +52,7 @@ export const Thread = ({ first, answers, who, me, canEdit, onReply, onResolve, o
   onRemove: (id: string) => void;
 }) => (
   <div className="pop comment-card" role="dialog" aria-label="Comments">
-    <CommentThread key={first.id} comments={[first, ...answers].map((c) => shownOf(c, who(c.author), me.id))} resolved={first.resolved} me={me} on="the page" most={COMMENTS.text} {...(canEdit && { onReply, onResolve, onReact, onEdit, onRemove })} />
+    <CommentThread key={first.id} keep={first.id} comments={[first, ...answers].map((c) => shownOf(c, who(c.author), me.id))} resolved={first.resolved} me={me} on="the page" most={COMMENTS.text} {...(canEdit && { onReply, onResolve, onReact, onEdit, onRemove })} />
   </div>
 );
 
@@ -63,9 +64,8 @@ const inked = (text: string) => text.replace(/\s+/g, "").length;
  * wherever the words had any white space, a line break and a block's end too.
  */
 function rangeIn(row: HTMLElement, after: () => Iterable<HTMLElement>, quote: string, from = 0): Range | undefined {
-  const words = quote.trim().split(/\s+/).filter(Boolean).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  if (!words.length) return undefined;
-  const like = new RegExp(words.join("\\s+"), "g");
+  const like = quotePattern(quote);
+  if (!like) return undefined;
   let { text, parts } = wordsOf(row);
   /** The words begin in the comment's own block: what begins after it is another place. */
   const own = text.length;

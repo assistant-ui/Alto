@@ -9,7 +9,7 @@
 //
 // A write says which version of the text it changed. When that isn't the file's any more, nothing is replaced unseen: an
 // agent's is merged with what changed since, line by line (alto-ui/given-texts), or refused with the text there is now
-// when both changed the same lines. The page's is refused as `stale` with that text, and the page merges: it has the text
+// when both changed the same lines. An edit names the text it replaces, so it needs no version. The page's is refused as `stale` with that text, and the page merges: it has the text
 // it began from, which would double what it sends.
 //
 // The page names a file by its id, which it makes, so a file added twice is added once and a rename keeps its tab. An
@@ -24,6 +24,7 @@ import { asSeen, markOf, notDone } from "alto-ui/as-seen";
 import { GivenTexts } from "alto-ui/given-texts";
 import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
+import { PieceEdits, PIECES } from "../../../shared/piece-edits";
 
 /** `version`: names this text of the file, and no other text of any file. */
 type File = { id: string; path: string; text: string; version: string };
@@ -55,11 +56,14 @@ export class Store {
   readonly #sql: Sql;
   /** The texts agents were given last. */
   readonly given: GivenTexts;
+  /** What agents change of them by piece. */
+  readonly edits: PieceEdits;
 
   constructor(sql: Sql) {
     this.#sql = sql;
     sql(`CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, text TEXT NOT NULL, version TEXT NOT NULL)`);
     this.given = new GivenTexts(sql);
+    this.edits = new PieceEdits(sql);
   }
 
   all(): File[] {
@@ -193,7 +197,7 @@ const IdeHost = resource((project: Project) => {
   const mcp = useMcpServer({
     name: "ide",
     instructions:
-      "A project of text files, each at a path such as src/main.ts. list answers the paths, read one file's text and its version, write makes a file or replaces its whole text, rename moves one and remove removes one, at the version you know. A folder is only the part of a path before a slash: writing src/main.ts makes src. People and other agents write here too, so a write to a file that is there names the version its text was changed from: changes to other lines are merged in, and one to the same lines is refused with the text there is now. wait_for_events waits for changed, a file written, renamed or removed on the page or by another agent.",
+      "A project of text files, each at a path such as src/main.ts. list answers the paths, read one file's text and its version, write makes a file or replaces its whole text, edit changes one piece of it, rename moves one and remove removes one, at the version you know. A folder is only the part of a path before a slash: writing src/main.ts makes src. People and other agents write here too, so a write to a file that is there names the version its text was changed from: changes to other lines are merged in, and one to the same lines is refused with the text there is now. wait_for_events waits for changed, a file written, renamed or removed on the page or by another agent.",
     tools: {
       list: tool({
         description: "The project's files by path, A to Z, each with its length in characters. read answers the version that write and remove ask for.",
@@ -214,7 +218,7 @@ const IdeHost = resource((project: Project) => {
       }),
       write: tool({
         description: `Makes the file at a path, or replaces the whole text of the one there. \`version\`: the one read or write answered for the text you changed; a new file has none. Lines changed since then by someone else are kept, and the answer is then \`merged\`, with the \`text\` the file has now. Refused, with the file's text and version, when they changed the same lines as you: make your change in that text and write again. Up to ${MAX_CHARS} characters, ${MAX_FILES} files. Answers its path and new version.`,
-        parameters: { type: "object", properties: { path: { type: "string" }, text: { type: "string" }, version: { type: "string" } }, required: ["path", "text"] },
+        parameters: { type: "object", properties: { path: { type: "string" }, text: { type: "string" }, version: { type: "string" } }, required: ["path", "text"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ path, text, version }, { caller }) => {
           const file = at(path);
@@ -242,9 +246,23 @@ const IdeHost = resource((project: Project) => {
           return { path: written.path, version: written.version, ...(next !== text && { merged: true, text: next }) };
         },
       }),
+      edit: tool({
+        description: "Replaces one piece of a file's text as it is now: `old_text`, which is in it exactly once, becomes `new_text`. For a small change, in place of writing the whole of it again; it takes no version, and answers none: read has the one for a write after it. The same edit sent again right after isn't made twice, and answers `already`.",
+        parameters: { type: "object", properties: { path: { type: "string" }, ...PIECES }, required: ["path", "old_text", "new_text"], additionalProperties: false },
+        annotations: { idempotentHint: true },
+        execute: async ({ path, ...pieces }, { caller }) => {
+          const file = at(path);
+          if (!file) throw none(path);
+          return project.files.edits.edit({ name: file.path, text: file.text, version: file.version }, pieces, caller, async (next) => {
+            const { version } = await commands.as(caller).write(file.id, next, file.version);
+            project.files.given.give({ version, text: next });
+            return version;
+          });
+        },
+      }),
       rename: tool({
         description: "Moves the file at `from` to the path `to`, where no file is. Answers its new path.",
-        parameters: { type: "object", properties: { from: { type: "string" }, to: { type: "string" } }, required: ["from", "to"] },
+        parameters: { type: "object", properties: { from: { type: "string" }, to: { type: "string" } }, required: ["from", "to"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ from, to }, { caller }) => {
           const file = at(from);
@@ -256,7 +274,7 @@ const IdeHost = resource((project: Project) => {
       }),
       remove: tool({
         description: "Removes the file at a path, for everyone on the project. `version`: the one read or write answered for it; only an empty file goes without. Refused where somebody has changed the file since, with the text and version it has now.",
-        parameters: { type: "object", properties: { path: { type: "string" }, version: { type: "string" } }, required: ["path"] },
+        parameters: { type: "object", properties: { path: { type: "string" }, version: { type: "string" } }, required: ["path"], additionalProperties: false },
         annotations: { destructiveHint: true, idempotentHint: true },
         execute: async ({ path, version }, { caller }) => {
           const file = at(path);

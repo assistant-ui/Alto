@@ -11,12 +11,34 @@ both changed the same words both versions stand, one below the other
 (`alto-ui/lay-blocks`). An agent's edit replaces the block. The editor is Lexical (`src/editor.ts`); a
 block's words are inline Markdown (`shared/doc.ts` says how).
 
+- **Line breaks.** In paragraphs, headings, list items, quotes, callouts and
+  table cells, Pages reads and saves each CR, CRLF or LF as one line break
+  (`\n`), even on older pages. Code blocks and sandbox files keep their
+  original line endings. When you import Markdown or paste plain text,
+  Unicode line and paragraph separators (U+2028 and U+2029) in headings
+  and list items stay in the text of the same block.
+- **Pasted text.** Pages ignores one leading byte order mark (`U+FEFF`) when
+  you paste plain text or Markdown, including a single line for a picture
+  or file. It keeps later marks and all marks pasted into a code block.
 - **Markdown paragraphs.** When you copy or download Markdown, Pages escapes
   markers at the start of any line in a paragraph. For example, `1. FC Köln`
   becomes `1\. FC Köln` even after a line break. Pages also writes `--- | ---`
   as `\--- | ---` so a line like `Name | Age` above it stays text.
   Import and multiline plain-text paste remove the escape and keep each
   nonblank line as a separate paragraph.
+- **Markdown dividers.** Import and multiline plain-text paste read `- - -`,
+  `* * *` and `_ _ _` as dividers, with or without spaces or tabs between
+  the marks. When you copy or download Markdown, Pages writes a paragraph
+  containing `- - -` as `\- - -` and a bullet containing `- -` as `- \- -`.
+- **Markdown headings.** A heading can have up to three spaces before the
+  opening hashes. With four or more spaces or a tab, the line stays a
+  paragraph. Pages writes a line break inside a heading as `<br>`.
+  Import and multiline plain-text paste read `# Team<br>- Preview` as one
+  heading on two lines. `<br/>`, `<br />` and `<BR>` work too. Escape a
+  literal tag with a backslash, as in `\<br/>`. In inline code and link
+  addresses, the tags already stay text. Pages reads `## Report ##` as
+  `Report` and keeps the hash in `C#`. To keep the closing hashes, write
+  `## Report \##`. Pages does this when you copy or download Markdown.
 - **Escaped numbers.** Import and multiline plain-text paste read
   `1986\. A year` as `1986. A year` and `2026\. 12. 29.` as `2026. 12. 29.`.
   This works at the start of a paragraph, heading, list item or to-do, and
@@ -27,13 +49,35 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   indents each extra line of a list's item to stand under its text: two spaces
   after `- `, three after `1. `. Import and paste keep those lines in the same
   item. A new list marker starts another item, even when nested. A blank line
-  ends the item. Pages adds a backslash before a blank line or list marker that
-  belongs to the item's text. A date like `2026. 12. 29.` on its own stays
-  plain text, also with words or a time after it. When a numbered item starts with a number and a dot, Pages
-  escapes that dot (`1. 2026\. 12. 29.`) and removes the backslash on import
-  or paste. If a bullet or numbered item starts with `[ ]`, `[x]` or `[X]`,
+  ends the item. A code fence or math block ends it only if it closes.
+  Pages adds a backslash before a blank line, list marker, divider, table
+  rule, code fence or equation that belongs to the item's text.
+  To keep a literal backslash, Pages writes `\1. Draft` as `\\1. Draft`,
+  `\---` as `\\---`, `\---|---` as `\\---|---` and `\$$x$$` as `\\$$x$$`.
+  A backslash on a line of its own becomes `\\`.
+  A date like `2026. 12. 29.` or `22. 04. 2026`
+  stays plain text, even with words or a time after it. Indented under a
+  list item, it stays in that item. When a numbered item starts
+  with a number and a dot, even after whitespace, Pages escapes the dot
+  (`1.  12\. Draft`). Import and paste read this as a numbered item with
+  the text `12. Draft`. Spaces after the marker are padding. Unicode line
+  and paragraph separators stay in the text.
+  On import or multiline plain-text paste, `- [ ]` on a line by
+  itself makes an empty to-do. `- [x]` and `- [X]` make checked ones.
+  A tab between the brackets works like a space. A marker must be followed
+  by whitespace or the end of the line, so `[x]word` and links stay intact.
+  If a bullet or numbered item starts with one of these markers,
   Pages escapes the opening bracket (`1. \[x] Draft`) so the item keeps
-  its bullet or number on import. Every line of a quote starts with `> `.
+  its bullet or number on import.
+  On import or paste, each line of a quote or callout can have up to three
+  spaces before the `>`. Four spaces or a tab before the `>` keep it literal.
+  When you copy or download Markdown, Pages starts each quoted line with
+  `> ` and escapes a paragraph like `  > q` as `  \> q` so it stays text.
+  When you paste one line of plain text, with or without a final line break,
+  Pages reads it as a quote only if the opening `>` is followed by a space
+  or tab. Comparisons like `>= 3` and `>50%` stay plain text, and a final line
+  break adds no extra paragraph. Markdown import and multiline plain-text
+  paste still read `>hello` as a quote.
   On import or paste, a quote starting with `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`,
   `[!WARNING]` or `[!CAUTION]` becomes a callout, in any letter case. Other
   labels, like `[!DRAFT]`, stay in the quoted text. When you copy or download
@@ -48,6 +92,12 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   Markdown readers keep the rows separate and out of code blocks. A direct
   child of a numbered item gets a leading tab, which Pages reads as one level.
   HTML on the clipboard and in web page downloads keeps each row's exact depth.
+- **Markdown code blocks.** On import or multiline plain-text paste, three or
+  more backticks at the start of a line can open a code block only if the
+  rest of that line contains no backticks. The closing line needs at least
+  as many backticks. Only spaces and tabs may follow them. Backticks four
+  or more columns farther in than the opening line stay in the code. A tab
+  advances to the next multiple of four columns.
 - **Markdown math.** Inside a math block, Pages writes a line containing only
   `$$` as `\$$` and a literal `\$$` as `\\$$`. Import and plain-text paste
   remove one backslash and keep the spaces around the line.
@@ -61,6 +111,21 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   padding around each cell before restoring those characters. Markdown and
   HTML exports write each line break in a cell (CR, CRLF or LF) as `<br>`.
   A literal `<br>` stays text.
+  On import or paste, a line that starts another block (a heading, quote, list
+  item, code fence, equation or picture) ends the table even if it contains a
+  `|`. A row like `Plan | May` needs no outer bars. To keep
+  `# Plan` in the first cell, write `| # Plan | May |`.
+  A header needs an unescaped bar, so `a\|b` above `--- | ---` stays a
+  paragraph. In the body, `a\|b` makes one cell containing `a|b` if a row
+  with an unescaped bar follows in the same table. Otherwise it stays a
+  paragraph below the table. In `a\\|b`, the two backslashes stand for one
+  literal backslash and the bar separates the cells.
+- **Plain-text tables.** In a `.txt` download, tabs separate cells and spaces
+  stay as written. Pages quotes cells that contain a tab, line break or double
+  quote. For example, `"Yes"` becomes `"""Yes"""`. Pages writes a row with
+  just one empty cell as `""` so Sheets keeps it even at the end of the table.
+  Settings counts five characters in `"Yes"`. When you select a whole table,
+  Ask AI reads the cells without the extra quotes.
 - **HTML grids.** In Markdown, adjacent `html grid` fences form columns in one
   row. One blank line starts a new row. Two or more start a new grid.
   If the name after `html grid` exceeds 80 UTF-16 code units,
@@ -110,6 +175,8 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   and when to use it, agents that read the page are told, and it downloads as a
   `SKILL.md`. An agent follows it only when its person asks for it: anyone who
   edits the page can write one. The Make an Alto app template is one.
+  Import reads a `SKILL.md` back as a skill if its top has just a one-line name
+  and description. With more there, all of it stays in the page's words.
 - **Ask Pages**, the assistant in the corner (`alto-ui/ask-alto`), answers, writes
   and edits through `alto.LanguageModel`, with the page's own read and edit
   tools (`src/assistant.ts`). Pictures, text files and the person's other pages
@@ -132,7 +199,12 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   of a word is found in any script: only after a Latin, Greek or Cyrillic
   letter does a match not end just before a separate accent. In
   tables and HTML grids, Find searches each field separately and scrolls to
-  the one that matches.
+  the one that matches. Find stays on the same match when earlier matches
+  come or go, even in the same block. If the match disappears, Find keeps
+  the same result number or moves to the last result. If you cut the match
+  from a block, undoing the cut brings Find back to it. When somebody else
+  cuts one of two copies from a block, or you do in a table's or grid's
+  field, the text left may not show which: Find can take the other for it.
 - **Settings.** How a page is set (`Page.look`: its font, spacing, background,
   numbered headings, a title in the middle) is the file's, the same for everyone
   on it. How a person likes pages (`src/prefs.ts`) is theirs, on their device.
@@ -145,3 +217,38 @@ page or its comments change, once a second at most.
 
 Run it with `pnpm app:stub pages`. Release: `pnpm app publish pages` has Mint
 sign the next build and uploads it to the App Store.
+
+## Where a paste goes
+
+Whatever is pasted or dropped becomes blocks first: a copy of whole blocks made in Pages, Markdown, a picture's line,
+rich text from elsewhere, words selected in a page and dragged or copied. One function then puts them into the page's
+blocks (`#putIn` in `src/editor.ts`), at the place the paste's own command names, and Lexical draws what the blocks
+say, as it does for an agent's edit. What the place selects is replaced. The block there is cut at the place into two
+of its kind, and an empty half is left out. A block's id, which comments name, stays with its words. The block with
+the words before the place keeps its id. The words after it keep their own where they stay a block by themselves.
+If you paste at the start of a block with nothing selected, its words keep their id even when they join the last
+pasted line. Comments move with the original words, even if that line repeats them. Undo and Redo move the marks
+with them too. A block left with no words gives its id to the first block that takes its place. Rich text that
+holds no words and no block puts nothing in, and what is selected stays. Pictures in rich text aren't pasted, and
+the page says how many there were.
+
+| The place is in | One piece of words | Several lines of words | List rows | Other blocks (table, rule, picture, heading, code, …) |
+|---|---|---|---|---|
+| A line of text, a heading, a quote, a callout | into its words | the first goes on in the block, after its words before the place (also at its start, and in an empty one, which so stays what it is), the words after the place go on after the last, the rest are lines between | between the halves, with their kind, levels and ticks | between the halves, each the block it was |
+| A list row, at the edge or set in | into its words | a row each, of its kind, at its level | rows from its level on, as deep as they were under each other, with their own kind and ticks | between the halves; lines of words among them stay lines; the rows after them are drawn as any list that follows a block |
+| Code, math | as plain text | as plain text | as their text | as their text |
+| A cell of a table or grid | the cell's own field takes it as text | the same | the same | the same |
+
+A table pasted from a spreadsheet or web page as HTML is one table block. Empty cells stay empty, and a merged
+cell's words go in its top left cell. A caption is a line above the table. Line breaks and paragraphs in a cell
+start new lines. Pages reads a one-column table or one with a heading, list, picture or another table in a cell as
+page layout. If a table exceeds 200 rows or 20 columns, the whole paste is refused. A cell holds plain words: bold
+and links in it are lost.
+
+After a block that holds no caret (a table, a rule, a picture), the caret is at the start of the words that follow,
+or on a new empty line where none do. One line of plain text is typed in as it is, and an address alone is a link.
+Plain text dropped from another window is typed in line by line, not read as Markdown. A quote or a callout pasted with a
+list or another block inside it is taken apart as a list row is: the block stands after the words before it.
+
+Before a change is drawn, the page compares what is drawn, in its order, with the rows it reads (`#check`), and refuses
+a change where they differ. No paste or drop in the table comes to that.

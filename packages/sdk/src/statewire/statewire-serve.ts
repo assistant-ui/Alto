@@ -20,23 +20,18 @@ interface CfServerSocket {
 }
 
 /**
- * How much may wait for a page that takes its updates slower than they come, in bytes, besides as much as the state it
- * started with: until then, reading on is less than starting over, and a large file still opens on a slow line.
+ * Before the attach's first frame where the page sent it with the dial (statewire-socket.ts firstWithDial): Statewire gets
+ * it as the socket is accepted, by the same way as one that comes on the socket, so who may attach is checked before
+ * anything is answered, as ever.
  */
-const MAX_WAITING = 4 * 1024 * 1024;
-/** What a page too far behind is told last: to attach again. */
-const FELL_BEHIND = JSON.stringify({ fin: { reason: "reconnect", code: "client-fell-behind" } });
-/** How long such a page may take nothing in before its socket is closed from here: a large message counts once it is through. */
-const STILL_MS = 120_000;
+const FIRST = "statewire.first.";
+/** The longest such subprotocol: 2,000 bytes as base64url, with FIRST before them. */
+const FIRST_MOST = 2684;
 
 /**
  * A Statewire handler's answer as a LiveWorker gives it: an attach over a WebSocket completed, any other as it came.
- * A page that is too far behind (MAX_WAITING) hears nothing more but that it is to attach again, and gets the state as it
- * is by then. It reads that after all that waits for it, so until it closes the socket itself its commands are still
- * taken. The new attach has their answers, but Statewire keeps an answer for 30 s only, the newest aside: a page that
- * took longer to come back hears "expired" for the others, though they ran.
  */
-export function withSocket(res: Response): Response {
+export function withSocket(res: Response, request?: Request): Response {
   const up = upgradeOf(res);
   if (!up) return res;
   const Pair = (globalThis as unknown as { WebSocketPair?: new () => Record<0 | 1, CfServerSocket> }).WebSocketPair;
@@ -49,34 +44,27 @@ export function withSocket(res: Response): Response {
   server.accept();
   let onMessage: ((ev: { data: unknown }) => void) | null = null;
   let onClose: ((ev?: unknown) => void) | null = null;
-  server.addEventListener("message", (ev) => onMessage?.({ data: ev.data }));
-  let still: ReturnType<typeof setInterval> | undefined;
-  server.addEventListener("close", (ev) => {
-    clearInterval(still);
-    onClose?.(ev);
+  // The attach's first frame, where the page sent it with the dial: it is taken now, and not again when it comes on the socket.
+  const given = (request?.headers.get("sec-websocket-protocol") ?? "").split(",").map((p) => p.trim()).find((p) => p.startsWith(FIRST));
+  let early: string | undefined;
+  try {
+    const frame = given && given.length <= FIRST_MOST ? new TextDecoder().decode(Uint8Array.from(atob(given.slice(FIRST.length).replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0))) : undefined;
+    // One that sends a command is the socket's to carry, as the page's half has it.
+    if (frame && (JSON.parse(frame) as { cmd?: unknown }).cmd === undefined) early = frame;
+  } catch {
+    // Not read: it comes on the socket. So too a page's try of the length alone, which is no frame (statewire-socket.ts untilSocket).
+  }
+  server.addEventListener("message", (ev) => {
+    const again = early !== undefined && ev.data === early;
+    early = undefined;
+    if (!again) onMessage?.({ data: ev.data });
   });
-  // The size of the first message, the whole state, and of all so far.
-  let first = 0;
-  let sent = 0;
+  server.addEventListener("close", (ev) => onClose?.(ev));
   up.attach({
-    send: (data) => {
-      if (still) return;
-      const waiting = server.bufferedAmount;
-      const updates = sent - waiting < first ? waiting - first : waiting;
-      if (updates > MAX_WAITING + first) {
-        server.send(FELL_BEHIND);
-        let left = Infinity;
-        still = setInterval(() => {
-          if (server.bufferedAmount < left) return void (left = server.bufferedAmount);
-          clearInterval(still);
-          // Statewire closes the socket then.
-          onClose?.();
-        }, STILL_MS);
-        return;
-      }
-      server.send(data);
-      sent += server.bufferedAmount - waiting;
-      first ||= sent;
+    send: (data) => server.send(data),
+    // By this Statewire lets a page go that is far behind.
+    get bufferedAmount() {
+      return server.bufferedAmount;
     },
     close: (code, reason) => {
       try {
@@ -99,6 +87,8 @@ export function withSocket(res: Response): Response {
       onClose = fn;
     },
   });
+  // Set by up.attach, through the setter above.
+  if (early !== undefined) (onMessage as ((ev: { data: unknown }) => void) | null)?.({ data: early });
   return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": up.protocol } } as ResponseInit);
 }
 

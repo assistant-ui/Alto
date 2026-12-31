@@ -3,10 +3,16 @@
 // that is deleted (useSend), or the person removed (Out).
 import { KEPT, OWN } from "alto-ui/kept-names";
 import { ownKept } from "alto-ui/own-kept";
+import { sameWords, type Message, type PostWords } from "../shared/community";
 
 /** What the person writes in the streams of this community, by stream, as this page has it. */
 let drafts: Drafts = {};
 type Drafts = Record<string, string>;
+/** The message a draft answers. One read back has no `authorKind`: only pressing Reply starts it with an agent's name. */
+export type Answered = Pick<Message, "id" | "author"> & Partial<Pick<Message, "authorKind">>;
+/** By stream, what its draft answers, and the words it was with then: it counts only while the draft is just those. */
+let replies: Replies = {};
+type Replies = Record<string, { id: string; author: string; text: string } | undefined>;
 let file = "";
 /** Two drafts of one stream as one: neither twice. */
 const both = (one: string, two: string) => (one.includes(two) ? one : two.includes(one) ? two : `${one}\n${two}`);
@@ -17,18 +23,23 @@ export const onDrafts = (fn: () => void) => void (changed = fn);
 // This browser keeps them too, so a restart of the page loses none, for the person alone (alto-ui/own-kept): a community's
 // together, under its file.
 const key = () => `drafts:${file}`;
+const replyKey = () => `replies:${file}`;
 const own = ownKept({
   left() {
     drafts = {};
+    replies = {};
     // Read again, so what is typed from here on is kept again.
     own.kept(key());
+    own.kept(replyKey());
     changed();
   },
-  known(before, now) {
+  known(_, now) {
     if (!file) return;
     const typed = now.get(key()) as Drafts | undefined;
-    if (typed) own.change<Drafts>(key(), (_, there) => joined(there ?? before<Drafts>(key()) ?? {}, typed));
-    drafts = own.kept<Drafts>(key()) ?? {};
+    if (typed) own.change<Drafts>(key(), (_, there) => joined(there ?? {}, typed));
+    const answered = now.get(replyKey()) as Replies | undefined;
+    if (answered) own.change<Replies>(replyKey(), (_, there) => ({ ...there, ...answered }));
+    read();
     if (person) olderDrafts(person);
     changed();
   },
@@ -36,41 +47,103 @@ const own = ownKept({
 /** The page is the community `id`'s: before it is drawn. */
 export function openDrafts(id: string) {
   file = id;
+  read();
+}
+function read() {
   drafts = own.kept<Drafts>(key()) ?? {};
+  replies = own.kept<Replies>(replyKey()) ?? {};
 }
 export const draftOf = (stream: string) => drafts[stream] ?? "";
-export function setDraft(stream: string, text: string) {
-  const put = ({ [stream]: _, ...rest }: Drafts): Drafts => (text ? { ...rest, [stream]: text } : rest);
-  drafts = put(drafts);
+export const replyOf = (stream: string): Answered | undefined => (replies[stream]?.text === draftOf(stream) ? replies[stream] : undefined);
+export function setDraft(stream: string, text: string, to: Answered | undefined) {
+  drafts = put(key(), drafts, stream, text);
+  if (!text) put(replyKey(), replies, stream);
+  setReply(stream, to);
+}
+/** What the draft of a stream answers now. Without words it is this page's alone, as the files there are: another window's stays kept. */
+export function setReply(stream: string, to?: Answered) {
+  const text = draftOf(stream);
+  const reply = to && { id: to.id, author: to.author, text };
+  replies = text ? put<Replies[string]>(replyKey(), replies, stream, reply) : { ...replies, [stream]: reply };
+}
+function put<T>(at: string, all: Record<string, T>, stream: string, value?: T): Record<string, T> {
+  const to = ({ [stream]: _, ...rest }: Record<string, T>): Record<string, T> => (value ? { ...rest, [stream]: value } : rest);
   // Another window's, in other streams, stay.
-  own.change<Drafts>(key(), (was) => {
-    const next = put(was ?? {});
+  own.change<Record<string, T>>(at, (was) => {
+    const next = to(was ?? {});
     return Object.keys(next).length ? next : undefined;
   });
+  return to(all);
 }
-type Typed = "edit" | "post";
-/** What is in a box of its own until it is saved: words typed over a message, and a new post's, which are their forum's. */
-const typed: Record<Typed, Drafts> = { edit: {}, post: {} };
+/** A new post being written, by its forum, kept as the drafts are. `id`: what it is posted under; while the file has a post with that id, posting it again makes no second one. */
+export type Post = PostWords & { id: string; /** What it said each time it was sent: the file may have it, saying one of these. None: it never was. */ sent?: PostWords[] };
+const POST = () => `post:${file}:`;
+const postKey = (forum: string) => POST() + forum;
+/** Those in a dialog that is open here. They are this page's, whatever another window makes of the kept one. */
+const open: Record<string, Post> = {};
+/** One kept on Dec 30, 2026 said only that it was changed after it was sent. None is left after January 30, 2027 (alto-ui/kept). */
+const readPost = (p: Post & { later?: unknown }): Post => (p.later && !p.sent ? { ...p, sent: [] } : p);
+export const postOf = (forum: string) => {
+  const kept = open[forum] ?? own.kept<Post>(postKey(forum));
+  return kept && readPost(kept);
+};
+export const wordsOf = ({ title, text }: PostWords) => [title, text].filter((t) => t.trim()).join("\n");
+/** The dialog in `forum` has `post`, none while it says nothing. `changed`: it is kept so. */
+export function writePost(forum: string, post: Post, changed: boolean) {
+  const has = wordsOf(post) ? post : undefined;
+  if (has) open[forum] = has;
+  else delete open[forum];
+  // Sent, at once: a reload may come before its answer.
+  if (changed) own.keep(postKey(forum), has, has?.sent && "now");
+}
+/** The dialog closed: its post goes. Another one kept since stays, also what another window made of this one. */
+export function dropPost(forum: string, post: Post) {
+  delete open[forum];
+  const there = postOf(forum);
+  if (there?.id === post.id && sameWords(there, post)) own.keep(postKey(forum), undefined);
+}
+/** Whether a kept post has words the file doesn't: `posted` says which ids it has, or had. A post that is there has the only words it was sent with; sent with others after, nobody knows which. */
+export const isUnsent = (p: Post, posted: Posted) => !posted(p.id) || (!!p.sent && !(p.sent.length === 1 && sameWords(p.sent[0]!, p)));
+/** The words of every new post in `forum` that the file doesn't have: the open dialog's, the kept one, and those from before it was known whose page this is. */
+const postWords = (forum: string, posted: Posted) => {
+  const posts = [...(open[forum] ? [open[forum]] : []), ...own.every<Post>(postKey(forum)).map(readPost)].filter((p) => isUnsent(p, posted));
+  return posts.filter((p, i) => posts.findIndex((q) => q.id === p.id) === i).map(wordsOf);
+};
+type Posted = (id: string) => boolean;
+/** Words typed over a message until they are saved, by the stream it is in. */
+const typed: Record<string, Words> = {};
+/** `told`: what of them the notice of a deletion had, so a save of just that has nothing to add when it is refused. */
+export type Words = { text?: string; told?: string };
 /** Everything the person wrote on this page that the file doesn't have, by the channel or thread it is in. */
 export const unsent = {
   /** The messages on their way. */
   sending: [] as { stream: string; text: string }[],
-  /** What such a box says now; nothing once it was saved or given up. */
-  type(kind: Typed, stream: string, text = "") {
-    if (text) typed[kind][stream] = text;
-    else delete typed[kind][stream];
+  /** What a message is being changed to; nothing once it was saved or given up. */
+  type(stream: string, words?: Words) {
+    if (words?.text) typed[stream] = words;
+    else delete typed[stream];
+  },
+  /** Words typed over a message that were saved, or said. Those over another one there since stay. */
+  edited(stream: string, words: Words) {
+    if (typed[stream] === words) delete typed[stream];
   },
   /** The words in a stream that is gone, once: they go with it. */
-  take(stream: string): string {
-    const words = [...unsent.sending.filter((m) => m.stream === stream).map((m) => m.text), draftOf(stream), typed.edit[stream] ?? "", typed.post[stream] ?? ""];
+  take(stream: string, posted: Posted): string {
+    const edit = typed[stream];
+    if (edit) edit.told = edit.text;
+    const words = [...unsent.sending.filter((m) => m.stream === stream).map((m) => m.text), draftOf(stream), edit?.text ?? "", ...postWords(stream, posted)];
+    // Each one dropped lets the next come (alto-ui/own-kept).
+    for (let post; (post = postOf(stream)); ) dropPost(stream, post);
     unsent.sending = unsent.sending.filter((m) => m.stream !== stream);
-    setDraft(stream, "");
-    unsent.type("edit", stream);
-    unsent.type("post", stream);
+    setDraft(stream, "", undefined);
+    unsent.type(stream);
     return words.filter((t) => t.trim()).join("\n");
   },
   /** All of it, for somebody who was removed. */
-  all: (): string[] => [...unsent.sending.map((m) => m.text), ...Object.values(drafts), ...Object.values(typed.edit), ...Object.values(typed.post)].filter((t) => t.trim()),
+  all(posted: Posted): string[] {
+    const forums = [...new Set([...Object.keys(open), ...own.keys(POST())])];
+    return [...unsent.sending.map((m) => m.text), ...Object.values(drafts), ...Object.values(typed).map((w) => w.text ?? ""), ...forums.flatMap((forum) => postWords(forum, posted))].filter((t) => t.trim());
+  },
 };
 // Drafts from before Dec 28, 2026, each under "<file>:<person>:<stream>". None is left after January 28, 2027 (alto-ui/kept).
 const OLDER = `${KEPT}${OWN}draft `;
@@ -115,7 +188,7 @@ export function olderDrafts(me: string) {
       if (taken.has(at)) continue;
       taken.add(at);
       const stream = at.slice(theirs.length);
-      setDraft(stream, both(olderAt(at), draftOf(stream)));
+      setDraft(stream, both(olderAt(at), draftOf(stream)), replyOf(stream));
     }
     // Only once they are kept under their new name: else again as it is known whose that is (known).
     if (mine.length && keepDrafts()) for (const at of mine) localStorage.removeItem(at);

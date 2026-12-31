@@ -1,7 +1,7 @@
 // Writing a component: its name, a note on when to use it, and its files, beside how it looks. Nothing changes for the
 // others until Save, so what is written here is this page's own until then.
 import { ArrowLeft02Icon, Delete02Icon, PlayIcon } from "@hugeicons/core-free-icons";
-import { alto } from "@alto-os/sdk";
+import { onRestart } from "alto-ui/restart";
 import { errorText, refusedAs } from "alto-ui/error-text";
 import { Bar, Confirm, Field, Icon, IconButton, TextField, Toasts, type Toast } from "alto-ui/kit";
 import { useDark } from "alto-ui/kit/theme";
@@ -54,7 +54,7 @@ function merged(base: Draft, mine: Draft, theirs: Draft): { draft: Draft; clash:
   return { draft: { title, about, files }, clash };
 }
 
-export function Editor({ component: opened, icon, components, commands, once, connection, onDraw, onClose }: {
+export function Editor({ component: opened, icon, components, commands, once, connection, runs, onTyped, onDraw, onClose }: {
   /** The one to change, as it was when it was opened; none for a new one. */
   component?: Component;
   /** A new one is an icon. */
@@ -65,6 +65,10 @@ export function Editor({ component: opened, icon, components, commands, once, co
   /** The page's, which outlives this: what it takes back must not go once this is closed. */
   once: ReturnType<typeof useOnce>;
   connection: ReturnType<typeof useStatewire<State | undefined, Commands>>["connection"];
+  /** The person's press on Run covers it as it was opened, as it does a new one. */
+  runs: boolean;
+  /** Told of a save that holds nothing but what this person typed in one that runs: it goes on running. */
+  onTyped: (id: string, version: number) => void;
   /** Told what is written here each time it draws, for the assistant, which writes here too; nothing once it closes. */
   onDraw: (open: Desk["open"]) => void;
   onClose: () => void;
@@ -79,7 +83,17 @@ export function Editor({ component: opened, icon, components, commands, once, co
   const latest = useRef(draft);
   latest.current = draft;
   const dirty = !same(draft, base);
-  useLayoutEffect(() => onDraw({ name: component?.name, draft: component || dirty ? draft : { ...draft, files: [] }, write: (made) => (setProblem(undefined), setDraft(plain(made))) }));
+  /**
+   * What the person last had here of their own alone, since something else wrote in it: an assistant, or somebody else's save taken in. Back at
+   * that, by Undo or by hand, it is theirs again. "" for never: it holds what no press covers, however they type on.
+   */
+  const own = useRef<string | undefined>(runs ? undefined : "");
+  const others = (made: Draft, never?: boolean) => {
+    own.current = never ? "" : (own.current ?? JSON.stringify(plain(latest.current)));
+    setDraft(made);
+  };
+  if (own.current && own.current === JSON.stringify(plain(draft))) own.current = undefined;
+  useLayoutEffect(() => onDraw({ name: component?.name, draft: base.version || dirty ? draft : { ...draft, files: [] }, write: (made) => (setProblem(undefined), others(plain(made))) }));
   useLayoutEffect(() => () => onDraw(undefined), []);
   const [ran, setRan] = useState<{ files: SandboxFile[]; runs: number }>();
   const [asking, setAsking] = useState<"leave" | "remove">();
@@ -90,13 +104,13 @@ export function Editor({ component: opened, icon, components, commands, once, co
   // A new build waits while something here isn't saved.
   const unsaved = useRef(dirty);
   unsaved.current = dirty;
-  useEffect(() => alto.onRestart(() => (unsaved.current ? false : undefined)), []);
+  useEffect(() => onRestart(() => (unsaved.current ? false : undefined)), []);
 
   /** Takes in what somebody else saved since, with what is written here over it. */
   const takeIn = (theirs: Component) => {
     const both = merged(base, latest.current, theirs);
     setBase({ ...plain(theirs), version: theirs.version });
-    setDraft(both.draft);
+    others(both.draft, true);
     return both;
   };
   /** A remove was refused for what somebody else saved: that is shown once it is here, so another press removes what was seen. */
@@ -107,6 +121,14 @@ export function Editor({ component: opened, icon, components, commands, once, co
     if (takeIn(now).clash) say({ text: "Somebody else changed the same lines, so it stays", detail: "Yours are kept here. Look it over before you save.", problem: true });
   }, [stays, now, base]);
   const [saving, setSaving] = useState(false);
+  // Somebody removed it: what is here stays, and is a new one's from now on. Not while a save or a remove from here is out.
+  const gone = !!component && !now && !saving;
+  useEffect(() => {
+    if (!gone) return;
+    setComponent(undefined);
+    setAsking((was) => (was === "remove" ? undefined : was));
+    say({ text: "This component was removed", detail: "Your copy is still here. Add it to keep it as a new one.", problem: true });
+  }, [gone]);
   const save = async () => {
     if (saving) return;
     if (!draft.title.trim()) return setProblem("Give it a name."), setTries((n) => n + 1);
@@ -120,10 +142,13 @@ export function Editor({ component: opened, icon, components, commands, once, co
         version = now.version;
         if (both.clash) return say({ text: "Somebody else changed the same lines", detail: "Yours are kept here. Look it over, then save again.", problem: true });
       }
+      const typed = own.current === undefined;
       const checked = draftOf(shown);
       const saved = component
         ? { ...component, ...checked, ...(await commands.save(component.id, version, checked)) }
         : await once(dialog, async (id, n) => ({ ...checked, id, ...(await commands.add(id, checked, n)) }));
+      if (typed) onTyped(saved.id, saved.version);
+      else own.current = "";
       if (same(latest.current, shown)) return onClose();
       // They wrote on while it was sent: that stays here, to save next.
       setComponent(saved);
@@ -138,12 +163,16 @@ export function Editor({ component: opened, icon, components, commands, once, co
   const svg = svgOf(draft.files);
   const run = () => setRan((was) => ({ files: draft.files, runs: (was?.runs ?? 0) + 1 }));
   const remove = async () => {
+    if (saving) return;
+    setSaving(true);
     try {
       await commands.remove(component!.id, base.version);
       onClose();
     } catch (e) {
       setStays(refusedAs(e) === "changed");
       say({ text: errorText(e), problem: true });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -195,7 +224,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
             {(!svg || component) && (
               <div className="pill">
                 {!svg && <IconButton icon={PlayIcon} label={ran ? "Run again" : "Run"} onClick={run} />}
-                {component && <IconButton icon={Delete02Icon} label="Remove" onClick={() => setAsking("remove")} />}
+                {component && <IconButton icon={Delete02Icon} label="Remove" disabled={saving} onClick={() => setAsking("remove")} />}
               </div>
             )}
             <button type="button" className="solid-btn" disabled={saving || (!!component && !dirty)} onClick={() => void save()}>

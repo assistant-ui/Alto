@@ -197,6 +197,32 @@ export function splitTool(name: string): { alias: string; tool: string } | undef
   return { alias: name.slice(0, dot), tool: name.slice(dot + 1) };
 }
 
+/** The longest name plainNames gives: a client counts its own prefix, with the name its person gave the session, to its 64. */
+const PLAIN_MAX = 40;
+/** How a name with a mark ends. A name of a tool's own that ends so gets a mark too, so none can be another's. */
+const MARKED = /--[A-Za-z0-9_-]{12}$/;
+
+/**
+ * A session's tools' names for a client that refuses the dots MCP allows, by their own names: board.step.done is
+ * board_step_done. One that is too long, all that would have the same name, and one that looks marked already get a mark
+ * made from their own: whatever an app calls its tools, no two have the same name, and none comes to mean another file's
+ * tool because that one was opened too, so what the person allowed stays what it was.
+ */
+export async function plainNames(names: string[]): Promise<Map<string, string>> {
+  const own = [...new Set(names)];
+  const plain = own.map((name) => name.replace(/[^A-Za-z0-9_-]/g, "_"));
+  const count = new Map<string, number>();
+  for (const p of plain) count.set(p, (count.get(p) ?? 0) + 1);
+  const entries = own.map(async (name, i): Promise<[string, string]> => {
+    const p = plain[i]!;
+    if (p.length <= PLAIN_MAX && count.get(p) === 1 && !MARKED.test(p)) return [name, p];
+    const mark = toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)))).slice(0, 12);
+    // 26 characters are left beside the mark. The file's name is what is cut: the end is the tool's.
+    return [name, `${p.length <= 26 ? p : `${p.slice(0, 9)}_${p.slice(-16)}`}--${mark}`];
+  });
+  return new Map(await Promise.all(entries));
+}
+
 /** The largest event of a file that is relayed whole: a bigger one comes without what it says (an event says what changed, a tool gives it). */
 const MAX_EVENT = 256 * 1024;
 
@@ -330,6 +356,157 @@ export async function filesBeside(lw: string, post: (message: unknown, signal: A
     files.set(id, { id, name: cleanText(f.name, 60) ?? "" });
   }
   return [...files.values()].slice(0, MAX_BESIDE);
+}
+
+/** A list whose whole reading went past what it may take (everyPage): its kept items' size, or its time. */
+export class ListOver extends Error {
+  constructor(readonly over: "size" | "time") {
+    super(`The list is over its ${over}.`);
+  }
+}
+
+/**
+ * Every page of a list a server gives page by page, under one budget for the whole of it: a limit that held for each
+ * request alone would be had once per page. `ask`: one page, from the cursor the page before gave. `keep`: whether an
+ * item is kept, beside those kept so far. It ends with any server: at `limits.items` items, after as many pages, or at a
+ * cursor it gave before. `more`: it ended there and the server had more to give, so the caller says that these are a
+ * part. It throws ListOver when the kept items, as JSON, pass `limits.bytes` in total, or when the pages together take
+ * longer than `limits.ms`; a page still on its way then is left to its own request's limit.
+ */
+export async function everyPage<T>(
+  ask: (cursor: string | undefined) => Promise<{ items: T[]; next?: unknown }>,
+  limits: { items: number; bytes: number; ms: number },
+  keep: (item: T, kept: T[]) => boolean,
+): Promise<{ items: T[]; more: boolean }> {
+  const kept: T[] = [];
+  const asked = new Set<string | undefined>();
+  const until = Date.now() + limits.ms;
+  let bytes = 0;
+  let cursor: string | undefined;
+  do {
+    asked.add(cursor);
+    const left = until - Date.now();
+    if (left <= 0) throw new ListOver("time");
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const page = await Promise.race([ask(cursor), new Promise<never>((_, over) => (late = setTimeout(() => over(new ListOver("time")), left)))]).finally(() => clearTimeout(late));
+    for (const item of page.items) {
+      if (!keep(item, kept)) continue;
+      if (kept.length >= limits.items) return { items: kept, more: true };
+      bytes += JSON.stringify(item).length;
+      if (bytes > limits.bytes) throw new ListOver("size");
+      kept.push(item);
+    }
+    cursor = typeof page.next === "string" ? page.next : undefined;
+  } while (cursor !== undefined && !asked.has(cursor) && asked.size < limits.items && kept.length < limits.items);
+  // Stopped with a page still to ask for: full, or as many pages as it reads.
+  return { items: kept, more: cursor !== undefined && !asked.has(cursor) };
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * A tool's schema as MCP has it: type "object", with properties that are schemas and a list of required names. `fault`:
+ * what isn't so in the one given, which `schema` leaves out. One that is for something else than an object is all left out.
+ * A property that is true or false, which is a JSON Schema too, is said as an object, since not every client takes it.
+ */
+function objectSchema(given: unknown): { schema: Record<string, unknown>; fault?: string } {
+  const type = isRecord(given) ? given.type : undefined;
+  if (!isRecord(given) || (type !== undefined && type !== "object" && !(Array.isArray(type) && type.includes("object")))) return { schema: { type: "object" }, fault: `isn't a JSON Schema with type "object"` };
+  const { properties, required, ...rest } = given;
+  const faults: string[] = [];
+  if (type !== "object") faults.push(`lacks type: "object"`);
+  const schema: Record<string, unknown> = { ...rest, type: "object" };
+  if (isRecord(properties)) {
+    const entries = Object.entries(properties);
+    if (entries.some(([, p]) => !isRecord(p) && typeof p !== "boolean")) faults.push("has a property that isn't a JSON Schema");
+    schema.properties = Object.fromEntries(entries.map(([name, p]) => [name, isRecord(p) ? p : p === false ? { not: {} } : {}]));
+  } else if (properties !== undefined) faults.push("has properties that aren't an object");
+  if (Array.isArray(required) && required.every((r) => typeof r === "string")) schema.required = required;
+  else if (required !== undefined) faults.push("has a required that isn't a list of names");
+  return { schema, ...(faults.length ? { fault: faults.join(" and ") } : {}) };
+}
+
+/** Whether each $ref in a schema points to something in it. One with names of its own ($id, $anchor) isn't judged. */
+function refsHold(schema: Record<string, unknown>): boolean {
+  const refs: string[] = [];
+  const left: unknown[] = [schema];
+  while (left.length) {
+    const at = left.pop();
+    if (typeof at !== "object" || at === null) continue;
+    const { $id, $anchor, $ref } = at as { $id?: unknown; $anchor?: unknown; $ref?: unknown };
+    if (typeof $id === "string" || typeof $anchor === "string") return true;
+    if (typeof $ref === "string") refs.push($ref);
+    for (const v of Object.values(at)) left.push(v);
+  }
+  const holds = (ref: string) => {
+    if (ref === "#") return true;
+    if (!ref.startsWith("#/")) return false;
+    let at: unknown = schema;
+    let path: string;
+    try {
+      path = decodeURIComponent(ref.slice(2));
+    } catch {
+      return false;
+    }
+    // A key is looked up, never searched for: the schema is a stranger's, and may have as many $refs as names.
+    for (const part of path.split("/")) {
+      const key = part.replaceAll("~1", "/").replaceAll("~0", "~");
+      if (typeof at !== "object" || at === null || !Object.hasOwn(at, key)) return false;
+      at = (at as Record<string, unknown>)[key];
+    }
+    return true;
+  };
+  return [...new Set(refs)].every(holds);
+}
+
+/** A tool's `_meta` entry with its positional arguments, as toolport's command lines read it: the one entry passed on. */
+const POSITIONALS = "toolport/args";
+const isPositional = (args: unknown, schema: Record<string, unknown>): boolean => {
+  // The arguments as toolport reads them: a oneOf's or anyOf's over the schema's own.
+  const properties: Record<string, unknown> = Object.assign({}, ...[schema, schema.oneOf, schema.anyOf].flat().map((s) => (isRecord(s) && isRecord(s.properties) ? s.properties : {})));
+  return (
+    Array.isArray(args) &&
+    new Set(args).size === args.length &&
+    args.every((name, i) => {
+      const p = typeof name === "string" && Object.hasOwn(properties, name) ? properties[name] : undefined;
+      return isRecord(p) && (i === args.length - 1 || ![p.type].flat().includes("array"));
+    })
+  );
+};
+
+/**
+ * What a server says of a tool, as every MCP client takes it. Many read the list whole: one tool they can't read, and they
+ * refuse all of them (the MCP SDK's client does, Codex and Antigravity for some faults), those of every other open file
+ * too. So a faulty part is mended or left out, and the tool stays: its server checks the arguments all the same.
+ * `faults`: what was wrong, for its developer.
+ */
+export function readableTool(t: { title?: unknown; inputSchema?: unknown; outputSchema?: unknown; annotations?: unknown; _meta?: unknown }) {
+  const faults: string[] = [];
+  const input = objectSchema(t.inputSchema ?? {});
+  if (t.inputSchema === undefined || t.inputSchema === null) faults.push("has no inputSchema");
+  else if (input.fault) faults.push(`its inputSchema ${input.fault}`);
+  const output = t.outputSchema ? objectSchema(t.outputSchema) : undefined;
+  // Clients hold the tool's answers to it, so it is given only as its server meant it. The SDK's 1.x client also reads its
+  // $refs with the list, and refuses the list for one that leads nowhere.
+  if (output && !output.fault && !refsHold(output.schema)) output.fault = "has a $ref to nothing in it";
+  if (output?.fault) faults.push(`its outputSchema ${output.fault}`);
+  const title = typeof t.title === "string" ? t.title : undefined;
+  if (t.title && title === undefined) faults.push("its title isn't text");
+  const said = isRecord(t.annotations) ? Object.entries(t.annotations) : [];
+  const kept = said.filter(([k, v]) => (k === "title" ? typeof v === "string" : !k.endsWith("Hint") || typeof v === "boolean"));
+  if (kept.length < said.length || (t.annotations && !isRecord(t.annotations))) faults.push("has annotations of the wrong type");
+  // Which arguments a command line gives without their names, in order. A CLI made from the tools fails on a list that isn't so.
+  const args = isRecord(t._meta) ? t._meta[POSITIONALS] : undefined;
+  const positional = args === undefined || isPositional(args, input.schema);
+  if (!positional) faults.push(`its ${POSITIONALS} aren't names of its arguments, each once, with an array only at the end`);
+  return {
+    ...(title ? { title } : {}),
+    inputSchema: input.schema,
+    ...(output && !output.fault ? { outputSchema: output.schema } : {}),
+    ...(kept.length ? { annotations: Object.fromEntries(kept) } : {}),
+    ...(positional && Array.isArray(args) && args.length ? { _meta: { [POSITIONALS]: args } } : {}),
+    faults,
+  };
 }
 
 /** An answer's text, at most `max` bytes of it as they arrive (its length may not be declared); undefined past that. `signal`: stops an answer that never ends, which throws. */

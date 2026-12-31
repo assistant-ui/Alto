@@ -2,6 +2,7 @@ import type { BackendFrame } from "./port";
 import { readRefusal } from "../../platform/cloud/refusal";
 import { isRole, type Role } from "../../../../../packages/protocol/src/live-workers";
 import { ROLE_HEADER } from "../../../../../packages/protocol/src/cloud-headers";
+import { DRAFT_ANSWER } from "../../../../../packages/protocol/src/guest-calls";
 
 /** Whether one of the app server's model calls since `since` (the cloud's ms) was refused, and why. */
 export async function aiRefusedSince(did: string, since: string): Promise<string | null> {
@@ -38,7 +39,7 @@ export async function accessOf(res: Response, path: string): Promise<Access | un
     const role = res.headers.get(ROLE_HEADER);
     return isRole(role) && liveWorker ? { ...at("ok"), role } : at("ok");
   }
-  if (res.status === 429 && liveWorker && ((await res.clone().json().catch(() => null)) as { error?: string } | null)?.error === "guest-day") return { ...at("ok"), day: true };
+  if (res.status === 429 && liveWorker && ((await res.clone().json().catch(() => null)) as { error?: string } | null)?.error === DRAFT_ANSWER.day) return { ...at("ok"), day: true };
   if (res.status !== 401 && res.status !== 403 && res.status !== 404 && res.status < 500) return undefined;
   const err = (await res.clone().json().catch(() => null)) as { error?: string } | null;
   if (res.status === 401 && err?.error === "signed-out") return at("signed-out");

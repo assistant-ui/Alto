@@ -6,7 +6,7 @@ import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import type { MoveIn, MoveWords, Part } from "alto-ui/move-in";
 import { MAX, newer, sameRef, type Saved } from "../shared/saved";
 
-export { sameRef, type Saved };
+export { newer, sameRef, type Saved };
 
 const TOKEN = "prsummary:github-token";
 const SUMMARIES = "prsummary:summaries";

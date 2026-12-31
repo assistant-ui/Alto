@@ -1,5 +1,6 @@
 import { ArrowTurnBackwardIcon, BubbleChatIcon, Copy01Icon, Delete02Icon, MoreHorizontalIcon, PencilEdit02Icon, PinIcon, PinOffIcon } from "@hugeicons/core-free-icons";
 import { ago } from "alto-ui/ago";
+import { dayOf } from "alto-ui/by-day";
 import { Avatar, IconButton, Item, LearnMore, Menu, TextReveal } from "alto-ui/kit";
 import { Markdown } from "alto-ui/markdown";
 import { useState, type ReactNode } from "react";
@@ -11,14 +12,13 @@ import { replies } from "./forum";
 import { markMentions } from "./mentions";
 import { ReactButton, Reactions, useReactions } from "./reactions";
 
-/** "3:41 PM" today, "Yesterday 3:41 PM", or "Dec 3, 3:41 PM". */
+/** "3:41 PM" today, "Yesterday 3:41 PM", or a date and time such as "Mar 3, 2025, 3:41 PM". */
 export function when(at: number): string {
   const time = new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  const day = new Date(at).setHours(0, 0, 0, 0);
-  const today = new Date().setHours(0, 0, 0, 0);
-  if (day === today) return time;
-  if (day === today - 86_400_000) return `Yesterday ${time}`;
-  return `${new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
+  const day = dayOf(at);
+  if (day === "Today") return time;
+  if (day === "Yesterday") return `${day} ${time}`;
+  return `${day}, ${time}`;
 }
 
 export function MessageRow({ m, run, apart, name, image, me, canWrite, canReply, isAdmin, nameOf, thread, threadUnread, onThread, pinned, flash, editing, onTyped, reveal, quoteName, onReply, onEdit, onEdited, onCancelEdit, onDelete, onCopy, onReact, onPin, onJump, files, children }: {

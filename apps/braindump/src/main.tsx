@@ -5,7 +5,7 @@
 import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { openBoard, type BoardFile } from "../../shared/board-file";
+import { dropDeleted, openBoard, type BoardFile } from "../../shared/board-file";
 import { AppName } from "alto-ui/app-name";
 import { Button, cn, confirm } from "alto-ui";
 import { leftOf } from "alto-ui/as-seen";
@@ -25,8 +25,10 @@ import type { Commands, Kind, State } from "../backend/src/host";
 import { format } from "./format";
 import { MAX_CHARS, MOVE_WORDS, moveOf, type Source, useLocalDump } from "./local";
 import { Result } from "./results";
-import { useDumpSync } from "./use-dump-sync";
+import { forgetLong, useDumpSync } from "./use-dump-sync";
 import { useVoice } from "./voice";
+
+dropDeleted("braindump", forgetLong);
 
 const SHAPES: { kind: Kind; name: string }[] = [
   { kind: "stickies", name: "Stickies" },
@@ -134,8 +136,17 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
 
   /** Start over: an empty box and no result. */
   async function clear() {
-    // Those there are now: one that comes while this is on its way stays.
+    // Those there are as it asks: one that comes meanwhile, or while this is on its way, stays.
     const saw = newest.current?.outputs.map((o) => o.id) ?? [];
+    const heard = sync.heard.current;
+    if (!(await confirm({ title: "Clear this dump?", text: "The text and what Format made of it can't come back.", action: "Clear" }))) return;
+    if (sync.latest.current && sync.heard.current !== heard) {
+      const why = "Somebody changed the dump since, so it stays.";
+      setProblem(why);
+      // A save that waits would take the words away as it succeeds.
+      await sync.save();
+      return setProblem((now) => now ?? why);
+    }
     setCleared((before) => [...before, ...saw]);
     voice.stop();
     sync.fill("");
@@ -166,7 +177,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
             ref={sync.box}
             aria-label="Dump"
             placeholder={canEdit ? "What's on your mind?" : undefined}
-            value={sync.text}
+            value={sync.typed}
             aria-invalid={!!long || undefined}
             disabled={!state}
             readOnly={!canEdit}
@@ -175,9 +186,9 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
             onCompositionEnd={sync.onCompositionEnd}
           />
           {long && <p role="status" className="px-5 pt-1 pb-2 text-meta text-destructive">{long}</p>}
-          {voice.partial && (
+          {(sync.said || voice.partial) && (
             <p className="px-5 pb-2 text-[17px] leading-7 text-muted-foreground">
-              {voice.partial}
+              {[sync.said, voice.partial].filter(Boolean).join(" ")}
             </p>
           )}
           <footer className="dump-foot">
@@ -210,13 +221,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
                       className="rounded-full text-muted-foreground max-sm:px-2"
                       disabled={busy}
                       title="Clear"
-                      onClick={async () =>
-                        (await confirm({
-                          title: "Clear this dump?",
-                          text: "The text and what Format made of it can't come back.",
-                          action: "Clear",
-                        })) && void clear()
-                      }
+                      onClick={() => void clear()}
                     >
                       <X className="sm:hidden" />
                       <span className="max-sm:sr-only">Clear</span>

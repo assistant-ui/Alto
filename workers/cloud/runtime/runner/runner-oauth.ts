@@ -4,11 +4,10 @@ import { fail, json } from "../../answers";
 import type { Deployed } from "../../apps/deployment/deploy";
 import type { AppStore } from "../../apps/store/app-store";
 import type { StorageDid } from "../../identity/did/did-alias";
-import { OAUTH_FLOW_MS, clientInput, errorCode, fileRef, flowHost, isSignInPage, keepFlow, keptClient, networkRefusal, newNonce, oauthDefinition, redirectUriFor, startFlow, takeFlow, type Flow, type OAuthDefinition } from "../../identity/oauth/sign-in";
+import type { KeptSignIns } from "../../identity/oauth/kept-sign-ins";
+import { OAUTH_FLOW_MS, clientInput, errorCode, fileRef, flowHost, isSignInPage, keepFlow, keptClient, networkRefusal, newNonce, oauthDefinition, redirectUriFor, startFlow, takeFlow, type Flow } from "../../identity/oauth/sign-in";
 import { log } from "../../platform/log";
 import { jsonBody, type Call } from "../requests";
-
-type FacetOAuth = (op: string, def: OAuthDefinition | null, input: object) => Promise<unknown>;
 
 interface OAuthFile {
   kv(): DurableObjectState["storage"]["kv"];
@@ -16,7 +15,8 @@ interface OAuthFile {
   running(): Pick<Deployed, "network"> | undefined;
   shellOrigins(): string[];
   store(app: StorageDid): Pick<AppStore, "setOauthConfig">;
-  withOAuth(run: (oauth: FacetOAuth) => Promise<unknown>): Promise<unknown>;
+  /** The file's sign-ins, once those a build before kept in the app's storage are among them. */
+  signIns(): Promise<KeptSignIns>;
   id(meta: Meta): string;
   storageDid(app: string): Promise<StorageDid>;
 }
@@ -31,7 +31,8 @@ export class RunnerOAuth {
   /**
    * Host-owned sign-in: POST { op, client, input? } from the app's own origin with its DBAT token,
    * never through the shell. The state is for anyone who may call the file; the rest is the owner's, in person (not a
-   * CLI or an agent). A client the owner gives is kept by AppStore, sealed, and never handed back, its id included.
+   * CLI or an agent). A client the owner gives is kept by AppStore, sealed, and never handed back, its id included;
+   * the sign-in itself is the host's (kept-sign-ins.ts), and no part of it reaches the app's backend but an access token.
    */
   async call(request: Request, meta: Meta, call: Call, isOwner: boolean): Promise<Response> {
     if (request.method !== "POST") return fail("method", "POST.", 405);
@@ -48,7 +49,7 @@ export class RunnerOAuth {
     const redirectUri = redirectUriFor(host, meta.app);
     const store = this.#file.store(meta.app);
     const state = async () => {
-      const r = (await this.#file.withOAuth((oauth) => oauth("state", def, {}))) as { status: string; own?: boolean; error?: string };
+      const r = await (await this.#file.signIns()).state(def);
       return json(r.status === "needs-client" ? { status: r.status, redirectUri } : r);
     };
     switch (op) {
@@ -64,17 +65,17 @@ export class RunnerOAuth {
       }
       case "forget-client":
         await store.setOauthConfig(meta.owner, def.clientId, null);
-        await this.#file.withOAuth((oauth) => oauth("sign-out", def, {}));
+        await (await this.#file.signIns()).signOut(def);
         log("oauth-client", { app: meta.app, set: false });
         return state();
       case "sign-out":
-        await this.#file.withOAuth((oauth) => oauth("sign-out", def, {}));
+        await (await this.#file.signIns()).signOut(def);
         return state();
       case "start": {
         const flowNonce = newNonce();
         const stateValue = fileRef(this.#file.id(meta), newNonce());
-        const r = (await this.#file.withOAuth((oauth) => oauth("start", def, { state: stateValue, redirectUri }))) as { url?: string; error?: string };
-        if (!r.url) return fail("needs-client", "Give this app an OAuth client on this host first.", 409, { redirectUri });
+        const r = await (await this.#file.signIns()).start(def, { state: stateValue, redirectUri });
+        if (!("url" in r)) return fail("needs-client", "Give this app an OAuth client on this host first.", 409, { redirectUri });
         if (!isSignInPage(r.url, def)) return fail("bad-client", "The sign-in doesn't go to the client's authorize URL.", 400);
         this.#pruneFlows();
         keepFlow(this.#file.kv(), flowNonce, { owner: meta.owner, state: stateValue, url: r.url, at: Date.now() }, stateValue.slice(stateValue.lastIndexOf(".") + 1));
@@ -109,7 +110,7 @@ export class RunnerOAuth {
   /**
    * ShellEntry's GET /dbcr/<app DID>/callback for one of this file's sign-ins: when this browser started it (its flow
    * cookie) and the person signed in to the host is the file's owner, the code (or the provider's error) goes to the
-   * file's runtime, which redeems it. Answers how it went ("done", or a reason) and the shell's way back.
+   * file's sign-ins here, which redeem it. Answers how it went ("done", or a reason) and the shell's way back.
    */
   async oauthCallback(input: { user: string | undefined; app: string; state: string; cookie?: string; code?: string; error?: string }): Promise<{ outcome: string; back?: Flow["back"] }> {
     input = { ...input, app: await this.#file.storageDid(input.app) };
@@ -119,11 +120,9 @@ export class RunnerOAuth {
     if ("refused" in taken) return { outcome: taken.refused, ...(taken.back ? { back: taken.back } : {}) };
     if (taken.flow.state !== input.state) return { outcome: "expired", ...(taken.flow.back ? { back: taken.flow.back } : {}) };
     const code = typeof input.code === "string" && input.code.length > 0 && input.code.length <= 4096 ? input.code : undefined;
-    const r = (await this.#file.withOAuth((oauth) =>
-      oauth("finish", null, code && input.error === undefined ? { state: input.state, code } : { state: input.state, error: errorCode(input.error) }),
-    )) as { ok?: true; error?: string };
-    const outcome = r.ok ? "done" : r.error === "denied" ? "access_denied" : "failed";
-    if (r.ok) this.#file.kv().put("signed-in", true);
+    const r = await (await this.#file.signIns()).finish(code && input.error === undefined ? { state: input.state, code } : { state: input.state, error: errorCode(input.error) });
+    const outcome = "ok" in r ? "done" : r.error === "denied" ? "access_denied" : "failed";
+    if ("ok" in r) this.#file.kv().put("signed-in", true);
     log("oauth-callback", { app: meta.app, outcome });
     return { outcome, ...(taken.flow.back ? { back: taken.flow.back } : {}) };
   }

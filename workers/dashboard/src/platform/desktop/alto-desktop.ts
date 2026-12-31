@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
 /** What Alto Desktop (of harness-sdk) gives this page, in its window only. It can say where the app draws its own part, and prove a request to a host with the app's key, and start nothing. */
 interface AltoDesktop {
@@ -23,22 +23,44 @@ interface AltoDesktop {
 
 export const altoDesktop = (): AltoDesktop | undefined => (window as Window & { altoDesktop?: AltoDesktop }).altoDesktop;
 
-/** How often the app is asked whether a newer copy of it is ready: it looks for one every hour. */
 const ASK_MS = 60_000;
-/** Alto Desktop has a newer copy of itself ready: what restarts it into that, from a press. Undefined otherwise, and in a browser. */
-export function useAppUpdate(): (() => Promise<void>) | undefined {
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    const desktop = altoDesktop();
-    if (!desktop?.restartToUpdate) return;
-    const ask = () => void desktop.info().then((i) => setReady(i.updateReady === true), () => {});
-    ask();
-    const timer = setInterval(ask, ASK_MS);
-    return () => clearInterval(timer);
-  }, []);
-  return ready ? restart : undefined;
-}
+const updates = new Set<() => void>();
 const restart = async () => altoDesktop()?.restartToUpdate?.();
+let ready = false;
+let asked = 0;
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+function ask() {
+  clearTimeout(timer);
+  const turn = ++asked;
+  const desktop = altoDesktop();
+  if (!desktop?.restartToUpdate || document.hidden) return;
+  timer = setTimeout(ask, ASK_MS);
+  void desktop.info().then((info) => {
+    if (turn !== asked || ready === !!info.updateReady) return;
+    ready = !!info.updateReady;
+    for (const changed of updates) changed();
+  }, () => {});
+}
+
+const watchUpdate = (changed: () => void) => {
+  if (!altoDesktop()?.restartToUpdate) return () => {};
+  updates.add(changed);
+  if (updates.size === 1) {
+    document.addEventListener("visibilitychange", ask);
+    ask();
+  }
+  return () => {
+    updates.delete(changed);
+    if (updates.size) return;
+    asked++;
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", ask);
+  };
+};
+
+/** Restarts into the version Alto Desktop has ready, from a press. */
+export const useAppUpdate = () => useSyncExternalStore(watchUpdate, () => ready ? restart : undefined);
 
 /** Where the app draws its own part about this Mac: the Agents tab itself, in a copy that has one. */
 export const THIS_MAC_PATH = "/agents";

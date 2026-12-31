@@ -27,9 +27,8 @@ for (const target of targets) {
   for (const slug of slugs) {
     await page.goto(`${base}/#/${slug}`);
     await page.reload();
-    // The app has run once its frame is visible: <AltoApp> and embedApp hide it until the app's page loaded.
-    const frame = page.locator(".app-body iframe");
-    if (await frame.count()) await frame.waitFor({ state: "visible", timeout: 30_000 }).catch(() => {});
+    // The app is there once its frame isn't inert: <AltoApp> keeps it so until it shows the app.
+    if (await page.locator(".app-body iframe").count()) await page.locator(".app-body iframe:not([inert])").waitFor({ timeout: 30_000 }).catch(() => {});
     await page.waitForTimeout(500);
     const file = resolve(out, `${slug}-${target.name}.png`);
     await page.screenshot({ path: file, fullPage: true });

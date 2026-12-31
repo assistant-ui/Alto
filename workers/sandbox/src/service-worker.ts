@@ -24,9 +24,15 @@ export function registerAppWorker(): Promise<ServiceWorkerRegistration> {
   return register(workers);
 }
 
+// Until the first page arrives, the page that registered the worker (boot.ts or companion.ts) may be its only client.
+function answerKeepAlive(e: MessageEvent) {
+  if (e.data?.type === "alto:keep-alive") (e.source as ServiceWorker | null)?.postMessage(e.data);
+}
+
 async function register(workers: ServiceWorkerContainer) {
   try {
     await workers.register(SW_PATH, { scope: "/" });
+    workers.addEventListener("message", answerKeepAlive);
     return await workers.ready;
   } catch (error) {
     if (denied(error)) throw unavailable(error);

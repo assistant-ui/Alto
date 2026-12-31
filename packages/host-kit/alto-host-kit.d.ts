@@ -220,8 +220,10 @@ export declare const BOX_PLATFORM: "ALTO_PLATFORM";
  * The platform a host gives one boxed LiveWorker: env.alto's calls, by name, answered for that LiveWorker alone, as
  * the cloud's InstanceApi answers a facet's. Each takes what env.alto passes and answers JSON, bytes or dates; what it
  * throws reaches the app with its message. A call left out is one the app can't make on this host: blobs, people,
- * sealKey, signUrl, oauthClient, removeNotification, connections and hostCall are then absent, as env.alto documents,
- * and the others say "unsupported". Bytes come as an ArrayBuffer or a Uint8Array (any other view as a Uint8Array).
+ * sealKey, signUrl, oauthToken, removeNotification, connections and hostCall are then absent, as env.alto documents,
+ * and the others say "unsupported". Kit 75: oauthToken(def) is env.alto.oauth(def).token(), which a host answers from the
+ * sign-ins it keeps itself (keptSignIns' token); oauthKeep(rows) takes over the ones a runtime before that kept in the file's
+ * own storage, and answers true once they are kept. oauthClient is gone: no client reaches a box. Bytes come as an ArrayBuffer or a Uint8Array (any other view as a Uint8Array).
  *
  * The box makes these calls itself. env.alto's own checks run in the box beside the app's code, which can skip them,
  * so check every argument as the cloud's InstanceApi does: a blob's key and size, a schedule's time, a notification.
@@ -235,7 +237,8 @@ type BoxAnswers = {
   webhookUrl: string;
   signUrl: string | undefined;
   sealKey: string | undefined;
-  oauthClient: unknown;
+  oauthToken: { token?: string } | { refused: string };
+  oauthKeep: true;
   schedule: string;
   cancelSchedule: boolean;
   notify: boolean;
@@ -342,6 +345,8 @@ export interface LiveWorkerHostRequest {
   body?: ArrayBuffer;
   signal?: AbortSignal;
 }
+/** Hears `true` right before the request that makes a file goes out, `false` when the app's build has to go up first. Throws to send nothing. */
+export type Sending = (now: boolean) => void;
 /** An app its host serves: its hash, and its bytes once a host asks for them (workers/dashboard/src/apps/install/cloud-bundles.ts). */
 export interface LazyBundle {
   hash: string;
@@ -367,7 +372,7 @@ export interface LiveWorkerHost {
   readonly id: string;
   readonly alwaysOn?: boolean;
   readonly localNetwork?: boolean;
-  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free" }): Promise<{ id: string }>;
+  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free"; sending?: Sending }): Promise<{ id: string }>;
   list(app: HostedApp, signal?: AbortSignal): Promise<LiveWorkerEntry[]>;
   files(signal?: AbortSignal): Promise<HostFile[]>;
   askAgain(): void;
@@ -386,11 +391,11 @@ export interface HostFile extends LiveWorkerEntry {
   app: AppRef;
   /** A share link of the user's own file works now (the cloud's list alone). */
   link?: true;
-  /** The user's own file: somebody gave it its name (the cloud's list alone). */
+  /** Somebody gave the file its name, not its app's title or Alto's number (the cloud's list alone). */
   named?: true;
 }
 export interface CloudSide {
-  fetch(path: string, init: { method: string; headers?: Headers; body?: ArrayBuffer; signal?: AbortSignal }): Promise<Response>;
+  fetch(path: string, init: { method: string; headers?: Headers; body?: ArrayBuffer; signal?: AbortSignal; sending?: Sending }): Promise<Response>;
   signedIn(): Promise<boolean>;
   declared(): Promise<boolean>;
   link(id: string): Promise<string>;
@@ -402,7 +407,7 @@ export declare function createLiveWorker(
   app: HostedApp,
   name: string,
   cloud: CloudSide,
-  opts?: { home?: boolean | "if-free"; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; folder?: string; draft?: boolean; exact?: boolean; once?: string },
+  opts?: { home?: boolean | "if-free"; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; folder?: string; draft?: boolean; exact?: boolean; named?: boolean; once?: string; sending?: Sending },
 ): Promise<Response>;
 
 // --- The shell's host client (workers/dashboard/src/runtime/live-workers/host-client.ts)
@@ -455,7 +460,7 @@ export declare class LiveWorkerHostClient implements LiveWorkerHost {
   localNetwork: boolean;
   constructor(config: { url: string; token: string; key: CryptoKeyPair }, deps?: { fetch?: typeof fetch });
   readonly origin: string;
-  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free" }): Promise<{ id: string }>;
+  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free"; sending?: Sending }): Promise<{ id: string }>;
   list(app: HostedApp, signal?: AbortSignal): Promise<LiveWorkerEntry[]>;
   files(signal?: AbortSignal): Promise<HostFile[]>;
   askAgain(): void;
@@ -680,6 +685,8 @@ export interface RelayDelivery {
   at: number;
   headers: [string, string][];
   body: Uint8Array;
+  /** The query the sender used ('' or '?…'), to put on the URL of the request handed to onWebhook. */
+  search?: string;
   /** Its last try: a throw now drops it. */
   last?: boolean;
 }
@@ -793,8 +800,8 @@ export interface DbatSql {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
 }
 export type MintError = "no_refresh" | "login_required" | "consent_required" | "wrong_origin" | "invalid_request";
-/** Who asks the broker: an app (its DID, proved by its chain on `origin`) or a shell (its CIMD URL, on `origin`). */
-export type Requester = { did: string; chain: string; origin: string; shell: string } | { client_id: string; origin: string };
+/** Who asks the broker: an app (its DID, proved by its chain on `origin`) or a shell (its CIMD URL, on `origin`). Kit 76: `cap`: the app's frame only shows a file, as its shell told the broker; its token says so (DbatClaims.cap). */
+export type Requester = { did: string; chain: string; origin: string; shell: string; cap?: "viewer" } | { client_id: string; origin: string };
 export type MintResult = { ok: true; token: string; expires_in: number; refresh: string } | { ok: false; error: MintError };
 /** One person's broker cookies, refresh families and approved shells over `sql` (with DBAT_TABLES). Override `approved` for shells the person let in another way. */
 export declare class DbatRecord {
@@ -843,6 +850,8 @@ export interface DbatClaims {
   /** `sub` is the person's id in this app alone, never the account's. */
   own?: true;
   origin: string;
+  /** Kit 76: it went to a page that only shows a file: run its calls as a viewer's at most; the app's code gets that role, and what it then does is the app's to hold. Unlike x-alto-role-cap, the page can't leave it out. */
+  cap?: "viewer";
   scope: "app";
   iat: number;
   exp: number;
@@ -935,7 +944,7 @@ export interface FlowStore {
   put(key: string, value: unknown): void;
   delete(key: string): void;
 }
-/** The definition a call carries, checked; a string says what's wrong. */
+/** The definition a call carries, checked; a string says what's wrong. Kit 75: a `revoke` on another origin than `token`'s is left out, and a token URL is at most 400 characters. */
 export declare function oauthDefinition(raw: unknown): OAuthDefinition | string;
 /** Why the app may not use this definition (its token and revoke hosts are https and in alto.network), or undefined. */
 export declare function networkRefusal(def: OAuthDefinition, network: "public" | readonly string[] | undefined): string | undefined;
@@ -958,10 +967,55 @@ export declare const flowCookie: (value: string | null) => string;
 export declare function cookieOf(header: string | null, name: string): string | undefined;
 /** A page for the person when there is no shell to send them back to. */
 export declare function callbackPage(outcome: string): Response;
+// Kit 75: the host holds a file's sign-ins itself (workers/cloud/identity/oauth/kept-sign-ins.ts), outside the app's backend,
+// which gets an access token through the platform call oauthToken and nothing else. The runtime's __altoOAuth is gone.
+/** A sealed row and when it was written. */
+export interface SignInRow {
+  value: string;
+  at: number;
+}
+export interface SignInHost {
+  /** The rows, where the app's code can't read or write them. `names`: those that start with `prefix`, in order. */
+  rows: { get(name: string): SignInRow | undefined; put(name: string, row: SignInRow): void; delete(name: string): void; names(prefix: string): string[] };
+  /** The host's AES-GCM key for these rows alone: never the app's sealing key. */
+  key(): Promise<CryptoKey>;
+  /** The app's configuration values (its publisher's secrets), by name. */
+  config(): Promise<Record<string, string>>;
+  /** The client the file's owner gave this host under the config name `name`. */
+  ownClient(name: string): Promise<KeptClient | undefined>;
+  /**
+   * A request to the provider, by the app's network rules. Pass `init` to fetch as it is: its `redirect: "manual"` keeps
+   * the body (the client's secret, the tokens) from going on to where a 307 or 308 points; an answer that is a redirect
+   * counts as a refusal. `signal` ends it after 15 s; 64 KB of its answer are read.
+   */
+  fetch(url: string, init: { method: "POST"; redirect: "manual"; headers: Record<string, string>; body: string; signal: AbortSignal }): Promise<Response>;
+}
+/** A row as a runtime before kit 75 kept it in the file's own storage, sealed with the app's sealing key. */
+export interface OldSignInRow {
+  name: string;
+  value: string;
+  at: number;
+}
+export interface KeptSignIns {
+  state(def: unknown): Promise<{ status: "needs-client" } | { status: "signed-in" } | { status: "signed-out"; own: boolean; error?: string }>;
+  start(def: unknown, input: { state: string; redirectUri: string }): Promise<{ url: string } | { error: "needs-client" }>;
+  /** The flow kept the definition it started with. */
+  finish(input: { state: string; code?: string; error?: string }): Promise<{ ok: true } | { error: string }>;
+  signOut(def: unknown): Promise<void>;
+  /** As the file is deleted: each sign-in ended where its row says; a row goes only once its provider said so. */
+  signOutAll(): Promise<{ ended: number; failed: number }>;
+  /** The platform call oauthToken's answer: a fresh access token, none while not signed in, or what token() throws in the app. */
+  token(def: unknown): Promise<{ token?: string } | { refused: string }>;
+  /** The platform call oauthKeep: `rows` from the file's own storage, sealed with the app's sealing key `oldKey` (base64url). */
+  adopt(rows: unknown, oldKey: string | undefined): Promise<void>;
+}
+export declare function keptSignIns(host: SignInHost): KeptSignIns;
 
 // --- Agent sessions (workers/cloud/agents/sessions/session-core.ts, files/sharing/agent-grants.ts, integrations/connections/custom.ts). Kit 33.
 /** The `app` a session's OAuth codes, refresh tokens and access tokens name (never a DID). */
 export declare const SESSION_APP: "agent-session";
+/** Kit 78: the agents a session keeps connected; one more ends the one used longest ago. */
+export declare const MAX_SESSION_AGENTS: number;
 /** A session's id: "as_" and 16 random bytes. */
 export declare const SESSION_ID: RegExp;
 /** Kit 52: the alias a session gives a file or connection by its name when none is asked for. */
@@ -1056,12 +1110,16 @@ export interface OpenFile {
   viewing?: true;
   own?: true;
   by?: string;
+  /** Its server lists more tools than a session takes: `tools` are the first of them. */
+  moreTools?: true;
+  /** What its app says of using its tools (its MCP server's `instructions`). */
+  about?: string;
   unasked?: true;
   with?: string;
   touched?: true;
   aud: string;
   at: number;
-  tools: { name: string; title?: string; description?: string; inputSchema?: unknown; outputSchema?: unknown; annotations?: Record<string, unknown>; _meta?: Record<string, unknown> }[];
+  tools: { name: string; title?: unknown; description?: string; inputSchema?: unknown; outputSchema?: unknown; annotations?: Record<string, unknown>; _meta?: Record<string, unknown> }[];
   events: { name: string; description?: string; payloadSchema?: unknown }[];
 }
 /** Kit 70: without `viewing`. From kit 69 the session keeps every file opened as a viewer to the tools that say readOnlyHint, by its role: a host that still sent the field drops it. */
@@ -1083,11 +1141,12 @@ export interface SessionPlace {
   log(event: string, fields: Record<string, unknown>): void;
   connections: {
     list(owner: string): Promise<{ id: string; label: string; url?: string }[]>;
-    call(owner: string, connection: string, request: SessionConnectionRequest): Promise<{ ok: ConnectionAnswer } | { refused: string; message: string }>;
+    /** Kit 77: `by`: the agent whose call it is; none for the session's own, such as reading its tools and events. Kit 78: with the `session` it is in. Ask whether it is still connected right before the request goes out. */
+    call(owner: string, connection: string, request: SessionConnectionRequest, by?: { session: string; grant: string }): Promise<{ ok: ConnectionAnswer } | { refused: string; message: string }>;
   };
   /** Absent: the session opens connections only. */
   files?: {
-    upstream(f: OpenFile, message: unknown, session: { id: string; owner: string; by?: { grant: string; client: string; name: string } }, signal?: AbortSignal): Promise<Response>;
+    upstream(f: OpenFile, message: unknown, session: { id: string; owner: string; by?: { grant: string; client: string; name: string } }, signal?: AbortSignal, sending?: () => void): Promise<Response>;
     available(owner: string, max: number): Promise<{ file: string; name: string }[]>;
     toOpen(path: string, role: Role, owner: string, origin: string): Promise<FileToOpen | undefined>;
     /**
@@ -1100,7 +1159,7 @@ export interface SessionPlace {
     turnEnded?(f: OpenFile, session: { id: string; owner: string }, turn: { turn: string; at: number; status: "completed" | "failed" | "interrupted" }): Promise<void>;
     /** Kit 73: Alto Cloud's alone, for a session whose agent also uses one on another host. A host leaves both out. */
     alone?(f: OpenFile, owner: string): Promise<boolean>;
-    leave?(session: { id: string; owner: string }, mark: string): Promise<void>;
+    leave?(session: { id: string; owner: string }): Promise<void>;
   };
 }
 /** Who calls the session's MCP server: the token's person, grant, client and expiry (s), as the host checked it. */
@@ -1171,6 +1230,9 @@ export declare class SessionCore {
       off: string[];
       selected?: string[];
       tools: string[];
+      moreTools?: true;
+      /** What is wrong with its tools as its server describes them, a line a tool: they are listed without the faulty parts. */
+      toolFaults: string[];
       readOnlyTools: string[];
       events: string[];
     }[];
@@ -1256,12 +1318,16 @@ export interface CustomPlace {
   configured(): boolean;
   /** Never follows a redirect; throws ConnectionRefusal "host" for an address it won't reach. */
   egress(url: URL, init: RequestInit): Promise<Response>;
+  /** Kit 78: whether an agent (CustomCaller) is still connected to its session, asked where its call waited for the connection's sign-in. Absent: egress asks. */
+  connected?(agent: { session: string; grant: string }): Promise<boolean>;
 }
 export interface CustomCaller {
   app: string;
   declared: { custom?: boolean } | undefined;
   liveWorker?: string;
   by?: { id: string; name?: string };
+  /** Kit 78: an agent session's: the agent whose call it is. */
+  agent?: { session: string; grant: string };
 }
 export interface CustomInput {
   app: string;

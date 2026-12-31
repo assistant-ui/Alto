@@ -1,5 +1,5 @@
 import { ArrowUp, Loader2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import type { AgentRun } from "../../shared/protocol";
 import { Button } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
@@ -18,8 +18,8 @@ export function CommandBar({
   runs,
   disabled,
 }: {
-  /** Starts the run; throws when it can't (another pass is already reworking the map). */
-  onCommand: (instruction: string) => void;
+  /** Starts the run and gives its id; throws when it can't (another pass is already reworking the map). */
+  onCommand: (instruction: string) => string;
   /** Puts back the map from before the latest rework, while nothing else changed it since. */
   onUndo?: () => void;
   runs: readonly AgentRun[];
@@ -31,6 +31,12 @@ export function CommandBar({
   const working = runs.some((run) => run.reason.startsWith("Command:") && run.status === "running");
   const lastCommand = runs.findLast((run) => run.reason.startsWith("Command:"));
   const failed = lastCommand?.status === "error";
+  // The one sent from here comes back once it failed, unless something else is typed by then, or part of it is on the map: sent again, that part would be there twice.
+  const sent = useRef({ run: "", text: "" });
+  const back = failed && lastCommand.id === sent.current.run && !lastCommand.edits.some((edit) => edit.ok);
+  useEffect(() => {
+    if (back) setText((now) => now || sent.current.text);
+  }, [back]);
 
   const long = tooLong(text.trim().length, MAX_COMMAND);
 
@@ -39,7 +45,7 @@ export function CommandBar({
     const instruction = text.trim();
     if (!instruction || long) return;
     try {
-      onCommand(instruction);
+      sent.current = { run: onCommand(instruction), text: instruction };
       setText("");
       setError(null);
     } catch (e) {

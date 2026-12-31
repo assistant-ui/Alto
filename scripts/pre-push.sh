@@ -2,7 +2,7 @@
 # Refuses a push to main whose published exports differ from public-exports.json (scripts/check-exports.mjs), whose
 # examples stop using an export they used or leave apps/examples/coverage.json stale (apps/examples/scripts/coverage.ts),
 # whose links into the examples app name no page or file it has (apps/examples/scripts/api-coverage.ts --push),
-# whose Alto CLI has an edited copy of the Board CLI (packages/cli/scripts/sync-board.mjs --verify) or no longer packs, or where two
+# whose Alto CLI names a Board command outside cmd() (scripts/checks/cli-hints.mjs), edits the Board engine's paste marks (packages/cli/scripts/sync-pasted.mjs) or no longer packs, or where two
 # apps/*/vite.config.ts name the same dev port (staticApp's is strict, so the second app's dev server won't start), or
 # where the cloud names an app's AppStore or AppRunner other than through workers/cloud/identity/did/did-alias.ts, or casts a DID from
 # a build, record or request to a storage DID (keptDid), or awaits a dashboard IndexedDB write with req() (committed()) or a transaction's oncomplete with no abort (done()), or forks an app outside fork-flow.tsx, or changes @alto-os/shell's boot messages without a new version, or pastes a kit token's value into the shell's
@@ -72,11 +72,20 @@ while read -r _ local_sha remote_ref remote_sha; do
   node scripts/check-exports.mjs "$local_sha" & track_check
   node scripts/checks/boundaries.mjs "$local_sha" & track_check
   node scripts/checks/file-names.mjs "$local_sha" & track_check
+  # The lockfile has one copy of Statewire, toolport and tap: with two, what a page gives one never reaches the other.
+  node scripts/checks/one-copy.mjs "$local_sha" & track_check
+  # No name an app, a file or a person chose is put between quotation marks by hand in the dashboard.
+  node scripts/checks/quoted-names.mjs "$local_sha" & track_check
   # No comment or doc still names a file this push renames or deletes.
   node scripts/checks/old-names.mjs "$remote_sha" "$local_sha" & track_check
+  # No file this push changes has two doc comments in a row: the first has lost what it describes.
+  node scripts/checks/doc-comments.mjs "$remote_sha" "$local_sha" & track_check
   # The App Store's catalog agrees with the apps and with the entries copied from it, where this push changes any of them.
   node scripts/checks/catalog.mjs "$remote_sha" "$local_sha" & track_check
-  node packages/cli/scripts/sync-board.mjs --verify "$local_sha" & track_check
+  # The working tree's: every hint of the Board module names its command through cmd() (packages/cli/src/edition.ts).
+  node scripts/checks/cli-hints.mjs & track_check
+  # The working tree's too: the paste marks are the Board engine's file as taken (packages/cli/scripts/sync-pasted.mjs).
+  node packages/cli/scripts/sync-pasted.mjs --verify & track_check
   # The working tree's too: the Alto CLI packs as the deploy packs it (packages/cli/scripts/site.mjs), in a second or
   # two, since a pack that fails stops every deploy. On every push: it bundles the dashboard's, the SDK's and Mint's code.
   (
@@ -95,6 +104,12 @@ while read -r _ local_sha remote_ref remote_sha; do
   # The pieces Registry serves, where this push changes the kit: each can be made an item and rendered on a server.
   if ! git diff --quiet "$remote_sha" "$local_sha" -- packages/ui apps/kit/src apps/registry 2>/dev/null; then
     node apps/registry/check.ts & track_check
+  fi
+  # The working tree's: an app's MCP tools that change something say whether they take a name they don't know.
+  # Only the apps this push touches: with no name it asks them all.
+  touched=$(git diff --name-only --no-renames "$remote_sha" "$local_sha" -- apps | cut -d/ -f2 | sort -u)
+  if [ -n "$touched" ]; then
+    node scripts/checks/open-schemas.mjs $touched & track_check
   fi
   # Dev ports: each app's 10xxx numbers, once per app, named by more than one.
   ports=$(search -owE '10[0-9]{3}' ':(glob)apps/*/vite.config.ts') || status=1
