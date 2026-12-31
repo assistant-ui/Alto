@@ -1352,7 +1352,9 @@ function Thread({ chat, held, original, running, made, onProblem, onLink, at, pa
     return () => ((gone = true), clearInterval(timer));
   }, [open, going, chat, at]);
   // The app is under the newest answer that changed it, once that is done.
-  const changed = made && messages.filter((m) => m.from === "assistant" && (!m.going || quiet) && m.parts.some((p) => p.type === "step" && p.error === undefined && CHANGES.has(p.name))).at(-1)?.id;
+  const changed = made && messages.filter((m) => m.from === "assistant" && (!m.going || quiet || m !== last) && m.parts.some((p) => p.type === "step" && p.error === undefined && CHANGES.has(p.name))).at(-1)?.id;
+  // Trying again would repeat what the assistant already did.
+  const goOn = canEdit && last?.from === "assistant" && (last.stop?.code === "cut" || last.parts.some((p) => p.type === "step" && p.error === undefined)) ? onGoOn : undefined;
   return (
     <div className="chat-scroll" ref={box} {...foot.handlers}>
       {!held && <span className="sr-only" role="status">Opening the conversation</span>}
@@ -1363,8 +1365,8 @@ function Thread({ chat, held, original, running, made, onProblem, onLink, at, pa
           {running && <Answered parts={running.now.parts} doing={running.now.doing} live />}
           {going && !quiet && <li><ShimmerText>{going === DEVICE ? "Answering in another window" : "Answering on another device"}</ShimmerText></li>}
           {/* A notice is read out by itself, once. */}
-          {!running && last?.from === "assistant" && last.stop && <li aria-live="off"><Why stop={last.stop} onRetry={canEdit ? onRetry : undefined} onGoOn={canEdit && (last.stop.code === "cut" || last.parts.some((p) => p.type === "step" && p.error === undefined)) ? onGoOn : undefined} /></li>}
-          {quiet && <li aria-live="off"><Why stop={{ code: "closed", message: "Chat closed before this was answered." }} onRetry={canEdit ? onRetry : undefined} /></li>}
+          {!running && last?.from === "assistant" && last.stop && <li aria-live="off"><Why stop={last.stop} onRetry={canEdit ? onRetry : undefined} onGoOn={goOn} /></li>}
+          {quiet && <li aria-live="off"><Why stop={{ code: "closed", message: "Chat closed before this was answered." }} onRetry={canEdit ? onRetry : undefined} onGoOn={goOn} /></li>}
         </ol></div>}
       </SkeletonReveal>
     </div>
