@@ -221,7 +221,8 @@ export function titleOf(slide: string): string | undefined {
   const heading = blocks.find((block): block is Tokens.Heading => block.type === "heading" && !!block.text);
   if (!heading) return undefined;
   // A comment isn't part of the title; one in a code span is, and so is one that never closes, which the match takes whole.
-  const words = heading.text.replace(/\\.|(`+)[\s\S]*?\1|<!--(?:-?>|[\s\S]*?(?:-->|$))/g, (match) => (match.startsWith("<!--") && match.endsWith("-->") ? "" : match));
+  // Code opens and closes with as many backticks, and is looked for no further than a title is read (headingWords).
+  const words = heading.text.replace(/\\.|(`+)(?!`)(?:[\s\S]{0,2000}?(?<!`)\1(?!`))?|<!--(?:-?>|[\s\S]*?(?:-->|$))/g, (match) => (match.startsWith("<!--") && match.endsWith("-->") ? "" : match));
   const title = headingWords(reader, words);
   return cut(title, 500) || undefined;
 }
