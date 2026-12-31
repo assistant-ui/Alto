@@ -43,7 +43,7 @@ import type { Place } from "./pick";
 import { markOf } from "alto-ui/as-seen";
 import { agents, askRefusedAgain, failed, useAgents, useHosts, useRemote, useRefused, type Host, type Remote } from "./agents";
 import { answer, CHANGES, inFileName, isCut, workedInFiles, type InFile, type Progress } from "./assistant";
-import type { FrontOffer } from "../../../packages/sdk/src/experimental-assistant.ts";
+import { SAID_NO, type FrontOffer } from "../../../packages/sdk/src/experimental-assistant.ts";
 import { ACCEPT, attach } from "alto-ui/attach";
 import { fromTable } from "alto-ui/from-table";
 import { iconOf, joined, linked as linkedAs, LinkMenu, nameFor, tagOf, useLinks, type LinkRow, type Named } from "./linking";
@@ -1553,8 +1553,8 @@ function detail({ name, input, output }: Step): ReactNode {
   return text && <pre tabIndex={0}>{text}</pre>;
 }
 
-/** The person said no to Alto's question before it (the shell's file-access.ts): theirs, and no failure. */
-const saidNo = (step: Step) => step.error?.startsWith("The person said no");
+/** The person said no to Alto's question before it: theirs, and no failure. */
+const saidNo = (step: Step) => step.error === SAID_NO;
 
 /** One thing the assistant did. One of Chat's own that failed starts open, on why; in a file that is words and code for the model, and starts closed. */
 function Did({ step: kept, whole }: { step: Step; /** The step as it was, where this one is cut. */ whole?: () => Promise<Step> }) {

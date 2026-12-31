@@ -62,6 +62,9 @@ export interface Offer {
 /** What an offer says of now, each only where it is so. */
 type OfferNow = { selected?: true; undone?: true };
 
+/** What a call the person said no to comes back with: the shell sends it for the model to read, and Chat knows a no by it. */
+export const SAID_NO = "The person said no. Don't try again before their next message.";
+
 type Refusal = { code: string; message: string };
 /** An app's page to Alto. `offer` null: nothing any more. `answer`: what call `id` came to. `losing`: call `id` waits for the person to allow what it takes away. `open`: the person pressed for the panel, "toggle" to close it again where it is open. `listen`: it waits for `ready`. */
 export type FromOffering = { offer: ({ tools: AssistantTool[]; starters: string[] } & OfferNow) | null } | { answer: string; output?: unknown; error?: string } | { losing: string; loss: Loss } | { open: true | "toggle" } | { listen: true };
