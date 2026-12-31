@@ -12,7 +12,7 @@ import { shortcutKey } from "alto-ui/keys";
 import { codeKey } from "alto-ui/use-code-text";
 import { plural } from "./ui";
 import { BranchPicker } from "./branch-picker";
-import { baseOf, bytesOf, changes, countEdit, put, stage, stageText, undo } from "./changes";
+import { baseOf, bytesOf, changes, countEdit, put, stageDelete, stageText, undo } from "./changes";
 import { baseName, committed, head, parentDir, statusOf } from "./committed";
 import { Crumbs } from "./crumbs";
 import { download } from "./import-export";
@@ -21,7 +21,7 @@ import { LatestLine } from "./latest-line";
 import { isMarkdown, Markdown } from "./markdown-view";
 import { openPath } from "./navigation";
 import { render } from "./render";
-import { copy, fail } from "./say";
+import { copy, fail, say } from "./say";
 import { branch, canWrite, editing, raw, setEditing, setRaw, setSource, source, type Status } from "./state";
 import { BADGE, Box, BOX_BODY, Dot, Empty, Grow, IconButton, Marks, META, NOTE, PAGE, STATUS_BADGE, TOOLBAR } from "./ui";
 
@@ -221,10 +221,11 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
   const lines = text ? codeLines(text) : [];
   const loc = lines.filter((l) => l.trim()).length;
   const remove = async () => {
+    const seen = changes.get(p);
     // Restore brings back what is committed, not these.
-    if (changes.has(p) && !(await confirm({ title: `Delete ${showMarks(baseName(p))}?`, text: "It has changes you haven't committed. Those can't be brought back.", action: "Delete" }))) return;
-    await stage(at, p, null);
-    if (st === "added") return openPath(parentDir(p), false);
+    if (seen !== undefined && !(await confirm({ title: `Delete ${showMarks(baseName(p))}?`, text: "It has changes you haven't committed. Those can't be brought back.", action: "Delete" }))) return;
+    if (!(await stageDelete(at, p, seen))) say(`Not deleted: ${baseName(p)} was changed in another window meanwhile.`);
+    else if (st === "added") return openPath(parentDir(p), false);
     await render();
   };
   let body: ReactNode;

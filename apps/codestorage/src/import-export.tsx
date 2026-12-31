@@ -100,16 +100,18 @@ async function stageFiles(from: string | undefined, files: Map<string, Uint8Arra
     return had != null && !same(had, data);
   });
   if (clash.length) {
+    const asked = new Map(changes);
     const answer = await ask(clash.map(([p]) => p));
     if (answer === "cancel") {
       say("Nothing was uploaded.");
       return false;
     }
-    if (answer === "both")
-      for (const [p, data] of clash) {
-        at.delete(p);
-        at.set(await copyPath(p, at), data);
-      }
+    // What another window or device changed while the question was open wasn't asked about: it stays, and the upload goes beside it.
+    const later = (p: string, data: Uint8Array) => changes.get(p) != null && !same(changes.get(p), asked.get(p)) && !same(changes.get(p), data);
+    for (const [p, data] of [...at].filter(([p, data]) => later(p, data) || (answer === "both" && clash.some(([c]) => c === p)))) {
+      at.delete(p);
+      at.set(await copyPath(p, at), data);
+    }
   }
   // All of them or none: a folder that can't be read throws before the first is staged.
   const was = new Map(await Promise.all([...at.keys()].map(async (p) => [p, await oidAt(from, p)] as const)));
