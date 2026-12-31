@@ -113,7 +113,7 @@ function useHere(): boolean {
  * the file doesn't have.
  */
 function LiveBoard(board: LiveBoardFile) {
-  const { worker, file, moveIn, begun, left = [] } = board;
+  const { worker, file, moveIn, begun, guest, left = [] } = board;
   const [first] = useState<State | undefined>(() => {
     if (!begun) return;
     return file === WELCOME_FILE && !left.length ? welcome(true) : { items: [], settings: DEFAULTS };
@@ -196,6 +196,7 @@ function LiveBoard(board: LiveBoardFile) {
         pictures={pictures}
         keepPicture={keepPicture}
         begun={begun && changed}
+        guest={guest}
         peers={others}
         onPresence={here && there ? onPresence : undefined}
         onShare={() => (begun?.made() === false ? alto.share() : alto.share(worker.id))}
