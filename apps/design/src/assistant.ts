@@ -74,7 +74,7 @@ export class DesignAssistant extends Assistant {
       input: tagged("design", page.slice(0, SHOWN))
         + (page.length > SHOWN ? "\nThe page is long, so it is cut short above. read_design gives one of its artboards by id, and without an id the page's tokens, data and fonts. Read a layer before you change it where you don't see its rev here. These are all its artboards: " + tagged("artboards", JSON.stringify(listed(desk.doc.boards))) : "")
         + "\nPage: " + desk.page + "\nSelected ID: " + (desk.selected ?? "none") + "\nRequest: " + words,
-      tools: toolsOf(here, did, (url) => importPicture(url), async (change) => !change.loses || this.may(change)),
+      tools: toolsOf(here, !!desk.write, did, (url) => importPicture(url), async (change) => !change.loses || this.may(change)),
     };
   }
 }
@@ -83,7 +83,7 @@ export class DesignAssistant extends Assistant {
  * The page's tools, for its own assistant and for Alto's (offer.ts). `picture`: gets one that new JSX names by its address on another site.
  * `may`: the person's word on a change; without it Alto has that.
  */
-export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (url: string) => Promise<string>, may?: (change: Change) => Promise<May>): OwnTool[] {
+export function toolsOf(desk: () => Desk, canEdit: boolean, did: (part: Part) => void, picture: (url: string) => Promise<string>, may?: (change: Change) => Promise<May>): OwnTool[] {
   const tool = tooling(did, "Read a smaller selection.", may);
   /** The design as the last edit made here left it, which the page can be a moment behind. */
   let own: Pick<Desk, "page" | "doc" | "revision"> | undefined;
@@ -137,7 +137,7 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (u
     return { title: "Change the words of " + lines.length + (lines.length === 1 ? " layer" : " layers"), lines, loses: lines.some(({ was, now }) => losing(was, now)) };
   };
   return [
-    ...(desk().write ? [tool({
+    ...(canEdit ? [tool({
       name: "edit_design",
       description: 'Apply ordered actions. Send the rev of each layer you set, style, convert, move or remove: where somebody changed one since you read it, or moved one that you move, nothing is done, and the refusal has what it is now. Use {type:"artboard",name,width,height,jsx} for a new screen, {type:"append",id,jsx} inside an existing container, {type:"duplicate",ids:[...]} for variants, whose links to and instances of each other follow the copies, {type:"style",id,style} to patch CSS, {type:"set",id,fields:{text}} to change words, {type:"convert",id,kind:"input"} to turn text into an input, {type:"move",id,parent,index} to move, {type:"remove",id,all} to delete a layer with all that is in it (all: the mark after its children, as you read it; none for a layer with nothing in it), in a call of its own. Returns inserted IDs, and the new revs of the layers it changed or wrote. placed: layers that now stand after another one, each with where it is and the rev to move it by. ' + syntax,
       inputSchema: { type: "object", properties: { page: { type: "string", description: "The page it is for, as the design you read says it." }, actions: { type: "array", items: { type: "object" } }, revs: { type: "object", additionalProperties: { type: "string" }, description: "The rev of each layer it changes, by the layer's id, as you got it with the layer or from edit_design. None for a layer the same call makes." } }, required: ["page", "actions"], additionalProperties: false },

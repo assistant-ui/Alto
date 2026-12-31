@@ -232,7 +232,10 @@ function File({ worker }: { worker: LiveWorker }) {
   /** Alto's own assistant works in this file, and Design's has no answer to end. */
   const ready = useAltoReady();
   const altos = ready && !working;
-  const known = !!state;
+  // From the first page shown on: a page that loads later is no reason to make the offer anew, which would forget what the assistant changed.
+  const shownOnce = useRef(false);
+  shownOnce.current ||= !!state;
+  const known = shownOnce.current;
   // Alto's works on the same, on whichever page is open.
   useEffect(() => {
     if (!known || !ready) return;

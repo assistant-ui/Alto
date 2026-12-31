@@ -12,7 +12,7 @@ const STARTERS = { edit: ["Make a sign-in screen", "Tidy up the spacing", "Make 
 /** Offers it what `desk` has, until `stop`. Only once Alto said that the assistant works here (onReady): what it draws counts as code, and only an Alto that says so asks the person about that. */
 export const offerDesign = (desk: () => Desk, canEdit: boolean) => offerUndone((what) => alto.experimental.assistant.offer(what), ({ wrote, read }) => {
   const offered = offering();
-  const tools = toolsOf(desk, () => {}, () => {
+  const tools = toolsOf(desk, canEdit, () => {}, () => {
     throw new Error("Nothing was done: you can't put pictures from other sites in a design. Leave the picture out, or draw it as an SVG. The person can bring in Paper's JSX with its pictures themselves, or insert a picture.");
   }).map((tool): OfferedTool => {
     const { name, description = "" } = tool;
