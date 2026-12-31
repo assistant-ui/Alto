@@ -20,7 +20,7 @@ import { StatewireSendError, useStatewire } from "statewire";
 import { openAppFile } from "../../shared/open-file";
 import type { Commands, State } from "../backend/src/host";
 import { drawnAs } from "../shared/agent";
-import { at, carried, measure, PLAIN, scaleOf, type Look, type Mark, type MarkEdit, type Size, type Stroke, type Thread } from "../shared/picture";
+import { at, carried, markKept, measure, PLAIN, scaleOf, type Look, type Mark, type MarkEdit, type Size, type Stroke, type Thread } from "../shared/picture";
 import { Arriving, Empty, useArrive } from "./arrive";
 import { PictureAssistant } from "./assistant";
 import { ImageBar } from "./bar";
@@ -93,13 +93,18 @@ function Images({ worker }: { worker: LiveWorker }) {
   const stage = useStage(picture ? size : undefined, tool === "make");
   const { frame, zoom, room } = stage;
   const unit = unitOf(size, matrix);
-  // Words being written when another picture is put here go on that one, in the same place: a new text, as the one they were stays with its picture.
+  // Words being written when another picture is shown go on that one, in the same place: in the text they were where it is there too, else as a new one.
   const last = useRef<{ id: string; look: Look; full: Size }>(undefined);
   useLayoutEffect(() => {
     if (!picture) return;
     const was = last.current;
     last.current = { id: picture.id, look, full: { w: picture.w, h: picture.h } };
-    if (was && was.id !== picture.id) tools.setWriting((one) => one && { ...carried(was.look, was.full, last.current!.full).mark(one), id: crypto.randomUUID() });
+    if (!was || was.id === picture.id) return;
+    const says = (one: Mark) => JSON.stringify(markKept({ ...one, id: "" }));
+    tools.setWriting((one) => {
+      const now = one && carried(was.look, was.full, picture, look).mark(one);
+      return now && { ...now, id: marks.find((there) => says(there) === says(now))?.id ?? crypto.randomUUID() };
+    });
   });
   const clear = (!!look.cut || strokes.some(({ kind }) => kind === "erase")) && !look.behind;
 
