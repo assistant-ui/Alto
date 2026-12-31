@@ -40,7 +40,10 @@ const withoutPage = (apply?: "serve"): Plugin => ({
   resolveId: (id, importer) => (id === ENTITIES && importer ? createRequire(importer).resolve(id) : undefined),
 });
 
-export function staticApp(root: string, port: number, { startup = [], csp = {}, screens }: { startup?: string[]; csp?: Csp; screens?: readonly ViteScreen[] } = {}) {
+/** Our own apps say for each screen what it calls while viewing or locked: [] for nothing. */
+type OurScreen = ViteScreen & { calls: readonly string[] };
+
+export function staticApp(root: string, port: number, { startup = [], csp = {}, screens }: { startup?: string[]; csp?: Csp; screens?: readonly OurScreen[] } = {}) {
   const name = basename(root);
   const env = (key: string) => process.env[`ALTO_${name.toUpperCase()}_${key}`];
   const outDir = resolve(root, "dist");
