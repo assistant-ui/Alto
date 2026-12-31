@@ -198,7 +198,7 @@ function MessageBody({ message }: { message: MailMessage }) {
 // ---- One message and its thread
 
 function useMessage(worker: LiveWorker, id: string | undefined) {
-  const [shown, setShown] = useState<{ id: string; message: MailMessage; at: number; stale?: string; late?: Late }>();
+  const [shown, setShown] = useState<{ id: string; message: MailMessage; late?: Late }>();
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
     if (!id) return;
@@ -208,7 +208,7 @@ function useMessage(worker: LiveWorker, id: string | undefined) {
     callDirect<Kept<{ message: MailMessage; late?: Late }>>(worker, "message", id)
       .then((r) => {
         if (!live) return;
-        setShown({ id, message: r.message, at: r.at, ...(r.stale && { stale: r.stale }), ...(r.late && { late: r.late }) });
+        setShown({ id, message: r.message, ...(r.late && { late: r.late }) });
         void keptPut(worker.id, `message:${id}`, { message: r.message, at: r.at });
       })
       .catch((e) => live && setProblem(errorText(e)));
@@ -251,7 +251,6 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
                 </>
               )}
             </p>
-            {shown.stale && <ErrorLine>Last updated {ago(shown.at)}. {shown.stale}</ErrorLine>}
           </div>
           <MessageBody key={m.id} message={m} />
           {(m.thread.length > 1 || late) && (
