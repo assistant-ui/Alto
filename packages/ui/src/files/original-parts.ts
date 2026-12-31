@@ -1,6 +1,7 @@
 // The original's bytes, to and from the file: parts of at most 1 MB (PART), several at a time, each
 // tried again when it doesn't get through.
 import type { LiveWorker } from "@alto-os/sdk";
+import { backOnline } from "./back-online";
 import { PART, partsOf, type Original } from "./original";
 
 type Worker = Pick<LiveWorker, "fetch">;
@@ -24,6 +25,11 @@ async function ask(worker: Worker, path: string, init: RequestInit): Promise<Res
     } catch (e) {
       if (init.signal?.aborted || (e as { final?: boolean }).final) throw e;
       problem = e;
+      // Without a network a try says nothing of the host: they start over once there is one.
+      if (!navigator.onLine) {
+        await backOnline(init.signal);
+        tries = 0;
+      }
     }
     if (tries === 3) throw problem;
     await wait(500 * 2 ** tries);

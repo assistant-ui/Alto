@@ -4,6 +4,7 @@
 // LiveWorker (backend/src/files.ts), signed in; a file has no address of its own.
 import { Cancel01Icon, Download01Icon, File01Icon } from "@hugeicons/core-free-icons";
 import type { LiveWorker } from "@alto-os/sdk";
+import { backOnline } from "alto-ui/back-online";
 import { Dialog, Icon, IconButton } from "alto-ui/kit";
 import { formatSize } from "alto-ui/files";
 import { firstPress } from "alto-ui/first-press";
@@ -54,6 +55,10 @@ async function send(worker: LiveWorker, u: Upload): Promise<void> {
     } catch (e) {
       if (u.stop.signal.aborted) throw e;
       problem = new Error(`${u.name} didn't upload. Check your connection, then try again.`);
+      if (!navigator.onLine) {
+        await backOnline(u.stop.signal);
+        tries = 0;
+      }
     }
     if (tries >= TRIES) throw problem;
     await new Promise((r) => setTimeout(r, tries * 1000));
