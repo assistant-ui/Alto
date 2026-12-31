@@ -8,10 +8,10 @@ import { CopyButton } from "alto-ui/kit/copy-button";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { extensionOf } from "alto-ui/file-kinds";
-import { encodingOf } from "alto-ui/file-text";
+import { encodingOf, wordsOf } from "alto-ui/file-text";
 import { typedNumber } from "alto-ui/typed-number";
 import { separatorOf } from "../../../shared/separator";
-import { Tools, useWhole, type ViewerProps } from "../viewer";
+import { NotUtf8, Tools, useWhole, type ViewerProps } from "../viewer";
 
 const ROW = 32;
 const MOST = 100 * 1024 * 1024;
@@ -82,6 +82,7 @@ export default function Table(props: ViewerProps) {
   const blob = useWhole(props, { bytes: MOST, why: "This table is too long to show here." });
   const tsv = extensionOf(name) === "tsv";
   const [rows, setRows] = useState<string[][]>();
+  const [clean, setClean] = useState(true);
   /** One column of a file parted by semicolons settles for all of them that its commas are decimal points. */
   const [settled, setSettled] = useState(false);
   const [sort, setSort] = useState<{ column: number; down: boolean }>();
@@ -97,12 +98,13 @@ export default function Table(props: ViewerProps) {
     void blob.arrayBuffer().then((buffer) => {
       if (!here) return;
       const bytes = new Uint8Array(buffer);
-      const text = new TextDecoder(encodingOf(bytes)).decode(bytes);
+      const { text, clean } = wordsOf(bytes, encodingOf(bytes));
       const by = tsv ? "\t" : separatorOf(text);
       const all = parse(text, by);
       if (!all.length) return tell.current.onFail("This table is empty.");
       setSettled(by === ";" && all[0]!.some((_, i) => readerOf(columnOf(all.slice(1), i)) === commaNumberOf));
       setRows(all);
+      setClean(clean);
       tell.current.onReady();
     });
     return () => void (here = false);
@@ -205,6 +207,7 @@ export default function Table(props: ViewerProps) {
             <span className="fact">
               {body.length.toLocaleString()} {body.length === 1 ? "row" : "rows"}, {columns.length} {columns.length === 1 ? "column" : "columns"}
             </span>
+            {!clean && <NotUtf8 />}
           </Tools>
         )
       )}

@@ -28,7 +28,17 @@ function charset(bytes: Uint8Array): string | undefined {
  * What only text read in the wrong encoding has: UTF-16 without its mark and most files that aren't text have a zero byte,
  * and the old encodings of seven bits (ISO-2022-JP), whose bytes all fit UTF-8, change letters with an escape and "$".
  */
-export const NOT_WORDS = /\0|\x1b\$/;
+const NOT_WORDS = /\0|\x1b\$/;
+
+/** The words of a text's bytes, and whether they are all in `encoding` (UTF-8 for none). `on`: they go on from others, so a byte order mark is a character of theirs. `more`: others follow, so a character cut in two at the end is left out. */
+export function wordsOf(bytes: Uint8Array, encoding?: string, on = false, more = false): { text: string; clean: boolean } {
+  try {
+    const text = new TextDecoder(encoding, { fatal: true, ignoreBOM: on }).decode(bytes, { stream: more });
+    return { text, clean: !NOT_WORDS.test(text) };
+  } catch {
+    return { text: new TextDecoder(encoding, { ignoreBOM: on }).decode(bytes), clean: false };
+  }
+}
 
 /** The text of `file`, without its byte order mark. Throws, in words for the person, for a file that isn't in the encoding it says, or says none and isn't UTF-8. */
 export async function textOf(file: File): Promise<string> {

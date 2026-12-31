@@ -55,6 +55,9 @@ export const Tools = ({ label, wide, children }: { label: string; wide?: boolean
   </div>
 );
 
+/** Said among a text's or a table's controls where not all of it can be read. */
+export const NotUtf8 = () => <span className="fact">Some letters aren't UTF-8</span>;
+
 /** The keys a viewer answers, unless something is being typed, a popup is open or a control takes the key itself. */
 export function useKeys(answer: (e: KeyboardEvent) => boolean | void): void {
   const latest = useRef(answer);
