@@ -234,7 +234,12 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
    * break ends it too, and may start the next.
    */
   const search = useRef({ over: true });
-  const stayHere = () => void (search.current.over = true);
+  const stayHere = () => {
+    search.current.over = true;
+    jumping.current = undefined;
+  };
+  /** The jump under way. A break doesn't end it, as it does the search: the message they asked for is still the one they want. */
+  const jumping = useRef<object>(undefined);
   const spot = useRef<{ id: string; n: number; top: number; writing: boolean }>(undefined);
   // Before the list, shorter now, scrolls by itself.
   useLayoutEffect(() => {
@@ -247,6 +252,8 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
     const { id, n, top, writing } = spot.current;
     const box = scroller.current;
     if (!box) return;
+    // The list, shorter, may have moved by itself: that is not the person's scrolling.
+    put.current = box.scrollTop;
     const back = writing && id === editing?.id ? rowOf(id) : undefined;
     if (back) {
       scrollTo(box, box.scrollTop + back.getBoundingClientRect().top - top);
@@ -257,7 +264,6 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
     if (foot.along && !looking) return;
     const mine: { over: boolean } = { over: false };
     search.current = mine;
-    put.current = box.scrollTop;
     // The last one at or before it: that one, or the one before it if it was deleted.
     void reach((rows) => rows.filter((row) => Number(row.dataset.n) <= n).at(-1), () => mine.over).then((el) => {
       if (search.current !== mine) return;
@@ -278,10 +284,14 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
 
   /** Shows a message (one a reply answers, or a pinned one), reading older history until it is here. */
   async function jump(id: string) {
+    // The press that asked for it says stayHere too, once it is through.
+    await null;
     search.current.over = true;
-    foot.along = false;
-    const el = await reach((rows) => rows.find((row) => row.dataset.id === id));
-    if (!el) return;
+    const mine = (jumping.current = {});
+    if (scroller.current) put.current = scroller.current.scrollTop;
+    const el = await reach((rows) => rows.find((row) => row.dataset.id === id), () => jumping.current !== mine);
+    if (!el || jumping.current !== mine) return;
+    jumping.current = undefined;
     // The connection may have broken again while it was read.
     search.current.over = true;
     foot.show(el);
@@ -311,7 +321,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
         onScroll={(e) => {
           const box = e.currentTarget;
           foot.handlers.onScroll();
-          if (Math.abs(box.scrollTop - put.current) > 50) search.current.over = true;
+          if (Math.abs(box.scrollTop - put.current) > 50) stayHere();
           if (rests !== undefined && Math.abs(box.scrollTop - rests) > 2) setRests(undefined);
           note();
         }}
@@ -421,7 +431,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
       {canPost ? (
         <Composer key={place.id} place={place} returned={returned} mentionable={mentionable} replying={replying} replyName={replying ? nameOf(replying.author) : ""} replyAgent={replyAgent} onCancelReply={() => setReplying(undefined)} uploads={uploads} dropping={dropping} onAttach={onAttach} onRetryUpload={onRetryUpload} onRemoveUpload={onRemoveUpload} onSend={(text) => {
           foot.toFoot();
-          search.current.over = true;
+          stayHere();
           onSend(text, replying);
           setReplying(undefined);
         }} />
