@@ -111,6 +111,7 @@
     "./removed-words": "./src/storage/removed-words.ts",
     "./shared-kept": "./src/storage/shared-kept.ts",
     "./given-texts": "./src/text/given-texts.ts",
+    "./gap": "./src/text/gap.ts",
     "./lay": "./src/text/lay.ts",
     "./lay-blocks": "./src/text/lay-blocks.ts",
     "./line-hunks": "./src/text/line-hunks.ts",

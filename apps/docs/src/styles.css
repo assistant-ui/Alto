@@ -10,5 +10,7 @@
 html, body, #root, .docs { height: 100%; }
 body { margin: 0; background: var(--os-surface); }
 
+/* It has the keyboard while no block of words is left (main.tsx gap). */
+.docs:focus { outline: none; }
 .docs-outline { width: 240px; padding: var(--os-space-12); }
 .docs-problem { margin: 0; padding: var(--os-space-48) var(--os-space-24); color: var(--os-ink-muted); text-align: center; }

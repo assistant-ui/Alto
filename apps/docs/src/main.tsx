@@ -7,10 +7,11 @@ import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
-import { composing, shortcutKey } from "alto-ui/keys";
+import { type Gap, gapAfter, gapIndex, gapKey, gapOf } from "alto-ui/gap";
+import { shortcutKey } from "alto-ui/keys";
 import { Toasts } from "alto-ui/kit/toasts";
 import { Waiting } from "alto-ui/kit/waiting";
-import { carryCaret, gapOf } from "alto-ui/lay-blocks";
+import { carryCaret } from "alto-ui/lay-blocks";
 import { useCanWrite } from "alto-ui/live";
 import { MovedCaret } from "alto-ui/moved-caret";
 import { Sending } from "alto-ui/on-page-away";
@@ -87,29 +88,37 @@ function Doc({ worker }: { worker: LiveWorker }) {
     if (refused.block) document.querySelector(`[data-doc-block="${refused.block}"]`)?.scrollIntoView({ block: "nearest" });
   }, [refused]);
   const blocks = state?.order.flatMap((id) => state.blocks[id] ?? []) ?? [];
+  const visible = blocks.length ? blocks : START;
   // Someone else cut the block the caret is in, or their version stands in its place: it goes with the words it was in.
   // Looked at before this draw, with the words on the screen then: after a key of this person's they are the new ones already.
   const caret = state && caretNow();
   const order = useRef<string[]>([]);
-  /** Where the block was that somebody took from under the caret: after this one, null at the top. While the caret is where that left it, what is typed goes in a new block there. */
-  const gap = useRef<{ after: string | null; id: string; at: number }>(undefined);
+  const page = useRef<HTMLDivElement>(null);
+  /** The place of a block that somebody took from under the caret (alto-ui/gap), and where the caret is meanwhile; with no words left to put it in, the page itself has the keyboard. */
+  const gap = useRef<Gap & { id?: string; at?: number }>(undefined);
+  const isAtGap = (at: ReturnType<typeof caretNow>) => !!gap.current && at?.id === gap.current.id && at?.at === gap.current.at && (!!at || document.activeElement === page.current);
+  const wasAtGap = isAtGap(caret || undefined);
   useLayoutEffect(() => {
     const was = order.current;
-    order.current = blocks.map((b) => b.id);
+    const now = (order.current = blocks.map((b) => b.id));
     const to = caret && carryCaret(caret, { id: caret.id, type: "paragraph", text: caret.words }, blocks, BLOCKS);
+    const at = caretNow();
     // Its words went nowhere: near where it was, as with no caret what is typed would be lost.
-    if (caret && !to && !order.current.includes(caret.id) && !caretNow()) {
-      const i = gapOf(was, caret.id, order.current);
-      const next = blocks.slice(i).find((b) => b.text !== undefined);
-      const near = next ?? blocks.slice(0, i).findLast((b) => b.text !== undefined);
-      if (!near) return;
-      const at = { id: near.id, at: next ? 0 : (near.text ?? "").length };
-      putCaret(at);
-      gap.current = { after: order.current[i - 1] ?? null, ...at };
+    const isLost = !!caret && !to && !now.includes(caret.id) && !at;
+    const place = wasAtGap ? gapAfter(gap.current!, was, now) : isLost ? gapOf(was, caret.id, now) : undefined;
+    gap.current = place && { ...place, id: at?.id, at: at?.at };
+    if (place && !at) {
+      const i = gapIndex(place, now);
+      const next = visible.slice(i).find((b) => b.text !== undefined);
+      const near = next ?? visible.slice(0, i).findLast((b) => b.text !== undefined);
+      if (near) putCaret({ id: near.id, at: next ? 0 : (near.text ?? "").length });
+      else page.current?.focus({ preventScroll: true });
+      const { id, at } = caretNow() ?? {};
+      gap.current = { ...place, id, at };
       return;
     }
     // Not where an edit made here in the same draw has already put it in another block.
-    if (to && to.id !== caret.id && (caretNow() ?? caret).id === caret.id) putCaret(to);
+    if (to && to.id !== caret.id && (at ?? caret).id === caret.id) putCaret(to);
   });
   // A document with nothing in it yet starts with the name its file was given, in New say.
   const shown = useRef(state);
@@ -152,7 +161,6 @@ function Doc({ worker }: { worker: LiveWorker }) {
     setSaving(sending.size);
   }
 
-  const visible = blocks.length ? blocks : START;
   function paste(event: React.ClipboardEvent) {
     const target = event.target;
     if (!canEdit || event.defaultPrevented || !(target instanceof HTMLParagraphElement) || target.textContent) return;
@@ -179,22 +187,18 @@ function Doc({ worker }: { worker: LiveWorker }) {
     send({ remove: from.map((b) => b.id), from });
   }
 
-  /** The first key after somebody took the block away: a block of this person's own, where it was, takes it. Nothing is theirs to delete there. */
-  function fillGap(event: React.KeyboardEvent) {
-    const { nativeEvent: e } = event;
-    if (!gap.current || !canEdit || e.metaKey || e.ctrlKey || e.key === "Shift") return;
-    const [{ after, id, at }, now] = [gap.current, caretNow()];
-    gap.current = undefined;
-    if (now?.id !== id || now.at !== at) return;
-    const deletes = e.key === "Backspace" || e.key === "Delete";
-    if (deletes) {
-      gap.current = { after, id, at };
+  /** The first words that come in after somebody took the block away: a block of this person's own takes them, where it was. */
+  function fillGap(event: React.KeyboardEvent | React.ClipboardEvent) {
+    const does = gapKey(event.nativeEvent);
+    if (!does || !canEdit || !isAtGap(caretNow())) return;
+    if (does === "nothing") {
       event.preventDefault();
       event.stopPropagation();
+      return;
     }
-    if (deletes || (e.key.length !== 1 && !composing(e))) return;
+    const i = gapIndex(gap.current!, order.current);
+    gap.current = undefined;
     const own: Block = { id: crypto.randomUUID(), type: "paragraph", text: "" };
-    const i = after === null ? 0 : blocks.findIndex((b) => b.id === after) + 1;
     flushSync(() => send(diff(blocks, [...blocks.slice(0, i), own, ...blocks.slice(i)])));
     putCaret({ id: own.id, at: 0 });
   }
@@ -231,7 +235,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
     />
   );
   return (
-    <div className="os-root docs" onPaste={paste} onKeyDownCapture={fillGap} onKeyDown={undoPaste}>
+    <div ref={page} tabIndex={-1} className="os-root docs" onPasteCapture={fillGap} onPaste={paste} onKeyDownCapture={fillGap} onKeyDown={undoPaste}>
       <Toasts connection={connection} canEdit={canEdit} toasts={[]} onClose={() => {}} />
       <MovedCaret />
       {editor}

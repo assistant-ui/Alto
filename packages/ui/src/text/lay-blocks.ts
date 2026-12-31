@@ -252,15 +252,6 @@ export function carryCaret<B extends { id: string }>(at: { id: string; at: numbe
   return undefined;
 }
 /**
- * Where a block was that somebody took away: its place in `now`, right after what is left of those before it. What the
- * person who wrote there types next goes in a new block of theirs there, not into a neighbour's.
- */
-export function gapOf(was: readonly string[], id: string, now: readonly string[]): number {
-  const before = was.slice(0, Math.max(was.indexOf(id), 0)).findLast((one) => now.includes(one));
-  return before === undefined ? 0 : now.indexOf(before) + 1;
-}
-
-/**
  * What `edit` leaves too much of in `doc`, and more of than it has now: "blocks" (more than `of.most`) or "characters"
  * (more than `most`; `size` is a block's). Both are counted as the edit is laid: a version kept beside another counts,
  * and so does a block that stays though the edit removes it. One that makes the document smaller never overfills it, so

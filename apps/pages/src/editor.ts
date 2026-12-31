@@ -23,7 +23,8 @@ import { BOLD_ITALIC_STAR, BOLD_STAR, CHECK_LIST, CODE, HEADING, HIGHLIGHT, INLI
 import { $createHeadingNode, $createQuoteNode, $isHeadingNode, $isQuoteNode, HeadingNode, QuoteNode, registerRichText } from "@lexical/rich-text";
 import { $patchStyleText } from "@lexical/selection";
 import { composing, escapes, shortcutKey } from "alto-ui/keys";
-import { carryCaret, gapOf } from "alto-ui/lay-blocks";
+import { type Gap, gapAfter, gapIndex, gapKey, gapOf } from "alto-ui/gap";
+import { carryCaret } from "alto-ui/lay-blocks";
 import {
   $addUpdateTag,
   $createLineBreakNode,
@@ -745,8 +746,8 @@ export class Editor {
   #redo: Step[] = [];
   /** The rows as #check read them, for the draw that follows. */
   #ready: { blocks: Block[]; ids: Map<NodeKey, string> } | undefined;
-  /** Where the block was that somebody took from under the caret, or the ones picked: after this one, null at the top. While the caret is still where that left it (`sel`), what is typed goes in a line of its own there. */
-  #gap?: { after: string | null; sel?: Sel };
+  /** The place of a block that somebody took from under the caret, or of the ones picked (alto-ui/gap), while the caret is still where that left it (`sel`). */
+  #gap?: Gap & { sel?: Sel };
   /** The line made under the blocks picked for what is being pasted (#under). */
   #line?: string;
   readonly #off: () => void;
@@ -920,23 +921,24 @@ export class Editor {
     const now = this.picks.length ? undefined : this.#now();
     const lost = this.picks[0] ?? now?.focus.id;
     if (!lost || this.picks.some((id) => next.some((b) => b.id === id))) return undefined;
+    const [had, ids] = [this.blocks.map((b) => b.id), next.map((b) => b.id)];
+    const place = was && gapAfter(was, had, ids);
     const [anchor, focus] = now ? [this.#follow(now.anchor, next), this.#follow(now.focus, next)] : [];
     if (anchor && focus) {
-      if (was && (was.after === null || next.some((b) => b.id === was.after))) this.#gap = { after: was.after, sel: { anchor, focus } };
+      if (place) this.#gap = { ...place, sel: { anchor, focus } };
       return { anchor, focus };
     }
-    const i = gapOf(this.blocks.map((b) => b.id), lost, next.map((b) => b.id));
-    const sel = this.#near(next, i);
-    this.#gap = { after: next[i - 1]?.id ?? null, sel };
+    const at = place ?? gapOf(had, lost, ids);
+    const sel = this.#near(next, gapIndex(at, ids));
+    this.#gap = { ...at, sel };
     return sel;
   }
 
   /** A line of this person's own where the block was that somebody took away, with the caret in it. */
   #fillGap() {
-    const { after } = this.#gap!;
+    const i = gapIndex(this.#gap!, this.blocks.map((b) => b.id));
     this.#gap = undefined;
     const line = made(this.#opts.id(), "text", []);
-    const i = after === null ? 0 : this.#index(after) + 1;
     this.#rebuild([...this.blocks.slice(0, i), line, ...this.blocks.slice(i)], caret(line.id, 0));
   }
 
@@ -1778,11 +1780,9 @@ export class Editor {
       e.stopImmediatePropagation();
       act?.();
     };
-    if (this.#gap && this.#editable && !e.metaKey && !e.ctrlKey) {
-      // What they would take back is gone with the block: the words beside it aren't theirs.
-      if (e.key === "Backspace" || e.key === "Delete") return take();
-      if (e.key.length === 1 || composing(e)) this.#fillGap();
-    }
+    const does = this.#gap && this.#editable ? gapKey(e) : undefined;
+    if (does === "nothing") return take();
+    if (does) this.#fillGap();
     if (composing(e)) return;
     if (this.#opts.onKey(e)) return take();
     // Esc ends a hidden "/" or "@" too, and is still the page's.
