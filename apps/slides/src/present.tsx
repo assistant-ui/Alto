@@ -80,8 +80,8 @@ export function Present({ slides, start, onExit }: { slides: string[]; start: nu
     };
   }, []);
 
-  // The keys are the document's while presenting: a focused link that somebody's edit takes away leaves the focus on
-  // the body, at once or when the slide is drawn again later, and the keys go on.
+  // The keys are the document's while presenting: a focused link that goes while the page doesn't have the focus leaves
+  // it on the body, and the keys go on once somebody is back.
   const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     // Enter and Space on a link or the Exit button press it.
