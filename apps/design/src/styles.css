@@ -10,6 +10,9 @@ body, .design-workspace { overflow: clip; }
   translate: -50%;
   pointer-events: none;
 }
+/* Late, so that it doesn't flash by in a short wait. */
+.design-working.is-late { animation: design-late 1ms 600ms backwards; }
+@keyframes design-late { from { visibility: hidden; } }
 .design-canvas[data-pan], .design-canvas[data-pan] * { cursor: grab; }
 .design-canvas[data-pan]:active, .design-canvas[data-pan]:active * { cursor: grabbing; }
 .design-start, .design-unsaved {
