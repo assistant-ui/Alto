@@ -252,6 +252,16 @@ export async function newFolder(host: string, parent: string) {
   if (name) await run(() => alto.files.folders.create(host, name, parent), "Couldn't make the folder");
 }
 
+/** The files on their way back from Trash, whose rows still show: another press meanwhile is the same one's. */
+const restoring = new Set<string>();
+export async function putBack(t: TrashedFile) {
+  if (restoring.has(t.key)) return;
+  restoring.add(t.key);
+  await run(() => alto.files.restore(t.key), `Couldn't put ${t.title} back`);
+  await loadTrash();
+  restoring.delete(t.key);
+}
+
 export async function emptyTrash() {
   // Only what the person was shown goes.
   const shown = trash;
