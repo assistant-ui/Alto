@@ -3,7 +3,7 @@ import { errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { ChoiceField, Dialog, Field, FileInput, Item, Menu, Notice, Segments, TextField } from "alto-ui/kit";
 import { useState } from "react";
-import { firstFamily, tokenValue, type Design, type Layer, type Op } from "../shared/model";
+import { fillOf, firstFamily, tokenValue, type Design, type Layer, type Op } from "../shared/model";
 
 type Data = Design["data"];
 function flatten(value: unknown) {
@@ -36,7 +36,7 @@ export function Library({ doc, node, edit, close, start }: {
   const [name, setName] = useState("");
   /** Undefined for a saved token picked and not changed here: its value is the design's, which others may change. */
   const [typed, setValue] = useState<string | undefined>("");
-  const [property, setProperty] = useState(node?.style.backgroundColor !== undefined ? "backgroundColor" : "background");
+  const [property, setProperty] = useState<string>(node ? fillOf(node) : "background");
   const [files, setFiles] = useState<Linkable[]>();
   const [pending, setPending] = useState<Data>();
   const [error, setError] = useState("");
