@@ -22,6 +22,7 @@ import { withNamedDates } from "../dates.ts";
 import { envSession, identityOf } from "../identity.ts";
 import { personalTriage } from "../triage.ts";
 import { fileThatHas, runSpan, spanToolNames, toolNamed, type McpFile, type Span, type SpanOptions } from "./app.ts";
+import { cmd } from "../edition.ts";
 import { movedEndingRefusal } from "../moved-ending.ts";
 import { sessionName } from "../session.ts";
 import { textFromStdin } from "../stdin-text.ts";
@@ -214,6 +215,8 @@ export async function boardCommand(argv: string[], io: Out): Promise<number> {
     given = await withNamedDates(textFromStdin(argv), async () => (workspace ? new WorkspaceClient(workspace, identityOf()).dates() : []));
     const [command, ...rest] = given;
     const parsed = parseArgs(rest, BOOLEANS);
+    // The tool takes the rule alone: an inbox's prefix before it would become its first word.
+    if (name.name === "routing.set" && Object.hasOwn(boards(), parsed._[1]?.toUpperCase() ?? "")) throw new Usage(`Name the inbox with --board: ${cmd("routing")} set '<text>' ${shellFlag("board", parsed._[1]!.toUpperCase())}. Nothing was sent.`);
     // A message's id names no inbox: the one that has it is asked for first, and the words go to that one alone.
     const message = command === "reply" ? (flag(parsed, "key") ?? parsed._[0]) : undefined;
     if (message?.startsWith("m_")) {
