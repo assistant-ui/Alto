@@ -141,7 +141,7 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
     if (!canEdit || busy) return;
     const { file, more, other } = pictureIn(files);
     if (!file) return void (other && problem(new Error(`${other.name} isn't a picture.`)));
-    if (more > 0) say({ text: "One file is one picture, so the first was taken" });
+    if (more > 0) say({ text: "One file is one picture, so the others were left out" });
     void bring(file);
   };
   const taking = useRef(take);
