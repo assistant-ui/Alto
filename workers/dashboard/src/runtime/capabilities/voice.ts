@@ -552,8 +552,8 @@ export function serveVoice(port: MessagePort, did: string, allowed: () => Promis
   port.onmessage = async (e: MessageEvent) => {
     const msg = e.data as { op?: string; options?: unknown };
     if (msg?.op === "stop") {
+      // A second stop (the button pressed again) waits with the first: ending at once would lose the last words.
       const f = finish;
-      finish = undefined;
       if (f && !over) await f().catch(() => {});
       return end();
     }
