@@ -12,7 +12,11 @@ import { getApp, invalidateApps, listApps, onAppsChanged } from "../../apps/reco
 import { ghostButton, pillButton } from "../../components/button";
 import { iconTile, monogramTile } from "../../components/looks";
 import { choiceKey, chooseScreen, chosen, installKey, onChoiceChanged } from "../../apps/records/screen-choices";
+import { openApp } from "../../files/opening/open-app";
 import { fileShellCount } from "../../platform/telemetry/error-filing";
+import { failed as openFailed } from "../../shell/panels/say";
+import { OPEN_LIVE_FILE } from "../../shell/shell-actions";
+import { stillHere } from "../../shell/tabs/navigation/still-here";
 import type { EmbedOf, EmbedShell } from "./embeds";
 import { SCREEN_APPS } from "./app-screen-hosts";
 import { pushLog } from "./logs";
@@ -260,9 +264,18 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
         icon.className += " " + monogramTile + " [--hue:255]";
         icon.textContent = name[0];
       }
+      const launch = button("", () => {
+        const still = stillHere();
+        void openApp(app.id).then((id) => {
+          if (id && current() && still()) window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: id }));
+        }, (e) => { if (current() && still()) openFailed(e); });
+      }, ghostButton + " max-w-max min-w-12 flex-1 gap-1.5 -mx-1.5 px-1.5! border-0! focus-visible:outline-2 focus-visible:-outline-offset-2");
+      launch.setAttribute("aria-label", "Open " + name);
+      launch.append(icon, part("bdi", "truncate font-medium text-kit-ink", name));
       const locked = "Locked";
-      const status = part("span", "text-kit-ink-2", screen.action === "view" ? "View" : locked);
-      line.append(icon, part("bdi", "max-w-max flex-1 truncate font-medium", name), part("span", "mr-auto truncate text-kit-ink-2", maker(app)), status,
+      // Moving off the cover mustn't resize the button and restart its steady check.
+      const status = part("span", "min-w-18 text-right text-kit-ink-2", screen.action === "view" ? "View" : locked);
+      line.append(launch, part("span", "mr-auto truncate text-kit-ink-2", maker(app)), status,
         button("Open with…", () => refresh(true)));
       const body = part("div", "absolute inset-x-0 top-7 bottom-0 overflow-hidden");
       box.append(line, body);
@@ -290,7 +303,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
         }
         ready();
         cover?.remove();
-        status.remove();
+        status.textContent = "";
       };
       stops.add(() => clearTimeout(timer));
       const again = () => {
@@ -477,7 +490,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
         if (!apps.length) {
           panel.textContent = nothing;
           const did = parseDid(wish);
-          if (did) panel.append(button("Get " + (did.method === "web" ? did.host : did.id), () => openPage("/a/" + encodeURIComponent(did.id))));
+          if (did && SCREEN_APPS.includes(did.id)) panel.append(button("Get " + (did.method === "web" ? did.host : did.id), () => openPage("/a/" + encodeURIComponent(did.id))));
           return;
         }
         const what = screenTypes[name].name.toLowerCase();
