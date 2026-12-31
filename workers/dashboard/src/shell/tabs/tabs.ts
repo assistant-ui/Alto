@@ -90,6 +90,7 @@ function save(next: TabsState, notifyTabs = true, closes = true) {
   }
   hold();
   const closed = prev.ids.filter((id) => !next.ids.includes(id));
+  if (closes) for (const id of closed) shut.add(id);
   if (closes && closed.length) for (const l of closeListeners) l(closed);
   if (notifyTabs) for (const l of listeners) l();
 }
@@ -405,8 +406,6 @@ export function closeTab(id: string) {
   delete used[id];
   delete paths[id];
   forgetTabRuntime(id);
-  // Closed before it was known whose its file is: it doesn't come back once it is.
-  coming = coming.filter((t) => t.id !== id);
   save({ ids: state.ids.filter((t) => t !== id), used, paths });
   trimAwake();
 }
@@ -431,12 +430,15 @@ export function putTabAway(id: string) {
   const { [id]: _path, ...paths } = state.paths;
   forgetTabRuntime(id);
   infos.delete(id);
+  shut.delete(id);
   save({ ids: state.ids.filter((t) => t !== id), used, paths }, true, false);
   trimAwake();
 }
 
 /** What is to come back to this window, as it was when it found who is here (`cameFor`): the first window that brings a tab back takes it from `away`. */
 let coming: readonly Away[] = [];
+/** What this window closed while the same person is here, maybe before it was known whose its file is: it doesn't come back once it is. It stays in `away`, which may keep it for somebody else. */
+const shut = new Set<string>();
 let cameFor: string | null | undefined;
 
 /** Brings back the tabs put away that are for `person`, who is here (`mine`), and forgets those of files that are gone (`gone`). */
@@ -446,10 +448,11 @@ export function bringTabsBack(person: string | null | undefined, mine: (id: stri
     const stored = load();
     coming = [...away.read(), ...stored.ids.map((id) => ({ id, used: stored.used[id], path: stored.paths[id] }))];
   }
+  if (cameFor !== undefined && person !== undefined && person !== cameFor) shut.clear();
   if (person !== undefined) cameFor = person;
   const all = [...new Map([...coming, ...away.read()].map((t) => [t.id, t])).values()];
   coming = coming.filter((t) => !mine(t.id) && !gone(t.id));
-  const back = all.filter((t) => mine(t.id) && !state.ids.includes(t.id)).slice(0, Math.max(0, MAX_TABS - state.ids.length));
+  const back = all.filter((t) => mine(t.id) && !shut.has(t.id) && !state.ids.includes(t.id)).slice(0, Math.max(0, MAX_TABS - state.ids.length));
   if (away.read().some((t) => mine(t.id) || gone(t.id))) away.change((was) => was.filter((t) => !mine(t.id) && !gone(t.id)));
   if (!back.length) return;
   save({
