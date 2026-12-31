@@ -90,6 +90,7 @@ import { copyText } from "alto-ui/clipboard";
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { nameMatch } from "alto-ui/find";
+import { firstPress } from "alto-ui/first-press";
 import { shownInside } from "alto-ui/here";
 import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
 import { Bg } from "alto-ui/kit/bg";
@@ -534,7 +535,7 @@ function Tags({ tags, canEdit, onChange, onProblem }: { tags: string[]; canEdit:
         <span key={tag} className="tag">
           <span>{tag}</span>
           {canEdit && (
-            <button type="button" aria-label={`Remove ${tag}`} onClick={(e) => e.detail < 2 && onChange(tags.filter((t) => t !== tag))}>
+            <button type="button" aria-label={`Remove ${tag}`} onClick={firstPress(() => onChange(tags.filter((t) => t !== tag)))}>
               <Icon name={Cancel01Icon} size={10} />
             </button>
           )}

@@ -61,6 +61,7 @@
     "./use-within": "./src/markdown/use-within.ts",
     "./use-foot": "./src/input/use-foot.ts",
     "./use-copy": "./src/input/use-copy.ts",
+    "./first-press": "./src/input/first-press.ts",
     "./first-letter": "./src/text/first-letter.ts",
     "./use-code-text": "./src/input/use-code-text.ts",
     "./folder": "./src/files/folder.ts",
