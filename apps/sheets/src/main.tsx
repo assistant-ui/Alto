@@ -8,7 +8,7 @@
 // changes (history.ts: a cell someone changed since is left as they left it). One text field holds the grid's focus: it
 // sits unseen on the active cell and becomes its editor as soon as text comes, so text that no key press brings
 // (dictation, the emoji picker, an input method, a dead key's accent) goes into the cell too. Copy and paste are tab-separated text, what Google
-// Sheets and Excel put on the clipboard; a copy from this page pastes its formulas, their references moved.
+// Sheets and Excel put on the clipboard, and a copy is an HTML table too; a copy from this page pastes its formulas, their references moved.
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
@@ -181,6 +181,12 @@ function inUse(g: Range, cells: Cells): Range {
   const allCols = g.c1 === 0 && g.c2 === MAX_COLS - 1;
   return { r1: g.r1, c1: g.c1, r2: allRows ? Math.max(g.r1, Math.min(g.r2, u.r2)) : g.r2, c2: allCols ? Math.max(g.c1, Math.min(g.c2, u.c2)) : g.c2 };
 }
+
+/** Cells as the HTML table that an editor of words, as Pages is, pastes as a table. Excel would start a row at a plain <br>. */
+const asTable = (rows: string[][]) => {
+  const words = (cell: string) => cell.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\r\n?|\n/g, '<br style="mso-data-placement:same-cell">');
+  return `<table>${rows.map((row) => `<tr>${row.map((cell) => `<td>${words(cell)}</td>`).join("")}</tr>`).join("")}</table>`;
+};
 
 /** The page's copy of a command's change, made the moment it's sent, by the host's own rules (sheet.ts). */
 function optimistic(draft: State, command: Statewire.Command<Commands>) {
@@ -794,11 +800,13 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       for (let c = g.c1; c <= g.c2; c++) row.push(cells[addr(r, c)]);
       block.push(row);
     }
-    const text = formatRows(block.map((row, i) => row.map((_, j) => exportCellText(g.r1 + i, g.c1 + j))), "\t");
+    const rows = block.map((row, i) => row.map((_, j) => exportCellText(g.r1 + i, g.c1 + j)));
     if (!e.clipboardData) return;
     // A later plain-text copy can have the same displayed value as a formula.
     const id = crypto.randomUUID();
-    e.clipboardData.setData("text/plain", text);
+    e.clipboardData.setData("text/plain", formatRows(rows, "\t"));
+    // One cell goes into a line of words as words, and more than 200 rows or 20 columns as lines: Pages takes no larger table.
+    if (rows.length * rows[0]!.length > 1 && rows.length <= 200 && rows[0]!.length <= 20) e.clipboardData.setData("text/html", asTable(rows));
     e.clipboardData.setData(COPY_ID, id);
     e.preventDefault();
     copied.current = { id, seen: moves.n, g, cells: block, cut: cut && canEdit };
