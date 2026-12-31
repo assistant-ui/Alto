@@ -513,7 +513,11 @@ const recentsView = choice<RecentsView>("alto:recents", { hide: [], since: "any"
 const setView = (next: Partial<RecentsView>) => recentsView.change((was) => ({ ...was, ...next }));
 const appsShown = choice<AppsView>("alto:sidebar-apps", { which: "all", sort: "home", all: false });
 const setAppsView = (next: Partial<AppsView>) => appsShown.change((was) => ({ ...was, ...next }));
-const sectionsOff = deviceStore<SectionId[]>("alto:sidebar-off", (kept) => (Array.isArray(kept) ? kept : ["recents"]));
+const listOf = <T,>(key: string, initial: T[]) => deviceStore<T[]>(key, (kept) => (Array.isArray(kept) ? kept : initial));
+const sectionsOff = listOf<SectionId>("alto:sidebar-off", ["recents"]);
+const unfoldedApps = listOf<string>("alto:unfolded-apps", []);
+const foldersOpen = listOf<string>("alto:open-folders", []);
+const hostsFolded = listOf<string>("alto:folded-hosts", []);
 /** With `it`, or without it if it was there. */
 const flip = <T,>(all: T[], it: T) => (all.includes(it) ? all.filter((a) => a !== it) : [...all, it]);
 const none: never[] = [];
@@ -699,9 +703,9 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
   }, [all, added, appsView, view.hide, by]);
   const ownShown = appsView.all ? own : own.slice(0, APPS);
   /** The apps whose files are folded out, by their ids (`foldId`). */
-  const [unfolded, setUnfolded] = useKept<string[]>("alto:unfolded-apps", []);
+  const unfolded = unfoldedApps.use();
   const folds = own.filter((a) => a.files.length > 0).map((a) => foldId(a.app));
-  const fold = (app: AppSummary) => setUnfolded((was) => flip(was, foldId(app)));
+  const fold = (app: AppSummary) => unfoldedApps.change((was) => flip(was, foldId(app)));
   const allUnfolded = folds.length > 0 && folds.every((id) => unfolded.includes(id));
 
   /** Files: all of them but an app itself, and the folders. */
@@ -712,8 +716,8 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
     [files, isApp, tree],
   );
   /** The folders that are open, by their keys. */
-  const [openFolders, setOpenFolders] = useKept<string[]>("alto:open-folders", []);
-  const openFolder = (key: string, open: boolean) => setOpenFolders((was) => (was.includes(key) === open ? was : flip(was, key)));
+  const openFolders = foldersOpen.use();
+  const openFolder = (key: string, open: boolean) => foldersOpen.change((was) => (was.includes(key) === open ? was : flip(was, key)));
   const allOpen = folders.length > 0 && folders.every((d) => openFolders.includes(folderKey(d)));
   const naming = useFolderAsk(folders, (parent) => parent && openFolder(folderPin(CLOUD, parent), true));
   const signedIn = useAccounts().cloud.status === "signed-in";
@@ -728,7 +732,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
       .map((host) => ({ host, files: inTree.filter((f) => f.host === host).sort((a, b) => (filesView.sort === "changed" ? saved(b) - saved(a) : 0) || a.title.localeCompare(b.title)) }));
   }, [inTree, states, signedIn, filesView.sort]);
   /** The connections that are folded, by their hosts. */
-  const [foldedHosts, setFoldedHosts] = useKept<string[]>("alto:folded-hosts", []);
+  const foldedHosts = hostsFolded.use();
   const makeFile = (folder: string) => void newFileIn(folder).then(goFromHere(), failed);
 
   // A link, so it opens in a new browser tab as one does.
@@ -878,7 +882,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
             setBy(o.value);
             // The first time, the files are in sight under their apps.
             const withFiles = [...new Set(inTree.map((f) => foldId(f.app)))];
-            if (o.value === "app" && !withFiles.some((id) => unfolded.includes(id))) setUnfolded(withFiles);
+            if (o.value === "app" && !withFiles.some((id) => unfolded.includes(id))) unfoldedApps.change(() => withFiles);
           }}
         >
           {o.label}
@@ -1009,7 +1013,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
                 label={label}
                 media={<HostIcon host={host} />}
                 open={!foldedHosts.includes(host)}
-                onFold={() => setFoldedHosts(flip(foldedHosts, host))}
+                onFold={() => hostsFolded.change((was) => flip(was, host))}
                 end={
                   <>
                     <More name={label}>
@@ -1077,11 +1081,11 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
           {showSections}
           <MenuSeparator />
           {menu.of === "files" ? (
-            <MenuItem icon={allOpen ? UnfoldLessIcon : UnfoldMoreIcon} disabled={!folders.length} onClick={() => setOpenFolders(allOpen ? [] : folders.map(folderKey))}>
+            <MenuItem icon={allOpen ? UnfoldLessIcon : UnfoldMoreIcon} disabled={!folders.length} onClick={() => foldersOpen.change(() => (allOpen ? [] : folders.map(folderKey)))}>
               {allOpen ? "Collapse all folders" : "Expand all folders"}
             </MenuItem>
           ) : (
-            <MenuItem icon={foldedHosts.length ? UnfoldMoreIcon : UnfoldLessIcon} onClick={() => setFoldedHosts(foldedHosts.length ? [] : hosts.map((h) => h.host))}>
+            <MenuItem icon={foldedHosts.length ? UnfoldMoreIcon : UnfoldLessIcon} onClick={() => hostsFolded.change(() => (foldedHosts.length ? [] : hosts.map((h) => h.host)))}>
               {foldedHosts.length ? "Expand all connections" : "Collapse all connections"}
             </MenuItem>
           )}
@@ -1110,7 +1114,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
           {by === "app" && (
             <>
               <MenuSeparator />
-              <MenuItem icon={allUnfolded ? UnfoldLessIcon : UnfoldMoreIcon} disabled={!folds.length} onClick={() => (setUnfolded(allUnfolded ? [] : folds), !allUnfolded && setAppsView({ all: true }))}>
+              <MenuItem icon={allUnfolded ? UnfoldLessIcon : UnfoldMoreIcon} disabled={!folds.length} onClick={() => (unfoldedApps.change(() => (allUnfolded ? [] : folds)), !allUnfolded && setAppsView({ all: true }))}>
                 {allUnfolded ? "Collapse all apps" : "Expand all apps"}
               </MenuItem>
             </>

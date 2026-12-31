@@ -50,7 +50,8 @@ export function keepAgain(key: string, value: unknown) {
  * useState for how a page was left (an open panel, a folded section, the tabs that were open), kept on this device in
  * localStorage under `key`, so a reload finds the page as it was. What is stored must be of `initial`'s kind, or
  * `initial` stands; an object's missing fields take `initial`'s. Without a key it is kept for this visit only; where storage
- * takes nothing, as long as this window is open. Another key (the same place, another app) has its own value.
+ * takes nothing, as long as this window is open. Another key (the same place, another app) has its own value. The last
+ * window to change it wins whole: several choices under one key belong in deviceStore.
  */
 export function useKept<T>(key: string | undefined, initial: T): [T, (next: T | ((was: T) => T)) => void] {
   const [state, setState] = useState(() => ({ key, value: read(key, initial) }));
