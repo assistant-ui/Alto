@@ -105,7 +105,7 @@ function NameMenu({ file, canEdit, run, items }: Open) {
 }
 
 function Rename({ file, onClose }: { file: AppFile; onClose: () => void }) {
-  // As the dialog opened: a name given meanwhile, which a later list brings, isn't written over. The file's address may be a new one by then.
+  // As the dialog opened: a name given meanwhile isn't written over.
   const [from] = useState(file.name);
   const [name, setName] = useState(from);
   const [error, setError] = useState<string>();

@@ -322,8 +322,22 @@ export function general(n: number): string {
   return String(Number.isFinite(rounded) ? rounded : n);
 }
 
-function grouped(n: number, digits: number): string {
-  const [whole, part] = Math.abs(round(n, digits)).toFixed(digits).split(".");
+/**
+ * A non-negative number times 10^shift with `digits` decimals, written from its shortest digits: toFixed would show a
+ * double's binary noise from 1e14 up and switch to exponents at 1e21.
+ */
+function fixed(r: number, digits: number, shift: number): string[] {
+  if (!Number.isFinite(r)) return [String(r)];
+  const [mantissa, exponent] = r.toExponential().split("e");
+  const decimal = mantissa!.replace(".", "");
+  const point = r === 0 ? 1 : Number(exponent) + 1 + shift;
+  const whole = point <= 0 ? "0" : decimal.slice(0, point).padEnd(point, "0");
+  const part = point < 0 ? "0".repeat(-point) + decimal : decimal.slice(point);
+  return digits > 0 ? [whole, part.padEnd(digits, "0")] : [whole];
+}
+
+function grouped(n: number, digits: number, shift = 0): string {
+  const [whole, part] = fixed(Math.abs(round(n, digits + shift)), digits, shift);
   const text = `${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${part ? `.${part}` : ""}`;
   return n < 0 && /[1-9]/.test(text) ? `-${text}` : text;
 }
@@ -336,7 +350,7 @@ export function formatNumber(n: number, format: Format): string {
       const [mantissa, exponent] = general(n).split("e");
       return `${mantissa}e+${Number(exponent) + 2}%`;
     }
-    return `${grouped(shiftDecimal(round(n, 4), 2), 2)}%`;
+    return `${grouped(n, 2, 2)}%`;
   }
   if (format === "currency") {
     const text = grouped(n, 2);
@@ -657,13 +671,17 @@ export function shift(input: string, dr: number, dc: number): string {
   return `=${out}${src.slice(at)}`;
 }
 
+/** The top or the bottom end of a range. */
+type Edge = "lo" | "hi";
+
 /**
  * The formula `input` after `count` rows are inserted before row `at` (from 0), or with a negative `count`, the
  * -count rows from `at` deleted: each reference follows the cells it names, $ or not, as in other spreadsheets. A
  * range takes in rows inserted inside it and loses the deleted ones; a reference to a cell deleted, or a range
  * deleted whole, becomes #REF!, and so does a cell pushed off the sheet (a range's end stops at its last row).
+ * `only`: just these rows follow (fixedRows), each as the end of its range that it was, and the others stay as written.
  */
-function rowsMoved(input: string, at: number, count: number): string {
+function rowsMoved(input: string, at: number, count: number, only?: Map<number, Edge>): string {
   if (!isFormula(input) || !count) return input;
   let toks: Token[];
   try {
@@ -674,7 +692,7 @@ function rowsMoved(input: string, at: number, count: number): string {
   const src = input.slice(1);
   const last = at - count - 1;
   /** Where row `r` goes, or undefined for a deleted one; `edge` says which end of a range it is, which stays inside. */
-  const row = (r: number, edge?: "lo" | "hi"): number | undefined => {
+  const row = (r: number, edge?: Edge): number | undefined => {
     if (r < at) return r;
     if (count > 0) return r + count < MAX_ROWS ? r + count : edge === "hi" ? MAX_ROWS - 1 : undefined;
     if (r > last) return r + count;
@@ -683,11 +701,13 @@ function rowsMoved(input: string, at: number, count: number): string {
   const text = (e: End, r: number | undefined) => `${e.c === undefined ? "" : `${e.ac ? "$" : ""}${colName(e.c)}`}${r === undefined ? "" : `${e.ar ? "$" : ""}${r + 1}`}`;
   let out = "";
   let from = 0;
-  for (const t of toks) {
+  for (const [i, t] of toks.entries()) {
     if (t.t !== "ref" || !onSheet(t)) continue;
+    const place = (e: End) => 2 * i + (e === t.b ? 1 : 0);
+    const stays = (e: End) => !!only && e.r !== undefined && !only.has(place(e));
     let moved: string;
     if (!t.b) {
-      const r = row(t.a.r!);
+      const r = stays(t.a) ? t.a.r : row(t.a.r!);
       if (r === t.a.r) continue;
       moved = r === undefined ? "#REF!" : text(t.a, r);
     } else if (t.a.r === undefined && t.b.r === undefined) {
@@ -697,10 +717,10 @@ function rowsMoved(input: string, at: number, count: number): string {
       // A range's ends as written may run either way (B5:B2); the top one is lo, an end with no row (A2:A) the sheet's.
       const [ra, rb] = [t.a.r ?? MAX_ROWS - 1, t.b.r ?? MAX_ROWS - 1];
       const [lo, hi] = [Math.min(ra, rb), Math.max(ra, rb)];
-      const [nlo, nhi] = [row(lo, "lo"), row(hi, "hi")];
-      const gone = nlo === undefined || (count < 0 && lo >= at && hi <= last);
-      const top = (e: End, r: number) => (e.r === undefined ? undefined : r === lo ? nlo : nhi);
-      const [a, b] = [top(t.a, ra), top(t.b, rb)];
+      const to = (e: End, r: number) => (e.r === undefined || stays(e) ? e.r : row(r, only?.get(place(e)) ?? (r === lo ? "lo" : "hi")));
+      const [a, b] = [to(t.a, ra), to(t.b, rb)];
+      const off = (e: End, r?: number) => e.r !== undefined && r === undefined;
+      const gone = off(t.a, a) || off(t.b, b) || (!stays(t.a) && !stays(t.b) && count < 0 && lo >= at && hi <= last);
       if (!gone && a === t.a.r && b === t.b.r) continue;
       moved = gone ? "#REF!" : `${text(t.a, a)}:${text(t.b, b)}`;
     }
@@ -889,10 +909,55 @@ export function keysAfter<T>(byKey: Record<string, T>, since: RowMove[]): Record
   return out;
 }
 
-/** A formula after `since`: its references follow the rows inserted and deleted, as the sheet's own formulas did. A sort leaves it, as it leaves the formulas outside it. */
-export function inputAfter(input: string, since: RowMove[]): string {
-  for (const m of since) if (!("to" in m)) input = rowsMoved(input, m.at, m.count);
+/** A formula after `since`: its references follow the rows inserted and deleted, as the sheet's own formulas did. A sort leaves it, as it leaves the formulas outside it. `only`: rowsMoved's. */
+export function inputAfter(input: string, since: RowMove[], only?: Map<number, Edge>): string {
+  for (const m of since) if (!("to" in m)) input = rowsMoved(input, m.at, m.count, only);
   return input;
+}
+
+/**
+ * The same for a copied formula, before shift: only its rows fixed with $ follow. `own`: what was copied with it, where
+ * that is pasted in the rows it had. The copy of one of its cells is in the same row there, so A$1 reads that and stays,
+ * and $A$1 too where it is pasted in the columns it had (`over`).
+ */
+export function copiedAfter(input: string, since: RowMove[], own?: Range, over = false): string {
+  return since.length ? inputAfter(input, since, fixedRows(input, own, over)) : input;
+}
+
+/** The rows fixed with $ in a formula but for those of `own`'s cells, each by its token's place there (a move keeps it): twice that, and one more for a range's second end. With each, which end of its range it is: once some rows have moved, that can't be told from the rows. */
+function fixedRows(input: string, own?: Range, over = false): Map<number, Edge> {
+  const out = new Map<number, Edge>();
+  if (!isFormula(input)) return out;
+  try {
+    tokenize(input.slice(1)).forEach((t, i) => {
+      if (t.t !== "ref") return;
+      const top = Math.min(t.a.r ?? MAX_ROWS, t.b?.r ?? MAX_ROWS);
+      [t.a, t.b].forEach((e, j) => e?.ar && !(own && (over || !e.ac) && e.c !== undefined && inRange(own, e.r!, e.c)) && out.set(2 * i + j, e.r === top ? "lo" : "hi"));
+    });
+  } catch {
+    // It can't be read, so it stays as it is (rowsMoved).
+  }
+  return out;
+}
+
+/**
+ * `shown`, a formula somebody is typing, with its references as in `moved`, the same formula after rows moved, and where
+ * the places `at` in it (the caret, a selection's ends) are then. A reference with one of them inside it stays as shown.
+ */
+export function typingAfter(shown: string, moved: string, at: number[]): { text: string; at: number[] } {
+  if (shown === moved) return { text: shown, at };
+  const [was, now] = [tokenize(shown.slice(1)), tokenize(moved.slice(1))];
+  let text = "=";
+  let from = 1;
+  const to = [...at];
+  was.forEach((t, i) => {
+    const [s, e] = [t.s + 1, t.e + 1];
+    const next = at.some((p) => p > s && p < e) ? shown.slice(s, e) : moved.slice(now[i]!.s + 1, now[i]!.e + 1);
+    text += shown.slice(from, s) + next;
+    from = e;
+    at.forEach((p, j) => p >= e && (to[j]! += next.length - (e - s)));
+  });
+  return { text: text + shown.slice(from), at: to };
 }
 
 /**
@@ -1646,44 +1711,26 @@ function pmt(rate: number, periods: number, pv: number, fv: number, early: boole
   if (fv === 0 && periods === (early ? 1 : -1)) return -pv * periods;
   // Reversing the periods exchanges the starting and ending balances.
   if (periods < 0) [pv, fv] = [-fv, -pv];
-  const timing = early ? 1 + rate : 1;
-  const adjusted = rate / timing;
+  const adjusted = rate / (early ? 1 + rate : 1);
   if (pv === -fv) return -pv * adjusted;
   const n = Math.abs(periods);
-  if (n === 1 && rate > 0) {
-    // Add the interest before discounting, since 110 / 1.1 falls just short of 100.
-    const payment = difference(-fv, pv + pv * rate);
-    if (Number.isFinite(payment)) return payment / timing;
-  }
-  const scale = Number.isFinite(pv + fv) ? 1 : 2;
   const log = Math.log1p(rate);
   const power = n * log;
-  if (power === 0) return (-(pv / scale + fv / scale) / n) * scale;
+  if (power === 0) return -(pv + fv) / n;
   const growth = -Math.expm1(-Math.abs(power));
   // Combine the amounts before dividing, at whichever end keeps the balances from growing.
-  let near = (rate > 0 ? pv : fv) / scale;
-  const far = (rate > 0 ? fv : pv) / scale;
-  let multiplier = Math.abs(adjusted);
+  const near = rate > 0 ? pv : fv;
+  const far = rate > 0 ? fv : pv;
+  const multiplier = Math.abs(adjusted);
   // Subtract in whole decimal units when the balances can cancel. Otherwise 1 - 92% falls short of 0.08.
   const units = rate * 1e15;
   const canCancel = Math.sign(near) === -Math.sign(far);
   const base = rate < 0 && canCancel && Number.isInteger(units) ? (1e15 + units) / 1e15 : 1 + rate;
-  const factor = 1 + rate - 1 === rate ? base ** n : Math.exp(power);
-  let discounted = rate > 0 ? far / factor : far * factor;
-  const normal = 2 ** -1022;
-  if (Math.abs(power) > 1 && far !== 0 && (factor < normal || Math.abs(discounted) < normal)) {
-    // Fold the rate into the discount if rounding a tiny balance first could lose the payment.
-    const weight = Math.abs(near) < normal && (growth === 1 || multiplier > 1) ? multiplier : 1;
-    const bits = n * (Math.abs(log) / Math.LN2) - Math.log2(weight);
-    // Move the excess exponent onto the amount as an exact power of two, down to 2^-1074.
-    const shift = Math.min(1074, Math.max(0, Math.ceil(bits) - 1022));
-    discounted = far * 2 ** -shift * 2 ** (shift - bits);
-    near *= weight;
-    multiplier /= weight;
-  }
-  const balance = difference(-discounted, near);
+  // The discount and not the growth, which can be too large for a number.
+  const discount = 1 + rate - 1 === rate ? base ** (rate > 0 ? -n : n) : Math.exp(-Math.abs(power));
+  const balance = difference(-far * discount, near);
   // Divide the smaller factor first, so the quotient fits even at a tiny rate or payment count.
-  return (Math.abs(balance) < multiplier ? (balance / growth) * multiplier : balance * (multiplier / growth)) * scale;
+  return Math.abs(balance) < multiplier ? (balance / growth) * multiplier : balance * (multiplier / growth);
 }
 
 /** The branch an IF takes, worked out once a run: walk() asks for it, and so does each IF whose condition this one is in. */

@@ -232,12 +232,10 @@ gallery, including its guides or package versions, needs an app release too.
 To build the app and compare it with the App Store without publishing, run this from the repository root.
 
 ```sh
-pnpm app publish examples --check --did did:web:alto-os.com:apps:examples
+pnpm app publish examples --check
 ```
 
-Wait for the host to commit the [app’s identity change](../../workers/dashboard/app-moves.ts)
-before putting the new DID in [manifest.json](manifest.json). Once the manifest names the committed DID,
-land the changes on main and use the [first-party release process](../../scripts/app-publish.mjs).
+Land the changes on main and use the [first-party release process](../../scripts/app-publish.mjs).
 Verify the released version by opening the app link and downloading a project.
 
 Bakeoff’s runner takes its own copy of `gallery/docs/` when it builds.

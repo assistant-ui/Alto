@@ -18,7 +18,6 @@ import { appManifest } from "../../apps/bundles/manifest";
 import { mayListFiles } from "../../apps/catalog/public-apps";
 import { dropTryFile } from "../trying/try-list";
 import { CloudError } from "../../platform/cloud/request";
-import { noAnswer } from "../../platform/cloud/refusal";
 import { loadAccount } from "../../account/session";
 import { filesUnread } from "../listing/unread";
 import { type CloudFolder, filesOfApp, WHOLE } from "../listing/cloud-tree";
@@ -206,10 +205,7 @@ export async function pickTree(did?: string): Promise<{ folders: CloudFolder[]; 
 
 /** Saves a draft into `folder` under `name`, in the cloud, the one host that has drafts. */
 export async function saveOnHost(app: InstalledApp, liveWorker: string, { name, folder }: { name: string; folder: string }): Promise<{ name: string; folder: string }> {
-  const res = await driveChange({ op: "save", app: app.bundleId, id: liveWorker, name, folder }).catch((e: unknown) => {
-    // Out of reach, or cut off: fetch's own words differ by browser.
-    throw e instanceof TypeError ? new CloudError("unreachable", noAnswer("once")) : e;
-  });
+  const res = await driveChange({ op: "save", app: app.bundleId, id: liveWorker, name, folder });
   // Saved from its app's sandbox: the person's file now.
   dropTryFile(liveWorker);
   dropCloudTreeCache();

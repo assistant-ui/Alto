@@ -357,9 +357,11 @@ function $inline(runs: Run[]): LexicalNode[] {
   return out;
 }
 
-/** The words of a row, or of these nodes, as runs. A list set in under a row is rows of its own, and no words of this one. */
+/** The words of a row, or of these nodes, as runs. A list set in under a row is rows of its own, and no words of this one. In what is pasted, a link can be around whole blocks. */
 function $runs(row: ElementNode | LexicalNode[]): Run[] {
   const runs: Run[] = [];
+  let around: LexicalNode | null | undefined = Array.isArray(row) ? row[0]?.getParent() : row;
+  while (around && !$isLinkNode(around)) around = around.getParent();
   const walk = (nodes: LexicalNode[], href?: string) => {
     for (const child of nodes) {
       if ($isTextNode(child)) {
@@ -374,7 +376,7 @@ function $runs(row: ElementNode | LexicalNode[]): Run[] {
       else if ($isElementNode(child) && !$isListNode(child)) walk(child.getChildren(), href);
     }
   };
-  walk(Array.isArray(row) ? row : row.getChildren());
+  walk(Array.isArray(row) ? row : row.getChildren(), around ? linkOf(around.getURL()) : undefined);
   return tidy(runs);
 }
 
@@ -468,6 +470,10 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
 
 /** Whether a node stands as a block of its own: not words, a link or a break in a row. */
 const $stands = (node: LexicalNode) => ($isElementNode(node) || $isDecoratorNode(node)) && !node.isInline();
+/** Whether such a block is in it: Lexical puts a pasted table or rule from inside a div in a paragraph, and one from inside a link in the link, as if it was words. */
+const $holds = (node: LexicalNode): boolean => $isElementNode(node) && node.getChildren().some((child) => $stands(child) || $holds(child));
+/** The nodes, with whole blocks that a link is around in the link's place. Their words are the link's still ($runs). */
+const $outOfLinks = (nodes: LexicalNode[]) => nodes.flatMap((node) => ($isLinkNode(node) && $holds(node) ? node.getChildren() : [node]));
 /**
  * The rows as they are drawn, in the order they are drawn, whatever they are: a block at the page's own level, a list
  * row that has words of its own, and anything that stands as a block inside a list. A row whose words go on after a
@@ -506,7 +512,7 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
   const out: Loose[] = [];
   let words: LexicalNode[] = [];
   const line = () => {
-    if (words.length) out.push(loose("text", $runs(words)));
+    if (words.length) out.push(loose("text", words.flatMap((node) => $runs([node]))));
     words = [];
   };
   /**
@@ -520,9 +526,9 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
       if (own) out.push(whole(tidy(own)));
       own = undefined;
     };
-    for (const child of holder.getChildren()) {
+    for (const child of $outOfLinks(holder.getChildren())) {
       if ($isListNode(child)) flush(), list(child, under);
-      else if ($isParagraphNode(child)) own = [...(own?.length ? [...own, { text: "\n", marks: 0 }] : []), ...$runs(child)];
+      else if ($isParagraphNode(child) && !$holds(child)) own = [...(own?.length ? [...own, { text: "\n", marks: 0 }] : []), ...$runs(child)];
       else if ($stands(child)) flush(), stand(child, depth);
       else own = [...(own ?? []), ...$runs([child])];
     }
@@ -533,6 +539,7 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
     if ($isListNode(node)) list(node, depth);
     else if ($isQuoteNode(node)) apart(node, (runs) => loose("quote", runs), depth, 0);
     else if ($isCalloutNode(node)) apart(node, (runs) => loose("callout", runs, node.getLook()), depth, 0);
+    else if (block && $isElementNode(node) && $holds(node)) apart(node, (runs) => loose(block.kind, runs), depth, 0);
     else if (block) out.push(block);
   };
   const list = (node: ListNode, depth: number) => {
@@ -542,13 +549,17 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
       else stand(item, depth);
     }
   };
-  for (const node of nodes) {
+  for (const node of $outOfLinks(nodes)) {
     if ($stands(node)) line(), stand(node, 0);
     else words.push(node);
   }
   line();
   return out;
 }
+
+/** How many pictures a paste's HTML shows. Lexical reads none of them. An icon is none: a checkbox of Google Docs, an emoji. */
+const picturesIn = (html: string) =>
+  [...new DOMParser().parseFromString(html, "text/html").images].filter((img) => img.getAttribute("role") !== "presentation" && !(parseFloat(img.getAttribute("width") ?? "") <= 32)).length;
 
 /** Three dashes and a space make a rule, with the line to go on typing under it. */
 const RULE: ElementTransformer = {
@@ -665,6 +676,8 @@ export class Editor {
   slash: Slash | undefined;
   /** The blocks picked whole, in the page's order: by a band dragged over them (main.tsx), or ⌘A while some are. */
   picks: string[] = [];
+  /** What was drawn last is this person's own change, not the file's. */
+  mine = false;
   readonly #root: HTMLElement;
   readonly #opts: EditorOptions;
   readonly #editor: LexicalEditor;
@@ -916,6 +929,7 @@ export class Editor {
     });
     const was = this.#last;
     if (this.#at) this.#last = this.#at;
+    if (changed) this.mine = !tags.has(REMOTE);
     if (changed) this.#dress();
     if (changed && !tags.has(REMOTE)) this.#mine(prev, was, tags.has(UNDOING));
     this.#slashed(prev);
@@ -1804,7 +1818,11 @@ export class Editor {
     }
     // A picture copied from a page is a line of Markdown, whatever comes with it.
     if (!MEDIA_LINE.test(text)) {
-      if (data.types.some((type) => type !== "text/plain")) return false;
+      if (data.types.some((type) => type !== "text/plain")) {
+        const lost = copy ? 0 : picturesIn(data.getData("text/html"));
+        if (lost) this.#opts.onProblem(new Error(`${lost > 1 ? `${lost} pictures weren't pasted. Save each` : "A picture wasn't pasted. Save it"} as a file and drop it on the page.`));
+        return false;
+      }
       if (!isMarkdownPaste(text)) {
         // Lexical would keep the byte order mark and start a new paragraph after a comparison's final line break.
         const line = text.replace(/\n$/, "");

@@ -6,6 +6,7 @@ import { alto, CloudError, type LanguageModelMessage, type LanguageModelTool, ty
 import { useRef, useSyncExternalStore } from "react";
 import { assistantLook, setAssistantLook } from "./assistant-look";
 import type { Attached } from "./attach";
+import { todayIs } from "../text/by-day";
 import { ownKept, type Follow, type Own } from "../storage/own-kept";
 
 /** A piece of an answer: its words, or something it did, said once it is done. `failed`: it couldn't. */
@@ -264,7 +265,7 @@ export abstract class Assistant {
     try {
       const { system, input, pictures = [], tools } = await this.job(turn, (did) => this.#change(id, { parts: [...parts(), did] }));
       const cut = await converse({
-        system,
+        system: `${system}\n\n${todayIs()}`,
         said: saidIn(before),
         input: contentOf(input, [...pictures.map((one): Given => ({ type: "image", ...one })), ...(turn.files ?? [])]),
         signal,

@@ -71,7 +71,7 @@ export function signOut() {
   const pressed = Date.now();
   window.addEventListener("pagehide", () => stillLeft(pressed), { once: true });
   // The next page goes on with what this one has no time for.
-  const words = forgetLeft(true).then((left) => left?.words).catch(() => {});
+  const words = forgetLeft().then((left) => left?.words).catch(() => {});
   // The open apps' last words, while the sign-in they go with still counts.
   const apps = appsLeave();
   void Promise.race([Promise.all([pushEnded, left, words, apps]), new Promise((r) => setTimeout(r, SIGN_OUT_PUSH_MS))])
@@ -153,12 +153,11 @@ const stillLeft = (pressed: number) => {
     // Storage off: as above.
   }
 };
-/** `leaves`: this is the page of the sign-out. */
-const forgetLeft = async (leaves = false) => {
+const forgetLeft = async () => {
   const left = readLeft();
   if (!left) return;
   const { forgetUnsent } = await import("./left-in-apps");
-  const { words, missed } = forgetUnsent("signed-out", [], left.at, left.apps, leaves);
+  const { words, missed } = forgetUnsent("signed-out", [], left.at, left.apps);
   void Promise.all([missed, words]).then(([apps]) => {
     // Another sign-out since has a note of its own.
     if (readLeft()?.at !== left.at) return;

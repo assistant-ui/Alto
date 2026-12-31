@@ -4,7 +4,7 @@ import { getApp } from "../../apps/records/store";
 import { backendApp } from "../../runtime/backend/app";
 import { liveWorkerCall } from "../../runtime/live-workers/files";
 import { purgeSession, restoreSession, SessionError } from "../../agents/sessions/session-client";
-import { CloudError } from "../../platform/cloud/request";
+import { CloudError, lostAnswer } from "../../platform/cloud/request";
 import { dropCloudTreeCache } from "../listing/cloud-cache";
 import { guestOf, loadAccount } from "../../account/session";
 import { personHere } from "../../account/person-here";
@@ -50,6 +50,23 @@ export async function deleteFile(f: HomeFile, erase: Eraser): Promise<void> {
   }
   trashWords?.postMessage(null);
   await deleteLiveWorkerLiveFiles(f.liveWorker, erase);
+}
+
+/** Those of several files not known to be deleted: `unsure` where the answer was lost, else `still` there. */
+export type NotDeleted = { still: HomeFile[]; unsure: HomeFile[] };
+/** Deletes these files one by one, the rest though one doesn't go. `before` each: throws to stop there. */
+export async function deleteFiles(files: HomeFile[], erase: Eraser, before = () => {}): Promise<NotDeleted> {
+  const left: NotDeleted = { still: [], unsure: [] };
+  for (const f of files) {
+    before();
+    await deleteFile(f, erase).catch((e: unknown) => left[lostAnswer(e) ? "unsure" : "still"].push(f));
+  }
+  return left;
+}
+/** What is said of them; nothing when all went. */
+export function notDeleted({ still, unsure }: NotDeleted): string {
+  const names = (files: HomeFile[]) => files.map((f) => f.title).join(", ");
+  return [still.length && `Still there: ${names(still)}.`, unsure.length && `No answer came for ${names(unsure)}: ${unsure.length === 1 ? "it" : "they"} may be deleted all the same.`].filter(Boolean).join(" ");
 }
 
 /** Whether the person can leave a file: someone else's in the Alto cloud, which they were given a role in. */

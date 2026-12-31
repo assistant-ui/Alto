@@ -84,11 +84,11 @@ export const dropDraft = (run: number) => own.keep(composerKey(run), undefined);
  * run, a web address to study and the mode; it runs here, `on`) and the send button. While it's empty, Bakeoff's tests
  * (shared/runs.ts TESTS) and example prompts to start from; a test fills in its prompt and base, and the run is labeled with it.
  */
-export const NewRun = (props: { client: Client; from?: Run }) => <RunForm key={`${useTurn()} ${props.from?.id}`} {...props} />;
-function RunForm({ client, from }: { client: Client; from?: Run }) {
+export const NewRun = (props: { client: Client; from?: Run; /** A removed run's id: what was kept of its Run again. */ gone?: number }) => <RunForm key={`${useTurn()} ${props.from?.id}`} {...props} />;
+function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; gone?: number }) {
   const offered = offeredAgents(client.state?.agents);
   // What was typed and not run yet comes back after Alto put the tab to sleep; running it drops it.
-  const key = composerKey(from?.id);
+  const key = composerKey(from?.id ?? removed);
   const [left] = useState(() => own.kept<KeptRun>(key));
   const [prompt, setPrompt] = useState(left?.prompt ?? from?.prompt ?? "");
   // The pickers: as the run to run again had them, or the first agent offered with its defaults, until others are picked.
@@ -133,7 +133,7 @@ function RunForm({ client, from }: { client: Client; from?: Run }) {
     // Without a base its box isn't shown, and it goes with no run.
     const setup = baseWords.trim() && setupWords !== fromSetup ? { setup: setupWords } : undefined;
     const typed = prompt !== (from?.prompt ?? "") || target !== (from?.craft?.target ?? "") || baseWords !== fromBase || !!setup || (Object.keys(usual) as (keyof Picks)[]).some((k) => picks[k] !== usual[k]);
-    own.keep(key, typed && (prompt.trim() || target.trim() || baseWords.trim()) ? { prompt, job, target, base: baseWords, ...setup, ...(test && { test }), ...picks } : undefined);
+    own.keep(key, typed && (prompt.trim() || target.trim() || baseWords.trim()) ? { prompt, job, target, base: baseWords, ...(baseWords.trim() && { setup: setupWords }), ...(test && { test }), ...picks } : undefined);
   }, [key, prompt, job, target, baseWords, setupWords, test, picks]);
   // An agent no runner runs any more (its runner came back without it) waits for another pick, never a stuck run.
   const gone = job === "build" && !(agent in offered);

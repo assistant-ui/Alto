@@ -6,11 +6,11 @@ import { canvasOf } from "./render";
 /** How large a drawing, which has no pixels of its own, is drawn on its longer side. */
 const DRAWING = 2048;
 
-/** The first picture somebody dropped, pasted or picked, and how many more there were. */
+/** The first picture somebody dropped, pasted or picked, and how many other files came with it. */
 export function pictureIn(files: Iterable<File>): { file?: File; more: number; other?: File } {
   const all = [...files];
   const pictures = all.filter((file) => file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|avif|hei[cf]|svg|bmp|tiff?)$/i.test(file.name));
-  return { file: pictures[0], more: pictures.length - 1, other: all[0] };
+  return { file: pictures[0], more: all.length - 1, other: all[0] };
 }
 
 export async function takeIn(file: File): Promise<{ file: File; size: Size; resized: boolean }> {

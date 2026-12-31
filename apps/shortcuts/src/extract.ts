@@ -78,8 +78,14 @@ export function links(text: string): string[] {
   const found: string[] = [];
   const start = /https?:\/\//gi;
   const labelChar = String.raw`(?:\\.|[^\n\\[\]])`;
+  // A title can run over lines, but not over a blank one.
+  const title = ['""', "''", "()"]
+    .map(([open, close]) => String.raw`[${open}](?:\\.|\\?\n(?!\s*\n)|[^\n\\${open}${close}])*[${close}]`)
+    .join("|");
+  const address = String.raw`(?:(?<=<)(?:\\.|[^\n\\<>])*>|(?<!<)[^\s<]\S*)`;
+  // Only a title can follow the address of a definition. In “[a]: nice site” the second group stays undefined.
   const definition = new RegExp(
-    String.raw`^ {0,3}\[(${labelChar}+)\]:[ \t]*(?:\n[ \t]*)?<?(?=\S)`,
+    String.raw`^ {0,3}\[(${labelChar}+)\]:[ \t]*(?:\n[ \t]*)?<?(?=${address}((?:[ \t]+(?:${title}))?[ \t]*$)|\S)`,
     "gm",
   );
   const addressAt = (index: number) => decodeLink(readLink(source.slice(index), true));
@@ -89,12 +95,13 @@ export function links(text: string): string[] {
   for (const match of source.matchAll(definition)) {
     const key = referenceKey(match[1]!);
     const index = match.index + match[0].length;
+    // A note like “[a]: https://a.test/a\_b is nice” defines nothing, but its URL is still read as an address.
     destinations.add(index);
-    if (!references.has(key)) references.set(key, addressAt(index));
+    if (match[2] !== undefined && !references.has(key)) references.set(key, addressAt(index));
   }
   // Pairs of backslashes leave the opening bracket unescaped.
   const textStart = new RegExp(String.raw`(?<!\\)(?:\\\\)*(\[${labelChar}*)$`);
-  const textEnd = new RegExp(String.raw`^(${labelChar}*)\](?:\(\s*<?|\[(${labelChar}+)\])`);
+  const textEnd = new RegExp(String.raw`^(${labelChar}*)\](?:(\()\s*<?|\[(${labelChar}*)\])?`);
   for (let at = start.exec(source); at; at = start.exec(source)) {
     const before = source.slice(0, at.index);
     const prefix = before.endsWith("<") ? before.slice(0, -1) : before;
@@ -104,9 +111,12 @@ export function links(text: string): string[] {
     // Use the original boundaries before escapes and character references shorten the URL.
     const after = at.index + link.length;
     const end = label ? textEnd.exec(source.slice(after)) : null;
+    // In [text][] and [text] the text is the name. This also reads the name in the definition itself.
     const target = end?.[2]
-      ? references.get(referenceKey(end[2]))
-      : end && addressAt(after + end[0].length);
+      ? addressAt(after + end[0].length)
+      : end?.[3]
+        ? references.get(referenceKey(end[3]))
+        : end && references.get(referenceKey(label!.slice(1) + link + end[1]!));
     const markdown = destination || target != null;
     if (label && !markdown) link = link.split("\\", 1)[0]!;
     if (before.endsWith("‘")) {
@@ -258,7 +268,8 @@ const rangeDash = `[–${hyphenChars}]`;
 const rangeSeparator = `(?:–${priceSign}|${rangeDash})`;
 const dateStart = String.raw`\d{4}[${hyphenChars}]\d{2}[${hyphenChars}]`;
 const isoDate = String.raw`${dateStart}\d{2}`;
-const listDate = String.raw`(?:${isoDate}|\d{4}/${monthNumber}/${day}|(?:${monthNumber}/${day}|${day}/${monthNumber})/\d{4}|${day}\.${monthNumber}\.\d{4})`;
+const yearLastDate = String.raw`(?:(?:${monthNumber}/${day}|${day}/${monthNumber})/\d{4}|${day}\.${monthNumber}\.\d{4})`;
+const listDate = String.raw`(?:${isoDate}|\d{4}/${monthNumber}/${day}|${yearLastDate})`;
 const hours = String.raw`(?:[01]?\d|2[0-3])`;
 const minutes = String.raw`[0-5]\d`;
 const minutesAndSeconds = String.raw`${minutes}(?::[0-5]\d(?:[.,]\d+)?)?`;
@@ -278,10 +289,15 @@ const notAdding = String.raw`(?<![\d%‰\p{Sc}]|\(${priceSign}?\p{Sc}?${space}?\
 // Phone numbers: “+44 20 7946 0958”, “(030) 123 4567”, “030 123 4567” and “555-123-4567”.
 const phoneSeparator = `[${spaceChars}()./${hyphenChars}]`;
 const localSeparator = `[${spaceChars}${hyphenChars}]`;
+// In “045 2026-12-29” a date follows the number. “0151 2345-67-89” is a phone number: there is no month 67.
+const yearFirstDate = String.raw`(?:19|20)\d{2}(?:[${hyphenChars}]${monthNumber}[${hyphenChars}]|/${monthNumber}/)${day}(?!\d)`;
+const dayAndMonth = `(?:${monthNumber}/${day}|${day}/${monthNumber})`;
+// A phone number ends before a full date, as in “030 123 4567 2026-12-29” and “(555) 123-4567 12/29/26”.
+const notDate = String.raw`(?!${space}{1,2}(?:${yearFirstDate}|(?:${yearLastDate}|${dayAndMonth}/\d\d)(?!\d)))`;
 const phones = [
-  String.raw`\+\d(?:(?!${space}{1,2}${listDate}(?!\d))${phoneSeparator}{0,2}\d){6,14}`,
-  String.raw`\(\d{2,5}\)${space}?\d{2,}(?:${localSeparator}\d{2,})*`,
-  String.raw`0\d{2,4}${space}\d{3,}(?:${localSeparator}\d{2,})*`,
+  String.raw`\+\d(?:${notDate}${phoneSeparator}{0,2}\d){6,14}`,
+  String.raw`\(\d{2,5}\)${notDate}${space}?\d{2,}(?:${notDate}${localSeparator}\d{2,})*`,
+  String.raw`0\d{2,4}${notDate}${space}\d{3,}(?:${notDate}${localSeparator}\d{2,})*`,
   String.raw`(?:1[${hyphenChars}])?\d{3}[${hyphenChars}]\d{3}[${hyphenChars}]\d{4}`,
 ];
 const phone = String.raw`${notAdding}${phones[0]}(?!\d)|${phones[1]}|(?<![\p{L}\p{N}_.]|\d,)(?:${phones[2]}|${phones[3]}(?=,\d))`;
@@ -290,6 +306,7 @@ const wholePhone = new RegExp(`^(?:${phones.join("|")})$`);
 // “… 1 200 €”). A comma after a long group is the next value of a list, not a decimal.
 const lastGroup = new RegExp(String.raw`${phoneSeparator}*\d+\)?$`);
 const startsWithSpace = new RegExp(`^${space}`);
+const startsWithDay = new RegExp(String.raw`^${space}{1,2}${dayAndMonth}(?![\d/])`);
 const endsInPairs = /\b\d{2}\D+\d{2}$/;
 const endsInThrees = /\b\d{3}\D+\d{3}$/;
 const amountAhead = new RegExp(
@@ -311,7 +328,7 @@ const exponent = String.raw`[eE]${priceSign}?\d+`;
 const endsInExponent = new RegExp(`${exponent}$`);
 const numberSuffix = String.raw`(?:${exponent}|,${rangeDash}{1,2}(?![\p{L}\p{N}]))?`;
 // Leave a following area code with “030 123 4567”, while still accepting “€1 000 000”.
-const areaCode = String.raw`0[1-9]\d${space}(?!${isoDate})(?:\d{3}${localSeparator})?\d{4}`;
+const areaCode = String.raw`0[1-9]\d${space}(?!${yearFirstDate})(?:\d{3}${localSeparator})?\d{4}`;
 // The fraction belongs to “1–2 1/2”, but stands alone after a date or phone number like “2026-02-12” or “555-123-4567”.
 const rangeEnd = String.raw`(?:${exponent})?${rangeSeparator}(?:(?<!\d${rangeDash}\d+${rangeDash})${mixed}|\.?${digit}+)`;
 const numberEnd = String.raw`(?:${rangeEnd}|[.,:/\u2044'’]${digit}+|[\u00a0\u202f](?!${areaCode})\d{3}${groupEnd})*${numberSuffix}`;
@@ -407,7 +424,9 @@ function phonesAndAmounts(text: string) {
       if (amountAhead.test(text.slice(at + last.index))) value = fits ? before : value[0] === "+" ? "" : value;
       else if (fits) {
         const after = text.slice(at + value.length);
-        if (/^[.:]\d/.test(after)) value = before;
+        // In “030 1234567 12/29” a date follows. “(0511) 12 34 56/57” and “… 12 34 11/12” can end in an extension.
+        const dayAhead = startsWithDay.test(text.slice(at + last.index)) && !endsInPairs.test(value);
+        if (/^[.:]\d/.test(after) || dayAhead) value = before;
         else if (/^,\d/.test(after) && /^(?:0|[1-9]\d{0,2})$/.test(last[0].replace(/\D/g, ""))) {
           // Keep the first two pairs together (“+380 44 123 45 67,42”). After ten digits ending in pairs,
           // a space can start an amount (“… 56 78 12,50”). In “+34 612 345 678,42” the phone still needs
@@ -433,12 +452,12 @@ function phonesAndAmounts(text: string) {
 
 // A group of three after the comma can continue a scale (“1:10,000,000”). In “9:30,1,200” the 1 starts a new amount.
 const groupedAfterTime = String.raw`(?:\d{1,3}[${spaceChars}.'’]|\d{1,2},)\d{3}(?!\d)`;
-// With one or three digits after the colon, “1:2,500,000” and “1:250,000” can't be times.
-const groupedScale = String.raw`1:(?:\d|[1-9]\d\d)(?:,\d{3})+`;
-// Skip each “,000” inside “1:10,000,000,5 €” before looking back over the whole scale.
+// With one digit, three digits or 60 to 99 after the colon, “1:2,500,000”, “1:250,000” and “1:63,360” can't be times.
+const groupedScale = String.raw`1:(?:\d|[6-9]\d|[1-9]\d\d)(?:,\d{3})+`;
+// Don't split before a whole “,000”: it stays with the scale in “1:10,000,000,5 €” and “1:2,500,000 200 €”.
 // In “1:50,000 12345”, the zeros belong to the scale even though “000 12345” fits the local phone pattern.
 const amountAfterTime = new RegExp(
-  String.raw`(?!,000,${digit})(?<=(?<!\d[.:/]?)(?:${bareTime}(?:,000)*|${groupedScale})),` +
+  String.raw`(?!,000(?!\d))(?<=(?<!\d[.:/]?)(?:${bareTime}(?:,000)*|${groupedScale})),` +
     String.raw`(?=(?!000)${phones[2]}|${phones[3]}(?!\d)|\d+(?:[.,]\d+)?${exponent}|` +
     String.raw`${groupedAfterTime}|${digit}+${numberEnd}${space}?[%‰\p{Sc}](?!\d))`,
   "u",

@@ -1,6 +1,7 @@
 import { alto } from "@alto-os/sdk";
 import { Image01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { Fragment, lazy, memo, Suspense, useEffect, useRef, useState, type ComponentProps } from "react";
+import { firstPress } from "../input/first-press";
 import { useFoot } from "../input/use-foot";
 import { Bubbles, ComposerFiles, Notice, Trace, TraceStep, type ComposerFile } from "../kit";
 import { linkIcon } from "../kit/sign-menu";
@@ -47,7 +48,7 @@ const Approval = ({ assistant, change: { title, lines = [] } }: { assistant: Ass
         Approve all
       </button>
       {/* The second press of two may be on the next change, which nobody read. */}
-      <button type="button" className="solid-btn" onClick={(e) => e.detail < 2 && assistant.approve(true)}>
+      <button type="button" className="solid-btn" onClick={firstPress(() => assistant.approve(true))}>
         Approve
       </button>
     </div>

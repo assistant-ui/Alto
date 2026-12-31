@@ -45,9 +45,9 @@ export function installLiveFiles() {
     // The stub's own file is in no list of the server's: an app without a start page has it first.
     return [...(startPage ? [] : [entry("stub", ownName)]), ...files.map((f) => entry(f.id, f.title))];
   };
-  /** The file at an address, refused as the shell does: an old address, or a name (`from`) it no longer has. */
+  /** The file at an address, also one it had before, as the shell knows them. Refused where it no longer has the name `from`. */
   const fileAt = async (address: string, from?: string) => {
-    const file = (await alto.files.list()).find((f) => f.address === address);
+    const file = (await alto.files.list()).find((f) => f.actor === address.split("/")[0]);
     if (!file) throw new CloudError("no-file", "None of this app's files you can reach is at that address.");
     if (from !== undefined && from !== file.name) throw new CloudError("changed", `That file is called ${file.name} now. Nothing was done.`);
     return file.actor;

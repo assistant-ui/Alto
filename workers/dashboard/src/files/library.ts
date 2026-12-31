@@ -67,7 +67,7 @@ import { fileIndex } from "./listing/file-index";
 import { liveFileForLiveWorker, openHomeFile } from "./opening/open-file";
 import type { TrashFile } from "./trash/entries";
 import { deleteFolder, type AskFolder } from "./trash/delete-folder";
-import { canLeave, deleteFile, leaveFile, purgeFiles, restoreFile } from "./trash/actions";
+import { canLeave, deleteFile, deleteFiles, leaveFile, notDeleted, purgeFiles, restoreFile } from "./trash/actions";
 import { deleteKind } from "./trash/delete-kind";
 import { filesSoFar, findFile, hostsOf, loadFileTree, loadTrash, SESSIONS_UNREAD, mustAnswer } from "./listing/tree";
 import { filesUnread } from "./listing/unread";
@@ -418,7 +418,7 @@ export async function removeListed(key: string, ask: Ask): Promise<void> {
 
 /** What Browse's Delete and Remove open for several things at once, before their keys as JSON: files alone, or apps alone. `several` in alto.files.all() says this shell has it. */
 export const DROP = "drop:";
-/** Deletes files, or removes apps, once the person says yes here to one question for them all. Says which couldn't be, by their keys too (`still`): the others went. */
+/** Deletes files, or removes apps, once the person says yes here to one question for them all. Says which couldn't be, by their keys too (`still`; `unsure`: those of them whose answer was lost): the others went. */
 export async function dropListed(list: string, ask: Ask, erase: Eraser): Promise<void> {
   const keys: unknown = JSON.parse(list);
   if (!Array.isArray(keys) || !keys.length || !keys.every((k) => typeof k === "string")) throw new CloudError("bad-request", "Name what to delete.");
@@ -436,9 +436,10 @@ export async function dropListed(list: string, ask: Ask, erase: Eraser): Promise
   const files = tree.files.filter((f) => keys.includes(f.key) && !mayListFiles(f.app.bundleId));
   if (files.length !== keys.length) throw new CloudError("changed", "One of them is gone. Nothing was deleted.");
   if (!(await ask(deleteAsk(files)))) throw new CloudError("cancelled", "Nothing was deleted.");
-  const failed: HomeFile[] = [];
-  for (const f of files) await deleteFile(f, erase).catch(() => failed.push(f));
-  if (failed.length) throw new CloudError("failed", `Still there: ${failed.map((f) => f.title).join(", ")}.`, { still: failed.map((f) => f.key) });
+  const left = await deleteFiles(files, erase);
+  const said = notDeleted(left);
+  const keysOf = (files: HomeFile[]) => files.map((f) => f.key);
+  if (said) throw new CloudError("failed", said, { still: keysOf([...left.still, ...left.unsure]), unsure: keysOf(left.unsure) });
 }
 
 /** What Browse's Fork opens, before the app's key. `forkable` on an app in alto.files.all() says it can be. */
@@ -869,6 +870,8 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
         ? { op, name: msg.name, parent: str(msg.parent) ?? "", ...look }
         : { op, id: folderId, ...(msg.name !== undefined ? { name: msg.name } : {}), ...(str(msg.parent) !== undefined ? { parent: msg.parent } : {}), ...look },
     );
+    // The sidebar and every other list read it again.
+    notifyLiveFilesChanged();
     return { folder: { ...r.folder, host: CLOUD } } satisfies Did<"mkdir">;
   }
   if (op === "home") {
@@ -932,6 +935,7 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
       const r = await driveChange({ op, app: f.app.bundleId, id, folder: str(msg.folder) ?? "", ...(typeof msg.from === "string" ? { from: savedName(f) } : {}) });
       // A draft is saved there, maybe under the next free name.
       if (f.draft && f.liveFile) await updateLiveFile(f.liveFile.id, { title: r.file.name });
+      else notifyLiveFilesChanged();
       return {} satisfies Did<"move">;
     }
     case "delete": {

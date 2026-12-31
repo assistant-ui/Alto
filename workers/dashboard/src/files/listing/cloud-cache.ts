@@ -1,4 +1,4 @@
-import { CloudError, cloudJson } from "../../platform/cloud/request";
+import { CloudError, cloudJson, lostAnswer } from "../../platform/cloud/request";
 import { withKeepalive } from "../../../../../packages/protocol/src/keepalive";
 import type { CloudFolder, TreeRead } from "./cloud-tree";
 
@@ -64,15 +64,16 @@ type DriveChanged<Op extends string> = Op extends "rename" | "move" | "save" ? {
  */
 export async function driveChange<Op extends DriveOp>(op: Op): Promise<DriveChanged<Op["op"]>> {
   dropTree();
-  let unsure = false;
+  let lost = false;
   try {
     // As a keepalive request, which the browser sends to its end though the page closes meanwhile, while the page's budget for those has room.
     const body = JSON.stringify(op);
     const unsaid = () => {
-      unsure = true;
+      lost = true;
       return new CloudError("unreachable", "Alto Cloud didn't say what it changed, so the change may or may not be in. Look at your files before you try again.");
     };
     const said = await withKeepalive(body, (keepalive) => cloudJson<{ file?: unknown; folder?: unknown }>("/drive", { method: "POST", headers: { "content-type": "application/json" }, body, keepalive })).catch((e: unknown) => {
+      lost = lostAnswer(e);
       throw e instanceof TypeError ? unsaid() : e;
     });
     const has = op.op === "rmdir" ? true : op.op === "mkdir" || op.op === "folder" ? !!said.folder : !!said.file;
@@ -80,7 +81,7 @@ export async function driveChange<Op extends DriveOp>(op: Op): Promise<DriveChan
     return said as DriveChanged<Op["op"]>;
   } finally {
     dropTree();
-    treeChannel?.postMessage({ changed: true, unsure });
-    window.dispatchEvent(new CustomEvent(DRIVE_CHANGED, { detail: unsure }));
+    treeChannel?.postMessage({ changed: true, unsure: lost });
+    window.dispatchEvent(new CustomEvent(DRIVE_CHANGED, { detail: lost }));
   }
 }

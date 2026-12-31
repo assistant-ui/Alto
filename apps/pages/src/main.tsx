@@ -90,6 +90,7 @@ import { copyText } from "alto-ui/clipboard";
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { nameMatch } from "alto-ui/find";
+import { firstPress } from "alto-ui/first-press";
 import { shownInside } from "alto-ui/here";
 import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
 import { Bg } from "alto-ui/kit/bg";
@@ -515,7 +516,8 @@ const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
 /**
  * A page's tags, each a pill after Base's Badge, and for who can change them a field after them that adds one: Enter
  * or a comma adds what is typed (a comma however it comes, a paste of several too), and Backspace in the empty field
- * takes the last one off. A tag's own cross, which takes it off, shows under the pointer (styles.css).
+ * takes the last one off. A tag's own cross, which takes it off, shows under the pointer (styles.css); the second press
+ * of two may be on the next tag's, which has moved there.
  */
 function Tags({ tags, canEdit, onChange, onProblem }: { tags: string[]; canEdit: boolean; onChange: (tags: string[]) => void; onProblem: (text: string) => void }) {
   const [text, setText] = useState("");
@@ -533,7 +535,7 @@ function Tags({ tags, canEdit, onChange, onProblem }: { tags: string[]; canEdit:
         <span key={tag} className="tag">
           <span>{tag}</span>
           {canEdit && (
-            <button type="button" aria-label={`Remove ${tag}`} onClick={() => onChange(tags.filter((t) => t !== tag))}>
+            <button type="button" aria-label={`Remove ${tag}`} onClick={firstPress(() => onChange(tags.filter((t) => t !== tag)))}>
               <Icon name={Cancel01Icon} size={10} />
             </button>
           )}
@@ -1559,7 +1561,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const blocks = state.order.flatMap((id) => state.blocks[id] ?? []);
   const editor = held.current;
   const flagged = canEdit ? editor?.flagged : undefined;
-  const find = <Find root={root} blocks={blocks} el={(id) => editor?.el(id)} onClose={() => setSeeking(false)} />;
+  const find = <Find root={root} blocks={blocks} el={(id) => editor?.el(id)} mine={() => editor?.mine} onClose={() => setSeeking(false)} />;
   /** A sandbox page's files, the same list for as long as they hold the same. */
   const code = JSON.stringify(state.files);
   const files = useMemo(() => Object.entries(state.files).map(([path, text]) => ({ path, text })), [code]);

@@ -1,8 +1,8 @@
 import type { BackendApp, FileApp } from "../backend/app";
 import { limited } from "../../platform/cloud/answer-limit";
 import { noAnswer } from "../../platform/cloud/refusal";
-import { CloudError } from "../../platform/cloud/request";
-import { actorCall, noWord, refusal } from "./calls";
+import { CloudError, lostAnswer } from "../../platform/cloud/request";
+import { actorCall, mayBeDone, refusal } from "./calls";
 import { createLiveWorker, type LiveWorkerEntry, type Sending } from "./hosts";
 import { cloudSide } from "../backend/cloud";
 import { dropWarmedInfo } from "../backend/warm-info";
@@ -69,19 +69,20 @@ export async function liveWorkerCall(app: FileApp, id: string, call: "_delete" |
   dropWarmedInfo(id);
   const online = navigator.onLine;
   // Its answer counts for the lists however late it comes.
-  return limited("change", () => noWord(id, "change"), async () => {
+  return limited("change", () => mayBeDone(id), async () => {
     const res = await actorCall(app, id, call, "POST", body ?? {});
     const said = await res.json().catch(() => null);
     if (!res.ok) throw refusal(res, said);
     dropLiveWorkersCache(app.did);
     // Put back, but the name it has by now was lost on the way.
-    if (!said && call === "_restore") throw noWord(id, "change");
+    if (!said && call === "_restore") throw mayBeDone(id);
     return said;
   }).catch((e: unknown) => {
     dropLiveWorkersCache(app.did);
-    // The connection was lost (sendToCloud words that itself): it may be done all the same, unless it was gone before.
-    const lost = e instanceof TypeError || (e instanceof CloudError && e.code === "cloud-unavailable" && !e.details.unsent);
-    throw !lost ? e : online ? noWord(id, "change") : new CloudError("unreachable", noAnswer());
+    if (!lostAnswer(e)) throw e;
+    // It may be done all the same, unless the connection was gone before.
+    const answered = e instanceof CloudError && e.code !== "cloud-unavailable";
+    throw online || answered ? mayBeDone(id) : new CloudError("unreachable", noAnswer());
   });
 }
 

@@ -134,7 +134,6 @@ function Markdown() {
         {v.started &&
           (editing ? (
             <textarea
-              key={v.box}
               ref={editorRef}
               onCompositionStart={() => setComposing(true)}
               onCompositionEnd={() => setComposing(false)}

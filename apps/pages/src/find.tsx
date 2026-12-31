@@ -5,12 +5,13 @@ import { kept } from "alto-ui/rebase";
 import { useEffect, useRef, useState } from "react";
 import type { Block } from "../shared/doc";
 import { usePlaced } from "./placed";
-import { rangeOf, wordsOf } from "./words";
+import { offsetOf, rangeOf, wordsOf } from "./words";
 import "./find.css";
 
 /** Where one is: a stretch of the page's text, or the field that has it, which can't be marked in part. */
 type Place = Range | HTMLInputElement | HTMLTextAreaElement;
-type Occurrence = { block: string; text: string; start: number; end: number };
+/** `caret`: how far into the text this person's own change left their caret. */
+type Occurrence = { block: string; text: string; start: number; end: number; caret?: number };
 const MARK = "pages-found";
 const MARK_ON = "pages-found-on";
 /** How much of what is around the words is shown with them. */
@@ -59,6 +60,8 @@ function inBlock(row: HTMLElement, words: RegExp, fields = row) {
   };
   // A button's words are the app's, not the page's.
   const { text, parts } = wordsOf(row, (node) => !!node.parentElement?.closest("button, textarea, [aria-hidden='true']"));
+  const at = getSelection();
+  const caret = at?.focusNode && row.contains(at.focusNode) ? text.slice(0, offsetOf(row, at.focusNode, at.focusOffset)).normalize().length : undefined;
   // Line by line: nothing is found across a hard line break.
   let begins = 0;
   for (const ends of [...parts.filter((p) => p.node.nodeName === "BR").map((p) => p.from), text.length]) {
@@ -67,7 +70,7 @@ function inBlock(row: HTMLElement, words: RegExp, fields = row) {
     begins = ends + 1;
   }
   for (const field of fields.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(FIELDS)) look(field.value, () => field);
-  return { source: lines.join("\n"), found };
+  return { source: lines.join("\n"), found, caret };
 }
 
 /** The page's nodes that changed since it was last asked, with every node they are in: a block whose row isn't one is as it was read. */
@@ -109,18 +112,25 @@ const same = <T,>(a: T[], b: T[], like = (x: T, y: T) => x === y) => a.length ==
 /** A match's number in its block can change when somebody edits the words before it. */
 function findOccurrence(was: Occurrence | undefined, next: Occurrence[]) {
   if (!was) return -1;
-  const text = next.find((hit) => hit.block === was.block)?.text;
+  const { text, caret } = next.find((hit) => hit.block === was.block) ?? {};
   if (!text) return -1;
+  const by = text.length - was.text.length;
+  // Which of two copies was cut or put in, the texts alone can't say. A person's own change ends at their caret.
+  const to = by && caret !== undefined ? caret - by : -1;
+  const from = Math.min(to, to + by);
   // Appending or cutting at the end leaves earlier matches in place, even when the block ends in another copy.
   let start: number | undefined = was.start;
-  if (!text.startsWith(was.text) && !was.text.startsWith(text)) {
+  if (to >= 0 && was.text.startsWith(text.slice(0, from)) && was.text.endsWith(text.slice(to + by))) {
+    if (was.end > from) start = was.start < to ? undefined : was.start + by;
+  } else if (!text.startsWith(was.text) && !was.text.startsWith(text)) {
     // An earlier copy can share the match's opening words, hiding where the edit began.
-    start = text.endsWith(was.text.slice(was.start)) ? was.start + text.length - was.text.length : kept(was.text, text, was.start, was.end)?.[0];
+    start = text.endsWith(was.text.slice(was.start)) ? was.start + by : kept(was.text, text, was.start, was.end)?.[0];
   }
   return next.findIndex((hit) => hit.block === was.block && hit.start === start);
 }
 
-export function Find({ root, blocks, el, onClose }: { root: { current: HTMLElement | null }; blocks: Block[]; el: (block: string) => HTMLElement | null | undefined; onClose: () => void }) {
+/** `mine`: what was drawn last is this person's own change. */
+export function Find({ root, blocks, el, mine, onClose }: { root: { current: HTMLElement | null }; blocks: Block[]; el: (block: string) => HTMLElement | null | undefined; mine: () => boolean | undefined; onClose: () => void }) {
   const [words, setWords] = useState("");
   /** The one asked for: a new object each time, so that the page is drawn again, and goes there, also for the one it is on. */
   const [{ current }, setCurrent] = useState({ current: 0 });
@@ -173,7 +183,7 @@ export function Find({ root, blocks, el, onClose }: { root: { current: HTMLEleme
         let one = last.blocks.get(block.id);
         // Only a block whose words may have changed is read again: a page's other blocks cost nothing to type in one.
         if (!one || one.row !== row || one.fields || box || !changed || changed.has(row) || !home?.contains(row)) {
-          const { source, found } = inBlock(row, like, box);
+          const { source, found, caret } = inBlock(row, like, box);
           const hits = found.map(({ place, start, end, ...hit }, n) => ({ ...hit, id: `${block.id} ${n}`, at }));
           one?.places.forEach(unmark);
           one = {
@@ -182,7 +192,7 @@ export function Find({ root, blocks, el, onClose }: { root: { current: HTMLEleme
             at,
             places: found.map(({ place }) => place),
             hits: one && same(one.hits, hits, sameHit) ? one.hits : hits,
-            occurrences: found.map(({ start, end }) => ({ block: block.id, text: source, start, end })),
+            occurrences: found.map(({ start, end }) => ({ block: block.id, text: source, start, end, caret: mine() ? caret : undefined })),
           };
           for (const place of one.places) if (place instanceof Range) marked?.all.add(place);
         } else if (one.at !== at) one = { ...one, at, hits: one.hits.map((hit) => ({ ...hit, at })) };

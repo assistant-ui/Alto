@@ -254,7 +254,7 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
       if (queue.over) return;
       queue.leaves = () => queue.keep();
       queue.leaves();
-      if (now.current.lost) leaveIn(tab, allKey(queue.file), now.current.whole());
+      if (now.current.lost && queue.whole) leaveIn(tab, allKey(queue.file), now.current.whole());
     };
     const hidden = () => (document.visibilityState === "hidden" ? leave() : back());
     // In sight again, or back as it was from the browser's own memory of it.
@@ -268,8 +268,13 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
     document.addEventListener("visibilitychange", hidden);
     // Alto's erase page says so.
     const told = typeof BroadcastChannel === "function" ? new BroadcastChannel(BEGUN_CHANNEL) : undefined;
-    told?.addEventListener("message", (e: MessageEvent<{ file?: unknown; over?: unknown }>) => {
-      if (e.data?.file !== queue.file || !e.data.over) return;
+    told?.addEventListener("message", (e: MessageEvent<{ file?: unknown; over?: unknown; before?: unknown }>) => {
+      if (e.data?.file !== queue.file) return;
+      if (typeof e.data.before === "number") {
+        leaveIn(tab, allKey(queue.file), []);
+        return queue.keepSince(e.data.before);
+      }
+      if (!e.data.over) return;
       back();
       queue.over = true;
     });

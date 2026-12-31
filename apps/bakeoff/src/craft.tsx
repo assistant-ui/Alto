@@ -190,7 +190,7 @@ function CheckBox({ run, check, worker }: { run: Run; check: Checked; worker: Pi
   const Mark = check.passed ? CircleCheck : CircleX;
   return (
     <article aria-label={`Round ${check.round}: ${check.check}`} className="flex flex-col gap-2 border-t pt-3">
-      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta [overflow-wrap:anywhere]">
         <Mark aria-hidden className={cn("size-3.5 shrink-0", check.passed ? "text-emerald-600 dark:text-emerald-400" : "text-destructive")} />
         <span className="font-medium">{`Round ${check.round}`}</span>
         <span className="text-muted-foreground">{check.check}</span>

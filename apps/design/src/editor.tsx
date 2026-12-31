@@ -169,7 +169,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     const node = selected ?? board;
     const el = node && elementOf(node.id);
     if (!node || !el) throw new Error("Show a layer before exporting it.");
-    const data = await snapshot(el, fontRules(doc));
+    const data = await snapshot(el, fontRules(doc), true);
     download(node.name, ".png", new Blob([Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0))], { type: "image/png" }));
   }
   async function add(nodes: Layer[], into: string | null = parent?.id ?? null, ops: Op[] = []) {
