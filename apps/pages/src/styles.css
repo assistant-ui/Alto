@@ -40,9 +40,10 @@
 }
 /* Beside the column there is room for a block's grip. */
 .sheet {
-  /* The words' column, for every page: a plain page's sheet is it and its 40px sides, a project page's the window. */
+  /* The words' column, for every page. A plain page's sheet caps what is inside its sides at it; a project page's is the window. */
   --column: 720px;
-  max-width: calc(var(--column) + 80px);
+  box-sizing: content-box;
+  max-width: var(--column);
   margin: 0 auto;
   padding: 0 40px;
 }
