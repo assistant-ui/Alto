@@ -11,6 +11,7 @@ import { todayIs } from "alto-ui/by-day";
 import { misfit } from "alto-ui/tool-input";
 import type { AssistantTool } from "../../../packages/sdk/src/experimental-assistant.ts";
 import { atLimit, NOT_RUN, runToolLoop, type LoopMessage, type LoopTool } from "../../../packages/sdk/src/tool-loop.ts";
+import { normalizePath } from "../../../packages/app-bundle/src/pack.ts";
 import { SKILLS } from "../../../workers/dashboard/src/lib/dev-skills.ts";
 import { MAX_KEPT, type Made, type Message, type Part } from "../shared/chat";
 
@@ -54,9 +55,6 @@ const START = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta 
 
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) => ({ type: "object", properties, required, additionalProperties: false });
 const PATH = { type: "string", description: 'File path inside the app, e.g. "/index.html" or "src/main.js".' };
-
-/** A file's path as a bundle has it, whichever way the model wrote it: "/my%20list.js" for "my list.js". */
-const pathOf = (path: string) => new URL(path.replace(/^\/+/, "").replace(/[?#]/g, encodeURIComponent), "https://app.invalid/").pathname;
 
 /** The draft the conversation is about, as the tools read and change it. */
 export interface Work {
@@ -161,9 +159,11 @@ function toolsOf(work: Work): LoopTool[] {
   };
   /** The file at `path`, as the app has it. */
   const fileAt = async (path: string) => {
-    const file = Object.entries(await on((id) => alto.drafts.read(id))).find(([p]) => pathOf(p) === pathOf(path));
-    if (!file) throw new Error(`There is no file ${path}.`);
-    return file;
+    const files = await on((id) => alto.drafts.read(id));
+    // As Alto keeps a draft's files, whichever way the model wrote it: "/my%20list.js" for "my list.js".
+    const at = normalizePath(path);
+    if (!Object.hasOwn(files, at)) throw new Error(`There is no file ${path}.`);
+    return [at, files[at]!] as const;
   };
   return [
     {
