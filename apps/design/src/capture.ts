@@ -30,7 +30,7 @@ export async function snapshot(element: HTMLElement, fonts: string, whole = fals
   // offsetWidth is rounded, and a line of text as wide as the layer needs all of it. Inline text can have a width it isn't drawn with.
   const inline = clone.style.display === "inline" && !element.clientWidth;
   const size = (whole: number, own: string) => whole && (inline ? whole + 1 : Math.max(whole, Math.round(parseFloat(own) || 0)));
-  const width = size(element.offsetWidth ?? element.clientWidth, clone.style.width), height = size(element.offsetHeight ?? element.clientHeight, clone.style.height);
+  let width = size(element.offsetWidth ?? element.clientWidth, clone.style.width), height = size(element.offsetHeight ?? element.clientHeight, clone.style.height);
   if (!width || !height) throw new Error("Select a visible layer for the screenshot.");
   // Never inline: in a line of text a small one would sit lower, with its bottom cut off.
   let display = clone.style.display.replace(/^inline-?/, "") || "block";
@@ -45,7 +45,19 @@ export async function snapshot(element: HTMLElement, fonts: string, whole = fals
   document.body.append(trial);
   const { top } = clone.getBoundingClientRect();
   trial.style.display = "grid";
-  clone.style.top = clone.getBoundingClientRect().top - top + "px";
+  let down = clone.getBoundingClientRect().top - top;
+  // A turned layer reaches past its own box, so the picture is as large as what it covers.
+  const { rotate } = clone.style;
+  if (rotate && rotate !== "none") {
+    const covers = clone.getBoundingClientRect();
+    clone.style.rotate = "none";
+    const own = clone.getBoundingClientRect();
+    clone.style.rotate = rotate;
+    clone.style.left = own.left - covers.left + "px";
+    down += own.top - covers.top;
+    [width, height] = [covers.width, covers.height].map((n) => Math.ceil(n - 0.01)) as [number, number];
+  }
+  clone.style.top = down + "px";
   trial.remove();
   const source = xmlText(new XMLSerializer().serializeToString(clone));
   // WebKit can be done decoding this SVG before a large picture in its HTML is ready to draw. With the same picture in an <image> first, unseen, it is.
