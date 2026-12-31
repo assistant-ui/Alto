@@ -16,7 +16,7 @@ import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { asSeen, markOf, notDone, SHOWN } from "alto-ui/as-seen";
 import { kindOf } from "alto-ui/file-kinds";
-import { encodingOf, NOT_WORDS } from "alto-ui/file-text";
+import { encodingOf, wordsOf } from "alto-ui/file-text";
 import { mayRename, PART, type Original, type Saw } from "alto-ui/original";
 import { begin, idOf, nameOf, type Store } from "alto-ui/original-host";
 
@@ -197,16 +197,6 @@ const PreviewHost = resource((file: PreviewFile) => {
 });
 
 const NO_REV = "This isn't all text in UTF-8, or in UTF-16 with its byte order mark, so its words can't all be read and there is no rev to write over it with. Ask a person to put it here again, saved as UTF-8.";
-
-/** The words of a text's bytes, and whether they are all in `encoding` (UTF-8 for none). `on`: they go on from others, so a byte order mark is a character of theirs. */
-function wordsOf(bytes: Uint8Array, encoding?: string, on = false): { text: string; clean: boolean } {
-  try {
-    const text = new TextDecoder(encoding, { fatal: true, ignoreBOM: on }).decode(bytes);
-    return { text, clean: !NOT_WORDS.test(text) };
-  } catch {
-    return { text: new TextDecoder(encoding, { ignoreBOM: on }).decode(bytes), clean: false };
-  }
-}
 
 /** How many of `bytes` are whole characters in `encoding` (UTF-8 for none). */
 function wholeCharacters(bytes: Uint8Array, encoding?: string): number {
