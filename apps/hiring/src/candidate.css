@@ -1,0 +1,30 @@
+/* The card is as high as what is in it, on the ground of the app around it. */
+html,
+body,
+#root {
+  height: auto;
+}
+main {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
+h1 {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.role {
+  color: var(--ink-2);
+}
+h1 + .role {
+  margin-top: -12px;
+}
+.decide {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.decide > .outline-btn {
+  height: 32px;
+}

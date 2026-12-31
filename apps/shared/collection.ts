@@ -48,9 +48,11 @@ type Definition = { name: string; kind: string; instructions: string; actions: {
 
 export type State = { activities: Envelope[]; here: OpenIn[] };
 type How = { request?: string; rev?: number; agent?: boolean };
+/** Its short name in this file, or the name it has everywhere. Another file has an A-3 too, so whoever can't tell which file is open, such as a card, names it by `uid` alone. */
+type Which = string | { uid: string };
 export type Commands = {
   /** `rev`: the one the caller saw; refused where it is another by now. The same `request` again does nothing and answers its fact. */
-  act(name: string, id: string | null, input: Data, how?: How): Fact & { repeated?: true };
+  act(name: string, id: Which | null, input: Data, how?: How): Fact & { repeated?: true };
   read(id: string): Whole;
   /** Takes an activity and its facts out for good. */
   remove(id: string): { removed: string };
@@ -80,8 +82,8 @@ class Rows {
   list(where: string, ...bindings: unknown[]): Envelope[] {
     return this.#sql(`SELECT id, kind, title, waits, ended, rev, updated FROM activities WHERE ${where}`, ...bindings).map(envelopeOf);
   }
-  get(id: string): Kept | undefined {
-    const [row] = this.#sql(`SELECT * FROM activities WHERE id = ?`, id);
+  get(which: Which): Kept | undefined {
+    const [row] = typeof which === "string" ? this.#sql(`SELECT * FROM activities WHERE id = ?`, which) : this.#sql(`SELECT * FROM activities WHERE uid = ?`, String(which.uid));
     return row && { ...(envelopeOf(row) as Kept), data: JSON.parse(String(row.data)) };
   }
   put(a: Kept) {
@@ -149,45 +151,45 @@ const CollectionHost = resource(({ file, of, owner }: { file: File; of: Definiti
   const { rows } = file;
   const [state, ctl] = useStatewireState<State>(() => ({ activities: [...rows.list(`ended IS NULL ORDER BY ${NUMBER}`), ...rows.list(`ended IS NOT NULL ORDER BY updated DESC LIMIT ?`, ENDED)], here: [] }));
   const [here] = useState(() => new Here((now) => void (state.here = now)));
-  const changed = useMcpEvent({ description: "Something was done with one, on the page or by an agent: `fact` is its name and who did it. show has the rest, unless it was deleted.", payload: { type: "object", properties: { id: { type: "string" }, waits: {}, ended: { type: "boolean" }, fact: { type: "object", properties: { name: { type: "string" }, by: { type: "object" } } } }, required: ["id", "waits", "ended", "fact"] } });
+  const changed = useMcpEvent({ description: "Something was done with one, on the page or by an agent: `fact` is its name and who did it. show has the rest, unless it was deleted.", payload: { type: "object", properties: { id: { type: "string" }, uid: { type: "string" }, waits: {}, ended: { type: "boolean" }, fact: { type: "object", properties: { name: { type: "string" }, by: { type: "object" } } } }, required: ["id", "uid", "waits", "ended", "fact"] } });
   const { emit } = changed;
   useEffect(() => file.events.attach({ changed: emit }), [file, emit]);
 
-  const whole = (id: string): Whole => {
-    const one = rows.get(String(id));
-    if (!one) throw no(`There is no ${id} here.`, "not-found");
+  const whole = (which: Which): Whole => {
+    const one = which ? rows.get(which) : undefined;
+    if (!one) throw no(typeof which === "string" ? `There is no ${which} here.` : "It isn't in this file.", "not-found");
     return { ...one, facts: rows.facts(one.id, FACTS) };
   };
 
   /** Events go to every listener and are kept apart from the activity, so nothing that somebody wrote is in one. */
-  const tell = (id: string, waits: Waits | null, ended: boolean, name: string, by: By, caller: StatewireHost.Caller) => file.events.emit("changed", { id, waits, ended, fact: { name, by } }, caller, { tool: "show", args: { id } });
+  const tell = ({ id, uid }: { id: string; uid: string }, waits: Waits | null, ended: boolean, name: string, by: By, caller: StatewireHost.Caller) => file.events.emit("changed", { id, uid, waits, ended, fact: { name, by } }, caller, { tool: "show", args: { id } });
 
   const commands = useStatewireCommands(wholeCommands(file, ctl, {
     read: whole,
     // No tool calls it, so only a person on the page does (fromPage).
     remove(id: string) {
       if (!canWrite(this)) throw no("Only the file's owner and editors do this.", "forbidden");
-      const { rev } = whole(id);
+      const { rev, uid } = whole(id);
       const by: By = { user: this.caller.auth ?? "" };
       rows.remove(id);
       rows.addFact({ activity: id, rev: rev + 1, at: Date.now(), by, name: "deleted", data: {} });
       state.activities = state.activities.filter((a) => a.id !== id);
-      tell(id, null, false, "deleted", by, this.caller);
+      tell({ id, uid }, null, false, "deleted", by, this.caller);
       return { removed: id };
     },
     /** `agent`: the tools' call. The page is the only one that gets here without it (fromPage). */
-    act(name: string, id: string | null, sent: Data, { request, rev, agent = false }: How = {}) {
+    act(name: string, id: Which | null, sent: Data, { request, rev, agent = false }: How = {}) {
       if (!canWrite(this)) throw no("Only the file's owner and editors do this.", "forbidden");
       const action = Object.hasOwn(of.actions, name) ? of.actions[name]! : undefined;
       if (!action) throw no(`There is no ${name}.`, "not-found");
       if (action.person && agent) throw no(`Only a person does ${name}, on the page.`, "person-only");
       if (request !== undefined && (typeof request !== "string" || !request || request.length > 128)) throw no("request is 1 to 128 characters.", "invalid");
+      const was = name === "add" ? undefined : whole(id!);
       const before = request && rows.asked(request);
       if (before) {
-        if (before.name !== name || (name !== "add" && before.activity !== id)) throw no(`This request already recorded ${before.name} on ${before.activity}.`, "request-used");
+        if (before.name !== name || (was && before.activity !== was.id)) throw no(`This request already recorded ${before.name} on ${before.activity}.`, "request-used");
         return { ...before, repeated: true as const };
       }
-      const was = name === "add" ? undefined : whole(id!);
       if (was?.ended) throw no(`${was.id} has ended: ${was.ended.outcome}.`, "ended");
       if (was && rev !== undefined && rev !== was.rev) {
         const { by, name: did, at } = was.facts.at(-1)!;
@@ -208,11 +210,12 @@ const CollectionHost = resource(({ file, of, owner }: { file: File; of: Definiti
         rev: (was?.rev ?? 0) + 1,
         updated: at,
       };
-      rows.put({ ...envelope, uid: was?.uid ?? crypto.randomUUID(), created: was?.created ?? at, data: { ...was?.data, ...data } });
+      const uid = was?.uid ?? crypto.randomUUID();
+      rows.put({ ...envelope, uid, created: was?.created ?? at, data: { ...was?.data, ...data } });
       const done = rows.addFact({ activity: envelope.id, rev: envelope.rev, at, by, request, name, data: fact });
       const i = state.activities.findIndex((a) => a.id === envelope.id);
       state.activities[i < 0 ? state.activities.length : i] = envelope;
-      tell(envelope.id, envelope.waits, !!outcome, name, by, this.caller);
+      tell({ id: envelope.id, uid }, envelope.waits, !!outcome, name, by, this.caller);
       return done;
     },
   }));
@@ -233,7 +236,7 @@ const CollectionHost = resource(({ file, of, owner }: { file: File; of: Definiti
         },
       }),
       show: tool({
-        description: `One ${of.kind}, whole: its data, the last ${FACTS} things done with it, oldest first, and \`next\`, the tools you may use on it now. \`address\` goes after the file's link.`,
+        description: `One ${of.kind}, whole: its data, the last ${FACTS} things done with it, oldest first, and \`next\`, the tools you may use on it now. \`address\` goes after the file's link, and \`uid\` names it in a card.`,
         parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false },
         annotations: { readOnlyHint: true },
         execute: ({ id }, { caller }) => {

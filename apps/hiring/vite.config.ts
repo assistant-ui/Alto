@@ -2,4 +2,4 @@
 // (did:web:alto-os.com:apps:hiring). A static bundle with one LiveWorker (backend/, a package).
 import { staticApp } from "../static-app.vite.ts";
 
-export default staticApp(import.meta.dirname, 10090);
+export default staticApp(import.meta.dirname, 10090, { screens: [{ html: "candidate.html", type: "candidate", action: "respond", calls: ["application"] }] });

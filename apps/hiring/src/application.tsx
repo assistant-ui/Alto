@@ -7,9 +7,8 @@ import { useProfiles } from "alto-ui/here";
 import { Confirm, IconButton, Item, Line, Menu, Panel, Skeleton } from "alto-ui/kit";
 import { useEffect, useState } from "react";
 import type { By, Commands, Envelope, Fact, Whole } from "../../shared/collection";
-import { read, type Step } from "../shared/application";
+import { DECIDE, read, STEPS, type Step } from "../shared/application";
 
-const DECIDE: Record<Step, string> = { reject: "Reject", hold: "Hold", interview: "Interview" };
 const OUTCOMES = ["Hired", "Rejected", "Withdrawn"];
 const DID: Record<string, (data: Fact["data"]) => string> = {
   add: () => "added it",
@@ -21,7 +20,8 @@ const DID: Record<string, (data: Fact["data"]) => string> = {
 type Props = { worker: LiveWorker; activity: Envelope; commands: { [K in keyof Commands]: (...args: Parameters<Commands[K]>) => Promise<ReturnType<Commands[K]>> }; canEdit: boolean; me?: string; run: (work: () => Promise<unknown>) => Promise<boolean>; onClose: () => void };
 
 export function Application({ worker, activity, commands, canEdit, me, run, onClose }: Props) {
-  const { id, rev, title, waits, ended } = activity;
+  const { id, rev, waits, ended } = activity;
+  const title = showMarks(activity.title);
   const [whole, setWhole] = useState<Whole>();
   const [sending, setSending] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -64,7 +64,7 @@ export function Application({ worker, activity, commands, canEdit, me, run, onCl
           <Menu label="More" align="end" width={200} trigger={<IconButton icon={MoreHorizontalIcon} label="More" disabled={busy} />}>
             {can && decided && (
               <>
-                {(Object.keys(DECIDE) as Step[]).reverse().map((step) => (
+                {STEPS.map((step) => (
                   <Item key={step} checked={it.step === step} onSelect={() => it.step !== step && decide(step)()}>
                     {DECIDE[step]}
                   </Item>
@@ -89,7 +89,7 @@ export function Application({ worker, activity, commands, canEdit, me, run, onCl
         can &&
         !decided && (
           <>
-            {(Object.keys(DECIDE) as Step[]).map((step) => (
+            {STEPS.toReversed().map((step) => (
               <button key={step} type="button" className={step === "interview" ? "solid-btn" : "outline-btn"} disabled={busy} onClick={decide(step)}>
                 {DECIDE[step]}
               </button>

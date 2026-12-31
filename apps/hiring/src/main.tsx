@@ -8,6 +8,7 @@ import { Add01Icon } from "@hugeicons/core-free-icons";
 import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
 import { useHere, useProfiles } from "alto-ui/here";
+import { showMarks } from "alto-ui/hidden-marks";
 import { Badge, Collapsible, IconButton, Toasts, Waiting, type Toast } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
 import { useMinute } from "alto-ui/use-minute";
@@ -76,7 +77,7 @@ function Hiring({ worker }: { worker: LiveWorker }) {
   const row = (a: Envelope) => (
     <li key={a.id}>
       <button type="button" className="row" aria-current={a.id === shown?.id || undefined} data-mine={(!!me && a.waits?.on === me) || undefined} onClick={() => openActivity(a.id)}>
-        <strong>{a.title}</strong>
+        <strong>{showMarks(a.title)}</strong>
         <span>{a.ended ? a.ended.outcome : a.waits ? `${a.waits.what} · ${whose(a.waits.on)}` : <Badge tone="danger">Nobody has it</Badge>}</span>
         <Time of={a} />
       </button>

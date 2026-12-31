@@ -8,6 +8,7 @@ export const MAX_TEXT = 20_000;
 
 export const STEPS = ["interview", "hold", "reject"] as const;
 export type Step = (typeof STEPS)[number];
+export const DECIDE: Record<Step, string> = { interview: "Interview", hold: "Hold", reject: "Reject" };
 export type Application = { name: string; role: string; email: string; text: string; note: string; step?: Step };
 
 const words = (value: unknown) => (typeof value === "string" ? value : "");
