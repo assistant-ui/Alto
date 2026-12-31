@@ -5,11 +5,11 @@ import { type Env, LIMITS } from "../../platform/config";
 import { GUEST_FULL } from "../../runtime";
 import { DRAFT_ANSWER } from "../../../../packages/protocol/src/guest-calls";
 
-/** What Statewire logs as it can't note down a command that a draft's storage refused: for now (DRAFT_ANSWER.wait) or for good. */
 /** The computing of a draft a call to its runner is worth (GUEST_COST.told). */
 const SEEN_MS = 500;
 /** What the app or Statewire logs of a draft that is full (runtime.ts GUEST_FULL), again and again: one note of the draft's runner instead. */
 const DRAFT_IS_FULL = `storage-full: ${GUEST_FULL}`;
+/** What Statewire logs as it can't note down a command that a draft's storage refused: for now (DRAFT_ANSWER.wait) or for good. */
 const COMMAND_REFUSED = new RegExp(`^statewire: saving client watermarks failed .*\\b(${DRAFT_ANSWER.wait}|storage-full): This draft `, "s");
 
 /**

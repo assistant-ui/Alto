@@ -1548,6 +1548,7 @@ export class AppRunner extends DurableObject<Env> {
     // then, for the next opening to pay. Asked for now, it would lie here until the day is over.
     if (!a.facet && !this.#attaching && !this.#appRuns() && (a.paid ?? 0) <= Date.now()) {
       const short = guestShort(a);
+      if (short) this.#guestPaidShort(a, short);
       const cost = GUEST_COST.told + short * GUEST_COST.cpu;
       return this.#kv.put("guest-account", Object.assign(a, { spent: a.spent + cost, left: a.left - cost, cpu: (a.cpu ?? 0) + short }));
     }
@@ -1558,11 +1559,14 @@ export class AppRunner extends DurableObject<Env> {
     if (!a || !isGuest(this.#meta()?.owner ?? "")) return;
     const short = guestShort(a);
     if (!short) return;
-    const paid = Math.round(a.cpu ?? 0);
-    if (!a.short) log("guest-price-error", { message: "A draft of somebody without an account computed more than it paid for: a price of GUEST_COST is too low. The rest is paid now", app: this.#meta()?.app, ms: Math.round(a.real ?? 0), paid });
-    a.short = (a.short ?? 0) + short;
+    this.#guestPaidShort(a, short);
     this.#guestSpend(short * GUEST_COST.cpu, short);
     this.#guestOver();
+  }
+  /** Said once a day for each draft. */
+  #guestPaidShort(a: GuestAccount, short: number) {
+    if (!a.short) log("guest-price-error", { message: "A draft of somebody without an account computed more than it paid for: a price of GUEST_COST is too low. The rest is paid now", app: this.#meta()?.app, ms: Math.round(a.real ?? 0), paid: Math.round(a.cpu ?? 0) });
+    a.short = (a.short ?? 0) + short;
   }
   /** Counts what requests wrote, which no message tells of: after each, since a facet that ends takes its count with it. How many rows the facet changed. */
   async #guestCounted(ms?: number): Promise<number> {
