@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import type { LogoMark } from "../kit/icons";
 import { ClaudeIconLogo, GeminiLogo, OpenaiLogo } from "../kit/logos";
 import { CLAUDE, GPT, modelNow } from "./models";
-import { keep, kept } from "../storage/kept";
+import { change, kept } from "../storage/kept";
 
 /**
  * The models it offers, by who makes them. Claude is Alto's own to call (CLAUDE).
@@ -64,7 +64,8 @@ const hear = new Set<() => void>();
 export const assistantLook = (): AssistantLook => look;
 export function setAssistantLook(to: Partial<AssistantLook>) {
   look = { ...look, ...to };
-  keep(KEY, look);
+  // Only what was set here: another window may have set the rest since.
+  change<Partial<AssistantLook>>(KEY, (was) => ({ ...was, ...to }));
   for (const fn of [...hear]) fn();
 }
 export const useAssistantLook = (): AssistantLook =>
