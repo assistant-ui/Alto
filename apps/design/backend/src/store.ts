@@ -201,7 +201,10 @@ export class Store {
         if (state[changes] !== user) throw new Error("You can only undo or redo your own latest change.");
         step += changes === "undo" ? -1 : 1;
         saved = this.read(step, now + 1);
-        page = saved.pages.find((p) => p.id === page.id) ?? saved.pages[0]!;
+        // The page whose design this changed, so the person sees it: the open one if it is among them.
+        const changed = (p: Sheet) => pages.some((was) => was.id === p.id && was.slot !== p.slot);
+        const open = saved.pages.find((p) => p.id === page.id);
+        page = (open && changed(open) ? open : saved.pages.find(changed) ?? open) ?? saved.pages[0]!;
       } else {
         const target = this.change(pages, page, changes);
         page = pages.find((p) => p.id === target)!;

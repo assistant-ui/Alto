@@ -108,8 +108,8 @@ function File({ worker }: { worker: LiveWorker }) {
   const [sending] = useState(() => new Sending());
   /** How many Undos, Redos and changes to the pages aren't answered. They show here only once they are. */
   const [waiting, wait] = useState(0);
-  /** This page's last write, and how many of those that count the revision up here at once aren't answered: until then it is a guess. */
-  const [sent] = useState({ last: undefined as string | undefined, counted: 0 });
+  /** This page's last write, and how many of those that count the revision up here at once aren't answered: until then it is a guess. `led` is the page an Undo opened. */
+  const [sent] = useState({ last: undefined as string | undefined, counted: 0, led: undefined as string | undefined });
   useEffect(() => onRestart(() => sending.size || words.refused ? false : undefined, () => sending.settled()), [words.refused]);
   const shown = selected && shownText(state.doc, selected);
   useEffect(() => {
@@ -151,7 +151,9 @@ function File({ worker }: { worker: LiveWorker }) {
   }
   const edit = (changes: Op[] | "undo" | "redo", revision = getState()!.revision) => run(async () => {
     try {
-      await send(revision, changes, uid());
+      const receipt = await send(revision, changes, uid());
+      // Not away from a page they chose since. Two quick Undos end on the last one's.
+      if (!Array.isArray(changes)) choose((now) => now === page || now === sent.led ? sent.led = receipt.page : now);
     } catch (e) {
       if (Array.isArray(changes)) {
         const written: Record<string, string> = {};
