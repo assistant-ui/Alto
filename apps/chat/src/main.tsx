@@ -463,7 +463,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     return undefined;
   }
   /** Sends a message, with what is `quoted` in it. One that can't be sent is back in its box, but for the quote, and this says false. */
-  async function ask(text: string, own: Attached[] = [], quoted: Attached[] = [], early: Early | undefined): Promise<boolean> {
+  async function ask(text: string, own: Attached[], quoted: Attached[], early: Early | undefined): Promise<boolean> {
     const box = fresh ? "new" : open!;
     const again = sentFrom(box);
     const { id, chat } = again ?? { id: newId(), chat: early?.chat ?? (fresh ? newId() : open!) };
@@ -1680,7 +1680,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
   needsKey?: boolean;
   onBefore: (alone?: string) => Promise<Early | undefined>;
   /** False where it couldn't be sent, and is back in its box: which may not be this one, as a first message opens its conversation. */
-  onSend: (text: string, files: Attached[], quoted: Attached[], early?: Early) => Promise<boolean>;
+  onSend: (text: string, files: Attached[], quoted: Attached[], early: Early | undefined) => Promise<boolean>;
   onStop: () => void;
   onProblem: (e: unknown) => void;
   /** The kit's dictate's, before the page starts again for the microphone: a file in a box is unsent, and an answer being written is `answering`. */
