@@ -4,7 +4,7 @@
 // for everyone, so it stays the person's.
 import { notDone, revsOfParts, unreadParts } from "alto-ui/as-seen";
 import { Assistant, tagged, tooling, WHOLE, type Change as Said, type Job, type OwnTool, type Part, type Turn } from "alto-ui/assistant";
-import { losing } from "alto-ui/gone";
+import { fileLines, losing } from "alto-ui/gone";
 import type { useStatewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { draftOf, EXAMPLE, lostNote, packagesOf, svgOf, type Component, type Draft, type SandboxFile } from "../shared/item";
@@ -43,7 +43,7 @@ export function assistantOf(file: string): RegistryAssistant {
 }
 
 export const COMMANDS = `An icon's box has Copy SVG. Its command is in its full view. Other components have their command under them, with a button to copy it. One of Alto's is npx shadcn@latest add ${HOME}/<name>.json. A team's needs an address that works for an hour, which only the copy button makes.`;
-export const AFTER_ADD = "Say in a sentence what you made. Tell them Run shows it only if the component isn't an icon.";
+export const AFTER_ADD = "Say in a sentence what you made. Unless it is an icon, tell them that Run shows it.";
 
 const SYSTEM = `You are the assistant in Registry, an app of React components that people add to their projects with shadcn's command. The person you talk with has it open beside this chat.
 
@@ -154,9 +154,12 @@ const unreadIn = (draft: Draft, to: Record<string, string | null>, revs: unknown
 /** What it does to a draft, for the person to be asked where it takes away what is there. */
 function changeOf(title: string, draft: Draft, to: Record<string, string | null>): Said {
   const was = partsOf(draft);
-  const parts = Object.keys(to).filter((key) => was[key] && to[key] !== was[key]);
-  const said = (key: string, text: string | null) => (text === null ? undefined : key.startsWith("/") ? `${key.slice(1)}\n${text}` : text);
-  return { title, lines: parts.map((key) => ({ was: said(key, was[key]!), now: said(key, to[key]!) })), loses: parts.some((key) => losing(was[key], to[key] ?? undefined)) };
+  const parts = Object.keys(to).filter((key) => was[key] !== (to[key] ?? undefined));
+  const lines = parts.flatMap((key) => {
+    const now = to[key] ?? undefined;
+    return key.startsWith("/") ? fileLines(key.slice(1), was[key], now) : [{ was: was[key], now }];
+  });
+  return { title, lines, loses: parts.some((key) => losing(was[key], to[key] ?? undefined)) };
 }
 /** What the preview can't load, and what isn't there wherever it is installed, so the model can say so or put it right. */
 const missing = (draft: Draft) => {

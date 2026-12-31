@@ -1,5 +1,6 @@
 // What the assistant takes away of what people wrote: in one change, and in an answer's many that each lose little. Then the person is asked.
 import type { OfferedTool } from "../../../sdk/src/experimental-assistant";
+import { hunksOf } from "../text/line-hunks";
 import type { Change, OwnTool } from "./assistant";
 import { misfit } from "./tool-input";
 
@@ -26,6 +27,20 @@ export function losing(was: string | undefined, now: string | undefined): boolea
   let gone = 0;
   for (const one of old) left.get(one) ? left.set(one, left.get(one)! - 1) : gone++;
   return gone > old.length / 2;
+}
+
+type Lines = NonNullable<Change["lines"]>;
+/** What differs between two texts, for the person to be asked: only lines that are the same are left out, so every line that goes or comes is in it. */
+export function apart(was: string | undefined, now: string | undefined): Lines {
+  if (was === now) return [];
+  if (was === undefined || now === undefined || !(was + now).includes("\n")) return [{ was, now }];
+  const [a, b] = [was.split("\n"), now.split("\n")];
+  return hunksOf(a, b).map(({ from, to, fromB, toB }) => ({ ...(from < to && { was: a.slice(from, to).join("\n") }), ...(fromB < toB && { now: b.slice(fromB, toB).join("\n") }) }));
+}
+/** The same of a file, with its path over the first of them. */
+export function fileLines(path: string, was: string | undefined, now: string | undefined): Lines {
+  const headed = (text: string | undefined, whole: string | undefined) => (text === undefined ? undefined : whole ? `${path}\n${text}` : `${path} (empty)`);
+  return apart(was, now).map((one, i) => (i ? one : { was: headed(one.was, was), now: headed(one.now, now) }));
 }
 
 /** How many words of what is there a change takes away: what its lines have before it, and not after. */

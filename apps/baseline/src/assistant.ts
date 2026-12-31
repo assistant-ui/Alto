@@ -3,6 +3,7 @@
 // remove one: that is gone for everyone, so it stays the person's.
 import { Assistant, tagged, tooling, type Job, type OwnTool, type Part, type Turn } from "alto-ui/assistant";
 import { markOf } from "alto-ui/as-seen";
+import { losing } from "alto-ui/gone";
 import { lay, standsAt } from "alto-ui/lay";
 import { rebase } from "alto-ui/rebase";
 import type { useStatewire } from "statewire";
@@ -116,7 +117,7 @@ export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) 
         // One that will be refused isn't asked about.
         if (!readings.has(id, rev)) return undefined;
         const was = desk().notes.find((note) => note.id === id)?.text;
-        return { title: "Change a note", lines: [{ was, now: text }], loses: !!was && !text.includes(was) };
+        return { title: "Change a note", lines: [{ was, now: text }], loses: losing(was, text) };
       },
       act: async ({ id, rev, text: sent }: { id: number; rev: string; text: string }, read) => {
         const text = sent.trim();
