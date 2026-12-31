@@ -6,6 +6,8 @@ import { ClaudeIconLogo, GeminiLogo, OpenaiLogo } from "../kit/logos";
 import { CLAUDE, GPT, modelNow } from "./models";
 import { change, kept } from "../storage/kept";
 import { KEPT } from "../storage/kept-names";
+import { ownKept } from "../storage/own-kept";
+import { markOf } from "../storage/as-seen";
 
 /**
  * The models it offers, by who makes them. Claude is Alto's own to call (CLAUDE).
@@ -57,32 +59,54 @@ export type AssistantLook = {
   wide?: number;
 };
 const KEY = "ask-alto";
-// `asks`: from when it could be set to change nothing. Whoever set that is asked about each change.
+/** What is kept. `approvals`: each person's `permission`, by their mark (chooser). The one without a name, and `asks` from before it, count only where they ask, for everybody, until somebody chooses. */
+type Look = Partial<AssistantLook> & { approvals?: Record<string, AssistantLook["permission"]>; asks?: boolean };
+// Whose page it is may change while it is open, or be known only later: what is approved goes with it.
+const own = ownKept({
+  left: () => over(),
+  known() {
+    const chosen = early;
+    over();
+    if (chosen) setAssistantLook({ permission: chosen });
+  },
+});
+/** What was chosen here before it was known who it is: it is theirs once it is. */
+let early: AssistantLook["permission"] | undefined;
+/** Who is signed in, as a mark; undefined for nobody, and until it is known. */
+const chooser = (who = own.who()): string | undefined => (who === undefined || who === "nobody" ? undefined : markOf(who));
 function lookKept(): AssistantLook {
-  const { asks, ...was } = kept<Partial<AssistantLook> & { asks?: boolean }>(KEY) ?? {};
+  const { asks, approvals, permission = asks ? "ask" : "safe", ...was } = kept<Look>(KEY) ?? {};
+  const mark = chooser();
+  // A word this build doesn't know asks.
+  const known = (word: unknown) => PERMISSIONS.find((p) => p.value === word)?.value ?? "ask";
   return {
     ...was,
     model: MODELS.find((m) => m.id === modelNow(was.model ?? ""))?.id ?? "claude-sonnet-5-6",
-    // A word this build doesn't know: it thinks as long as it does by itself, and asks.
+    // A word this build doesn't know: it thinks as long as it does by itself.
     thinking: THINKING.find((t) => t.value === was.thinking)?.value,
-    permission: was.permission === undefined ? (asks ? "ask" : "safe") : (PERMISSIONS.find((p) => p.value === was.permission)?.value ?? "ask"),
+    permission: known(permission) === "ask" ? "ask" : known((mark && approvals?.[mark]) ?? "safe"),
   };
 }
 let look = lookKept();
 const hear = new Set<() => void>();
 // Set in another window, it holds here too, for the next change of an answer that is under way. Where the card is stays each window's.
-addEventListener("storage", (e: StorageEvent) => {
-  if (e.key !== KEPT + KEY || e.newValue === null) return;
+function again() {
   const { model, thinking, permission } = lookKept();
   look = { ...look, model, thinking, permission };
   for (const fn of [...hear]) fn();
-});
+}
+const over = () => ((early = undefined), again());
+addEventListener("storage", (e: StorageEvent) => void (e.key === KEPT + KEY && e.newValue !== null && again()));
+// What was chosen signed out ends as somebody signs in, before it is known who.
+addEventListener("message", (e: MessageEvent) => void (e.data?.type === "alto:signed-in" && over()));
 
 export const assistantLook = (): AssistantLook => look;
 export function setAssistantLook(to: Partial<AssistantLook>) {
   look = { ...look, ...to };
   // Only what was set here: another window may have set the rest since.
-  change<Partial<AssistantLook>>(KEY, (was) => ({ ...was, ...to }));
+  if (to.permission && own.who() === undefined) early = to.permission;
+  const mark = to.permission && chooser();
+  change<Look>(KEY, (was) => ({ ...was, ...to, ...(mark && { permission: undefined, asks: undefined, approvals: { ...was?.approvals, [mark]: to.permission! } }) }));
   for (const fn of [...hear]) fn();
 }
 export const useAssistantLook = (): AssistantLook =>
