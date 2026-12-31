@@ -7,6 +7,7 @@ import { tabAt } from "../../shell/tabs/navigation/addresses";
 import { openAt, useShowing } from "../../shell/tabs/opening";
 import { consumeLaunchQueue } from "../../shell/pwa";
 import { failed, say } from "../../shell/panels/say";
+import { stillHere } from "../../shell/tabs/navigation/still-here";
 
 const INSTALL_FILES = "alto:install-files";
 
@@ -133,7 +134,7 @@ export function DropToInstall() {
         setKeyFiles(keys);
         return opens;
       }
-      const at = window.location.pathname;
+      const still = stillHere("pathname");
       const added: string[] = [];
       const here: string[] = [];
       const problems: string[] = [];
@@ -145,7 +146,7 @@ export function DropToInstall() {
             if (older) say(problems[0]!);
             const id = await openApp(app.id);
             // Not over a person who went elsewhere meanwhile.
-            if (!id || window.location.pathname !== at) return false;
+            if (!id || !still()) return false;
             openAt({ id }, navigate);
             return true;
           }
@@ -155,7 +156,7 @@ export function DropToInstall() {
           problems.push(files.length === 1 ? why : `${file.name}: ${why}`);
         }
       }
-      if (added.length + here.length && window.location.pathname === at) navigate("/");
+      if (added.length + here.length && still()) navigate("/");
       // One message, as a second would take the first one's place.
       const said = [
         added.length ? `Added ${added.join(", ")}` : "",
