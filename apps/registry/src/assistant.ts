@@ -7,7 +7,7 @@ import { Assistant, tagged, tooling, WHOLE, type Change as Said, type Job, type 
 import { losing } from "alto-ui/gone";
 import type { useStatewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
-import { draftOf, EXAMPLE, packagesOf, svgOf, type Component, type Draft, type SandboxFile } from "../shared/item";
+import { draftOf, EXAMPLE, lostIn, packagesOf, svgOf, type Component, type Draft, type SandboxFile } from "../shared/item";
 import { HOME } from "./home";
 import { ALL } from "./kit";
 import { readKit, tokensOf } from "./kit-inspector";
@@ -158,10 +158,15 @@ function changeOf(title: string, draft: Draft, to: Record<string, string | null>
   const said = (key: string, text: string | null) => (text === null ? undefined : key.startsWith("/") ? `${key.slice(1)}\n${text}` : text);
   return { title, lines: parts.map((key) => ({ was: said(key, was[key]!), now: said(key, to[key]!) })), loses: parts.some((key) => losing(was[key], to[key] ?? undefined)) };
 }
-/** What the preview can't load, so the model can say so. */
+/** What the preview can't load, and what isn't there wherever it is installed, so the model can say so or put it right. */
 const missing = (draft: Draft) => {
   const packages = packagesOf(draft.files).filter((name) => !name.startsWith("@hugeicons/") && !["@ui-sdk/react", "@paper-design/shaders-react", "diagrammatic"].includes(name));
-  return packages.length ? { note: `Run can't show it: ${packages.join(", ")} isn't here. It installs with its packages all the same.` } : {};
+  const lost = lostIn(draft.files);
+  const note = [
+    packages.length && `Run can't show it: ${packages.join(", ")} isn't here. It installs with its packages all the same.`,
+    lost.length && `Not among its files: ${lost.join(", ")}. Add what it imports or take the import out: where it is installed, it may not build.`,
+  ].filter(Boolean);
+  return note.length ? { note: note.join(" ") } : {};
 };
 
 /** A write names the rev of what it changes, as the model got it (alto-ui/as-seen): nothing here keeps what it was shown. */
