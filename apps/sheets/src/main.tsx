@@ -360,6 +360,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const tabFrom = useRef<number>(undefined);
   /** What the person points with. Under a finger or a pen the grid itself takes the focus, since a text field would bring up the keyboard. */
   const pointer = useRef(matchMedia("(pointer: coarse)").matches ? "touch" : "mouse");
+  /** The last press was on a column's edge: the click it ends in, which can land beside the edge, picks nothing. */
+  const onEdge = useRef(false);
   /** A composition under way in the grid's field, and whether it opened the edit it is in. */
   const composition = useRef<{ opened: boolean }>(undefined);
   /** Whether one is under way in the bar. */
@@ -930,7 +932,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   useEffect(() => {
     const kinds = ["pointerdown", "keydown", "input", "copy", "cut", "paste"];
     const next = (e: Event) => {
-      if (e instanceof PointerEvent) pointer.current = e.pointerType;
+      if (e instanceof PointerEvent) (pointer.current = e.pointerType), (onEdge.current = false);
       if (e instanceof window.KeyboardEvent && (["Shift", "Alt", "Meta", "Control"].includes(e.key) || (editingRef.current && (e.metaKey || e.ctrlKey)))) return;
       if (e.type === "copy" && editingRef.current) return;
       if (!(e.target instanceof Element && e.target.closest(".sheet-status"))) (setProblem(undefined), setRead(undefined));
@@ -1163,7 +1165,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   }
 
   function onClick(e: ReactMouseEvent) {
-    if (pointer.current === "mouse") return;
+    if (pointer.current === "mouse" || onEdge.current) return;
     const at = headerAt(e.target);
     if (at) return selectHeader(e, at);
     const p = cellAt(e.target);
@@ -1202,6 +1204,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   function startResize(e: ReactPointerEvent<HTMLSpanElement>, c: number) {
     e.stopPropagation();
     e.preventDefault();
+    onEdge.current = true;
     const handle = e.currentTarget;
     const x = e.clientX;
     const from = widthOf(c);
