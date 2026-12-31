@@ -57,12 +57,16 @@ export const ownFile = async (appId: string, liveFile: LiveFile | undefined, liv
 /** How long an app's hello waits for its file to move to a host; the SDK gives the whole hello 20 s. */
 const MOVE_WAIT_MS = 10_000;
 
+const LOST = "No answer came, so this may be done all the same. Look before you try again.";
+
 /**
  * What an app hears of an error of the shell's: its code, and its message, but the bridge's own words where the shell's may
- * name one of the person's hosts: one that doesn't answer, or a request that failed (Chrome says to where).
+ * name one of the person's hosts: one that doesn't answer, or a request that failed (Chrome says to where). A change whose
+ * answer was lost may be in: "unsure" says so in words made for the app (calls.ts), and any other code gets the bridge's.
  */
 export function told(e: unknown): { error: string; message: string } {
   const error = (e as { code?: string })?.code ?? "error";
+  if (e instanceof CloudError && e.lost && error !== "unsure") return { error, message: LOST };
   if (error === "unreachable" || error === "no-host" || error === "no-answer" || outage(e)) return { error, message: NO_ANSWER };
   if (e instanceof TypeError) return { error, message: "Alto couldn't do that. Try again in a moment." };
   return { error, message: e instanceof Error ? e.message : String(e) };
