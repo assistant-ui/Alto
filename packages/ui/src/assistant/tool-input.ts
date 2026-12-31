@@ -1,6 +1,6 @@
 // Holds what a model sends a tool to the tool's schema, which nothing between the two does.
 
-/** What of `sent` its schema refuses with `additionalProperties: false`, in toolport's words, which hold it over MCP. No app's tool here has a schema of choices or references. */
+/** What of `sent` its schema refuses with `additionalProperties: false`, in toolport's words, which hold it over MCP. No app's tool here has oneOf, anyOf, allOf or $ref in its schema. */
 function unknownIn(schema: any, sent: unknown, at = ""): string[] {
   if (Array.isArray(sent)) return sent.flatMap((one, i) => unknownIn(schema?.items, one, `${at}[${i}]`));
   if (typeof sent !== "object" || !sent || !schema) return [];
