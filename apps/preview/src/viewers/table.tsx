@@ -9,7 +9,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { flushSync } from "react-dom";
 import { extensionOf } from "alto-ui/file-kinds";
 import { encodingOf, wordsOf } from "alto-ui/file-text";
-import { decimalSignOf } from "../../../shared/decimal-sign";
+import { decimalSignOf, decimalSignsOf } from "../../../shared/decimal-sign";
 import { separatorOf } from "../../../shared/separator";
 import { NotUtf8, Tools, useWhole, type ViewerProps } from "../viewer";
 
@@ -59,8 +59,13 @@ export function parse(text: string, by: string): string[][] {
 const numberOf = (cell: string) => (/^\s*[-+]?[$€£]?[\d,]*\.?\d+(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£,%\s]/g, "")) : undefined);
 /** The same where the comma is the decimal point, as in 1.234,56. */
 const commaNumberOf = (cell: string) => (/^\s*[-+]?[$€£]?(\d*|[1-9]\d{0,2}(\.\d{3})+)(,\d+)?(?<=\d)(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£.%\s]/g, "").replace(",", ".")) : undefined);
-/** How a column's numbers read. Where they could be either, as 1,500, its commas are decimal points only if `settled` says so. */
-const readerOf = (cells: string[], settled = false) => ((decimalSignOf(cells, numberOf, commaNumberOf) ?? (settled && ",")) === "," ? commaNumberOf : numberOf);
+/** In a column with both signs, 4,50 and 1.500 are words: neither sign is the one. */
+const eitherNumberOf = (cell: string) => {
+  const comma = commaNumberOf(cell);
+  return comma === undefined || comma === numberOf(cell) ? numberOf(cell) : undefined;
+};
+/** How a column's numbers read, by its decimal sign. Without one, only a column of decimal commas has them. */
+const readerOf = (cells: string[], sign = decimalSignOf(cells, numberOf, commaNumberOf) === "," ? "," : ".") => (sign === "," ? commaNumberOf : sign === "both" ? eitherNumberOf : numberOf);
 /** Every cell under a name, in the rows' order. */
 const columnOf = (rows: string[][], i: number) => rows.map((r) => r[i] ?? "");
 const words = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -82,8 +87,8 @@ export default function Table(props: ViewerProps) {
   const tsv = extensionOf(name) === "tsv";
   const [rows, setRows] = useState<string[][]>();
   const [clean, setClean] = useState(true);
-  /** One column of a file parted by semicolons settles for all of them that its commas are decimal points. */
-  const [settled, setSettled] = useState(false);
+  /** The columns' decimal signs in a file parted by semicolons. */
+  const [signs, setSigns] = useState<ReturnType<typeof decimalSignsOf>>([]);
   const [sort, setSort] = useState<{ column: number; down: boolean }>();
   const [picked, setPicked] = useState<{ row: string[]; column: number }>();
   const scroller = useRef<HTMLDivElement>(null);
@@ -101,7 +106,7 @@ export default function Table(props: ViewerProps) {
       const by = tsv ? "\t" : separatorOf(text);
       const all = parse(text, by);
       if (!all.length) return tell.current.onFail("This table is empty.");
-      setSettled(by === ";" && all[0]!.some((_, i) => readerOf(columnOf(all.slice(1), i)) === commaNumberOf));
+      setSigns(by === ";" ? decimalSignsOf(all, numberOf, commaNumberOf) : []);
       setRows(all);
       setClean(clean);
       tell.current.onReady();
@@ -135,17 +140,17 @@ export default function Table(props: ViewerProps) {
       }
     return Array.from({ length: wide + late.length }, (_, i) => {
       const cells = late[i - wide] ?? columnOf(sample, i);
-      const read = readerOf(cells, settled);
+      const read = readerOf(cells, signs[i]);
       const letters = Math.max(lettersOf(rows[0]![i] ?? "") + 3, ...cells.map(lettersOf));
       return { name: rows[0]![i] ?? "", width: Math.min(320, Math.max(72, Math.round(letters * 7.2) + 24)), number: cells.some(Boolean) && cells.every((c) => !c || read(c) !== undefined) };
     });
-  }, [rows, settled]);
+  }, [rows, signs]);
   const body = useMemo(() => {
     const all = rows?.slice(1) ?? [];
     if (!sort) return all;
-    const read = readerOf(columnOf(all, sort.column), settled);
+    const read = readerOf(columnOf(all, sort.column), signs[sort.column]);
     return all.sort((a, b) => order(a[sort.column] ?? "", b[sort.column] ?? "", sort.down, read));
-  }, [rows, settled, sort]);
+  }, [rows, signs, sort]);
 
   const from = Math.max(0, Math.floor(view.top / ROW) - 10);
   const to = Math.min(body.length, Math.ceil((view.top + view.height) / ROW) + 10);
