@@ -3,8 +3,8 @@
 //
 //   tracelake login <link>                the Tracelake file to import into (its address, as its page shows it), signed in
 //   tracelake import [--since <14d|date>] [--agent claude-code|antigravity-cli] [--machine <name>]
-//                                         every session's new bytes; prints what it sent. The machine name is the
-//                                         first import's hostname, kept: under a new one all is sent again
+//                                         every session's new bytes; prints what it sent. A file's machine name is
+//                                         kept from its first import: under a new one all is sent again
 //
 // It finds the agents' stores (Claude Code: $CLAUDE_CONFIG_DIR/projects or ~/.claude/projects; Antigravity CLI:
 // ~/.gemini/antigravity-cli), groups their files into sessions as @assistant-ui/trajectory's converters do, newest activity first
@@ -51,11 +51,14 @@ const USAGE = `usage:
   tracelake import [options]  send this machine's new session data, newest first
     --since <14d|12h|date>    only sessions active since then
     --agent <name>            claude-code or antigravity-cli (default: both)
-    --machine <name>          import under this machine name (default: the hostname at the first import)`;
+    --machine <name>          import under this machine name (default: the one kept from an earlier import, else the hostname)`;
 
-/** The file tracelake imports into, as login keeps it, and `machine`, the name its imports go under. */
+/**
+ * The file tracelake imports into, as login keeps it, and the names imports go under: each file's in `machines` ("" once
+ * it refused one), and in `machine` the first kept here, for a file with none (a renamed or moved file has none).
+ */
 const configFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "tracelake", "config.json");
-type Config = { file?: unknown; grant?: unknown; machine?: unknown };
+type Config = { file?: unknown; grant?: unknown; machine?: unknown; machines?: Record<string, unknown> };
 const readConfig = () => readJson<Config | null>(configFile(), {}) ?? {};
 
 function die(message: string, code = 1): never {
@@ -107,7 +110,7 @@ async function login(raw: string) {
   }
   const remote = remoteAt(found.url);
   await signingIn(signInAt(found.url), () => remote.held(machineName())).catch((error: unknown) => die(`That file didn't answer as a Tracelake: ${error instanceof Error ? error.message : String(error)}`));
-  writeJson(configFile(), { file: found.url, machine: readConfig().machine });
+  writeJson(configFile(), { ...readConfig(), file: found.url, grant: undefined });
   const user = await (await auth(found.url)).whoami();
   say(`Signed in${user ? ` as ${userName(user)}` : ""}: tracelake imports into ${found.url}.`);
 }
@@ -129,26 +132,28 @@ async function loginToFile(address: string, say: (line: string) => void) {
     }
   }
   await remote.held(machineName()).catch((error: unknown) => die(`That file didn't answer as a Tracelake: ${error instanceof Error ? error.message : String(error)}`));
-  writeJson(configFile(), { file: resource, grant: "file", machine: readConfig().machine });
+  writeJson(configFile(), { ...readConfig(), file: resource, grant: "file" });
   say(`Signed in to this file only: tracelake imports into ${address}. Run: tracelake import`);
 }
 
 const machineName = () => hostname().split(".")[0]!.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 64) || "machine";
 
-/** Keeps (or forgets) the machine name, in the config as it is now: a login may have changed it since this run read it. */
-function keepMachine(machine?: string) {
+/** Keeps `file`'s name ("": refused) and `machine`, in the config as it is now: a login may have changed it since this run read it. */
+function keepMachine(file: string, name: string, machine: unknown) {
   try {
-    writeJson(configFile(), { ...readConfig(), machine });
+    const config = readConfig();
+    writeJson(configFile(), { ...config, machine, machines: { ...config.machines, [file]: name } });
   } catch {
     // A config that can't be written: the hostname again next time.
   }
 }
 
 async function run(flags: Record<string, string>) {
-  const { file, grant, machine: saved } = readConfig();
+  const { file, grant, machine: first, machines } = readConfig();
   if (typeof file !== "string" || !file) die("tracelake needs the file to import into first: tracelake login <its address> (Tracelake's page shows the command).");
   const own = grant === "file";
   const again = own ? file.replace(/\/api$/, "") : file;
+  const saved = machines?.[file] ?? first;
   const kept = typeof saved === "string" && saved;
   // A --machine, even an empty one, is for this run only: the saved name stays as it is.
   const given = flags.machine !== undefined;
@@ -164,10 +169,10 @@ async function run(flags: Record<string, string>) {
   let report: Report;
   try {
     // Kept before anything is sent, so a run that stops partway resumes under the same name.
-    report = await importAll(remote, local, { machine, ...(flags.since && { since: sinceOf(flags.since) }), say, wholes, sending: () => given || kept || keepMachine(machine) });
+    report = await importAll(remote, local, { machine, ...(flags.since && { since: sinceOf(flags.since) }), say, wholes, sending: () => given || kept || keepMachine(file, machine, first || machine) });
   } catch (error) {
     keepWholes(place, wholes);
-    if (error instanceof NameRefused && !given) keepMachine();
+    if (error instanceof NameRefused && !given) keepMachine(file, "", first);
     if (error instanceof SignedOut || error instanceof FileSignedOut) die(signInFirst(again));
     die(`Import stopped (run it again to resume): ${error instanceof Error ? error.message : String(error)}`);
   }
