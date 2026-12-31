@@ -254,14 +254,22 @@ export async function newFolder(host: string, parent: string) {
   if (name) await run(() => alto.files.folders.create(host, name, parent), "Couldn't make the folder");
 }
 
-/** The files on their way back from Trash, whose rows still show: another press meanwhile is the same one's. */
+/** The files on their way back from Trash: another press meanwhile is the same one's. */
 const restoring = new Set<string>();
 export async function putBack(t: TrashedFile) {
   if (restoring.has(t.key)) return;
   restoring.add(t.key);
-  await run(() => alto.files.restore(t.key), `Couldn't put ${t.title} back`);
+  await run(async () => {
+    try {
+      await alto.files.restore(t.key);
+      // The row goes now, and a Trash read begun before this, which may still list it, doesn't show.
+      trashReads++;
+      trash = trash.filter((x) => x.key !== t.key);
+    } finally {
+      restoring.delete(t.key);
+    }
+  }, `Couldn't put ${t.title} back`);
   await loadTrash();
-  restoring.delete(t.key);
 }
 
 export async function emptyTrash() {
