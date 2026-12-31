@@ -6,6 +6,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
+## Unreleased
+
+- A page with a part of `min-height: 100vh` whose contents come and go grows its frame half as much. It still grows a
+  little at each change: let the body fit its contents.
+
 ## 0.0.18
 
 What changes:
