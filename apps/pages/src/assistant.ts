@@ -27,7 +27,7 @@ const AROUND = 80;
 class PageAssistant extends Assistant {
   desk!: Desk;
   protected job(turn: Turn, did: (part: Part) => void): Job {
-    return { system: SYSTEM + (this.desk.canEdit ? EDITS : READS), input: inputOf(this.desk, turn), tools: toolsOf(() => this.desk, did, this.may, () => turn.id) };
+    return { system: SYSTEM + (this.desk.canEdit ? EDITS : READS), input: inputOf(this.desk, turn), tools: toolsOf(() => this.desk, did, this.may) };
   }
 }
 
@@ -248,8 +248,8 @@ function changeOf(edit: Edit, before: Page): Change {
 /** Whether a reading names something: only that is in its answer then, not the whole page. */
 export const isPart = ({ ids, files, comments }: { ids?: unknown; files?: unknown; comments?: unknown }): boolean => Array.isArray(ids) || Array.isArray(files) || comments === true;
 
-/** The page's tools for the model: who can't change the page gets none that does. `did` hears what each one did. `may`: the person's word on a change; without it Alto has that. `turn`: the answer that calls. */
-export function toolsOf(desk: () => Desk, did: (part: Part) => void, may?: (change: Change) => Promise<May>, turn?: () => string): OwnTool[] {
+/** The page's tools for the model: who can't change the page gets none that does. `did` hears what each one did. `may`: the person's word on a change; without it Alto has that. */
+export function toolsOf(desk: () => Desk, did: (part: Part) => void, may?: (change: Change) => Promise<May>): OwnTool[] {
   const tool = tooling(did, "Ask for less: read takes the blocks (ids) and files (files) to give, and leaves the comments out with comments: false.", may);
   const read = tool({
     name: "read",
@@ -294,8 +294,7 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, may?: (chan
     description: EDIT.description,
     inputSchema: EDIT.parameters,
     change: (input: unknown) => changeIn(input, pageOf(desk())),
-    act: async (input: unknown, seen) => {
-      const answer = turn?.();
+    act: async (input: unknown, seen, turn) => {
       await desk().editor?.composed();
       const { editor, canEdit } = desk();
       const before = pageOf(desk());
@@ -305,7 +304,7 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, may?: (chan
         // The person may have written there since it read.
         const unread = unreadIn(before, edit, input);
         if (unread.length) throw new Error(notDone(...unread));
-        editor.edit(edit, before, seen, answer);
+        editor.edit(edit, before, seen, turn);
         const after = Object.fromEntries(editor.held.map((b) => [b.id, b]));
         return { said: saidOf(edit, before), answer: { blocks: editor.held.length, ...missingIn(before.blocks, edit), ...revsOf({ blocks: after, files: { ...before.files, ...edit.files } as Record<string, string> }, { put: edit.put, files: Object.fromEntries(Object.entries(edit.files ?? {}).filter(([, text]) => text !== null)) }) } };
       } catch (e) {

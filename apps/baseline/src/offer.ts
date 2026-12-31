@@ -3,7 +3,6 @@
 // words go bit by bit, and Undo on the page takes the last answer back. It can't remove one: that is gone for everyone, so it stays the person's.
 import { alto } from "@alto-os/sdk";
 import { offering } from "alto-ui/gone";
-import type { OfferedTool } from "../../../packages/sdk/src/experimental-assistant";
 import { Readings, toolsOf, type Desk, type NotesAssistant } from "./assistant";
 
 /** The most of the notes that one answer has, in characters: from the top of the wall. */
@@ -18,8 +17,6 @@ const WRITES: Readonly<Record<string, { name: string; description: string }>> = 
 export function offerNotes(desk: () => Desk, canEdit: boolean, onChanged: NonNullable<NotesAssistant["onChanged"]>): () => void {
   const readings = new Readings();
   const offered = offering();
-  // Calls run one at a time.
-  let turn = "";
   return alto.experimental.assistant.offer({
     starters: canEdit ? ["What should I do first?", "Sum up my notes", "Write a packing list for a weekend"] : ["What should happen first?", "Sum up these notes"],
     tools: [
@@ -35,12 +32,7 @@ export function offerNotes(desk: () => Desk, canEdit: boolean, onChanged: NonNul
           return { notes: shown.map(({ id, text, picture }) => ({ id, text, rev: readings.give(id, text), ...(picture !== undefined && { picture: true }) })), ...(shown.length < notes.length && { left: `${notes.length - shown.length} more didn't fit here.` }), ...(!canEdit && { note: "The person can read these and not change them." }) };
         },
       },
-      ...(canEdit
-        ? toolsOf(desk, readings, () => {}, undefined, (wrote, read) => onChanged({ ...wrote, turn }, read)).map((tool): OfferedTool => {
-            const own = offered(tool);
-            return { ...WRITES[tool.name]!, writes: "words", ...own, execute: (input, how) => ((turn = how.turn), own.execute(input, how)) };
-          })
-        : []),
+      ...(canEdit ? toolsOf(desk, readings, () => {}, undefined, onChanged).map((tool) => ({ ...WRITES[tool.name]!, writes: "words" as const, ...offered(tool) })) : []),
     ],
   });
 }

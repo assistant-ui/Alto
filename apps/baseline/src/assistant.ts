@@ -61,7 +61,7 @@ export class NotesAssistant extends Assistant {
   /** It added a note, or changed one: the page marks it (alto-ui/flag), or where the person `read` all it says now, before they approved it, marks it no more. */
   onChanged?: (wrote: Wrote, read: boolean) => void;
 
-  protected job({ id: turn, words }: Turn, did: (part: Part) => void): Job {
+  protected job({ words }: Turn, did: (part: Part) => void): Job {
     const readings = new Readings();
     const seen = new Map<number, string>();
     const pictured = new Set(this.desk.notes.flatMap((note) => (note.picture ? note.id : [])));
@@ -77,7 +77,7 @@ export class NotesAssistant extends Assistant {
       ]
         .filter(Boolean)
         .join("\n\n"),
-      tools: this.desk.commands ? toolsOf(() => this.desk, readings, did, this.may, (wrote, read) => this.onChanged?.({ ...wrote, turn }, read)) : [],
+      tools: this.desk.commands ? toolsOf(() => this.desk, readings, did, this.may, (...made) => this.onChanged?.(...made)) : [],
     };
   }
 }
@@ -86,7 +86,7 @@ export class NotesAssistant extends Assistant {
  * What changes the notes `desk` has, for its own assistant and for Alto's (offer.ts). `readings`: what each note said
  * as the model read it. Its change begins there, so what somebody else writes meanwhile stays.
  */
-export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) => void, may?: Assistant["may"], onChanged?: (wrote: Omit<Wrote, "turn">, read: boolean) => void): OwnTool[] {
+export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) => void, may?: Assistant["may"], onChanged?: NotesAssistant["onChanged"]): OwnTool[] {
   const tool = tooling(did, "Send less.", may);
   const commands = () => {
     const { commands } = desk();
@@ -100,11 +100,11 @@ export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) 
       description: "Adds a note, for everyone on the file. Answers its id and rev.",
       inputSchema: { type: "object", properties: { text }, required: ["text"], additionalProperties: false },
       change: ({ text }: { text: string }) => ({ title: "Add a note", lines: [{ now: text }] }),
-      act: async (sent: { text: string }, read) => {
+      act: async (sent: { text: string }, read, turn) => {
         // Known as the file keeps it, trimmed: a space more would pass for one somebody else took out.
         const text = sent.text.trim();
         const { id } = await commands().add(text, null, null, true);
-        onChanged?.({ id, to: text }, read);
+        onChanged?.({ id, turn, to: text }, read);
         return { said: "Added a note", answer: { id, rev: readings.give(id, text) } };
       },
     }),
@@ -119,12 +119,12 @@ export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) 
         const was = desk().notes.find((note) => note.id === id)?.text;
         return { title: "Change a note", lines: [{ was, now: text }], loses: losing(was, text) };
       },
-      act: async ({ id, rev, text: sent }: { id: number; rev: string; text: string }, read) => {
+      act: async ({ id, rev, text: sent }: { id: number; rev: string; text: string }, read, turn) => {
         const text = sent.trim();
         const from = readings.of(id, rev);
         // A file still served by a build from before it answered with these says neither.
         const { was = from, now = text } = await commands().change(id, text, from);
-        onChanged?.({ id, from: was, to: now }, read);
+        onChanged?.({ id, turn, from: was, to: now }, read);
         return { said: "Changed a note", answer: { id, rev: readings.give(id, text) } };
       },
     }),

@@ -59,7 +59,7 @@ type State = {
 };
 
 /** What a message is asked with. `input`: what goes with its words, the words in it. `pictures`: what the app shows with it as it is now, as data: addresses; they go along with this message alone. */
-export type Job = { system: string; input: string; pictures?: { name: string; data: string }[]; tools: LanguageModelTool[] };
+export type Job = { system: string; input: string; pictures?: { name: string; data: string }[]; tools: OwnTool[] };
 
 /** What the model writes at once at most, in tokens, and how many times in a row it may use its tools. */
 const TOKENS = 16_000;
@@ -323,7 +323,7 @@ export abstract class Assistant {
         said: saidIn(before),
         input: contentOf(input, [...pictures.map((one): Given => ({ type: "image", ...one })), ...(turn.files ?? [])]),
         signal,
-        tools,
+        tools: tools.map((tool) => ({ ...tool, execute: (input: unknown) => tool.execute(input, { turn: id }) })),
         onText: (delta) => {
           const last = parts().at(-1);
           if (last && "text" in last) this.#change(id, { parts: [...parts().slice(0, -1), { text: last.text + delta }] });
@@ -463,20 +463,20 @@ function saidIn(turns: readonly Turn[]): LanguageModelMessage[] {
   return messages.reverse().flat();
 }
 
-/** A tool of an app's own, with what it says of a change before it makes it. */
-export type OwnTool = LanguageModelTool & { change?: (input: any) => Change | undefined };
+/** A tool of an app's own, with what it says of a change before it makes it. `turn`: the answer that calls it. */
+export type OwnTool = Omit<LanguageModelTool, "execute"> & { execute(input: any, how?: { turn: string }): unknown; change?: (input: any) => Change | undefined };
 /**
- * Makes a tool of `act`, which says what it did and answers the model (`seen`: the person read this change before it, and approved it). Whatever that is, no more of it than WHOLE goes. `less`: how to ask for less.
+ * Makes a tool of `act`, which says what it did and answers the model (`seen`: the person read this change before it, and approved it; `turn`: the answer it is for). Whatever that is, no more of it than WHOLE goes. `less`: how to ask for less.
  * A call its schema refuses is stopped before anything else.
  * One that changes something says what with `change`, before it does: with the assistant's `may` it then waits for the
  * person where they want to be asked. With nothing said, `act` goes ahead, as where it will refuse the input itself.
  */
 export const tooling =
   (did: (part: Part) => void, less: string, may?: (change: Change) => Promise<May>) =>
-  ({ act, change, ...about }: Omit<LanguageModelTool, "execute"> & { act: (input: any, seen: boolean) => Did | Promise<Did>; change?: (input: any) => Change | undefined }): OwnTool => ({
+  ({ act, change, ...about }: Omit<LanguageModelTool, "execute"> & { act: (input: any, seen: boolean, turn: string) => Did | Promise<Did>; change?: (input: any) => Change | undefined }): OwnTool => ({
     ...about,
     ...(change && { change }),
-    execute: async (input: unknown) => {
+    execute: async (input: unknown, how) => {
       const wrong = misfit(about.inputSchema, input);
       if (wrong) throw new Error(wrong);
       const asked = may && change?.(input);
@@ -485,7 +485,7 @@ export const tooling =
         did({ did: `Not approved: ${asked.title[0]!.toLowerCase()}${asked.title.slice(1)}`, failed: true });
         throw new Error("The person didn't approve this change, so it wasn't made. Don't try it again, or another way: say so in a sentence, and ask what they want instead.");
       }
-      const { said, answer, changed = !!change } = await act(input, word === "seen");
+      const { said, answer, changed = !!change } = await act(input, word === "seen", how?.turn ?? "");
       const size = JSON.stringify(answer).length;
       if (size > WHOLE) throw new Error(`That is ${size.toLocaleString("en-US")} characters, and one answer has ${WHOLE.toLocaleString("en-US")} at most. ${less}`);
       did({ did: said, ...(changed && { changed: true }) });
