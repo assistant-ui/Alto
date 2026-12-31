@@ -2,6 +2,7 @@
 // never an app's. Off, or on a cloud from before it, there is none of it to see.
 
 import { shareCall } from "../../runtime/live-workers/sharing";
+import { everyWindow } from "../../platform/browser/every-window";
 import { limited } from "../../platform/cloud/answer-limit";
 import { fileName } from "../../../../../packages/protocol/src/shown-name";
 import type { Role } from "../../../../../packages/protocol/src/live-workers";
@@ -84,12 +85,12 @@ export async function lookHandOver(f: Pick<OwnedFile, "app" | "file">): Promise<
 }
 
 /** Something was pressed of a hand-over, whatever was heard of it and however late: Home reads again what this person is asked. */
-export const HAND_OVER_PRESSED = "alto:hand-over-pressed";
+export const handOverPressed = everyWindow("hand-over-pressed");
 const press = <T,>(f: Pick<OwnedFile, "app" | "file">, body: object): Promise<T> =>
   soon<T>("change", "/hand-overs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, app: f.app, file: f.file }) }, () => {
     // Whose it is may have changed: the next listing says.
     dropCloudTreeCache();
-    window.dispatchEvent(new Event(HAND_OVER_PRESSED));
+    handOverPressed.tell();
   });
 export const askHandOver = (f: OwnedFile, to: string) => press<{ id: string; expiresAt: number }>(f, { op: "ask", to });
 export const takeBackHandOver = (f: OwnedFile, id: string) => press<{ ok: true }>(f, { op: "back", id });

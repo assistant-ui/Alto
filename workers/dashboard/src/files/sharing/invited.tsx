@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { useArmed } from "../../components/use-armed";
-import { answerInvite, INVITE_ANSWERED, invites, type Invite } from "./invitations";
+import { answerInvite, inviteAnswered, invites, type Invite } from "./invitations";
 import { dropLiveWorkersCache } from "../../runtime/live-workers/cache";
 import { ghostButton } from "../../components/button";
 import { LeftDialog, TakeOverDialog, useHandOverAsks } from "./hand-over-dialogs";
@@ -57,10 +57,10 @@ export function Invited({ account, onAccept }: { account: string; onAccept: () =
     // Back on this window, from the notice that says one came, say, or back online.
     window.addEventListener("focus", read);
     window.addEventListener("online", read);
-    window.addEventListener(INVITE_ANSWERED, read);
+    const off = inviteAnswered.on(read);
     return () => {
       live = false;
-      window.removeEventListener(INVITE_ANSWERED, read);
+      off();
       window.removeEventListener("focus", read);
       window.removeEventListener("online", read);
     };
