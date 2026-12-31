@@ -41,27 +41,29 @@ const goneIn = (lines: Change["lines"] = []): number =>
  * says of its changes. All of one offer by the same `offered`, as an answer's small losses add up over them.
  */
 export function offering(): (tool: OwnTool) => Pick<OfferedTool, "inputSchema" | "execute" | "loses"> {
-  /** The words an answer took away since the person was asked, and with the call that is being made. */
-  let gone = { turn: "", words: 0, after: 0 };
+  /** The words an answer took away since the person was asked. */
+  let gone = { turn: "", words: 0 };
+  /** What it is once a call was made, by the call's input: one that fails, or that the person says no to, leaves nothing. */
+  const after = new WeakMap<object, typeof gone>();
   return ({ inputSchema, execute, change }) => ({
     inputSchema: inputSchema as Record<string, unknown>,
     ...(change && {
       loses(input, { turn }) {
-        if (gone.turn !== turn) gone = { turn, words: 0, after: 0 };
+        if (gone.turn !== turn) gone = { turn, words: 0 };
         // What its schema refuses isn't asked about.
-        const made = misfit(inputSchema, input) ? undefined : change(input);
+        const made = misfit(inputSchema, input) || typeof input !== "object" || !input ? undefined : change(input);
         if (!made) return undefined;
         const { title, lines, loses } = made;
         const words = gone.words + goneIn(lines);
         const many = words > MOST;
         // Asked, it counts from there again.
-        gone.after = loses || many ? 0 : words;
+        after.set(input, { turn, words: loses || many ? 0 : words });
         return loses ? { title, lines } : many ? { title: `${title}. That makes ${words} words taken away bit by bit`, lines } : undefined;
       },
     }),
     async execute(input) {
       const answer = await execute(input as never);
-      gone.words = gone.after;
+      gone = after.get(input) ?? gone;
       return answer;
     },
   });
