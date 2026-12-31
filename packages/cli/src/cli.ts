@@ -1972,6 +1972,8 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
   const open = task.steps.filter((s) => s.state !== "closed");
   const settled = await settledSteps(open);
   const path = task.project && doc.projects.some((p) => p.id === task.project) ? projectPath(doc, task.project).split("/") : [];
+  // Its own category by name: ids are each board's. With none, the other board takes its project's there.
+  const category = task.category && (doc.settings.lanes?.find((l) => l.id === task.category)?.name ?? "Other");
   const keep: string[] = [];
   let copied = 0;
   // What the other board has taken: the messages by id, the log up to its last seq (`task.depart` `accepted`).
@@ -2019,6 +2021,7 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
       task,
       ...(Object.keys(reads).length && { reads }),
       ...(path.length && { project: path }),
+      ...(category && { category }),
       ...(settled.size && { settled: [...settled].map(([step, why]) => ({ step, why: why.slice(0, 1000) })) }),
     });
     for (const m of messages) sent.messages.add(m.id);
