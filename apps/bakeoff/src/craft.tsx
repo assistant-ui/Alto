@@ -5,6 +5,7 @@
 import type { LiveWorker } from "@alto-os/sdk";
 import { Button, Input, PANEL, cn } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { formatSize } from "alto-ui/files";
 import { AppWindow, Check, ChevronRight, CircleCheck, CircleX, ImageOff, LoaderCircle, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -180,7 +181,7 @@ function CardBox({ card, answer }: { card: Card; answer?: (answer: Answer) => Pr
           )}
         </>
       )}
-      {problem && !said && <p role="alert" className="text-meta text-destructive">{problem}</p>}
+      {problem && !said && <ErrorLine className="text-meta">{problem}</ErrorLine>}
     </div>
   );
 }

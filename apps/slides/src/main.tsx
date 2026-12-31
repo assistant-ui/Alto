@@ -6,6 +6,7 @@ import "./styles.css";
 import type { LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AppName } from "alto-ui/app-name";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { Button } from "alto-ui";
 import { Offline, useCanWrite, Waiting } from "alto-ui/live";
 import { Unsaved } from "alto-ui/unsaved";
@@ -148,7 +149,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
         {header}
         {unsaved}
         <Offline connection={connection} unsaved={canEdit} className="px-gutter pt-2" />
-        {ed.problem && <p role="alert" className="px-gutter pt-2 text-meta text-destructive">{ed.problem}</p>}
+        {ed.problem && <ErrorLine className="px-gutter pt-2 text-meta">{ed.problem}</ErrorLine>}
         {notice}
         {agentNotice}
         <main className="grid min-h-0 flex-1 grid-rows-[auto_1fr] gap-3 p-gutter md:grid-cols-2 md:grid-rows-1">
@@ -185,7 +186,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
       </div>
       <main className="mx-auto max-w-6xl px-gutter pb-8">
         <Offline connection={connection} unsaved={canEdit} className="pt-3" />
-        {ed.problem && <p role="alert" className="pt-3 text-meta text-destructive">{ed.problem}</p>}
+        {ed.problem && <ErrorLine className="pt-3 text-meta">{ed.problem}</ErrorLine>}
         {ed.slides.length ? (
           <ol ref={thumbnails} className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-4 gap-y-5 py-4">
             {ed.slides.map((slide, i) => (

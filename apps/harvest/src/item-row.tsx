@@ -2,6 +2,7 @@ import { otherYear } from "alto-ui/by-day";
 import { escapes } from "alto-ui/keys";
 import { tooLong } from "alto-ui/too-long";
 import { Button, cn, Input } from "alto-ui";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { Facts, Item, Mark, State, Step } from "../backend/src/model";
 import { LINK_CHARS, NOTE_CHARS, noteLength } from "../shared/limits";
@@ -231,7 +232,7 @@ export function ItemRow({
               Back to New
             </Button>
           )}
-          {error !== undefined && <span role="alert" className="ml-2 text-meta text-destructive">{error}</span>}
+          {error !== undefined && <ErrorLine className="ml-2 text-meta">{error}</ErrorLine>}
         </div>
       )}
       {asking && (canEdit || asking.note.trim()) && (

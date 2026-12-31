@@ -1,4 +1,5 @@
 import { AppName } from "alto-ui/app-name";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { keys, MAC } from "alto-ui/kit/tip";
 import { useEffect, useRef, useState } from "react";
 import { selectTool, step } from "../canvas/tools";
@@ -107,9 +108,9 @@ export function Toolbar({ sheet, onSheet, isPhone, saveError }: { sheet: Sheet; 
         ))}
       </nav>
       {saveError && (
-        <span role="alert" className="shrink-0 px-1 text-[11px] text-destructive">
+        <ErrorLine className="shrink-0 px-1 text-[11px]">
           Couldn't save
-        </span>
+        </ErrorLine>
       )}
       {!isPhone && <HistoryButtons />}
       <ZoomMenu />

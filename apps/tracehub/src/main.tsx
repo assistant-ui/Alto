@@ -10,6 +10,7 @@ import { TrajectoryTranscript } from "@assistant-ui/trajectory/react";
 import { Boundary } from "alto-ui/boundary";
 import { otherYear } from "alto-ui/by-day";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -142,7 +143,7 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
       live = false;
     };
   }, [worker, owner, repo]);
-  if (problem) return <p role="alert" className="py-6 text-destructive">{problem}</p>;
+  if (problem) return <ErrorLine className="py-6">{problem}</ErrorLine>;
   if (!traces) return null;
   return (
     <>
@@ -156,7 +157,7 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
           </Button>
         </div>
       )}
-      {deleteProblem && <p role="alert" className="py-2.5 text-destructive">{deleteProblem}</p>}
+      {deleteProblem && <ErrorLine className="py-2.5">{deleteProblem}</ErrorLine>}
       {traces.map((t) => (
         <div key={t.traceId} className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2 border-b px-2 hover:bg-foreground/[0.03]">
           <button className="min-w-0 flex-1 py-2.5 text-left" onClick={() => go(owner, repo, t.traceId)}>
@@ -265,7 +266,7 @@ function Trace({ worker, host, owner, repo, trace }: { worker: LiveWorker; host:
       live = false;
     };
   }, [worker, owner, repo, trace]);
-  if (problem) return <p role="alert" className="mx-auto max-w-3xl px-gutter py-6 text-destructive">{problem}</p>;
+  if (problem) return <ErrorLine className="mx-auto max-w-3xl px-gutter py-6">{problem}</ErrorLine>;
   if (!found) return <p className={`py-10 text-center ${MUTED}`}>Reading the trace…</p>;
   return (
     <div className="mx-auto flex max-w-4xl min-w-0 flex-col px-gutter pt-5">
