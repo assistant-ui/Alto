@@ -137,7 +137,9 @@ export function keepScroll(key: string, box: Element = document.scrollingElement
   let at = [0, 0];
   let soon: ReturnType<typeof setTimeout> | undefined;
   try {
-    to = (JSON.parse(sessionStorage.getItem(name) ?? "null") as [number, number] | null) ?? undefined;
+    const kept: unknown = JSON.parse(sessionStorage.getItem(name) ?? "null");
+    // A build before this one kept a number, the top alone.
+    to = Array.isArray(kept) ? (kept as [number, number]) : typeof kept === "number" ? [0, kept] : undefined;
   } catch {
     // Storage blocked: it opens at its top.
   }
