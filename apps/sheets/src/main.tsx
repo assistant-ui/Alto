@@ -78,7 +78,6 @@ import {
   parseAddr,
   picksRows,
   parseRange,
-  rangeAfter,
   rangeText,
   Refused,
   pickedAfter,
@@ -783,9 +782,9 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       else if (!row) return forget(GONE);
       else headerCell({ r: row.r }, w.shift);
     } else if (w.do === "goto") {
-      // The range as it was named then: its rows where they are now, if they are still together.
-      const since = movesSince(moves, w.n);
-      if (commit()) selectRange((since && rangeAfter(w.g, since)) ?? w.g);
+      // The range as it was named then: its rows where they are now.
+      const [r1, r2] = pickedAfter(w.g.r1, w.g.r2, movesSince(moves, w.n) ?? []);
+      if (commit()) selectRange({ ...w.g, r1, r2 });
     } else if (w.do === "rows") rowsAt(w.where);
     else if (w.do === "sort") sort(w.descending);
     else if (w.do === "format") format(w.change);
