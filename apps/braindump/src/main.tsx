@@ -161,8 +161,9 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
   }
 
   const long = tooLong(sync.text.length, MAX_CHARS, "save it");
-  // None of it is saved then, so Alto keeps the page.
-  useEffect(() => (long ? alto.onRestart(() => false) : undefined), [!long]);
+  // Text too long is saved nowhere, and what Format is making stops with the page: Alto keeps it.
+  const onlyHere = !!long || busy;
+  useEffect(() => (onlyHere ? alto.onRestart(() => false) : undefined), [onlyHere]);
   const result = leftOf(state?.outputs ?? [], cleared)[0];
 
   return (

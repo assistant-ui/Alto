@@ -299,8 +299,8 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   });
 
   const bringing = useRef(0);
-  // Pictures not on the board yet are lost if the page starts again.
-  useEffect(() => onRestart(() => (bringing.current ? false : undefined)), []);
+  // Pictures not on the board yet are lost if the page starts again, and so is what the AI hasn't drawn.
+  useEffect(() => onRestart(() => (bringing.current || ai.isMaking ? false : undefined)), [ai.isMaking]);
   const bring = (work: Promise<void>) => (bringing.current++, void work.finally(() => bringing.current--));
 
   /** Puts pictures on the board around `at`, each shown no wider than 480. */
