@@ -54,13 +54,15 @@ export function Invited({ account, onAccept }: { account: string; onAccept: () =
         () => {},
       );
     read();
-    // Back on this window, from the notice that says one came, say.
+    // Back on this window, from the notice that says one came, say, or back online.
     window.addEventListener("focus", read);
+    window.addEventListener("online", read);
     window.addEventListener(INVITE_ANSWERED, read);
     return () => {
       live = false;
       window.removeEventListener(INVITE_ANSWERED, read);
       window.removeEventListener("focus", read);
+      window.removeEventListener("online", read);
     };
   }, [account, visit]);
 

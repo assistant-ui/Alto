@@ -413,7 +413,7 @@ export function LeftDialog({ ask, onClose, onAnswered }: { ask: HandOverAsk; onC
 }
 
 /**
- * Home's rows of what this person is asked to take over: read again each time the window is back or one was answered, and on `visit`. The
+ * Home's rows of what this person is asked to take over: read again each time the window or the connection is back or one was answered, and on `visit`. The
  * second takes one out that was answered here; the third notes when an accepted one is theirs.
  */
 export function useHandOverAsks(signedIn: boolean, visit: string): [HandOverAsk[], (a: HandOverAsk) => void, (a: HandOverAsk, due: number) => void] {
@@ -426,10 +426,12 @@ export function useHandOverAsks(signedIn: boolean, visit: string): [HandOverAsk[
     const read = () => void handOvers().then((r) => live && setAsks(r.handOvers.filter((a) => !over.current.has(a.id))), () => {});
     read();
     window.addEventListener("focus", read);
+    window.addEventListener("online", read);
     window.addEventListener(HAND_OVER_PRESSED, read);
     return () => {
       live = false;
       window.removeEventListener("focus", read);
+      window.removeEventListener("online", read);
       window.removeEventListener(HAND_OVER_PRESSED, read);
     };
   }, [signedIn, visit]);
