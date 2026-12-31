@@ -761,7 +761,7 @@ function wrap(Base, name) {
           ? {
               user: who.user,
               roles: IS_ARRAY(who.roles) ? who.roles : [],
-              ...(VIAS.has(who.via) ? { via: who.via } : {}),
+              ...viaOf(who.via),
               ...agentOf(who.agent),
               ...(grant && matches(GRANT_RE, grant) ? { grant } : {}),
             }
@@ -924,7 +924,7 @@ function wrap(Base, name) {
       if (!fn) return freeze({ [NO_METHOD]: "No method " + method + "." });
       return ran(
         await this.#used(run(
-          { user, roles: Array.isArray(roles) ? roles : [], ...(VIAS.has(via) ? { via } : {}), ...agentOf(agent), ...(typeof ticket === "string" && matches(TICKET_RE, ticket) ? { ticket } : {}) },
+          { user, roles: Array.isArray(roles) ? roles : [], ...viaOf(via), ...agentOf(agent), ...(typeof ticket === "string" && matches(TICKET_RE, ticket) ? { ticket } : {}) },
           () => apply(fn, app, Array.isArray(args) ? args : []),
         )),
       );
