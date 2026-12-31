@@ -574,12 +574,9 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
     for (const item of node.getChildren()) {
       if ($isListItemNode(item)) {
         // All rows from one item share its number.
-        let gaveRow = false;
-        apart(item, (runs) => {
-          gaveRow = true;
-          return $row(item, kind, depth, runs, n);
-        }, depth, depth + 1);
-        if (gaveRow) n++;
+        apart(item, (runs) => $row(item, kind, depth, runs, n), depth, depth + 1);
+        // An item that holds only lists has no number: it is how Lexical sets rows in.
+        if (item.isEmpty() || !item.getChildren().every($isListNode)) n++;
       } else stand(item, depth);
     }
   };
