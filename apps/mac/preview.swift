@@ -38,28 +38,37 @@ struct Desktop: NSViewRepresentable {
 final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
   func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
     guard let url = action.request.url else { return .cancel }
-    if let target = action.targetFrame, !target.isMainFrame { return .allow }
-    if action.shouldPerformDownload { return .download }
-    if action.sourceFrame.isMainFrame {
-      if action.targetFrame != nil, Origin.owns(url) { return .allow }
-      if url.scheme == "x-safari-https", let page = URL(string: String(url.absoluteString.dropFirst("x-safari-".count))),
-        Origin.owns(page), page.path() == "/api/auth/handoff/open" {
-        NSWorkspace.shared.open(page)
-        return .cancel
-      }
-    }
-    if action.targetFrame == nil || action.navigationType == .linkActivated, ["http", "https"].contains(url.scheme) {
-      if Origin.opens(url) { web.load(URLRequest(url: url)) }
-      else { NSWorkspace.shared.open(url) }
+    switch Origin.way(of: action, to: url) {
+    case .download: return .download
+    case .allow, .load: return .allow
+    case .link: follow(url, in: web)
+    case .outside:
+      if let page = Origin.signIn(url) { NSWorkspace.shared.open(page) }
+      else if action.navigationType == .linkActivated { openOutside(url) }
     }
     return .cancel
   }
 
+  func webView(_ web: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+    if let url = action.request.url { follow(url, in: web) }
+    return nil
+  }
+
+  private func follow(_ url: URL, in web: WKWebView) {
+    switch Origin.link(url) {
+    case .load: web.load(URLRequest(url: url))
+    case .outside: openOutside(url)
+    case .refuse: break
+    }
+  }
+
+  private func openOutside(_ url: URL) {
+    if ["http", "https"].contains(url.scheme) { NSWorkspace.shared.open(url) }
+  }
+
   func webView(_ web: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
-    guard response.isForMainFrame else { return .allow }
-    guard let url = response.response.url, Origin.owns(url) else { return .cancel }
-    let attachment = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
-    return attachment?.lowercased().hasPrefix("attachment") == true || !response.canShowMIMEType ? .download : .allow
+    if response.isForMainFrame { guard let url = response.response.url, Origin.owns(url) else { return .cancel } }
+    return Origin.saves(response) ? .download : .allow
   }
 
   func webView(_ web: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
