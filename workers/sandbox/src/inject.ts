@@ -674,6 +674,42 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     if (document.readyState === "complete") loaded();
     else window.addEventListener("load", loaded, { once: true });
   });
+  // An estimate of the page's height with what scrolls in it, in CSS pixels, for the shell's print styles. Said ahead: a
+  // browser can lay the shell out for paper before a page asked at `beforeprint` has answered. Counted: the document,
+  // <main>, what holds it, and a text box in <main> more than half the window high. Shorter lines take more room, so
+  // <main> (else the document) wider than 670px, a width chosen from test prints, is measured narrowed to it, without
+  // its side and end padding, and put back. Measured half a second after the last added or removed node, input or size
+  // change, as narrowing lays the page out again.
+  let measuring: ReturnType<typeof setTimeout> | undefined;
+  const measured = new WeakSet<Element>();
+  const sizes = new ResizeObserver(() => measure());
+  const measure = () => {
+    clearTimeout(measuring);
+    measuring = setTimeout(() => {
+      const main = document.querySelector("main");
+      const boxes = [...(main?.querySelectorAll("textarea") ?? [])].filter((box) => box.clientHeight > innerHeight / 2);
+      for (let el: Element | null = main ?? document.documentElement; el; el = el.parentElement) boxes.push(el as HTMLTextAreaElement);
+      const page = main ?? document.documentElement;
+      const scrolls = () => Math.max(...boxes.map((el) => el.scrollHeight - el.clientHeight));
+      const was = page.style.cssText;
+      // Past the shell's limit already, narrower tells no more.
+      const narrow = page.clientWidth > 670 && scrolls() < 100_000;
+      if (narrow) page.style.cssText += ";transition:none!important;min-width:0!important;max-width:670px!important;padding-inline:0!important";
+      const height = Math.ceil(innerHeight + scrolls() - parseFloat(getComputedStyle(page).paddingBottom));
+      if (narrow) {
+        // First without a transition, or the app's own would start from the narrow page.
+        page.style.cssText = `${was};transition:none!important`;
+        void page.clientWidth;
+        page.style.cssText = was;
+      }
+      post({ type: "alto:page-size", height });
+      for (const el of [document.documentElement, document.body, main, ...(main?.children ?? [])])
+        if (el && !measured.has(el)) sizes.observe((measured.add(el), el));
+    }, 500);
+  };
+  new MutationObserver(measure).observe(document, { childList: true, subtree: true });
+  for (const type of ["input", "resize"]) window.addEventListener(type, measure, { capture: true, passive: true });
+  measure();
   // The service worker found this build gone from its host (tellingGone): the shell moves the app to its newest.
   // Whether this build's cold open streamed short (sw.ts keeps it till a page takes it): asked on load, and when the
   // worker says it just did. The page that takes it reports it, with a fixed code and words, so the count is how many

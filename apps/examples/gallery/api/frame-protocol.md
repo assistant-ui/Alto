@@ -154,6 +154,8 @@ For the shell’s own file previews, `alto:picture` reports the file’s `addres
 
 `alto:set-title` asks the shell to update the title. `alto:badge` shows a count on the running tab. Zero clears it. Resend on a new load.
 
+`alto:page-size` is an estimate of the page’s height with what scrolls in it, as `{ type, height }` in CSS pixels, so the shell can print more than the window shows. Alto’s agent on the page sends it half a second after the last added or removed node, input or size change, and once when it starts. The shell doesn’t use it for Alto’s Sheets and Slides or for a page another app shows. An app has nothing to do.
+
 `alto:keeps-unsent` tells the shell that the app keeps unsent commands on this device for the signed-in person. So far only Alto’s own apps send it. It carries nothing, and the reply is empty. Alto then checks what that app keeps before the person signs out, and asks them first if something would be lost. A shell that doesn’t know the request refuses it; the app keeps its commands all the same.
 
 ### Assistant context

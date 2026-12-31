@@ -67,6 +67,7 @@ import { makeBegun, moveToHost } from "../../files/move-to-host";
 import { signInPage } from "../../account/identity/access";
 import { tellAgreed } from "../backend/cloud";
 import { uploadedBuild } from "../backend/builds";
+import { firstPartyDids } from "../../../app-moves";
 
 /**
  * Whose an app's device key is here (keepKey): the person signed in to Alto, "" on a shell with no one
@@ -86,6 +87,9 @@ const NEEDS_REDIRECT_GESTURE = "A sign-in takes the tab only from the person's c
 const TAP_MS = 2 * 60_000;
 
 const NEEDS_SHARE_GESTURE = SDK_REQUESTS["alto:share-sheet"].needsClick;
+
+/** Alto's Sheets and Slides print as they are on the screen (alto:page-size): their own paper layout isn't built. */
+const PRINTS_AS_SHOWN = new Set(["did:web:alto-os.com:apps:sheets", "did:web:alto-os.com:apps:slides"].flatMap(firstPartyDids));
 
 /**
  * Whether the person just clicked or typed in `iframe`: this page has transient user activation (a click or key press
@@ -834,6 +838,14 @@ export function launch(
         if (embed && typeof height === "number" && Number.isFinite(height)) embed.onSize(Math.round(Math.min(100_000, Math.max(0, height))));
         break;
       }
+      case "alto:page-size": {
+        // An estimate of the page's height: its frame's height on paper (tailwind.css), kept only while higher than the frame.
+        const height = (data as { height?: unknown }).height;
+        if (embed || PRINTS_AS_SHOWN.has(app.bundleId) || typeof height !== "number" || !Number.isFinite(height) || height <= 0) break;
+        if (height > iframe.clientHeight) iframe.style.setProperty("--page-height", `${Math.min(100_000, height)}px`);
+        else iframe.style.removeProperty("--page-height");
+        break;
+      }
       case "alto:keep":
         // What the app's page keeps on this device, kept here too: WebKit keeps the storage of an
         // app's origin, another site than the shell's, only while Safari or the app runs. No reply.
@@ -956,6 +968,7 @@ export function launch(
     onPageLeft: () => {
       // A new document may have sent its first slots before its load event.
       documentId++;
+      iframe.style.removeProperty("--page-height");
       preparing = undefined;
       embeds?.dispose();
       embeds = undefined;
