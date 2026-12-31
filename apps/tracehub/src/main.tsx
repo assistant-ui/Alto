@@ -127,8 +127,13 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
   async function remove(which: TraceListItem | "all") {
     setDeleteProblem(undefined);
     try {
-      await read(worker, `/repos/${owner}/${repo}/traces${which === "all" ? "" : `/${which.traceId}`}`, { method: "DELETE" });
-      setTraces((t) => (which === "all" ? [] : t?.filter((x) => x.traceId !== which.traceId)));
+      if (which === "all") {
+        // Those the question counted. One uploaded since stays, and the list read again shows it.
+        await read(worker, `/repos/${owner}/${repo}/traces`, { method: "DELETE", body: JSON.stringify({ traces: traces?.map((t) => t.traceId) }) });
+        return setTries((n) => n + 1);
+      }
+      await read(worker, `/repos/${owner}/${repo}/traces/${which.traceId}`, { method: "DELETE" });
+      setTraces((t) => t?.filter((x) => x.traceId !== which.traceId));
     } catch (e) {
       setDeleteProblem(errorText(e));
     }

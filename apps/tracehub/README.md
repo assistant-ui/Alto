@@ -15,11 +15,11 @@ reads at the file's address with the hosted API's own routes (`backend/index.ts`
 - **Room:** traces are kept in the file's own storage, which the cloud caps at 256 MB. A full host refuses every
   upload with a 507 that says what to do. Its owner frees room on the page: the home list shows them every repository
   with what its traces take, those they can't read on GitHub too, and a repository's page has Delete on each trace and
-  Delete all (`DELETE /api/repos/<owner>/<repo>/traces[/<id>]`, the owner's alone). A delete takes every session of the
-  trace, whoever uploaded it, and its commit links, and leaves nothing in its place, so the room is free again; its
-  uploader may upload it again. In a repository the owner can't read, they see each trace's id, uploader and date, not
-  its title or sessions. The CLI's retraction is narrower: it replaces only the caller's own sessions, each with a
-  tombstone that keeps its place.
+  Delete all (`DELETE /api/repos/<owner>/<repo>/traces[/<id>]`, the owner's alone), which takes the traces the page
+  listed and leaves one uploaded since. A delete takes every session of the trace, whoever uploaded it, and its commit
+  links, and leaves nothing in its place, so the room is free again; its uploader may upload it again. In a repository
+  the owner can't read, they see each trace's id, uploader and date, not its title or sessions. The CLI's retraction
+  is narrower: it replaces only the caller's own sessions, each with a tombstone that keeps its place.
 - **The CLI:** the app serves the tracehub CLI (`alto.cli`) at
   `https://appos.assistant-ui.workers.dev/apps/tracehub/tracehub.mjs`, and the page shows the line that installs it
   and runs `tracehub setup --host <the file's address>`. `cli/vite.config.ts` builds it into one file from
