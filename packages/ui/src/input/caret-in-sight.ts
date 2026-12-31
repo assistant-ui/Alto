@@ -20,11 +20,14 @@ function caretFoot(el: Element | null): number | undefined {
   const drawn = caret.getBoundingClientRect();
   if (drawn.height) return drawn.bottom;
   const lineOf = (on: Element) => parseFloat(getComputedStyle(on).lineHeight) || 24;
-  // A blank line within a text, which not every browser has a box for: it is the one under the line break before it.
-  if (node instanceof Text && at) {
-    caret.setStart(node, at - 1);
-    const before = caret.getBoundingClientRect();
-    if (before.height) return before.bottom + lineOf(node.parentElement!);
+  // A blank line within a text, which not every browser has a box for: the line break after the caret ends it, and has one.
+  const next = node instanceof Text ? node : node.childNodes[at];
+  if (next instanceof Text) {
+    const from = next === node ? at : 0;
+    caret.setStart(next, from);
+    caret.setEnd(next, Math.min(from + 1, next.length));
+    const after = caret.getBoundingClientRect();
+    if (after.height) return after.bottom;
   }
   // On an empty line the caret has no box of its own: the line has, and Docs' last one goes on to the page's foot.
   for (const on of [node.childNodes[at], node, node.parentElement]) {
