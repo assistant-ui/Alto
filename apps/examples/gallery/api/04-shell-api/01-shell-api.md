@@ -82,7 +82,7 @@ These seven settings belong to one embed. To change them, destroy it and create 
 | --- | --- |
 | `colorScheme` | `ColorSchemePreference`, either `"system"` (default) or a `ColorScheme` of `"light"` or `"dark"` |
 | `data` | Experimental. JSON for [`alto.onData`](../03-app-sdk/01-app-sdk.md#receive-data), at most 64 KB in UTF-8. Each change replaces the whole value without reloading the app. |
-| `onHeight(height)` | Experimental. A page given `data` reports its content height in CSS pixels, once and as it changes. |
+| `onHeight(height)` | Experimental. A page given `data` reports its content height in CSS pixels, once and as it changes. One only as tall as its frame, as with `min-height: 100vh`, reports none. |
 | `services` | `Services`: an optional `ai` function, and the experimental `unstable_tools`, [your own data and actions](#/embed-an-app/offer-the-app-your-own-data) made with `unstable_tool`, which refuse with an `unstable_ToolError`. A website supplies its own. |
 | `permissions` | How the page answers capability requests |
 | `spendLimit` | Estimated US dollars per app per UTC day. Defaults to $5. |

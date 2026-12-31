@@ -25,6 +25,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - In a private Safari window, an app opens however often it was closed. Before, an app that was closed for some seconds
   opened again the first time, but the second time Alto, or the site that embeds it, said that this browser window isn't
   keeping the app's files. This holds for every app, whatever version it is built with, and needs no new build.
+- The height that a page reports, for its slot in `alto.embed` and for a site's `onHeight`, has the margin of its last
+  element in it. Before, a page that ends in a paragraph, a heading or a list got a frame too short by that margin, and
+  scrolled in it. A page only as tall as its frame, as with `min-height: 100vh` on the body, reports a height only once
+  its contents are taller. Before, one with margins made a frame that follows it grow for as long as it was open. This
+  takes a new build of the app.
 
 ## 0.0.17
 

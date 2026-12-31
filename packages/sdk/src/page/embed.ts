@@ -154,19 +154,66 @@ export function shownBy(first: EmbeddedSelection | null) {
   reportHeight();
 }
 
-/** The page's height is its body's: sent as it changes, for the slot. A page that is shown keeps its body as tall as what it shows. */
+/** The elements in `el` that take room in the page, the last one first: no script, no empty portal, nothing fixed or absolute. */
+function* inFlow(el: Element): Generator<Element> {
+  for (let child = el.lastElementChild; child; child = child.previousElementSibling) {
+    const { display, position } = getComputedStyle(child);
+    // It has no box, only what is in it does: SvelteKit's wrapper, an Astro island.
+    if (display === "contents") yield* inFlow(child);
+    // An <svg> has no offsetHeight.
+    else if (((child as HTMLElement).offsetHeight ?? child.clientHeight) && !/absolute|fixed/.test(position)) yield child;
+  }
+}
+
+/** Whether its style gives `el` a height; a percentage does where it gives its parent one. True where the browser can't say (an older Firefox or Safari). */
+function hasHeight(el: Element, by = ["height", "min-height"]): boolean {
+  const style = el.computedStyleMap?.();
+  if (!style) return true;
+  return by.some((name) => {
+    const value = String(style.get(name));
+    return value.includes("%") ? !el.parentElement || hasHeight(el.parentElement, ["height"]) : !/^(auto|0px|.*-content)$/.test(value);
+  });
+}
+
+/**
+ * Whether the page in `el` is only as tall as its frame, by the style (min-height: 100vh, height: 100%) of `el` or of the
+ * one element in it. Its height alone doesn't say so: a line more can make a page just as tall as the frame that follows it.
+ */
+function fillsFrame(el: Element): boolean {
+  const height = parseFloat(getComputedStyle(el).height);
+  // 100% leaves out a scroll bar, 100vh doesn't. Without a doctype, clientHeight is <html>'s own, which can be more. Within a pixel: a browser's zoom makes fractions.
+  if (height >= Math.min(document.documentElement.clientHeight, innerHeight) - 1 && height <= innerHeight + 1 && hasHeight(el)) return true;
+  const [inner, another] = inFlow(el);
+  return !!inner && !another && fillsFrame(inner);
+}
+
+/**
+ * The page's height is its body's, with the margin that sticks out below it: sent as it changes, for the slot or the site.
+ * A page that is shown keeps its body as tall as what it shows. One that is only as tall as its frame has no height to tell.
+ */
 function reportHeight() {
   let last = -1;
   const send = () => {
-    const body = document.body;
+    const { body, documentElement: html } = document;
     if (!body) return;
-    const height = Math.ceil(body.getBoundingClientRect().bottom + scrollY + (parseFloat(getComputedStyle(body).marginBottom) || 0));
+    // The next height goes out even if it's the last one told: a site can have made the frame shorter meanwhile.
+    if (fillsFrame(body)) return void (last = -1);
+    const { bottom } = body.getBoundingClientRect();
+    // <html> ends below that margin, unless its style gives it a height. Then the margin is the largest one of what ends with the body, or still moves in from below it.
+    const sized = hasHeight(html);
+    let end = sized ? bottom : html.getBoundingClientRect().bottom;
+    for (let el: Element | undefined = body; el && el.getBoundingClientRect().bottom >= bottom - 1; [el] = sized ? inFlow(el) : [])
+      end = Math.max(end, bottom + (parseFloat(getComputedStyle(el).marginBottom) || 0));
+    const height = Math.ceil(end + scrollY);
     if (height === last) return;
     last = height;
     tell("alto:embed-size", { height });
   };
   const watch = () => {
-    new ResizeObserver(send).observe(document.body);
+    const sizes = new ResizeObserver(send);
+    sizes.observe(document.body);
+    // A margin alone changes only <html>.
+    sizes.observe(document.documentElement);
     send();
   };
   if (document.body) watch();
