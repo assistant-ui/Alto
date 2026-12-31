@@ -78,5 +78,5 @@ export const DRAFT_DISPLACED = { close: 4409, code: "guest-displaced" } as const
 export const DRAFT_PAGES_FULL = "This draft is open in too many tabs. Close one and try again.";
 export type DraftAnswer = (typeof DRAFT_ANSWER)[keyof typeof DRAFT_ANSWER];
 
-/** All a day gives to people without an account is given: a draft is read-only, then shut, until there is more or the day is over. */
-export const DAY_OVER = "Alto has given all it can today to people without an account. Sign in to keep your work and go on.";
+/** All a day gives without an account is given, to everybody or to this network or draft alone: a draft is read-only, then shut, until there is more or the day is over. */
+export const DAY_OVER = "That's all Alto can give here today without an account. Sign in to keep your work and go on.";

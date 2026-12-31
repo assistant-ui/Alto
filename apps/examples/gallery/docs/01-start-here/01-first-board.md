@@ -4,7 +4,7 @@ Sketch a Saturday walk in Canvas. You can try it signed out. The board is then a
 
 ## Start a blank board
 
-[Open Alto](https://alto-os.com/). If you’re asked, choose **Continue as guest**. A blank board opens, and you can [add two stops](#add-two-stops) at once. If you’re on Home instead, start one there:
+[Open Alto](https://alto-os.com/). If you’re asked, choose **Continue as guest**. A blank board opens: skip these three steps and name it first. If you’re on Home instead, start one there:
 
 1. On Home, choose **Explore**. If you’re signed in, it’s in the sidebar, or in the top-left menu on a phone.
 2. Under **Studio**, choose **+** beside **Canvas**. A guest goes straight back to Home. If you’re signed in, choose **Home** yourself. Canvas now has an icon there.
