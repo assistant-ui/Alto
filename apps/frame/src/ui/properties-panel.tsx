@@ -60,6 +60,7 @@ export function PropertiesPanel() {
   const selection = useEditorState((s) => s.selection);
   const readOnly = useEditorState((s) => s.readOnly);
   const [format, setFormat] = useState<ExportFormat>("png2");
+  const [unmade, setUnmade] = useState<readonly string[]>();
   const nodes = selection.flatMap((id) => (doc.nodes[id] ? [doc.nodes[id] as SceneNode] : []));
 
   if (nodes.length === 0) {
@@ -218,19 +219,28 @@ export function PropertiesPanel() {
               { value: "png2", label: "PNG 2x" },
               { value: "svg", label: "SVG" },
             ]}
-            onChange={setFormat}
+            onChange={(next) => {
+              setFormat(next);
+              setUnmade(undefined);
+            }}
           />
           <button
             type="button"
             onClick={() => {
               endTyping();
-              void exportNodes(editor.getState().doc, selection, format);
+              setUnmade(undefined);
+              void exportNodes(editor.getState().doc, selection, format).catch(() => setUnmade(selection));
             }}
             className="h-7 shrink-0 rounded-md bg-mark px-3 text-[11px] font-medium text-mark-foreground hover:brightness-110"
           >
             Export
           </button>
         </div>
+        {unmade === selection && (
+          <p role="alert" className="mt-2 text-[11px]">
+            Not exported: this may be too large for a PNG. Try {format === "png2" ? "PNG 1x or SVG" : "SVG"}.
+          </p>
+        )}
       </Section>
     </Shell>
   );
