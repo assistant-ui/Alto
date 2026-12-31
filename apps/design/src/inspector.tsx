@@ -14,7 +14,7 @@ type Save = (ops: Op[]) => Promise<boolean>;
 type Props = {
   canEdit: boolean; selected: Layer[]; lock?: Layer; width: number; size: (width: number) => void;
   group: () => void; ungroup: () => void; savePng: () => void; code: () => void; picture: () => void;
-  doc: Design; node: Layer; edit: Save; editTo: (ops: Op[], id: string) => Promise<void>; close: () => void;
+  doc: Design; node: Layer; edit: Save; editTo: (ops: Op[], to: string[]) => Promise<void>; close: () => void;
   duplicate: () => void; remove: () => void; library: (section: LibrarySection) => void; select: (id: string) => void;
 };
 
@@ -139,7 +139,7 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
       make("text", cut(part.trim(), 60) || "Space", { text: part }));
     const box: Layer = { ...node, kind: "box", text: "", style: { display: "inline", ...node.style },
       children: children.filter((run) => run.text) };
-    await editTo([{ type: "remove", id }, { type: "insert", parent: parent.id, index, node: box }], children[1]!.id);
+    await editTo([{ type: "remove", id }, { type: "insert", parent: parent.id, index, node: box }], [children[1]!.id]);
   }
   const multi = (key: string) => selected.some((n) => n.style[key] !== style[key]);
   const effective = resolve(doc, node).style;
