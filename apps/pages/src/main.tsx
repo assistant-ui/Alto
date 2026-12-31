@@ -2867,6 +2867,15 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
       const held = b.kind === "media" && files.get(mediaIn(b.text)?.id ?? "");
       return held && held.blob && (held.share !== undefined || held.problem);
     });
+  // Those whose upload the lost connection ended go up once it is back, as edits do.
+  useEffect(() => {
+    if (connection.degraded) return;
+    for (const b of Object.values(page.current?.blocks ?? {})) {
+      const media = b.kind === "media" && mediaIn(b.text);
+      const held = media && files.get(media.id);
+      if (held && held.blob && held.problem) void files.send(media.id);
+    }
+  }, [connection.degraded]);
   // A comment being written is only on this page, and its field may be gone: Alto's own look lets go of such words after a while.
   // So are the title's last letters, until its field saves them (useSharedDraft).
   const titling = () => {
