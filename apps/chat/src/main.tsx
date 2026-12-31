@@ -1357,13 +1357,14 @@ function Thread({ chat, held, original, running, made, onProblem, onLink, at, pa
     <div className="chat-scroll" ref={box} {...foot.handlers}>
       {!held && <span className="sr-only" role="status">Opening the conversation</span>}
       <SkeletonReveal loading={!held} skeleton={<ThreadWait />}>
-        {held && <ol className="chat-messages" aria-label="Messages">
+        {held && <ol className="chat-messages" role="log" aria-label="Messages">
           {held.failed && <li><Notice tone="problem" title="This conversation can't be read" action={{ label: "Try again", run: onReload }}>{held.failed}</Notice></li>}
           {messages.map((m) => (m.from === "person" ? <Asked key={m.id} message={m} original={original?.has.has(m.id) ? original : undefined} onLink={onLink} /> : running && m.id === last?.id && m.going ? null : <Answered key={m.id} parts={m.parts} whole={original?.has.has(m.id) && !m.again ? () => original.of(m.id) : undefined} model={m.model} onAgain={canEdit && !running && m.id === last?.id && !m.going && !m.stop ? onRetry : undefined}>{m.id === changed && <App made={made!} rev={held.rev} onProblem={onProblem!} />}</Answered>))}
           {running && <Answered parts={running.now.parts} doing={running.now.doing} live />}
           {going && !quiet && <li><ShimmerText>{going === DEVICE ? "Answering in another window" : "Answering on another device"}</ShimmerText></li>}
-          {!running && last?.from === "assistant" && last.stop && <li><Why stop={last.stop} onRetry={canEdit ? onRetry : undefined} onGoOn={canEdit ? onGoOn : undefined} /></li>}
-          {quiet && <li><Why stop={{ code: "closed", message: "Chat closed before this was answered." }} onRetry={canEdit ? onRetry : undefined} /></li>}
+          {/* A notice is read out by itself, once. */}
+          {!running && last?.from === "assistant" && last.stop && <li aria-live="off"><Why stop={last.stop} onRetry={canEdit ? onRetry : undefined} onGoOn={canEdit ? onGoOn : undefined} /></li>}
+          {quiet && <li aria-live="off"><Why stop={{ code: "closed", message: "Chat closed before this was answered." }} onRetry={canEdit ? onRetry : undefined} /></li>}
         </ol>}
       </SkeletonReveal>
     </div>
@@ -1531,7 +1532,8 @@ function Answered({ parts, whole, doing, model, live, onAgain, children }: { /**
   }
   const lastText = parts[parts.length - 1]?.type === "text";
   return (
-    <li className="chat-answer">
+    // Its words are read out once it is whole, not as each comes.
+    <li className="chat-answer" aria-busy={(live && lastText) || undefined}>
       {groups.map((group, i) => {
         const [first] = group;
         if (first!.type === "text") return <p key={i}>{first!.text}</p>;
@@ -1540,7 +1542,7 @@ function Answered({ parts, whole, doing, model, live, onAgain, children }: { /**
         const over = !live || i < groups.length - 1;
         return <Trace key={i}>{over && steps.length > 2 ? <TraceStep icon={AiMagicIcon} title={`Took ${steps.length} steps`}><Trace>{steps}</Trace></TraceStep> : steps}</Trace>;
       })}
-      {live && (doing ? <Trace><TraceStep icon={tool(doing)[0]} title={tool(doing)[1]} status="running" /></Trace> : !lastText && <span role="status"><ShimmerText>Thinking</ShimmerText></span>)}
+      {live && (doing ? <Trace><TraceStep icon={tool(doing)[0]} title={tool(doing)[1]} status="running" /></Trace> : !lastText && <span><ShimmerText>Thinking</ShimmerText></span>)}
       {model && <small>Answered by {model}, not the model you picked.{!/claude/.test(model) ? "" : " ChatGPT's models need the AI Gateway app."}</small>}
       {children}
       {!live && <Under parts={parts} onAgain={onAgain} />}
