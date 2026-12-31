@@ -244,7 +244,8 @@ with them too. A block left with no words gives its id to the first block that t
 holds no words and no block puts nothing in, and what is selected stays. A picture in rich text
 goes in, as a block, where its bytes are in the text itself (a `data:` address in base64 of a PNG, JPEG, GIF or WebP).
 Pages takes no other picture into its files, and says how many were left out.
-Words in `<del>`, `<s>` or `<strike>` are struck. A list whose items all start with a checkbox is to-dos, with their ticks.
+Words in `<del>`, `<s>` or `<strike>` are struck. A bulleted list whose items all start with a checkbox
+is to-dos, with their ticks. A numbered one stays numbered, without them.
 
 Several lines, or a block such as a picture, a table or a heading, pasted in the middle of a block's words give the
 words after them another id. A comment on those words stays with the words before the place, and its own are no longer
@@ -261,8 +262,8 @@ A table pasted from a spreadsheet or web page as HTML is one table block. Empty 
 cell's words go in its top left cell. A caption is a line above the table. Line breaks and paragraphs in a cell
 start new lines. Pages reads a one-column table or one with a heading, list, picture or another table in a cell as
 page layout. If a table exceeds 200 rows, 20 columns or 20,000 characters (with the JSON it is kept as), all that is
-pasted goes in as its plain text, or is refused where it has none. A cell holds plain words: bold
-and links in it are lost.
+pasted or dropped goes in as its plain text, where such a table in Markdown is only its lines, or is refused where it
+has none. A cell holds plain words: bold and links in it are lost.
 
 After a block that holds no caret (a table, a rule, a picture), the caret is at the start of the words that follow,
 or on a new empty line where none do. One line of plain text is typed in as it is, and an address alone is a link.
