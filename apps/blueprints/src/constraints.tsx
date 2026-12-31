@@ -8,7 +8,7 @@ import { inline } from "./markdown";
 import { isOwner, post } from "./page";
 import { blueprintShown, type BlueprintShown } from "./routes";
 import { TooLong } from "./too-long";
-import { currentShown, patch, refresh, setShown } from "./state";
+import { currentShown, patch, refresh, sendRule, setShown } from "./state";
 
 /** A constraint made, changed or removed by you, at once; then the blueprint read again. */
 async function saveRule(id: string, r: { id?: number; text?: string; remove?: boolean; was?: string }) {
@@ -23,10 +23,13 @@ async function saveRule(id: string, r: { id?: number; text?: string; remove?: bo
   /** A rule you began since, having cancelled this one: it stays. */
   const begun = (s: BlueprintShown) => (s.rule === sent ? undefined : s.rule);
   patch({ busy: true, failed: undefined });
+  const keepAgain = sendRule(id, sent);
   try {
     await post("/constraints", { blueprint: id, ...(r.id !== undefined && { id: r.id, was: r.was }), ...(r.remove ? { remove: true } : { text: r.text }) });
   } catch (e) {
-    if (!here()) return;
+    const at = here();
+    if (!at || at.rule === sent) keepAgain();
+    if (!at) return;
     const failed = errorText(e);
     // Changed meanwhile: read again, the words typed kept, now against the rule as it is (said in the failure), or as a new one once it is gone.
     try {
