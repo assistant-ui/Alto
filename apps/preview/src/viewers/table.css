@@ -51,6 +51,8 @@
 }
 .table-row > div {
   padding: 6px 10px;
+  /* The names above, and the whole cell at the foot. */
+  scroll-margin: 40px 8px 200px;
   user-select: text;
 }
 .table-row > .is-number {
