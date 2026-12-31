@@ -46,7 +46,7 @@ async function send(worker: LiveWorker, u: Upload): Promise<void> {
     () => worker.fetch(`/files/${u.id}?${query}`, { method: "POST", body, headers: { "content-type": "application/octet-stream" }, signal }),
     signal,
     // The community's own refusal stands; the last try still on its way, or a host in trouble, may pass.
-    ({ status }) => status !== 409 && status !== 429 && (status < 500 || status === 501 || status === 507),
+    (status) => status !== 409 && status !== 429 && (status < 500 || status === 501 || status === 507),
   ).catch((e: unknown) => {
     throw signal.aborted ? e : new Error(`${u.name} didn't upload. Check your connection, then try again.`);
   });
