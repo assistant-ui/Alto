@@ -26,6 +26,8 @@ import { fileToEmbed } from "./embed-file";
 import { told } from "./messages/sdk-handler";
 import { launch, type LaunchHandlers, type AccessProblem, type LaunchOptions } from "./sandbox";
 import { fileShown } from "../../files/opening/open-file";
+import { liveWorkerLink } from "../../files/sharing/links";
+import { openPage } from "../../../../../packages/shell/src/external-link";
 import { keepsFilesOnHosts } from "../../files/create";
 import { brokerHelloFor } from "../dbat/remote";
 import { onShellHost } from "../../../../../packages/protocol/src/file-host";
@@ -219,7 +221,15 @@ export function embedShell(app: InstalledApp, hold?: () => () => void): EmbedShe
       void noteShown(app.id, target.bundleId).catch(() => {});
       const kept = (await liveFilesOf(target.id)).find((g) => g.actor === file.actor);
       const liveFile: LiveFile = kept ?? { id: crypto.randomUUID(), app: target.id, did: target.bundleId, kind: "cloud", actor: file.actor, from: "file", createdAt: Date.now() };
-      return shownIn(box, (on) => frameIn(box, target, embed, on, { liveFile, hold }), on);
+      const tab = {
+        open: () => openPage(liveWorkerLink(target.bundleId, file.actor)),
+        async title() {
+          const { fileAtHost } = await import("../../files/opening/host-file");
+          const at = await fileAtHost(file.actor);
+          return "file" in at ? at.file.title : undefined;
+        },
+      };
+      return shownIn(box, (on) => frameIn(box, target, embed, on, { liveFile, hold }), { ...on, loaded: (show) => on.loaded(show, tab) });
     },
     cleanText,
     report: (text) => pushLog(app.id, { level: "error", text, time: Date.now() }),

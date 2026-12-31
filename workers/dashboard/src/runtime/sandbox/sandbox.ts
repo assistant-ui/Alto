@@ -274,14 +274,15 @@ export function launch(
   const presses = framePresses(iframe);
   /** Ends the wait on the person's yes to Alto, also where it can't be kept. */
   let saidYes = () => {};
-  const pressed = waiting ? Promise.race([firstPress(presses, app, abort.signal), new Promise<void>((done) => (saidYes = done))]) : Promise.resolve();
+  const pressed = waiting ? Promise.race([firstPress(onlyShows ? undefined : presses, app, abort.signal), new Promise<void>((done) => (saidYes = done))]) : Promise.resolve();
   pressed.catch(() => {});
   /**
-   * Each wait has an end the person can see. Where the browser can't say which frame they pressed, Alto asks in
-   * the app itself. A shown file directs them there instead. A picture waits for no press in any browser.
+   * Each wait has an end the person can see. In the app itself Alto asks where the browser can't tell which frame
+   * was pressed. In every browser a shown file directs the person to open it in its app and a picture shows its
+   * fallback. A press in either leaves starting the app to its own tab.
    */
   const started = (): Promise<void> => {
-    if (waiting && !settled && !disposed && (picture || !TELLS_PRESS)) {
+    if (waiting && !settled && !disposed && (onlyShows || !TELLS_PRESS)) {
       if (onlyShows) {
         const message = "Open this file in its app once, then try again here.";
         visibility.startRefused(picture, () => onError(picture ? NOT_DRAWN : message));

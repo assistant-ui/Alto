@@ -131,6 +131,8 @@ function readAddress(v: unknown): string | undefined {
   return typeof v === "string" && v && v.length <= MAX_ADDRESS && !/[\u0000-\u001f\u007f]/.test(v) ? v : undefined;
 }
 
+type FileTab = { open(): void; title(): Promise<string | undefined> };
+
 /** What a shell gives serveEmbeds. */
 export type EmbedShell<App extends { embeddable?: string[] }> = {
   /** The app with this DID, with its alto.embeddable; null when this shell has none to show. */
@@ -145,14 +147,15 @@ export type EmbedShell<App extends { embeddable?: string[] }> = {
    * it, for the person here, and starts that app's frame on it only when that app lets its files be shown
    * (alto.embeddableFiles) and they may open it, read-only (`embed.role`) whatever their access to it.
    * `refuse(why)` when it won't (nothing there, not shared with them, signed out, an app that doesn't allow it): the
-   * box says so, in words for the person. `none()` when a picture can't be drawn: its slot stays as it is. Answers how to stop it. A shell without it shows no files: each one is
+   * box says so, in words for the person. `loaded(true, tab)` gives a shown file a button to open it in its own tab.
+   * `none()` when a picture can't be drawn: its slot stays as it is. Answers how to stop it. A shell without it shows no files: each one is
    * refused.
    */
   openFile?(
     box: HTMLDivElement,
     address: string,
     embed: EmbedOf,
-    on: { loaded(on: boolean): void; fail(why: string): void; refuse(why: string): void; none(): void },
+    on: { loaded(on: boolean, tab?: FileTab): void; fail(why: string): void; refuse(why: string): void; none(): void },
   ): Promise<() => void> | (() => void);
   /** The files (`is`, by their address) that are small pictures: at most `most` at once, counted apart, so they never take a page's place. */
   pictures?: { is(address: string): boolean; /** Those behind the app's page, not over it: seen where the page is clear, so what the page has there is over them. */ under(address: string): boolean; most: number };
@@ -269,7 +272,25 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
       s.box.style.visibility = on ? "visible" : "hidden";
       s.box.classList.toggle("loaded", on);
     };
-    const loaded = (on: boolean) => (shows(on), pictured(on ? "shown" : "waiting"));
+    const loaded = (on: boolean, tab?: FileTab) => {
+      shows(on);
+      pictured(on ? "shown" : "waiting");
+      if (!on || !tab || shown.get(id) !== s || s.box.querySelector("button, .app-embed-refused")) return;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "pill is-words absolute top-2 left-2 z-10 max-w-[calc(100%-1rem)] pointer-events-none opacity-0 focus:pointer-events-auto focus:opacity-100";
+      // Keep the button focused through the click in Safari.
+      button.onmousedown = (event) => event.preventDefault();
+      button.onclick = tab.open;
+      const label = document.createElement("span");
+      label.textContent = "Open this file";
+      button.append(label);
+      s.box.append(button);
+      void tab.title().then((title) => {
+        const name = title && shell.cleanText(title, MAX_LABEL);
+        if (name) label.textContent = `Open ${name}`;
+      }, () => {});
+    };
     const none = () => (shows(false), pictured("none"));
     if (s.address !== undefined) {
       if (!shell.openFile) return refused(id, s, "Files don't open inside apps here.");
