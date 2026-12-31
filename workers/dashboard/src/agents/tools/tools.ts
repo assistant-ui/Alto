@@ -80,7 +80,9 @@ export function createTools(host: ToolHost): Record<string, ToolImpl> {
 
     async write_file(args) {
       const { writeFile } = await devApps();
-      const result = await writeFile(str(args, "appId"), str(args, "path"), String(args.content ?? ""), undefined);
+      // "" is an empty file. Left out, or under another name, it isn't the file's text: the file would be emptied, and answered as written.
+      if (typeof args.content !== "string") throw new ToolError("content must be a string, the full file text; nothing was written");
+      const result = await writeFile(str(args, "appId"), str(args, "path"), args.content, undefined);
       return { ok: true, ...result };
     },
 

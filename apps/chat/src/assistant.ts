@@ -173,8 +173,10 @@ function toolsOf(work: Work): LoopTool[] {
       description: "Creates or replaces a text file of the app.",
       inputSchema: object({ path: PATH, content: { type: "string", description: "Full file text." } }),
       execute: async ({ path, content }: { path: string; content: string }) => {
-        await on((id) => alto.drafts.write(id, { [path]: String(content ?? "") }));
-        return { ok: true, size: String(content ?? "").length };
+        // "" is an empty file. Left out, or under another name, it isn't the file's text: the file would be emptied, and answered as written.
+        if (typeof path !== "string" || typeof content !== "string") throw new Error("write_file takes path and content, the full file text. Nothing was written.");
+        await on((id) => alto.drafts.write(id, { [path]: content }));
+        return { ok: true, size: content.length };
       },
     },
     {
