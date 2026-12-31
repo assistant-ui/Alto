@@ -10,7 +10,7 @@ import { aiCall, alto, CloudError } from "@alto-os/sdk";
 import { todayIs } from "alto-ui/by-day";
 import { misfit } from "alto-ui/tool-input";
 import type { AssistantTool } from "../../../packages/sdk/src/experimental-assistant.ts";
-import { NOT_RUN, runToolLoop, type LoopMessage, type LoopTool } from "../../../packages/sdk/src/tool-loop.ts";
+import { atLimit, NOT_RUN, runToolLoop, type LoopMessage, type LoopTool } from "../../../packages/sdk/src/tool-loop.ts";
 import { SKILLS } from "../../../workers/dashboard/src/lib/dev-skills.ts";
 import { MAX_KEPT, type Made, type Message, type Part } from "../shared/chat";
 
@@ -328,6 +328,7 @@ export async function answer({ chat, turn, messages, model, work, front, file, s
   const now: Part[] = [];
   let doing: string | undefined;
   let answered: string | undefined;
+  let full = false;
   const say = (stepped?: true) => tell({ parts: [...now], ...(doing && { doing }), ...(answered && { model: answered }), ...(stepped && { stepped }) });
   const about = work.made ? `The app this conversation is about is "${work.made.name}".` : "There is no app in this conversation yet.";
   await runToolLoop({
@@ -339,6 +340,7 @@ export async function answer({ chat, turn, messages, model, work, front, file, s
     maxSteps: MAX_STEPS,
     failed: (code, message) => new CloudError(code, message),
     tooMany: () => new CloudError("too-many-steps", "That took more steps than one question gets. Ask again to carry on."),
+    onCall: (finish) => void (full = atLimit(finish)),
     onText: (delta) => {
       doing = undefined;
       const last = now[now.length - 1];
@@ -362,4 +364,5 @@ export async function answer({ chat, turn, messages, model, work, front, file, s
     // The answer is over, however it ended: the draft starts at once with what is saved, also while another one goes on.
     if (work.made) void alto.drafts.logs(work.made.id).catch(() => {});
   });
+  if (full) throw new CloudError("cut", "The answer ran out of room before it was done.");
 }
