@@ -17,7 +17,7 @@ export const TASK_KEY_PATTERN = /^[A-Z][A-Z0-9]{1,9}-\d+$/;
  * these are sent to the board a key-shaped argument names; any other's arguments are free text (`name Q4-2026`, `add
  * Q4-2026 plan`), never read as a key. The board reads the same (apps/inbox/src/actor/cli.ts keyNamed).
  */
-export const COMMAND_KEY: Readonly<Record<string, 0 | 1>> = { show: 0, log: 0, thread: 0, note: 0, start: 0, finish: 0, claim: 0, ack: 0, watch: 0, unwatch: 0, move: 0, edit: 0, ending: 0, snooze: 0, step: 1, run: 1 };
+export const COMMAND_KEY: Readonly<Record<string, 0 | 1>> = { show: 0, log: 0, thread: 0, note: 0, start: 0, finish: 0, claim: 0, ack: 0, watch: 0, unwatch: 0, move: 0, edit: 0, ending: 0, snooze: 0, rank: 0, step: 1, run: 1 };
 /** Task keys in running text, for any prefix. */
 export const TASK_KEYS_IN_TEXT = /\b[A-Z][A-Z0-9]{1,9}-\d+\b/g;
 

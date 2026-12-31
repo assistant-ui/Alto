@@ -43,7 +43,7 @@ import { NOT_REGISTERED, aborted, ended, eventsInto, serial, stop as stopChild, 
 export const EVENTS_LEAD = `Board events (from ${LISTEN_COMMAND}). Act on each one (its "next" is the command to run):`;
 /** The board commands a task is worked with, each taking words and FLAGS. Reads and task writes alone. */
 const TASK_COMMANDS =
-  "help|skill|events|tasks|show|log|thread|boards|bosun|feedback|presence|add|start|note|reply|place|step|run|claim|finish|move|ending|snooze|edit|ack|watch|unwatch|session (?:show|list|say)|agent (?:adopt|inbox|list|beat|idle)";
+  "help|skill|events|tasks|show|log|thread|boards|bosun|feedback|presence|add|start|note|reply|place|step|run|claim|finish|move|ending|snooze|rank|edit|ack|watch|unwatch|session (?:show|list|say)|agent (?:adopt|inbox|list|beat|idle)";
 /** The flags they take there: none names a file, a folder, a program or a sign-in. */
 const FLAGS =
   "after|agent|all|alone|at|back|backlog|before|board|burn|category|checklist|description|detail|due|end|event-id|everyone|expect|expires|follow-up|help|into|json|kind|link|merger|message|mine|multi|new|no-session|note|of|options|party|re|reason|recommended|ref|reply-to|result|review|reviewer|run|running|save|session|since|start|summary|target|text|title|top|type|until|user-text|wait|when-done|who|why|with";
