@@ -50,7 +50,7 @@ let draftTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Whose changes the page has (own.who). None: it isn't known, or nobody is signed in. A repository on this device has the device's. */
 let whose: string | undefined;
-const THIS_PAGE = crypto.randomUUID();
+export const THIS_PAGE = crypto.randomUUID();
 void navigator.locks?.request(pageLock(THIS_PAGE), () => new Promise(() => {}));
 /** Where they are kept (staged.ts). */
 export const slot = () => (local ? id : `${id}\n${whose ?? DOUBT + THIS_PAGE}`);
