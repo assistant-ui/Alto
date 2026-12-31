@@ -189,6 +189,12 @@ export function createPinsController(deps: PinsControllerDeps) {
     isPanelOpen: () => panelOpen,
     hasDraft: () => !!draft,
     refresh: refreshPins,
+    /** Another source is open: these pins, and what is still being read of them, are not its. */
+    forget() {
+      pins = [];
+      pinsFailed = false;
+      pinsShown = pinsAnswered = pinsRead;
+    },
     draw: drawPins,
     showPanel,
     setCommenting,

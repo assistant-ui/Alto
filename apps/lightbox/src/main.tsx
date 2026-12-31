@@ -46,9 +46,10 @@ import { fromUrl, openSource, type Opened, type Source } from "./source";
 const KEEP = 24;
 
 let opened: Opened | undefined;
-let source: Source | undefined;
-let registry: Registry | undefined;
-let openedUrl = "";
+/** What is open: the URL it was opened with, the source there (a signed one renews) and its registry. Set in one step as its scenes are drawn, so that a comment on them goes to the server they came from. */
+let current: { url: string; source: Source; registry: Registry } | undefined;
+/** Loads begun: only the last one opens anything. */
+let loads = 0;
 let schemes: Scheme[] = readSchemes();
 let sections: Section[] = [];
 let frames: Placed[] = [];
@@ -69,8 +70,8 @@ let typedUrl = "";
 const pinsController = createPinsController({
   getViewport: () => viewport,
   getWorld: () => world,
-  getRegistry: () => registry,
-  getSource: () => openedUrl,
+  getRegistry: () => current?.registry,
+  getSource: () => current?.url ?? "",
   sourceFetch,
   inspect,
   say,
@@ -78,7 +79,7 @@ const pinsController = createPinsController({
   el,
 });
 
-const snapshot = () => ({ title, status, asking, ...pinsController.snapshot(), schemes, registry, typed: !!source && !source.refresh });
+const snapshot = () => ({ title, status, asking, ...pinsController.snapshot(), schemes, registry: current?.registry, typed: !!current && !current.source.refresh });
 let shown = snapshot();
 const redraws = new Set<() => void>();
 function redraw() {
@@ -113,30 +114,36 @@ function readSchemes(): Scheme[] {
 // --- The source
 
 /** A request to the source; once more with a fresh URL when a LiveWorker's has expired. */
-async function sourceFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const go = () => fetch(new URL(path, source!.url), { ...init, credentials: "omit", cache: "no-store" });
+async function fetchFrom(holder: { source: Source }, path: string, init: RequestInit = {}): Promise<Response> {
+  const go = () => fetch(new URL(path, holder.source.url), { ...init, credentials: "omit", cache: "no-store" });
   const res = await go();
-  if (res.status === 401 && source?.refresh) {
-    source = await source.refresh();
-    keepFresh(source);
+  if (res.status === 401 && holder.source.refresh) {
+    holder.source = await holder.source.refresh();
+    keepFresh(holder);
     return go();
   }
   return res;
 }
 
+function sourceFetch(path: string, init?: RequestInit) {
+  return fetchFrom(current!, path, init);
+}
+
 async function load(src: Source) {
-  source = src;
-  openedUrl = src.url;
+  const n = ++loads;
+  const holder = { url: src.url, source: src };
   // A URL the file keeps (not a host's signed one): the form starts from it, to fix it or point at another.
   if (!src.refresh) typedUrl ||= src.url;
-  title = src.name;
+  if (!current) title = src.name;
   asking = false;
   say(`Loading ${src.name}…`);
+  let registry: Registry;
   try {
-    const res = await sourceFetch("lightbox.json");
+    const res = await fetchFrom(holder, "lightbox.json");
     if (!res.ok) throw new Error(`${src.name} answered ${res.status} for lightbox.json.`);
-    registry = parseRegistry(await res.json(), src.url);
+    registry = parseRegistry(await res.json(), holder.url);
   } catch (e) {
+    if (n !== loads) return;
     // A fetch that never got an answer: on Chrome, most often Local Network Access (the source is on a private
     // address and the browser's "local network" prompt was declined or never shown).
     const blocked = e instanceof TypeError;
@@ -148,29 +155,36 @@ async function load(src: Source) {
     );
     return;
   }
+  if (n !== loads) return;
+  const changed = current?.url !== holder.url;
+  current = Object.assign(holder, { registry });
   title = registry.name;
+  if (changed) pinsController.forget();
   void alto.setTitle(registry.name).catch(() => {});
   say(registry.scenes.length ? "" : "This source has no scenes.");
   draw(true);
   void pinsController.refresh();
-  keepFresh(src);
+  keepFresh(holder);
 }
 
 /** A LiveWorker's source URL expires: a new one ten minutes before, so frames that load later still can. */
-function keepFresh(src: Source) {
-  if (!src.expires || !src.refresh) return;
-  setTimeout(
-    () =>
-      void src.refresh!().then(
-        (next) => {
-          if (source !== src) return;
-          source = next;
-          keepFresh(next);
-        },
-        () => setTimeout(() => keepFresh(src), 60_000),
-      ),
-    Math.max(60_000, src.expires - Date.now() - 10 * 60_000),
-  );
+function keepFresh(holder: { source: Source }) {
+  const src = holder.source;
+  if (holder !== current || !src.expires || !src.refresh) return;
+  const stillOpen = () => holder === current && holder.source === src;
+  setTimeout(() => {
+    if (!stillOpen()) return;
+    void src.refresh!().then(
+      (next) => {
+        if (!stillOpen()) return;
+        holder.source = next;
+        keepFresh(holder);
+      },
+      () => setTimeout(() => {
+        if (stillOpen()) keepFresh(holder);
+      }, 60_000),
+    );
+  }, Math.max(60_000, src.expires - Date.now() - 10 * 60_000));
 }
 
 // --- The canvas: the viewport, the world it moves, and the zoom in the bar (set on every move, so not redrawn by React).
@@ -180,8 +194,8 @@ let world!: HTMLElement;
 let zoomLabel!: HTMLElement;
 
 function draw(refit: boolean) {
-  if (!registry || !source) return;
-  sections = layout(registry.scenes, schemes);
+  if (!current) return;
+  sections = layout(current.registry.scenes, schemes);
   frames = sections.flatMap((s) => s.frames);
   for (const iframe of world.querySelectorAll("iframe")) pendingLoad.get(iframe)?.();
   world.replaceChildren(
@@ -214,7 +228,7 @@ let queued = false;
 function apply() {
   world.style.transform = `translate(${-camera.x * camera.zoom}px, ${-camera.y * camera.zoom}px) scale(${camera.zoom})`;
   world.style.setProperty("--inv", String(1 / camera.zoom));
-  zoomLabel.textContent = registry ? `${Math.round(camera.zoom * 100)}%` : "";
+  zoomLabel.textContent = current ? `${Math.round(camera.zoom * 100)}%` : "";
   if (queued) return;
   queued = true;
   requestAnimationFrame(() => {
@@ -227,7 +241,8 @@ function apply() {
 const AT_ONCE = 6;
 
 function loadVisible() {
-  if (!source) return;
+  if (!current) return;
+  const { source } = current;
   const vw = viewport.clientWidth;
   const vh = viewport.clientHeight;
   const mid = { x: camera.x + vw / 2 / camera.zoom, y: camera.y + vh / 2 / camera.zoom };
