@@ -147,7 +147,7 @@ import { FileEditor } from "../../shared/sandbox/file-editor";
 import { Sandbox, SandboxHead } from "./sandbox";
 import { DocTable } from "./table";
 import { sayDay, TagMenu, useOffers, useTags, type Tag, type TagSources } from "./tagging";
-import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, pageOf, plain, type Color, type Mark } from "../shared/inline";
+import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, pageOf, plain, toMarkdown, type Color, type Mark } from "../shared/inline";
 import { applyWithComments } from "../shared/comments";
 import { AppPage } from "./app";
 import { Files, MediaBlock, PageFiles, sidesIn, TAKES } from "./media";
@@ -1951,7 +1951,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
         ? ""
         : `---\nname: ${skillName(state.title)}\ndescription: ${JSON.stringify(state.skill)}\n---\n\n`;
     const heading = state.skill === null ? title : named;
-    const first = heading ? toText([{ kind: "h1", text: heading }]) + "\n\n" : "";
+    // A title is plain words: a sign in it is no mark.
+    const first = heading ? toText([{ kind: "h1", text: toMarkdown([{ text: heading, marks: 0 }]) }]) + "\n\n" : "";
     return front + first + toText(blocks);
   };
   /** Nothing is written on the page: there is nothing to clear. */
