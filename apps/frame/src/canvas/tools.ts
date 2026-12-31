@@ -8,6 +8,7 @@ import { ancestorsOf, topIndex } from "../../shared/model/tree";
 import type { Doc, PathPoint, SceneNode, TextNode, Vec } from "../../shared/model/types";
 import { screenToWorld } from "../../../shared/viewport";
 import { placementIn } from "../model/hierarchy-ops";
+import { frameAt } from "../model/hit";
 import type { Editor, Tool } from "../state/editor";
 import { measureText } from "./measure";
 
@@ -33,13 +34,15 @@ export function finishPen(editor: Editor, closed: boolean) {
   const { pen, doc } = editor.getState();
   editor.set({ pen: null, tool: "move" });
   if (!pen || pen.points.length < 2) return;
-  const m = worldToParent(editor, pen.parentId);
+  // Someone else may have deleted its frame meanwhile.
+  const parentId = pen.parentId && !doc.nodes[pen.parentId] ? (frameAt(doc, pen.points[0]!, new Set())?.id ?? null) : pen.parentId;
+  const m = worldToParent(editor, parentId);
   const map = (v: Vec) => transformPoint(m, v);
   const local: PathPoint[] = pen.points.map((p) => ({ ...map(p), ...(p.in ? { in: map(p.in) } : {}), ...(p.out ? { out: map(p.out) } : {}) }));
   const b = boundsOfPoints(samplePath(local, closed));
   const shift = (v: Vec): Vec => ({ x: v.x - b.x, y: v.y - b.y });
   const points = local.map((p) => ({ ...shift(p), ...(p.in ? { in: shift(p.in) } : {}), ...(p.out ? { out: shift(p.out) } : {}) }));
-  const node = makeNode("path", { parentId: pen.parentId, index: topIndex(doc, pen.parentId), name: nextName(doc, "path"), ...b });
+  const node = makeNode("path", { parentId, index: topIndex(doc, parentId), name: nextName(doc, "path"), ...b });
   editor.commit([{ type: "create", node: { ...node, points, closed } as SceneNode }], [node.id]);
 }
 
@@ -55,12 +58,18 @@ export function selectTool(editor: Editor, tool: Tool) {
 /** A new layer goes by its first words, till they stand: saved while it is written, its name grows with them. */
 const NAME_CHARS = 40;
 const namedBy = ({ made, node: was }: { made: boolean; node: TextNode }, now: TextNode, text: string) => (made && now.name === cut(was.content, NAME_CHARS) ? { name: cut(text, NAME_CHARS) } : {});
+type Written = NonNullable<ReturnType<Editor["getState"]>["textEdit"]>;
 const placeOf = (doc: Doc, node: TextNode) => ({ world: worldMatrix(doc, node), ancestors: ancestorsOf(doc, node.id).map((a) => a.id) });
+
+const adrift = (doc: Doc, { parentId }: TextNode) => parentId !== null && !doc.nodes[parentId];
+/** The new layer being written, as it would go in `doc` now: its frame may be deleted meanwhile, and be back later. */
+export const newText = (doc: Doc, edit: Written) => (adrift(doc, edit.node) ? housed(doc, edit) : edit.node);
 
 /** Starts editing a text node; a new one (not yet in the document) is created when the edit commits. A viewer can select a text without opening it. */
 export function startTextEdit(editor: Editor, node: TextNode, isNew: boolean) {
   const { doc, readOnly } = editor.getState();
-  editor.set({ textEdit: readOnly ? null : { node, isNew, from: node.content, made: isNew, goes: { text: node.content }, place: isNew ? undefined : placeOf(doc, node) }, selection: isNew ? [] : [node.id] });
+  const place = placeOf({ ...doc, nodes: { ...doc.nodes, [node.id]: node } }, node);
+  editor.set({ textEdit: readOnly ? null : { node, isNew, from: node.content, made: isNew, goes: { text: node.content }, place }, selection: isNew ? [] : [node.id] });
 }
 
 /** A new text node at a world point, inside the frame there. */
@@ -73,12 +82,13 @@ export function newTextNode(editor: Editor, world: Vec, parentId: string | null)
 
 /**
  * Saves what is written so far, with the text still open: the page may go before the person leaves it. Emptied, or on a
- * layer someone else deleted, it waits for the end of the edit (commitTextEdit).
+ * layer or in a frame someone else deleted, it waits for the end of the edit (commitTextEdit).
  */
 export function saveTextEdit(editor: Editor, text: string) {
   const { textEdit, doc, selection } = editor.getState();
   if (!textEdit || !text.trim() || text === textEdit.node.content) return;
   const { isNew } = textEdit;
+  if (isNew && adrift(doc, textEdit.node)) return;
   const node = isNew ? textEdit.node : (doc.nodes[textEdit.node.id] as TextNode | undefined);
   if (!node) return;
   const both = isNew ? text : lay(textEdit.node.content, text, node.content).text;
@@ -112,7 +122,7 @@ export function commitTextEdit(editor: Editor, content?: string) {
     textEdit.goes.kept = true;
     return;
   }
-  const node = isNew ? textEdit.node : (current as TextNode);
+  const node = isNew ? newText(doc, textEdit) : (current as TextNode);
   // What someone else wrote in it meanwhile is measured with it.
   const both = isNew ? text : lay(textEdit.node.content, text, node.content).text;
   const size = measureText({ ...node, content: both });
@@ -153,15 +163,21 @@ export function step(editor: Editor, way: "undo" | "redo") {
   editor[way]();
 }
 
-/** A layer someone else deleted while this person wrote in it, as a new one with `text`. */
-function keepAsNew(editor: Editor, { node: was, place }: NonNullable<ReturnType<Editor["getState"]>["textEdit"]>, text: string) {
-  const { doc } = editor.getState();
-  // In its own frame where it was in it, even if the frame moved; that frame gone with it, where it was on screen, in
-  // the nearest of its frames still there.
+/**
+ * The layer being written, to go in `doc` as a new one: in its own frame where it was in it, even if the frame moved;
+ * that frame deleted by someone else, where it was on screen, in the nearest of its frames still there.
+ */
+function housed(doc: Doc, { node: was, place }: Written): TextNode {
   const own = was.parentId;
   const parentId = own !== null && doc.nodes[own] ? own : (place?.ancestors.find((id) => doc.nodes[id]) ?? null);
   const at = parentId !== own && place ? placementIn(doc, was, parentId, place.world) : {};
-  const node = { ...was, ...at, id: newId(), parentId, index: topIndex(doc, parentId), content: text, ...measureText({ ...was, content: text }) };
+  return { ...was, ...at, parentId, index: topIndex(doc, parentId) };
+}
+
+/** A layer someone else deleted while this person wrote in it, as a new one with `text`. */
+function keepAsNew(editor: Editor, edit: Written, text: string) {
+  const was = housed(editor.getState().doc, edit);
+  const node = { ...was, id: newId(), content: text, ...measureText({ ...was, content: text }) };
   void editor.commit([{ type: "create", node }], [node.id]);
   editor.set({ notice: "Someone else deleted that text layer while you wrote in it. Your text is kept as a new layer." });
 }
