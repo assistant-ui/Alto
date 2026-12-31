@@ -99,8 +99,7 @@ const FEW = 5;
 /**
  * Why an agent's call was refused: none of it is done. With what is there now, so it can go on without another read. Its
  * new rev goes only with all of its words: with that alone, or with half of them, the same call sent again would write over
- * what the agent never saw. The rest it is told to read. An app whose read comes in pages, with no rev for so much at
- * once, says so in its own `why`, and what can be read whole.
+ * what the agent never saw. The rest it is told to read.
  */
 export function notDone(...all: readonly Unread[]): string {
   let room = SHOWN;

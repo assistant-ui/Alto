@@ -1,12 +1,9 @@
 // What an agent's change would take away unread. It reads, thinks and writes, minutes later perhaps, over what somebody
 // typed there meanwhile. So its write says what was in each cell that it replaces (`was`), and its clear and delete_rows
-// carry the `rev` of a read of the same cells. What it doesn't name, or names as it isn't any more, is refused with what
+// carry the `rev` of a read of the same range. What it doesn't name, or names as it isn't any more, is refused with what
 // is there now (alto-ui/as-seen).
 import { markOf, type Unread } from "alto-ui/as-seen";
 import { addr, cellsAfter, movesSince, parseAddr, type Cells, type Changes, type Sheet } from "../../shared/sheet";
-
-/** The most cells one read answers: past them, it answers whole rows up to there and where to read on (`next`), and no rev. */
-export const READ_CELLS = 2000;
 
 /** What an agent's call says it saw. The page's commands, which know what they show, carry none. */
 export type Saw = { was?: unknown; rev?: unknown };
@@ -53,9 +50,6 @@ export const revOf = (cells: Cells): string => markOf(inputsOf(cells).map(({ at,
 export function unreadBlock(what: string, cells: Cells, rev: unknown, moved: boolean): Unread[] {
   const there = inputsOf(cells);
   const now = revOf(cells);
-  if (!there.length || rev === now) return [];
-  if (there.length > READ_CELLS)
-    return [{ what, named: rev, text: "", why: `${what} has ${there.length} filled cells, and only a read of at most ${READ_CELLS} answers a rev. Do it in smaller parts, each with the rev of a read of just that part; delete rows from the bottom up.` }];
   const why = moved && rev !== undefined ? `${what} isn't as you read it: rows have moved since, and somebody may have changed it.` : undefined;
-  return [{ what, named: rev, now, ...(why && { why }), text: there.map(({ key, input }) => `${key}: ${input}`).join("\n") }];
+  return !there.length || rev === now ? [] : [{ what, named: rev, now, ...(why && { why }), text: there.map(({ key, input }) => `${key}: ${input}`).join("\n") }];
 }

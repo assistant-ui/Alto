@@ -32,10 +32,11 @@ import { useEffect, useState } from "react";
 import type { Atomic } from "../../../shared/statewire-app";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { wholeCommands } from "../../../shared/whole-commands";
-import { READ_CELLS, revOf, unreadBlock, unreadCells, type Saw } from "./seen";
+import { revOf, unreadBlock, unreadCells, type Saw } from "./seen";
 import {
   applyChanges,
   bounds,
+  clearing,
   clearingRange,
   colIndex,
   colName,
@@ -113,6 +114,8 @@ export type Commands = {
   setWidth(column: string, width: number): { width: number };
 };
 
+/** The most cells one read answers: past them, it answers whole rows up to there and where to read on (`next`). */
+const READ_CELLS = 2000;
 /** The most formulas one write says are errors. */
 const ERRORS = 20;
 
@@ -225,6 +228,9 @@ function mustWrite(ctx: StatewireHost.Ctx) {
 const copied = <T extends Cell | null>(cells: Record<string, T>): Record<string, T> =>
   Object.fromEntries(Object.entries(cells).map(([key, cell]) => [key, (cell ? { ...cell } : cell) as T]));
 
+/** The cells that a clear's `changes` empty, as they are. */
+const those = (cells: Cells, changes: Changes): Cells => Object.fromEntries(Object.keys(changes).map((key) => [key, cells[key]!]));
+
 /** A refusal of sheet.ts's, as the host's own. */
 function refused<T>(work: () => T): T {
   try {
@@ -262,7 +268,6 @@ function readCells(cells: Cells, range?: string, kept: { reading?: Reading } = {
   const { all, rows, values } = (kept.reading ??= readingOf(cells));
   const g = requested ?? all;
   const out: Record<string, Record<string, unknown>> = {};
-  const read: Cells = {};
   let count = 0;
   let next: Range | undefined;
   if (g) {
@@ -274,7 +279,7 @@ function readCells(cells: Cells, range?: string, kept: { reading?: Reading } = {
         break;
       }
       for (const { key } of row) {
-        const cell = (read[key] = cells[key]!);
+        const cell = cells[key]!;
         const v = values(key);
         const value = v instanceof SheetError ? v.code : v;
         const text = display(cell, v);
@@ -294,7 +299,8 @@ function readCells(cells: Cells, range?: string, kept: { reading?: Reading } = {
     used: all ? rangeText(all) : null,
     ...(g && { range: rangeText(g) }),
     cells: out,
-    ...(next ? { next: rangeText(next) } : { rev: revOf(read) }),
+    ...(next && { next: rangeText(next) }),
+    ...(g && { rev: revOf(those(cells, clearing(cells, g))) }),
   };
 }
 
@@ -371,7 +377,7 @@ const SheetsHost = resource((file: SheetsFile) => {
     clear(range: string, seen: number, saw?: Saw) {
       mustWrite(this);
       const plan = refused(() => clearingRange(state, range, seen));
-      if (saw) mustHaveRead(unreadBlock(range, Object.fromEntries(Object.keys(plan.changes).map((key) => [key, state.cells[key]!])), saw.rev, seen !== state.moves.n));
+      if (saw) mustHaveRead(unreadBlock(range, those(state.cells, plan.changes), saw.rev, seen !== state.moves.n));
       return { cleared: commit(this, plan), moves: state.moves.n };
     },
     sort(range: string, column: string, descending: boolean, seen: number) {
@@ -430,14 +436,14 @@ const SheetsHost = resource((file: SheetsFile) => {
   }
   const MOVES_PARAM = { type: "integer", description: "The `moves` of the read you have these addresses from, not of a later one: the change is made where those cells are now, or refused if they can't be followed." };
 
-  const revParam = (what: string) => ({ type: "string", description: `The \`rev\` of a read of ${what}. Needed when a cell there has something in it. Refused when one has changed since. More than ${READ_CELLS} filled cells go in parts, each with the rev of its own read.` });
+  const revParam = (what: string) => ({ type: "string", description: `The \`rev\` of a read of ${what}. Needed when a cell there has something in it. Refused when one has changed since.` });
 
   const mcp = useMcpServer({
     name: "sheets",
     instructions: `A spreadsheet: rows 1 to ${MAX_ROWS}, columns A to ${colName(MAX_COLS - 1)}. A cell holds an input: a number (12, 1,234.5, 12%), text, TRUE or FALSE, or a formula starting with =. Formulas use references (B3, $B$3), ranges (A1:B9, A:A, 2:5), + - * / ^ & and = <> < > <= >=, and SUM, AVERAGE, MIN, MAX, COUNT, SUMIF, COUNTIF (criteria such as ">10", "<>done", "a*"), IF, AND, OR, NOT, ABS, ROUND, ROUNDUP, ROUNDDOWN, NPV, IRR, PMT and CONCAT. An error shows in its cell: #REF! (off the sheet, or circular), #DIV/0!, #NAME?, #VALUE!, #NUM!, #N/A, #ERROR!, #CALC! (the sheet's formulas read too many cells, or too much long text, at once: use smaller ranges). read gives each cell's input and what it computes to, as people see it, and \`moves\`, how many times rows have been inserted, deleted or sorted. write sets cells by address and leaves the others as they are, so people can edit other cells meanwhile. People also type into the cells you have read: a write says in \`was\` what it read in each cell it replaces, and clear and delete_rows take the \`rev\` of a read of just that range or those rows. Without it, or when somebody has changed a cell since, nothing is done, and the refusal says what is there now. clear empties a range; insert_rows and delete_rows move the rows under them, and formulas' references follow. People move rows while you work, and then B7 is another cell than the one you read: pass each of those four the \`moves\` of the read you have the addresses from, and it is made where your cells are now, or refused with a sentence if they can't be followed (read again then). Go on with that \`moves\` and those addresses until you read again, also after your own insert_rows and delete_rows. The \`moves\` those two answer goes with the rows as they are after them: use it for the new rows, at the \`row\` answered. A cell holds at most ${MAX_INPUT} characters, and the sheet ${MAX_CHARS} in all. wait_for_events waits for changed.`,
     tools: {
       read: tool({
-        description: `The cells in a range (${RANGE_HELP}; left out, every used cell): each one's input, its computed value, the text it shows where that differs, and an error's reason. At most ${READ_CELLS} cells a read, in whole rows: \`next\` is the rest. \`used\` is the range the sheet's cells are in. \`moves\` counts the times rows were inserted, deleted or sorted: pass it to write, clear, insert_rows and delete_rows with the addresses of this read, so a change meant for the cells you read isn't made on others. If \`next\` answers another \`moves\`, rows moved in between, and some can be missing or there twice: read from the start again. \`rev\` stands for every input in \`range\`, for clear or delete_rows of just those cells; it comes only when all of them are in the answer (no \`next\`).`,
+        description: `The cells in a range (${RANGE_HELP}; left out, every used cell): each one's input, its computed value, the text it shows where that differs, and an error's reason. At most ${READ_CELLS} cells a read, in whole rows: \`next\` is the rest. \`used\` is the range the sheet's cells are in. \`moves\` counts the times rows were inserted, deleted or sorted: pass it to write, clear, insert_rows and delete_rows with the addresses of this read, so a change meant for the cells you read isn't made on others. If \`next\` answers another \`moves\`, rows moved in between, and some can be missing or there twice: read from the start again. \`rev\` stands for every input in \`range\`, for clear or delete_rows of just those cells; where \`next\` is the rest, the first answer's still stands for all of the range.`,
         parameters: { type: "object", properties: { range: { type: "string" }, moves: { type: "integer", description: "As read gives it. Not used." } }, additionalProperties: false },
         annotations: { readOnlyHint: true },
         execute: ({ range }) => ({ ...readCells(state.cells, range, kept), moves: state.moves.n }),
