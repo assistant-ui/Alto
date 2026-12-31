@@ -62,7 +62,7 @@ export function embedFile(slot: HTMLElement, address: string): { remove(): void 
   return showIn(slot, { address });
 }
 
-type AnswerFrom = { kind: string; app: { did: string; name: string }; says: string };
+type AnswerFrom = { kind: string; app: { did: string; name: string }; says?: string };
 type SlotReply = { id: string } & (
   | { type: "alto:embed-size"; height: number | null }
   | { type: "alto:embed-scroll"; dy: number }
@@ -73,7 +73,7 @@ type SlotReply = { id: string } & (
  * Experimental, not available yet. For now Alto takes it only from Inbox.
  * The slot follows the panel or page height, which may reveal the chosen app. Cap it with CSS max-height
  * on the slot or its wrapper. A page that reports no height keeps the size you gave the slot.
- * Quote the answer's says with the app's name, never as the person's words.
+ * Quote `says` with the app's name when present. Otherwise describe the answer from its fields.
  * The app is a suggestion. Each update replaces the JSON (at most 64 KB) and locks the screen.
  * Only offer entries from the person's own agent, checked against the author your app recorded.
  */
@@ -104,7 +104,7 @@ export function embedData(
       if (slot.parentElement && getComputedStyle(slot).maxHeight === "none" && getComputedStyle(slot.parentElement).maxHeight !== "none") slot.style.maxHeight = "inherit";
       slot.style.height = `${msg.height}px`;
     }
-    if (msg.type === "alto:embed-answer" && msg.revision === revision) onAnswer?.(msg.data, { kind: msg.kind, app: msg.app, says: msg.says });
+    if (msg.type === "alto:embed-answer" && msg.revision === revision) onAnswer?.(msg.data, { kind: msg.kind, app: msg.app, ...(msg.says && { says: msg.says }) });
     if (msg.type === "alto:embed-scroll") {
       let parent = slot.parentElement;
       while (parent && !(parent.scrollHeight > parent.clientHeight && /auto|scroll/.test(getComputedStyle(parent).overflowY))) parent = parent.parentElement;

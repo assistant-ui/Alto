@@ -70,7 +70,51 @@ Each embedded app keeps its own access and storage. The surrounding page gets no
 
 ### Open data in an installed app
 
-**Experimental, not available yet.** For now only Inbox can show data this way. Keep the entry’s text beside the slot. Check the recorded author against the person’s own agent before showing or updating a screen. Other people’s entries stay text only.
+**Experimental, not available yet.** A screen is a page of your app. Declare it in `vite.config.ts` with the schema of the data it takes.
+
+```ts
+import { alto } from "@alto-os/sdk/vite";
+import { message, summaries } from "./schemas.ts";
+
+export default {
+  plugins: [alto({ screens: [
+    { html: "compose.html", input: message },
+    { html: "list/index.html", input: summaries },
+  ] })],
+};
+```
+
+The file’s URL identifies the screen. These two pages open at `/compose.html` and `/list/`, with titles “Compose” and “List”. Set `title` to choose another name. Give the file relative to the Vite root. The plugin builds it alongside `index.html` and your other entries, or uses the copy in `public/`. Only the root `index.html` needs a manifest link. An app can have up to 16 screens. Listing a screen grants no `alto.embed` access.
+
+Use any Standard Schema that provides JSON Schema for draft 2020-12, such as Zod 4. The plugin reads the schemas from the config and bundles the JSON under `_alto/screens/`. It never runs your page. In the page, import the type and check incoming values before using them. Alto leaves validation to the receiver.
+
+```ts
+import { alto } from "@alto-os/sdk";
+import type { z } from "zod";
+import type { message } from "./schemas.ts";
+
+alto.onData<z.infer<typeof message>>(data => showDraft(data));
+```
+
+Add `kind` for Inbox to offer your screen for matching data. Add `output` for the schema of what the page sends with `alto.answer`.
+
+```ts
+{ html: "candidate.html", kind: "alto-os.com/candidate", input: candidate, output: step }
+```
+
+A kind is a host name, a slash and 1–64 lowercase letters, digits or hyphens. The domain owner defines its meaning. Add optional fields to extend it. Use a new kind for breaking changes. Answers use the same kind with `-answer` appended, here `alto-os.com/candidate-answer`. Leave room for the suffix within those 64 characters. Without a kind the schemas still appear in the manifest, but Inbox offers no match and Alto forwards no answer.
+
+Apps without the plugin can write `alto.screens` by hand as an array of entries with `path`, `title`, `opens: { schema, kind? }` and optional `gives: { schema, kind? }`, where each `schema` names a bundled JSON file.
+
+**Read your own record by ID** in `alto.onData`. Show “Not found” for an unknown ID. Never fill in a name from the entry. The hello’s `embedded.app` identifies the showing app.
+
+Alto starts the screen with viewer access. The first press restarts it with the person’s rights. New data locks it again. Only an unlocked screen with a declared answer kind can answer, right after a press.
+
+For example, call `alto.answer({ id: "c_12", step: "interview", says: "Interview: Iris Bell" })`. If present, `says` must be text. Alto puts it on one line, removes invisible characters and drops the answer unless 1 to 120 characters remain. The host receives the original data and the cleaned sentence separately. **Quote those words with the app’s name. Never present them as the person’s own words.** Without `says`, describe the answer from its fields.
+
+A locked screen takes no keyboard, asks Alto for nothing and opens no dialog. In Safari the keyboard part depends on Alto’s script in the screen’s page. Alto enforces read-only access for what it keeps. Your app’s own code must check the caller’s role before every write. In a LiveWorker, allow a write only if `this.env.alto.caller()?.role` is `"owner"` or `"editor"`.
+
+For now only Inbox can show data this way. Keep the entry’s text beside the slot. Check the recorded author against the person’s own agent before showing or updating a screen. Other people’s entries stay text only.
 
 The slot fits the chooser or the page plus Alto’s 28 px line. Set CSS `max-height` on the slot or its wrapper to scroll longer content inside the screen. Give the slot a fallback height for pages that report none. Let the page fit its content. With `100vh` it grows with its own slot. The showing app learns the height and may be able to tell which app the person chose.
 
@@ -80,7 +124,7 @@ const screen = alto.embedData(slot, {
 }, {
   onAnswer(data, { kind, app, says }) {
     // Send it only if the person asks.
-    answer.textContent = app.name + " said “" + says + "”";
+    answer.textContent = says ? app.name + " said “" + says + "”" : describeAnswer(kind, data);
   }
 });
 screen.update({ id: "c_25" }); // replaces the whole value, up to 64 KB of JSON
@@ -88,37 +132,6 @@ screen.update({ id: "c_25" }); // replaces the whole value, up to 64 KB of JSON
 ```
 
 `app` is an optional suggestion. Alto asks even for a single match. It remembers the choice on this device for this account, showing app and kind. The chosen app gets the data and may keep it. Only an answer reveals its `{ did, name }` to the showing app.
-
-A screen is a page of your app. Its path identifies it. Give each screen its own HTML file. For example, keep the start page at `/` and put the screens at `/candidate` and `/role`. List up to 16 screens in your manifest’s `alto.screens`. A screen doesn’t grant `alto.embed` access.
-
-```json
-[{ "path": "/candidate", "title": "Candidate",
-   "opens": { "kind": "alto-os.com/candidate", "schema": "candidate.json" },
-   "gives": { "kind": "alto-os.com/hiring-step", "schema": "step.json", "says": "says" } },
- { "path": "/role", "title": "Role",
-   "opens": { "kind": "alto-os.com/role", "schema": "role.json" },
-   "gives": { "kind": "alto-os.com/role-state", "schema": "role-state.json", "says": "says" } }]
-```
-
-Pass all the HTML files to Vite in `build.rolldownOptions.input`. Vite skips unlisted pages even if the manifest names them. Vite and Alto serve `candidate.html` at `/candidate` and `role.html` at `/role`. Only `index.html` needs the manifest link. The `alto()` plugin adds it.
-
-```ts
-import { resolve } from "node:path";
-import { alto } from "@alto-os/sdk/vite";
-
-const input = ["index.html", "candidate.html", "role.html"].map(file => resolve(import.meta.dirname, file));
-export default { plugins: [alto()], build: { rolldownOptions: { input } } };
-```
-
-A kind is a host name, a slash and 1–64 lowercase letters, digits or hyphens. The domain owner defines its meaning. Add optional fields to extend it. Use a new kind for breaking changes. Bundle each schema as a JSON file. Alto checks the files when packing and leaves validation of values to the receiver.
-
-If the screen answers, `gives.says` must name the field in the answer that describes it in words. Here the app calls `alto.answer({ id: "c_12", step: "interview", says: "Interview: Iris Bell" })`. Alto puts the string on one line and removes invisible characters. It drops the answer unless 1 to 120 characters remain. `onAnswer` gets the original data and the cleaned words in `says`. **Quote those words with the app’s name. Never present them as the person’s own words.**
-
-**Read your own record by ID** in `alto.onData`. Show “Not found” for an unknown ID. Never fill in a name from the entry. The hello’s `embedded.app` identifies the showing app.
-
-Alto starts the screen with viewer access. The first press restarts it with the person’s rights. New data locks it again. Only an unlocked screen with `gives` can answer, right after a press. Alto supplies the answer kind from `gives`.
-
-A locked screen takes no keyboard, asks Alto for nothing and opens no dialog. In Safari the keyboard part depends on Alto’s script in the screen’s page. Alto enforces read-only access for what it keeps. Your app’s own code must check the caller’s role before every write. In a LiveWorker, allow a write only if `this.env.alto.caller()?.role` is `"owner"` or `"editor"`.
 
 <!-- /app-screens -->
 

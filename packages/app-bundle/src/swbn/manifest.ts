@@ -96,7 +96,7 @@ export interface ManifestInfo extends BootManifestInfo {
   permissions?: FramePermission[];
   /** alto.embeddable: the pages of the app other apps may show inside theirs (alto.embed), by path. */
   embeddable?: string[];
-  /** Pages that may receive data of a kind the person chose this app for. Independent of alto.embeddable. */
+  /** Pages and their schemas. A kind lets the person choose this app for matching data. Independent of alto.embeddable. */
   screens?: AppScreen[];
   /**
    * alto.startPage: true, a file-based app draws its own start page: opened without a file it runs, and lists its
@@ -229,18 +229,29 @@ function parseEmbeddable(v: unknown): string[] | undefined {
 
 declare const __ALTO_APP_SCREENS__: boolean;
 
-type ScreenKind = { kind: string; schema: string };
-export type AppScreen = { path: string; title: string; opens: ScreenKind; gives?: ScreenKind & { says: string } };
+export const MAX_SCREENS = 16;
+type ScreenKind = { kind?: string; schema: string };
+export type AppScreen = { path: string; title: string; opens: ScreenKind; gives?: ScreenKind };
+
+export function validScreenKind(kind: unknown): kind is string {
+  return typeof kind === "string" && HOST.test(kind.split("/")[0]!) && /^[^/]+\/[a-z0-9-]{1,64}$/.test(kind);
+}
 
 function screenKind(value: unknown): ScreenKind | undefined {
   const { kind, schema } = (value ?? {}) as Record<string, unknown>;
-  if (typeof kind !== "string" || !HOST.test(kind.split("/")[0]!) || !/^[^/]+\/[a-z0-9-]{1,64}$/.test(kind)) return;
+  if (kind !== undefined && !validScreenKind(kind)) return;
   const file = mcpListingPath(schema);
-  if (file) return { kind, schema: file };
+  if (file) return kind === undefined ? { schema: file } : { kind, schema: file };
 }
 
-function saysField(value: unknown): value is string {
-  return typeof value === "string" && !!value.trim();
+export function screenPathError(path: string): string | undefined {
+  if (path.startsWith("/__alto/")) return "/__alto/ is reserved for Alto.";
+  if (path.length > 256) return "A screen path can have at most 256 characters.";
+  if (!EMBEDDABLE_PATH.test(path)) return "A screen path must start with a single / and contain no whitespace, ? or #.";
+  // A dot segment (including %2e) or backslash can route to a different, even reserved, page.
+  if (/[\u0000-\u001f\u007f]/.test(path) || new URL(path, "https://app.invalid").pathname !== path) {
+    return "Use a URL path without dot segments, backslashes, control characters or characters that need escaping.";
+  }
 }
 
 function parseScreens(value: unknown): AppScreen[] | undefined {
@@ -248,14 +259,12 @@ function parseScreens(value: unknown): AppScreen[] | undefined {
   const screens: AppScreen[] = [];
   for (const v of value) {
     const { path, title, opens, gives } = v ?? {};
-    if (typeof title !== "string" || !title.trim() || typeof path !== "string" || !EMBEDDABLE_PATH.test(path)) continue;
-    // A dot segment (including %2e) or backslash can route to a different, even reserved, page.
-    if (/[\u0000-\u001f\u007f]/.test(path) || new URL(path, "https://app.invalid").pathname !== path) continue;
+    if (typeof title !== "string" || !title.trim() || typeof path !== "string" || screenPathError(path)) continue;
     const input = screenKind(opens);
     const output = screenKind(gives);
-    if (!input || (gives !== undefined && (!output || !saysField(gives.says)))) continue;
-    screens.push({ path, title: title.trim().slice(0, 64), opens: input, ...(output && { gives: { ...output, says: gives.says } }) });
-    if (screens.length === 16) break;
+    if (!input || (gives !== undefined && !output)) continue;
+    screens.push({ path, title: title.trim().slice(0, 64), opens: input, ...(output && { gives: output }) });
+    if (screens.length === MAX_SCREENS) break;
   }
   return screens.length ? screens : undefined;
 }
@@ -550,7 +559,6 @@ export function packedBundleError(reader: WbnReader): string | undefined {
   if (missing) return `${missing.field} names ${missing.main}, and the bundle has no ${missing.main}. Build it into the folder first, or correct "main" in the manifest.`;
   const screens = platformFields(found?.manifest)?.screens;
   if (Array.isArray(screens)) {
-    if (screens.some((v) => v?.gives !== undefined && !saysField(v.gives?.says))) return "alto.screens needs gives.says to name the answer field that describes it in words.";
     for (const screen of screens) for (const part of [screen?.opens, screen?.gives]) {
       if (part?.schema === undefined) continue;
       const path = mcpListingPath(part.schema);

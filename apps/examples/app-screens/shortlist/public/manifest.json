@@ -3,11 +3,6 @@
   "start_url": "/",
   "alto": {
     "home": true,
-    "actors": { "People": { "main": "../people.js" } },
-    "screens": [{
-      "path": "/candidate",
-      "title": "Candidate",
-      "opens": { "kind": "alto-os.com/candidate", "schema": "candidate.json" }
-    }]
+    "actors": { "People": { "main": "../people.js" } }
   }
 }

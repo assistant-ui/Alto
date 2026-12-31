@@ -45,9 +45,9 @@
         onAnswer(result, { app, kind: reply, says }) {
           if (!current || result?.id !== current.data.id) return;
           const valid = kind === "candidate"
-            ? reply === "alto-os.com/hiring-step" && result.step === "interview"
-            : reply === "alto-os.com/role-state" && result.state === "paused";
-          if (valid) answer.textContent = app.name + " said “" + says + "”";
+            ? reply === "alto-os.com/candidate-answer" && result.step === "interview"
+            : reply === "alto-os.com/role-answer" && result.state === "paused";
+          if (valid) answer.textContent = says ? app.name + " said “" + says + "”" : app.name + " · " + (kind === "candidate" ? result.step : result.state);
         },
       });
     };

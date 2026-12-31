@@ -10,22 +10,7 @@
 // Whatever an app sends is untrusted. It reaches a tool's code only as `inputSchema` let it through, and what that code
 // answers reaches the app only as `outputSchema` let it through. A tool runs in the site's page, as the person there.
 
-/** What zod, Valibot, ArkType and others share: https://standardschema.dev. */
-interface Schema<In = any, Out = any> {
-  readonly "~standard": {
-    readonly version: 1;
-    readonly vendor: string;
-    validate(value: unknown): Checked<Out> | Promise<Checked<Out>>;
-    readonly types?: { readonly input: In; readonly output: Out } | undefined;
-  };
-}
-type Checked<Out> = { readonly value: Out; readonly issues?: undefined } | { readonly issues: readonly Issue[] };
-interface Issue {
-  readonly message: string;
-  readonly path?: readonly (PropertyKey | { readonly key: PropertyKey })[] | undefined;
-}
-type Before<S> = S extends Schema<infer In> ? In : void;
-type After<S> = S extends Schema<any, infer Out> ? Out : undefined;
+import type { After, Before, Checked, Issue, Schema } from "../../protocol/src/standard-schema.ts";
 
 interface ToolContext {
   /**

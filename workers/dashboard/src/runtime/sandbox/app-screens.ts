@@ -327,18 +327,18 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
                 askedHit = false;
                 fileShellCount(msg.control ? "screen-press/control" : "screen-press/other", 1);
               }
-              if (msg.type !== "alto:answer" || !pressed || viewer || frame.inert || !loaded || !screen.gives) return;
+              if (msg.type !== "alto:answer" || !pressed || viewer || frame.inert || !loaded || !screen.gives?.kind) return;
               const answer = json(msg.data);
               if (answer === undefined) return;
-              const field = screen.gives.says;
-              const words = field && answer && typeof answer === "object" && !Array.isArray(answer) && Object.hasOwn(answer, field)
-                ? (answer as Record<string, unknown>)[field] : undefined;
-              const says = cleanText(words, Infinity);
-              if (!says || [...says].length > 120) {
-                pushLog(app.id, { level: "warn", text: "Alto dropped an answer. The field named by gives.says must hold a string of 1 to 120 characters.", time: Date.now() });
-                return;
+              let says: string | undefined;
+              if (answer && typeof answer === "object" && !Array.isArray(answer) && Object.hasOwn(answer, "says")) {
+                says = cleanText((answer as Record<string, unknown>).says, Infinity);
+                if (!says || [...says].length > 120) {
+                  pushLog(app.id, { level: "warn", text: "Alto dropped an answer. The says field must hold a string of 1 to 120 characters.", time: Date.now() });
+                  return;
+                }
               }
-              post({ type: "alto:embed-answer", revision, data: answer, says, kind: screen.gives.kind, app: { did: app.bundleId, name } });
+              post({ type: "alto:embed-answer", revision, data: answer, ...(says && { says }), kind: screen.gives.kind, app: { did: app.bundleId, name } });
             },
           },
         };
