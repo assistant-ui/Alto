@@ -196,7 +196,9 @@ export async function messageAt(message: string, board?: string, going?: string)
 }
 
 /** `alto board …`: a tool over MCP, or the Board module's command. */
-export async function boardCommand(argv: string[], io: Out): Promise<number> {
+export async function boardCommand(line: string[], io: Out): Promise<number> {
+  // A tool's own name is its command too: `attachment.get` is `attachment get`.
+  const argv = line.flatMap((word, i) => (i || word.startsWith("-") ? word : word.split(".")));
   const listing = !argv.length || (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h"));
   if (moduleOnly(argv)) return boardModule(argv, io);
   let span = boardSpan();
