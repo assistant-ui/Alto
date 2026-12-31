@@ -13,6 +13,9 @@ const USAGE: LanguageModelV4Usage = {
   outputTokens: { total: undefined, text: undefined, reasoning: undefined },
 };
 
+/** The codes of an answer that ended early (src/chat-request.ts), which are the AI SDK's own words for how. */
+const EARLY = ["length", "interrupted", "content-filter", "other"] as const;
+
 /**
  * The prompt's text as VS Code messages. The stable API has no system role, so system text goes first as a user
  * message. Files, reasoning and tool parts are left out, with a warning.
@@ -55,7 +58,7 @@ function model(provider: string, modelId: string): LanguageModelV4 {
         async start(controller) {
           controller.enqueue({ type: "stream-start", warnings });
           controller.enqueue({ type: "text-start", id: "text" });
-          const finish = (unified: "stop" | "length" | "interrupted") => {
+          const finish = (unified: "stop" | (typeof EARLY)[number]) => {
             controller.enqueue({ type: "text-end", id: "text" });
             controller.enqueue({ type: "finish", finishReason: { unified, raw: undefined }, usage: USAGE });
           };
@@ -63,9 +66,8 @@ function model(provider: string, modelId: string): LanguageModelV4 {
             for await (const delta of response.text) controller.enqueue({ type: "text-delta", id: "text", delta });
             finish("stop");
           } catch (error) {
-            // It ended early (src/chat-request.ts): the code is the AI SDK's own word for how.
-            const code = (error as { code?: unknown } | undefined)?.code;
-            if (code === "length" || code === "interrupted") finish(code);
+            const early = EARLY.find((code) => code === (error as { code?: unknown } | undefined)?.code);
+            if (early) finish(early);
             else controller.enqueue({ type: "error", error });
           }
           controller.close();
