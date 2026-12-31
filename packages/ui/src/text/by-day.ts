@@ -1,16 +1,18 @@
+/** For Intl beside a month and a day: the year, when a time falls outside this one. */
+export const otherYear = (at: number, now = Date.now()) => (new Date(at).getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" as const });
+
 /** The local day of a timestamp, with the year when it falls outside this one. */
 export function dayOf(at: number, now = Date.now()): string {
   const date = new Date(at);
   const today = new Date(now);
   const day = date.setHours(0, 0, 0, 0);
   if (day === today.setHours(0, 0, 0, 0)) return "Today";
-  const year = today.getFullYear();
-  const yesterday = new Date(year, today.getMonth(), today.getDate() - 1);
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
   if (day === yesterday.getTime()) return "Yesterday";
   return date.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
-    ...(date.getFullYear() !== year && { year: "numeric" }),
+    ...otherYear(at, now),
   });
 }
 

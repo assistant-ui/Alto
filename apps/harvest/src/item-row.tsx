@@ -1,3 +1,4 @@
+import { otherYear } from "alto-ui/by-day";
 import { escapes } from "alto-ui/keys";
 import { tooLong } from "alto-ui/too-long";
 import { Button, cn, Input } from "alto-ui";
@@ -46,10 +47,10 @@ function when(at: number): string {
   if (s < 60) return "just now";
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", ...otherYear(at) });
 }
 
-const dateTime = (at: number) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const dateTime = (at: number) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", ...otherYear(at), hour: "numeric", minute: "2-digit" });
 
 /** Where it came from, small: card, repo, commit, run, folder. */
 function fromLine(item: Item): string {
