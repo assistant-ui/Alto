@@ -27,10 +27,13 @@ export function useDraft(file: string, notes: { id: number; text: string }[] | u
   // Another window's words, written since, stay.
   const drop = () => own.kept(key) === shown.current && own.keep(key, undefined);
   useEffect(() => {
-    if (added(own.kept(triedKey))) {
+    const tried = own.kept<Tried>(triedKey);
+    if (added(tried)) {
+      // Another window's words, or what this one has instead, stay.
+      const is = (words?: string) => words?.trim() === tried!.text;
       own.keep(triedKey, undefined);
-      own.keep(key, undefined);
-      show("");
+      if (is(own.kept(key))) own.keep(key, undefined);
+      if (is(shown.current)) show("");
     }
     if (offered.current && offered.current === shown.current && own.kept(key) === undefined) show("");
   }, [notes, words]);
