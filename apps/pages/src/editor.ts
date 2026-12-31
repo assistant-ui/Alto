@@ -875,13 +875,17 @@ export class Editor {
     const rows = $rows();
     const kept = new Set(rows.flatMap((row) => this.#ids.get(row.key) ?? []));
     const ids = new Map<NodeKey, string>();
+    const last = new Map(this.blocks.map((b) => [b.id, b]));
     const blocks = rows.map((row, i) => {
       // A row Lexical made in another's place (a paragraph turned heading) is the same block: it keeps its id.
       const was = this.blocks[i]?.id;
       const id = this.#ids.get(row.key) ?? (was && !kept.has(was) ? was : this.#opts.id());
       kept.add(id);
       ids.set(row.key, id);
-      return { id, ...row.block };
+      // One that says what it did is the one there was: Undo keeps the page's blocks at every step.
+      const now = { id, ...row.block };
+      const had = last.get(id);
+      return had && same(had, now) ? had : now;
     });
     return { blocks, ids };
   }
