@@ -215,7 +215,10 @@ function useUsedUp(did: string): boolean | undefined {
   return limit !== "unread" && spent !== "unread" && limitUsedUp(limit, spent);
 }
 
-/** "Draw reached its AI spend limit for today", or that a request of its could go over it, bottom of the screen, with "Raise limit". */
+/** When limits reset, midnight UTC (utcDay), by the clock here. */
+const resetsAt = () => new Date(new Date().setUTCHours(24, 0, 0, 0)).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+/** "Draw reached its daily AI spend limit. It resets at 4:00 PM.", or that a request of its could go over it, bottom of the screen, with "Raise limit". */
 export function LimitNoticeBar({ notice }: { notice: LimitNotice }) {
   const [raising, setRaising] = useState(false);
   return raising ? <RaiseDialog notice={notice} onClose={dismissLimitNotice} /> : <LimitBar notice={notice} onRaise={() => setRaising(true)} />;
@@ -226,7 +229,7 @@ function LimitBar({ notice, onRaise }: { notice: LimitNotice; onRaise: () => voi
   if (usedUp === undefined) return null;
   return (
     <div className="ai-limit-notice fixed left-1/2 [transform:translateX(-50%)] z-50 flex items-center gap-2 w-max max-w-[calc(100vw_-_32px)] py-2 pr-2 pl-3.5 border border-border rounded-md bg-background text-foreground text-ui [box-shadow:0_4px_16px_rgb(0_0_0_/_0.12)] bottom-[calc(16px_+_var(--safe-bottom))] [&_span]:flex-1 [&_span]:min-w-0" role="status">
-      <span>{usedUp ? `${notice.appName} reached its AI spend limit for today.` : `A request could take ${notice.appName} over its AI spend limit.`}</span>
+      <span>{usedUp ? `${notice.appName} reached its daily AI spend limit. It resets at ${resetsAt()}.` : `A request could take ${notice.appName} over its AI spend limit.`}</span>
       <button type="button" className={ghostButton} onClick={dismissLimitNotice}>
         Dismiss
       </button>
@@ -260,7 +263,7 @@ function RaiseDialog({ notice, onClose }: { notice: LimitNotice; onClose: () => 
         </>
       ) : (
         <>
-          <p className={noticeLine}>{usedUp ? `It reached ${formatLimit(value)} today. A higher limit lets it keep going; limits reset at midnight UTC.` : `Its last request could go over ${formatLimit(value)}. A higher limit can make room for it.`}</p>
+          <p className={noticeLine}>{usedUp ? `It reached ${formatLimit(value)}. A higher limit lets it keep going; limits reset at midnight UTC, ${resetsAt()} here.` : `Its last request could go over ${formatLimit(value)}. A higher limit can make room for it.`}</p>
           <LimitEditor did={notice.did} value={value === null ? null : nextUp(value)} label="New limit" onDone={() => ref.current?.close()} />
         </>
       )}
