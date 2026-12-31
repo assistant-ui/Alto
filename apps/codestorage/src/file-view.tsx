@@ -3,6 +3,7 @@ import { Copy, Download, Pencil, Trash2 } from "lucide-react";
 import { type ReactNode } from "react";
 import { formatSize } from "alto-ui/files";
 import { asText, imageType, imageUrl } from "../shared/content";
+import { isTarget } from "../shared/git";
 import { highlight } from "alto-ui/highlight";
 import { beside } from "../shared/versions";
 import { Boundary } from "alto-ui/boundary";
@@ -12,7 +13,7 @@ import { codeKey } from "alto-ui/use-code-text";
 import { plural } from "./ui";
 import { BranchPicker } from "./branch-picker";
 import { bytesOf, changes, countEdit, put, stage, stageText, undo } from "./changes";
-import { baseName, head, parentDir, statusOf } from "./committed";
+import { baseName, committed, head, parentDir, statusOf } from "./committed";
 import { Crumbs } from "./crumbs";
 import { download } from "./import-export";
 import { began, keepEdit, keptEdit } from "./kept-edits";
@@ -97,7 +98,10 @@ export function Editor({
 export async function fileView(p: string): Promise<ReactNode> {
   const at = head;
   // Both read `head` at once: it may be another by the first answer.
-  const [st, data] = await Promise.all([statusOf(p), bytesOf(p)]);
+  const [st, data, there] = await Promise.all([statusOf(p), bytesOf(p), committed(parentDir(p))]);
+  const link = data && there.get(baseName(p))?.mode === "120000" && (
+    <Marks>{isTarget(data) ? "This is a symbolic link. Its text is the path it goes to." : "This was a symbolic link. Your text isn't a path, so it will be committed as a file."}</Marks>
+  );
   return (
     <div className={PAGE}>
       <div className={TOOLBAR}>
@@ -118,7 +122,7 @@ export async function fileView(p: string): Promise<ReactNode> {
               }
             />
           )}
-          {await fileBox(at, p, data, st)}
+          {await fileBox(at, p, data, st, link)}
         </>
       )}
     </div>
@@ -127,7 +131,7 @@ export async function fileView(p: string): Promise<ReactNode> {
 
 export const Editing = ({ children }: { children: ReactNode }) => <span className="flex items-center gap-2 text-muted-foreground [&_svg]:size-4">{children}</span>;
 
-async function fileBox(at: string | undefined, p: string, data: Uint8Array | null, st: Status | undefined): Promise<ReactNode> {
+async function fileBox(at: string | undefined, p: string, data: Uint8Array | null, st: Status | undefined, link: ReactNode): Promise<ReactNode> {
   if (data === null)
     return (
       <Box
@@ -191,6 +195,7 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
           </>
         }
       >
+        {link}
         {hasMarks(left?.text ?? text) && <Marks>{"This has hidden characters that change the order it reads in. They can't be shown while you edit it."}</Marks>}
         <Editor
           name={p}
@@ -276,6 +281,7 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
         </>
       }
     >
+      {link}
       {show && hasMarks(text!) && (!md || source) && <Marks />}
       <Boundary of={body}>{body}</Boundary>
     </Box>
