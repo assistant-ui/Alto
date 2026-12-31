@@ -31,4 +31,8 @@
   [data-slot="switch-thumb"] {
     background: ButtonText !important;
   }
+  /* A color to pick, or the one picked: a swatch, the picker's ground, a dot with a color of its own. */
+  :where(.swatch, .color-swatch, .color-area, .color-slider, span[style*="background"]:empty) {
+    forced-color-adjust: none;
+  }
 }
