@@ -26,6 +26,8 @@ export type Turn = {
   /** The answer, in the order it came. */
   parts: Part[];
   state: "working" | "done" | "stopped" | "cut" | "failed";
+  /** When a window last wrote in it (stamp): of two copies the later one counts, wherever it is from. None: from before there was one. */
+  at?: number;
   error?: { code: string; message: string };
 };
 /**
@@ -96,6 +98,14 @@ const chatWith = (to: (was: Chat) => Partial<Chat>) => (was?: Partial<Chat>): Ch
   const next = { ...before, ...to(before) };
   return next.turns.length || next.words || next.files.length || next.open ? next : undefined;
 };
+/** Now, for a message that is written in: always later than it was, also where the clock was set back. */
+const stamp = (was?: Turn): number => Math.max(Date.now(), (was?.at ?? 0) + 1);
+/** `turns`, each as the copy of it in `there` where that isn't older. */
+const latest = (turns: Turn[], there: Turn[]): Turn[] =>
+  turns.map((turn) => {
+    const other = there.find((one) => one.id === turn.id);
+    return other && (other.at ?? 0) >= (turn.at ?? 0) ? other : turn;
+  });
 /** The newest of the messages this window shows (`mine`), put by their ids among those that are kept, and the newest of the others: each of the two has room of its own. */
 function together(was: Turn[], mine: Turn[]): Turn[] {
   const own = newest(mine);
@@ -140,23 +150,8 @@ export abstract class Assistant {
   #before: Promise<unknown> = Promise.resolve();
   /** The answer whose changes the person approved all at once. */
   #approved?: AbortSignal;
-  /**
-   * The messages this window made or changed (send, #change) that storage doesn't have so yet: these go over what is kept of
-   * them. Any other was read there or is stored, and another window may be answering it again, so what is kept goes first.
-   */
-  #mine = new WeakSet<Turn>();
   // Its messages, its draft and how it is open, each put with what the others keep there (Own.change), as this window has it by then.
-  readonly #byNow = (kept: Turn[]) => this.#state.turns.map((t) => (!this.#mine.has(t) && kept.find((one) => one.id === t.id)) || t);
-  readonly #among = (kept: Turn[]) => {
-    this.#writes = this.#state.turns;
-    return together(kept, this.#byNow(kept));
-  };
-  /** The messages that went into what is written last. */
-  #writes: Turn[] = [];
-  /** Storage has them: one changed since is another object here. */
-  readonly #stored = () => {
-    for (const turn of this.#writes) this.#mine.delete(turn);
-  };
+  readonly #among = (kept: Turn[]) => together(kept, latest(this.#state.turns, kept));
   readonly #keepTurns = chatWith(({ turns }) => ({ turns: this.#among(turns) }));
   /** The same where messages left this window: in one change with what comes in their place and how it is open, so what is kept is never empty in between. */
   readonly #keepWithout = (gone: ReadonlySet<string>) => chatWith(({ turns }) => ({ turns: this.#among(turns.filter((turn) => !gone.has(turn.id))), open: this.#state.open, slim: this.#state.slim }));
@@ -183,8 +178,6 @@ export abstract class Assistant {
       if (talks.length) this.set({ past: newestTalks([...past, ...talks]) }, new Set(talks.map((talk) => talk.id)));
       this.cameBack = !open && was?.open === true;
       if (was) this.set({ turns: [...(was.turns ?? []).map(halted), ...turns], words: [was.words, words].filter(Boolean).join("\n\n"), files: [...(was.files ?? []), ...files], open: open || was.open === true, slim: open ? slim : was.slim === true });
-      // Said before it was known who they are, it was only in the page.
-      else if (turns.length) this.#own.change(this.#key, this.#keepTurns, undefined, this.#alone, this.#stored);
     };
     this.#own = ownKept({ left, known });
     const was = this.#own.kept<Partial<State>>(this.#key);
@@ -221,7 +214,7 @@ export abstract class Assistant {
     const { turns, words, files, open, slim } = this.#state;
     if (turns !== had.turns) {
       const gone = new Set(had.turns.filter((turn) => !turns.some((one) => one.id === turn.id)).map((turn) => turn.id));
-      this.#own.change(this.#key, gone.size ? this.#keepWithout(gone) : this.#keepTurns, undefined, this.#alone, this.#stored);
+      this.#own.change(this.#key, gone.size ? this.#keepWithout(gone) : this.#keepTurns, undefined, this.#alone);
     }
     if (words !== had.words || files !== had.files) this.#own.change(this.#key, this.#keepWritten, undefined, this.#alone);
     if (open !== had.open || slim !== had.slim) this.#own.change(this.#key, this.#keepLook);
@@ -252,8 +245,7 @@ export abstract class Assistant {
     const files = words === undefined ? this.#state.files : given;
     const said = (words ?? this.#state.words).trim();
     if ((!said && !files.length) || this.busy) return;
-    const turn: Turn = { id: crypto.randomUUID(), words: said, ...(files.length && { files }), parts: [], state: "working" };
-    this.#mine.add(turn);
+    const turn: Turn = { id: crypto.randomUUID(), words: said, ...(files.length && { files }), parts: [], state: "working", at: stamp() };
     this.set({ turns: [...this.#state.turns, turn], slim: false, ...(words === undefined && { words: "", files: [] }) });
     void this.#work(turn.id);
   }
@@ -303,20 +295,16 @@ export abstract class Assistant {
     this.stop();
     const { turns, past } = this.#state;
     const to = past.find((talk) => talk.id === id);
-    const now = this.#byNow(this.#own.every<Chat>(this.#key)[0]?.turns ?? []);
-    const here = turns.length ? [{ id: crypto.randomUUID(), at: Date.now(), turns: newest(now.map(halted)) }] : [];
-    this.set({ turns: to?.turns ?? [], past: newestTalks([...here, ...past.filter((talk) => talk !== to)]), news: false });
+    const there = this.#own.every<Chat>(this.#key)[0]?.turns ?? [];
+    const here = turns.length ? [{ id: crypto.randomUUID(), at: Date.now(), turns: newest(latest(turns, there).map(halted)) }] : [];
+    this.set({ turns: latest(to?.turns ?? [], there).map(halted), past: newestTalks([...here, ...past.filter((talk) => talk !== to)]), news: false });
   }
 
   #find(id: string): Turn | undefined {
     return this.#state.turns.find((t) => t.id === id);
   }
   #change(id: string, patch: Partial<Turn>) {
-    const was = this.#find(id);
-    if (!was) return;
-    const turn = { ...was, ...patch };
-    this.#mine.add(turn);
-    this.set({ turns: this.#state.turns.map((t) => (t === was ? turn : t)) });
+    this.set({ turns: this.#state.turns.map((t) => (t.id === id ? { ...t, ...patch, at: stamp(t) } : t)) });
   }
   async #work(id: string) {
     const turn = this.#find(id);

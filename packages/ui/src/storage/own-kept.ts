@@ -29,9 +29,8 @@ export type Own = {
   /**
    * Keeps what `to` makes of what is there, as one more in a list, as alto-ui/kept's `change`: a list that other windows add
    * to is never kept whole. It isn't shown by that: after a sign-out, a page that still shows theirs keeps nothing for nobody.
-   * `stored` as that's; not for what is only in the page while it isn't known who it is: `known` keeps that.
    */
-  change<T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now", alone?: () => T | undefined, stored?: () => void): void;
+  change<T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now", alone?: () => T | undefined): void;
   /** As alto-ui/kept's. */
   keep(key: string, value: unknown, now?: "now"): void;
   /** All there is under a key: what `kept` answers, then what waits for that to be dropped. Nothing changes by it, and the page doesn't show it by that. */
@@ -112,13 +111,13 @@ function open() {
       seen.add(key);
       keep(at + key, value, now);
     },
-    change: <T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now", alone?: () => T | undefined, stored?: () => void) => {
+    change: <T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now", alone?: () => T | undefined) => {
       if (!at || held.has(key)) return own.keep(key, to(here.get(key) as T | undefined, here.get(key) as T | undefined), now);
       touched.add(key);
       joining?.add(key);
       // What is there goes along in it.
       seen.add(key);
-      change(at + key, to, now, alone, stored);
+      change(at + key, to, now, alone);
     },
     every: <T>(key: string) => [here.get(key), ...(at ? [kept<unknown>(at + key), ...later(key)] : [])].filter((value) => value !== undefined) as T[],
     keys: (prefix) => {

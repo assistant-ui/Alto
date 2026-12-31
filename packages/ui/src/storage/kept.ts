@@ -23,9 +23,9 @@ type Change = (was: unknown, there: unknown) => unknown;
  * is there by then, so nothing another window wrote meanwhile goes. `base`: what they were last made of, for where
  * storage has nothing: cleared from outside, the page's own comes back with them. What another window dropped doesn't.
  * `alone`: as `change`'s. `stale`: `value` is from before the last change, and is made as somebody asks for it (made).
- * `full`: at the last try there was no room for it. `stored`: who hears once storage has it.
+ * `full`: at the last try there was no room for it.
  */
-type Here = { value: unknown; timer?: ReturnType<typeof setTimeout>; refused?: true; full?: boolean; changes?: Change[]; base?: unknown; alone?: () => unknown; stored?: Set<() => void>; stale?: true };
+type Here = { value: unknown; timer?: ReturnType<typeof setTimeout>; refused?: true; full?: boolean; changes?: Change[]; base?: unknown; alone?: () => unknown; stale?: true };
 const here = new Map<string, Here>();
 const hears = new Set<() => void>();
 const tell = () => hears.forEach((fn) => fn());
@@ -80,8 +80,7 @@ function write(key: string) {
       full = (e as Error).name === "QuotaExceededError";
     }
   }
-  here.set(key, stored ?? { value, refused: true, full, changes, base, alone, stored: own.stored });
-  if (stored) own.stored?.forEach((fn) => fn());
+  here.set(key, stored ?? { value, refused: true, full, changes, base, alone });
   if (own.full || full) tell();
 }
 
@@ -126,9 +125,8 @@ export function keep(key: string, value: unknown, now?: "now") {
  *
  * The same `to` again, before it is stored, goes last in place of the one that waits, and nothing is read or made for it
  * until it is written or asked for: one that puts in what the page has by then may be given for each word of an answer.
- * `stored` is called each time storage has taken what `to` made: with a later change, where the first write was refused.
  */
-export function change<T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now", alone?: () => T | undefined, stored?: () => void) {
+export function change<T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now", alone?: () => T | undefined) {
   const own = here.get(key);
   clearTimeout(own?.timer);
   const waiting = own && waits(own) ? own : undefined;
@@ -138,7 +136,7 @@ export function change<T>(key: string, to: (was: T | undefined, there: T | undef
   const changes = [...(waiting ? (waiting.changes ?? [() => waiting.value]) : []).filter((one) => one !== to), to as Change];
   const value = again ? waiting!.value : changes.reduce((was, next) => next(was, base), base);
   if (!again && value === undefined) return keep(key, undefined);
-  here.set(key, { value, changes, base, full: own?.full, alone: alone ?? waiting?.alone, stored: new Set([...(waiting?.stored ?? []), ...(stored ? [stored] : [])]), ...(again && { stale: true }), timer: setTimeout(() => write(key), WAIT_MS) });
+  here.set(key, { value, changes, base, full: own?.full, alone: alone ?? waiting?.alone, ...(again && { stale: true }), timer: setTimeout(() => write(key), WAIT_MS) });
   if (now) write(key);
 }
 
