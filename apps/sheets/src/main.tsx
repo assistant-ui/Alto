@@ -874,7 +874,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (problem) return setProblem(problem);
     perform(changes);
     selectRange({ r1: at.r, c1: at.c, r2: at.r + h - 1, c2: at.c + w - 1 });
-    if (commas) setRead(`The numbers in this file were read with a comma as the decimal sign: ${commas.trim()} is ${fromCommas(commas)?.trim()}.`);
+    if (commas) setRead(`Numbers were read with a comma as the decimal sign, except in columns with a decimal point: ${commas.trim()} is ${fromCommas(commas)?.trim()}.`);
   }
 
   /** The used cells as they show, as a CSV file. */

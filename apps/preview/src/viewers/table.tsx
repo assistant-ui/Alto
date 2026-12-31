@@ -9,7 +9,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { flushSync } from "react-dom";
 import { extensionOf } from "alto-ui/file-kinds";
 import { encodingOf, wordsOf } from "alto-ui/file-text";
-import { typedNumber } from "alto-ui/typed-number";
+import { decimalSignOf } from "../../../shared/decimal-sign";
 import { separatorOf } from "../../../shared/separator";
 import { NotUtf8, Tools, useWhole, type ViewerProps } from "../viewer";
 
@@ -59,9 +59,8 @@ export function parse(text: string, by: string): string[][] {
 const numberOf = (cell: string) => (/^\s*[-+]?[$€£]?[\d,]*\.?\d+(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£,%\s]/g, "")) : undefined);
 /** The same where the comma is the decimal point, as in 1.234,56. */
 const commaNumberOf = (cell: string) => (/^\s*[-+]?[$€£]?(\d*|[1-9]\d{0,2}(\.\d{3})+)(,\d+)?(?<=\d)(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£.%\s]/g, "").replace(",", ".")) : undefined);
-/** How a column's numbers read. 1,500 alone could be either, so its commas are decimal points only where one can't part thousands (1,5), or `settled` says so, and every number reads that way. */
-const readerOf = (cells: string[], settled = false) =>
-  (settled || cells.some((c) => c.includes(",") && commaNumberOf(c) !== undefined && typedNumber(c).includes("."))) && cells.every((c) => numberOf(c) === undefined || commaNumberOf(c) !== undefined) ? commaNumberOf : numberOf;
+/** How a column's numbers read. Where they could be either, as 1,500, its commas are decimal points only if `settled` says so. */
+const readerOf = (cells: string[], settled = false) => ((decimalSignOf(cells, numberOf, commaNumberOf) ?? (settled && ",")) === "," ? commaNumberOf : numberOf);
 /** Every cell under a name, in the rows' order. */
 const columnOf = (rows: string[][], i: number) => rows.map((r) => r[i] ?? "");
 const words = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
