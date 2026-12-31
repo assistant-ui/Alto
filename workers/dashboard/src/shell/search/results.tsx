@@ -18,6 +18,7 @@ import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "
 import { openApp } from "../../files/opening/open-app";
 import { useLiveSessions } from "../../agents/sessions/file-agents";
 import { browseAt, openBrowse } from "../../files/browser/open-browse";
+import { goAsLink } from "../tabs/navigation/history";
 import { openAt, type OpenAt } from "../tabs/opening";
 import { useOthers } from "../../apps/catalog/use-others";
 import { hostsThat, type useFiles } from "../../files/listing/use-files";
@@ -182,7 +183,7 @@ export function useFound(query: string | undefined, tree: ReturnType<typeof useF
 /** Goes where a pick goes: a pane of Settings, a page of the shell, or a tab. */
 export function goTo(to: Exclude<Where, { customize: true }>, navigate: ReturnType<typeof useNavigate>) {
   if ("settings" in to) openSettings(to.settings, to.setting);
-  else if ("path" in to) navigate(to.path);
+  else if ("path" in to) goAsLink(to.path, navigate);
   else openAt(typeof to.tab === "string" ? { id: to.tab } : to.tab, navigate);
 }
 

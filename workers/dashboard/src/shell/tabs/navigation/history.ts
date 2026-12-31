@@ -155,6 +155,16 @@ export function stepNow(): { pathname: string; search: string; hash: string; sta
   return { pathname, search, hash, state: to?.usr ?? (window.history.state as { usr?: Record<string, unknown> } | null)?.usr };
 }
 
+/**
+ * Goes to `to` as a link does: to the page that shows, its step is replaced by itself, so Forward stays. The address's
+ * `side` is the side window's, and no part of the page.
+ */
+export function goAsLink(to: string, navigate: (to: string, how?: { replace: true; state: unknown }) => void) {
+  const { pathname, search, hash, state } = stepNow();
+  if (pathname + withParam(search, "side", undefined) + hash === to) navigate(pathname + search + hash, { replace: true, state });
+  else navigate(to);
+}
+
 /** File `id` is the one the address bar names, or the side window's. */
 export const shows = (id: string, side = false) => (side ? sideNow() : activeAppId(window.location.pathname)) === id;
 

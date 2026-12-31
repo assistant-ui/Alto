@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { isBuiltinId } from "./tab-ids";
 import { activeAppId } from "./navigation/addresses";
-import { stepNow } from "./navigation/history";
+import { goAsLink, stepNow } from "./navigation/history";
 import { appUrl, withParam } from "./navigation/location";
 import { isAwake } from "./tabs";
 import { asked } from "../../platform/telemetry/timing-watch";
@@ -112,11 +112,9 @@ export type OpenAt = { id: string; path?: string };
 export function openAt({ id, path }: OpenAt, navigate: (to: string, how?: { replace: true; state: unknown }) => void) {
   asked(id);
   const go = () => {
-    const { pathname, search, hash, state } = stepNow();
-    const to = path === undefined ? `/apps/${id}` : appUrl(id, path);
-    const shows = path === undefined ? activeAppId(pathname) === id : pathname + withParam(search, "side", undefined) + hash === to;
-    if (shows) navigate(pathname + search + hash, { replace: true, state });
-    else navigate(to);
+    const { pathname, search, hash } = stepNow();
+    const here = activeAppId(pathname) === id ? pathname + withParam(search, "side", undefined) + hash : `/apps/${id}`;
+    goAsLink(path === undefined ? here : appUrl(id, path), navigate);
   };
   for (const [other, o] of openings) if (other !== id && o.go) abandon(other);
   if (!waits(id)) {
