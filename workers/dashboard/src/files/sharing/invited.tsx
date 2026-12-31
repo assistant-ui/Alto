@@ -79,8 +79,6 @@ export function Invited({ account, onAccept }: { account: string; onAccept: () =
       answered = true;
       answeredHere.current.add(`${key} ${i.at}`);
       if (open) {
-        // The app's file list is read again, not its 5 s memo, so Home's relist shows the file.
-        dropLiveWorkersCache(i.app);
         setBusy((b) => ({ ...b, [key]: "opening" }));
         await open(i, () => mine === accepted.current).catch((e: unknown) => {
           throw new Error(`You're on ${i.title ?? "the file"} now, but it didn't open: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
