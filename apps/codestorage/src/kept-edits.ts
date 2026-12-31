@@ -33,8 +33,19 @@ export const keptNew = (on: string, dir: string) => own.kept<KeptNew>(newKey(on,
 export const keepNew = (on: string, dir: string, file?: KeptNew) => own.keep(newKey(on, dir), file);
 /** Drops all of these of the repository `repo`, whoever's: the person deleted it. */
 export const forgetEdits = (repo: string) => forget((key) => key.endsWith(` ${editKeyOf(repo)}`) || key.includes(` ${newKeysOf(repo)}`));
-/** Whether one of these is only in this page, as the browser has no room for it. Alto doesn't start the page again by itself meanwhile. */
-export const onlyHere = () => noRoom((key) => / codestorage:(edit|new):/.test(key));
+/**
+ * The file last typed in, or a new one in the folder `dir`, while the browser has no room for these: it may be only in this
+ * page. Alto doesn't start the page again by itself meanwhile.
+ */
+export function onlyHere(): { on: string; path?: string; dir?: string } | undefined {
+  const key = noRoom((k) => / codestorage:(edit|new):/.test(k));
+  if (!key) return undefined;
+  // A branch has no ":" in its name.
+  const [, on, dir] = /^([^:]*):(.*)$/s.exec(key.split(` ${newKeysOf(id)}`)[1] ?? "") ?? [];
+  if (on !== undefined && dir !== undefined) return { on, dir, path: keptNew(on, dir)?.name ?? "" };
+  const [last] = listOf(own.kept<KeptEdits>(editKey()));
+  return { on: last?.branch ?? branch, path: last?.path };
+}
 alto.onRestart(() => (onlyHere() ? false : undefined));
 /** Goes to the file last typed in, unless they have gone to another one. An edit of a file that isn't there now waits for it. */
 export async function reopen(): Promise<boolean> {

@@ -25,6 +25,7 @@ import { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { channel, deleteRepo, getMeta, loadFiles } from "./store";
 import { Boundary } from "alto-ui/boundary";
+import { showMarks } from "alto-ui/hidden-marks";
 import { onNoRoom } from "alto-ui/kept";
 import { named } from "alto-ui/named";
 import { movedUnder, saveStaged, slot, togetherSoon } from "./changes";
@@ -33,17 +34,17 @@ import { head } from "./committed";
 import { Header, Notice, Someones } from "./header";
 import { UploadAsk } from "./import-export";
 import { forgetEdits, onlyHere } from "./kept-edits";
-import { setScroller, showAgain } from "./navigation";
+import { go, openPath, setScroller, showAgain, switchBranch } from "./navigation";
 import { Broken, render } from "./render";
 import { nameFile } from "./repo-name";
 import { id, local, openRepository, repo, server } from "./repository";
-import { say } from "./say";
-import { branch, meta, setMeta, shown, started, subscribe, view } from "./state";
-import { NOTE } from "./ui";
+import { fail, say } from "./say";
+import { branch, creating, editing, isFile, meta, path, setCreating, setIsFile, setMeta, setPath, setView, shown, started, subscribe, view } from "./state";
+import { LINK, NOTE } from "./ui";
 
 function Forge() {
   const v = useSyncExternalStore(subscribe, () => shown);
-  const full = useSyncExternalStore(onNoRoom, onlyHere);
+  const full = useSyncExternalStore(onNoRoom, () => JSON.stringify(onlyHere()));
   return (
     <div className="flex h-dvh flex-col text-body">
       <Boundary of={v}>
@@ -65,7 +66,7 @@ function Forge() {
       </main>
       {/* Under the page, so what they type in doesn't move. */}
       <div role="status" className="shrink-0 bg-sidebar">
-        {full && <p className="border-t px-gutter py-2.5 text-center">This browser has no room left: your last edits stay only while this page is open. Press Done to keep them with your changes.</p>}
+        {full && <NoRoom {...(JSON.parse(full) as NonNullable<ReturnType<typeof onlyHere>>)} />}
       </div>
       {v.bar && (
         <Boundary key={v.bar.n}>
@@ -74,6 +75,31 @@ function Forge() {
       )}
       {v.asking && <UploadAsk paths={v.asking.paths} answer={v.asking.answer} />}
     </div>
+  );
+}
+
+/** What is typed in this file is only in this page: Done keeps it, in its editor, which its name opens from anywhere else. */
+function NoRoom({ on, path: p, dir }: NonNullable<ReturnType<typeof onlyHere>>) {
+  if (p === undefined) return null;
+  const here = view === "code" && branch === on && (dir === undefined ? isFile && editing && path === p : creating === dir);
+  const open = async () => {
+    if (branch !== on) await switchBranch(on);
+    if (dir === undefined) openPath(p, true);
+    else await go(() => (setView("code"), setPath(dir), setIsFile(false), setCreating(dir)));
+  };
+  return (
+    <p className="border-t px-gutter py-2.5 text-center">
+      This browser has no room left: your last edits{" "}
+      {!here && (
+        <>
+          in{" "}
+          <button type="button" className={cn(LINK, "font-medium underline")} onClick={() => void open().catch(fail)}>
+            {showMarks(`${p ? (dir ? `${dir}/${p}` : p) : "a new file"}${branch === on ? "" : ` on ${on}`}`)}
+          </button>{" "}
+        </>
+      )}
+      stay only while this page is open. {here ? "Press" : "Open it and press"} Done to keep them with your changes.
+    </p>
   );
 }
 
