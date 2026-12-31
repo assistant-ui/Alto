@@ -811,27 +811,30 @@ export function Dashboard() {
     >
       <PageToast toast={error} onClose={() => setError(null)} />
       <Invited account={account} onAccept={openerOfAccepted} />
-      {/* Home's own shape once it is known, loading again (a pull): its icons and widgets where they are; until then, any. */}
-      <SkeletonReveal
-        loading={waiting}
-        skeleton={apps && begun && view.show === "grid" ? <AppGrid items={iconsAt(layout)} className={homeGrid} skeleton /> : <AppsSkeleton view={view.show} />}
-      >
-        {!apps || waiting ? null : view.show === "list" ? (
-          // The same apps as rows in a card, each with what it does.
-          // Home's apps as a list (Customize), as aiellie.apps' Apps has it:
-          // in a column down the middle, as rows in one card. A row is the app's icon, its name
-          // over what it is in one muted line, and at its end the button that opens its menu (AppList),
-          // there under the pointer or the keyboard, and always where there is no pointer to hover with.
-          <div className="home-column [--row:36px] w-full max-w-160 my-0 mx-auto">
-            <AppList items={iconsAt(layout)} />
-          </div>
-        ) : (
-          // Home's icons, which come up into place as the list gives way to them.
-          <AppGrid items={iconsAt(layout)} className={`${homeGrid} ${homeSwap}`} drag={asGuest ? undefined : drag} listRef={drag.grid} />
-        )}
-      </SkeletonReveal>
-      {/* The files shown as widgets, themselves: each frame over its widget's card. */}
-      <FileWidgets widgets={fileWidgets} paused={dragging || !!dragged} onState={onWidgetState} />
+      {/* The icons and the frames over them, in one box: what comes, goes or grows above it, as Invited does by itself, moves a widget's card and its frame together. */}
+      <div className="relative">
+        {/* Home's own shape once it is known, loading again (a pull): its icons and widgets where they are; until then, any. */}
+        <SkeletonReveal
+          loading={waiting}
+          skeleton={apps && begun && view.show === "grid" ? <AppGrid items={iconsAt(layout)} className={homeGrid} skeleton /> : <AppsSkeleton view={view.show} />}
+        >
+          {!apps || waiting ? null : view.show === "list" ? (
+            // The same apps as rows in a card, each with what it does.
+            // Home's apps as a list (Customize), as aiellie.apps' Apps has it:
+            // in a column down the middle, as rows in one card. A row is the app's icon, its name
+            // over what it is in one muted line, and at its end the button that opens its menu (AppList),
+            // there under the pointer or the keyboard, and always where there is no pointer to hover with.
+            <div className="home-column [--row:36px] w-full max-w-160 my-0 mx-auto">
+              <AppList items={iconsAt(layout)} />
+            </div>
+          ) : (
+            // Home's icons, which come up into place as the list gives way to them.
+            <AppGrid items={iconsAt(layout)} className={`${homeGrid} ${homeSwap}`} drag={asGuest ? undefined : drag} listRef={drag.grid} />
+          )}
+        </SkeletonReveal>
+        {/* The files shown as widgets, themselves: each frame over its widget's card. */}
+        <FileWidgets widgets={fileWidgets} paused={dragging || !!dragged} onState={onWidgetState} />
+      </div>
       {/* Only with no icon on the page, as aiellie.apps' Apps says it: how one gets
           here, the store, what makes one, and Browse, which has what was taken off Home. It says an app file
           can be dropped here: the tips' Drop an app file points at it, so it is there for that tip too. */}
