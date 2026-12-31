@@ -75,7 +75,7 @@ import {
   type TextFormatType,
 } from "lexical";
 import { withoutBom } from "../../shared/bom";
-import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, readEdit, same, sameLook, SOLIDS, tableText, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
+import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, readEdit, same, sameLook, SOLIDS, tableApart, tableText, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
 import { fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
 import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "../shared/inline";
 
@@ -1262,15 +1262,19 @@ export class Editor {
 
   /**
    * Takes a step back, or makes it `again`, and puts it on the other list. `now`: the page as it is, and its answer the page
-   * with that done beside the blocks. A table somebody else has changed in the same place since would be there twice: it
-   * stays as it is, a line says so, and the step is without it from then on.
+   * with that done beside the blocks. A table changed again since in the same place would be there twice: its cells that
+   * were stay as they are, or all of it where it has other rows or columns too, a line says so, and the step is without them from then on.
    */
   #turn(step: Step, again: boolean, now = this.#opts.page()): Page {
     const { put, from } = this.#turned(step, again).change;
-    const twice = put?.filter((b) => SOLIDS.includes(b.kind) && this.#block(b.id) && edited(this.blocks, { put: [b], from }).length > this.blocks.length);
+    const isTwice = (b: Block) => edited(this.blocks, { put: [b], from }).length > this.blocks.length;
+    const twice = put?.filter((b) => SOLIDS.includes(b.kind) && this.#block(b.id) && isTwice(b));
     if (twice?.length) {
-      step = unread(step, { put: twice });
-      this.#opts.onProblem(new Error("Somebody else has changed that since, so it stays as it is."));
+      const some = twice.flatMap((b) => tableApart(from?.find((was) => was.id === b.id), b, this.#block(b.id)!) ?? []).filter((b) => !isTwice(b));
+      step = unread(step, { put: twice.filter((b) => !some.some((one) => one.id === b.id)) });
+      const side = again ? "after" : "before";
+      step = { ...step, [side]: { ...step[side], blocks: step[side].blocks.map((b) => some.find((one) => one.id === b.id) ?? b) } };
+      this.#opts.onProblem(new Error("What was changed again since stays as it is."));
     }
     const { to, change, next } = this.#turned(step, again);
     if (Object.keys(change).length || step.page) (again ? this.#undo : this.#redo).push(step);
