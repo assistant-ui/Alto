@@ -4,7 +4,7 @@
 // and deletes take one away.
 //
 //   State   { sessions: Session[], stored, blobs }   in no order (newestFirst sorts them); what the blobs take, and how many
-//   Tools   sessions { limit? }                      anyone on the file: the sessions, newest activity first
+//   Tools   sessions { from?, limit? }               anyone on the file: the sessions from `from` on, newest activity first
 //           session { machine, agent, session,       anyone on the file: one session as the page reads it, a
 //                     from?, limit? }                trajectory document (read.ts) with its steps from `from`, at most `limit`
 //                                                    and about STEP_CHARS of them; sub-agents' logs read only when
