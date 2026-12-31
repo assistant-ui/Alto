@@ -100,7 +100,7 @@ export const loadInstead = (did: string): Promise<{ question: OtherProvider; ans
 
 /** Lets the provider `use` answer the app where its own has no key, or not. Throws the cloud's refusal. */
 export async function putInstead(did: string, { use, name }: Pick<OtherProvider, "use" | "name">, ok: boolean): Promise<void> {
-  await ai.call("repeatable", "/instead", { method: "PUT", body: JSON.stringify({ app: did, use, name, ok }) }).finally(() => loadCloudAi(true));
+  await ai.change("/instead", { method: "PUT", body: JSON.stringify({ app: did, use, name, ok }) }, (now) => now.apps[did]?.instead?.[use]?.ok === ok);
 }
 
 const CODES: Record<string, CapabilityError["code"]> = {

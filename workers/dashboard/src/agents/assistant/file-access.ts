@@ -17,7 +17,7 @@ const kept = accountResource<AssistantGrants>("assistant-files");
 export const loadFileGrants = kept.load;
 export const onFileGrantsChanged = kept.onChanged;
 /** Takes a yes back: for a file by its id, or for an app by its DID. */
-export const forgetFileGrant = (what: { file: string } | { app: string }): Promise<unknown> => kept.call("repeatable", "", { method: "DELETE", body: JSON.stringify(what) }).finally(() => kept.load(true));
+export const forgetFileGrant = (what: { file: string } | { app: string }): Promise<unknown> => kept.change("", { method: "DELETE", body: JSON.stringify(what) }, (now) => !("file" in what ? now.files[what.file] : now.apps[what.app]));
 
 export const CANT_CHECK = "Alto can't check right now whether the person allows this. They can try again in a moment.";
 const SAID_NO = "The person said no. Don't try again before their next message.";
