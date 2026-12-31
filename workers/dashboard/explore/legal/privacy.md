@@ -41,7 +41,7 @@ Alto is made by AgentbaseAI Inc., a Delaware company in San Francisco. This page
 ## What stays with you
 
 - Drafts of apps you build, some settings, and an ElevenLabs key are stored in your browser. A copy of changes you haven't committed in Forge is, too. It stays there after you sign out, and Forge shows it to nobody else. An Anthropic key you save while signed out is stored in your browser as well. So are your conversations in Alto's earlier chat: they go to your account only if you say yes to moving them.
-- Changes to a draft made without an account that haven't reached us yet stay in your browser for up to a day.
+- Changes to a draft made without an account that haven't reached us yet stay in your browser. After a day they are no longer used, and they are deleted the next time you open that app there.
 - After you sign out, the names of your files and of files shared with you stay in this browser until you clear its data; nobody can open the files with them.
 - Files on a host you run yourself are stored there, not with us. Only webhooks sent through our relay wait on our servers, for up to three days.
 
