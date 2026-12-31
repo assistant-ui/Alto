@@ -134,11 +134,8 @@ export type SpanOptions = {
   headers?: (file: McpFile) => Record<string, string>;
   /** How a file's requests go out, in place of the sign-in here and `headers` (connect's `send`). */
   send?: (file: McpFile) => typeof fetch;
-  /**
-   * A result's file, written but not yet in its place, and the id that was asked for: refused (a message why) when it is
-   * another file or its bytes' SHA-256 (base64url, as a device signs it) isn't the one expected.
-   */
-  checkFile?: (meta: Record<string, unknown> | undefined, sha256: string, asked: unknown) => Promise<string | undefined>;
+  /** No answer's file is saved: the caller has a command of its own for that. */
+  noFiles?: true;
   /** What to do about a refusal of this code, for one that doesn't say (`next`). */
   hint?: (code: string) => string | undefined;
   /** Files are uploaded to the one file before the call so it takes their ids in `uploaded`. */
@@ -345,7 +342,7 @@ function readFiles(paths: string) {
 }
 
 /** The tools whose answer is a file to save: the caller asked for one. */
-const FILE_TOOLS = new Set(["attachment.get", "file"]);
+const FILE_TOOLS = new Set(["file"]);
 /** Where it goes, this CLI's own flags on each of them: a server that has none of the kind isn't sent them. */
 const SAVE_FLAGS = { out: { type: "string", description: "Where to save it: a file, or a folder to put it in." }, force: { type: "boolean", description: "Write over a file that is there." } };
 
@@ -362,9 +359,9 @@ function withoutFiles(result: Result, tool: string): Result {
 /**
  * A result's files written here, each said in a line in its place; the rest as it was. A file comes as a link
  * (`resource_link`, on the origin of the file that answered: GET it, streamed to disk) or, a small one, embedded
- * (`resource` with its bytes). Each is hashed as it is written, and `checkFile` may refuse it: then nothing stays.
+ * (`resource` with its bytes).
  */
-async function writeFiles(result: Result, from: McpFile, args: Record<string, unknown>, o: SpanOptions): Promise<Result> {
+async function writeFiles(result: Result, from: McpFile, args: Record<string, unknown>): Promise<Result> {
   const files = (result.content ?? []).filter(isFile);
   if (!files.length || result.isError) return result;
   const content: Content[] = [];
@@ -384,12 +381,10 @@ async function writeFiles(result: Result, from: McpFile, args: Record<string, un
     if (args.force !== true && existsSync(path)) throw new ToolError(`${path} is already there. Name another with --out <path>, or overwrite it with --force.`, "invalid_args");
     mkdirSync(dirname(path), { recursive: true });
     const partial = `${path}.${process.pid}.part`;
-    const hash = createHash("sha256");
     let size = 0;
     try {
       if (c.type === "resource") {
         const bytes = Buffer.from(c.resource!.blob!, "base64");
-        hash.update(bytes);
         size = bytes.byteLength;
         writeFileSync(partial, bytes);
       } else {
@@ -400,15 +395,12 @@ async function writeFiles(result: Result, from: McpFile, args: Record<string, un
         if (!res.ok || !res.body) throw new ToolError(`The file's link answered ${res.status}: ask for it again.`, "execution_failed");
         const counted = new TransformStream<Uint8Array, Uint8Array>({
           transform(chunk, into) {
-            hash.update(chunk);
             size += chunk.byteLength;
             into.enqueue(chunk);
           },
         });
         await pipeline(Readable.fromWeb(res.body.pipeThrough(counted) as never), createWriteStream(partial));
       }
-      const refused = await o.checkFile?.(meta, hash.digest("base64url"), args.id);
-      if (refused) return { content: [{ type: "text", text: refused }], isError: true, _meta: { "toolport/error": "execution_failed" } };
       renameSync(partial, path);
     } finally {
       rmSync(partial, { force: true });
@@ -609,7 +601,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
             // Where a file goes is the caller's word: `out` and `force` count only as typed flags, whatever the server's
             // schema makes of the other arguments.
             const typed = (flag: string) => argv.some((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
-            const save = { ...(typed("out") && { out: given.out }), ...(typed("force") && { force: given.force }), id: given.id };
+            const save = { ...(typed("out") && { out: given.out }), ...(typed("force") && { force: given.force }) };
             const to = await route(t, args);
             const across = "across" in to ? to.across : undefined;
             const places = "one" in to ? [to.one] : across === "first" && span.root && rootTools.has(t.name) ? [{ ...span.root, name: "INBOX" }, ...parts] : parts;
@@ -633,7 +625,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
                 refused = r;
                 return { content: [{ type: "text", text: refused.message }], isError: true };
               });
-              const result = FILE_TOOLS.has(t.name) ? answer : withoutFiles(answer, t.name);
+              const result = FILE_TOOLS.has(t.name) && !o.noFiles ? answer : withoutFiles(answer, t.name);
               if (!result.isError) await o.after?.(file, result, io);
               return result;
             };
@@ -642,7 +634,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
               if (result.isError) refused ??= toolRefusal(result);
               // Another file's words name no command to run: only the root's own server says what is next.
               if (refused?.next !== undefined && to.one !== span.root) refused = { ...refused, next: undefined };
-              return toolResult((await writeFiles(result, to.one, save, o)) as McpToolResult);
+              return toolResult((await writeFiles(result, to.one, save)) as McpToolResult);
             }
             if (to.across === "first") {
               // Only for a tool that reads (route), so one that failed at a file is asked of the next all the same.
@@ -650,7 +642,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
               for (const place of places) {
                 const result = await once(place).catch((error: unknown): Result => ({ content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true }));
                 refused = undefined;
-                if (!result.isError) return toolResult((await writeFiles(result, place, save, o)) as McpToolResult);
+                if (!result.isError) return toolResult((await writeFiles(result, place, save)) as McpToolResult);
                 const why = toolRefusal(result)?.message ?? textOf(result);
                 if (!said.includes(why)) said.push(why);
               }

@@ -78,7 +78,7 @@ A command can span several files of one app: a root file whose MCP server lists 
 when only the root has it, by `_meta["alto/routeBy"]` (the file whose name prefixes that argument: `AUI-12` is AUI),
 to every file by `_meta["alto/across"]` (`merge`, `lines`, or `first` until one answers), else to the only one. A result
 with a file's bytes (an embedded resource) is written to disk (`--out`, `--force`), never printed, by a tool named
-`attachment.get` or `file`; any other's writes nothing, and says so. Without `--out`, a picture, sound, film,
+`file`; any other's writes nothing, and says so. (An inbox's files: `alto inbox attachment get`, the CLI's own command.) Without `--out`, a picture, sound, film,
 PDF, CSV or zip keeps its name and any other file is saved as `file`, with its ending where it is a text's or a document's
 (`src/file-name.ts`).
 

@@ -29,7 +29,7 @@ import { textFromStdin } from "../stdin-text.ts";
 import { NO_WORKSPACE } from "../places.ts";
 import { INBOX, isTriage, NEXT } from "../text.ts";
 import { shellFlag, shellWord } from "../shell.ts";
-import { notePosted, signedFileHash } from "../trust.ts";
+import { notePosted } from "../trust.ts";
 import { CLI_VERSION } from "../update.ts";
 import { WorkspaceClient } from "../workspace.ts";
 import { isLoopback } from "../auth.ts";
@@ -116,16 +116,8 @@ const after: NonNullable<SpanOptions["after"]> = async (file, result, io) => {
   }
 };
 
-/** A file of a signed message is checked against the hash its device signed: other bytes are never written. */
-async function checkFile(meta: Record<string, unknown> | undefined, sha256: string, asked: unknown): Promise<string | undefined> {
-  const id = meta?.id;
-  if (typeof id !== "string" || id !== asked) return "refused (other_file): the inbox's answer doesn't name the file that was asked for. Nothing was written.";
-  const hash = signedFileHash(id);
-  if (!hash || sha256 === hash) return undefined;
-  return `refused (file_changed): ${id}'s bytes are not the ones its message was signed with: the file changed on the board since. Nothing was written. Ask your owner for it again.`;
-}
-
-const OPTIONS: SpanOptions = { caller: { name: "alto-cli", version: CLI_VERSION }, send: sendTo, upload, after, checkFile, hint: (code) => (Object.hasOwn(NEXT, code) && !NEXT[code]!.includes("KEY") ? NEXT[code] : undefined) };
+/** An inbox's files are saved by `attachment get` alone (cli.ts), which checks a signed one's bytes. */
+const OPTIONS: SpanOptions = { caller: { name: "alto-cli", version: CLI_VERSION }, send: sendTo, upload, after, noFiles: true, hint: (code) => (Object.hasOwn(NEXT, code) && !NEXT[code]!.includes("KEY") ? NEXT[code] : undefined) };
 
 /** The session's commands that are its workspace's tools; `session`, `session show`, `list` and `move` are the module's. */
 const SESSION_TOOLS = new Set(["start", "say", "rename", "doc", "attach", "detach", "reopen", "end"]);
