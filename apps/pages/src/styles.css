@@ -1826,6 +1826,19 @@ code.blk {
   border-radius: 16px;
   box-shadow: var(--shadow-card);
 }
+/* A contrast theme draws no shadows and no grounds. */
+@media (forced-colors: active) {
+  .blk[data-kind="todo"]::before {
+    outline: 1px solid;
+    outline-offset: -1px;
+  }
+  .doc .blk[data-kind="todo"][data-checked]::after {
+    background: CanvasText;
+  }
+  .blk.is-chosen {
+    outline: 2px solid Highlight;
+  }
+}
 /* What the assistant changed and the person hasn't accepted (flagged.tsx), over its blocks: nothing high, so it takes no
    room. A card goes a little past the writing on every side, and a line is where blocks were taken out. */
 .flag-marks {
