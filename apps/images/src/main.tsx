@@ -191,9 +191,11 @@ function Images({ worker }: { worker: LiveWorker }) {
       onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false)}
       onDrop={(e) => {
         if (!e.dataTransfer.types.includes("Files")) return;
+        // The prompt box of an empty file took it already.
+        const taken = e.defaultPrevented;
         e.preventDefault();
         setOver(false);
-        take(e.dataTransfer.files);
+        if (!taken) take(e.dataTransfer.files);
       }}
     >
       {!state && connection.degraded ? (
