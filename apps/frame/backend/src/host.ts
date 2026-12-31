@@ -19,7 +19,7 @@ import { canWrite, statewireFile, type AltoClaims, type Sql as FileSql } from "@
 import { apply } from "../../shared/model/apply";
 import { emptyDoc } from "../../shared/model/nodes";
 import { leftOut, parseNode, parseOps, treeError } from "../../shared/model/serialize";
-import { transact } from "../../shared/model/transact";
+import { EPSILON, transact } from "../../shared/model/transact";
 import type { Op, SceneNode, Vec } from "../../shared/model/types";
 import { useState } from "react";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
@@ -120,6 +120,20 @@ export class Store {
 
 const invalid = (message: string) => new StatewireReject(message, { code: "invalid" });
 
+/** Whether a layer is as it was, but for rounding. */
+function sameNode(a: SceneNode | undefined, b: SceneNode | undefined): boolean {
+  if (!a || !b) return a === b;
+  const { x, y, width, height, ...rest } = a;
+  const { x: bx, y: by, width: bw, height: bh, ...other } = b;
+  return (
+    Math.abs(x - bx) < EPSILON &&
+    Math.abs(y - by) < EPSILON &&
+    Math.abs(width - bw) < EPSILON &&
+    Math.abs(height - bh) < EPSILON &&
+    JSON.stringify(rest) === JSON.stringify(other)
+  );
+}
+
 /**
  * Runs `ops` on `nodes` as the page's commit does and checks what it leaves: answers each node that changed, or null
  * for one that went, and what the batch found otherwise than its sender did, or throws the reject.
@@ -139,8 +153,8 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, 
   let sizeAfter = size;
   for (const id of new Set([...Object.keys(nodes), ...Object.keys(after)])) {
     const node = after[id];
-    // Auto layout and a group's fit may have put it back where it was.
-    if (node === nodes[id] || JSON.stringify(node) === JSON.stringify(nodes[id])) continue;
+    // Auto layout and a group's fit may have put it back where it was, though rounding may leave it a hair off.
+    if (node === nodes[id] || sameNode(node, nodes[id])) continue;
     sizeAfter += sizeOf(node) - sizeOf(nodes[id]);
     if (!node) {
       changed[id] = null;

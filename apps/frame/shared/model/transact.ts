@@ -3,7 +3,8 @@ import { parentBounds, rotate, transformVector, unionRects } from "./geometry";
 import { childrenOf, depthOf } from "./tree";
 import type { Doc, FrameNode, Op } from "./types";
 
-const EPSILON = 1e-6;
+/** How far off rounding may leave a layer's box. */
+export const EPSILON = 1e-6;
 
 interface TransactResult {
   doc: Doc;
@@ -65,11 +66,30 @@ function fitGroupOps(doc: Doc, groupId: string): Op[] {
   return ops;
 }
 
+/** `ops` without a size alone for a group, one the batch neither places nor places a layer in: a group fits its layers, and turned, it would move. */
+function withoutLoneSizes(doc: Doc, ops: readonly Op[]): readonly Op[] {
+  const placed = new Set(
+    ops.flatMap((op) => {
+      if (op.type === "create") return [op.node.parentId];
+      if (op.type === "delete") return [];
+      const { x, y, width, height, parentId } = op.props;
+      const moved = (x ?? y) !== undefined;
+      return [...(moved ? [op.id] : []), ...(moved || (width ?? height) !== undefined ? [doc.nodes[op.id]?.parentId, parentId] : [])];
+    }),
+  );
+  return ops.map((op) => {
+    if (op.type !== "set" || doc.nodes[op.id]?.type !== "group" || placed.has(op.id)) return op;
+    const { width: _width, height: _height, ...props } = op.props;
+    return { ...op, props };
+  });
+}
+
 /**
  * Applies `ops`, then the derived fixes that keep the document consistent: group
  * boxes fit their children (deepest first) and auto layout frames place theirs.
  */
 export function transact(doc: Doc, ops: readonly Op[]): TransactResult {
+  ops = withoutLoneSizes(doc, ops);
   let current = apply(doc, ops);
   const all: Op[] = [...ops];
   let { inverse } = current;
