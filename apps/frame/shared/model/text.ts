@@ -39,8 +39,8 @@ export function estimateTextWidth(content: string, fontSize: number): number {
 
 /**
  * `ops` with room for the words where a set gives a text other ones, or another size, and no width or height: an agent
- * has no browser to measure them in, and auto layout places the next layer by the box. As high as the lines are; the
- * width only grows, by about as much as the words do: a box may be wide on purpose, for a line centered in it.
+ * has no browser to measure them in, and auto layout places the next layer by the box. Scale the width with the font
+ * for the same words in a box that fits. Otherwise only widen it, as it may leave room on purpose.
  * Size each text once a batch, as a long text takes long to measure.
  */
 export function withTextBoxes<T extends Op>(nodes: Readonly<Record<string, SceneNode>>, ops: readonly T[]): T[] {
@@ -78,16 +78,16 @@ export function withTextBoxes<T extends Op>(nodes: Readonly<Record<string, Scene
     if (sameText(node, was) && sameText(node, heightFrom)) continue;
     const [high, wide] = [textHeight(node.content, node.fontSize), estimateTextWidth(node.content, node.fontSize)];
     const before = estimateTextWidth(was.content, was.fontSize);
-    // Far outside the estimate, the box was too narrow or left room on purpose. Otherwise the same
-    // letters scale with the font, even when they're wider than average.
-    let needed = wide;
-    if (before > 0 && was.width >= before / 2 && was.width <= before * 2) {
-      needed =
-        node.content === was.content
-          ? (was.width * node.fontSize) / was.fontSize
-          : Math.min(wide, (was.width * wide) / before);
+    const fits = before > 0 && was.width >= before / 2 && was.width <= before * 2;
+    let width: number;
+    if (fits && node.content === was.content) {
+      // Keep fractional pixels for the return trip. Rounding error at either limit must still leave the box in range.
+      const scaled = (was.width * node.fontSize) / was.fontSize;
+      width = Math.max(wide / 2, Math.min(wide * 2, scaled));
+    } else {
+      const needed = fits ? Math.min(wide, (was.width * wide) / before) : wide;
+      width = Math.max(was.width, Math.ceil(needed));
     }
-    const width = Math.max(was.width, Math.ceil(needed));
     const height = Math.max(high, heightFrom.height + high - textHeight(heightFrom.content, heightFrom.fontSize));
     // From where its lines are aligned, so they stay where they were.
     const x = node.x - (width - was.width) * { left: 0, center: 0.5, right: 1 }[node.align];

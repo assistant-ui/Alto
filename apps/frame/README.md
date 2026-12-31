@@ -42,7 +42,9 @@ key like `a0`; later siblings draw on top), `name`, `x`, `y`, `width`, `height` 
 starting box. A later `set` overrides only the properties it names. For example, setting `width` after adding two lines
 keeps the extra height.
 
-Automatic sizing scales the width for the same words and estimates it for new words or a box that was much too narrow
-or wide. The width never shrinks. The height follows the number of lines and keeps any extra room below them.
+For unchanged words in a box between half and twice their estimated width, the width scales up and down with `fontSize`.
+It keeps fractional pixels, so changing the size from 16 to 20 and back takes a 185px box to 231.25px and back to 185px.
+For new words or a box outside that range, automatic sizing estimates the width and only widens the box. The height
+follows the number of lines and keeps any extra room below them.
 
 At most 2000 ops a batch and 10,000 nodes a design. See it with no shell: `pnpm app:stub frame`.
