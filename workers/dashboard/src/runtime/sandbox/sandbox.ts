@@ -148,7 +148,7 @@ export interface LaunchHandlers {
   /**
    * The app's page moved (load, pushState, hash change). `push`: a step the shell takes into its own history, with the
    * page's history state, once the shell owns the page's history (alto:own-history). Until then the page doesn't tell its
-   * state. `replaced`: the page is in place of the last one, on the same entry of the app's (an older sandbox doesn't say so).
+   * state, unless it comes after one whose history the shell owned. `replaced`: the page is in place of the last one, on the same entry of the app's (an older sandbox doesn't say so).
    * `owned`: whether the page says
    * the shell owns it now, and `loaded`: whether this is the page's first report (both undefined from an older sandbox,
    * and as the page sent them). `returned`: when it began to load, for a Back or Forward of the browser's. `leaving`: it goes to `path`, another page of the app's, which reports next. `from`: how

@@ -92,6 +92,12 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   otherwise. Search fields (`type="search"`, `role="searchbox"`) don't count. A page that is busy when Alto asks now has a
   minute to answer before its tab sleeps, not a second. This holds for every app, whatever version it is built with, and
   needs no new build.
+- An app that loads its own page again (`location.reload()`, `navigation.reload()`, "Reload frame") with something in
+  `history.state`, where most routers keep a key, stays where it was scrolled and hears no `popstate`, as on its own site.
+  Before, it came back at the top, or at the `#` of its address, with a `popstate` that nobody caused. A link, a GET form
+  or `location.replace()` to the address the app is on opens that page at its top, without a `popstate` either. An app
+  that sets `history.scrollRestoration = "manual"` is no longer scrolled as it loads again. This holds for every app,
+  whatever version it is built with, and needs no new build.
 
 ## 0.0.19
 

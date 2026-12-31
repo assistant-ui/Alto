@@ -498,8 +498,10 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       owned: shellHistory,
       loaded,
       ...(loaded && loadType === "back_forward" ? { returned: Date.now() - performance.now() } : {}),
-      // Also once it is told to stop, as its tab goes behind another: the step it comes back to is compared with it.
-      ...(shellHistory || shellPages ? { state: stateNow() } : {}),
+      // Also once it is told to stop, as its tab goes behind another: the step it comes back to is compared with it. And at
+      // once after a page whose history the shell owned (it left `before`): one the app loaded again still has its step's
+      // state, and the shell needn't give it that.
+      ...(shellHistory || shellPages || (loaded && before) ? { state: stateNow() } : {}),
       ...(push ? { push: true } : replaced ? { replaced: true } : {}),
       ...(left ? { from: left } : {}),
     });
@@ -711,11 +713,11 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     // Chromium's own list has the pages before this one too, Alto's boot page among them.
     if (own && nav && !entries.length) entries[place] = nav.currentEntry!;
   };
-  /** Scrolls where the page was when the person left it, as the browser's own Back does, unless the app does that itself. */
+  /** Scrolls where the page was when the person left it, as the browser's own Back does, unless the app does that itself, which it may say only as it starts. */
   const scrollBack = (to: unknown) => {
-    if (!Array.isArray(to) || !to.every(Number.isFinite) || restoration === "manual") return;
+    if (!Array.isArray(to) || !to.every(Number.isFinite)) return;
     const [left, top] = to as [number, number];
-    const put = () => window.scrollTo({ left, top, behavior: "instant" });
+    const put = () => restoration !== "manual" && window.scrollTo({ left, top, behavior: "instant" });
     put();
     if (document.readyState !== "complete") window.addEventListener("load", put, { once: true });
     else requestAnimationFrame(put);
@@ -950,8 +952,9 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       if (!shellHistory) return;
       const scroll = () => {
         if (d.scroll) return scrollBack(d.scroll);
-        // Not known (left before a reload): a step within one page goes to its #, or the top.
-        if (was.split("#")[0] !== location.href.split("#")[0]) return;
+        // Not known (left before a reload): a step within one page goes to its #, or the top. A page the app loaded again
+        // stays where it is: it only gets back a state the browser dropped (window.navigation's own, in WebKit).
+        if (was.split("#")[0] !== location.href.split("#")[0] || (step.type === "replace" && loadType === "reload")) return;
         let to: Element | null = null;
         try {
           to = document.getElementById(decodeURIComponent(location.hash.slice(1)));

@@ -118,6 +118,8 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
     frame = attached;
     at = coming = handoff = undefined;
     unplaced = true;
+    /** The window of the page the frame showed last. */
+    let view = iframe.contentWindow;
     return (path, step) => {
       if (attached !== frame) return;
       // The app's last step may not have been rendered yet: the page this comes from, and its scroll, are that step's.
@@ -191,10 +193,14 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
       // A page the app loaded again by itself has the steps it had.
       const again = loadedNow && same && !next && !step.replaced;
       const doc = (push && loadedNow ? undefined : first || (loadedNow && !again) ? here?.doc : was.doc) ?? crypto.randomUUID();
+      // The step's page: Alto sent it there or booted its frame again (in a new window), or the app loaded it again. One the
+      // app put there itself (a link to where it is, a form, location.replace()) has its own state, and starts at its top.
+      const landed = loadedNow && here?.path === now && (next?.kind === "history" || view !== iframe.contentWindow || !(step.push || step.replaced));
+      view = iframe.contentWindow;
       // The address named another page while the app launched: it goes there, and the address stays.
-      const landed = loadedNow && !push && here?.path === now;
       const asked = (first || landed) && now !== undefined && active && shows(id, side) ? moveFor(id, stepNow(), { path: now, state: step.state ?? null, doc }, side) : undefined;
-      // A page tells its state once it has heard who owns its history. Until then the one that loaded again has what it had.
+      // A page tells its state once it has heard who owns its history, or at once after one whose history the shell owned
+      // (an older sandbox's doesn't). Until then it has what the page before it had at the same address.
       const state = step.state !== undefined ? step.state : (!asked && same ? was?.state : undefined) ?? null;
       // The entry of the app's own history that this is. A new frame starts on the step's, and the app stays on the one it
       // was on, or was sent to: as it comes there, as it replaces that one's page, or with nothing new to say. Any other
