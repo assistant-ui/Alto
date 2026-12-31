@@ -168,11 +168,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
         () => setProblem(undefined),
         (e: unknown) => {
           const written: Record<string, string> = {};
-          for (const block of edit.put ?? []) {
-            // Splitting a paragraph adds no new words.
-            if (block.text !== undefined && edit.from?.some((before) => before.text?.includes(block.text!))) continue;
-            written[block.id] = block.rows?.map((row) => row.join("\t")).join("\n") ?? block.text ?? "";
-          }
+          for (const block of edit.put ?? []) written[block.id] = block.rows?.map((row) => row.join("\t")).join("\n") ?? block.text ?? "";
           if (edit.title !== undefined) written["$title"] = edit.title;
           words.add(e, written);
           setProblem(errorText(e));
