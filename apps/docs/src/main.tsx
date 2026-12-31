@@ -15,6 +15,7 @@ import { useCanWrite } from "alto-ui/live";
 import { MovedCaret } from "alto-ui/moved-caret";
 import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
+import { keepScroll } from "alto-ui/places";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -80,6 +81,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
   const roomy = useWide();
   /** The list just pasted, until the next edit here, and the paragraph under it that has the caret: Undo there takes the list out. */
   const pasted = useRef<{ list: Block[]; under: EventTarget }>(undefined);
+  useLayoutEffect(() => (state ? keepScroll(worker.id, document.querySelector(".os-doc-page")!) : undefined), [!state, refused.times]);
   useLayoutEffect(() => {
     if (refused.block) document.querySelector(`[data-doc-block="${refused.block}"]`)?.scrollIntoView({ block: "nearest" });
   }, [refused]);

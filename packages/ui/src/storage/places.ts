@@ -123,3 +123,57 @@ export function keepPlaces({ key, page, scroller }: Where): Places {
     },
   };
 }
+
+/**
+ * How far `box` is scrolled, for a page with one address: an update of its app or a reload draws it anew, and it goes
+ * there again. Called once what `box` holds is drawn; `key` names the file. What comes later (a picture, a preview)
+ * may make it long enough only then: till that, or until the person moves it, it goes on. Kept for the tab. Answers how to stop.
+ */
+export function keepScroll(key: string, box: Element = document.scrollingElement!): () => void {
+  const name = `scroll:${key}`;
+  const target = box === document.scrollingElement ? window : box;
+  let to = 0;
+  let at = 0;
+  let soon: ReturnType<typeof setTimeout> | undefined;
+  try {
+    to = Number(sessionStorage.getItem(name));
+  } catch {
+    // Storage blocked: it opens at its top.
+  }
+  const save = () => {
+    clearTimeout(soon);
+    soon = undefined;
+    try {
+      sessionStorage.setItem(name, String(at));
+    } catch {
+      // As above.
+    }
+  };
+  const scrolled = () => {
+    // On its way there, or in a frame that is hidden, which says 0.
+    if (to || !box.clientHeight) return;
+    at = box.scrollTop;
+    soon ??= setTimeout(save, 100);
+  };
+  const go = () => {
+    if (!to) return;
+    box.scrollTo({ top: to, behavior: "instant" });
+    if (box.scrollTop >= to - 1) arrived();
+  };
+  const grown = new ResizeObserver(go);
+  const arrived = () => {
+    to = 0;
+    grown.disconnect();
+  };
+  const moves = ["wheel", "pointerdown", "keydown"];
+  go();
+  if (to) for (const child of box.children) grown.observe(child);
+  target.addEventListener("scroll", scrolled, { passive: true });
+  for (const type of moves) window.addEventListener(type, arrived, { capture: true, passive: true });
+  return () => {
+    if (soon) save();
+    grown.disconnect();
+    target.removeEventListener("scroll", scrolled);
+    for (const type of moves) window.removeEventListener(type, arrived, { capture: true });
+  };
+}

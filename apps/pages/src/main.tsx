@@ -105,6 +105,7 @@ import { Float, menuKey, SignRows } from "alto-ui/kit/sign-menu";
 import { isDark, setDark, useDark } from "alto-ui/kit/theme";
 import { useCanWrite } from "alto-ui/live";
 import { useMarquee } from "alto-ui/marquee";
+import { keepScroll } from "alto-ui/places";
 import { saveName } from "alto-ui/save-name";
 import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
@@ -1773,6 +1774,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     held.current?.editable(canEdit);
     held.current?.set(blocks);
   });
+  useLayoutEffect(() => (editor && !coding ? keepScroll(file, root.current!.closest(".page")!) : undefined), [!editor, coding]);
   const comesBack = !!editor && canEdit;
   useLayoutEffect(() => {
     if (!comesBack) return;
