@@ -8,13 +8,17 @@ import { importPicture } from "./pictures";
 
 export type Desk = { page: string; doc: Design; revision: number; selected?: string; write?: (changes: Op[], revision: number, request: string) => Promise<{ revision: number; inserted: string[] }> };
 type Action = { type: "artboard"; name: string; width?: number; height?: number; jsx?: string }
-  | { type: "append"; id: string; jsx: string } | { type: "duplicate"; ids: string[] } | Op;
+  | { type: "append"; id: string; jsx: string } | { type: "duplicate"; ids: string[] } | Exclude<Op, { type: "remove" }> | { type: "remove"; id: string; all?: string };
 
 /** What an action of these types takes: any other name in it is refused. The rest are the page's own changes, which are checked as they are made. */
-const TAKES: Record<string, string[]> = { artboard: ["type", "name", "width", "height", "jsx"], append: ["type", "id", "jsx"], duplicate: ["type", "ids"] };
+const TAKES: Record<string, string[]> = { artboard: ["type", "name", "width", "height", "jsx"], append: ["type", "id", "jsx"], duplicate: ["type", "ids"], remove: ["type", "id", "all"] };
 
-/** A layer without what is in it, as text: the same however its fields came to be ordered. */
-const saysOf = ({ children, ...own }: Layer) => JSON.stringify(own, (_, v) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1)) : v);
+const stable = (value: unknown) => JSON.stringify(value, (_, v) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1)) : v);
+/** A layer without what is in it, and with it. */
+const saysOf = ({ children, ...own }: Layer) => stable(own);
+const allOf = (page: string, layer: Layer) => markOf([page, stable(layer)]);
+const mayRemove = (page: string, layer: Layer, named: string[] | undefined, now: string[], all: unknown) =>
+  named?.join(".") === now.join(".") && (!layer.children.length || all === allOf(page, layer));
 /** Where a layer is: the layer it is in, and the one before it there. Null for none. */
 type Place = { in: string | null; after: string | null };
 /** A layer's rev, in two halves, both of the page it is on, as a copied page has the same ids: of its own fields, which set, style and convert write over, and of its place, which move does. */
@@ -24,7 +28,7 @@ const HALF: Record<string, 0 | 1> = { set: 0, style: 0, convert: 0, move: 1 };
 /** Layers as the model reads them, each with its rev. That comes after the fields it is for: where the text is cut short before it, there is none. */
 const read = (page: string, layers: Layer[], parent: string | null = null): object[] => layers.map((layer, i) => {
   const { children, ...own } = layer;
-  return { ...own, rev: revOf(page, layer, { in: parent, after: layers[i - 1]?.id ?? null }).join("."), children: read(page, children, layer.id) };
+  return { ...own, rev: revOf(page, layer, { in: parent, after: layers[i - 1]?.id ?? null }).join("."), children: read(page, children, layer.id), ...children.length && { all: allOf(page, layer) } };
 });
 const revsIn = (page: string, layers: Layer[], parent: string | null = null): [string, string[]][] => layers.flatMap((layer, i) => [[layer.id, revOf(page, layer, { in: parent, after: layers[i - 1]?.id ?? null })], ...revsIn(page, layer.children, layer.id)]);
 const readAll = ({ page, doc }: Pick<Desk, "page" | "doc">) => ({ ...doc, boards: read(page, doc.boards) });
@@ -73,13 +77,29 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (u
     const now = desk();
     return own && own.page === now.page && own.revision > now.revision ? own : now;
   };
-  const revsOf = (sent: unknown) => new Map(Object.entries(typeof sent === "object" && sent ? sent : {}).map(([id, rev]) => [id, String(rev).split(".")]));
+  const revsOf = (sent: unknown) => new Map(Object.entries(typeof sent === "object" && sent ? sent : {}).map(([id, rev]) => [id, typeof rev === "string" ? rev.split(".") : []]));
   /** What an edit replaces of the words in layers; nothing of one that will be refused. */
   const replaced = (sent: unknown): Change | undefined => {
     const { page, doc } = latest();
     const { page: of, actions, revs } = (sent ?? {}) as { page?: unknown; actions?: unknown; revs?: unknown };
     if (of !== page) return undefined;
     const [named, there] = [revsOf(revs), new Map(revsIn(page, doc.boards))];
+    if (Array.isArray(actions) && actions.some((action) => action?.type === "remove")) {
+      const lines: { was: string }[] = [];
+      for (const action of actions) {
+        if (action?.type !== "remove") return undefined;
+        const { id, all } = action;
+        const now = there.get(id);
+        if (!now) return undefined;
+        const { node, lock } = locate(doc, id);
+        if (lock || !mayRemove(page, node, named.get(id), now, all)) return undefined;
+        const inside = layers([node]);
+        if (inside.some((layer) => layer.locked)) return undefined;
+        const words = inside.flatMap(({ text }) => text ? [{ was: text }] : []);
+        lines.push(...(words.length ? words : [{ was: node.name }]));
+      }
+      return { title: "Remove " + actions.length + (actions.length === 1 ? " layer" : " layers"), lines, loses: true };
+    }
     /** What each layer says after all of it. */
     const to = new Map<string, string>();
     for (const action of Array.isArray(actions) ? actions as Action[] : []) {
@@ -93,7 +113,7 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (u
   return [
     ...(desk().write ? [tool({
       name: "edit_design",
-      description: 'Apply ordered actions. Send the rev of each layer you set, style, convert or move: where somebody changed one since you read it, or moved one that you move, nothing is done, and the refusal has what it is now. Use {type:"artboard",name,width,height,jsx} for a new screen, {type:"append",id,jsx} inside an existing container, {type:"duplicate",ids:[...]} for variants, whose links to and instances of each other follow the copies, {type:"style",id,style} to patch CSS, {type:"set",id,fields:{text}} to change words, {type:"convert",id,kind:"input"} to turn text into an input, {type:"move",id,parent,index} to move. Returns inserted IDs, and the new revs of the layers it changed or wrote. placed: layers that now stand after another one, each with where it is and the rev to move it by. ' + syntax,
+      description: 'Apply ordered actions. Send the rev of each layer you set, style, convert, move or remove: where somebody changed one since you read it, or moved one that you move, nothing is done, and the refusal has what it is now. Use {type:"artboard",name,width,height,jsx} for a new screen, {type:"append",id,jsx} inside an existing container, {type:"duplicate",ids:[...]} for variants, whose links to and instances of each other follow the copies, {type:"style",id,style} to patch CSS, {type:"set",id,fields:{text}} to change words, {type:"convert",id,kind:"input"} to turn text into an input, {type:"move",id,parent,index} to move, {type:"remove",id,all} to delete a layer with all that is in it (all: the mark after its children, as you read it; none for a layer with nothing in it), in a call of its own. Returns inserted IDs, and the new revs of the layers it changed or wrote. placed: layers that now stand after another one, each with where it is and the rev to move it by. ' + syntax,
       inputSchema: { type: "object", properties: { page: { type: "string", description: "The page it is for, as the design you read says it." }, actions: { type: "array", items: { type: "object" } }, revs: { type: "object", additionalProperties: { type: "string" }, description: "The rev of each layer it changes, by the layer's id, as you got it with the layer or from edit_design. None for a layer the same call makes." } }, required: ["page", "actions"], additionalProperties: false },
       change: replaced,
       act: async ({ page: of, actions, revs: sent }: { page: string; actions: Action[]; revs?: unknown }) => {
@@ -103,6 +123,7 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (u
         const { page, doc, revision } = latest();
         // What only adds has no rev to tell by, and a copied page has the same ids.
         if (of !== page) throw new Error("Nothing was done: another page is open now than the one you read. Ask the person to go back to that one, or read this one with read_design if they mean it.");
+        if (actions.some((action) => action?.type === "remove") && !actions.every((action) => action?.type === "remove")) throw new Error("Nothing was done. Send what you remove in a call of its own.");
         const named = revsOf(sent);
         const there = new Map(revsIn(page, doc.boards));
         /** The halves of revs it has as they are now: those it named rightly, and those its actions make. */
@@ -111,11 +132,22 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (u
         const unread = new Map<string, Unread>();
         for (const action of actions) {
           const half = HALF[action?.type];
-          if (half === undefined || !("id" in action)) continue;
+          if ((half === undefined && action?.type !== "remove") || !("id" in action)) continue;
           const now = there.get(action.id);
           if (!now) continue;
-          if (named.get(action.id)?.[half] === now[half]) know(action.id, half);
-          else unread.set(action.id, { what: "Layer " + action.id, named: named.get(action.id)?.join("."), now: now.join("."), text: JSON.stringify({ ...readOne({ page, doc }, action.id), children: undefined, rev: undefined }) });
+          const one = { what: "Layer " + action.id, named: named.get(action.id)?.join(".") };
+          if (action.type === "remove") {
+            const { node } = locate(doc, action.id);
+            if (mayRemove(page, node, named.get(action.id), now, action.all)) continue;
+            if (node.children.length) {
+              unread.set(action.id, { ...one, text: "", why: `To remove layer ${action.id}, send the rev from read_design({id:"${action.id}"}) and include its "all" on the remove action.` });
+              continue;
+            }
+          } else if (named.get(action.id)?.[half] === now[half]) {
+            know(action.id, half);
+            continue;
+          }
+          unread.set(action.id, { ...one, now: now.join("."), text: JSON.stringify({ ...readOne({ page, doc }, action.id), children: undefined, all: undefined, rev: undefined }) });
         }
         if (unread.size) throw new Error(notDone(...unread.values()));
         let next = doc;
@@ -139,6 +171,7 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (u
               break;
             // Spread: without ids it is refused, not skipped.
             case "duplicate": edits = duplicate(next, [...action.ids]); break;
+            case "remove": edits = [{ type: "remove", id: action.id }]; break;
             case "convert":
             case "set":
             case "move":
@@ -170,14 +203,14 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (u
     })] : []),
     tool({
       name: "read_design",
-      description: "The design as it is now, or one layer with what is in it, by its id, with the page it is on. Each layer has its rev, which edit_design needs. One too long for one answer comes with only the ids and names of what is directly in it (its artboards, its children): read those by id.",
+      description: "The design as it is now, or one layer with what is in it, by its id, with the page it is on. Each layer has its rev, which edit_design needs. After its children, all marks the layer with everything in it. One too long for one answer comes with only the ids and names of what is directly in it (its artboards, its children): read those by id.",
       inputSchema: { type: "object", properties: { id: { type: "string" } }, additionalProperties: false },
       act: ({ id }: { id?: string }) => {
         const now = latest();
         const { doc } = now;
         const layer = id ? locate(doc, id).node : undefined;
         const whole = layer ? readOne(now, layer.id) : readAll(now);
-        const answer = summary(whole).length <= WHOLE - 200 ? whole : layer ? { ...whole, children: listed(layer.children) } : { ...doc, boards: listed(doc.boards) };
+        const answer = summary(whole).length <= WHOLE - 200 ? whole : layer ? { ...whole, children: listed(layer.children), all: undefined } : { ...doc, boards: listed(doc.boards) };
         return { said: "Read the design", answer: { page: now.page, ...JSON.parse(summary(answer)) } };
       },
     }),

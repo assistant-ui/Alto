@@ -1,6 +1,6 @@
 // What Alto's assistant may use in Design (alto.experimental.assistant): the page that is open read, and for who can change it changed, by the
 // same tools as the app's own assistant has (assistant.ts). Undo takes a change back, for 30 steps and until somebody else changes something. So before
-// it replaces most of a layer's words, or many bit by bit, Alto shows the person those and asks (`loses`), as in Pages. A layer it can't remove, nor unlock.
+// it replaces most of a layer's words, or many bit by bit, Alto shows the person those and asks (`loses`), as in Pages. Before it removes a layer too. It can't unlock one.
 import { alto } from "@alto-os/sdk";
 import { offering } from "alto-ui/gone";
 import type { Offer, OfferedTool } from "../../../packages/sdk/src/experimental-assistant";
@@ -30,7 +30,7 @@ export function offerDesign(desk: () => Desk, canEdit: boolean): () => void {
     return {
       name,
       ...own,
-      description: `A screen, a page or anything else they ask you to make or draw goes in this design: a new screen is a new artboard. ${RULES} Read what you change with read_design first. Everyone on the file sees a change at once, and Undo in the page brings the design back.\n${description}`,
+      description: `A screen, a page or anything else they ask you to make or draw goes in this design: a new screen is a new artboard. ${RULES} Read what you change with read_design first. Alto asks the person before a layer is removed. Everyone on the file sees a change at once, and Undo in the page brings the design back.\n${description}`,
     };
   });
   return alto.experimental.assistant.offer({ starters: STARTERS[canEdit ? "edit" : "read"], tools } satisfies Offer);
