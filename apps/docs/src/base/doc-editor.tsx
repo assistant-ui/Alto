@@ -349,7 +349,9 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
     }
     if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault();
-      move(index, event.key === 'ArrowUp' ? -1 : 1);
+      const by = event.key === 'ArrowUp' ? -1 : 1;
+      if (!blocks[index + by]) return;
+      move(index, by);
       focusNext.current = { id: block.id, at: 'end' };
       return;
     }
