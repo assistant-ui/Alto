@@ -10,7 +10,7 @@ import { screenToWorld } from "../../../shared/viewport";
 import { placementIn } from "../model/hierarchy-ops";
 import { frameAt } from "../model/hit";
 import type { Editor, Tool } from "../state/editor";
-import { measureText } from "./measure";
+import { fitted, measureText } from "./measure";
 
 /** Words from anywhere else, pasted on the canvas: a text in the middle of what is in sight, or a word on why not. */
 export function pasteWords(editor: Editor, text: string) {
@@ -95,10 +95,10 @@ export function saveTextEdit(editor: Editor, text: string) {
   const node = isNew ? textEdit.node : (doc.nodes[textEdit.node.id] as TextNode | undefined);
   if (!node) return;
   const both = isNew ? text : lay(textEdit.node.content, text, node.content).text;
-  const size = measureText({ ...node, content: both });
+  const written = fitted(node, { content: both });
   textEdit.goes.text = both;
-  if (isNew) void editor.commit([{ type: "create", node: { ...node, content: text, name: cut(text, NAME_CHARS), ...size } }], selection);
-  else void editor.commit([{ type: "set", id: node.id, props: { content: both, ...namedBy(textEdit, node, text), ...size }, was: node.content }], selection, textEdit.saved && node.id)?.then((answer) => answer?.gone.includes(node.id) && keepGone(editor, textEdit));
+  if (isNew) void editor.commit([{ type: "create", node: { ...node, ...written, name: cut(text, NAME_CHARS) } }], selection);
+  else void editor.commit([{ type: "set", id: node.id, props: { ...written, ...namedBy(textEdit, node, text) }, was: node.content }], selection, textEdit.saved && node.id)?.then((answer) => answer?.gone.includes(node.id) && keepGone(editor, textEdit));
   const after = editor.getState().doc;
   const now = after.nodes[node.id] as TextNode | undefined;
   // Refused (a layer without its frame): it stays as it was.
@@ -128,7 +128,6 @@ export function commitTextEdit(editor: Editor, content?: string) {
   const node = isNew ? newLayer(doc, { ...textEdit, node: sized(textEdit.node, text) }) : (current as TextNode);
   // What someone else wrote in it meanwhile is measured with it.
   const both = isNew ? text : lay(textEdit.node.content, text, node.content).text;
-  const size = measureText({ ...node, content: both });
   if (isNew) {
     if (text.trim()) editor.commit([{ type: "create", node: { ...node, name: cut(text, NAME_CHARS) } }], [node.id]);
     editor.setTool("move");
@@ -145,7 +144,7 @@ export function commitTextEdit(editor: Editor, content?: string) {
     return textEdit.made ? editor.select([node.id]) : undefined;
   }
   textEdit.goes.text = both;
-  const sent = editor.commit([{ type: "set", id: node.id, props: { content: both, ...namedBy(textEdit, node, text), ...size }, was: node.content }], textEdit.made ? [node.id] : undefined, saved && node.id);
+  const sent = editor.commit([{ type: "set", id: node.id, props: { ...fitted(node, { content: both }), ...namedBy(textEdit, node, text) }, was: node.content }], textEdit.made ? [node.id] : undefined, saved && node.id);
   if (saved) editor.settle(node.id, text === textEdit.from, textEdit.from);
   void sent?.then((answer) => {
     if (answer?.gone.includes(node.id)) keepGone(editor, textEdit);
@@ -177,8 +176,8 @@ function housed<T extends SceneNode>(doc: Doc, { node: was, place }: { node: T; 
   return { ...was, ...at, parentId, index: topIndex(doc, parentId) };
 }
 
-/** `node` with `text` and the size that takes: a turned layer turns about its middle, so it is put in place (housed) at that size. */
-const sized = (node: TextNode, text: string): TextNode => ({ ...node, content: text, ...measureText({ ...node, content: text }) });
+/** `node` with `text` and the box that takes: it is put in place (housed) at that size. */
+const sized = (node: TextNode, text: string): TextNode => ({ ...node, ...fitted(node, { content: text }) });
 
 /** A layer someone else deleted while this person wrote in it, as a new one with `text`. */
 function keepAsNew(editor: Editor, edit: Written, text: string) {
