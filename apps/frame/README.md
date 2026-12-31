@@ -37,8 +37,12 @@ key like `a0`; later siblings draw on top), `name`, `x`, `y`, `width`, `height` 
 - `{ "type": "set", "id": "...", "props": { ... } }` changes some of a node's fields (not `id` or `type`).
 - `{ "type": "delete", "id": "..." }` removes one node. Delete its children in the same batch, or the batch is refused.
 
-When an agent changes a text's `content` or `fontSize` without giving a `width` or `height`, `apply` sizes the box once
-per batch. It scales the width for the same words and estimates it for new words or a box that was much too narrow
+`apply` sizes each text once per batch, at the last `set` that changes its `content` or `fontSize`. Giving a `width` or
+`height` in that same `set` turns off automatic sizing. An earlier `set` of `width`, `height` or `x` determines the
+starting box. A later `set` overrides only the properties it names. For example, setting `width` after adding two lines
+keeps the extra height.
+
+Automatic sizing scales the width for the same words and estimates it for new words or a box that was much too narrow
 or wide. The width never shrinks. The height follows the number of lines and keeps any extra room below them.
 
 At most 2000 ops a batch and 10,000 nodes a design. See it with no shell: `pnpm app:stub frame`.
