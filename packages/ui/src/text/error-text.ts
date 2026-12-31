@@ -4,9 +4,6 @@
 /** Statewire's StatewireSendError, told by its name: this package has no Statewire of its own to compare with. */
 const failureOf = (e: unknown) => (e instanceof Error && e.name === "StatewireSendError" ? (e as Error & { failure: { fate: string; code?: string; message?: string } }).failure : undefined);
 
-/** A refusal needn't have a code. */
-export const isRefused = (e: unknown): boolean => failureOf(e)?.fate === "rejected";
-
 /** Why the backend refused a command (its StatewireReject's code); undefined for anything else. */
 export const refusedAs = (e: unknown): string | undefined => {
   const failure = failureOf(e);

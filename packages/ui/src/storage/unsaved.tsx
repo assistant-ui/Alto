@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 
+import type { useRefusedWords } from "../hooks/use-refused-words"
 import { copyText } from "../input/clipboard"
 import { Notice } from "../kit/notice"
 import { saveName } from "../text/save-name"
@@ -39,7 +40,9 @@ export function Unsaved({ why, text, name, next, onClose }: { why: string; text:
 }
 
 /** Words to keep until the person who wrote them dismisses them. */
-export function RefusedWords({ refused, name, dismiss }: { refused: { why: string; text: string }; name: string; dismiss: () => void }) {
+export function RefusedWords({ words, name }: { words: ReturnType<typeof useRefusedWords>; name: string }) {
+  const { refused, dismiss } = words
+  if (!refused) return null
   return (
     <div className="refused-words">
       <Unsaved why={refused.why} text={() => refused.text} name={name} onClose={dismiss} />

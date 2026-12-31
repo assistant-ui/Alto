@@ -12,6 +12,7 @@ import { ShimmerText, Skeleton, SkeletonReveal, Toasts, Waiting, type Toast } fr
 import { useCanWrite } from "alto-ui/live";
 import { Sending } from "alto-ui/on-page-away";
 import { RefusedWords } from "alto-ui/unsaved";
+import { useRefusedWords } from "alto-ui/use-refused-words";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
@@ -103,13 +104,13 @@ function File({ worker }: { worker: LiveWorker }) {
   const [assistant] = useState(() => new DesignAssistant(worker.id));
   const working = useAssistant(assistant, (a) => a.turns.some(isBusy));
   const [toasts, say] = useState<Toast[]>([]);
-  const [unsaved, keep] = useState<{ text: string; why: string }>();
+  const words = useRefusedWords();
   const [sending] = useState(() => new Sending());
   /** How many Undos, Redos and changes to the pages aren't answered. They show here only once they are. */
   const [waiting, wait] = useState(0);
   /** This page's last write, and how many of those that count the revision up here at once aren't answered: until then it is a guess. */
   const [sent] = useState({ last: undefined as string | undefined, counted: 0 });
-  useEffect(() => onRestart(() => sending.size || unsaved ? false : undefined, () => sending.settled()), [unsaved]);
+  useEffect(() => onRestart(() => sending.size || words.refused ? false : undefined, () => sending.settled()), [words.refused]);
   const shown = selected && shownText(state.doc, selected);
   useEffect(() => {
     alto.setSelection(selected ? { label: selected.name, text: shown } : null);
@@ -153,8 +154,9 @@ function File({ worker }: { worker: LiveWorker }) {
       await send(revision, changes, uid());
     } catch (e) {
       if (Array.isArray(changes)) {
-        const words = changes.flatMap((c) => c.type === "set" && c.fields.text ? [c.fields.text] : []);
-        if (words.length) keep({ text: words.join("\n"), why: errorText(e) });
+        const written: Record<string, string> = {};
+        for (const c of changes) if (c.type === "set" && c.fields.text) written[c.id] = c.fields.text;
+        words.add(e, written);
       }
       throw e;
     }
@@ -232,7 +234,7 @@ function File({ worker }: { worker: LiveWorker }) {
           {altos ? <AltoEyes /> : <AskAlto assistant={assistant} placeholder={canEdit ? "Work with this design" : "Ask about this design"} mayRestart={mayRestart} />}
         </Editor></main>}
       </SkeletonReveal>}
-    {unsaved && <RefusedWords refused={unsaved} name="Design text.txt" dismiss={() => keep(undefined)} />}
+    <RefusedWords words={words} name="Design text.txt" />
     <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => say((all) => all.filter((t) => t.id !== id))} />
   </>;
 }

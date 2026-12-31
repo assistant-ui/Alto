@@ -396,10 +396,10 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   /** The sheet's row moves this page has followed. */
   const followed = useRef(moves.n);
 
-  const { refused: words, add, dismiss } = useRefusedWords();
+  const words = useRefusedWords();
   /** Whether a restart now would lose something. */
   const unsaved = useRef<() => boolean>(undefined);
-  unsaved.current = () => !!words || outbox.entries.length > 0 || trial.changed || (!!editingRef.current && writes(editingRef.current));
+  unsaved.current = () => !!words.refused || outbox.entries.length > 0 || trial.changed || (!!editingRef.current && writes(editingRef.current));
   useEffect(() => alto.onRestart(() => (unsaved.current!() ? false : undefined)), []);
 
   async function run(work: () => Promise<unknown>) {
@@ -596,7 +596,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     sent.catch((e: unknown) => {
       const written: Record<string, string> = {};
       for (const [key, { input }] of Object.entries(changes)) if (input?.trim()) written[key] = `${key}\t${input}`;
-      add(e, written);
+      words.add(e, written);
     });
     track(sent);
     return sent;
@@ -1537,7 +1537,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       )}
       {trial.trying && <TryPanel key={trial.trying.id} trial={trial} cells={cells} values={values} active={activeKey} canEdit={canEdit} onKeep={keepTried} onBack={stopTrying} />}
       <Toasts connection={connection} canEdit={canEdit} />
-      {words && <RefusedWords refused={words} name="Sheets text.txt" dismiss={dismiss} />}
+      <RefusedWords words={words} name="Sheets text.txt" />
     </main>
   );
 }

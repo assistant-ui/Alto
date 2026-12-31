@@ -77,9 +77,9 @@ function Doc({ worker }: { worker: LiveWorker }) {
   const [saving, setSaving] = useState(0);
   const [problem, setProblem] = useState<string>();
   // Every edit goes to the file as it is made. A name being typed in the bar isn't one yet: Alto looks for itself.
-  const { refused: words, add, dismiss } = useRefusedWords();
+  const words = useRefusedWords();
   const [sending] = useState(() => new Sending());
-  useEffect(() => alto.onRestart(async () => (!words && (await sending.settled()) ? (document.activeElement instanceof HTMLInputElement ? undefined : true) : false)), [words]);
+  useEffect(() => alto.onRestart(async () => (!words.refused && (await sending.settled()) ? (document.activeElement instanceof HTMLInputElement ? undefined : true) : false)), [words.refused]);
   /** How many edits the file refused, and the block of the last one, shown again once the editor is drawn anew. */
   const [refused, setRefused] = useState({ times: 0, block: "" });
   const [outline, setOutline] = useState(true);
@@ -168,9 +168,13 @@ function Doc({ worker }: { worker: LiveWorker }) {
         () => setProblem(undefined),
         (e: unknown) => {
           const written: Record<string, string> = {};
-          for (const block of edit.put ?? []) written[block.id] = block.rows?.map((row) => row.join("\t")).join("\n") ?? block.text ?? "";
+          for (const block of edit.put ?? []) {
+            // Splitting a paragraph adds no new words.
+            if (block.text !== undefined && edit.from?.some((before) => before.text?.includes(block.text!))) continue;
+            written[block.id] = block.rows?.map((row) => row.join("\t")).join("\n") ?? block.text ?? "";
+          }
           if (edit.title !== undefined) written["$title"] = edit.title;
-          add(e, written);
+          words.add(e, written);
           setProblem(errorText(e));
         },
       )
@@ -256,7 +260,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
       <Toasts connection={connection} canEdit={canEdit} toasts={[]} onClose={() => {}} />
       <MovedCaret />
       {editor}
-      {words && <RefusedWords refused={words} name="Docs text.txt" dismiss={dismiss} />}
+      <RefusedWords words={words} name="Docs text.txt" />
     </div>
   );
 }

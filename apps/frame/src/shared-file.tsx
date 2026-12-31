@@ -102,9 +102,9 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
   }, [editor, writer]);
 
   // Changes on their way to the file: only this page has them.
-  const { refused: words, add, dismiss } = useRefusedWords();
+  const words = useRefusedWords();
   const [sending] = useState(() => new Sending());
-  useEffect(() => alto.onRestart(async () => (!words && (await sending.settled()) ? (typing() ? undefined : true) : false)), [words]);
+  useEffect(() => alto.onRestart(async () => (!words.refused && (await sending.settled()) ? (typing() ? undefined : true) : false)), [words.refused]);
   const isReady = state !== undefined && saved !== undefined;
   useEffect(() => {
     if (!isReady || editor) return;
@@ -122,7 +122,7 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
             if (op.type === "create" && op.node.type === "text") written[op.node.id] = op.node.content;
             if (op.type === "set" && op.props.content !== undefined) written[op.id] = op.props.content;
           }
-          add(error, written);
+          words.add(error, written);
           made.refused(errorText(error));
           return undefined;
         });
@@ -204,7 +204,7 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
     <>
       <PresenceContext.Provider value={presence}>{workspace}</PresenceContext.Provider>
       <MoveNotes moved={moved} connection={connection} canEdit={writer} />
-      {words && <RefusedWords refused={words} name="Frame text.txt" dismiss={dismiss} />}
+      <RefusedWords words={words} name="Frame text.txt" />
     </>
   );
 }
