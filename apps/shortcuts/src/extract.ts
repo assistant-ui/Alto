@@ -248,11 +248,12 @@ export function withoutMarkers(items: string[]) {
 /**
  * "1,5", "1,200" and "1.234,56": digits with commas that can be one number. "1,2,3" and "2,3.50" can't, so they are a list.
  * A Chinese or Japanese keyboard's "，" and full-width digits count the same. "、" and "،" only ever separate items.
+ * One number uses one kind of comma, so in "1,200，3,400" the "，" stands between two numbers.
  */
 const oneNumber = /^(?:[\d０-９]+[,，][\d０-９]+|[\d０-９]{1,3}(?:[,，][\d０-９]{3})+(?:\.[\d０-９]+)?|[\d０-９]{1,3}(?:\.[\d０-９]{3})+[,，][\d０-９]+)$/;
 export function splitCommas(text: string) {
   const parts = [""];
-  for (const chunk of text.split(/([\d０-９]+(?:[.,，][\d０-９]+)+)/)) {
+  for (const chunk of text.split(/([\d０-９]+(?:\.[\d０-９]+)*(?:,[\d０-９]+(?:[.,][\d０-９]+)*|，[\d０-９]+(?:[.，][\d０-９]+)*)?)/)) {
     const [first, ...rest] = oneNumber.test(chunk) ? [chunk] : chunk.split(/[,，、､،\n]/);
     parts[parts.length - 1] += first;
     for (const part of rest) parts.push(part);
