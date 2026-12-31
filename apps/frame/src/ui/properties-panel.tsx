@@ -1,4 +1,5 @@
 import { firstPress } from "alto-ui/first-press";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { useState } from "react";
 import { exportNodes, type ExportFormat } from "../canvas/export";
 import { measureText } from "../canvas/measure";
@@ -60,7 +61,7 @@ export function PropertiesPanel() {
   const selection = useEditorState((s) => s.selection);
   const readOnly = useEditorState((s) => s.readOnly);
   const [format, setFormat] = useState<ExportFormat>("png2");
-  const [unmade, setUnmade] = useState<readonly string[]>();
+  const [unmade, setUnmade] = useState<string>();
   const nodes = selection.flatMap((id) => (doc.nodes[id] ? [doc.nodes[id] as SceneNode] : []));
 
   if (nodes.length === 0) {
@@ -229,17 +230,17 @@ export function PropertiesPanel() {
             onClick={() => {
               endTyping();
               setUnmade(undefined);
-              void exportNodes(editor.getState().doc, selection, format).catch(() => setUnmade(selection));
+              void exportNodes(editor.getState().doc, selection, format).catch(() => setUnmade(selection.join()));
             }}
             className="h-7 shrink-0 rounded-md bg-mark px-3 text-[11px] font-medium text-mark-foreground hover:brightness-110"
           >
             Export
           </button>
         </div>
-        {unmade === selection && (
-          <p role="alert" className="mt-2 text-[11px]">
+        {unmade === selection.join() && (
+          <ErrorLine className="mt-2 text-[11px]">
             Not exported: this may be too large for a PNG. Try {format === "png2" ? "PNG 1x or SVG" : "SVG"}.
-          </p>
+          </ErrorLine>
         )}
       </Section>
     </Shell>
