@@ -120,9 +120,8 @@ const FIRST_PARTY = ["appos.assistant-ui.workers.dev", "alto-os.com", "assistant
 
 /**
  * The command a file of `app` runs as, by default. One of Alto's own apps (`did:web:<FIRST_PARTY>:apps:harvest`): the
- * last part, `harvest`. Any other app's is qualified, so it never takes an own app's name: a Mint app's by its store
- * (`…:mint:acme:harvest` → acme-harvest), another host's by its first label (`did:web:example.com:apps:draw` →
- * example-draw). Undefined when that isn't a name; `--as` names it then.
+ * last part, `harvest`. Any other app's is qualified, so it never takes an own app's name: by its host's first label
+ * (`did:web:acme.alto.town:apps:harvest` → acme-harvest, `did:web:example.com:apps:draw` → example-draw). Undefined when that isn't a name; `--as` names it then.
  */
 export function commandOf(app: string): string | undefined {
   if (!app.startsWith("did:web:")) return undefined;
@@ -144,7 +143,6 @@ export function commandOf(app: string): string | undefined {
   const last = part(parts.at(-1));
   let name: string;
   if (FIRST_PARTY.includes(host) && parts.length === 3 && parts[1] === "apps") name = last;
-  else if (parts.length === 4 && parts[1] === "mint") name = `${part(parts[2])}-${last}`;
   else name = `${part(host.split(".")[0])}-${last}`;
   return /^[a-z][a-z0-9-]{0,31}$/.test(name) ? name : undefined;
 }

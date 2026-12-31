@@ -75,7 +75,7 @@ export interface Plan {
   relays: number;
   notices: number;
   devices: number;
-  /** Their stores, Mint's under a name and alto.town's under their handle, with every app in them: none is deleted. */
+  /** Their store on alto.town, with every app in it, or none: nothing in it is deleted. */
   published: { store: string; apps: { slug: string; listed: boolean; offered: boolean }[] }[];
   /** The keys Mint holds that they own or sign with, who else signs with each, and whom they said it passes to: handles, else ids. */
   keys: { did: string; owner: boolean; members: string[]; passes: string | null }[];

@@ -14,7 +14,7 @@
 //   mint promote <app> <deploy id>     put a deploy in production: everyone who has the app gets it on their next
 //                                      update check. An older one is a rollback (Mint signs it again as a new build).
 //   mint rollback <app>                production goes back to the build before
-//   mint unlist <app>                  take it off your store's catalog and empty its feed: nobody new gets it, and
+//   mint unlist <app>                  take it off your store's page and empty its feed: nobody new gets it, and
 //                                      installed copies keep the build they run (its DID document stays)
 //   mint relist <app>                  offer it again, at production
 //   mint takedown|restore <name>[/<app>]
@@ -75,7 +75,7 @@ const USAGE = `usage:
   mint deploys <app>                 an app's deploys, newest first
   mint promote <app> <deploy id>     put a deploy in production (an older one is a rollback)
   mint rollback <app>                production goes back to the build before
-  mint unlist <app>                  off your catalog, its feed empty; installed copies keep their build
+  mint unlist <app>                  off your page, its feed empty; installed copies keep their build
   mint relist <app>                  offer it again
   mint takedown|restore <name>[/<app>]   Alto's team only: a name or an app off alto.town, or back
   mint sign <file.wbn|dir> [--out <file.wbn>]
@@ -286,7 +286,7 @@ async function main() {
             ? `${args[0]} is ${answer.unchanged ? "listed already" : "listed again"}${answer.app.production ? `, at production ${built(answer.app.production)}` : ""}.`
             : answer.app.down
               ? `${args[0]} is ${answer.unchanged ? "unlisted already" : "unlisted"}. Alto took it down, so nobody gets it, listed or not.`
-              : `${args[0]} is ${answer.unchanged ? "unlisted already" : "unlisted"}: your catalog doesn't offer it and its feed lists nothing. Installed copies keep the build they run. Offer it again: mint relist ${shellWord(args[0])}`,
+              : `${args[0]} is ${answer.unchanged ? "unlisted already" : "unlisted"}: your page doesn't offer it and its feed lists nothing. Installed copies keep the build they run. Offer it again: mint relist ${shellWord(args[0])}`,
         ),
       );
     }
