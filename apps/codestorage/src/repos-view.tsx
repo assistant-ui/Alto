@@ -3,6 +3,7 @@ import { Button, cn } from "alto-ui";
 import { BookMarked, Plus } from "lucide-react";
 import { type ReactNode } from "react";
 import { showMarks } from "alto-ui/hidden-marks";
+import { newFile } from "alto-ui/new-file";
 import { When } from "./ui";
 import { render } from "./render";
 import { say } from "./say";
@@ -15,7 +16,7 @@ const refused = (e: unknown, outside: string) => (e instanceof CloudError && e.c
 
 async function newRepo() {
   try {
-    await alto.newLiveFile();
+    await newFile();
   } catch (e) {
     say(refused(e, "Open Forge from Alto to make new repositories."));
   }

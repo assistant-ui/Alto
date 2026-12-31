@@ -106,6 +106,7 @@ import { isDark, setDark, useDark } from "alto-ui/kit/theme";
 import { useCanWrite } from "alto-ui/live";
 import { useMarquee } from "alto-ui/marquee";
 import { keepScroll } from "alto-ui/places";
+import { newFile } from "alto-ui/new-file";
 import { saveName } from "alto-ui/save-name";
 import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
@@ -2402,7 +2403,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           >
             {/* A page of the person's own, in its own tab: blank (Alto makes it, as its New does), from a template, or from a file. */}
             <Sub icon={Add01Icon} label="New page" width={188}>
-              <Item icon={File01Icon} onSelect={() => void alto.newLiveFile().catch((e: unknown) => say(errorText(e), true))}>
+              <Item icon={File01Icon} onSelect={() => void newFile().catch((e: unknown) => say(errorText(e), true))}>
                 Blank page
               </Item>
               <Item icon={LayoutTemplateIcon} onSelect={() => setTemplates("new")}>
@@ -2429,7 +2430,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
               <Item icon={FileAddIcon} onSelect={() => onMake({ parent: file })}>
                 Add subpage
               </Item>
-              <Item icon={Add01Icon} onSelect={() => void alto.newLiveFile().catch((e: unknown) => say(errorText(e), true))}>
+              <Item icon={Add01Icon} onSelect={() => void newFile().catch((e: unknown) => say(errorText(e), true))}>
                 New page
               </Item>
             </Sub>
@@ -2719,7 +2720,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           actions={
             <>
               <IconButton icon={FileAddIcon} label="Add subpage" onClick={() => onMake({ parent: file })} />
-              <IconButton icon={Add01Icon} label="New page" onClick={() => void alto.newLiveFile().catch((e: unknown) => say(errorText(e), true))} />
+              <IconButton icon={Add01Icon} label="New page" onClick={() => void newFile().catch((e: unknown) => say(errorText(e), true))} />
             </>
           }
           onClose={() => setLeft(undefined)}

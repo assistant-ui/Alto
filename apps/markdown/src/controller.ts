@@ -5,6 +5,7 @@ import { copyText } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { heardWaiting, typedWaiting, type Waiting } from "alto-ui/lay";
+import { newFile } from "alto-ui/new-file";
 import { onPageAway, onSaveKey, onSignedIn, settled } from "alto-ui/on-page-away";
 import { BOX, ownUndo } from "alto-ui/own-undo";
 import { kept } from "alto-ui/rebase";
@@ -281,7 +282,7 @@ export async function importFile(file: File, more = false) {
 
 export async function newDocument() {
   try {
-    await alto.newLiveFile();
+    await newFile();
   } catch (e) {
     noNew(e);
   }

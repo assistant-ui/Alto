@@ -2,6 +2,7 @@ import { Mic, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { useCanWrite } from "alto-ui/live";
+import { newFile } from "alto-ui/new-file";
 import { onPageBack } from "alto-ui/on-page-away";
 import { DEFAULT_SPEAKER_NAME, type Utterance } from "../shared/protocol";
 import { subjectsFromFile } from "../shared/timeline";
@@ -143,7 +144,7 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
         controls={
           <>
             <RecordingMenu
-              onNew={() => void alto.newLiveFile().catch((e: unknown) => console.warn(e))}
+              onNew={() => void newFile().catch((e: unknown) => console.warn(e))}
               onVocabulary={() => setVocabularyOpen({})}
               onExport={() => setExporting({})}
               canExport={subjects.length > 0}
