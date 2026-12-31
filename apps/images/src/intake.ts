@@ -29,7 +29,7 @@ export async function takeIn(file: File): Promise<{ file: File; size: Size; resi
   const [canvas, ctx] = canvasOf(size);
   ctx.drawImage(drawn, 0, 0, size.w, size.h);
   // A photo stays a photo: as a PNG it would be many times as large.
-  const type = /png|svg|gif|webp|avif|bmp/.test(file.type) || drawing ? "image/png" : "image/jpeg";
+  const type = /png|svg|gif|webp|avif|bmp|icon/.test(file.type) || drawing ? "image/png" : "image/jpeg";
   const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, type, 0.94));
   if (!blob) throw unreadable(file);
   const name = `${file.name.replace(/\.[^.]+$/, "") || "Picture"}.${type === "image/png" ? "png" : "jpg"}`;
