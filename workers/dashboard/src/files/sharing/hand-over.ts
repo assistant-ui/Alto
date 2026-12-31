@@ -7,7 +7,6 @@ import { limited } from "../../platform/cloud/answer-limit";
 import { fileName } from "../../../../../packages/protocol/src/shown-name";
 import type { Role } from "../../../../../packages/protocol/src/live-workers";
 import type { Declined, HandOverLook } from "../../../../cloud/files/sharing/hand-over";
-import { noAnswer } from "../../platform/cloud/refusal";
 import { cloudJson, CloudError } from "../../platform/cloud/request";
 import { dropCloudTreeCache } from "../listing/cloud-cache";
 import { cloudTree, WHOLE } from "../listing/cloud-tree";
@@ -43,21 +42,15 @@ export interface FilePerson {
 
 /** `ended`: runs as the request ends, and before that when it is given up on. */
 const soon = <T,>(kind: "read" | "change", path: string, init?: RequestInit, ended = () => {}): Promise<T> => {
-  const online = navigator.onLine;
   const late = () => {
     ended();
     return new CloudError("unreachable", kind === "read" ? "The Alto cloud didn't answer. Try again." : "The Alto cloud didn't answer. It may be done all the same: look before you try again.");
   };
   return limited(kind, late, (signal, heard) =>
-    cloudJson<T>(path, { ...init, signal })
-      .catch((e: unknown) => {
-        // Out of reach: fetch's own words differ by browser.
-        throw e instanceof TypeError ? new CloudError("unreachable", noAnswer(kind === "change" && online ? "once" : "repeatable")) : e;
-      })
-      .finally(() => {
-        heard();
-        ended();
-      }),
+    cloudJson<T>(path, { ...init, signal }).finally(() => {
+      heard();
+      ended();
+    }),
   );
 };
 

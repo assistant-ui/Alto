@@ -4,7 +4,6 @@ import { SkeletonWait } from "../components/skeleton-reveal";
 import { useLocation, useNavigate } from "react-router";
 import { appToken, useAccount } from "../account/session";
 import { CloudError } from "../platform/cloud/request";
-import { noAnswer } from "../platform/cloud/refusal";
 import { committedMoves } from "../apps/updates/identities";
 import { lostAt, noteOpened, startAsLast } from "../files/opening/last-opened";
 import { signIn } from "../account/sign-in/sign-in";
@@ -82,7 +81,7 @@ export function PathOpen() {
           again.current?.stop();
           if (lost) return navigate(`/apps/${lost}`, { replace: true });
           if (e instanceof CloudError && e.code === "not-found") noteOpened(at, undefined);
-          setError(e instanceof CloudError && e.code === "not-found" ? "Nothing is at this address, or it isn't shared with you." : e instanceof TypeError ? noAnswer() : e instanceof Error ? e.message : String(e));
+          setError(e instanceof CloudError && e.code === "not-found" ? "Nothing is at this address, or it isn't shared with you." : e instanceof Error ? e.message : String(e));
         },
       );
     return () => {

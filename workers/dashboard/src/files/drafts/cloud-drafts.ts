@@ -1,6 +1,6 @@
 import type { GuestClaim, GuestClaimed, GuestDelete, GuestDrafts } from "../../../../../packages/protocol/src/guest-calls";
 import { takenBack } from "../../platform/cloud/answer-limit";
-import { CloudError, cloudJson, readSoon } from "../../platform/cloud/request";
+import { CloudError, cloudJson, lostAnswer, readSoon } from "../../platform/cloud/request";
 import type { AccountUser } from "../../account/session";
 
 /** How long a sign-in waits for the drafts open as it was made. */
@@ -20,8 +20,8 @@ export async function claimDrafts(user: AccountUser, ids: readonly string[]): Pr
     return moved.length;
   } catch (e) {
     if (e instanceof CloudError && e.code === "guest-claimed") await lists.draftsLeft(ids);
-    // No answer in time, or none at all: the browser's own words for it differ.
-    throw !(e instanceof TypeError) && (e as Error).name !== "TimeoutError" ? e : new CloudError("unreachable", "The Alto cloud didn't answer. Try again.");
+    // Asking again does nothing twice, so there's no need to check first.
+    throw lostAnswer(e) ? new CloudError("unreachable", "The Alto cloud didn't answer. Try again.") : e;
   }
 }
 

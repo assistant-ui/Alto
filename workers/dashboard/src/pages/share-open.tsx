@@ -149,8 +149,8 @@ export async function appForLink(linked: string, linkedHint: string | undefined,
     // Checked as its sandbox checks it (installBundle). Cached, not on Home: the live file below goes to Recent.
     app = cloud ?? (await fromFeed(did, link, allowed));
     if (!app) {
-      // Only the cloud knows that there is none: with no answer from it, or a build it holds that didn't come, the app may well be there.
-      const there = await ask(latestCloudBundleOrThrow).catch((e: unknown) => e instanceof TypeError || (e instanceof CloudError && e.code === "unreachable"));
+      // Only the cloud can say there's no build. If it holds one, the download may work next time.
+      const there = await ask(latestCloudBundleOrThrow);
       throw there ? new CloudError("unreachable", noAnswer()) : new Error("The app for this link can't be found.");
     }
   }
@@ -249,7 +249,7 @@ export function ShareOpen() {
       }
       relaunchTab(liveFile.id, key && id ? liveWorkerStartPath(id, key) : undefined);
       navigate(`/apps/${liveFile.id}`, { replace: true });
-    })().catch((e: unknown) => !dead && setError({ text: e instanceof Error ? e.message : String(e), signedOut: e instanceof CloudError && e.code === "signed-out", again: e instanceof CloudError && e.code !== "bad-key" }));
+    })().catch((e: unknown) => !dead && setError({ text: e instanceof Error ? e.message : String(e), signedOut: e instanceof CloudError && e.code === "signed-out", again: e instanceof CloudError && !e.answered }));
     return () => {
       dead = true;
     };
