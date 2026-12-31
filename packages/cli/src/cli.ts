@@ -206,7 +206,7 @@ Events
                                    (refused, signed out, unreachable) says why on stderr and the command exits 1; the
                                    others' events still print.
                                    What moves it otherwise: board stream as it goes, the Codex plugin's Stop hook when
-                                   it hands the agent news, the MCP tool "events", and an agent's first registration.
+                                   it hands the agent news, and an agent's first registration.
   board ping [<id>] [--board <PREFIX>]
                                    Prove this agent hears an inbox: a ping (lane.ping) on its own events lane, for
                                    nobody else; prints its seq. Its reader (board stream --json) sees it come back; an
@@ -403,7 +403,7 @@ const login = (io: Out, url: string) => signIn(url, (line) => io.out(line));
 const devUser = () => process.env.BOARD_DEV_USER ?? process.env.USER ?? "me";
 
 /**
- * `work` with a URL's host, signing in first (for its app, `login`) when it says this machine is signed out (as `inbox
+ * `work` with a URL's host, signing in first (for its app, `login`) when it says this machine is signed out (as `board
  * attach` does). `human` false: nobody is at a terminal to approve a sign-in (`board connect` in an agent's shell), so
  * it is refused instead.
  */

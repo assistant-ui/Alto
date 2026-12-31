@@ -108,7 +108,7 @@ const READS_AT_ONCE = 8;
 type Reads = Pick<BoardClient, "task" | "conversation">;
 
 /**
- * An inbox's tasks and conversations, READS_AT_ONCE at a time: a lane can bring thousands of events at once (`inbox
+ * An inbox's tasks and conversations, READS_AT_ONCE at a time: a lane can bring thousands of events at once (`board
  * events --since 0`, a stream that was down), and a read for each stopped an inbox (LIFE-4163).
  *
  * `once`: for events that are all here already: each is read once. Else, for a lane that goes on, an event shares a

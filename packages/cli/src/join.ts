@@ -91,7 +91,7 @@ export const dropPlugin = (session: string) => rmSync(pluginFile(session), { for
 
 /**
  * The folder a session is asked about for a standing agent's (autoJoin's "folder"): the one it started in, as its
- * SessionStart noted it, else where it is now (a session the plugin's hooks never started: `board codex`, `inbox
+ * SessionStart noted it, else where it is now (a session the plugin's hooks never started: `board codex`, `board
  * antigravity listen`). A cd moves no join (AUI-767): a standing agent's session in a subfolder is still that agent, and
  * one that moves into a standing agent's folder doesn't become it.
  */

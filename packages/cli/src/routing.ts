@@ -1,6 +1,6 @@
 /**
- * An inbox's routing rule: which new work it takes. The templates a new inbox can start from (`board attach` and `inbox
- * setup --routing-template <name>`), and each attached board's rule as `inbox
+ * An inbox's routing rule: which new work it takes. The templates a new inbox can start from (`board attach` and `board
+ * setup --routing-template <name>`), and each attached board's rule as `board
  * routing` shows it. The guide that tells an agent how to read the rules is the inbox's own (apps/inbox/src/prompts.ts).
  */
 

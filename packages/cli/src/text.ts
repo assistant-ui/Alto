@@ -393,7 +393,7 @@ function bosunNext(kind: string, data: Record<string, any>, key: string | undefi
 export const word = (v: unknown, otherwise: string): string => (typeof v === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.:#-]{0,79}$/.test(v) ? v : typeof v === "number" && Number.isInteger(v) ? String(v) : otherwise);
 
 /**
- * Its agent runs the inbox's commands alone, each with its text in it: none reads stdin or names a file (`inbox
+ * Its agent runs the inbox's commands alone, each with its text in it: none reads stdin or names a file (`board
  * antigravity --headless` sets it: antigravity-wake.ts headlessSettings). A command written for it takes that form.
  */
 const plainCommands = () => globalThis.process?.env?.BOARD_PLAIN_COMMANDS === "1";

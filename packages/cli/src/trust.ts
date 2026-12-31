@@ -8,7 +8,7 @@
  * format) is read the same way, for a machine still on harnessd or not paired anew yet; once it is, harnessd's counts for
  * nothing. `board pair <code>` only finds the key on the inboxes and prints the command its owner runs.
  *
- * Before the owner's words reach the agent (the stream's events and what waits at its start, `board thread`, `inbox
+ * Before the owner's words reach the agent (the stream's events and what waits at its start, `board thread`, `board
  * session`, the Stop hook's outcomes), the CLI checks each message or answer the inbox says is a person's: signed
  * (@statewire/signature, `owner.words`) by a key on that list, for this inbox's file and this place, over these words,
  * these files, its mode, the message it replies to and the step it quotes (an answer: the question it answers), at

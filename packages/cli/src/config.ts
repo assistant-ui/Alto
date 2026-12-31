@@ -121,7 +121,7 @@ export function saveOpenedIn(prefix: string, agent: string, session: string): vo
 
 type SessionIdentity = { agent: string; name: string; kind: "session" | "named"; harness: Harness; bosun?: true };
 /**
- * `icon`, `color`: the look its first registration picked (names.ts), the same on every inbox. `launch`: the `inbox
+ * `icon`, `color`: the look its first registration picked (names.ts), the same on every inbox. `launch`: the `board
  * agent` that started its harness (BOARD_LAUNCH), which says its goodbye once the harness exits. `leftAt`: it said
  * goodbye (`board leave`): its hooks and its stream are quiet until it registers again.
  */

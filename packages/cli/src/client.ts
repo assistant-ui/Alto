@@ -108,7 +108,7 @@ export function underSignIn(identity: Identity, over: string | undefined): Ident
 }
 /**
  * The agent `agent` is on the host at `entry`, as this CLI names it there: under the host's sign-in agent where it has one
- * (underSignIn), else as it is. For a program that signs in with the CLI's headers but names its agent itself (`inbox
+ * (underSignIn), else as it is. For a program that signs in with the CLI's headers but names its agent itself (`board
  * mcp-headers`).
  */
 export const agentAt = (entry: BoardEntry, agent: string): string =>
