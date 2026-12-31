@@ -1,7 +1,9 @@
 import { lay } from "alto-ui/lay";
 import { apply, sawIn } from "../../shared/model/apply";
 import { placementIn } from "./hierarchy-ops";
-import { worldMatrix } from "../../shared/model/geometry";
+import { IDENTITY, invert, localMatrix, multiply, parentMatrix, worldMatrix, type Matrix } from "../../shared/model/geometry";
+import { transact } from "../../shared/model/transact";
+import { childrenOf, subtree } from "../../shared/model/tree";
 import type { Doc, NodeProps, Op, SceneNode } from "../../shared/model/types";
 
 /** Most undo steps kept. */
@@ -10,8 +12,16 @@ const HISTORY_LIMIT = 200;
 /**
  * An op undo runs. `keepPlace`: it moves a layer back to the parent it had, and the move it undoes (Group, say) kept the
  * layer where it was on screen; undone, it keeps the layer where it is by then, so a move someone made since stays.
+ * `from`: it places a layer in a group, or a group, whose places change each time the group is fitted to its layers:
+ * where that is by now is told from how the group's layers have moved since.
  */
-type UndoOp = Op & { keepPlace?: true };
+type UndoOp = Op & { keepPlace?: true; from?: { was: SceneNode; parent: Matrix; group?: Fitted; self?: Fitted } };
+
+/** Where a group and its layers were on screen right after a step. */
+interface Fitted {
+  at: Matrix;
+  layers: [id: string, at: Matrix][];
+}
 
 /** Both stacks hold inverse op batches; the last entry runs next. */
 export interface History {
@@ -106,28 +116,69 @@ export function settled(history: History, doc: Doc, id: string, asBegun: boolean
   return { ...history, undo: [...history.undo.slice(0, -1), ...(step.length ? [step] : [])] };
 }
 
-/** `inverse` (of a batch that took `before` to `after`) with each move to another parent that kept its layer in place marked so. */
+const sameMatrix = (a: Matrix, b: Matrix) => a.every((v, i) => same(v, b[i]));
+
+/** `inverse` (of a batch that took `before` to `after`) with what its ops need to keep others' moves (UndoOp). */
 export function keepingPlace(before: Doc, after: Doc, inverse: Op[]): UndoOp[] {
+  const set = new Set(inverse.map((op) => (op.type === "create" ? op.node.id : op.id)));
+  const resized = new Set(inverse.flatMap((op) => (op.type === "set" && (op.props.width ?? op.props.height) !== undefined ? [op.id] : [])));
+  const known = new Map<string, Fitted>();
+  const fitted = (group: SceneNode | undefined) => {
+    if (group?.type !== "group") return undefined;
+    const [at, old] = [worldMatrix(after, group), before.nodes[group.id]];
+    const layers = childrenOf(after, group.id).map((n): [string, Matrix] => [n.id, worldMatrix(after, n)]);
+    // Fitted to its one layer left, it moves as that layer does: whether someone moves the one or the other can't be told.
+    const alone = layers.length === 1 && old && !sameMatrix(at, worldMatrix(before, old));
+    if (!known.has(group.id)) known.set(group.id, { at, layers: alone ? [] : layers });
+    return known.get(group.id);
+  };
   return inverse.map((op) => {
-    if (op.type !== "set" || op.props.parentId === undefined) return op;
-    const [was, now] = [before.nodes[op.id], after.nodes[op.id]];
-    if (!was || !now) return op;
-    const [a, b] = [worldMatrix(before, was), worldMatrix(after, now)];
-    return a.every((v, i) => same(v, b[i])) ? { ...op, keepPlace: true } : op;
+    const id = op.type === "create" ? op.node.id : op.id;
+    const [was, now] = [before.nodes[id], after.nodes[id]];
+    if (!was || op.type === "delete") return op;
+    if (op.type === "set" && op.props.parentId !== undefined && now && sameMatrix(worldMatrix(before, was), worldMatrix(after, now))) return { ...op, keepPlace: true };
+    if (op.type === "set" && op.props.x === undefined && op.props.y === undefined) return op;
+    const group = resized.has(was.parentId ?? "") ? undefined : fitted(after.nodes[was.parentId ?? ""]);
+    const self = resized.has(id) ? undefined : fitted(now);
+    // An auto layout around the group may have moved it all: taken to be as far as it moved a layer the batch left alone.
+    const still = group && childrenOf(after, was.parentId).find((n) => before.nodes[n.id] && subtree(after, n.id).every((m) => !set.has(m.id)));
+    const by = still ? multiply(worldMatrix(after, still), invert(worldMatrix(before, before.nodes[still.id]!))) : IDENTITY;
+    return group || self ? { ...op, from: { was, parent: multiply(by, parentMatrix(before, was)), group, self } } : op;
   });
 }
 
-/** `batch` as it runs on `doc`: each op marked keepPlace with the x, y and rotation that keep its layer in place. */
+/** `op` with the x and y that put its layer back where it was on screen, or as far from there as someone has moved its group since. */
+function putBack(doc: Doc, op: Exclude<Op, { type: "delete" }>, { was, parent, group, self }: NonNullable<UndoOp["from"]>): Op {
+  const node = op.type === "create" ? op.node : ({ ...was, parentId: (doc.nodes[op.id] ?? was).parentId, ...op.props } as SceneNode);
+  // The step itself brings its group back, with the places its layers had in it.
+  if (node.parentId && !doc.nodes[node.parentId]) return op;
+  let world = multiply(parent, localMatrix(node));
+  const moved = (id: string, at: Matrix) => multiply(worldMatrix(doc, doc.nodes[id]!), invert(at));
+  // One that has left the group says nothing of where the group is.
+  const layersOf = (id: string, { layers }: Fitted) => layers.flatMap(([layer, at]) => (doc.nodes[layer]?.parentId === id ? [moved(layer, at)] : []));
+  if (group && node.parentId) {
+    const layers = layersOf(node.parentId, group);
+    const by = [IDENTITY, moved(node.parentId, group.at)].find((m) => layers.some((other) => sameMatrix(m, other))) ?? layers[0] ?? IDENTITY;
+    world = multiply(by, world);
+  }
+  const now = doc.nodes[node.id];
+  // A layer of it stands where it did, so the group is taken to have only been fitted to the others.
+  if (self && now && layersOf(node.id, self).some((m) => sameMatrix(m, IDENTITY))) world = multiply(world, multiply(invert(self.at), worldMatrix(doc, now)));
+  const { x, y } = placementIn(doc, node, node.parentId, world);
+  if (op.type === "create") return { ...op, node: { ...node, x, y } };
+  return { ...op, props: { ...op.props, ...(op.props.x !== undefined && { x }), ...(op.props.y !== undefined && { y }) } };
+}
+
+/** `batch` as it runs on `doc`: each op marked keepPlace with the x, y and rotation that keep its layer in place, and each `from` with where that is by now. */
 function placed(doc: Doc, batch: UndoOp[]): Op[] {
-  if (!batch.some((op) => op.keepPlace)) return batch;
+  if (!batch.some((op) => op.keepPlace || op.from)) return batch;
   let current = doc;
   return batch.map((op) => {
-    let run: Op = op;
-    if (op.type === "set" && op.keepPlace) {
-      const { keepPlace: _, ...rest } = op;
-      const node = current.nodes[op.id];
-      run = node ? { ...rest, props: { ...rest.props, ...placementIn(current, node, op.props.parentId ?? null) } } : rest;
-    }
+    const { keepPlace, from, ...rest } = op;
+    let run: Op = rest;
+    const node = run.type === "set" ? current.nodes[run.id] : undefined;
+    if (keepPlace && node && run.type === "set") run = { ...run, props: { ...run.props, ...placementIn(current, node, run.props.parentId ?? null) } };
+    if (from && (run.type === "create" || (node && run.type === "set"))) run = putBack(doc, run, from);
     current = apply(current, [run]).doc;
     return run;
   });
@@ -144,7 +195,7 @@ export function undo(doc: Doc, history: History): Step | undefined {
   const marked = history.undo.at(-1);
   if (!marked) return undefined;
   const batch = placed(doc, marked);
-  const result = apply(doc, batch);
+  const result = transact(doc, batch);
   const inverse = keepingPlace(doc, result.doc, result.inverse);
   return { doc: result.doc, ops: batch, history: { undo: history.undo.slice(0, -1), redo: [...history.redo, inverse] } };
 }
@@ -153,7 +204,7 @@ export function redo(doc: Doc, history: History): Step | undefined {
   const marked = history.redo.at(-1);
   if (!marked) return undefined;
   const batch = placed(doc, marked);
-  const result = apply(doc, batch);
+  const result = transact(doc, batch);
   const inverse = keepingPlace(doc, result.doc, result.inverse);
   return { doc: result.doc, ops: batch, history: { undo: [...history.undo, inverse], redo: history.redo.slice(0, -1) } };
 }
