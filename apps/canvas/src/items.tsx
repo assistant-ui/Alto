@@ -243,7 +243,15 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
             }
           : undefined
       }
-      onBlur={editing ? () => give("left") : undefined}
+      onBlur={
+        editing
+          ? (e) => {
+              give("left");
+              // Not from a panel just opened, such as Fill: it closes as it loses the focus.
+              if (!e.relatedTarget?.closest("[role=dialog]")) e.currentTarget.closest<HTMLElement>("[data-refocus]")?.focus({ preventScroll: true });
+            }
+          : undefined
+      }
       onKeyDown={
         editing
           ? (e) => {
