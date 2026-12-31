@@ -802,7 +802,7 @@ export interface DbatSql {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
 }
 export type MintError = "no_refresh" | "login_required" | "consent_required" | "wrong_origin" | "invalid_request";
-/** A view or locked screen: its type and action, the build its shell opened and its file. */
+/** Kit 81: a view or locked screen: its type and action, the build its shell opened and its file. */
 type ScreenFrame = { type: string; action: string; hash: string; file?: string };
 /** Who asks the broker: an app (its DID, proved by its chain on `origin`) or a shell (its CIMD URL, on `origin`). Kit 76: `cap`: the app's frame only shows a file, as its shell told the broker; its token says so (DbatClaims.cap). */
 export type Requester = { did: string; chain: string; origin: string; shell: string; cap?: "viewer"; screen?: ScreenFrame } | { client_id: string; origin: string };
@@ -856,6 +856,7 @@ export interface DbatClaims {
   origin: string;
   /** Kit 76: it went to a page that only shows a file: run its calls as a viewer's at most; the app's code gets that role, and what it then does is the app's to hold. Unlike x-alto-role-cap, the page can't leave it out. */
   cap?: "viewer";
+  /** Kit 81: it went to a view or locked screen of this file and build: take only GET _info and the methods Deployed.screens lists for it. */
   screen?: ScreenFrame;
   scope: "app";
   iat: number;
