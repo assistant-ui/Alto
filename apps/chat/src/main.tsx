@@ -1524,8 +1524,9 @@ const TOOLS: Record<string, [icon: AnyIcon, doing: string, done: string, failed:
   skill: [BookOpen01Icon, "Reading how to do it", "Read how to do it", "Couldn't read how to do it"],
   plan: [LeftToRightListBulletIcon, "Planning", "Planned", "Couldn't plan"],
 };
+const fileTool = (name: string) => inFileName(name)?.replaceAll("_", " ").trim();
 const tool = (name: string): (typeof TOOLS)[string] => {
-  const there = inFileName(name)?.replaceAll("_", " ").trim();
+  const there = fileTool(name);
   if (there) return [File01Icon, `In the file: ${there}`, `In the file: ${there}`, `Didn't work in the file: ${there}`];
   return OWN_TOOLS(name);
 };
@@ -1544,19 +1545,26 @@ function detail({ name, input, output }: Step): ReactNode {
   return text && <pre tabIndex={0}>{text}</pre>;
 }
 
-/** One thing the assistant did; one that failed starts open, on why. */
+/** The person said no to Alto's question before it (the shell's file-access.ts): theirs, and no failure. */
+const saidNo = (step: Step) => step.error?.startsWith("The person said no");
+
+/** One thing the assistant did. One of Chat's own that failed starts open, on why; in a file that is words and code for the model, and starts closed. */
 function Did({ step: kept, whole }: { step: Step; /** The step as it was, where this one is cut. */ whole?: () => Promise<Step> }) {
   const [all, setAll] = useState<Step>();
   const [problem, setProblem] = useState<string>();
   const step = all ?? kept;
+  const [icon, , done, failed] = tool(step.name);
+  const there = fileTool(step.name);
+  if (saidNo(step)) return <TraceStep icon={icon} title={there ? `You said no: ${there}` : "You said no"} />;
   const more = whole && !all && isCut([kept.input, kept.output, kept.error]) && (
     <p>
       <button type="button" className="muted-btn" onClick={() => whole().then(setAll, (e: unknown) => setProblem(errorText(e)))}>Show all of it</button> {problem}
     </p>
   );
-  const [icon, , done, failed] = tool(step.name);
   const bad = step.error !== undefined;
-  return <TraceStep icon={icon} title={`${bad ? failed : done} ${what(step)}`.trim()} status={bad ? "failed" : undefined} defaultOpen={bad}>{((bad ? <p>{step.error}</p> : detail(step)) || more) && <>{bad && <p>{step.error}</p>}{(!bad || inFileName(step.name) !== undefined) && detail(step)}{more}</>}</TraceStep>;
+  const why = bad && <p>{step.error}</p>;
+  const details = (!bad || there !== undefined) && detail(step);
+  return <TraceStep icon={icon} title={`${bad ? failed : done} ${what(step)}`.trim()} status={bad ? "failed" : undefined} defaultOpen={bad && there === undefined}>{(why || details || more) && <>{why}{details}{more}</>}</TraceStep>;
 }
 
 /** The app an answer made or changed, which a press opens beside the conversation. `rev`: the conversation's, as its icon may have changed since. */
@@ -1616,10 +1624,12 @@ function Answered({ parts, whole, doing, model, live, onAgain, children }: { /**
       {groups.map((group, i) => {
         const [first] = group;
         if (first!.type === "text") return <p key={i}>{first!.text}</p>;
-        const steps = (group as Step[]).map((s, j) => <Did key={j} step={s} whole={whole && (async () => stepOf(await whole(), parts.filter((p) => p.type === "step").indexOf(s)))} />);
+        const steps = group as Step[];
+        const count = steps.filter((s) => !saidNo(s)).length;
+        const lines = steps.map((s, j) => <Did key={j} step={s} whole={whole && (async () => stepOf(await whole(), parts.filter((p) => p.type === "step").indexOf(s)))} />);
         // Several are one line once the answer went on.
         const over = !live || i < groups.length - 1;
-        return <Trace key={i}>{over && steps.length > 2 ? <TraceStep icon={AiMagicIcon} title={`Took ${steps.length} steps`}><Trace>{steps}</Trace></TraceStep> : steps}</Trace>;
+        return <Trace key={i}>{over && count > 2 ? <TraceStep icon={AiMagicIcon} title={`Took ${count} steps`}><Trace>{lines}</Trace></TraceStep> : lines}</Trace>;
       })}
       {live && (doing || !lastText) && <div role="status">{doing ? <Trace><TraceStep icon={tool(doing)[0]} title={tool(doing)[1]} status="running" /></Trace> : <ShimmerText>Thinking</ShimmerText>}</div>}
       {model && <small>Answered by {model}, not the model you picked.{!/claude/.test(model) ? "" : " ChatGPT's models need the AI Gateway app."}</small>}
