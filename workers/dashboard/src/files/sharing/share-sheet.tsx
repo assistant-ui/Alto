@@ -160,6 +160,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
   /** Before something else is said: nothing of what was done earlier shows now, or once the file is read. */
   const unsay = () => {
     setError("");
+    setInviteError("");
     setNote("");
     owed.current = undefined;
   };
@@ -253,7 +254,6 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
     const mine = ++turn.current;
     setBusy(true);
     unsay();
-    setInviteError("");
     let failed = false;
     let unheard = () => {};
     const show = (now: State) => {
@@ -418,7 +418,10 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
   async function asked(name: string) {
     if (!busy) unsay();
     alsoSay(`Asked ${name}. The file stays yours until a day after they accept.`);
-    await last.current;
+    const before = last.current;
+    await before;
+    // A change made since then reads the file too.
+    if (last.current !== before) return;
     turn.current++;
     await refresh().catch(() => {
       const show = owed.current ?? setState;
