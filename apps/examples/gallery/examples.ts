@@ -150,7 +150,7 @@ function build(): Example[] {
           const path = k.slice(`${PREFIX}${folder}/`.length);
           return {
             path,
-            load: path.endsWith("package.json") ? () => load().then(published) : released[`${PREFIX}${folder}/published/${path}`] ?? load,
+            load: path.endsWith("package.json") ? () => load().then(published) : (released[`${PREFIX}${folder}/published/${path}`] ?? load),
             image: k in images,
             highlight: k in images ? undefined : highlight(path),
           };

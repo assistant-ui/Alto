@@ -133,7 +133,7 @@ An app needs the appropriate declaration and access to the file. Use [`alto.agen
 
 ## Embeds and shell UI
 
-For a website embed opened by [path](04-shell-api/01-shell-api.md#choose-a-screen), `alto:hello:reply` and `alto:data` can also carry `view: { path, actions, tools }` alongside `data` (experimental, unreleased). A change in either list repeats the last data. The SDK checks the current page path before exposing the names. Only the site’s tool handlers grant access.
+For a website embed opened by [path](#/shell-api/choose-a-screen), `alto:hello:reply` and `alto:data` can also carry `view: { path, actions, tools }` alongside `data` (experimental, unreleased). A change in either list repeats the last data. The SDK checks the current page path before exposing the names. Only the site’s tool handlers grant access.
 
 `alto:embed` identifies a target, a rectangle and an embed ID. `alto:embed-size` reports content height. `alto:embed-end` removes the frame. `alto:selection` lets the shell pass the current selection to an embedded page. A selection is a hint about what to show. It doesn’t authorize a write. [Embed a page or file](#/app-sdk/embed-a-page-or-file).
 

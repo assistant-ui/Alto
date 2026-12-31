@@ -257,7 +257,13 @@ let currentData: Snapshot | undefined;
 const dataListeners = new Set<(snapshot: Snapshot) => void>();
 
 function offers(view?: EmbedActions): Offers {
-  if (view && view.path === location.pathname && isActionNames(view.actions) && Array.isArray(view.tools) && view.tools.every((t) => typeof t === "string")) {
+  if (
+    view &&
+    view.path === location.pathname &&
+    isActionNames(view.actions) &&
+    Array.isArray(view.tools) &&
+    view.tools.every((t) => typeof t === "string")
+  ) {
     return { actions: view.actions, tools: view.tools };
   }
   return { actions: [], tools: [] };

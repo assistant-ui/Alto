@@ -188,8 +188,13 @@ export interface EmbedOptions {
 /** Only this path's choices travel. A change in order doesn't change what the person can do. */
 function viewText(path: string | undefined, { unstable_actions: actions, services }: LiveOptions) {
   if (actions !== undefined) {
-    if (!path || !actions || typeof actions !== "object" || Array.isArray(actions) ||
-        !Object.entries(actions).every(([key, names]) => isPagePath(key) && isActionNames(names))) {
+    if (
+      !path ||
+      !actions ||
+      typeof actions !== "object" ||
+      Array.isArray(actions) ||
+      !Object.entries(actions).every(([key, names]) => isPagePath(key) && isActionNames(names))
+    ) {
       throw new TypeError('Set path and give unstable_actions a list of action names per path, e.g. { "/reply.html": ["saveDraft"] }.');
     }
   }
