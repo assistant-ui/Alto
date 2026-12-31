@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { mkdtempSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { plainName, savedName, sentAs } from "./file-name.ts";
@@ -22,11 +22,10 @@ import { AGENT_SUBCOMMANDS, launches, mistaken, runAgent, type Setup } from "./a
 import { inboxOf, inboxText as waitingText, unreadWhy } from "./agent-inbox.ts";
 import { leave, rename } from "./presence.ts";
 import { addressOf, bareUrl, keepByCliUrl, pageCliUrl, resolveAddress } from "./address.ts";
-import { AntigravityError, antigravityHearing, installAntigravity } from "./antigravity.ts";
+import { antigravityHearing } from "./antigravity.ts";
 import { runAntigravity, runListen } from "./antigravity-wake.ts";
-import { CodexError, installCodex, type CodexInstall } from "./codex.ts";
+import { CodexError } from "./codex.ts";
 import { runCodexWake } from "./codex-wake.ts";
-import { TomlError } from "./codex-toml.ts";
 import { settledSteps } from "./settled.ts";
 import { TRIAGE_LANE, triageClient, personalTriage, savePersonalTriage } from "./triage.ts";
 import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type WorkspaceInfo } from "./workspace.ts";
@@ -43,11 +42,11 @@ import { newEvents, stream } from "./stream.ts";
 import { stoppedBy } from "./wake.ts";
 import { NOT_NEEDED, SKILL_STARTED, connectPrompt, connectStart, durationMs, hearingOf, listening, pausedLine } from "./connect.ts";
 import { claimPluginStream, pluginStreamAlive, streamAlive } from "./listening.ts";
-import { alto, edition, cmd } from "./edition.ts";
+import { cmd } from "./edition.ts";
 import { joinedOf, markJoined, pluginOf, saveNamed } from "./join.ts";
 import { OneBoard, printable, runAcross, runOnBoard, saidLine, type Effects } from "./remote.ts";
-import { CLI_VERSION, isUpdateRequired, movedLine, nudgeLine, updateLine, waitForUpdate } from "./update.ts";
-import { autoUpdate, cliName, newsLine, selfUpdate } from "./self-update.ts";
+import { CLI_VERSION, isUpdateRequired, updateLine, waitForUpdate } from "./update.ts";
+import { cliName, selfUpdate, startUpdate } from "./self-update.ts";
 import { INBOX, NEXT, UNVERIFIED_ASK, clip, inTriage, triageText, isTriage, memberName, stepText, threadText, type Check } from "./text.ts";
 import { CODE_USAGE, commandText, devicesText, findDevice, pairCommand, pairText, tellPaired, unpairCommand } from "./pairing.ts";
 import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, inPerson, pairedKeys, signedFileHash, unverified } from "./trust.ts";
@@ -56,31 +55,6 @@ import { normalCode, sha256 } from "./signing.ts";
 /** The package's version (package.json), as `board version` and `board mcp` give it. */
 const VERSION: string = CLI_VERSION;
 
-/** `board update` in the help: the Board CLI's, from its boards; the Alto CLI's, from the Alto site (edition.ts). */
-const UPDATE_HELP = alto()
-  ? `  board update                     The same as alto update: install the Alto CLI the Alto site serves, when it is
-                                   newer than this one and a signed release; never an older one.`
-  : `  board update                     Install the newest board CLI an attached board serves (each Board build serves its
-                                   own), when it is newer than this one; never an older one. The CLI does this itself,
-                                   in the background, at most once an hour and when board agent starts, and the next
-                                   command says so in one line: board updated to <version>. BOARD_AUTO_UPDATE=0 turns
-                                   that off. Only npm's global install updates itself; a checkout's CLI updates with
-                                   git pull and packages/cli/scripts/install.sh.`;
-
-/** How a session joins, in the help: with the board plugin, by board connect; with the Alto CLI's, from its start (join.ts autoJoin). */
-const JOIN_STREAM_HELP = alto()
-  ? "With the alto plugin every session's monitor follows the board from the session's start."
-  : `In a session that hasn't joined (${cmd("connect")}) the plugin's\n                                   monitor waits quietly, and follows the board once it joins.`;
-const JOIN_HELP = alto()
-  ? `                                   With the alto plugin every session is on the board from its start, without this:
-                                   its hooks act for it until board leave, and in Claude Code the plugin's monitor
-                                   brings the events.`
-  : `                                   With the board plugin in the session (on for every session, and quiet until one
-                                   joins), this is how a session joins: its hooks act for it from then on, also at its
-                                   resumes, until board leave. In Claude Code the plugin's monitor brings the events, and
-                                   the session is told to start it with the skill board:connect (/board:connect, which
-                                   runs board connect --monitor); in Codex and Antigravity the plugin's Stop hook hands
-                                   it its news.`;
 
 export const HELP = `board: read and write a board, follow its events, register this session on it.
 
@@ -203,7 +177,7 @@ Events
   board stream [--from <seq>|now] [--board <PREFIX>] [--json] [--for <time>]
                                    Follow events: one JSON array per line, nothing else. The board plugin's monitor runs
                                    it for the whole session and keeps its place: an agent never starts one itself, but
-                                   as board connect says. ${JOIN_STREAM_HELP} --for 29m (or 90s, 1h): it ends after that long, before a
+                                   as board connect says. With the alto plugin every session's monitor follows the board from the session's start. --for 29m (or 90s, 1h): it ends after that long, before a
                                    watch's limit (Claude Code's Monitor: 30 minutes), and on any other exit too, with a
                                    last line {"kind":"paused"} that says where it stopped and the command that goes on
                                    from there (next). Without --board, --from or --json it follows what is attached here
@@ -265,7 +239,9 @@ Agents
                                    each turn's end (nothing wakes them while idle). Run again, it does the same and keeps a
                                    stream that runs. Permission prompts on the Board and a session that starts on the
                                    board by itself need the plugin (board agent). It never pairs a device.
-${JOIN_HELP}
+                                   With the alto plugin every session is on the board from its start, without this:
+                                   its hooks act for it until board leave, and in Claude Code the plugin's monitor
+                                   brings the events.
   board agent [--claude | --codex | --antigravity] [--channels] [--print-command] [<agent arguments>]
                                    A coding agent on your board. In a terminal it asks which: Claude Code, Codex or
                                    Antigravity, each marked installed (its version) or not, the last one picked here
@@ -298,12 +274,6 @@ ${JOIN_HELP}
   board agent inbox | beat | idle | gone
 
 Other
-  board install codex [--codex-home <dir>]
-                                   Put the board plugin in Codex, on, with its hooks trusted: what Codex's /hooks screen
-                                   does, for a harness that runs Codex with no screen (codex app-server). Codex's home:
-                                   --codex-home, else CODEX_HOME, else ~/.codex. Run it again after a git pull: Codex
-                                   runs a changed hook only once it is trusted again. The Codex program: BOARD_CODEX,
-                                   else codex on the PATH, else the one in Codex.app.
   board codex [--headless] [--codex-home <dir>] [<codex arguments>]
                                    Codex with the board's events put into its thread, so an idle Codex agent hears the
                                    board (a prototype, beside the plugin, which it doesn't change). It runs codex
@@ -314,10 +284,6 @@ Other
                                    writable, the network on so its board commands work) and prints what the agent says;
                                    the arguments go to the app server then. docs/codex-integration.md compares it with
                                    the plugin.
-  board install antigravity        Put the board plugin in Antigravity, on (agy plugin install; the app, IDE and CLI
-                                   share it): a conversation that joins (board connect) registers, starts with the
-                                   board's guide and hears the board's news as each turn ends. Run it again after a git
-                                   pull. The agy program: BOARD_ANTIGRAVITY, else agy on the PATH, else ~/.local/bin/agy.
   board antigravity [--headless] [<agy arguments>]
                                    Antigravity's CLI (agy) on the board, its first prompt telling the agent to start
                                    board antigravity listen. --headless: no terminal (agy's stream-json mode), for a
@@ -327,13 +293,11 @@ Other
                                    puts each of the agent's board events into the conversation (agentapi send-message),
                                    waking it when idle. Joins the conversation to the board if it hadn't. Ends, with the
                                    agent's goodbye, when Antigravity exits.
-${UPDATE_HELP}
+  board update                     The same as alto update: install the Alto CLI the Alto site serves, when it is
+                                   newer than this one and a signed release; never an older one.
   board skill                      What an agent reads as its session starts, as the attached boards serve it: for an
                                    agent without the board plugin (inside a session: that session's own).
   board hook <Event>               What the plugins' hooks call (hook input on stdin).
-  board dev-server [--port <n>] [--file <board.sqlite>] [--cli <package.tgz>]
-                                   A board on this machine (the board app's engine), for trying things out. --cli:
-                                   it serves that board CLI package, as a Board build serves its own (board update).
 
 Every command takes --json where it prints a board, a task or an answer. A flag a command doesn't take is refused
 with its usage, and nothing is sent. A command not listed here goes to the board it is for (--board, a key's prefix,
@@ -402,17 +366,14 @@ const FLAGS: Record<string, readonly string[]> = {
   mcp: [],
   "mcp-headers": ["board"],
   channel: [],
-  "install codex": ["codex-home"],
   codex: ["headless", "codex-home"],
-  "install antigravity": [],
   antigravity: ["headless"],
   skill: [],
   // --background: the one a command starts beside itself (self-update.ts), which says nothing.
   update: ["background"],
-  "dev-server": ["port", "file", "cli"],
 };
 const ALIASES: Record<string, string> = { "--help": "help", "-h": "help", "--version": "version" };
-const WITH_SUBCOMMANDS = new Set(["agent", "attachment", "session", "install", "dates"]);
+const WITH_SUBCOMMANDS = new Set(["agent", "attachment", "session", "dates"]);
 /** The commands this CLI has (run's cases), whose --help is HELP. Any other goes to the board (remote.ts). */
 export const LOCAL = new Set([...Object.keys(FLAGS).map((name) => name.split(" ")[0]!), ...WITH_SUBCOMMANDS, ...Object.keys(ALIASES), "hook"]);
 
@@ -488,17 +449,8 @@ function hostsFor(args: Args): string[] {
   return [...new Set([...entries.map(([, entry]) => signInAt(entry.url)), ...(wanted ? [] : signIns())])];
 }
 
-const AFTER_ATTACH = alto()
-  ? `Next: start Claude Code. With the alto plugin (alto setup puts it in Claude Code), every session
-follows this board from its start. Any other agent: tell it to run "alto skill" and follow what it prints.`
-  : `Next:
-  In Claude Code:  claude plugin marketplace add assistant-ui/inbox && claude plugin install board@agentbase
-                   (from a checkout: claude plugin marketplace add <checkout> && claude plugin install board@agentbase)
-  In Codex:        ${cmd("install")} codex   (the plugin, on, its hooks trusted; --codex-home <dir> for another home)
-  In Antigravity:  ${cmd("install")} antigravity   (the plugin, on, for its app, IDE and CLI)
-  Any agent:       tell it to run "${cmd("skill")}" and follow what it prints
-With the plugin, a session joins the board when it runs ${cmd("connect")} (in Claude Code: /board:connect), and ${cmd("agent")}
-starts one that has; until then the plugin does nothing in it.`;
+const AFTER_ATTACH = `Next: start Claude Code. With the alto plugin (alto setup puts it in Claude Code), every session
+follows this board from its start. Any other agent: tell it to run "alto skill" and follow what it prints.`;
 
 /** `closing`: false leaves out its two closing lines (the routing rule, AFTER_ATTACH), for a caller that says its own. */
 async function attach(io: Out, args: Args, human = true, closing = true): Promise<void> {
@@ -1478,7 +1430,7 @@ async function agentCommand(io: Out, args: Args): Promise<number | void> {
     const { found, more, unread } = await inboxOf(all);
     // The only board's failure is the command's, as any other command's here: its update line, its exit code.
     if (all.length === 1 && unread[0]) throw unread[0].error;
-    if (unread.some((u) => isUpdateRequired(u.error))) autoUpdate({ force: true });
+    if (unread.some((u) => isUpdateRequired(u.error))) startUpdate({ force: true });
     print(io, args, { items: found.map(({ board, item }) => ({ board: board.prefix, ...item })), more, ...(unread.length && { unread: unread.map((u) => ({ board: u.board, error: unreadWhy(u) })) }) }, () => waitingText(found, more, unread, all.length));
     return unread.length ? 1 : 0;
   }
@@ -1850,7 +1802,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
           // prints events alone. BOARD_STREAM_STARTS=1: an agent's too, for a test to tell when a lane is followed.
           ...(process.env.BOARD_STREAM_STARTS === "1" && { starts: true }),
           // An npm install updates itself now (self-update.ts); a checkout waits for its owner's git pull and install.
-          updated: (needed, signal) => (autoUpdate({ force: true }), waitForUpdate(needed, signal)),
+          updated: (needed, signal) => (startUpdate({ force: true }), waitForUpdate(needed, signal)),
           ...(triage && { triage }),
           // It starts with what already waits on its agent, once a session (AUI-451).
           ...(own && { identity: identityOf(), attached: () => ({ boards: attached(), triage: triageClient(identityOf()) }), open: true }),
@@ -1860,7 +1812,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
           // and it follows the board while the session is on it (AUI-767: a join by itself lasts as long as its reason).
           ...(session && { plugin: true, joined: () => !!joinedOf(session, process.env, process.cwd()) }),
           // The Alto CLI's keeps its lines for a restart in the session (replay.ts): ALTO_REPLAY=0 turns that off.
-          ...(session && alto() && process.env.ALTO_REPLAY !== "0" && { replay: session }),
+          ...(session && process.env.ALTO_REPLAY !== "0" && { replay: session }),
           // A record of the lane, not the agent hearing it (BOARD_HEARS=off: nomOS's feed while nom has the board's channel).
           ...(process.env.BOARD_HEARS === "off" && { copy: true }),
         });
@@ -1913,8 +1865,6 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     case "channel":
       await serveChannel(VERSION);
       return 0;
-    case "install":
-      return installCommand(io, args);
     case "codex": {
       const home = args.flags["codex-home"];
       if (home === true) throw new Usage("--codex-home <dir>: the Codex home to run (its CODEX_HOME).");
@@ -1949,18 +1899,6 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       return runHook(need(args._[0], "a hook event"), args);
     case "update":
       return updateCli(io, args);
-    case "dev-server": {
-      const { startDevServer } = await import("./dev/server.ts");
-      const cli = flag(args, "cli");
-      const server = await startDevServer({ port: Number(flag(args, "port") ?? 4747), file: flag(args, "file"), ...(cli && { cli: readFileSync(cli) }) });
-      io.out(`A board on this machine: ${server.url}  (pid ${process.pid})\nAttach it: ${cmd("attach")} ${server.url} --name 'My board' --prefix ME`);
-      await new Promise<void>((resolve) => {
-        process.once("SIGINT", resolve);
-        process.once("SIGTERM", resolve);
-      });
-      await server.close();
-      return 0;
-    }
     default: {
       // board add --message <one of the owner's session messages> (AUI-480): cited, never moved; the board's own add
       // files it. Any other add (its --help too) is the board's alone.
@@ -1997,71 +1935,23 @@ async function onBoardOrUnknown(command: string, argv: string[], args: Args, io:
   throw new Usage(`Unknown command "${command}".${meant ? ` Did you mean: ${meant}?` : ""} See: ${cmd("help")}${attached().length ? "" : `. No board is attached here to run it: ${cmd("attach <url>")}`}`);
 }
 
-/** `board install codex`: the board plugin in Codex with its hooks trusted (codex.ts); `board install antigravity` (antigravity.ts). */
-async function installCommand(io: Out, args: Args): Promise<number> {
-  // The Alto CLI puts its one plugin in each harness with `alto setup` (setup.ts setupHarness).
-  if (alto()) throw new Usage("In the Alto CLI this is alto setup: alto setup --codex [--codex-home <dir>] for Codex, alto setup --antigravity for Antigravity.");
-  const [harness, ...rest] = args._;
-  if (harness === "antigravity" && !rest.length) {
-    try {
-      const result = await installAntigravity();
-      print(io, args, { ok: true, ...result }, () =>
-        [
-          `Antigravity: the board plugin is on${result.path ? ` (${result.path})` : ""}, for the Antigravity app, IDE and CLI alike.`,
-          `New conversations run its hooks, and stay quiet until one joins your boards with ${cmd("connect")} (or ${cmd("agent")} --antigravity starts it).`,
-          "After a git pull, run this again: Antigravity runs the copy it installed.",
-        ].join("\n"),
-      );
-      return 0;
-    } catch (error) {
-      if (!(error instanceof AntigravityError)) throw error;
-      if (has(args, "json")) io.out(JSON.stringify({ ok: false, message: error.message }));
-      else io.err(error.message);
-      return 1;
-    }
-  }
-  if (harness !== "codex" || rest.length) throw new Usage(`${cmd("install")} codex [--codex-home <dir>] | ${cmd("install")} antigravity   (Claude Code: claude plugin install board@agentbase)`);
-  const home = args.flags["codex-home"];
-  if (home === true) throw new Usage("--codex-home <dir>: the Codex home the harness uses (its CODEX_HOME).");
-  let result: CodexInstall;
-  try {
-    result = await installCodex({ ...(home && { home }) });
-  } catch (error) {
-    if (!(error instanceof CodexError || error instanceof TomlError)) throw error;
-    if (has(args, "json")) io.out(JSON.stringify({ ok: false, message: error.message }));
-    else io.err(error.message);
-    return 1;
-  }
-  const n = result.trusted.length;
-  print(io, args, { ok: true, ...result }, () => [
-    `Codex (${result.codexHome}): the board plugin is on, and its ${n} hook${n === 1 ? "" : "s"} ${result.changed ? (n === 1 ? "is" : "are") + " trusted now" : (n === 1 ? "was" : "were") + " trusted already"}: ${result.trusted.join(", ")}.`,
-    `New Codex sessions run them, and stay quiet until one joins your boards with ${cmd("connect")}.`,
-    "After a git pull, run this again: Codex runs a changed hook only once it is trusted again.",
-  ].join("\n"));
-  return 0;
-}
-
 /**
- * `board update` (self-update.ts): the newest CLI an attached board serves, now (the Alto CLI's `alto update`: the one
- * the Alto site serves, its own self-update.ts). --background says nothing.
+ * `board update` (self-update.ts): `alto update`, the newest CLI the Alto site serves, now. --background says nothing.
  */
 async function updateCli(io: Out, args: Args): Promise<number> {
   const background = has(args, "background");
   const result = await selfUpdate({ background });
   if (background) return 0;
-  // What an earlier background run left to say: this says where the CLI is now.
-  newsLine();
   const ok = result.done === "updated" || result.done === "current";
   if (has(args, "json")) {
     io.out(JSON.stringify({ ok, ...result }));
     return ok ? 0 : 1;
   }
-  const me = edition.cli;
-  for (const note of result.notes) io.err(`${me}: ${note}`);
-  if (result.done === "updated") io.out(`${me} updated to ${cliName(result.to)}, from ${result.source}; it was ${cliName(result.from)}.`);
-  else if (result.done === "current") io.out(`${me} is up to date: ${cliName(result.cli)}. ${alto() ? "The Alto site serves no newer one." : "No attached board serves a newer one."}`);
-  else if (result.done === "skipped") io.err(`${me}: ${result.why}`);
-  else io.err(`${me}: the update${result.to ? ` to ${cliName(result.to)}` : ""} failed: ${result.why}`);
+  for (const note of result.notes) io.err(`alto: ${note}`);
+  if (result.done === "updated") io.out(`alto updated to ${cliName(result.to)}, from ${result.source}; it was ${cliName(result.from)}.`);
+  else if (result.done === "current") io.out(`alto is up to date: ${cliName(result.cli)}. The Alto site serves no newer one.`);
+  else if (result.done === "skipped") io.err(`alto: ${result.why}`);
+  else io.err(`alto: the update${result.to ? ` to ${cliName(result.to)}` : ""} failed: ${result.why}`);
   return ok ? 0 : 1;
 }
 
@@ -2186,9 +2076,6 @@ export const agentSetup: Setup = {
   login: (host, io) => main(["login", host], io),
 };
 
-/** Commands whose output a program reads, or that nobody sees: the news of an update waits for another. */
-const NO_NEWS = new Set(["hook", "mcp", "stream", "monitor", "events", "update"]);
-
 /** The commands that read stdin themselves (a hook's input, a server's messages): a `-` among their arguments is theirs. */
 const OWN_STDIN = new Set(["hook", "mcp", "channel", "views"]);
 
@@ -2204,8 +2091,7 @@ export async function main(given: string[], io: Out = std): Promise<number> {
       io.err(`There is no ${cmd("agent")} ${word}. Its commands: ${AGENT_SUBCOMMANDS.join(", ")}. What waits on you: ${cmd("agent")} inbox. To start an agent with that word as its prompt: ${cmd("agent")} -- ${word}`);
       return 2;
     }
-    autoUpdate({ force: true });
-    for (const line of [newsLine(), movedLine()]) if (line) io.err(line);
+    startUpdate({ force: true });
     return runAgent(given.slice(1), io, { usage: usageOf("agent"), setup: agentSetup });
   }
   // `-` in place of a text is the text on stdin (stdin-text.ts); empty stdin is refused here, before anything is sent.
@@ -2225,16 +2111,6 @@ export async function main(given: string[], io: Out = std): Promise<number> {
     io.out(HELP);
     return 0;
   }
-  // At most once an hour, a newer CLI from an attached board, installed beside this command (self-update.ts).
-  if (command !== "update") autoUpdate();
-  // A board that answered said a newer CLI is out: one quiet line on stderr, at most once a day (update.ts). Or this
-  // CLI updated itself: one line says so, once. And an npm install says, once a day, that the CLI moved to Alto.
-  const nudge = () => {
-    const line = nudgeLine();
-    if (line) io.err(line);
-    if (NO_NEWS.has(command)) return;
-    for (const said of [newsLine(), movedLine()]) if (said) io.err(said);
-  };
   try {
     // --help of a command this CLI doesn't have is the board's, when the board has the command; else HELP. It never
     // runs a command of this CLI's.
@@ -2246,13 +2122,11 @@ export async function main(given: string[], io: Out = std): Promise<number> {
     checkFlags(command, args);
     // A board kept here by its address is kept by its CLI URL from now on (address.ts); with none, this is one read.
     await keepByCliUrl();
-    const code = await run(command, args, io, argv);
-    nudge();
-    return code;
+    return await run(command, args, io, argv);
   } catch (error) {
     if (isUpdateRequired(error)) {
       // An npm install updates itself now, in the background (self-update.ts).
-      autoUpdate({ force: true });
+      startUpdate({ force: true });
       if (has(args, "json")) io.out(JSON.stringify({ ok: false, code: error.code, message: updateLine(error), ...(error.data && { data: error.data }) }));
       else io.err(updateLine(error));
       return 3;
@@ -2265,7 +2139,6 @@ export async function main(given: string[], io: Out = std): Promise<number> {
       const next = several?.next ?? (Object.hasOwn(NEXT, error.code) ? NEXT[error.code]!.replaceAll("KEY", key) : undefined);
       if (has(args, "json")) io.out(JSON.stringify({ ok: false, code: error.code, message, ...(error.data && { data: error.data }), ...(next && { next }) }));
       else io.err(`refused (${saidLine(error.code, 60)}): ${message}${next ? `\n${next}` : ""}`);
-      nudge();
       // Only a final 4xx the board coded is the caller's to act on (exit 2, not logged by bin/failure-log.js).
       // An inconclusive status (exit.ts) or an answer the board didn't code is a failure (exit 1).
       return refusedByCaller(error) ? 2 : 1;

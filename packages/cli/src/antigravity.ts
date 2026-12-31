@@ -2,7 +2,7 @@
  * Antigravity (Google's agent IDE and its CLI, `agy`) on the board (AUI-668). Checked against Antigravity CLI 1.5.24
  * with a stand-in model (docs/antigravity-integration.md). Three pieces, as for Codex:
  *
- * - The board plugin for Antigravity (`antigravity-plugin/`, installed by `board install antigravity` with `agy plugin
+ * - The board plugin for Antigravity (`antigravity-plugin/`, installed by `alto setup --antigravity` with `agy plugin
  *   install`): its hooks run `board hook <Event> --harness antigravity`, which this file turns into the plugin's own
  *   hooks (hooks.ts) and back. SessionStart registers a joined conversation and gives it the board's start;
  *   PreInvocation at a turn's first model call is UserPromptSubmit ("Card: KEY", a board attached later, a beat);
@@ -146,7 +146,7 @@ type AntigravityInstall = { bin: string; path?: string; version?: string };
 const HOOK_FILES = ["hooks.json", "run.sh"];
 
 /**
- * `board install antigravity`: the board plugin in Antigravity, on. `agy plugin install <folder>` copies the plugin into
+ * `alto setup --antigravity`: the board plugin in Antigravity, on. `agy plugin install <folder>` copies the plugin into
  * `~/.gemini/config/plugins/board` (shared by the Antigravity app, IDE and CLI), so it runs again after a `git pull`.
  * Then, in this order: the installed copy's hooks are checked against `root`'s (Antigravity asks no one to trust a
  * hook), and only when they are the same does `agy plugin enable` turn it on, in case it was off. A plugin of that name

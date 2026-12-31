@@ -1,5 +1,5 @@
 /**
- * The edit `board install codex` makes to Codex's `config.toml`: a `trusted_hash` under `hooks.state."<key>"` for each
+ * The edit `alto setup --codex` makes to Codex's `config.toml`: a `trusted_hash` under `hooks.state."<key>"` for each
  * of the board plugin's hooks, which is what Codex's `/hooks` screen writes when a person trusts one. Everything else in
  * the file stays as it was, byte for byte: a hook's entry that is there gets its new hash in place (its other settings
  * kept), one that is missing is appended as a `[hooks.state."<key>"]` table (the form Codex writes), and an entry of a

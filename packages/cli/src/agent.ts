@@ -8,10 +8,7 @@
  * an installed board@agentbase of the same name): `board agent` never turns the plugin on for the user or a project. It
  * adds no system prompt (AUI-468): the plugin's SessionStart hook gives the session the board's one text, at a start, a
  * resume and after a compaction. Nobody tells the agent to check its board: the board's monitor starts with what
- * already waits on it (AUI-451). That monitor is board-monitor's (`monitor-plugin/`, loaded beside the board plugin,
- * with BOARD_MONITOR=on): the board plugin's own waits for a session to join (AUI-489: it is on for every session, and
- * dormant until one joins), and a session `board agent` starts has joined (BOARD_LAUNCH) and hears the board at once.
- * Once claude exits, for any reason, each session it ran that didn't say its goodbye says it now (AUI-447,
+ * already waits on it (AUI-451). Once claude exits, for any reason, each session it ran that didn't say its goodbye says it now (AUI-447,
  * presence.ts): its agent disconnects at once. Codex runs as `board codex` runs it (codex-wake.ts:
  * its TUI on an app server of this CLI's, the session registered, the board's events put into its thread), and
  * Antigravity as `board antigravity` runs it (antigravity-wake.ts: agy told to start the board's listener first).
@@ -42,7 +39,7 @@ import { goodbyeLaunch } from "./presence.ts";
 import { CLI_DIR, reinstallCommand } from "./update.ts";
 import { shellLine } from "./shell.ts";
 import { stoppedBy } from "./wake.ts";
-import { alto, cmd } from "./edition.ts";
+import { cmd } from "./edition.ts";
 import { envSession } from "./identity.ts";
 import { TASK_KEY_PATTERN } from "./protocol.ts";
 
@@ -81,14 +78,6 @@ export function channelRoute(env: NodeJS.ProcessEnv = process.env, managedDir?: 
   return channelInstalled(env) && channelAllowlisted(managedDir) ? "allowlist" : "development";
 }
 
-/**
- * The board's monitor from the session's start (AUI-489): board-monitor, a plugin of one monitor on `board stream`,
- * which `board agent` loads beside the board plugin. The board plugin's own monitor starts only with its `board:connect`
- * skill, since the plugin is on for every session and dormant until one joins; BOARD_MONITOR=on tells its hooks and
- * `board connect` that this one runs, so nobody is told to start that one too. The Alto CLI has none: its plugin is
- * never dormant, and its own monitor follows the boards from the session's start.
- */
-export const MONITOR_PLUGIN_DIR = join(CLI_DIR, "monitor-plugin");
 const MONITOR_ENV = { BOARD_MONITOR: "on" } as const;
 
 /** Whether `board agent <rest>` launches a coding agent: anything but one of the CLI's own subcommands. */
@@ -153,7 +142,7 @@ export function claudeCommand(rest: string[], options: { env: NodeJS.ProcessEnv;
       : ["--dangerously-load-development-channels", CHANNEL_ENTRY, "--plugin-dir", PLUGIN_DIR];
   return {
     bin: env.BOARD_CLAUDE || "claude",
-    args: [...(channels ? [] : ["--plugin-dir", PLUGIN_DIR]), ...(alto() ? [] : ["--plugin-dir", MONITOR_PLUGIN_DIR]), ...channelArgs, ...pass],
+    args: [...(channels ? [] : ["--plugin-dir", PLUGIN_DIR]), ...channelArgs, ...pass],
     print,
     ...(channels && { channels, route }),
     env: channels ? { ...CHANNEL_ENV, ...(route === "allowlist" && { INBOX_CHANNEL_ROUTE: "allowlist" }) } : { ...MONITOR_ENV },
@@ -411,7 +400,6 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
   const launch = claudeCommand(rest, { env, ...(route && { route }) });
   if (agent === "claude") {
     if (!existsSync(join(PLUGIN_DIR, ".claude-plugin", "plugin.json"))) return fail(1, `${cmd("agent")}: the board plugin isn't in ${PLUGIN_DIR}. Install the CLI again: ${reinstallCommand()}`);
-    if (!alto() && !existsSync(join(MONITOR_PLUGIN_DIR, ".claude-plugin", "plugin.json"))) return fail(1, `${cmd("agent")}: the board-monitor plugin isn't in ${MONITOR_PLUGIN_DIR}. Install the CLI again: ${reinstallCommand()}`);
     if (launch.channels && route === "development") {
       // Claude Code ignores the development channel flag with -p: the session would hear nothing, monitor off.
       if (launch.args.some((a) => a === "-p" || a === "--print"))
@@ -469,7 +457,7 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
   const began = Date.now();
   return new Promise((resolve) => {
     let settled = false;
-    const child = spawn(launch.bin, launch.args, { stdio: "inherit", env: { ...env, ...launch.env, BOARD_LAUNCH: id, ...(alto() && { ALTO_LAUNCH: "1" }), ...(status && { INBOX_CHANNEL_STATUS: status }) } });
+    const child = spawn(launch.bin, launch.args, { stdio: "inherit", env: { ...env, ...launch.env, BOARD_LAUNCH: id, ALTO_LAUNCH: "1", ...(status && { INBOX_CHANNEL_STATUS: status }) } });
     const keep = () => {};
     const pass = (signal: NodeJS.Signals) => child.kill(signal);
     process.on("SIGINT", keep).on("SIGTERM", pass).on("SIGHUP", pass);

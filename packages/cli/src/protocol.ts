@@ -115,7 +115,6 @@ export type BoardDevice = { id: string; key: string; name: string; at: Time; pai
 /** How a message's author asked to be answered, picked next to Send (absent: Auto, the agent decides). */
 export type MessageMode = "listen" | "suggest" | "build";
 export type Conversation = { task: string; messages: Message[]; reads: Record<MemberId, string> };
-export type Topic = { task: string; title: string; count: number; last: Message };
 export type BoardEvent = { seq: number; member: MemberId; agent?: AgentId; type: string; task?: string; data: Record<string, unknown>; at: Time };
 export type Refusal = { code: string; status: number; message: string; data?: Record<string, unknown> };
 export type CommandResult<T = unknown> = { value: T; undoToken?: string };

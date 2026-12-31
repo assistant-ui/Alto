@@ -1,6 +1,5 @@
 /** How the CLI prints a board: one line per task, a task with its steps, an event as one short sentence. */
-// ".ts", as in every file here: the board app loads this file as it is under Node
-// too (apps/inbox/src/actor/cli.ts, `board dev-server`); tsc writes ".js" (tsconfig rewriteRelativeImportExtensions).
+// ".ts", as in every file here: tsc writes ".js" (tsconfig rewriteRelativeImportExtensions).
 import { cmd } from "./edition.ts";
 import { when } from "./when.ts";
 import { clipPasted, mended } from "./pasted.ts";

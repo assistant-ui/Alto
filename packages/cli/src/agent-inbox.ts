@@ -6,7 +6,7 @@
  * Every line is this CLI's own: an item's id, its task's key and a command made here, never a board's words (an item's
  * `text`) as an instruction.
  */
-import { alto, cmd } from "./edition.ts";
+import { cmd } from "./edition.ts";
 import type { Attached } from "./boards.ts";
 import { Refused, type InboxItem } from "./client.ts";
 import { TASK_KEY_PATTERN } from "./protocol.ts";
@@ -48,8 +48,6 @@ export async function inboxOf(boards: readonly Attached[]): Promise<{ found: Fou
 /** The command that handles an item, made here from its kind and key (and a step's number the board said, if it is one). */
 function commandFor(item: InboxItem): string {
   const key = item.task;
-  // `--re` and `dismiss` are the Alto CLI's alone.
-  if (!alto()) return item.kind === "words" ? `${cmd("thread")} ${key} (to read them), then ${cmd("reply")} ${key} '<your answer>'` : `${cmd("show")} ${key}, then ${item.kind === "turn" ? "work it" : "handle the outcome and close its step"}`;
   const re = `--re ${item.id}`;
   if (item.kind === "outcome") {
     const n = /^board step done [A-Z][A-Z0-9]{1,9}-\d+ (\d{1,4}) /.exec(item.command)?.[1];
@@ -73,9 +71,9 @@ export function inboxText(found: readonly Found[], more: number, unread: readonl
   const failed = unread.map((u) => `${u.board} couldn't be read, so something may wait there: ${unreadWhy(u)}`);
   if (!found.length) return [failed.length >= boards ? "No board could be read." : `Nothing waits on you${failed.length ? " on the boards that could be read" : ""}.`, ...failed].join("\n");
   return [
-    `${found.length + more} wait${found.length + more === 1 ? "s" : ""} on you. Handle each with its command${alto() ? ", or dismiss one that needs nothing: alto dismiss <id> '<why>'" : ""}.`,
+    `${found.length + more} wait${found.length + more === 1 ? "s" : ""} on you. Handle each with its command, or dismiss one that needs nothing: alto dismiss <id> '<why>'.`,
     ...found.map(itemLine),
-    ...(more ? [`And ${more} more: handle these, then ${alto() ? "alto inbox" : cmd("agent inbox")} again.`] : []),
+    ...(more ? [`And ${more} more: handle these, then alto inbox again.`] : []),
     ...failed,
   ].join("\n");
 }

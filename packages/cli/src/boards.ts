@@ -5,15 +5,16 @@ import { boards, type BoardEntry } from "./config.ts";
 import { Usage } from "./args.ts";
 import { identityOf } from "./identity.ts";
 import { TASK_KEY_PATTERN } from "./protocol.ts";
+import { DEFAULT_SITE, OLD_SITE } from "./site.ts";
 
 export type Attached = { prefix: string; entry: BoardEntry; client: BoardClient };
 
 /**
  * A URL to compare by: without a slash at its end (a workspace links a board without one, boards.json may have one),
  * and with one address for the Alto site. The site has two, https://alto-os.com and an older one, with the same files
- * at both (site.ts has them too, but the Board CLI copies this module without it). No other host is the site.
+ * at both. No other host is the site.
  */
-const plainUrl = (url: string) => url.replace(/\/+$/, "").replace(/^https:\/\/appos\.assistant-ui\.workers\.dev\//, "https://alto-os.com/");
+const plainUrl = (url: string) => url.replace(/\/+$/, "").replace(`${OLD_SITE}/`, `${DEFAULT_SITE}/`);
 
 /** Whether two URLs name the same board, or the same file of another app. */
 export const sameBoardUrl = (a: string, b: string) => plainUrl(a) === plainUrl(b);

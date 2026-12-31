@@ -6,13 +6,13 @@ Nov 25, 2026, against codex-cli 0.142.5 (the one inside Codex.app).
 
 | | Plugin today (hooks + MCP `events`) | `board codex` (this change) | agentdoc (`! agentdoc` inside Codex) |
 | --- | --- | --- | --- |
-| Setup for a person | `install.sh`, `board install codex` (trusts the hooks), start Codex | `board codex` instead of `codex`. No plugin or hook trust needed | `agentdoc login`, start Codex, type `! agentdoc` in every session |
+| Setup for a person | `alto setup --codex` (trusts the hooks), start Codex | `board codex` instead of `codex`. No plugin or hook trust needed | `agentdoc login`, start Codex, type `! agentdoc` in every session |
 | Idle agent hears the board | No: its Stop hook hands it the news as its next turn ends | Yes: a new turn when idle, a steer when busy | Yes in the desktop app or on a daemon; otherwise it polls |
 | Which Codex | Any host that runs the hooks (CLI, desktop, T3 Code once trusted) | Only Codex started by `board codex` (its TUI, or `--headless`) | Desktop app; CLI only with the app-server daemon; not T3 Code |
 | Runs for sub-agents, "Card: KEY", beats per tool call | Yes | No (they come from the hooks; with both installed you get both) | Not applicable |
 | Presence (working, waiting on you, idle) | From hooks | From the thread's status | Not applicable |
 | Leans on Codex internals | Hook schema and trust hashes (`hooks/list`, `config.toml` `hooks.state`) | The app-server protocol (`thread/*`, `turn/start`, `turn/steer`), `--remote`, WebSocket token auth | Desktop IPC frames and versions (`thread-follower-start-turn`), the control socket path, `codex queue` |
-| Breaks when | Hooks change (run `board install codex` again) | The app-server protocol changes (the one Codex's own TUI and IDE extension use) | The desktop app changes its private IPC |
+| Breaks when | Hooks change (run `alto setup --codex` again) | The app-server protocol changes (the one Codex's own TUI and IDE extension use) | The desktop app changes its private IPC |
 | Code to keep | Already there | About 450 lines (`src/codex-wake.ts`, `src/codex-app-server.ts`) | About 1,150 lines of Codex code in five files |
 
 ## What agentdoc does

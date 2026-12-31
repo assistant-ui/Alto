@@ -70,11 +70,11 @@ import { agentMeta, agentTranscript, waitingOn } from "./background.ts";
 import { dropSessionState, position, saveCwdSession, sessionState, updateSessionState, type SessionState } from "./config.ts";
 import { connectStart, joinListening, joinReminder, skillOf } from "./connect.ts";
 import { autoJoin, dropPlugin, joinedOf, markJoined, namedByEnv, namedFor, pluginMonitor, pluginOf, pruneMarks, savePlugin, startedIn } from "./join.ts";
-import { alto, cmd } from "./edition.ts";
+import { cmd } from "./edition.ts";
 import { envHarness, envSession } from "./identity.ts";
 import { TRIAGE_LANE, triageClient } from "./triage.ts";
 import { TASK_KEYS_IN_TEXT, type Agent, type Harness, type Message, type Step } from "./protocol.ts";
-import { HOOKS, NO_BOARD, OUTCOME, OWNER_WORDS_LINE, fill, hookTexts, startOf, unhandled, type HookTexts, type Served, type Wake } from "./prompts.ts";
+import { HOOKS, OUTCOME, OWNER_WORDS_LINE, fill, hookTexts, startOf, unhandled, type HookTexts, type Served, type Wake } from "./prompts.ts";
 import { pluginKey, streamAlive } from "./listening.ts";
 import { pickLook, type Look } from "./names.ts";
 import { agentIn, bindRun, liveLooks, openRuns } from "./runs.ts";
@@ -295,7 +295,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
   switch (event) {
     case "SessionStart": {
       // The Alto CLI's sessions all join by themselves (join.ts autoJoin), most with no board in mind: nothing to say.
-      if (!boards.length) return !alto() && (input.source === "startup" || !input.source) ? { code: 0, stdout: context(harness, NO_BOARD) } : { code: 0 };
+      if (!boards.length) return { code: 0 };
       // No board answering: the CLI's own copy of the guide, so the session never starts blank (it registers at a later
       // prompt or tool use, once one answers, and that prompt brings the board's own start).
       const start = await register(session, state, boards, cwd, harness, options);
@@ -431,7 +431,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       // that it lets go, and each board hears the agent stopped with what waits. Items it stopped with before don't hold
       // it. Claude Code's sessions only, since only Claude Code has the plugin's hook; a Codex one's Stop hands it news. Not a
       // named agent's: whoever runs it says when it stops.
-      const inbox = alto() && state.harness === "claude-code" && state.kind !== "named" ? await inboxOf(boards).catch(() => undefined) : undefined;
+      const inbox = state.harness === "claude-code" && state.kind !== "named" ? await inboxOf(boards).catch(() => undefined) : undefined;
       const holding = (inbox?.found ?? []).filter((f) => !f.item.stopped);
       const ids = holding.map((f) => f.item.id);
       const before = input.stop_hook_active ? state.holds : undefined;
@@ -916,7 +916,7 @@ async function antigravityHook(event: string): Promise<number> {
 /** Whether the hook has said what it says: the budget's fallback never comes after it (or twice). */
 let said = false;
 
-/** SessionStart past its budget: the fallback as its context, when boards are attached (none: it said NO_BOARD at once). */
+/** SessionStart past its budget: the fallback as its context, when boards are attached (none: it said nothing). */
 function outOfTime(args: Args) {
   if (said || dormant || !attached().length) process.exit(0);
   said = true;

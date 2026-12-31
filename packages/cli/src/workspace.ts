@@ -38,7 +38,7 @@ export class WorkspaceClient extends BoardClient {
    * A named date set or removed by the workspace's own tool (AUI-1140), which tells each of its boards in the Alto
    * cloud itself: per board, `done` (what moved), `pending` (told on its owner's next request) and `unreached` (the
    * caller's to tell). None where the workspace has no such tool (a host without Alto's files.fetch, a build from
-   * before, the Board CLI from npm): the caller tells every board, as before.
+   * before): the caller tells every board, as before.
    */
   dateTool = (tool: "dates.set" | "dates.remove", args: { name: string; date?: string; why?: string; until?: string }) =>
     this.viaTool(tool, args, async () => undefined, (value) => value as DateToolAnswer);

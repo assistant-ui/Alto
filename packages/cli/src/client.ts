@@ -8,11 +8,10 @@ import { join } from "node:path";
 import { bearer, forgetToken, SignedOut } from "./auth.ts";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import { callersMistake } from "./exit.ts";
-import { hearLatest } from "./update.ts";
 import { givenPaths } from "./text.ts";
 import type { TriageLaneEvent } from "./triage.ts";
 import type { HookTexts, Part, Served } from "./prompts.ts";
-import { BOARD_PROTOCOL, CLI_CONTRACT, type BoardDevice, type BoardEvent, type Conversation, type Topic, type DocumentResponse, type CommandResult, type LogEntry, type Message, type Refusal, type Task } from "./protocol.ts";
+import { BOARD_PROTOCOL, CLI_CONTRACT, type BoardDevice, type BoardEvent, type Conversation, type DocumentResponse, type CommandResult, type LogEntry, type Message, type Refusal, type Task } from "./protocol.ts";
 
 /** A task by its key, with its log. `category`: the name of the one it shows in, as the board works it out (none: it has no categories). */
 export type TaskRead = { task: Task; log: LogEntry[]; category?: string };
@@ -365,7 +364,6 @@ export class BoardClient {
       return this.request(method, path, body, true, key, signal);
     }
     // Which CLI the board was built beside: a newer one is said once a day (update.ts).
-    hearLatest(response.headers);
     const text = await response.text();
     const parsed = parseJson(text);
     if (!response.ok) {
@@ -485,7 +483,6 @@ export class BoardClient {
       forgetToken(this.entry);
       return this.cli(command, args, cwd, { ...options, key }, true);
     }
-    hearLatest(response.headers);
     if (!response.ok || !response.body) {
       const text = await response.text();
       const parsed = parseJson(text) as { code?: unknown; error?: unknown } | undefined;
@@ -518,7 +515,6 @@ export class BoardClient {
         forgetToken(this.entry);
         return this.prompts(query, timeoutMs, true);
       }
-      hearLatest(response.headers);
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
         return undefined;
@@ -537,8 +533,6 @@ export class BoardClient {
   inboxWrite = (body: { dismiss: { id: string; why: string } } | { stopped: string[] }) => this.hook("agent.inbox.handle", body, () => this.request<{ dismissed?: string; stopped?: string[] }>("POST", "agent-inbox", body));
   /** The board's info: `maxAttachmentBytes`, the most one file may be (the board protocol's 1 GB, or its host's own cap). */
   info = () => this.request<{ maxAttachmentBytes?: number }>("GET", "info");
-  /** The board CLI this board serves (self-update.ts): a signed URL of its package, good for an hour, and which CLI it is. */
-  cliInstall = () => this.request<{ url?: unknown; cli?: unknown }>("GET", "cli-install");
   task = (key: string) => this.request<TaskRead>("GET", `tasks/${encodeURIComponent(key)}`);
   conversation = (key: string) => this.request<Conversation>("GET", `conversations/${encodeURIComponent(key)}`);
   /**
@@ -549,7 +543,6 @@ export class BoardClient {
   markGiven = async (key: string, messages: readonly Message[]): Promise<void> => {
     for (const path of givenPaths(key, messages)) await this.request("GET", path).catch(() => {});
   };
-  topics = () => this.request<{ topics: Topic[] }>("GET", "topics");
   /** The caller's own devices as their pages registered them (AUI-465): what `board pair` looks a code up in (and tells, once harness-launcher paired one). */
   devices = () => this.request<{ devices: BoardDevice[] }>("GET", "devices");
   command = <T = unknown>(command: string, args: Record<string, unknown>): Promise<CommandResult<T>> =>

@@ -19,7 +19,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { onPath } from "./proc.ts";
-import { edition, cmd } from "./edition.ts";
+import { cmd } from "./edition.ts";
 import { reinstallCommand } from "./update.ts";
 
 /** How long after the monitor starts the channel server has to be started by Claude Code (it starts with the session). */
@@ -33,7 +33,7 @@ const PROBE_MS = 15_000;
  * The CLI the channel plugin's `<cli> channel` runs (plugin/hooks/channel.sh): the first on the PATH claude gets.
  */
 export function cliOnPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  return onPath(edition.cli, env);
+  return onPath("alto", env);
 }
 
 /**
@@ -118,18 +118,17 @@ function failedServerCache(env: NodeJS.ProcessEnv = process.env): string | undef
 export function channelPreflight(env: NodeJS.ProcessEnv = process.env, probe = probeChannel): { error?: string; warning?: string } {
   const cache = failedServerCache(env);
   const warning = cache
-    ? `${edition.cli} agent --channels: Claude Code remembers the board channel's server as failed (${cache}) and may skip it in this session without a word. If the board's events don't come, remove its ${CHANNEL_SERVER} entry there.`
+    ? `alto agent --channels: Claude Code remembers the board channel's server as failed (${cache}) and may skip it in this session without a word. If the board's events don't come, remove its ${CHANNEL_SERVER} entry there.`
     : undefined;
-  const cli = edition.cli;
   const bin = cliOnPath(env);
   if (!bin)
-    return { error: `${cli} agent --channels: the channel runs \`${cli} channel\` from your PATH, and there's no ${cli} on it. Install the CLI again (${reinstallCommand()}), then run ${cli} agent --channels again.` };
+    return { error: `alto agent --channels: the channel runs \`alto channel\` from your PATH, and there's no alto on it. Install the CLI again (${reinstallCommand()}), then run alto agent --channels again.` };
   const { ok, said } = probe(bin, env);
   if (!ok)
     return {
       error: [
-        `${cli} agent --channels: the ${cli} on your PATH (${bin}) has no channel command${said ? ` (it says: ${said})` : ""}. The channel runs that one, so the session would hear nothing, and Claude Code would skip the server after.`,
-        `Update it (${cli} update, or pull and install the checkout it runs), then run ${cli} agent --channels again.`,
+        `alto agent --channels: the alto on your PATH (${bin}) has no channel command${said ? ` (it says: ${said})` : ""}. The channel runs that one, so the session would hear nothing, and Claude Code would skip the server after.`,
+        `Update it (alto update, or pull and install the checkout it runs), then run alto agent --channels again.`,
       ].join("\n"),
       ...(warning && { warning }),
     };

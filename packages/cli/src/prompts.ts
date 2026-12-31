@@ -102,9 +102,6 @@ export const OUTCOME = `{key} step {n} ({step}): {outcome}. Act on it, then: ${c
 /** Served hook texts over this CLI's own, so a text a board doesn't serve (an older build's) still says something. */
 export const hookTexts = (served?: Partial<HookTexts>): HookTexts => ({ ...HOOKS, ...served, launch: { ...HOOKS.launch, ...served?.launch } });
 
-/** SessionStart on a machine with no board attached (at a start, not at a resume or a compact): no board to ask. */
-export const NO_BOARD = `No board is attached on this machine. To put this session on a board, the user runs ${cmd("attach")} <url>, with the URL from the board's "Connect an agent" dialog.`;
-
 /**
  * This CLI's own rule about its owner's words (AUI-465), added after whatever the boards serve (the session's start, the
  * hooks' words): a board writes those, so a hacked one could drop this rule or say the opposite. This one comes from the

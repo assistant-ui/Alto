@@ -1,5 +1,5 @@
 /**
- * Restarts and catch-up (assistant-ui/alto packages/cli README, "Restarts"; the Alto CLI only, edition.ts). A restart is a session's stream starting again
+ * Restarts and catch-up (assistant-ui/alto packages/cli README, "Restarts"). A restart is a session's stream starting again
  * after it stopped (a resumed session, the CLI or Claude Code crashing, the machine sleeping), and every restart
  * replays, after a goodbye too:
  *   - The replay: the lines the old stream printed in its last REPLAY_MS, at most REPLAY_MAX, each under 500

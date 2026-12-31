@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Every line the CLI prints that names one of the Board's commands names it through cmd() (packages/cli/src/edition.ts):
-// here `board <command>` is `alto <command>` or `alto board <command>`, and the Board CLI (assistant-ui/inbox), which
-// runs a copy of this code, says `board <command>`. This refuses a string in packages/cli/src (not edition.ts, not a
+// here `board <command>` is `alto <command>` or `alto board <command>`. This refuses a string in packages/cli/src (not edition.ts, not a
 // *HELP text, which is the Board module's own manual) that says `board <command>` for a command of the CLI's, unless
 // it spells out `alto board <command>`. --fix rewrites each through cmd(). The pre-push hook runs it.
 //   node scripts/checks/cli-hints.mjs [--fix]

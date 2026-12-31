@@ -21,7 +21,7 @@
  * Code is. `--headless`: agy's stream-json mode with no terminal, for a standing agent; it prints what the agent says
  * and runs until stopped. Each conversation it ran that didn't say its goodbye says it once agy exits.
  */
-import { alto, cmd } from "./edition.ts";
+import { cmd } from "./edition.ts";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -69,7 +69,7 @@ const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
  * the name and the shell has nothing to expand. Checked with Antigravity CLI 1.6.6.
  */
 const headlessSettings = () => {
-  const board = alto() ? "(?:(?:alto )?board|alto inbox)" : "board";
+  const board = "(?:(?:alto )?board|alto inbox)";
   const commands = [
     `${board} (?:${TASK_COMMANDS})${WORDS}`,
     `${board} (?:--help|(?:triage|session)${LISTING})`,
@@ -79,7 +79,8 @@ const headlessSettings = () => {
     `${board} session end --session \\w+ --digest ${TEXT}`,
     `${board} attachment get \\w+ --temp(?: --board \\w+)?`,
     `${board} antigravity listen`,
-    ...(alto() ? [`alto (?:help|skill|events|dismiss|agent (?:inbox|list|beat|idle))${WORDS}`, `alto (?:--help|inbox${LISTING})`] : []),
+    `alto (?:help|skill|events|dismiss|agent (?:inbox|list|beat|idle))${WORDS}`,
+    `alto (?:--help|inbox${LISTING})`,
   ];
   const one = `(?:${commands.join("|")})(?: 2>&1)?`;
   return { permissions: { allow: [`command(regex:^${one}(?: && ${one})*$)`] } };
@@ -226,7 +227,7 @@ export async function runAntigravity(options: AntigravityOptions): Promise<numbe
   const extra = options.extra ?? [];
   // Each conversation it starts joins by itself (join.ts autoJoin) and keeps this launch's id, for its goodbye.
   const launch = randomUUID();
-  const childEnv = { ...env, BOARD_LAUNCH: launch, ...(alto() && { ALTO_LAUNCH: "1" }), BOARD_CWD: cwd };
+  const childEnv = { ...env, BOARD_LAUNCH: launch, ALTO_LAUNCH: "1", BOARD_CWD: cwd };
   let child: ChildProcess;
   const ignoreSigint = () => {};
   if (options.headless) {

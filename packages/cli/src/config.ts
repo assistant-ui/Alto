@@ -11,7 +11,6 @@
  *   the board plugin's hooks (join.ts, AUI-489: a session with the plugin is dormant until it joins).
  * - `tokens.json`: cached app tokens (0600, auth.ts).
  * - `hosts.json`: the issuer each host named at its last sign-in (auth.ts).
- * - `update-nudge.json`: when this machine last said a newer board CLI is out, and that the CLI moved to Alto (update.ts).
  * - `update-check.json`, `update-news.json`, `update.lock`: when this CLI last checked its boards for a newer one, what
  *   the background update left to say, and the lock that keeps it to one at a time (self-update.ts).
  * - `devices.json`, `nonces/`, `delivered/`, `signed-files.json`: the devices paired here before AUI-738 (only whether
@@ -27,15 +26,12 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { alto } from "./edition.ts";
 import type { HookFields } from "./hooks.ts";
 import type { Harness } from "./protocol.ts";
 
 export const configDir = () => {
-  const given = alto() ? process.env.ALTO_CONFIG_DIR : process.env.BOARD_CONFIG_DIR;
-  if (given) return given;
+  if (process.env.ALTO_CONFIG_DIR) return process.env.ALTO_CONFIG_DIR;
   const home = process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config");
-  if (!alto()) return join(home, "board");
   // The Alto CLI's folder was ~/.config/appos before the Alto rename: kept while it is there and ~/.config/alto isn't
   // (the Alto CLI's first command moves it, leaving a link at the old path).
   return existsSync(join(home, "alto")) || !existsSync(join(home, "appos")) ? join(home, "alto") : join(home, "appos");

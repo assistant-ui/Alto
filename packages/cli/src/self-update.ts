@@ -291,12 +291,6 @@ export function updateNews(): string | undefined {
   return undefined;
 }
 
-// The Board module starts an update and says its news around each of its commands, its hooks too, as the
-// Board CLI does. In this CLI the front door does both, once for every command (besideCommand), so here only the
-// module's forced start is one: alto agent's, and a board's refusal of this CLI as too old.
-export const autoUpdate = (options: { force?: boolean } = {}): boolean => options.force === true && startUpdate(options);
-export const newsLine = (): string | undefined => undefined;
-
 // ── The update ──
 
 type UpdateResult =
@@ -314,7 +308,7 @@ type Verified = { bytes: Uint8Array; to: Cli; build: number; sha256: string };
 /**
  * `alto update`: installs the CLI the site serves when it is newer than the one on disk and a release signed by one
  * of RELEASE_KEYS. In the background (`background`) it says nothing itself: it leaves
- * the news for the next command (newsLine), and a CLI that failed to install, or was refused, waits a day before it is
+ * the news for the next command (updateNews), and a CLI that failed to install, or was refused, waits a day before it is
  * tried again.
  */
 export async function selfUpdate(options: { background?: boolean } = {}): Promise<UpdateResult> {

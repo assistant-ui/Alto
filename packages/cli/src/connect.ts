@@ -28,20 +28,10 @@ export const STREAM_FOR = "29m";
 export const MONITOR_TIMEOUT_MS = 1_800_000;
 
 /**
- * The Board CLI is now the Alto CLI's Board module (assistant-ui/alto packages/cli): `alto board <command>`,
- * and `board <command>` through the board command it adds. This is its install line, which the Board's Connect
- * dialog shows too: npm's @alto-os/cli starts the release the Alto site serves. npm refuses it (EEXIST) where alto was
- * installed from the site's own URL, which is the same CLI. npm's @agentbase/board is only the notice that it moved
- * (moved/). This CLI stays for named agents (BOARD_AGENT, a standing agent's folder) and checkouts, until named agents
- * come to alto (assistant-ui/alto packages/cli).
+ * The CLI's install line, which the Board's Connect dialog shows too: npm's @alto-os/cli starts the release the Alto
+ * site serves. npm refuses it (EEXIST) where alto was installed from the site's own URL, which is the same CLI.
  */
 export const ALTO_INSTALL = "npm i -g @alto-os/cli";
-
-/**
- * The line to run where alto may be installed already, which it leaves as it is (it updates itself). `&& …` after it
- * runs either way: a shell reads `a || b && c` from the left.
- */
-export const ALTO_INSTALL_ONCE = `command -v alto >/dev/null || ${ALTO_INSTALL}`;
 
 /** The command that connects a session: to this board (its URL, always in quotes, as the Board's connect.ts has it), or to what is attached already. */
 const connectCommand = (url?: string) => `${cmd("connect")}${url ? ` ${quoted(url)}` : ""}`;

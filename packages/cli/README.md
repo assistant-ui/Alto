@@ -8,7 +8,7 @@ inbox check before a session stops.
 Its Board commands are `alto board <command>`: the Board's tools over MCP (below, "Other apps"), and the Board module for what isn't a tool yet; the `board` shim runs the same (below, "The Board
 module"). The commands every app shares (sign-in, attach, the
 stream, the hooks, pairing, presence, names, updates) are `alto <command>`, and each runs in the Board module, since
-the Board is the one app with events and hooks here (`src/edition.ts` says which CLI the code runs in).
+the Board is the one app with events and hooks here (`src/edition.ts` names them).
 
 ## Install
 
@@ -145,20 +145,10 @@ again from the site's URL (above, Install).
 ## The Board module
 
 The Board module (`alto board …`, and the top-level commands `src/edition.ts` names) is the Board's commands: this
-package is where they are changed. `docs/contract.md` says what it needs from a board, `docs/board-cli.md` what the
-module does (written for the `board` command: where it says `board`, read `alto board`; the config folder is
-`~/.config/alto` (`ALTO_CONFIG_DIR`), updates come from the Alto site (above, Install; not npm), a session follows the
-attached boards from its start (no dormant sessions, no `board:connect` skill), and the install lines are this
-README's).
-
-The Board CLI (`board`, assistant-ui/inbox `packages/cli`) keeps an older copy of this code until it goes; nothing is
-copied there any more. `src/pasted.ts` comes from there: it is the Board engine's, taken at one commit of inbox's main by
+package is where they are changed. `docs/contract.md` says what it needs from a board. `src/pasted.ts` comes from assistant-ui/inbox: it is the Board engine's, taken at one commit of inbox's main by
 `pnpm -C packages/cli sync:pasted <an inbox checkout>` (`pasted.json` records it, and the pre-push hook refuses an edit
-made here). Where the two CLIs
-differ (the config folder, updates, every session following the boards, the agent inbox's Stop hold, the replay), the
-code asks `src/edition.ts`; keep both ways working until the Board CLI is gone. A line the code prints names a
-Board command through `cmd()` there. For example, `cmd("log")` prints as `alto board log` in Alto and `board log` in
-the Board CLI. The pre-push check takes command names from the cases in `src/cli.ts`, calls to `cmd()` under `src`,
+made here). A line the code prints names a Board command through `cmd()` (`src/edition.ts`): `cmd("log")` prints as
+`alto board log`. The pre-push check takes command names from the cases in `src/cli.ts`, calls to `cmd()` under `src`,
 and the keys of `COMMAND_KEY` in `src/protocol.ts`. Run `node scripts/checks/cli-hints.mjs --fix` from the repo root
 to rewrite bare commands in hints.
 

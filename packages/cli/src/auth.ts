@@ -15,7 +15,7 @@
  * token lasts ten minutes and is renewed with the refresh token, which rotates on every use; `guardRefresh` keeps a
  * renewal from ending a login it shouldn't.
  *
- * A local development board (`board dev-server`) takes no sign-in: the entry names the member to act as.
+ * A board on this machine takes no sign-in: the entry names the member to act as.
  *
  * One module for every CLI that signs in with an Alto host: this one, the harvest CLI and the Board
  * CLI (assistant-ui/inbox, which keeps an older copy). Change it here. It needs
@@ -26,7 +26,6 @@ import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { cli, defaultCredentialsFile } from "aui-auth/cli";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
-import { edition } from "./edition.ts";
 import { inconclusive } from "./exit.ts";
 import { shellWord } from "./shell.ts";
 
@@ -315,7 +314,7 @@ export function signInAt(url: string): string {
 const appAt = (host: string, app: string) => `${host}${CLI_PATH}app/${encodeURIComponent(app)}`;
 
 /** The command that signs in at an address (`signInAt`, or a host): every message that says to sign in names it through this. */
-export const loginCommand = (at: string): string => `${edition.cli} login ${shellWord(at)}`;
+export const loginCommand = (at: string): string => `alto login ${shellWord(at)}`;
 
 /**
  * Every sign-in kept on this machine, as `signInAt` names it: each host this CLI has looked up (hosts.json) whose login
@@ -380,7 +379,7 @@ export class SignedOut extends Error {
     at?: string,
     message = at
       ? `Not signed in to ${at}. Run: ${loginCommand(at)}`
-      : `Not signed in. Run: ${edition.cli} login`,
+      : `Not signed in. Run: alto login`,
   ) {
     super(message);
     this.signInAt = at;
