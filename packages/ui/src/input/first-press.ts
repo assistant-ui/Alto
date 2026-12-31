@@ -8,7 +8,7 @@ if (typeof document !== "undefined") {
   let last: MouseEvent | undefined;
   /** What the first of these presses was on. */
   let first: Element | null = null;
-  addEventListener(
+  window.addEventListener(
     "click",
     (e) => {
       // The keyboard's, or a script's.
