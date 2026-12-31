@@ -12,3 +12,11 @@ export function decimalSignOf(cells: string[], point: Read, comma: Read): "," | 
   const points = cells.some((cell) => point(cell) !== undefined && comma(cell) === undefined);
   return commas && points ? "both" : commas ? "," : points ? "." : undefined;
 }
+
+/** Each column's, by every row. One that doesn't show it goes by the others: by the comma if any has it, then by "both". */
+export function decimalSignsOf(rows: string[][], point: Read, comma: Read) {
+  const columns = rows.reduce((most, row) => Math.max(most, row.length), 0);
+  const signs = Array.from({ length: columns }, (_, i) => decimalSignOf(rows.map((row) => row[i] ?? ""), point, comma));
+  const settled = ([",", "both", "."] as const).find((sign) => signs.includes(sign));
+  return signs.map((sign) => sign ?? settled);
+}
