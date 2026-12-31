@@ -368,8 +368,11 @@ export function fromText(text: string, inLines = false): Loose[] {
       add({ kind: "media", text: file }, i);
       continue;
     }
-    if (FENCE.test(line)) {
-      const fence = fenceAt(lines, i);
+    const row = ROW.exec(line);
+    // On a list item's own line ("1. ```bash") it is read as one of its own set in as far, without the marker.
+    const inItem = row && !row[4] && FENCE.test(row[5]!) && " ".repeat(columns(line.slice(0, -row[5]!.length))) + row[5]!;
+    if (inItem || FENCE.test(line)) {
+      const fence = fenceAt(inItem ? lines.with(i, inItem) : lines, i);
       if (fence) {
         add(fence.block, i);
         i = fence.end;
@@ -426,7 +429,6 @@ export function fromText(text: string, inLines = false): Loose[] {
         continue;
       }
     }
-    const row = ROW.exec(line);
     const head = HEAD.exec(line);
     if (DIVIDER.test(line)) add({ kind: "divider", text: "" }, i);
     else if (head) {
