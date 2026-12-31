@@ -38,7 +38,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   element in it. Before, a page that ends in a paragraph, a heading or a list got a frame too short by that margin, and
   scrolled in it. A page reports its initial height even when its only element is as tall as the frame. It skips
   changes that just follow the frame's height, so a header above a section with `min-height: 100vh` no longer makes
-  the frame grow without end. This takes a new build of the app.
+  the frame grow without end. When contents grow just as the frame does, their height follows once it's quiet for 0.1
+  seconds. This takes a new build of the app.
 - In Safari, a page no longer stays in memory after its frame is gone because of a call it made through the SDK. Before,
   one that gave a backend call some kinds of `AbortSignal` (`AbortSignal.any`, a `Request`'s), or used
   `LanguageModel`, could stay there whole after it was closed, reloaded or replaced by a newer build. For this,
