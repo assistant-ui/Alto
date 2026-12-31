@@ -4,7 +4,7 @@
 import type { Linkable, LiveWorkerProfile } from "@alto-os/sdk";
 import { FolderLibraryIcon, UserAdd01Icon } from "@hugeicons/core-free-icons";
 import type { Offers } from "alto-ui/ask-alto";
-import { nameMatch } from "alto-ui/find";
+import { findByName } from "alto-ui/find";
 import { Avatar, type AnyIcon } from "alto-ui/kit";
 import { linkIcon, SignMenu, type SignRow } from "alto-ui/kit/sign-menu";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -54,17 +54,17 @@ export function useTags(typed: string | undefined, { file, self, members, onMemb
   const [tab, setTab] = useState<Tab>("All");
   /** The tab it opens on next. */
   const opens = useRef<Tab>("All");
-  const has = (name: string) => nameMatch(name, typed!) !== undefined;
+  const named = <T,>(all: readonly T[], name: (one: T) => string) => findByName(all, typed!, name);
   const outside = OUTSIDE.includes(tab);
   const offers: Tag[] = typed === undefined ? [] : [
-    ...first.filter((k) => has(k.label)),
-    ...(members ?? []).filter((m) => m.name && has(m.name)).sort((a, b) => Number(a.id === self) - Number(b.id === self)).map((m): Tag => ({ kind: "tag", label: m.name!, icon: <Avatar name={m.name} image={m.image} size={20} />, about: m.id === self ? "You" : m.role === "viewer" ? "View only" : "Can edit", group: "People", text: `@${m.name}`, href: `person:${m.id}` })),
+    ...named(first, (k) => k.label),
+    ...named((members ?? []).filter((m) => m.name), (m) => m.name!).sort((a, b) => Number(a.id === self) - Number(b.id === self)).map((m): Tag => ({ kind: "tag", label: m.name!, icon: <Avatar name={m.name} image={m.image} size={20} />, about: m.id === self ? "You" : m.role === "viewer" ? "View only" : "Can edit", group: "People", text: `@${m.name}`, href: `person:${m.id}` })),
     ...(members && !typed && !members.some((m) => m.name && m.id !== self) ? [{ kind: "share", label: "Share this page", icon: UserAdd01Icon, about: "To tag other people", group: "People" } satisfies Tag] : []),
-    ...DAYS.filter(([name]) => has(name)).map(([name, days]): Tag => {
+    ...named(DAYS, ([name]) => name).map(([name, days]): Tag => {
       const day = dayFrom(days);
       return { kind: "tag", label: name, about: sayDay(day), group: "Dates", text: sayDay(day), href: `date:${day}` };
     }),
-    ...(linkable?.all ?? []).filter((x) => has(x.name)).map((x): Tag => ({
+    ...(["file", "app", "chat"] as const).flatMap((kind) => named((linkable?.all ?? []).filter((x) => x.kind === kind), (x) => x.name)).map((x): Tag => ({
       kind: "tag",
       label: x.name,
       icon: x.app.icon ? <img src={x.app.icon} alt="" /> : linkIcon(x),
@@ -75,7 +75,7 @@ export function useTags(typed: string | undefined, { file, self, members, onMemb
     })),
     // Until the person was asked, what opening one of their tabs does.
     ...(linkable?.ask && (!typed || outside) ? [{ kind: "names", label: "Show your files, apps and chats", icon: FolderLibraryIcon, about: "Alto asks once", group: outside ? tab : "Files" } satisfies Tag] : []),
-    ...(listed.pages ?? []).filter((p) => !p.byName && p.file.actor !== file && has(p.title || "Untitled")).map((p): Tag => ({ kind: "tag", label: p.title || "Untitled", icon: <PageMark icon={p.icon} />, group: "Pages", text: p.title || "Untitled", href: `page:${p.file.actor}`, page: p })),
+    ...named((listed.pages ?? []).filter((p) => !p.byName && p.file.actor !== file), (p) => p.title || "Untitled").map((p): Tag => ({ kind: "tag", label: p.title || "Untitled", icon: <PageMark icon={p.icon} />, group: "Pages", text: p.title || "Untitled", href: `page:${p.file.actor}`, page: p })),
   ];
   const few = typed ? 6 : 3;
   const found = tab === "All" ? offers.filter((o, i) => o.group === "People" || i - offers.findIndex((x) => x.group === o.group) < few) : offers.filter((o) => o.group === tab || (tab === "Files" && !o.group));

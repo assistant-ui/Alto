@@ -2,17 +2,17 @@ import { Button, cn, Input, Popover, PopoverContent, PopoverTrigger } from "alto
 import { Check, ChevronDown, GitBranch } from "lucide-react";
 import { useState } from "react";
 import { commitFirst, composing } from "alto-ui/keys";
-import { nameMatch } from "alto-ui/find";
+import { findByName } from "alto-ui/find";
 import { showMarks } from "alto-ui/hidden-marks";
 import { openView, switchBranch } from "./navigation";
 import { branch, branchNames, defaultBranch } from "./state";
 import { BADGE, NOTE, POP_ITEM, POP_LABEL, POP_RULE } from "./ui";
 
-/** The branch being shown, and a popover to switch, with a filter (Enter picks the first match; Tab goes down the list). */
+/** The branch being shown, and a popover to switch, with a filter (Enter picks the best match, the first; Tab goes down the list). */
 export function BranchPicker() {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
-  const list = branchNames.filter((b) => nameMatch(b, q) !== undefined);
+  const list = findByName(branchNames, q, (b) => b);
   const choose = (b: string) => {
     setOpen(false);
     void switchBranch(b);
