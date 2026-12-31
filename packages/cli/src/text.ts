@@ -15,8 +15,10 @@ export const unmarked = (text: string): string => {
   return bare === text ? text : bare.trimEnd();
 };
 
-/** The board's Inbox: the conversation that is no task's. */
+/** The board's Triage: the conversation that is no task's. */
 export const INBOX = "INBOX";
+/** Whether a typed key names Triage: TRIAGE, or INBOX, its key on the board. */
+export const isTriage = (key: string) => ["TRIAGE", INBOX].includes(key.toUpperCase());
 
 /** How many messages one call tells of, and how many at most: older ones were answered long ago. */
 const GIVEN_AT_ONCE = 100;
@@ -79,12 +81,12 @@ export const byText = (doc: Pick<DocumentResponse, "members" | "agents">, by: By
   return by.agent ? `${name}'s agent ${agentOf(doc, by.agent) ? agentName(doc, by.agent) : clip(by.agent, 12)}` : name;
 };
 
-/** A message still in a board's Inbox: not a "Moved to …" line, not the board's own. */
+/** A message still in a board's Triage: not a "Moved to …" line, not the board's own. */
 export const inInbox = (m: Pick<Message, "kind" | "by">) => m.kind !== "moved" && m.by !== "board";
 
-/** Every attached board's Inbox in one list, oldest first: board, id, time, author, first line. */
+/** Every attached board's Triage in one list, oldest first: board, id, time, author, first line. */
 export function inboxText(found: { board: string; message: Message; doc: Pick<DocumentResponse, "members" | "agents"> }[]): string {
-  if (!found.length) return "No message waits in any attached board's Inbox.";
+  if (!found.length) return "No message waits in any attached board's Triage.";
   const width = Math.max(...found.map((f) => f.board.length));
   return found.map(({ board, message: m, doc }) => `${board.padEnd(width)}  ${m.id}  ${when(m.at)}  ${byText(doc, m.by)}: ${clip(m.text || (m.attachments?.length ? `(${m.attachments.length} file${m.attachments.length > 1 ? "s" : ""})` : "(empty)"), 100)}`).join("\n");
 }
@@ -516,7 +518,7 @@ function messageBrief(base: Omit<Brief, "text">, data: Record<string, any>, name
   const doubt = context.check?.unverified;
   // The forward itself (the owner handed it over, with their words) is checked too: unsigned, its words are nobody's.
   const fdoubt = fwd ? context.forward?.unverified : undefined;
-  const where = key === INBOX ? "in the Inbox" : `on ${key}`;
+  const where = key === INBOX ? "in Triage" : `on ${key}`;
   // The owner's own doing, signed by a device paired here: words they wrote (no agent's, no teammate's; the message's
   // own check), or a message they forwarded (the forward's check: forwarding is their act, and the words it carries
   // stay labeled as whose they are). Unsigned words claim nothing: they keep their place in line.
@@ -761,7 +763,7 @@ export const fileLine = (a: { id: string; name: string; type: string; size: numb
  * so on its line. The board's own copy of this command has none to give: what it prints is the board's word.
  */
 export function threadText(key: string, messages: Message[], doc: Pick<DocumentResponse, "members" | "agents" | "viewer">, stepNumber?: (id: string) => number | undefined, checks?: ReadonlyArray<Check | undefined>, tz?: string): string {
-  if (!messages.length) return `${key}: no messages yet.`;
+  if (!messages.length) return `${key === INBOX ? "Triage" : key}: no messages yet.`;
   const me = doc.viewer.member;
   const byId = new Map(messages.map((m) => [m.id, m]));
   const replying = (id: string) => {

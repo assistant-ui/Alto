@@ -48,7 +48,7 @@ export type SessionMove = { board: string; task: string; copy: string; at: numbe
 export type SessionNote = { via: "pebble" | "phone" | "voice"; recordedAt?: number; voice?: { verified?: boolean; status?: string; score?: number; transcribedBy?: string; confirmed?: boolean }; recording?: { board: string; message: string; file: string } };
 /** A task his agent started from one of the owner's messages (AUI-480): on the agent's reply under it (`of`). */
 export type SessionStarted = { board: string; task: string; title?: string; of: string };
-/** Where one of the owner's messages came in from (board place --session): a task's conversation (no task: the board's Inbox). */
+/** Where one of the owner's messages came in from (board place --session): a task's conversation (no task: the board's Triage). */
 export type SessionFrom = { board: string; task?: string; title?: string; at: number; by?: string };
 /** `sig`: his device's signature as the workspace handed it over (trust.ts checks it); `editedAt`, `redactedAt`: ms. */
 export type SessionMessage = { id: string; session: string; at: number; text: string; by?: string; mode?: MessageMode; files?: SessionFile[]; moved?: SessionMove; from?: SessionFrom; note?: SessionNote; editedAt?: number; redactedAt?: number; sig?: unknown; replyTo?: string; started?: SessionStarted };
@@ -144,7 +144,7 @@ export function sessionText(view: SessionView, now: number, last = 30, checks?: 
     // Each file on its own line, as board thread prints a message's: its id is for board attachment get.
     const files = (m.files ?? []).map((f) => `\n    ${fileLine(f)}`).join("");
     const moved = m.moved ? `  → moved to ${m.moved.task}${m.moved.decided ? ` (owner: ${m.moved.decided.choice})` : ""}` : "";
-    const came = m.from ? ` (moved from ${m.from.task ?? `${m.from.board}'s Inbox`})` : "";
+    const came = m.from ? ` (moved from ${m.from.task ?? `${m.from.board}'s Triage`})` : "";
     const under = m.replyTo ? ` (replying to ${m.replyTo})` : "";
     const how = m.note ? ` (dictated, ${m.note.via}${m.note.voice?.verified === false && m.note.voice.status !== "not-enrolled" ? ", voice NOT verified" : ""})` : "";
     // By its place in the thread, never its id (two messages may come with one id).
@@ -357,7 +357,7 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
   if (event.type === "session.message" || event.type === "session.taken") {
     const m = event.message;
     if (m.by) return undefined;
-    const came = event.type === "session.taken" && m.from ? `moved their message from ${m.from.task ?? `${m.from.board}'s Inbox`} into their session` : undefined;
+    const came = event.type === "session.taken" && m.from ? `moved their message from ${m.from.task ?? `${m.from.board}'s Triage`} into their session` : undefined;
     const files = m.files?.length ? `\n(files: ${m.files.map((f) => `${f.name}, ${f.type}, ${f.size} bytes, id ${f.id}`).join("; ")}; ${getFile("<id>")} downloads one)` : "";
     // Not signed by a device paired here (AUI-465): the workspace says it is his, nothing vouches for it.
     const doubt = check?.unverified;
