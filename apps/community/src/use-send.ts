@@ -89,6 +89,7 @@ export function useSend({
       const words = unsent.take(id, (post) => streams.current.has(post) || now.has(post));
       setPending((all) => (all.some((p) => p.status !== "sent" && (p.thread ?? p.channel) === id) ? all.filter((p) => p.status === "sent" || (p.thread ?? p.channel) !== id) : all));
       onStreamDeleted(id);
+      for (const u of uploads.uploads) if (u.stream === id) uploads.remove(u);
       if (words) keepLost(`${name} was deleted.`, words);
     }
     streams.current = now;
