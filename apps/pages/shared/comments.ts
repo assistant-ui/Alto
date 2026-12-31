@@ -3,15 +3,42 @@ import { apply, CODES, LISTS, SOLIDS, type Comment, type Edit, type Page } from 
 import { fromMarkdown, plain } from "./inline";
 
 /** A quote has one space wherever the page had any white space, including a line break. */
-export function quotePattern(quote: string) {
+function quotePattern(quote: string) {
   const words = quote.trim().split(/\s+/).filter(Boolean).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   if (!words.length) return undefined;
   return new RegExp(words.join("\\s+"), "g");
 }
 
-/** A paste at the start of a block can put the same words before a quote. Move its offset with the old words, on the page and in the file. */
+/** Where a quote is in a text: the match nearest to `from`, of those that begin before `end`. */
+export function nearestQuote(text: string, quote: string, from = 0, end = Infinity): { index: number; long: number } | undefined {
+  let found: { index: number; long: number } | undefined;
+  for (const { 0: match, index } of text.matchAll(quotePattern(quote) ?? /(?!)/g)) if (index < end && (!found || Math.abs(index - from) < Math.abs(found.index - from))) found = { index, long: match.length };
+  return found;
+}
+
+/** An edit and the comments that move with their words, on the page and in the file. */
 export function applyWithComments(page: Page & { comments: Comment[] }, edit: Edit, keep?: (comment: Comment) => void): Set<string> {
-  if (!edit.put || (!edit.place && !edit.remove) || !page.comments.length) return apply(page, edit);
+  if (!page.comments.length) return apply(page, edit);
+  if (edit.words) {
+    const { from, to } = edit.words;
+    const before = page.blocks[from.id];
+    if (!before || (edit.remove?.includes(from.id) && !page.blocks[to.id])) return apply(page, edit);
+    const was = CODES.includes(before.kind) ? before.text : plain(fromMarkdown(before.text));
+    const touched = apply(page, edit);
+    if (!page.blocks[to.id]) return touched;
+    for (const comment of page.comments) {
+      const at = comment.block === from.id && comment.quote ? (nearestQuote(was, comment.quote, comment.from)?.index ?? comment.from) : undefined;
+      if (at === undefined || at < from.at) continue;
+      comment.block = to.id;
+      const now = at - from.at + to.at;
+      if (now) comment.from = now;
+      else delete comment.from;
+      keep?.(comment);
+    }
+    return touched;
+  }
+  // A paste at the start of a block can put the same words before a quote.
+  if (!edit.put || (!edit.place && !edit.remove)) return apply(page, edit);
   const [host, other] = edit.put.filter((b) => page.blocks[b.id]);
   if (!host || other) return apply(page, edit);
   const { id } = host;

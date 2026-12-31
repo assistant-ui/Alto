@@ -8,7 +8,7 @@ import { nameMatch } from "alto-ui/find";
 import { escapes } from "alto-ui/keys";
 import { commentAuthor, CommentFace, CommentField, CommentThread, CommentTime, Icon, type ThreadComment } from "alto-ui/kit";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { quotePattern } from "../shared/comments";
+import { nearestQuote } from "../shared/comments";
 import { COMMENTS, type Comment } from "../shared/doc";
 import { usePlaced } from "./placed";
 import { offsetOf, rangeOf, wordsOf } from "./words";
@@ -64,16 +64,10 @@ const inked = (text: string) => text.replace(/\s+/g, "").length;
  * wherever the words had any white space, a line break and a block's end too.
  */
 function rangeIn(row: HTMLElement, after: () => Iterable<HTMLElement>, quote: string, from = 0): Range | undefined {
-  const like = quotePattern(quote);
-  if (!like) return undefined;
   let { text, parts } = wordsOf(row);
   /** The words begin in the comment's own block: what begins after it is another place. */
   const own = text.length;
-  const nearest = () => {
-    let found: { index: number; long: number } | undefined;
-    for (const { 0: match, index } of text.matchAll(like)) if (index < own && (!found || Math.abs(index - from) < Math.abs(found.index - from))) found = { index, long: match.length };
-    return found;
-  };
+  const nearest = () => nearestQuote(text, quote, from, own);
   let found = nearest();
   if (!found) {
     // Over more than this block: the next ones, as many as the quote can reach into.

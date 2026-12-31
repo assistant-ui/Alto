@@ -177,6 +177,8 @@ export type Edit = {
   /** Where blocks go, one after another: after that block, or first (null). One whose `after` is gone stays where it is. */
   place?: { id: string; after: string | null }[];
   remove?: string[];
+  /** A paragraph was split or joined: the words of `from` from its place on are in `to` now, from that place on. Places count the plain text. Comments on them go along. */
+  words?: { from: { id: string; at: number }; to: { id: string; at: number } };
   /**
    * The blocks of `put` and `remove` as they were where the change was made. What somebody else changed in one since
    * stays (apply); without it, the change wins whole.
@@ -608,6 +610,15 @@ export function readEdit(input: unknown, page: Page): Edit {
   if (put.length) edit.put = put;
   if (place.length) edit.place = place;
   if (remove.length) edit.remove = remove;
+  if (e.words !== undefined) {
+    const point = (p: unknown) => {
+      const { id: which, at } = (p ?? {}) as { id?: unknown; at?: unknown };
+      if (typeof at !== "number" || !Number.isInteger(at) || at < 0 || at > MAX.text) throw new Error(`A place in a block is a whole number from 0 to ${MAX.text}.`);
+      return { id: id(which), at };
+    };
+    const words = e.words as { from?: unknown; to?: unknown } | null;
+    edit.words = { from: point(words?.from), to: point(words?.to) };
+  }
   // Only compared with, never kept: one that is no block is as good as none.
   const named = new Set([...put.map((b) => b.id), ...remove]);
   const from = (Array.isArray(e.from) ? (e.from as (Block | null)[]) : []).filter((b): b is Block => !!b && named.has(b.id) && KINDS.includes(b.kind) && typeof b.text === "string" && b.text.length <= MAX.text);
