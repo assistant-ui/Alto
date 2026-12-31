@@ -139,18 +139,24 @@ const letters = new Intl.Segmenter();
 const words = new Intl.Segmenter(undefined, { granularity: "word" });
 /** Written without spaces between words. A Korean word stays whole, also with Chinese letters in it. */
 const UNSPACED = /^(?!.*\p{Script=Hangul}).*[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
-/** What no line starts with (。 ） ー っ), and what none ends with (（ ¥). */
-const NEVER_FIRST = /^[\p{Pe}\p{Pf}\p{Po}\p{Lm}っゃゅょッャュョ]/u;
-const NEVER_LAST = /[\p{Ps}\p{Pi}\p{Sc}]$/u;
+/** What no line starts with (。 ） ー っ), and what none ends with (（ ¥ # @ ＃ ＠). */
+const NEVER_FIRST = /^(?![#@＃＠])[\p{Pe}\p{Pf}\p{Po}\p{Lm}っゃゅょッャュョ]/u;
+const NEVER_LAST = /[\p{Ps}\p{Pi}\p{Sc}#@＃＠]$/u;
 
 /** `word`, one between spaces, in the parts a line can end after: each of its words where no spaces are written. */
 function parts(word: string): string[] {
   if (!UNSPACED.test(word)) return [word];
   const out: string[] = [];
-  for (const { segment } of words.segment(word)) {
+  const open = new Set<string>();
+  let joinNext = false;
+  for (const { segment, index } of words.segment(word)) {
+    // Straight quotes open at the start, close at the end, and pair by kind inside.
+    const opening = /^["'＂＇]$/u.test(segment) && index + segment.length < word.length && !open.delete(segment);
+    if (opening) open.add(segment);
     const last = out.at(-1);
-    if (last && (NEVER_FIRST.test(segment) || NEVER_LAST.test(last))) out[out.length - 1] = last + segment;
+    if (last && (joinNext || (!opening && NEVER_FIRST.test(segment)))) out[out.length - 1] = last + segment;
     else out.push(segment);
+    joinNext = opening || NEVER_LAST.test(segment);
   }
   return out;
 }
