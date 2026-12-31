@@ -4,6 +4,7 @@
 // and IChatResponsePart in Code-OSS's contrib/chat/common/languageModels.ts.
 import type {
   LanguageModelV4CallOptions,
+  LanguageModelV4FinishReason,
   LanguageModelV4FunctionTool,
   LanguageModelV4Message,
   LanguageModelV4StreamPart,
@@ -100,6 +101,9 @@ export function toCallOptions(messages: readonly Message[], options: RequestOpti
   return { ...call, tools, toolChoice: { type: options.toolMode === TOOL_MODE_REQUIRED ? "required" : "auto" } };
 }
 
+/** The error an answer ends with where it ended early, for a call that asks: its code is the AI SDK's word for how. */
+export const endedEarly = (code: LanguageModelV4FinishReason["unified"]) => Object.assign(new Error("The answer ended before it was whole."), { code });
+
 /**
  * What a stream part adds to the workbench's response: text, a tool call, or nothing (the stream's own bookkeeping).
  * VS Code's response can't say that the answer ended before it was whole but by an error, which `ends` asks for.
@@ -108,13 +112,12 @@ export function fromStreamPart(part: LanguageModelV4StreamPart, ends = false): R
   if (part.type === "text-delta") return { type: "text", value: part.delta };
   // The AI SDK streams a tool call's input as JSON text.
   if (part.type === "tool-call") return { type: "tool_use", toolCallId: part.toolCallId, name: part.toolName, parameters: part.input ? (JSON.parse(part.input) as object) : {} };
-  if (ends && part.type === "finish" && (part.finishReason.unified === "length" || part.finishReason.unified === "interrupted"))
-    throw Object.assign(new Error("The answer was cut off before its end."), { code: part.finishReason.unified });
+  if (ends && part.type === "finish" && part.finishReason.unified !== "stop" && part.finishReason.unified !== "tool-calls") throw endedEarly(part.finishReason.unified);
   return undefined;
 }
 
-/** vscode.LanguageModelError's codes, and the AI SDK's for an answer that ended early (fromStreamPart); "" is none. */
-type LanguageModelErrorKind = "NotFound" | "NoPermissions" | "Blocked" | "length" | "interrupted" | "";
+/** vscode.LanguageModelError's codes, and the AI SDK's for an answer that ended early (endedEarly), but for its "error", which stays one; "" is none. */
+type LanguageModelErrorKind = "NotFound" | "NoPermissions" | "Blocked" | "length" | "interrupted" | "content-filter" | "other" | "";
 
 const ERRORS: Record<string, [LanguageModelErrorKind, string?]> = {
   "not-configured": ["NotFound", "Set up AI in Alto Settings."],
@@ -124,6 +127,8 @@ const ERRORS: Record<string, [LanguageModelErrorKind, string?]> = {
   "over-limit": ["Blocked"],
   length: ["length"],
   interrupted: ["interrupted"],
+  "content-filter": ["content-filter"],
+  other: ["other"],
   unavailable: ["", "Alto AI isn't available here."],
   // Outside Alto and outside an embedding site: a tab of its own.
   "no-shell": ["", "Alto AI isn't available here."],
