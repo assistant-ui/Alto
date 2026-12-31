@@ -227,7 +227,7 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
           Back
         </Button>
       </div>
-      {!m && <p className="py-6 text-center text-muted-foreground">{problem ?? "Opening…"}</p>}
+      {!m && <p role={problem ? "alert" : undefined} className="py-6 text-center text-muted-foreground">{problem ?? "Opening…"}</p>}
       {m && (
         <>
           <h2 className="pt-4 text-title">{m.subject || "(No subject)"}</h2>

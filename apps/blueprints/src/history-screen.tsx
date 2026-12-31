@@ -67,7 +67,7 @@ export function HistoryScreen({ s }: { s: HistoryShown }) {
           <Button variant="outline" disabled={s.busy} onClick={() => void onBlueprint(id, "restore")}>
             {s.busy ? "Restoring" : "Restore"}
           </Button>
-          {s.failed && <p className="text-sm text-destructive">{s.failed}</p>}
+          {s.failed && <p role="alert" className="text-sm text-destructive">{s.failed}</p>}
         </div>
       )}
       {data.blueprint && !data.removed && isOwner() && (
@@ -75,7 +75,7 @@ export function HistoryScreen({ s }: { s: HistoryShown }) {
           {s.removing ? (
             <div className="flex flex-col gap-2.5 rounded-surface border p-3.5">
               <p>{`Remove ${title}? It leaves your list, and you can restore it here.`}</p>
-              {s.failed && <p className="text-sm text-destructive">{s.failed}</p>}
+              {s.failed && <p role="alert" className="text-sm text-destructive">{s.failed}</p>}
               <div className="flex flex-wrap gap-2">
                 <Button variant="destructive" disabled={s.busy} className="max-sm:flex-1" onClick={() => void onBlueprint(id, "remove", data.blueprint?.version)}>
                   {s.busy ? "Removing" : "Remove"}

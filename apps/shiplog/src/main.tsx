@@ -110,7 +110,7 @@ function App() {
       <main className="mx-auto max-w-3xl px-gutter">
         {problem && (
           <div className="flex items-center gap-2 py-3">
-            <p className="flex-1 text-meta text-destructive">{problem}</p>
+            <p role="alert" className="flex-1 text-meta text-destructive">{problem}</p>
             <Button variant="ghost" size="sm" onClick={run}>
               Try again
             </Button>

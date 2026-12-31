@@ -256,7 +256,7 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
             </button>
           </p>
         )}
-        {failed && <p className="mt-1.5 text-sm text-destructive">{failed}</p>}
+        {failed && <p role="alert" className="mt-1.5 text-sm text-destructive">{failed}</p>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         {field ? <AskForm p={p} field={field} busy={busy} /> : buttons.length > 0 && <div className="flex flex-wrap gap-2 max-sm:w-full">{buttons}</div>}

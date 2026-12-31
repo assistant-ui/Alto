@@ -150,7 +150,7 @@ function Gateway() {
         <ProviderKeys key={p} provider={p} keys={keys} onChange={change} />
       ))}
       {unread && <Notice tone="problem" title="Couldn't read your keys" action={again}>{unread}</Notice>}
-      {problem && <p className="py-2 text-meta text-destructive">{problem}</p>}
+      {problem && <p role="alert" className="py-2 text-meta text-destructive">{problem}</p>}
       <h2 className="pt-6 pb-2 text-title">Calls, last 30 days</h2>
       {uncounted && <Notice tone="problem" title="Couldn't read the calls" action={again}>{uncounted}</Notice>}
       {usage.length > 0 && <p className="pb-2 text-meta text-muted-foreground">Each day starts at midnight UTC, {clock(Date.parse(today))} here.</p>}

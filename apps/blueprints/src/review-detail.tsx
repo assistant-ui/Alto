@@ -260,7 +260,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
             {`: ${said.note}`}
           </p>
         )}
-        {problem?.hunch === h.id && <p className="text-sm text-destructive">{problem.text}</p>}
+        {problem?.hunch === h.id && <p role="alert" className="text-sm text-destructive">{problem.text}</p>}
       </div>
     );
   }
@@ -410,7 +410,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
                 {missBusy ? "Adding" : "Add"}
               </Button>
             </div>
-            {missProblem && <p className="text-sm text-destructive">{missProblem}</p>}
+            {missProblem && <p role="alert" className="text-sm text-destructive">{missProblem}</p>}
           </form>
         )}
       </Section>

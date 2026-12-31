@@ -140,7 +140,7 @@ function GoogleSetup({ worker, client, account, problem: backendProblem, words, 
     onChange();
   };
   const problemLine = problem && (
-    <p className="text-meta text-destructive">
+    <p role="alert" className="text-meta text-destructive">
       {problem}
       {(!stepProblem || !state) && (
         <>

@@ -53,7 +53,7 @@ export function ImageCropper({ label, src, alt, value, frame, ratio, round, maxZ
               <ImageCropperGrid className="crop-grid" />
             </ImageCropperSelection>
             {!frame && GRIPS.map((position) => <ImageCropperHandle key={position} className="crop-grip" position={position} />)}
-            {error && <p className="crop-error">The picture didn't load.</p>}
+            {error && <p role="alert" className="crop-error">The picture didn't load.</p>}
           </ImageCropperViewport>
           <div className="crop-bar">
             {frame && <ImageCropperZoom className="crop-zoom" />}
