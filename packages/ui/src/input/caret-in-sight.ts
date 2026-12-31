@@ -14,7 +14,7 @@ function caretFoot(el: Element | null): number | undefined {
     });
     return foot;
   }
-  if ((el as HTMLElement | null)?.isContentEditable) return caretBox(el!)?.bottom;
+  if (el instanceof HTMLElement && el.isContentEditable) return caretBox(el)?.bottom;
 }
 
 let high = innerHeight;

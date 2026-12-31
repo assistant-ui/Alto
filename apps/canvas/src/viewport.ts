@@ -115,8 +115,10 @@ export function useCaretInSight(root: RefObject<HTMLDivElement | null>, writing:
     const el = root.current;
     if (!el) return;
     el.scrollTo(0, 0);
-    const words = el.querySelector("[data-editing] .cv-words");
-    const caret = words && caretBox(words);
+    const words = el.querySelector<HTMLElement>("[data-editing] .cv-words");
+    const at = getSelection()!;
+    // All of it is picked as it opens: all of it comes into sight, or its start where there is no room.
+    const caret = words && (at.focusNode === words && !at.isCollapsed ? words.getBoundingClientRect() : caretBox(words));
     if (!caret) return;
     // The bar over the tools on a phone comes first, where there is one.
     const foot = document.querySelector(".cv-style.is-narrow, .cv-tools")?.getBoundingClientRect().top ?? innerHeight;

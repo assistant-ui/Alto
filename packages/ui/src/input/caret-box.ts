@@ -1,7 +1,12 @@
 /** Where the caret is drawn in `el`, which is contenteditable: its line, where the browser has no box for the caret itself. */
-export function caretBox(el: Element): DOMRect | undefined {
-  const { focusNode: node, focusOffset: at } = getSelection()!;
+export function caretBox(el: HTMLElement): DOMRect | undefined {
+  let { focusNode: node, focusOffset: at } = getSelection()!;
   if (!node || !el.contains(node)) return;
+  // After all that is in an element, as where everything is picked: at the end of the last of it, which has a line.
+  while (node instanceof Element && at && at === node.childNodes.length) {
+    node = node.lastChild!;
+    at = node instanceof Text ? node.length : node.childNodes.length;
+  }
   const caret = document.createRange();
   caret.setStart(node, at);
   const drawn = caret.getBoundingClientRect();
@@ -22,7 +27,9 @@ export function caretBox(el: Element): DOMRect | undefined {
     if (!(on instanceof Element)) continue;
     const { left, top, width, height } = on.getBoundingClientRect();
     const { paddingTop, lineHeight } = getComputedStyle(on);
-    if (height) return new DOMRect(left, top + parseFloat(paddingTop), width, parseFloat(lineHeight) || 24);
+    // Those two are as if nothing were zoomed, and the boxes as drawn.
+    const zoom = el.getBoundingClientRect().height / el.offsetHeight || 1;
+    if (height) return new DOMRect(left, top + parseFloat(paddingTop) * zoom, width, (parseFloat(lineHeight) || 24) * zoom);
   }
   return drawn.height ? drawn : undefined;
 }
