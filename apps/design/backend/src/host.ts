@@ -148,11 +148,13 @@ const host = resource((store: Store) => {
         execute: () => ({ revision: state.revision, pages: state.pages.map(({ id, name }) => ({ id, name })) }),
       }),
       edit_page: tool({
-        description: "Create a page after page, duplicate with create and copy=true, rename, reorder to a zero based index or delete. Returns page and revision.",
+        description: "Create a page after page, duplicate with create and copy=true, rename, reorder to a zero based index or delete. Delete needs page. Returns page and revision, after a delete those of a page that is left.",
         parameters: { type: "object", properties: { revision, page, type: { type: "string", enum: ["create", "rename", "reorder", "delete"] }, name: { type: "string" }, index: { type: "integer" }, copy: { type: "boolean" }, request: { type: "string" } }, required: ["revision", "type"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: ({ revision, page, request, ...op }, { caller }) => {
           if (!["create", "rename", "reorder", "delete"].includes(op.type)) throw reject("Choose a page operation.");
+          // The first page stands in for one left out, and a delete takes all that is on it.
+          if (op.type === "delete" && !page) throw reject("Nothing was deleted. Send the page to delete, by its id in list_pages.");
           return commands.as(caller).edit(revision, op as PageEdit, request ?? uid(), false, page);
         },
       }),
