@@ -61,9 +61,12 @@ export class Summaries extends DurableObject<Env> {
     const list = this.list();
     if (list.some(newer(entry, replacing))) return list;
     const next = [entry, ...list.filter((p) => !sameRef(p.ref, entry.ref) && p.key !== entry.key)].slice(0, MAX);
-    for (const p of list) if (!next.some((n) => n.key === p.key)) this.ctx.storage.kv.delete(at(p.key));
-    this.ctx.storage.kv.put(at(entry.key), entry);
-    this.ctx.storage.kv.put(ORDER, next.map((p) => p.key));
+    // Refused for room, it takes no other summary with it.
+    this.ctx.storage.transactionSync(() => {
+      for (const p of list) if (!next.some((n) => n.key === p.key)) this.ctx.storage.kv.delete(at(p.key));
+      this.ctx.storage.kv.put(at(entry.key), entry);
+      this.ctx.storage.kv.put(ORDER, next.map((p) => p.key));
+    });
     return next;
   }
 
