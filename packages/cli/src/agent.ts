@@ -377,7 +377,6 @@ export type AgentOptions = {
   usage: string;
   pluginDir?: string;
   monitorDir?: string;
-  
   env?: NodeJS.ProcessEnv;
   spawn?: Spawn;
   setup?: Setup;
@@ -403,7 +402,8 @@ export type AgentOptions = {
  */
 export async function runAgent(rest: string[], io: Out, options: AgentOptions): Promise<number> {
   const pluginDir = options.pluginDir ?? PLUGIN_DIR;
-  const env = options.env ?? process.env;
+  // Run inside a session with the channel, the agent has none of that session's: only its own (launch.env).
+  const { INBOX_CHANNEL: _on, INBOX_CHANNEL_STATUS: _status, INBOX_CHANNEL_ROUTE: _route, ...env } = options.env ?? process.env;
   if (rest[0] === "--help" || rest[0] === "-h") {
     io.out(options.usage);
     return 0;
@@ -482,8 +482,6 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
     return 0;
   }
   const spawn = options.spawn ?? nodeSpawn;
-  // Run inside a session with the channel, it has none of that session's: only its own (launch.env).
-  const { INBOX_CHANNEL: _on, INBOX_CHANNEL_STATUS: _status, INBOX_CHANNEL_ROUTE: _route, ...outer } = env;
   // This launch's id in claude's environment (AUI-447): each session it starts keeps it (the SessionStart hook), and
   // once claude exits, for any reason, each one still here says its goodbye (presence.ts goodbyeLaunch). A SessionEnd
   // that said it already leaves nothing to say.
@@ -503,7 +501,7 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
   const began = Date.now();
   return new Promise((resolve) => {
     let settled = false;
-    const child = spawn(launch.bin, launch.args, { stdio: "inherit", env: { ...outer, ...launch.env, BOARD_LAUNCH: id, ...(alto() && { ALTO_LAUNCH: "1" }), ...(status && { INBOX_CHANNEL_STATUS: status }) } });
+    const child = spawn(launch.bin, launch.args, { stdio: "inherit", env: { ...env, ...launch.env, BOARD_LAUNCH: id, ...(alto() && { ALTO_LAUNCH: "1" }), ...(status && { INBOX_CHANNEL_STATUS: status }) } });
     const keep = () => {};
     const pass = (signal: NodeJS.Signals) => child.kill(signal);
     process.on("SIGINT", keep).on("SIGTERM", pass).on("SIGHUP", pass);
