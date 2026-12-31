@@ -109,26 +109,31 @@ function MailHtml({ parts }: { parts: OwnWords[] }) {
   );
 }
 
-const hasHtml = (parts: MailPart[]): boolean => parts.some((p) => (p.message ? hasHtml(p.message.parts) : p.html !== undefined));
+const hasText = (p: OwnWords) => !!p.text?.trim();
+/** A part that came both ways, so there is another way to show it. */
+const hasBoth = (parts: MailPart[]): boolean => parts.some((p) => (p.message ? hasBoth(p.message.parts) : p.html !== undefined && hasText(p)));
 
-/** What a message says, and its files: its sender's words, each run of them as one, and each message inside in a frame. */
+/** What a message says, and its files: its sender's words, each run of them as one, and each message inside in a frame. As text, a part that came only as HTML stays formatted. */
 function Body({ body, asText, depth = 0 }: { body: MailBody; asText: boolean; depth?: number }) {
   const runs = useMemo(() => {
     const runs: (OwnWords[] | InnerMessage)[] = [];
     for (const p of body.parts) {
       const last = runs.at(-1);
       if (p.message) runs.push(p.message);
-      else if (Array.isArray(last)) last.push(p);
-      else runs.push([p]);
+      else {
+        const own = asText && hasText(p) ? { text: p.text } : p;
+        if (Array.isArray(last)) last.push(own);
+        else runs.push([own]);
+      }
     }
     return runs.length ? runs : [[]];
-  }, [body]);
+  }, [body, asText]);
   return (
     <div className="flex flex-col gap-3">
       {runs.map((run, i) =>
         !Array.isArray(run) ? (
           <Inside key={i} message={run} asText={asText} depth={depth + 1} />
-        ) : asText || !hasHtml(run) ? (
+        ) : !run.some((p) => p.html !== undefined) ? (
           <Words key={i} parts={run} />
         ) : (
           <div key={i}>
@@ -184,7 +189,7 @@ function MessageBody({ message }: { message: MailMessage }) {
   const body = useMemo(() => JSON.parse(said) as MailBody, [said]);
   return (
     <div>
-      {hasHtml(body.parts) && (
+      {hasBoth(body.parts) && (
         <div className="flex justify-end pb-1">
           <Button variant="ghost" size="sm" onClick={() => setAsText(!asText)}>
             {asText ? "Show formatted" : "Show plain text"}
