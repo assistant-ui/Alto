@@ -28,7 +28,8 @@ export interface MailBody {
 
 /**
  * Words of the message's sender, plain, as HTML or both (`html` is as the source has it: the page sanitizes it before
- * showing it), or a whole message inside, which can be anybody's.
+ * showing it), or a whole message inside, which can be anybody's. One plain version can cover several HTML parts.
+ * The first part carries the full text and the rest have `text: ""`. An HTML part without `text` has no plain version.
  */
 export type MailPart = { text?: string; html?: string; message?: undefined } | { message: InnerMessage };
 

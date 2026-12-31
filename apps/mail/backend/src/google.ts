@@ -43,16 +43,18 @@ const asHtml = (text = "") => `<div style="white-space:pre-wrap">${text.replace(
 
 /**
  * One of several forms of the same words (alternative), or a body and what it uses (related): the first form with HTML,
- * with the first plain one as its text. A message inside only one of the forms is kept.
+ * with the first plain version that has words. A message inside only one of the forms is kept.
  */
 function oneForm(forms: MailPart[][]): MailPart[] {
   const html = forms.find((f) => f.some((p) => isWords(p) && p.html !== undefined));
-  const text = forms.find((f) => f.some((p) => isWords(p) && p.text !== undefined));
+  const text = forms.find((f) => f.some((p) => isWords(p) && p.text?.trim()));
   let one = html ?? text ?? [];
   if (html && text && html !== text) {
-    const plain = text.flatMap((p) => (isWords(p) && p.text !== undefined ? [p.text] : [])).join("\n");
+    const plain = text.flatMap((p) => (isWords(p) && p.text ? [p.text] : [])).join("\n");
     const first = html.findIndex(isWords);
-    one = html.map((p, i) => (isWords(p) ? { html: p.html ?? asHtml(p.text), ...(i === first && { text: plain }) } : p));
+    one = html.map((p, i) =>
+      isWords(p) ? { html: p.html ?? asHtml(p.text), text: i === first ? plain : "" } : p,
+    );
   }
   if (one.some((p) => p.message)) return one;
   return [...one, ...(forms.find((f) => f.some((p) => p.message)) ?? []).filter((p) => p.message)];

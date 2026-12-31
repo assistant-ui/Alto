@@ -121,6 +121,7 @@ function Body({ body, asText, depth = 0 }: { body: MailBody; asText: boolean; de
       const last = runs.at(-1);
       if (p.message) runs.push(p.message);
       else {
+        if (asText && p.text === "") continue;
         const own = asText && hasText(p) ? { text: p.text } : p;
         if (Array.isArray(last)) last.push(own);
         else runs.push([own]);
