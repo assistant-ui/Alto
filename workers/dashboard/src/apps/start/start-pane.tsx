@@ -18,6 +18,7 @@ import { ago } from "alto-ui/ago";
 import { Strip } from "alto-ui/kit/strip";
 import { escapes } from "alto-ui/keys";
 import { nameMatch } from "alto-ui/find";
+import { named } from "alto-ui/named";
 import { chooses, choosesAll, useMarquee } from "alto-ui/marquee";
 import { asQueued, isDevBuild, type InstalledApp } from "../records/model";
 import { getApp, onAppsChanged } from "../records/store";
@@ -207,6 +208,8 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
   // A late Store icon changes the record, but the same build still lists the same files.
   const build = app?.bundleHash ?? app;
   const user = account.status === "signed-in" ? account.user.id : account.status;
+  /** Several files are being moved or deleted: each change overtakes the reading of the list, and the files are listed again after the last. */
+  const changing = useRef(false);
   useEffect(() => {
     if (!app) return;
     let run = 0;
@@ -214,7 +217,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
       const mine = ++run;
       // The files on the hosts that answered open while another is asked, and when it doesn't answer; the page says so.
       const show = ({ own: files, missing, loading }: OwnFiles) => {
-        if (mine !== run) return;
+        if (mine !== run || (changing.current && missing.length)) return;
         // What an earlier list had from a host still being asked stays meanwhile.
         setOwn((now) => [...files, ...(now ?? []).filter((o) => loading.includes(o.file.host))]);
         setWaiting(loading);
@@ -437,8 +440,19 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [active, side]);
-  /** The selected files, one after another; the first that fails says why. */
-  const each = (job: (o: Own) => Promise<unknown>) => act(chosen.reduce((done, o) => done.then(() => job(o)), Promise.resolve<unknown>(undefined)));
+  /** These files, one after another, the rest though one fails. The first failure says why, with the names of all that failed: they alone stay selected. */
+  const each = async (files: Own[], job: (o: Own) => Promise<unknown>) => {
+    const undone: Own[] = [];
+    let first: unknown;
+    changing.current = true;
+    for (const o of files) await job(o).catch((e: unknown) => (undone.push(o), (first ??= e)));
+    changing.current = false;
+    if (!undone.length) return;
+    if (files.length === 1) throw first;
+    // Unless something else was selected meanwhile.
+    setPicked((now) => (now === picked ? new Set(undone.map((o) => o.entry.address)) : now));
+    throw new Error(`Failed for: ${named(undone.map((o) => o.entry.name))}. ${why(first)}`);
+  };
   const openOne = (a: InstalledApp) =>
     run(async () => {
       const picked = await pickFiles(a, { multiple: a.multiple === true });
@@ -842,8 +856,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
                     busy="Deleting…"
                     onClose={() => setDeleting(null)}
                     onConfirm={() =>
-                      deleting
-                        .reduce((done, o) => done.then(() => change(o, "delete", deleteGuards(o.file))), Promise.resolve<unknown>(undefined))
+                      each(deleting, (o) => change(o, "delete", deleteGuards(o.file)))
                         .catch((e: unknown) => setFailed(why(e)))
                         .then(() => {
                           setDeleting((now) => (now === deleting ? null : now));
@@ -854,7 +867,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
                 )}
                 {menu && !menu.file && (
                   <Menu label="Move to folder" anchor={menu.anchor} onClose={() => setMenu(null)}>
-                    {places((folder) => each((o) => change(o, "move", { folder })))}
+                    {places((folder) => act(each(chosen, (o) => change(o, "move", { folder }))))}
                   </Menu>
                 )}
               </section>
