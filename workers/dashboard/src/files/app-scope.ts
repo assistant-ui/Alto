@@ -28,6 +28,7 @@ import { liveWorkerLink } from "./sharing/links";
 import { filesUnread } from "./listing/unread";
 import { appListing, ownCloudFolders, type AppListing } from "./listing/own-cloud";
 import { nameKey } from "../../../../packages/protocol/src/file-names";
+import { CloudError } from "../platform/cloud/request";
 
 /** An app file and the Home file it is, which never leaves the shell. */
 export interface Own {
@@ -47,9 +48,6 @@ async function standIn(did: string, key: string): Promise<string> {
 /** A folder's path from its host's top ("Work/Plans"), "" at the top or for a folder it doesn't know. */
 const folderPath = (folders: readonly HostFolder[], id: string | undefined, host = CLOUD) => folderNames(folders, id, host).join("/");
 
-/** Which file an address was last given to an app for, by its key: a move or a rename changes the address, and the app may still have the old one (fileAt). */
-const given = new Map<string, string>();
-
 /**
  * The app's files the person can reach, from its Home files (appHomeFiles): its type (DID), and on a host only those a
  * host lists for them (a LiveWorker this device only remembers may be gone or no longer shared). No workspaces.
@@ -58,7 +56,7 @@ const given = new Map<string, string>();
  */
 async function ownFiles(did: string, known: boolean, files: readonly HomeFile[], folders: readonly HostFolder[], origin: string): Promise<Own[]> {
   const reachable = files.filter((f) => f.app.bundleId === did && !f.workspace && !f.install && (!f.liveWorker || f.role !== undefined));
-  const own = await Promise.all(
+  return Promise.all(
     reachable.map(async (f) => ({
       file: f,
       entry: {
@@ -77,8 +75,6 @@ async function ownFiles(did: string, known: boolean, files: readonly HomeFile[],
       },
     })),
   );
-  for (const { entry, file } of own) given.set(entry.address, file.key);
-  return own;
 }
 
 /** A folder path as the app may write it ("/Work/Plans/"): its names, "/" between, as a folder tells them apart (nameKey). */
@@ -222,7 +218,7 @@ export async function loadOwnFiles(app: InstalledApp, got?: (soFar: OwnFiles) =>
  * The one of the app's own files `is` names, or undefined (another app's, one they can't reach, nothing). One that isn't
  * found while a host couldn't list its files may be on it: throws filesUnread, which names the host.
  */
-export async function findOwnFile(app: InstalledApp, is: (o: Own) => boolean): Promise<HomeFile | undefined> {
+export async function findOwnFile(app: InstalledApp, is: (o: Own, i: number, own: Own[]) => boolean): Promise<HomeFile | undefined> {
   // Found, it waits for no other host.
   return new Promise((resolve, reject) => {
     const look = ({ own, missing, loading }: OwnFiles) => {
@@ -235,8 +231,31 @@ export async function findOwnFile(app: InstalledApp, is: (o: Own) => boolean): P
   });
 }
 
-/** The app's own file at an address: the one that had it when the app was given it, also under another by now. Else the one that has it. */
-export async function fileAt(app: InstalledApp, address: unknown): Promise<HomeFile | undefined> {
-  const key = typeof address === "string" ? given.get(address) : undefined;
-  return (key !== undefined && (await findOwnFile(app, (o) => o.file.key === key))) || findOwnFile(app, (o) => o.entry.address === address);
+/** The file each address an app's frame was given is of, by its key. A move or a rename changes a file's address, and the app may still have the old one. */
+const given = new WeakMap<Window, Map<string, string>>();
+
+/** `entries` of `own` as they go to an app's frame, and nowhere else: what fileAt knows of an address. One the frame has as another file's stays that file's, and this one gets a stand-in. */
+export function give(own: readonly Own[], entries: readonly AppFile[], frame: Window | undefined): Promise<AppFile[]> {
+  const known = (frame && given.get(frame)) ?? new Map<string, string>();
+  if (frame) given.set(frame, known);
+  const files = new Map(own.map((o) => [o.entry, o.file]));
+  return Promise.all(
+    entries.map(async (entry) => {
+      const { key, app } = files.get(entry)!;
+      const address = (known.get(entry.address) ?? key) === key ? entry.address : await standIn(app.bundleId, key);
+      known.set(address, key);
+      return { ...entry, address };
+    }),
+  );
+}
+
+/** The app's own file at an address its frame was given, also where it has another by now; at one it wasn't given, the file that has it. Never another file than was given: where one has that address now, nothing is done. */
+export async function fileAt(app: InstalledApp, address: unknown, frame: Window | undefined): Promise<HomeFile | undefined> {
+  const at = (o: Own) => o.entry.address === address;
+  const key = typeof address === "string" && frame ? given.get(frame)?.get(address) : undefined;
+  if (key === undefined) return findOwnFile(app, at);
+  let taken = false;
+  const file = await findOwnFile(app, (o, _, own) => o.file.key === key && ((taken = own.some((x) => at(x) && x.file.key !== key)), true));
+  if (taken) throw new CloudError("changed", "That file has another name or folder now. Nothing was done.");
+  return file;
 }

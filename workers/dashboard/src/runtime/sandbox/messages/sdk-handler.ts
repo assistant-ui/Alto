@@ -260,17 +260,17 @@ export async function cloudRequest(
     case "alto:files-recent": {
       // alto.files.list() and recent(): this app's own files the person can reach, what they are and where, never their
       // data, never another app's (src/files/app-scope.ts).
-      const { listOwn, loadOwnFiles, recentOwn } = await ownFiles();
+      const { give, listOwn, loadOwnFiles, recentOwn } = await ownFiles();
       const { own, missing } = await loadOwnFiles(current);
       // One of the person's own hosts may be off for long: its files are left out. Without the cloud's it is no list.
       if (missing.includes(CLOUD)) throw filesUnread();
-      if (msg.type === "alto:files-list") return { files: listOwn(own, typeof msg.folder === "string" ? msg.folder : undefined) } satisfies Reply<"alto:files-list">;
-      return { files: recentOwn(own, msg.limit) } satisfies Reply<"alto:files-recent">;
+      if (msg.type === "alto:files-list") return { files: await give(own, listOwn(own, typeof msg.folder === "string" ? msg.folder : undefined), asks?.frame) } satisfies Reply<"alto:files-list">;
+      return { files: await give(own, recentOwn(own, msg.limit), asks?.frame) } satisfies Reply<"alto:files-recent">;
     }
     case "alto:files-open-address": {
       // alto.files.open(address): one of those, in its tab.
       const who = personHere();
-      const file = await (await ownFiles()).fileAt(current, msg.address);
+      const file = await (await ownFiles()).fileAt(current, msg.address, asks?.frame);
       // Another app's, one they can't reach, or nothing: the same answer.
       if (!file) throw new CloudError("no-file", "None of this app's files you can open is at that address.");
       own(await openHomeFile(file, who));
@@ -348,7 +348,7 @@ export async function cloudRequest(
       if (!files) {
         if (!["rename", "move", "delete", "share"].includes(String(msg.op))) throw new CloudError("forbidden", "Only the Files app changes other apps' files.");
         const { fileAt, ownFolderId } = await ownFiles();
-        const file = await fileAt(current, msg.key);
+        const file = await fileAt(current, msg.key, asks?.frame);
         if (!file) throw new CloudError("no-file", "None of this app's files you can reach is at that address.");
         // No file is behind it: a name would be the app's word alone.
         if (msg.op === "rename" && file.liveFile && isBlank(current, file.liveFile)) throw new CloudError("no-file", "There is no file in it to name yet.");
