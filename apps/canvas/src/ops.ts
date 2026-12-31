@@ -28,8 +28,8 @@ export function inverse(op: Op, byId: ById): Op {
 
 /**
  * `op`, an undo or a redo, without what somebody else has changed since: each field that isn't as the step left it (`left`)
- * stays. With it, `left` without those fields, for the way back. Words keep both (`was`). A height, which words also change
- * by themselves, goes with its width. A line's box is one, apart from what its ends are joined to. Where all that is left
+ * stays. With it, `left` without those fields, for the way back. Words keep both (`was`). The height of a note or a text, which
+ * its words also change by themselves, goes with its width. A line's box is one, apart from what its ends are joined to. Where all that is left
  * was so before the step too, as the corner a resize held still, there is nothing to do. An item to remove that somebody
  * deleted is gone already, unless it is still on its way there (`adding`).
  */
@@ -51,7 +51,7 @@ export function unlessChanged(op: Op, left: Op, byId: ById, adding: ReadonlySet<
       if (!item || !was) return [patch];
       const differs = (key: string) => key in was && (item[key] ?? null) !== (was[key] ?? null);
       const box = ["x", "y", "w", "h"];
-      const theirs = (key: string) => (item.kind === "line" && box.includes(key) ? box.some(differs) : key !== "text" && differs(key === "h" ? "w" : key));
+      const theirs = (key: string) => (item.kind === "line" && box.includes(key) ? box.some(differs) : key !== "text" && differs(key === "h" && (item.kind === "note" || item.kind === "text") ? "w" : key));
       const kept = Object.entries(patch).filter(([key]) => key !== "id" && !theirs(key));
       theirsToo ||= kept.length < Object.keys(patch).length - 1;
       return kept.length ? [{ id: patch.id, ...Object.fromEntries(kept) }] : [];
