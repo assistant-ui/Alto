@@ -246,7 +246,7 @@ export const quietApps = (): void => quiets.forEach((quiet) => quiet());
  * iframe goes straight to the app's URL and the service worker serves it.
  * Otherwise it loads the boot page, which skips the bundle transfer when the
  * stored hash matches. Either way the frame stays hidden until the app shows:
- * at its first paint after DOMContentLoaded (with `paints`, a pane), else once
+ * once it says that it has painted (with `paints`, a pane), else once
  * its document has loaded. Returns a cleanup function.
  */
 export function launch(

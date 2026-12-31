@@ -36,6 +36,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   gone. Before, one that gave a call some kinds of `AbortSignal` (`AbortSignal.any`, a `Request`'s) stayed there whole
   after it was closed, reloaded or replaced by a newer build. For this, build your app again. Safari still keeps a page
   that gives such a signal to a call that goes to Alto's cloud directly, or to `fetch` itself.
+- `alto.delayShow()`, called as the app's script starts, also holds back an app with words in its HTML. In Chrome and
+  Firefox such an app was often shown while it still said "Loading…". There, an app is now shown once all its module and
+  `defer` scripts have run, or a second after its first paint if they take longer, whether it calls this or not. A call
+  after that is too late, as before. In every app, without a new build.
 
 ## 0.0.17
 
