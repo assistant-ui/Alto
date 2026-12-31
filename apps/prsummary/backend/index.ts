@@ -9,7 +9,7 @@ import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { tool } from "statewire/mcp";
 import { mcpTools } from "../../shared/mcp.ts";
 import { parsePrRef } from "../vendor/src/github.ts";
-import { MAX, newer, sameRef, type Saved } from "../shared/saved.ts";
+import { MAX, newer, sameRef, without, type Saved } from "../shared/saved.ts";
 
 const ORDER = "order";
 const TOKEN = "token";
@@ -67,13 +67,14 @@ export class Summaries extends DurableObject<Env> {
     return next;
   }
 
-  /** Removes one summary. Answers the list as kept. */
-  remove(key: unknown): Saved[] {
+  /** Removes one summary, unless it was written again since the one `at`. Answers the list as kept. */
+  remove(key: unknown, written?: number): Saved[] {
     this.#writer();
     if (typeof key !== "string") throw new Error("Name the summary by its key.");
+    const next = without(this.list(), key, written);
     this.ctx.storage.kv.delete(at(key));
-    this.ctx.storage.kv.put(ORDER, this.#order().filter((k) => k !== key));
-    return this.list();
+    this.ctx.storage.kv.put(ORDER, next.map((p) => p.key));
+    return next;
   }
 
   /** The file's name. */
