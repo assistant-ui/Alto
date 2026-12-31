@@ -101,7 +101,7 @@ export function useDumpSync({
       undo.current?.[whose]();
       // Words picked that changed are picked no more: typing would take out what isn't seen yet.
       if (document.activeElement === el) el.setSelectionRange(next.slice(from, to) === value.slice(start, end) ? from : to, to);
-    }
+    } else if (whose === "forget") undo.current?.forget(); // They may have emptied the box before Clear.
     put(next);
   }, [put]);
 
