@@ -256,6 +256,8 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
         editing
           ? (e) => {
               e.stopPropagation();
+              // The Enter that opened them, still held: all the words are selected, and it would take their place.
+              if (e.key === "Enter" && e.repeat && !at.typed) e.preventDefault();
               // Escape leaves the words as typed; the board has the next one.
               if (escapes(e)) e.currentTarget.blur();
             }
