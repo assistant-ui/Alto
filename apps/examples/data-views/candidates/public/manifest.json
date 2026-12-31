@@ -4,11 +4,19 @@
   "alto": {
     "home": true,
     "actors": { "People": { "main": "../people.js" } },
-    "views": [{
-      "path": "/",
-      "title": "Candidate",
-      "opens": { "kind": "alto-os.com/candidate", "schema": "candidate.json" },
-      "gives": { "kind": "alto-os.com/hiring-step", "schema": "step.json", "says": "says" }
-    }]
+    "views": [
+      {
+        "path": "/candidate",
+        "title": "Candidate",
+        "opens": { "kind": "alto-os.com/candidate", "schema": "candidate.json" },
+        "gives": { "kind": "alto-os.com/hiring-step", "schema": "step.json", "says": "says" }
+      },
+      {
+        "path": "/role",
+        "title": "Role",
+        "opens": { "kind": "alto-os.com/role", "schema": "role.json" },
+        "gives": { "kind": "alto-os.com/role-state", "schema": "role-state.json", "says": "says" }
+      }
+    ]
   }
 }
