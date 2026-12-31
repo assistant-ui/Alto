@@ -61,7 +61,7 @@ export interface GuestRefusal {
  * What a draft's file answers a call it doesn't take, by `error`. The cloud says them through draftFail (answers.ts),
  * which takes no other; cloudTransport and Alto's shell read them by name. So one that changes names its readers, but for
  * two that spell them out: alto-ui, which imports nothing from outside itself (storage/begun.ts, storage/begun-queue.ts,
- * kit/toasts.tsx, kit/waiting.tsx, files/live.tsx), and the app's own isolate, where "guest-fast" is the first word of an error's text
+ * kit/toasts.tsx, kit/waiting.tsx), and the app's own isolate, where "guest-fast" is the first word of an error's text
  * (facet/storage.ts). "guest-day" where no draft could be made is another call's answer (guest.ts).
  *   day    nothing more today: read-only, then shut (429)
  *   wait   it used more than it was given for the moment: soon again (429)
