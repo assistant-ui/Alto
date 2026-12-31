@@ -66,8 +66,8 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
   on(["keydown", "input", "paste", "drop"], (e) => (inSheet(e) ? touch() : act()));
   on(["pointerdown"], (e) => (inSheet(e) ? touch() : act(), (down = true)));
   on(["pointerup", "pointercancel"], (e) => (inSheet(e) ? touch() : act(), (down = false)));
-  // A press let go outside the frame.
-  on(["pointermove"], (e) => (e as PointerEvent).buttons === 0 && (down = false));
+  // A press let go outside the frame, or a drag of something that left the page meanwhile: that ends with no dragend here.
+  on(["pointermove"], (e) => (e as PointerEvent).buttons === 0 && (down = dragging = false));
   on(["dragstart"], () => (dragging = true));
   on(["dragend"], () => (act(), (dragging = down = false)));
   on(["compositionstart"], () => (composing = true));
