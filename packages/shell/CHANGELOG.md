@@ -21,7 +21,12 @@ Everything that changed:
 - Experimental. `<AltoApp>` and `embedApp` take `data` (up to 64 KB of JSON) and `onHeight`. Change the data without
   reloading the app and follow the height of its content.
 - When one app embeds another, the outer app asks its shell to open the inner app's links. Pages such as GitHub
-  and sign-in pages could fail to open in a popup that inherited the outer app's sandbox.
+  and sign-in pages could fail to open in a popup that inherited the outer app's sandbox. If the shell refuses
+  a link, the inner app hears so; it was told that the link had opened.
+- `openExternal` in `loadApp` may also return a promise: of nothing when the link opened, or of `{ error, message }` when it
+  was refused.
+- Erasing an app's copy counts its 20 seconds only while your page is in view. On a phone that went to another app
+  meanwhile, a slow erase was said to have failed.
 - `<AltoApp>` shows an app at its first paint, also while an image in it still loads. In Chrome and Firefox every app came
   1.5 s after its page had loaded, with "Loading…" standing there meanwhile. In Firefox, as in Safari, the first paint is
   the first text or image: an app that draws on a canvas alone still comes 1.5 s after its load.
