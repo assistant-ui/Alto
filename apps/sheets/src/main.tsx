@@ -835,7 +835,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       const j = (p.c - g.c1) % w;
       if (mine) {
         const from = mine.cells[i]![j];
-        const moved = from && { ...from, input: mine.cut ? inputAfter(from.input, since) : shift(copiedAfter(from.input, since, own, mine.g.c1 === g.c1), p.r - (mine.g.r1 + i), p.c - (mine.g.c1 + j)) };
+        const by = p.r - (mine.g.r1 + i);
+        const moved = from && { ...from, input: mine.cut ? inputAfter(from.input, since) : shift(copiedAfter(from.input, since, by, own, mine.g.c1 === g.c1), by, p.c - (mine.g.c1 + j)) };
         changes[addr(p.r, p.c)] = asChange(moved);
       } else {
         const field = rows![i]![j];
