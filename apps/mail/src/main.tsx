@@ -82,7 +82,8 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
       setProblem(undefined);
       moreRead.current++;
       setMoreLoading(false);
-      void keptGet<Kept<MailList>>(worker.id, `list:${q}`).then((k) => live && k && setList((now) => (now?.query === q ? now : { ...k, query: q })));
+      // Why Gmail didn't answer then says nothing about now.
+      void keptGet<Kept<MailList>>(worker.id, `list:${q}`).then((k) => live && k && setList((now) => (now?.query === q ? now : { ...k, stale: undefined, query: q })));
       callDirect<Kept<MailList>>(worker, "list", q, { limit: PAGE })
         .then((r) => {
           if (!live) return;
