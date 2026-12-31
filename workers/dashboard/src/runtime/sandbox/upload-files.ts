@@ -89,7 +89,7 @@ async function sendParts(to: Filling, name: string, file: File, onShare: (share:
         signal.throwIfAborted();
         const n = next++;
         const part = await file.slice(n * PART, (n + 1) * PART).arrayBuffer();
-        await again(() => to.put(`/parts/${id}/${n}`, part), signal);
+        await to.put(`/parts/${id}/${n}`, part);
         onShare((sent += part.byteLength) / file.size);
       }
     }),
@@ -97,8 +97,8 @@ async function sendParts(to: Filling, name: string, file: File, onShare: (share:
   await to.call("finish", id);
 }
 
-/** Once more, a few times, after a failure that may pass. */
-const again = <T,>(work: () => Promise<T>, signal: AbortSignal): Promise<T> => tryAgain(work, (e) => (e instanceof CloudError ? (e.details.status as number | undefined) : undefined), signal);
+/** Once more, a few times and for as long as there is no network, after a failure that no server decided. */
+const again = <T,>(work: () => Promise<T>, signal: AbortSignal): Promise<T> => tryAgain(work, (e) => e instanceof CloudError && !!e.answered, signal);
 /** How long half a file is tried to be deleted: the person waits for it. */
 const DISCARD_MS = 15_000;
 
@@ -141,13 +141,14 @@ export async function uploadFile({ upload, file, host, folder }: UploadAsk): Pro
       throw notUp(e);
     });
     try {
+      // Sent again, each does nothing twice: begin, a part and finish name the upload, and a text is written over revision 0.
       const to: Filling = {
-        call: (method, ...args) => liveWorkerRequest(backend, id, "_rpc", { json: { method, args } }, stop.signal).then((out) => (out as { result?: unknown }).result),
-        put: (path, bytes) => liveWorkerRequest(backend, id, path.slice(1), { bytes }, stop.signal).then(() => {}),
+        call: (method, ...args) => again(() => liveWorkerRequest(backend, id, "_rpc", { json: { method, args } }, stop.signal), stop.signal).then((out) => (out as { result?: unknown }).result),
+        put: (path, bytes) => again(() => liveWorkerRequest(backend, id, path.slice(1), { bytes }, stop.signal), stop.signal).then(() => {}),
       };
       await fill(to, (share) => (now.share = share), stop.signal);
       stop.signal.throwIfAborted();
-      if (inCloud) await save(app.bundleId, id, name, folder);
+      if (inCloud) await save(app.bundleId, id, name, folder, stop.signal);
     } catch (e) {
       // Half a file is nobody's: it goes for good, where it can.
       try {
@@ -169,13 +170,15 @@ export async function uploadFile({ upload, file, host, folder }: UploadAsk): Pro
 }
 
 /** Into its folder under its name, or the first free one after it, with the number before the extension: photo (2).png. */
-async function save(did: string, id: string, name: string, folder: string): Promise<void> {
+async function save(did: string, id: string, name: string, folder: string, signal: AbortSignal): Promise<void> {
   const [, base, ext] = /^(.+?)(\.[^.]+)?$/.exec(name)!;
   for (let n = 1; ; n++) {
     try {
-      await driveChange({ op: "save", app: did, id, name: n === 1 ? name : `${base} (${n})${ext ?? ""}`.slice(-MAX_NAME), folder });
+      await again(() => driveChange({ op: "save", app: did, id, name: n === 1 ? name : `${base} (${n})${ext ?? ""}`.slice(-MAX_NAME), folder }), signal);
       return;
     } catch (e) {
+      // By a try of this upload's whose answer was lost: nobody else has the draft.
+      if (e instanceof CloudError && e.code === "saved") return;
       if (!(e instanceof CloudError && e.code === "name-taken") || n === 50) throw e;
     }
   }
