@@ -82,6 +82,7 @@
     "./hover-preview": "./src/controls/hover-preview.tsx",
     "./keys": "./src/input/keys.ts",
     "./named": "./src/text/named.ts",
+    "./new-file": "./src/files/new-file.ts",
     "./moved-caret": "./src/input/moved-caret.ts",
     "./caret-box": "./src/input/caret-box.ts",
     "./caret-in-sight": "./src/input/caret-in-sight.ts",
