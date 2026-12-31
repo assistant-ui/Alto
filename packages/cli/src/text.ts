@@ -54,6 +54,9 @@ export const stepText = (step: Pick<Step, "data" | "type">): string => {
   return step.type;
 };
 
+/** A step as a message that quotes it names it: a pull request by what the message is signed for (askedOf), without its title, which anyone may have written. */
+export const quotedText = (step: Pick<Step, "data" | "type">): string => (step.type === "pr" && askedOf({ type: step.type, data: step.data as Record<string, unknown> })) || stepText(step);
+
 export const memberName = (doc: Pick<DocumentResponse, "members">, id: string | undefined) => (id ? (doc.members.find((m) => m.id === id)?.firstName ?? id) : "nobody");
 export const agentOf = (doc: Pick<DocumentResponse, "agents">, id: string | undefined): Agent | undefined => (id ? doc.agents.find((a) => a.id === id) : undefined);
 /**

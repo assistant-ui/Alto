@@ -44,7 +44,7 @@ import { joinedOf, markJoined, pluginOf, saveNamed } from "./join.ts";
 import { printable, saidLine } from "./printable.ts";
 import { CLI_VERSION, isUpdateRequired, updateLine, waitForUpdate } from "./update.ts";
 import { cliName, selfUpdate, startUpdate } from "./self-update.ts";
-import { INBOX, NEXT, UNVERIFIED_ASK, clip, inTriage, triageText, isTriage, memberName, stepText, threadText, type Check } from "./text.ts";
+import { INBOX, NEXT, UNVERIFIED_ASK, clip, inTriage, triageText, isTriage, memberName, quotedText, threadText, type Check } from "./text.ts";
 import { CODE_USAGE, commandText, devicesText, findDevice, pairCommand, pairText, tellPaired, unpairCommand } from "./pairing.ts";
 import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, inPerson, pairedKeys, signedFileHash, unverified } from "./trust.ts";
 import { normalCode, sha256 } from "./signing.ts";
@@ -896,7 +896,7 @@ async function threadCommand(io: Out, args: Args): Promise<number> {
   // A quoted step reads as the task has it now (what a signature covers), not as the message carries it.
   const shown = conversation.messages.map((m) => {
     const s = m.step ? task?.steps.find((x) => x.id === m.step!.id) : undefined;
-    return s && m.step ? { ...m, step: { ...m.step, title: stepText(s) } } : m;
+    return s && m.step ? { ...m, step: { ...m.step, title: quotedText(s) } } : m;
   });
   print(io, args, { ...conversation, ...(checks.length && { checks: conversation.messages.map((_, i) => checks[i] ?? null) }) }, () => threadText(key, shown, doc, stepNumber, checks));
   if (key !== INBOX) await board.client.markGiven(key, conversation.messages);

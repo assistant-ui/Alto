@@ -357,8 +357,8 @@ export const inPerson = (by: By | undefined): by is { member: string } => !!by &
 export async function checkMessage(m: Message, board: string, o: { answer?: () => Promise<Verdict | undefined>; live?: number; quoted?: QuotedStep } = {}): Promise<Verdict> {
   if (m.sig === undefined) return (await o.answer?.()) ?? no("unsigned");
   // A message that quotes a step is signed for what that step asks (askedOf), as the task has it now: one the task
-  // doesn't have (or the caller didn't read) can't be what was signed.
-  const asked = m.step ? (o.quoted ? askedOf(o.quoted) : NO_STEP) : undefined;
+  // doesn't have (or the caller didn't read), or that asks nothing, can't be what was signed.
+  const asked = m.step ? (o.quoted && askedOf(o.quoted)) || NO_STEP : undefined;
   return verify(m.sig, {
     ...(asked !== undefined && { asked }),
     board,
@@ -377,7 +377,7 @@ export async function checkMessage(m: Message, board: string, o: { answer?: () =
 
 /** The step a message quotes, as its task has it now (the question its signature covers). */
 type QuotedStep = { type: string; data: Record<string, unknown> };
-/** What a quoted step that isn't on the task asks: nothing a page ever signed. */
+/** What a quoted step that isn't on the task, or asks nothing, counts as asking: nothing a page ever signed. */
 const NO_STEP = "\u0000no such step";
 
 /** One of the owner's messages in a session's thread (`board: workspace`), signed for that session by its id. */

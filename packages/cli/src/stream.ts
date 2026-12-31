@@ -33,7 +33,7 @@ import { SignedOut } from "./auth.ts";
 import { Refused, type BoardClient, type Identity } from "./client.ts";
 import { openedIn, position, saveOpenedIn, savePosition, sessionState } from "./config.ts";
 import type { BoardEvent, By, Message, Task } from "./protocol.ts";
-import { brief, clip, namesOf, repeated, stepText, type Brief, type MessageContext, type Names } from "./text.ts";
+import { brief, clip, namesOf, quotedText, repeated, stepText, type Brief, type MessageContext, type Names } from "./text.ts";
 import { answerOf, approvalReason, byAgent, checkAgentMessage, checkAnswer, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, delivered, inPerson, isYes, signedAnswers } from "./trust.ts";
 import { isUpdateRequired, updateLine, type UpdateRequiredData } from "./update.ts";
 import { isSessionEvent, sessionBrief } from "./session.ts";
@@ -226,7 +226,7 @@ function repliesOf(board: Attached, reads: Reads) {
         const task = await taskOf();
         const i = task?.steps.findIndex((s) => s.id === m.step!.id) ?? -1;
         const s = i >= 0 ? task!.steps[i]! : undefined;
-        if (s) step = { n: i + 1, type: s.type, title: stepText(s), open: s.state === "open" || s.state === "doing" };
+        if (s) step = { n: i + 1, type: s.type, title: quotedText(s), open: s.state === "open" || s.state === "doing" };
       }
       if (m.replyTo && !known.has(m.replyTo)) {
         const conversation = await reads.conversation(key).catch(() => undefined);

@@ -45,8 +45,10 @@ export type Signature = SignedWords | LegacySignature;
 /**
  * What a step asks, as the page and the CLI both read it, for an answer's `asked`: an ask's question, a review's look, an
  * approval's summary and, when it has one, its detail on the lines after (a tool approval's input), a choice's prompt
- * with each option (`<id>: <label>`, a line each), and for any other step on a person, a newer kind too, its title. The CLI
- * shows a step by this (text.ts stepText), so what the owner's words are about is what they signed.
+ * with each option (`<id>: <label>`, a line each), for any other step on a person, a newer kind too, its title, and for a
+ * pull request its `owner/repo#n` alone: its title and state change by themselves. The CLI (text.ts
+ * stepText) shows an ask, a review, a card and any newer kind by this; an approval by its summary alone and a choice by its
+ * prompt and labels, shorter than what is signed.
  */
 export function askedOf(step: { type: string; data: Record<string, unknown> }): string {
   const d = step.data;
@@ -54,6 +56,7 @@ export function askedOf(step: { type: string; data: Record<string, unknown> }): 
   if (step.type === "user.approve") return s(d.detail) ? `${s(d.summary)}\n${s(d.detail)}` : s(d.summary);
   if (step.type === "user.review") return s(d.look);
   if (step.type === "user.choose") return [s(d.prompt), ...((Array.isArray(d.options) ? d.options : []) as { id?: unknown; label?: unknown }[]).map((o) => `${s(o.id)}: ${s(o.label)}`)].join("\n");
+  if (step.type === "pr") return /^[\w.-]+\/[\w.-]+#\d+$/.test(s(d.ref)) ? s(d.ref) : "";
   return step.type.startsWith("user.") && step.type !== "user.ask" ? s(d.title) : s(d.question);
 }
 
