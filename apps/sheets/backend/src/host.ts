@@ -32,7 +32,7 @@ import { useEffect, useState } from "react";
 import type { Atomic } from "../../../shared/statewire-app";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { wholeCommands } from "../../../shared/whole-commands";
-import { revOf, unreadBlock, unreadCells, type Saw } from "./seen";
+import { READ_CELLS, revOf, unreadBlock, unreadCells, type Saw } from "./seen";
 import {
   applyChanges,
   bounds,
@@ -113,8 +113,6 @@ export type Commands = {
   setWidth(column: string, width: number): { width: number };
 };
 
-/** The most cells one read answers: past them, it answers whole rows up to there and where to read on (`next`). */
-const READ_CELLS = 2000;
 /** The most formulas one write says are errors. */
 const ERRORS = 20;
 
@@ -432,7 +430,7 @@ const SheetsHost = resource((file: SheetsFile) => {
   }
   const MOVES_PARAM = { type: "integer", description: "The `moves` of the read you have these addresses from, not of a later one: the change is made where those cells are now, or refused if they can't be followed." };
 
-  const revParam = (what: string) => ({ type: "string", description: `The \`rev\` of a read of ${what}. Needed when a cell there has something in it. Refused when one has changed since.` });
+  const revParam = (what: string) => ({ type: "string", description: `The \`rev\` of a read of ${what}. Needed when a cell there has something in it. Refused when one has changed since. More than ${READ_CELLS} filled cells go in parts, each with the rev of its own read.` });
 
   const mcp = useMcpServer({
     name: "sheets",
