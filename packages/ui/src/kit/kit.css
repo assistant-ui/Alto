@@ -415,6 +415,9 @@ canvas {
 }
 .pop {
   max-width: calc(100vw - 16px);
+  max-height: var(--available-height);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-radius: 16px;
   background: var(--surface);
   box-shadow: var(--shadow-menu);
