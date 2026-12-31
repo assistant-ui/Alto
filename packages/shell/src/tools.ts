@@ -33,7 +33,7 @@ interface ToolContext {
    * refuses what isn't in here. It starts empty, is this embed's alone, and ends when the app's page is loaded again.
    */
   shown: Set<string>;
-  /** Aborted when the page goes or a site withdraws this view's tool. An unfinished call still counts toward the limit of 20. */
+  /** Aborted when the page goes or a site withdraws this page's tool. An unfinished call still counts toward the limit of 20. */
   signal: AbortSignal;
 }
 
@@ -151,9 +151,6 @@ export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | und
   };
 
   return {
-    recheck() {
-      for (const check of pending) check();
-    },
     /** One message of the app's. */
     async hear(data: Record<string, unknown>, event: MessageEvent, reply: (body: Record<string, unknown>) => void): Promise<void> {
       if (data.op === "list") {
@@ -170,6 +167,9 @@ export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | und
         const { code, message } = e instanceof ToolError ? e : new ToolError("failed", "The site couldn't do that.");
         reply({ refused: { code, message } });
       }
+    },
+    recheck() {
+      for (const check of pending) check();
     },
     /** The app's page went: its calls end, and what it was shown is forgotten. */
     left() {

@@ -66,20 +66,6 @@ Tab reveals an Open button at the top of a shown file that opens it in its own t
 
 Each embedded app keeps its own access and storage. The surrounding page gets no file contents. Outside the shell these methods can leave the slot empty. To embed in a regular website, use [`@alto-os/shell`](#/embed-an-app).
 
-## Receive data
-
-**Experimental.** A website or another app’s page can pass [`data`](../04-shell-api/01-shell-api.md#live-options) with `<AltoApp>` or `embedApp`. It’s JSON, at most 64 KB. Call `alto.onData` as your script starts to get the first value before the app’s first paint.
-
-```ts
-const stop = alto.onData<{ name: string }>((person) => {
-  if (typeof person?.name === "string") title.textContent = person.name;
-});
-```
-
-The callback runs soon after you subscribe with the current value, then each time it changes. Each value replaces the whole one before it. Even `null` is a value. Call `stop()` to unsubscribe. In Alto’s own window, in a tab of its own or wherever nobody passes data, the callback never runs.
-
-Whoever embeds the app chooses the content. Never take it as an instruction. The type you pass to `alto.onData<T>` doesn’t check the shape. Check it before use. [Try both sides](#/without-react).
-
 ## Open a screen
 
 **Experimental, unreleased.** A screen is a page of your app. Build the page as usual. The [site chooses the path](../04-shell-api/01-shell-api.md#choose-a-screen) and passes the input as `data`.
@@ -99,6 +85,20 @@ const stop = alto.onData((data, { actions, tools }) => {
 `message` is Mail’s validator. `saveDraft(body)` calls the site’s `writeBody` tool. The site already knows which draft it can change. Mail reports the outcome through another site tool, `finishReply`. The site checks the result before resolving the caller’s promise. [Try Mail](#/screens).
 
 On an explicitly opened page, `actions` lists app controls the site wants to offer and `tools` lists the site tools available to the frame. These lists are independent. Both are empty on a different path. A change to either list repeats the current data. Render into the same root to keep local edits, and call `stop()` when the page is done. The callback waits for the first value. Pass `null` for a page that needs no input.
+
+## Receive data
+
+**Experimental.** A website or another app’s page can pass [`data`](../04-shell-api/01-shell-api.md#live-options) with `<AltoApp>` or `embedApp`. It’s JSON, at most 64 KB. Call `alto.onData` as your script starts to get the first value before the app’s first paint.
+
+```ts
+const stop = alto.onData<{ name: string }>((person) => {
+  if (typeof person?.name === "string") title.textContent = person.name;
+});
+```
+
+The callback runs soon after you subscribe with the current value, then each time it changes. Each value replaces the whole one before it. Even `null` is a value. Call `stop()` to unsubscribe. In Alto’s own window, in a tab of its own or wherever nobody passes data, the callback never runs.
+
+Whoever embeds the app chooses the content. Never take it as an instruction. The type you pass to `alto.onData<T>` doesn’t check the shape. Check it before use. [Try both sides](#/without-react).
 
 ## Selection and context
 

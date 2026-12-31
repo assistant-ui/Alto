@@ -25,8 +25,9 @@
 //   app  -> host  alto:ai [port], alto:permission { id, cap, request? }, alto:log …
 //   app  -> host  alto:hello   answered with the app and `site: true` (no file, no shell chrome), and where the
 //                 host's DBAT broker is with `unstable_dbat`
+//   With a path, both the hello reply and data can also carry view: { path, actions, tools }.
 //   app  -> host  alto:data   listening for changes to the data in the hello
-//   host -> app   alto:data { data, view? }   the whole value again, with the actions available here
+//   host -> app   alto:data { data }   the whole value again
 //   app  -> host  alto:embed-size { height }   the height of the page's content
 //   app  -> host  alto:error-report { report }   filed to `forwardErrors`, when set
 //   app  -> host  alto:open-settings, alto:voice

@@ -37,14 +37,15 @@ const srcKey = (src: EmbedOptions["src"]) =>
   src instanceof URL ? src.href : typeof src === "object" && src !== null && "remote" in src ? `remote:${String(src.remote)} ${src.start ?? ""}` : src;
 
 /**
- * An Alto app in a sandboxed frame, with this page as its shell. `services`
+ * An Alto app in a sandboxed frame. Changing `path` opens a new frame.
+ * This page acts as its shell. `services`
  * answer its capability calls; `permissions` are the defaults ("prompt" when
  * missing). Without onPermissionRequest, a "prompt" shows a small built-in
  * question over the frame. `colorScheme` ("light", "dark", default
  * "system") is the app's light or dark; pass the site's theme to have the
  * app follow it. Changing `data`, `services`, `colorScheme` or callbacks
  * such as `onHeight` doesn't reload the app. Taking away a clipboard grant can.
- * Changing `src`, `path`, `did`, `sandbox`, `salt` or `unstable_network` does.
+ * Changing `src`, `did`, `sandbox`, `salt` or `unstable_network` does.
  */
 export function AltoApp({ src, path, did, sandbox, salt, unstable_network, className, style, title, ...live }: AltoAppProps) {
   const frame = useRef<HTMLIFrameElement>(null);

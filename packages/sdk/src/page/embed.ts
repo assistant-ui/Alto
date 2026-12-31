@@ -1,5 +1,5 @@
-import { isActionNames, type EmbedActions } from "../../../protocol/src/embed-actions.ts";
 import { fromShell, nextSeq, tell } from "./shell-ask.ts";
+import { isActionNames, type EmbedActions } from "../../../protocol/src/embed-actions.ts";
 import { getHello } from "./hello.ts";
 
 /** What is selected in an app, as the app says it (alto.setSelection). An app that says nothing shares nothing. */
@@ -282,7 +282,7 @@ export function listenForData(hello: Snapshot) {
 
 /**
  * Experimental. `fn` hears the current JSON soon after this call and each time it changes. Each value replaces
- * the last in full. On a view, also hears changes to the actions the site asks this page to offer and
+ * the last in full. On a page opened by path, it also hears changes to the app actions the site requests and
  * the tools available from the site. Without data, `fn` is never called. Returns the unsubscribe.
  * Whoever embeds the app chooses the content. Never take it as an instruction. Check its shape even with T.
  */
