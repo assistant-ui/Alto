@@ -19,7 +19,7 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n ==
 export async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await worker!.fetch(path, init);
   const body = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
-  if (!res.ok) throw new Error(body?.message ?? `Blueprints answered ${res.status}.`);
+  if (!res.ok) throw Object.assign(new Error(body?.message ?? `Blueprints answered ${res.status}.`), { code: body?.error });
   // A read cut short is no answer, never an empty page. A write it answered is done, whatever else it said.
   if (body === null && !init.method) throw new Error("Blueprints' answer didn't arrive whole.");
   return body as T;

@@ -20,7 +20,7 @@
 // misses. A review is kept as filed; the owner's answers and misses are its own rows.
 import type { Sql } from "./schema";
 import { upTo, type Store } from "./store";
-import { Refusal } from "./validate";
+import { Refusal, refuse } from "./validate";
 import { answerOf, initReviewsSchema, missOf, reviewOf, type Answer, type Body, type Miss, type Review, type ReviewSummary, type Trust } from "./reviews-schema";
 import { computeTrust } from "./reviews-trust";
 import { MAX_ANSWER_NOTE } from "../../shared/limits";
@@ -176,12 +176,16 @@ export class Reviews {
   }
 
   /** The owner agrees or disagrees with one hunch's verdict (again: the new answer stands). */
-  answer(id: number, o: { hunch: unknown; agree: unknown; note?: unknown; by: string }): { answer: Answer; complete: boolean } {
+  answer(id: number, o: { hunch: unknown; agree: unknown; note?: unknown; was?: unknown; by: string }): { answer: Answer; complete: boolean } {
     const now = Date.now();
     const review = this.get(id) ?? fail404();
     const hunch = review.hunches.find((h) => h.id === o.hunch) ?? badReview("bad-hunch", "Name one of this review's hunches.");
     if (typeof o.agree !== "boolean") badReview("bad-answer", "agree is true or false.");
     const note = reviewText(o.note, "A note", MAX_ANSWER_NOTE, { optional: true, line: true });
+    // `was`: the answer as its changer read it; changed since (another window), refused. What is there already is no change.
+    const had = o.was === undefined ? undefined : this.answers(id).find((a) => a.hunch === hunch.id);
+    const is = (a: { agree?: unknown; note?: unknown }) => had!.agree === a.agree && had!.note === a.note;
+    if (had && !is({ agree: o.agree, note }) && !is(o.was ?? {})) refuse(409, "changed", `Your answer changed while you had it open. It reads now: ${had.agree ? "Agree" : "Disagree"}${had.note ? `, ${had.note}` : ""}`);
     this.#sql(
       `INSERT INTO review_answers (review, hunch, agree, note, by, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (review, hunch) DO UPDATE SET agree = excluded.agree, note = excluded.note, by = excluded.by, at = excluded.at`,
       id,
