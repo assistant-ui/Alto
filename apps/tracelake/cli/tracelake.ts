@@ -136,7 +136,8 @@ async function loginToFile(address: string, say: (line: string) => void) {
   say(`Signed in to this file only: tracelake imports into ${address}. Run: tracelake import`);
 }
 
-const machineName = () => hostname().split(".")[0]!.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 64) || "machine";
+// The file takes a name only if it starts with a letter or digit (backend/src/store.ts MACHINE).
+const machineName = () => hostname().split(".")[0]!.replace(/[^A-Za-z0-9._-]/g, "-").replace(/^[._-]+/, "").slice(0, 64) || "machine";
 
 /** Keeps `file`'s name ("": refused) and `machine`, in the config as it is now: a login may have changed it since this run read it. */
 function keepMachine(file: string, name: string, machine: unknown) {
