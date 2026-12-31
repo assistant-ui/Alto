@@ -14,6 +14,9 @@ export function dayOf(at: number, now = Date.now()): string {
   });
 }
 
+/** Today, said to a model, which can't tell: the day here, where the person is. */
+export const todayIs = () => `Today is ${new Date().toLocaleDateString("en", { dateStyle: "full" })}, where the person is.`;
+
 export type DayGroup<T> = { day: number; label: string; items: T[] };
 
 /** Group by local midnight, newest first. Only the heading depends on the locale. */
