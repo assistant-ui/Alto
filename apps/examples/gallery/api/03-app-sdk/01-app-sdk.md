@@ -179,9 +179,11 @@ alto.card({
 });
 ```
 
-`live` runs only while the card is open. Call `show` with JSON at each change and return a function that stops. `draw` draws from `shown` alone. `alto.card.answer(value)` works like [`alto.answer`](#send-an-answer) and sends what was shown at the press along with it. Above 64 KB of JSON that part is dropped and the answer still goes.
+`live` runs only while the card is open. Call `show` with JSON at each change and return a function that stops. The same JSON again draws nothing, so give errors an element of their own. `draw` draws from `shown` alone. `alto.card.answer(value)` works like [`alto.answer`](#send-an-answer) and sends what was shown at the press along with it. Above 64 KB of JSON that part is dropped and the answer still goes.
 
-For an answered card `draw` runs once with `frozen: true`, the `shown` from then and the `answer`. If no `shown` was kept, it gets the entry’s data in its place. Frozen: draw what was decided, no controls. The screen has no file then, and every backend call is refused.
+**`shown` goes to whoever shows the page and is kept there.** For now put nothing of the person’s own in it: no events, no file contents. The people in this example are made up.
+
+For an answered card `draw` runs once with `frozen: true`, the `shown` from then and the `answer`. If no `shown` was kept, it gets the entry’s data as it is now, which may have changed since the answer. Frozen: draw what was decided, no controls. The screen has no file then, and every backend call is refused.
 
 `card.id` is the card’s own on every device. Pass it to your backend with the change and return the first result when it comes again. If an answer got lost, the person can press once more: nothing changes twice and the answer goes out again.
 

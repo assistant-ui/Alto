@@ -91,6 +91,9 @@ function Screen({ entry, answer, frozen }: { entry: Entry; answer?: Answer; froz
   }, [entry, frozen]);
 
   const day = result === "failed" ? undefined : result;
+  if (frozen) {
+    return <main><InviteDetails event={proposal(entry)}>{answer && Object.hasOwn(answers, answer) && <p>{answers[answer]}</p>}</InviteDetails></main>;
+  }
   if (entry.state === "cancelled") {
     return <main><InviteDetails event={proposal(entry)}><p>This invite was cancelled.</p></InviteDetails></main>;
   }
@@ -99,9 +102,6 @@ function Screen({ entry, answer, frozen }: { entry: Entry; answer?: Answer; froz
   const status = day && statusOf(day, entry);
   const send = (answer: Answer) => alto.card.answer({ start: entry.start, answer });
   const reading = result === undefined;
-  if (frozen) {
-    return <main><InviteDetails event={event}>{answer && Object.hasOwn(answers, answer) && <p>{answers[answer]}</p>}</InviteDetails></main>;
-  }
   if (words(entry.id) && reading) {
     return <main><div className="spin" role="status" aria-label="Reading your calendar" /></main>;
   }
@@ -125,11 +125,11 @@ function Screen({ entry, answer, frozen }: { entry: Entry; answer?: Answer; froz
 }
 
 let version = 0;
-alto.card<"calendar-invite", unknown, { answer?: Answer }>({
+alto.card<"calendar-invite", ScreenData<"calendar-invite">, { answer?: Answer }>({
   // What is shown is kept with the answer, where others may read it. So it is the invite alone, never the person's own day.
   live: (data, show) => show(data),
-  draw({ input: data, answer, frozen }) {
-    const entry = data?.invite;
+  draw({ shown, answer, frozen }) {
+    const entry = shown?.invite;
     if (typeof entry?.start !== "string" || typeof entry.end !== "string" || !realTime(entry.start) || !realTime(entry.end) || Date.parse(entry.end) < Date.parse(entry.start)) {
       page.render(<main><ErrorLine>This invite needs a valid start and end time.</ErrorLine></main>);
       return;

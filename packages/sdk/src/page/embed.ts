@@ -427,10 +427,10 @@ let currentData: unknown;
 const dataListeners = new Set<(data: unknown) => void>();
 
 /** What the hello said of the card this page is. Neither changes while the page is open. */
-let cardOf: Pick<Hello, "card" | "handled"> = {};
+let cardOf: Pick<Hello, "card" | "handled" | "site"> = {};
 
 /** The sandbox can have heard the hello before this script ran. Once listening, ask for what changed since. */
-export function listenForData(hello: Pick<Hello, "data" | "card" | "handled">) {
+export function listenForData(hello: Pick<Hello, "data" | "card" | "handled" | "site">) {
   cardOf = hello;
   const receive = (data: unknown) => {
     const first = currentData === undefined;
@@ -512,10 +512,15 @@ let pressedOn: unknown;
  *   button.onclick = () => alto.card.answer({ step: "interview" });
  *
  * `live` runs only while the card is open, again for each new `input` (the entry's JSON, as in alto.onData). Call `show`
- * with JSON at each change. The function it returns ends it.
+ * with JSON at each change. The same JSON again draws nothing, so put a word of your own (an error, say) in an element that
+ * `draw` doesn't fill. The function `live` returns ends it.
  * `draw` runs at each change of `shown` and draws from it alone. Once answered it runs a single time, `frozen`, with the
  * `shown` and `answer` kept from then, or the `input` where no `shown` was kept. Frozen: draw what was decided, no controls.
+ * `draw` doesn't get the `input`: it may have changed since. So may what it draws where no `shown` was kept.
  * `card.answer(value)` is alto.answer with what was shown at the press. Above 64 KB of JSON, that part is dropped.
+ * A website that shows this page gets the answer alone.
+ * `shown` goes to whoever shows the page, and is kept there. For now put nothing of the person's own in it: no events, no
+ * file contents.
  *
  * `card.id` is this card's own on every device, where whoever shows it gives one. Pass it as `request` when you change
  * something in your backend, and return the first result for a repeated one: if the answer got lost, the same press again
@@ -526,7 +531,7 @@ let pressedOn: unknown;
 export const card = Object.assign(
   <Input = unknown, Shown = unknown, Answer = unknown>({ live, draw }: {
     live(input: ScreenData<Input>, show: (shown: Shown) => void, card: { id: string } | undefined): (() => void) | void;
-    draw(card: { input: ScreenData<Input>; shown: Shown; answer?: Answer; frozen: boolean; card: { id: string } | undefined }): void;
+    draw(card: { shown: Shown; answer?: Answer; frozen: boolean; card: { id: string } | undefined }): void;
   }): (() => void) => {
     let stop: (() => void) | void;
     let turn = 0;
@@ -543,7 +548,7 @@ export const card = Object.assign(
       const now = turn;
       const { handled } = cardOf;
       const card = cardOf.card === undefined ? undefined : { id: cardOf.card };
-      if (handled) return draw({ input, shown: (handled.shown === undefined ? input : handled.shown) as Shown, answer: handled.answer as Answer, frozen: true, card });
+      if (handled) return draw({ shown: (handled.shown === undefined ? input : handled.shown) as Shown, answer: handled.answer as Answer, frozen: true, card });
       lastShown = pressedOn = undefined;
       let last: string | undefined;
       stop = live(input, (value) => {
@@ -552,7 +557,7 @@ export const card = Object.assign(
         if (now !== turn || text === last) return;
         last = text;
         lastShown = JSON.parse(text);
-        draw({ input, shown: JSON.parse(text), frozen: false, card });
+        draw({ shown: JSON.parse(text), frozen: false, card });
       }, card);
     });
     return () => {
@@ -563,7 +568,8 @@ export const card = Object.assign(
   },
   {
     answer(value: unknown): void {
-      sendAnswer(value, pressedOn === undefined ? lastShown : pressedOn);
+      // Alto keeps what was shown for the card. A website has no use for it, and it may be the person's own data.
+      sendAnswer(value, cardOf.site ? undefined : pressedOn === undefined ? lastShown : pressedOn);
     },
   },
 );
