@@ -15,7 +15,7 @@ import { StatewireReject, useStatewireCommands, useStatewireState } from "statew
 import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { asSeen, markOf, notDone, SHOWN } from "alto-ui/as-seen";
-import { kindOf } from "alto-ui/file-kinds";
+import { extensionOf, kindOf } from "alto-ui/file-kinds";
 import { encodingOf, wordsOf } from "alto-ui/file-text";
 import { mayRename, PART, type Original, type Saw } from "alto-ui/original";
 import { begin, idOf, nameOf, type Store } from "alto-ui/original-host";
@@ -165,15 +165,15 @@ const PreviewHost = resource((file: PreviewFile) => {
         },
       }),
       write: tool({
-        description: `Puts a text or a table here, in place of what is there, which is gone for everyone on the file. name's extension picks the viewer: notes.md, data.csv, main.py. Up to 1 MB, kept as UTF-8 whatever was there, with a byte order mark where a file of that kind had one. \`rev\`: the one read or write answered for what is there, or info where it is no text; none where nothing is. Refused where somebody has put another there since, with what that is. Answers what is there now, with its rev.`,
+        description: `Puts a text or a table here, in place of what is there, which is gone for everyone on the file. name's extension picks the viewer: notes.md, data.csv, main.py. Up to 1 MB, kept as UTF-8 whatever was there, with a byte order mark where the one there had one and has the same extension. \`rev\`: the one read or write answered for what is there, or info where it is no text; none where nothing is. Refused where somebody has put another there since, with what that is. Answers what is there now, with its rev.`,
         parameters: { type: "object", properties: { name: { type: "string" }, text: { type: "string" }, rev: { type: "string" } }, required: ["name", "text"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ name, text, rev }: { name: string; text: string; rev?: string }, { caller }) => {
           const kind = kindOf(nameOf(name), "");
           if (kind !== "text" && kind !== "table") reject("write takes a text or a table: a name such as notes.md, data.csv or main.py.", "not-text");
-          // read answers a text without its byte order mark, by which Excel knows a CSV is Unicode: one that was there stays.
+          // read answers a text without its byte order mark, by which Excel knows a CSV is Unicode: one that was there stays. Not in a file of another format, such as a JSON or a script, which it would break.
           const o = file.store.shown();
-          const marked = o && kindOf(o.name, o.type) === kind && encodingOf(await file.store.bytes(o, 0, 3).catch(() => new Uint8Array()));
+          const marked = o && extensionOf(o.name) === extensionOf(nameOf(name)) && encodingOf(await file.store.bytes(o, 0, 3).catch(() => new Uint8Array()));
           const bytes = new TextEncoder().encode(marked ? text.replace(/^\ufeff?/, "\ufeff") : text);
           if (bytes.length > PART) reject("write takes at most 1 MB.", "too-big");
           await asRead(rev);
