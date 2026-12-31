@@ -306,7 +306,7 @@ export function taskDetail(task: Task, log: LogEntry[], doc: DocumentResponse, n
     }
   });
   const recent = log.slice(-12);
-  if (recent.length) lines.push("", `activity (last ${recent.length} of ${log.length}; board log ${shellWord(task.key)} has all):`, ...recent.map((entry) => `  ${logLine(entry, doc, tz)}`));
+  if (recent.length) lines.push("", `activity (last ${recent.length} of ${log.length}; ${cmd("log")} ${shellWord(task.key)} has all):`, ...recent.map((entry) => `  ${logLine(entry, doc, tz)}`));
   return lines.join("\n");
 }
 

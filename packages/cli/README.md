@@ -159,7 +159,10 @@ the one file here that comes the other way: it is the Board engine's, taken at o
 made here). Where the two CLIs
 differ (the config folder, updates, every session following the boards, the agent inbox's Stop hold, the replay), the
 code asks `src/edition.ts`; keep both ways working until the Board CLI is gone. A line the code prints names a
-Board command through `cmd()` there, which the pre-push hook checks (`scripts/checks/cli-hints.mjs`; `--fix` rewrites).
+Board command through `cmd()` there. For example, `cmd("log")` prints as `alto board log` in Alto and `board log` in
+the Board CLI. The pre-push check takes command names from the cases in `src/cli.ts`, calls to `cmd()` under `src`,
+and the keys of `COMMAND_KEY` in `src/protocol.ts`. Run `node scripts/checks/cli-hints.mjs --fix` from the repo root
+to rewrite bare commands in hints.
 
 ## Develop
 
