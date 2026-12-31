@@ -94,22 +94,24 @@ const askedAt = new Map<string, number>();
  * frame relaunches with it. Only the app's own feed counts (the same checks
  * as any update: signed as this app, a higher build). At most one feed fetch
  * per UPDATE_NOW_MIN_MS per app, but for the person's own press (`asked`: an Update button).
+ * A shown file (`quiet`) leaves any question about new hosts for when the app opens.
  */
-export async function updateNow(id: string, { asked = false }: { asked?: boolean } = {}): Promise<CheckResult> {
+export async function updateNow(id: string, { asked = false, quiet = false } = {}): Promise<CheckResult> {
   const pending = (await getApp(id))?.updates?.pending;
   if (pending) {
     await running.get(id);
     if ((await getApp(id))?.updates?.pending) return applyPending(id);
   }
   const held = heldFor(await getApp(id));
-  if (held && !held.allowed) return (await askHeld(id)) ?? { status: "held", version: held.version, build: held.build, hosts: held.hosts };
+  if (held && !held.allowed) return (quiet ? undefined : await askHeld(id)) ?? { status: "held", version: held.version, build: held.build, hosts: held.hosts };
   const last = askedAt.get(id) ?? -Infinity;
   if (!asked && Date.now() - last < UPDATE_NOW_MIN_MS) return { status: "none" };
   askedAt.set(id, Date.now());
   // Applied as found, not queued and then applied: a build downloaded whole is staged once.
   const result = await checkForUpdate(id, { manual: true, install: true });
-  if (result.status === "available") return installUpdate(id);
   if (result.status === "ready") return applyPending(id);
+  if (quiet) return result;
+  if (result.status === "available") return installUpdate(id);
   return askIfHeld(id)(result);
 }
 

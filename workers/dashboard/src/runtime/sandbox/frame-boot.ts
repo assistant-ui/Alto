@@ -132,6 +132,7 @@ export function frameBoot(
   options: Pick<LaunchOptions, "startPath" | "liveFile" | "early"> & Pick<LaunchHandlers, "onIdentity" | "onError"> & {
     persist: boolean;
     picture: boolean;
+    viewer: boolean;
     signal: AbortSignal;
     visibility: ReturnType<typeof frameVisibility>;
     clearBadge(): void;
@@ -174,7 +175,7 @@ export function frameBoot(
       const key = `${app.id} ${from}`;
       move = movesGoing.get(key);
       if (!move) {
-        move = isHosted(app) && !app.followsUrl ? updateNow(app.id).then(async (r) => r.status === "updated" && (await getApp(app.id))?.bundleHash !== from, () => false) : Promise.resolve(false);
+        move = isHosted(app) && !app.followsUrl ? updateNow(app.id, { quiet: options.viewer }).then(async (r) => r.status === "updated" && (await getApp(app.id))?.bundleHash !== from, () => false) : Promise.resolve(false);
         movesGoing.set(key, move);
         void move.finally(() => movesGoing.delete(key));
       }

@@ -3,7 +3,7 @@
 // and nothing else, whichever app it is and whatever the person allowed it before. The rest answers "unavailable",
 // here only: nobody is asked, nothing is said to the person, and nothing is kept as a no.
 import { firstPartyDids, newApp } from "../../../app-moves";
-import { inPicture } from "./messages/sdk-requests";
+import { inPicture, READ_ONLY, sdkRequest } from "./messages/sdk-requests";
 
 /** The sandbox flags of such a frame: no pages or tabs of its own, no downloads, no forms. */
 export const PICTURE_FLAGS = "allow-scripts allow-same-origin";
@@ -36,7 +36,11 @@ const DRAWS: ReadonlySet<string> = new Set([
   "alto:keep-key-ask",
 ]);
 
+/** A file shown in another app also reads its file and tells of its first content and the person's presses. */
+const VIEWS = new Set([...DRAWS, "alto:backend", "alto:live-file", "alto:content", "alto:pressed"]);
+
 export const NOT_IN_PICTURE = { error: "unavailable", message: "Not here: this page is only a picture of the file. Open the file to use it." } as const;
+const READ_ONLY_REPLY = { error: "read-only", message: READ_ONLY } as const;
 
 /**
  * What an app does by itself as it opens, with nobody asking: in a page only to see it changes nothing, and no error says
@@ -44,20 +48,29 @@ export const NOT_IN_PICTURE = { error: "unavailable", message: "Not here: this p
  * picture or not. Undefined: not one of these.
  */
 export const quietAnswer = (msg: Record<string, unknown>): Record<string, unknown> | undefined => (msg.type === "alto:set-title" ? {} : undefined);
-/** And in a picture alone: no newer build is looked for, and there are no connections. */
+/** A shown file has no connections. A picture also stays on its build. */
 const quietHere = (msg: Record<string, unknown>) => quietAnswer(msg) ?? (msg.type === "alto:check-update" ? { status: "none" } : msg.type === "alto:connections" && msg.op === "list" ? { connections: [] } : undefined);
 
-/** Whether a picture's message goes on to the shell. One that doesn't is answered here, where its page waits for an answer. */
-export function drawsWith(type: string, data: Record<string, unknown>, ports: readonly MessagePort[], post: (message: unknown) => void): boolean {
-  if (inPicture(type) ?? DRAWS.has(type)) return true;
-  const { error: code, message } = NOT_IN_PICTURE;
+/** Whether a shown file's message goes on to the shell. Otherwise answer here where its page waits for an answer. */
+export function drawsWith(type: string, data: Record<string, unknown>, ports: readonly MessagePort[], post: (message: unknown) => void, picture: boolean): boolean {
+  if (picture ? (inPicture(type) ?? DRAWS.has(type)) : (sdkRequest(type)?.readOnly ?? VIEWS.has(type))) return true;
+  const refused = picture ? NOT_IN_PICTURE : READ_ONLY_REPLY;
+  const { error: code, message } = refused;
   if (type === "alto:ai") ports[0]?.postMessage({ error: { code, message } });
   else if (type === "alto:voice") {
     ports[0]?.postMessage({ event: "error", code, message });
     ports[0]?.postMessage({ event: "end" });
-  } else if (typeof data.id === "string")
-    // What it may do is asked without a question: as before anybody answered, so its page takes it for no kept no.
-    post({ type: `${type}:reply`, id: data.id, ...(type === "alto:permission" && !data.request ? { state: "prompt" } : (quietHere({ ...data, type }) ?? NOT_IN_PICTURE)) });
+  } else if (typeof data.id === "string") {
+    const answer = type === "alto:permission" && !data.request ? { state: "prompt" } : quietHere({ ...data, type });
+    post({ type: `${type}:reply`, id: data.id, ...(answer ?? refused) });
+  } else if (!picture && type === "alto:experimental-hosts" && typeof data.line === "string") {
+    post({ type, line: data.line, closed: { code, message }, ended: true });
+  } else if (!picture && type === "alto:experimental-assistant") {
+    const done = data.ask ?? data.making ?? data.copied;
+    if (typeof done === "string") post({ type, done, error: { code, message } });
+    else if (typeof data.begin === "string") post({ type, begun: data.begin, ok: false });
+    else if (data.watch === true) post({ type, front: null });
+  }
   return false;
 }
 

@@ -266,6 +266,8 @@ export function launch(
   let awaited = known?.catch(() => false);
   void awaited?.then((theirs) => theirs && (awaited = undefined));
   const abort = new AbortController();
+  const viewer = !picture && embed?.role === "viewer";
+  const onlyShows = picture || viewer;
   // An app a link brought waits for the person's first press in it for whatever needs one.
   const waiting = unpressed(app);
   /** The person's presses in this app. */
@@ -280,7 +282,7 @@ export function launch(
    * again a minute later at the earliest.
    */
   const started = (): Promise<void> => {
-    if (waiting && !TELLS_PRESS && !settled && !disposed) unsure ??= setInterval(askStarted, 500);
+    if (waiting && !onlyShows && !TELLS_PRESS && !settled && !disposed) unsure ??= setInterval(askStarted, 500);
     return pressed;
   };
   let unsure: ReturnType<typeof setInterval> | undefined;
@@ -294,7 +296,7 @@ export function launch(
   };
   const askStarted = () => {
     // It is said over the page already (covers), and no press reaches it there.
-    if (picture || access.problem === "needs-start" || access.problem === "needs-account") return;
+    if (access.problem === "needs-start" || access.problem === "needs-account") return;
     if (performance.now() < quietUntil || !(pressedIn(iframe) || presses.mayBePressed())) return;
     quietUntil = Infinity;
     void presses.settled()
@@ -449,6 +451,8 @@ export function launch(
     const msg = event.data as { type: string; id?: unknown } & Record<string, unknown>;
     const reply = (body: Record<string, unknown>) =>
       post({ type: `${msg.type}:reply`, id: typeof msg.id === "string" ? msg.id : "", ...body });
+    // A shown file uses an existing connection and answers before any wait for a press.
+    if (viewer && msg.type === "alto:dbat-connect") return reply({ connected: false });
     if (msg.type === "alto:store-rows" && isExploreApp(app.bundleId)) {
       onDrawn?.(true);
       // A page that just loaded beside a panel that is open.
@@ -577,8 +581,8 @@ export function launch(
       serveBackend(port, {
         current: async () => backendApp(await currentApp()),
         // The app's server made a model call the cloud refused: ask, or offer Settings or a higher limit.
-        onAiRefused: async (refused) => {
-          if (picture || !(await shownYet())) return;
+        onAiRefused: onlyShows ? undefined : async (refused) => {
+          if (!(await shownYet())) return;
           const a = await currentApp();
           // The account has no yes for it (a Reset on another device, say): read it again, then ask.
           if (refused === "ask") void refreshAccountGrants().then(() => requestPermission(a, "ai"));
@@ -589,8 +593,8 @@ export function launch(
         onAccess: access.answered,
         // The app asked to change who a file is shared with: the Share sheet opens for the person instead, through
         // alto.share()'s own gate (the person's click in this frame, one of this app's files), never around it.
-        onShareCall: (liveWorker) => {
-          if (picture || !clickedIn(iframe)) {
+        onShareCall: onlyShows ? undefined : (liveWorker) => {
+          if (!clickedIn(iframe)) {
             pushLog(app.id, { level: "warn", text: `The Share sheet didn't open: ${NEEDS_SHARE_GESTURE}`, time: Date.now() });
             return;
           }
@@ -622,7 +626,7 @@ export function launch(
 
   const onMessage = async (type: string, data: Record<string, unknown>, event: MessageEvent, post: FramePost): Promise<void> => {
     if (awaited && !BEFORE_KNOWN.has(type) && !(await awaited)) return;
-    if (picture && !drawsWith(type, data, event.ports, post)) return;
+    if (onlyShows && !drawsWith(type, data, event.ports, post, picture)) return;
     presses.hear(event);
     post = visibility.track(data.id, post);
     if (type === "alto:pressed") maySwap = true;
@@ -910,7 +914,7 @@ export function launch(
     }
   };
   const opening = frameBoot(iframe, app, {
-    startPath, persist, picture, liveFile, early,
+    startPath, persist, picture, viewer, liveFile, early,
     signal: abort.signal, visibility, clearBadge, resetPorts: ports.reset, saveApp,
     onApp: (next) => (app = next), onIdentity, onError,
   }, {
@@ -968,7 +972,7 @@ export function launch(
   const unmark = markRunning(app.id);
   const offKeyboard = untouched ? leavesKeyboard(iframe) : undefined;
   const untrack = trackFrame(app.id, iframe);
-  const unshown = frameShows(iframe, picture || embed?.role === "viewer");
+  const unshown = frameShows(iframe, onlyShows);
   const quiet = () => {
     ports.stopCalls();
     frame.dispose();

@@ -507,12 +507,12 @@ export async function cloudRequest(
     }
     case "alto:check-update": {
       // The app asks for its newest build now (alto.checkForUpdate): its feed, applied at once (updateNow).
-      const result = await updateNow(app.id);
+      const result = await updateNow(app.id, { quiet: embed?.role === "viewer" });
       return { ...result } satisfies Reply<"alto:check-update">;
     }
     case "alto:dbat-broker":
       // An app's own call to a file on another host, or to its server: that host's broker, framed here the first time.
-      return brokerHelloFor(await callActor(msg.to, liveFile?.actor), picture, asks) satisfies Promise<Reply<"alto:dbat-broker">>;
+      return brokerHelloFor(await callActor(msg.to, liveFile?.actor), picture || embed?.role === "viewer", asks) satisfies Promise<Reply<"alto:dbat-broker">>;
     case "alto:dbat-connect":
       // An app whose target's host refused its token (login_required, consent_required): "Connect <host>", then its
       // broker again. Only the shell's question and the host's own page: the app learns only whether to ask again.
