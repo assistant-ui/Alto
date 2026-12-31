@@ -24,7 +24,7 @@ import { appStore, movedTo, storageDid } from "../../identity/did/did-alias";
 import { cut } from "../../../../packages/protocol/src/cut";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { FormatError, parseAppHead, signatures, signBundle, webCryptoSigner, innerBundle } from "../../../../packages/app-bundle/src/swbn/integrity";
-import { resignedLayout, withSignatures } from "../../../../packages/app-bundle/src/swbn/sections";
+import { resignedLayout, SIGNED_LINES } from "../../../../packages/app-bundle/src/swbn/sections";
 import { bootManifestInfo } from "../../../../packages/app-bundle/src/swbn/boot-manifest";
 import { HEAD_READ, MAX_HEAD } from "../../../../packages/app-bundle/src/swbn/range";
 import { bundleObject, bundleUrl } from "../../../../packages/protocol/src/bundle-url";
@@ -92,8 +92,8 @@ function keptBack(e: unknown): MintError {
   return status === 503 ? new MintError(code, message, status, { cause }) : new MintError("refused", `Mint signed it, but it wouldn't run: ${message}`, 400);
 }
 
-/** Apps whose builds Mint signs under the Alto name of the signed line (sections.ts SIGNED_LINES), before all are. */
-const ALTO_LINE = new Set(["did:web:alto-os.com:apps:tictactoe"]);
+/** Which of sections.ts SIGNED_LINES Mint signs `did`'s builds under: the Alto name, and the Board's the first one until the other apps are out under it. */
+const signedLine = (did: string) => SIGNED_LINES[did === "did:web:assistant-ui.com:apps:board" ? 0 : 1];
 
 /** Infers PublicKey from stored raw bytes: 49-byte compressed SEC1 P-384, or 32-byte legacy Ed25519. */
 function storedPublicKey(raw: Uint8Array): PublicKey {
@@ -348,7 +348,7 @@ export class MintStore extends DurableObject<MintEnv> {
     else sql.exec(`INSERT INTO apps (slug, name, description, created, next_build, town, once) VALUES (?, ?, ?, ?, ?, ?, ?)`, slug, stamped.name, stamped.description ?? null, now, build + 1, town, once);
     let hash: string;
     try {
-      const signed = await signBundle(stamped.wbn, urls.did, [await this.#signer(slug)]);
+      const signed = await signBundle(stamped.wbn, urls.did, [await this.#signer(slug)], signedLine(urls.did));
       hash = (await this.#keep(urls.did, signed, user)).bundleHash;
     } catch (e) {
       // A refused first deploy leaves no app behind, unless another deploy took a build number since.
@@ -750,9 +750,7 @@ export class MintStore extends DurableObject<MintEnv> {
   async #heldSign(user: string, did: string, wbn: Uint8Array): Promise<Signed> {
     const h = this.#held(user, did);
     const { key, raw } = await this.#heldKey(h);
-    const signer = webCryptoSigner(key, raw);
-    let bundle = await signBundle(wbn, did, [signer]);
-    if (ALTO_LINE.has(did)) bundle = withSignatures(bundle, await signatures(parseAppHead(bundle).buildHash, [signer], "alto-bundle-integrity\n"));
+    const bundle = await signBundle(wbn, did, [webCryptoSigner(key, raw)], signedLine(did));
     // The checks Alto and the App Store run, against the DID document as it is now: only a build that would run goes back.
     let hash: string;
     try {
@@ -849,7 +847,7 @@ export class MintStore extends DurableObject<MintEnv> {
       const named = bootManifestInfo(app.manifest).did;
       if (named !== did) throw new MintError("no-did", `The bundle's manifest names ${named ?? "no app"} (alto.did), not ${did}: Mint signs as the app its manifest names.`);
       const { key, raw } = await this.#heldKey(h);
-      const [pair] = await signatures(app.buildHash, [webCryptoSigner(key, raw)]);
+      const [pair] = await signatures(app.buildHash, [webCryptoSigner(key, raw)], signedLine(did));
       let layout: ReturnType<typeof resignedLayout>;
       try {
         layout = resignedLayout(headBytes, size, [pair!]);
@@ -973,7 +971,7 @@ export class MintStore extends DurableObject<MintEnv> {
     if (!kept) throw new MintError("gone", `The cloud no longer keeps build ${target.build}, so Mint can't go back to it.`, 410);
     const old = innerBundle(new Uint8Array(await kept.arrayBuffer()));
     const stamped = restamp(old, { did: urls.did, build, feed: urls.feed });
-    const signed = await signBundle(stamped.wbn, urls.did, [await this.#signer(target.app)]);
+    const signed = await signBundle(stamped.wbn, urls.did, [await this.#signer(target.app)], signedLine(urls.did));
     const record = await this.#keep(urls.did, signed, user);
     const d: Deployment = { id: newDeploymentId(), app: target.app, build, version: target.version, hash: record.bundleHash, created: Date.now(), by: user, rollbackOf: target.rollbackOf ?? target.id };
     if (target.note) d.note = target.note;
