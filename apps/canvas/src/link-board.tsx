@@ -103,7 +103,6 @@ export function LinkBoard({ live, opening }: { live: LiveText; opening: ReactNod
     };
     const command = (method: string, ...params: unknown[]) => run({ method, params } as unknown as Statewire.Command<Commands>);
     return {
-      draw: async (items) => command("add", items),
       add: async (items) => command("add", items),
       change: async (changes, was) => command("change", changes, was),
       remove: async (ids, saw) => command("remove", ids, saw),

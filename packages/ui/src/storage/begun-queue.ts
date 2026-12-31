@@ -95,8 +95,6 @@ export const TELL_MS = 10_000;
 interface QueueOf<S> extends Things<S> {
   /** A command in parts, each small enough to go at once (PARTS). */
   parts: (sent: Sent) => Sent[];
-  /** A batch without the things that only this page may add. */
-  without?: (sent: Sent, ids: ReadonlySet<string>) => Sent[];
   /** The same changes in fewer commands, where that can be. */
   fewer?: (sent: Sent[]) => Sent[];
   /** Whether the file left some of a command undone, by its answer: words there was no room for, a thing somebody else wrote in since. */
@@ -106,9 +104,10 @@ interface QueueOf<S> extends Things<S> {
 }
 
 /**
- * Changes the file hasn't answered yet stay on the page (useStatewire's `materialize`) and go to the file in order.
- * If the draft is read-only or full, or an answer was lost, the first change waits for a retry. A change that makes
- * room can go ahead of it.
+ * What the page did to a draft made without an account that the file hasn't said yes to, in order: it is on the page all the
+ * while (useStatewire's `materialize`), and goes to the file one after the other, each once the one before it is there. One
+ * that the file can't take yet, or not while the draft is read-only for the day or full, or whose answer was lost, stays
+ * first, and goes again; what makes room goes past it. So nothing that was done is dropped without a word, or done out of turn. Any other file's page sends as it always did.
  */
 class Queue<S> {
   sent: Sent[];
@@ -130,8 +129,6 @@ class Queue<S> {
   began: number;
   /** When each was done; one made anew of others, as the oldest that changes the same things. One without a time is as old as can be. */
   private at = new WeakMap<Sent, number>();
-  /** New things only this page may send. A retry can put them in the same command as the person's own. */
-  private readonly pageOnly = new Set<string>();
   /** Tells this page's part of what is kept from another's. */
   readonly page = Math.random().toString(36).slice(2);
   /** The page is going, or out of sight, where a phone may end it without a word: keeps what the queue has, again after each change to it (words that were still being typed, or a command the file took). */
@@ -176,20 +173,10 @@ class Queue<S> {
   get whole() {
     return !this.over && this.from <= this.began;
   }
-  /** Both what waits and the whole board kept in the tab leave out unanswered drawings. */
-  forNextPage(sent: Sent[]): Sent[] {
-    if (!this.pageOnly.size) return sent;
-    return sent.flatMap((one) => {
-      if (!this.of.touches(one).some((id) => this.pageOnly.has(id))) return [one];
-      const left = this.of.without?.(one, this.pageOnly) ?? [];
-      for (const part of left) this.at.set(part, this.when(one));
-      return left;
-    });
-  }
   /** Keeps what waits for the page after this one. */
   keep() {
     if (this.over) return;
-    const sent = this.forNextPage(this.after(this.from));
+    const sent = this.after(this.from);
     const ids = new Set(sent.flatMap((one) => this.of.touches(one)));
     this.unkept = !leaveIn(device, this.key, sent, new Map([...this.before].filter(([id]) => ids.has(id))), Math.max(0, Math.min(...sent.map((one) => this.when(one)))));
   }
@@ -272,9 +259,8 @@ class Queue<S> {
       void this.next();
     }, ms);
   }
-  /** Answers with the file's answer when the command goes at once. With `keep` off, only this page sends the new items. */
-  send(method: string, params: unknown[], keep = true): Promise<unknown> {
-    if (!keep) for (const id of this.of.touches({ method, params })) this.pageOnly.add(id);
+  /** Answers with the file's answer when the command goes at once; else that it is in the queue, which is on the page and kept. */
+  send(method: string, params: unknown[]): Promise<unknown> {
     return this.add({ method, params, at: Date.now() });
   }
   /** Takes over what a page before this one left. */
@@ -318,10 +304,6 @@ class Queue<S> {
       if (this.heldNext) for (const one of this.sent) this.held.add(one);
       this.heldNext = false;
       this.before = new Map(this.sent.flatMap((one) => this.of.touches(one)).map((id) => [id, this.now!.get(id)]));
-      // The file took it but its answer was lost, or it was undone while waiting.
-      for (const id of this.pageOnly) {
-        if (this.now.has(id) || !this.before.has(id)) this.pageOnly.delete(id);
-      }
       this.tell();
       if (lost) this.refused(new Error("Somebody else changed the same things since, so some of your last changes aren't there."));
       if (!this.sent.length) return void (this.waits = undefined);
@@ -379,7 +361,6 @@ class Queue<S> {
   /** The file has this one: what waits after it starts from there. */
   private went(one: Sent) {
     const ids = this.of.touches(one);
-    for (const id of ids) this.pageOnly.delete(id);
     const waits = new Set(this.sent.flatMap((sent) => this.of.touches(sent)));
     const still = ids.filter((id) => waits.has(id));
     if (still.length) {
@@ -401,7 +382,7 @@ class Queue<S> {
     this.next();
   }
 }
-/** A page that starts a file, opens a guest draft or takes over queued changes has a queue for useStatewire's `materialize`. */
+/** The queue of a draft made without an account, for useStatewire's `materialize` and `materializeKey`; undefined for any other file. `file`: draftOf. */
 export function useQueue<S>(file: string | undefined, of: QueueOf<S>): { queue?: Queue<S>; refused?: unknown } {
   const [, draw] = useState(0);
   const [refused, setRefused] = useState<unknown>();

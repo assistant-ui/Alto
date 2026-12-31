@@ -165,7 +165,6 @@ export function LocalBoard({ storage, first }: { storage: string; first?: () => 
     };
     const command = (method: string, ...params: unknown[]) => run({ method, params } as unknown as Statewire.Command<Commands>);
     return {
-      draw: async (items) => command("add", items),
       add: async (items) => {
         // One an undo brings back, whose data was swept: kept again before its item is.
         const shown = items.flatMap((item) => (item.kind === "image" ? [item.image] : []));

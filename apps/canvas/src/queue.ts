@@ -44,17 +44,7 @@ export function fold(draft: State, command: Statewire.Command<Commands>, sent?: 
 /** How a draft's page sends (alto-ui/begun useQueue): a command's change in a board, a command in parts, and changes done over by later ones left out. */
 const inChunks = <T,>(all: readonly T[]) => Array.from({ length: Math.ceil(all.length / PARTS) }, (_, i) => all.slice(i * PARTS, (i + 1) * PARTS));
 const SETTINGS = "settings";
-/** Leave out only these items, even when a retry has put several in one command. */
-function without(sent: Sent, gone: ReadonlySet<string>): Sent[] {
-  if (sent.method !== "add" && sent.method !== "change") return [sent];
-  const [items, was] = sent.params as [{ id: string }[], Record<string, string>?];
-  const left = items.filter(({ id }) => !gone.has(id));
-  if (!left.length) return [];
-  const words = was && Object.fromEntries(Object.entries(was).filter(([id]) => !gone.has(id)));
-  return [{ ...sent, params: words ? [left, words] : [left] }];
-}
 export const QUEUE = {
-  without,
   apply: (draft: State, sent: Sent) => fold(draft, sent as unknown as Statewire.Command<Commands>, undefined, true),
   parts: ({ method, params: [first, ...rest] }: Sent): Sent[] => (Array.isArray(first) && first.length > PARTS ? inChunks(first).map((some) => ({ method, params: [some, ...rest] })) : [{ method, params: [first, ...rest] }]),
   fewer: (sent: Sent[]): Sent[] => {
@@ -93,6 +83,10 @@ export const QUEUE = {
     if (method !== "remove") return undefined;
     const gone = new Set(params[0] as string[]);
     // What waited to be put up or changed and is gone now isn't, or it would be back.
-    return before.flatMap((sent) => without(sent, gone));
+    return before.flatMap((sent) => {
+      if (sent.method !== "add" && sent.method !== "change") return [sent];
+      const left = (sent.params[0] as { id: string }[]).filter(({ id }) => !gone.has(id));
+      return left.length ? [{ ...sent, params: [left, ...sent.params.slice(1)] }] : [];
+    });
   },
 };
