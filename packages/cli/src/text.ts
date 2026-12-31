@@ -50,7 +50,8 @@ export const stepText = (step: Pick<Step, "data" | "type">): string => {
   // A person's step reads as what an answer on it is signed for (signing.ts askedOf, AUI-465), never another field.
   if (step.type === "user.ask") return typeof data.question === "string" && data.question ? data.question : step.type;
   if (step.type === "user.review") return typeof data.look === "string" && data.look ? data.look : step.type;
-  if (step.type.startsWith("user.")) return step.type;
+  // A card, and any newer kind of step on a person: its few words are its title.
+  if (step.type.startsWith("user.")) return typeof data.title === "string" && data.title ? data.title : step.type;
   for (const field of ["question", "brief", "what"]) if (typeof data[field] === "string" && data[field]) return data[field] as string;
   return step.type;
 };
