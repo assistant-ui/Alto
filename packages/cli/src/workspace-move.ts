@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { Usage } from "./args.ts";
 import { Refused, type Identity } from "./client.ts";
 import type { BoardEntry } from "./config.ts";
-import { WorkspaceClient, actorOfUrl } from "./workspace.ts";
+import { WorkspaceClient, actorOfUrl, workspaceUrl } from "./workspace.ts";
 
 type Cell = string | number | null | { $b64: string };
 export type TableMeta = { name: string; sql?: string; columns: string[]; rows: number; hash: string };
@@ -329,7 +329,7 @@ export async function markMoved(from: MoveClient, to: string | undefined, say: (
 
 /** A workspace by its URL, signed in as a board at that URL would be (a dev server's: as `dev`). */
 export function moveClient(url: string, identity: Identity, dev: string | undefined): MoveClient {
-  const clean = url.replace(/\/(api\/(workspace|triage|inbox)\/?)?$/, "").replace(/\/+$/, "");
+  const clean = workspaceUrl(url).replace(/\/+$/, "");
   const entry: BoardEntry = { url: clean, name: "Workspace", ...(dev !== undefined && { dev }) };
   return new MoveClient(entry, identity);
 }

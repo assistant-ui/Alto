@@ -97,6 +97,9 @@ export function actorOfUrl(url: string): string | undefined {
   return /^[A-Z][A-Za-z0-9_]*-[A-Za-z0-9_-]+$/.test(raw) ? `${parsed.host.toLowerCase()}-${raw}` : undefined;
 }
 
+/** A workspace's link without the ending of its API or of its Triage's (`/api/workspace`, `/api/triage`; `/api/inbox`, its older name). */
+export const workspaceUrl = (link: string): string => link.replace(/\/(api\/(workspace|triage|inbox)\/?)?$/, "");
+
 /** A workspace's class in the board app (its manifest's alto.actors); the first builds named it Inbox. */
 const WORKSPACE_CLASSES = ["Workspace", "Inbox"];
 
