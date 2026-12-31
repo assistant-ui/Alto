@@ -1,7 +1,7 @@
 // AppRunner: the Durable Object that runs one LiveWorker (a file of an app): its version gate, facet, sharing,
 // no-sign-in paths, connections, agents, blobs and storage. Moved out of worker.ts as it was.
 import { cut } from "../../../../packages/protocol/src/cut";
-import { GUEST_READ_MOST, GUEST_READING_ROWS, guestBudget, guestCarried, guestMessagesMs, guestShort, guestExit, guestFacet, guestRows, guestRequest, guestTaken, guestUnheard, guestUnsaidCpu, type GuestAccount, type GuestEnded } from "../../files/guests/account";
+import { GUEST_READ_MOST, GUEST_READING_ROWS, GUEST_CPU_SLACK_MS, GUEST_LOST_SLACK_MS, guestBudget, guestMessagesMs, guestExit, guestFacet, guestRows, guestRequest, guestTaken, guestUnheard, guestUnsaidCpu, type GuestAccount, type GuestEnded } from "../../files/guests/account";
 import { pendingIndex, type Entry } from "../../files/drive/pending-index";
 import { appRunner, appStore, keptDid, publicDid, storageDid, type StorageDid } from "../../identity/did/did-alias";
 import { named } from "../../agents/sessions/agentbase";
@@ -1151,8 +1151,7 @@ export class AppRunner extends DurableObject<Env> {
       const day = today();
       // A new day begins with nothing spent; what is awake, and until when it is paid for, goes on.
       const fresh = (of: GuestAccount | undefined): GuestAccount => (of?.day === day ? of : { day, state: "open", spent: 0, left: 0, asked: 0, items: of?.items ?? 0, full: of?.full, paid: of?.paid, facet: of?.facet,
-        // What was paid and not yet heard of (platformGuestSeen) is heard of on the new day.
-        ...(of?.cpu && { cpu: guestCarried(of) }), ...(of?.facet && of.build !== undefined && { build: of.build, builds: 1 }) });
+        ...(of?.facet && of.build !== undefined && { build: of.build, builds: 1 }) });
       const a = fresh(was);
       const start = was?.day === day ? 0 : GUEST_COST.start;
       const { want, least } = guestRequest(a, start, extra);
@@ -1239,7 +1238,7 @@ export class AppRunner extends DurableObject<Env> {
       return await run();
     } finally {
       const alone = !others && nth === this.#guestBegun;
-      const ms = Math.max(0, this.#guestCalls.end() - (alone ? GUEST_COST.requestMs : 0)) + (bytes / 1024) * GUEST_COST.kbMs;
+      const ms = Math.max(0, this.#guestCalls.end() - (alone ? GUEST_COST.requestMs : 0)) + (bytes / 1024) * GUEST_COST.writesKbMs;
       if (ms > 0) {
         this.#guestSpend(ms * GUEST_COST.cpu, ms);
         this.#guestOver();
@@ -1466,7 +1465,7 @@ export class AppRunner extends DurableObject<Env> {
     const held = Math.max(0, a.left, computed);
     const lost = (a.lost ?? 0) + 1;
     // `asked`, too: it isn't what the draft uses, so it asks for no more because of it.
-    this.#guestAccountNow = { ...a, spent: a.spent + held, left: a.left - held, asked: a.asked + held, lost, cpu: (a.cpu ?? 0) + computed / GUEST_COST.cpu };
+    this.#guestAccountNow = { ...a, spent: a.spent + held, left: a.left - held, asked: a.asked + held, lost };
     log("guest-lost", { app: this.#meta()?.app, lost, dollars: held / 1e6 });
     // Once a day for each draft; its name makes it a case of nomOS's, one for all.
     if (lost === GUEST_COST.losses + 1) log("guest-lost-error", { message: `Drafts of people without an account lose their inner object more than ${GUEST_COST.losses} times a day with a page connected and no word why: somebody means to, or something of ours ends it` });
@@ -1483,7 +1482,7 @@ export class AppRunner extends DurableObject<Env> {
     if (!a || !isGuest(this.#meta()?.owner ?? "")) return;
     if (a.state !== "open") return this.#guestSpend(rows === undefined ? Math.max(GUEST_READ_MOST * GUEST_COST.row, computed) : rows * GUEST_COST.row + computed);
     const cost = rows === undefined ? Math.max(0, a.left, computed) : rows * GUEST_COST.row + computed;
-    this.#guestAccountNow = { ...a, spent: a.spent + cost, left: a.left - cost, more: a.more ? GUEST_COST.holdMost : GUEST_COST.holdMore, cpu: (a.cpu ?? 0) + computed / GUEST_COST.cpu };
+    this.#guestAccountNow = { ...a, spent: a.spent + cost, left: a.left - cost, more: a.more ? GUEST_COST.holdMost : GUEST_COST.holdMore };
     log("guest-command-large", { app: this.#meta()?.app, rows });
     // One it asked before this was for less.
     await this.#guestAsking;
@@ -1539,41 +1538,24 @@ export class AppRunner extends DurableObject<Env> {
     return true;
   }
   /**
-   * Cloudflare's word of what the draft's app computed (Tail), some seconds or minutes after: `ms` more. It is paid for, as
-   * a request is. What was paid too little for is paid now, and we hear of it once a day for each draft: then a price of GUEST_COST is too low.
+   * Cloudflare's word of what the draft's app computed (Tail), some seconds or minutes after: `ms` more. Nobody pays by it:
+   * the prices are higher than what was measured. Were one too low all the same, we hear of it, and again each time it is five times as much.
    * `full`: it logged that the draft is full, which is worth one note, not an error for each try.
    */
-  async platformGuestSeen(ms: unknown, full: unknown): Promise<void> {
-    let a = this.#guestAccount();
+  platformGuestSeen(ms: unknown, full: unknown): void {
+    const a = this.#guestAccount();
     if (!a || !isGuest(this.#meta()?.owner ?? "")) return;
     if (full === true && !a.full) {
       a.full = true;
       log("guest-full", { app: this.#meta()?.app });
     }
     if (typeof ms === "number" && ms > 0) a.real = (a.real ?? 0) + ms;
-    // The last word tends to come after its facet ended and what was left went back (#guestDue): it is only written down
-    // then, for the next opening to pay. Asked for now, it would lie here until the day is over.
-    if (!a.facet && !this.#attaching && !this.#appRuns() && (a.paid ?? 0) <= Date.now()) {
-      const short = guestShort(a);
-      if (short) this.#guestPaidShort(a, short);
-      const cost = GUEST_COST.told + short * GUEST_COST.cpu;
-      return this.#kv.put("guest-account", Object.assign(a, { spent: a.spent + cost, left: a.left - cost, cpu: (a.cpu ?? 0) + short }));
+    const short = (a.real ?? 0) - (a.cpu ?? 0);
+    if (short > Math.max(a.lost || a.more ? GUEST_LOST_SLACK_MS : GUEST_CPU_SLACK_MS, 5 * (a.dear ?? 0))) {
+      a.dear = short;
+      log("guest-price-error", { message: "A draft of somebody without an account computed more than it paid for: a price of GUEST_COST is too low, and so may the day's limit be", app: this.#meta()?.app, ms: Math.round(a.real ?? 0), paid: Math.round(a.cpu ?? 0) });
     }
-    this.#guestSpend(GUEST_COST.told);
-    // The facet says what its messages were every few seconds alone: asked now, it may have paid already.
-    if (guestShort(a) && this.#attached && a.facet) await this.#guestCounted(GUEST_ANSWER_MS).catch(() => {});
-    a = this.#guestAccount();
-    if (!a || !isGuest(this.#meta()?.owner ?? "")) return;
-    const short = guestShort(a);
-    if (!short) return;
-    this.#guestPaidShort(a, short);
-    this.#guestSpend(short * GUEST_COST.cpu, short);
-    this.#guestOver();
-  }
-  /** Said once a day for each draft. */
-  #guestPaidShort(a: GuestAccount, short: number) {
-    if (!a.short) log("guest-price-error", { message: "A draft of somebody without an account computed more than it paid for: a price of GUEST_COST is too low. The rest is paid now", app: this.#meta()?.app, ms: Math.round(a.real ?? 0), paid: Math.round(a.cpu ?? 0) });
-    a.short = (a.short ?? 0) + short;
+    this.#kv.put("guest-account", a);
   }
   /** Counts what requests wrote, which no message tells of: after each, since a facet that ends takes its count with it. How many rows the facet changed. */
   async #guestCounted(ms?: number): Promise<number> {

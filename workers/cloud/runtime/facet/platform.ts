@@ -131,8 +131,14 @@ const GUEST_BURST_MESSAGES = 2_000;
 /** A draft that computed this long, in ms, says so, whether or not it wrote a row; and at once from the second on. */
 const GUEST_TELL_BUSY = 100;
 const GUEST_BURST_BUSY = 5_000;
-/** The ms each KB of a draft's messages is taken to compute (guest-id.ts GUEST_COST.kbMs). */
+/**
+ * A Statewire frame of cursors alone, by its letters: it begins with them, and neither names a command nor hides the name
+ * behind an escape. Whether it writes would be known too late: a command in a page's first frame runs some turns after.
+ */
+const CURSORS = /^\{"ctx":(?![^]*(?:cmd|\\))/;
+/** The ms each KB of a draft's messages is taken to compute: of cursors, and of any other, which may write (guest-id.ts GUEST_COST). */
 const GUEST_KB_MS = __GUEST_KB_MS__;
+const GUEST_WRITES_KB_MS = __GUEST_WRITES_KB_MS__;
 /** How long a WebSocket's message is: a string's letters, or bytes. An event the app made itself may have none. */
 const lengthOf = (data) => {
   if (typeof data === "string") return data.length;
@@ -556,7 +562,7 @@ function wrap(Base, name) {
     #wrote(data, apart) {
       const state = this.#state;
       // What it is taken to compute by its length; what each message is, its supervisor adds (account.ts guestMessagesMs).
-      if (state.may !== undefined) state.busy = (state.busy ?? 0) + (lengthOf(data) / 1024) * GUEST_KB_MS;
+      if (state.may !== undefined) state.busy = (state.busy ?? 0) + (lengthOf(data) / 1024) * (typeof data === "string" && matches(CURSORS, data) ? GUEST_KB_MS : GUEST_WRITES_KB_MS);
       // A guest's messages cost their draft too (workers/cloud/files/guests/guest-id.ts GUEST_COST), and many rows at once are told at once.
       state.heard = (state.heard ?? 0) + 1;
       // Whether or not they write: cursors don't.

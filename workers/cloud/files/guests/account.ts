@@ -24,11 +24,11 @@ export interface GuestAccount {
   restarted?: number;
   /** When it was last told there is nothing more for it: what reading it may cost is counted since the first time. */
   no?: number;
-  /** The ms of computing it paid for today, and what Cloudflare says it was (guestShort). */
+  /** The ms of computing it paid for today, and what Cloudflare says it was (app-runner.ts platformGuestSeen). */
   cpu?: number;
   real?: number;
-  /** The ms it had paid too little for, and paid then. */
-  short?: number;
+  /** The ms it computed over what it paid for, as last said. */
+  dear?: number;
   /** It was full once, and that was noted. */
   full?: boolean;
   /** Until when its time awake is paid for (epoch ms). */
@@ -86,16 +86,10 @@ export function guestRequest(a: GuestAccount, start: number, extra: number) {
 /** The ms `messages` of a draft's sockets are taken to compute, their KB aside (the facet adds those as they come). */
 export const guestMessagesMs = (a: GuestAccount, messages: number): number => messages * (GUEST_COST.messageMs + (Math.min(a.items, GUEST_COST.items) / 1000) * GUEST_COST.thingsMs);
 
-/** What isn't yet worth a word: a call or a start is paid as one, whatever it takes, and small times are told by the half second. */
-const GUEST_CPU_SLACK_MS = 2_000;
-/** What was paid and not yet heard of as a day ends is good for the next one, up to this. */
-const GUEST_CPU_CARRY_MS = 60_000;
-export const guestCarried = (a: GuestAccount): number => Math.min(GUEST_CPU_CARRY_MS, Math.max(0, (a.cpu ?? 0) - (a.real ?? 0)));
-/** The ms a draft paid too little for, by what Cloudflare said it computed. */
-export function guestShort(a: GuestAccount): number {
-  const short = (a.real ?? 0) - (a.cpu ?? 0);
-  return short > GUEST_CPU_SLACK_MS ? short : 0;
-}
+/** By how much Cloudflare may count more than was paid before we hear of it: its word may come before the facet's, and small times come by the half second (Tail). */
+export const GUEST_CPU_SLACK_MS = 5_000;
+/** The same for a draft that lost its app midway today: what it paid for that is a guess, not in the ms it paid for. */
+export const GUEST_LOST_SLACK_MS = 60_000;
 
 /** Total rows allowed since the facet started, and how many must remain to begin a command. */
 export function guestRows(a: GuestAccount | undefined): [number, number] {

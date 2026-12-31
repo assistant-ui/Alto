@@ -201,6 +201,7 @@ export function backendModules(code: string, classes: string[], options: { attac
         .replace("__GUEST_SPARE_ROWS__", String(GUEST_SPARE_ROWS))
         .replace("__GUEST_PAGES__", String(GUEST.pages))
         .replace("__GUEST_KB_MS__", String(GUEST_COST.kbMs))
+        .replace("__GUEST_WRITES_KB_MS__", String(GUEST_COST.writesKbMs))
         .replace("__OVERLAP__", () => String(overlap))
         .replace("__FACET_AGAIN__", JSON.stringify(FACET_RESTARTED))
         // A function, so a `$` in a class name is the name's own, not a replacement pattern.

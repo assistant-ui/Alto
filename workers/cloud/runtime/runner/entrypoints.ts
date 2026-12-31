@@ -5,7 +5,7 @@ import { type Env, LIMITS } from "../../platform/config";
 import { GUEST_FULL } from "../../runtime";
 import { DRAFT_ANSWER } from "../../../../packages/protocol/src/guest-calls";
 
-/** The computing of a draft a call to its runner is worth (GUEST_COST.told). */
+/** The computing of a draft a call to its runner is worth: this much costs $0.00001, the call and the row that keeps it an eighth of that. */
 const SEEN_MS = 500;
 /** What the app or Statewire logs of a draft that is full (runtime.ts GUEST_FULL), again and again: one note of the draft's runner instead. */
 const DRAFT_IS_FULL = `storage-full: ${GUEST_FULL}`;
@@ -45,8 +45,7 @@ export class Tail extends WorkerEntrypoint<Env, { app: string; draft?: string }>
       const schedule = scheduleLine(e);
       if (schedule) log("app-schedule", { app, ...schedule });
     }
-    // A call costs as much as 65 ms of computing, and there may be a trace for each message: a small one is passed on now
-    // and then, for all like it.
+    // There may be a trace for each message: a small one is passed on now and then, for all like it.
     if (ms > 0 && ms < SEEN_MS) ms = Math.random() * SEEN_MS < ms ? SEEN_MS : 0;
     if (draft && (ms || full)) await this.ctx.exports.AppRunner.getByName(draft).platformGuestSeen(ms, full).catch(() => {});
   }
