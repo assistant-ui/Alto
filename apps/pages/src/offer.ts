@@ -67,7 +67,9 @@ function elsewhereIn(input: unknown, before: Page): string | undefined {
 /** Offers it what `desk` has, until the function it answers is called. Only once Alto said that the assistant works here (onReady): an edit can write code, and only an Alto that says so asks the person about that. */
 export function offerPage(desk: () => Desk, canEdit: boolean): () => void {
   const offered = offering();
-  const tools = toolsOf(desk, () => {}).map((tool): OfferedTool => {
+  // Calls run one at a time. The edit reads its turn before it waits.
+  let turn = "";
+  const tools = toolsOf(desk, () => {}, undefined, () => turn).map((tool): OfferedTool => {
     const { name, description = "" } = tool;
     const own = offered(tool);
     if (name === "read")
@@ -97,6 +99,7 @@ export function offerPage(desk: () => Desk, canEdit: boolean): () => void {
       // One that brings something in from elsewhere is refused, and not asked about.
       loses: (input, how) => (whyNot(input) ? undefined : own.loses?.(input, how)),
       execute: (input, how) => {
+        turn = how.turn;
         const why = whyNot(input);
         if (why) throw new Error(why);
         return own.execute(input, how);

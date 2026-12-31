@@ -2635,6 +2635,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
             const at = [...flagged.runs.flat(), ...flagged.gaps.flatMap((id) => id ?? [])];
             return at.length ? at.map((id) => editor?.el(id)) : [title.current];
           }}
+          last={flagged.answers > 1}
           onUndo={() => editor!.refuse()}
           onAccept={() => editor!.accept()}
           onAsk={altos ? undefined : (words) => ask(words, changed())}

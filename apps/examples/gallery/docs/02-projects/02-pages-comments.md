@@ -24,6 +24,8 @@ Once you’ve agreed on an entrance, update the sentence. Choose **Resolve** in 
 
 Choose **Ask Pages**, the eyes at the bottom right of the page. If you own the page or can edit it, try *Change the title to Saturday walk in the rain.* This assistant can make the change straight away. Coauthors see the new title. Viewers can ask questions but can’t make edits.
 
+Choose **Undo** under a marked change to take back the last answer's edits. If several answers are marked, the button says **Undo last** and earlier edits stay marked. **Accept** keeps all marked edits.
+
 **Before you send**, check the comments too. Even if you select just one line, your [AI provider](../03-ai-and-agents/03-ai-and-voice.md) can receive the whole page, including code files and other people’s comments and replies. Resolving a thread leaves it available to the assistant.
 
 Your provider bills you. Your chat stays [in this browser for your account](../04-help/02-your-data.md#leave-a-shared-computer). Sharing a page doesn’t include the chat. To stop future requests from Pages, go to [Settings → App permissions](../03-ai-and-agents/02-app-permissions.md#change-your-answer), find **Pages → AI** and choose **Turn off**.

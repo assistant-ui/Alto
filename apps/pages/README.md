@@ -225,8 +225,8 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   had on for now, and Safari drops them when it quits. Its options pick the
   model, how long it thinks, and which of its changes wait for the person's
   approval: all, those that could lose something, or none. What it
-  changes is marked on the page (`src/flagged.tsx`, `alto-ui/flag`), to undo, have
-  changed again or accept. Its card is
+  changes is marked on the page (`src/flagged.tsx`, `alto-ui/flag`). Undo takes back
+  one answer at a time, newest first. Accept keeps all marked changes. Its card is
   dragged anywhere, by its edges to another size, or is a panel at the right.
 - **Alto's own assistant** stands in its place where Alto says that it works in
   the file (`alto-ui/alto-eyes`), with the same tools (`src/offer.ts`). Alto asks
