@@ -142,7 +142,11 @@ export function createPinsController(deps: PinsControllerDeps) {
 
   async function send(comment: string) {
     const registry = deps.getRegistry();
-    if (!pending || !registry?.feedback || !comment.trim() || sending) return;
+    if (!pending || !comment.trim() || sending) return;
+    if (!registry?.feedback) {
+      if (draft) draft = { ...draft, problem: "This source takes no comments, so your words stay here." };
+      return deps.redraw();
+    }
     const spot = pending;
     // The words stay when another source opens, and its scenes can have the same names.
     if (spot.source !== deps.getSource()) return deps.say("This comment is about another source. Click its spot here first.");
@@ -191,6 +195,7 @@ export function createPinsController(deps: PinsControllerDeps) {
     refresh: refreshPins,
     /** Another source is open: these pins, and what is still being read of them, are not its. Comment and Pins end where it takes none; words already typed stay. */
     forget() {
+      if (draft) draft = { ...draft, problem: undefined };
       pins = [];
       pinsFailed = false;
       pinsShown = pinsAnswered = pinsRead;

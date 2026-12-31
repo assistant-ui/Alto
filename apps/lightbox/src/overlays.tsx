@@ -1,6 +1,7 @@
 // Floating forms over Lightbox's canvas: the source URL prompt and the comment draft box.
 import { Button, cn, Input, Textarea } from "alto-ui";
 import { commitFirst } from "alto-ui/keys";
+import { ErrorLine } from "alto-ui/kit/error-line";
 
 /** A box over the canvas (the open form, a comment): the canvas leaves its pointer and wheel alone. */
 const OVER = "surface cursor-auto rounded-surface p-4 ring-1 ring-foreground/10";
@@ -10,6 +11,7 @@ export interface DraftBox {
   left: number;
   top: number;
   where: string;
+  problem?: string;
 }
 
 export function OpenForm({ defaultUrl, onOpen }: { defaultUrl: string; onOpen: (typed: string) => void }) {
@@ -65,6 +67,7 @@ export function Draft({ d, sending, onSend, onCancel }: { d: DraftBox; sending: 
           }
         }}
       />
+      {d.problem && <ErrorLine>{d.problem}</ErrorLine>}
       <div className="flex justify-end gap-1.5">
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
           Cancel
