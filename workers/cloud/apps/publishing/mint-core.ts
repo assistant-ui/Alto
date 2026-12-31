@@ -2,7 +2,7 @@
 // MintStore is the Durable Object that keeps a store.
 //
 // One app is one identity from its first deploy to production: did:web:<name>.alto.town:apps:<app>, under its person's
-// public name (town-did.ts), or, in a store from before Dec 22, 2026, did:web:<Mint's host>:mint:<store>:<app>. Mint holds
+// public name (town-did.ts). Mint holds
 // the app's P-384 signing key (made inside its Durable Object, never sent anywhere) and serves its DID document, so
 // the author never handles a key. Every deploy is the same app at another build:
 //
@@ -13,12 +13,12 @@
 //   promote   the production feed lists that build; every installed copy takes it on its next update check.
 //   rollback  promoting an older build: Alto never installs a lower build than one it ran, so Mint restamps the older
 //             build's contents as a new, higher build ("rollback of …") and promotes that.
-//   unlist    the store's catalog drops the app and its feed lists nothing, so nobody new gets it. Its key and DID
+//   unlist    the store's page drops the app and its feed lists nothing, so nobody new gets it. Its key and DID
 //             document stay: installed copies keep running and verifying, on the build they have.
-//   relist    the catalog and the feed offer it again, at production as it is then.
+//   relist    the page and the feed offer it again, at production as it is then.
 import { cut } from "../../../../packages/protocol/src/cut";
 import { BundleBuilder, Bundle } from "wbn";
-import { mintDid, SLUG } from "./mint-did";
+import { SLUG } from "./mint-did";
 import { toMultikey, type PublicKey } from "../../../../packages/app-bundle/src/swbn/keys";
 import { publicHeritage } from "../../../dashboard/src/apps/install/heritage";
 import { manifestPath } from "../../../../packages/app-bundle/src/swbn/manifest";
@@ -47,9 +47,9 @@ export function appSlug(name: string, taken: (slug: string) => boolean): string 
   }
 }
 
-export function checkSlug(kind: "store" | "app", v: unknown): string {
+export function checkSlug(v: unknown): string {
   if (typeof v !== "string" || !SLUG.test(v)) {
-    throw new MintError("bad-name", `A ${kind} name is 1 to 32 lowercase letters, digits or hyphens, starting with a letter and not ending with a hyphen (my-app), not ${JSON.stringify(v)}.`);
+    throw new MintError("bad-name", `An app name is 1 to 32 lowercase letters, digits or hyphens, starting with a letter and not ending with a hyphen (my-app), not ${JSON.stringify(v)}.`);
   }
   return v;
 }
@@ -65,33 +65,11 @@ export class MintError extends Error {
   }
 }
 
-/** Where the things of a store from before alto.town live, from Mint's origin (https://appos.assistant-ui.workers.dev). */
-export function mintUrls(origin: string, store: string, app: string) {
-  const host = new URL(origin).host;
-  const base = `${origin}/mint/${store}/${app}`;
-  return {
-    did: mintDid(host, store, app),
-    feed: `${base}/updates.json`,
-  };
-}
-
-/** The store's catalog, the App Store's format (workers/dashboard/src/apps/catalog/catalog.ts): its apps in production. */
-export const catalogUrl = (origin: string, store: string) => `${origin}/mint/${store}/catalog.json`;
-
-
 /** The link that opens a build in Alto: an install link (workers/dashboard/src/pages/dashboard.tsx, ?install=). */
 export const openLink = (page: string, bundle: string) => `${page}/?install=${encodeURIComponent(bundle)}`;
 
-/** A Mint path on its origin: /mint/<store>/<app>/did.json and the rest. */
-export function parseMintPath(pathname: string): { store: string; app?: string; file: string } | undefined {
-  const m = /^\/mint\/([^/]+)\/(?:([^/]+)\/)?(did\.json|updates\.json|catalog\.json)$/.exec(pathname);
-  if (!m || !SLUG.test(m[1]!) || (m[2] !== undefined && !SLUG.test(m[2]))) return undefined;
-  if ((m[3] === "catalog.json") !== (m[2] === undefined)) return undefined;
-  return { store: m[1]!, ...(m[2] ? { app: m[2] } : {}), file: m[3]! };
-}
-
 /** The DID document: the signing key(s) Mint holds for the app, and its production feed. */
-export function didDocument(did: string, keys: PublicKey[], feed: string, moved?: { to: string; proof: string }) {
+export function didDocument(did: string, keys: PublicKey[], feed: string) {
   const verificationMethod = keys.map((k, i) => ({
     id: i === 0 ? `${did}#mint` : `${did}#mint-${i}`,
     type: "Multikey",
@@ -103,7 +81,7 @@ export function didDocument(did: string, keys: PublicKey[], feed: string, moved?
     id: did,
     verificationMethod,
     assertionMethod: verificationMethod.map((m) => m.id),
-    service: [{ id: `${did}#updates`, type: UPDATES_TYPE, serviceEndpoint: feed }, ...(moved ? [{ id: `${did}#moved-to`, type: "AltoMovedTo", serviceEndpoint: moved.to, proof: moved.proof }] : [])],
+    service: [{ id: `${did}#updates`, type: UPDATES_TYPE, serviceEndpoint: feed }],
   };
 }
 

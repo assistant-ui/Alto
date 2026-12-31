@@ -23,9 +23,7 @@ import { aiRoute } from "./ai/routes";
 import { pickHolder } from "./roles";
 import { endLines } from "./agents/sessions/assistant-line";
 import { adminRoute } from "./identity/accounts/admin-changes";
-import { mintOrigin, mintPublic } from "./identity/did/documents";
 import { mintRoute, publishRoute } from "./apps/publishing/routes";
-import { parseMintPath } from "./apps/publishing/mint-core";
 import { connectionsRoute } from "./integrations/connections/routes";
 import { MAX_UPLOAD_BYTES, SECRETS_TOO_BIG } from "./apps/deployment/secrets";
 import { fromBase64 } from "../../packages/app-bundle/src/swbn/keys";
@@ -611,17 +609,6 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       const [a, b] = logPath[1] === "inclusion" ? [count("index"), count("size")] : [count("from"), count("to")];
       const hashes = a < 0 || b < 0 ? undefined : await (logPath[1] === "inclusion" ? recovery.inclusion(a, b) : recovery.consistency(a, b));
       return hashes ? json({ hashes }, 200, open) : fail("bad-request", "The log has no such tree or entry.", 400);
-    }
-    // Mint's public files (MintStore): its apps' DID documents and feeds, and each store's catalog. Public like
-    // bundles by hash: the sandbox resolves the DIDs, Alto reads the feeds; a store's catalog is
-    // there for whoever is given its link (Mint's page and CLI print it), and nothing in Alto reads it.
-    // On the host their DIDs name alone, never alto-os.com.
-    const mintFile = (request.method === "GET" || request.method === "HEAD") && url.origin === mintOrigin(this.env) ? parseMintPath(path) : undefined;
-    if (mintFile) {
-      const doc = await mintPublic(this.ctx.exports, mintFile.store, mintFile.app, mintFile.file);
-      if (!doc) return fail("not-found", "Mint has nothing here.", 404);
-      const type = mintFile.file === "did.json" ? "application/did+json" : "application/json";
-      return new Response(JSON.stringify(doc), { headers: { "Content-Type": type, "Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*", "X-Content-Type-Options": "nosniff" } });
     }
     // A bundle over 32 MB, in parts (AppStore.beginParts, putParts): POST its first bytes with ?size, PUT each part
     // (?hash&upload&part, straight into the R2 upload, which only its id opens), POST the parts' etags (?hash&upload).

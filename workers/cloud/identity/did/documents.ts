@@ -16,10 +16,3 @@ export function didFetcher(exports: CloudExports) {
 export function mintOrigin(env: Pick<Env, "ALTO_SHELL_ORIGINS">): string {
   return new URL(env.ALTO_SHELL_ORIGINS.split(/\s+/).filter(Boolean)[0]!).origin;
 }
-
-export const storeName = (slug: string) => `s:${slug}`;
-
-/** A public file (/mint/<store>/…): a DID document, a feed or the catalog, as JSON; null for none. */
-export async function mintPublic(exports: CloudExports, store: string, app: string | undefined, file: string): Promise<unknown | null> {
-  return exports.MintStore.getByName(storeName(store)).publicFile(app ?? null, file);
-}

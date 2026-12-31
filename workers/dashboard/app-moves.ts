@@ -40,7 +40,6 @@ export const FROM_MINT = {
   did: "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples",
   /** The one build its last feed lists: the cloud keeps it (AppBuilds.#makeRoom). */
   last: { version: "0.0.349", build: 349, hash: "0d0aefd3b7f008402e4db5aca2ddb3638cc8f473d3369eb5b3265080d2ea1854" },
-  proof: "lmMCbEXNtovRzS12t0LEaLDgztHUEbV8R2poMvrVLRZylxJtSfAzxzBrCf-aYF5lsaBa1k4w8w6Q3wmzmWcBnMmXUn_sfz2liXbhDivHqXPHZfIywF1t5Mo2mfQQPmlw",
 };
 
 /** The ops the did:keys of Riff, Indexical and PR Summaries signed for their move here (Dec 24, 2026), by app folder. */
