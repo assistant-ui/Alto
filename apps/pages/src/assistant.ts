@@ -304,7 +304,7 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, may?: (chan
         // The person may have written there since it read.
         const unread = unreadIn(before, edit, input);
         if (unread.length) throw new Error(notDone(...unread));
-        editor.edit(edit, before, seen, turn);
+        editor.edit(edit, before, { turn, seen });
         const after = Object.fromEntries(editor.held.map((b) => [b.id, b]));
         return { said: saidOf(edit, before), answer: { blocks: editor.held.length, ...missingIn(before.blocks, edit), ...revsOf({ blocks: after, files: { ...before.files, ...edit.files } as Record<string, string> }, { put: edit.put, files: Object.fromEntries(Object.entries(edit.files ?? {}).filter(([, text]) => text !== null)) }) } };
       } catch (e) {

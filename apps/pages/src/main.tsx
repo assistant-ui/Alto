@@ -1598,7 +1598,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     const was = { ...state.files, ...typed };
     typeLast();
     handed.current = undefined;
-    editor?.edit(edit, { ...state, files: was });
+    editor?.edit(edit, { ...state, files: was }, "person");
     if (handed.current) runs.change(changed, was, handed.current);
     return true;
   };
@@ -2228,7 +2228,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
               else if (e.key === "Enter" || (e.key === "ArrowDown" && end)) editor?.focus();
             }}
           />
-          <Fold open={state.skill !== null}>{state.skill !== null && <Skill name={skillName(state.title)} about={state.skill} canEdit={canEdit} onChange={(skill) => (skill === null ? editor?.edit({ skill }, state) : send({ skill }))} />}</Fold>
+          <Fold open={state.skill !== null}>{state.skill !== null && <Skill name={skillName(state.title)} about={state.skill} canEdit={canEdit} onChange={(skill) => (skill === null ? editor?.edit({ skill }, state, "person") : send({ skill }))} />}</Fold>
           {/* The page's details, where it shows them: who made it and when on one quiet line, and under it its tags, which are given here. */}
           <Fold open={state.details}>
             {state.details && (

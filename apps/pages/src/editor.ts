@@ -1619,12 +1619,12 @@ export class Editor {
   }
 
   /**
-   * An edit made for this person, by their assistant: drawn and handed on as a change of their own is, and theirs to
+   * An edit from beside the words, by the person or by their assistant in an answer (`by`): drawn and handed on as a change of their own is, and theirs to
    * undo in one step, with what it changes beside the blocks (`was`: the page before). While they write in the page,
-   * their caret stays in its words, and the blocks they picked whole stay picked; else what is selected is let go. It is
-   * marked as the assistant's (flagged) until the person sees to it, unless they have `seen` it already.
+   * their caret stays in its words, and the blocks they picked whole stay picked; else what is selected is let go. The
+   * assistant's is marked (flagged) until the person sees to it, unless they have `seen` it already.
    */
-  edit({ put, place, remove, from, filesFrom: over, ...page }: Edit, was: Page, seen = false, turn = "") {
+  edit({ put, place, remove, from, filesFrom: over, ...page }: Edit, was: Page, by: "person" | { turn: string; seen: boolean }) {
     if (!this.#editable) return;
     const [held, last] = [this.held.map((b) => b.id), this.#undo.at(-1)];
     const next = edited(this.held, { ...(put && { put }), ...(place && { place }), ...(remove && { remove }), ...(from && { from }) });
@@ -1638,9 +1638,10 @@ export class Editor {
     if (!step || step === last) return;
     // What the person types next is a step of theirs.
     step.group = undefined;
+    if (by === "person") return this.#opts.onSelect();
     step.made = {};
-    if (seen) this.#approved({ put, remove, ...page });
-    else step.flag = { turn, read: [], put: [...(put ?? []), ...(place ?? [])].map((b) => b.id), gone: (remove ?? []).filter((id) => held.includes(id)).map((id) => held.slice(0, held.indexOf(id)).reverse()) };
+    if (by.seen) this.#approved({ put, remove, ...page });
+    else step.flag = { turn: by.turn, read: [], put: [...(put ?? []), ...(place ?? [])].map((b) => b.id), gone: (remove ?? []).filter((id) => held.includes(id)).map((id) => held.slice(0, held.indexOf(id)).reverse()) };
     this.#dress();
     this.#opts.onSelect();
   }
