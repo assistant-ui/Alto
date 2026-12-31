@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Dialog, dialogActions } from "../../components/dialog";
+import { Dialog, dialogActions, useHeld } from "../../components/dialog";
 import { LazyPart } from "../../components/error-boundary";
 import { AppIcon } from "../../components/app-icon";
 import { currentLimitNotice, dismissLimitNotice, onPrompts } from "./permissions";
@@ -101,6 +101,7 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
   const [model, setModel] = useState(prompt.model ?? "");
   const [effort, setEffort] = useState(prompt.effort ?? "");
   const [busy, setBusy] = useState(false);
+  const held = useHeld(busy);
   const [error, setError] = useState<string>();
   useEffect(() => {
     readHosts().then(
@@ -140,6 +141,8 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
   };
   return (
     <Dialog
+      busy={held}
+      running={busy}
       onClose={() => answerAgentStartPrompt(prompt.id, null)}
       heading={`${prompt.appName} wants to start an agent`}
       icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
@@ -221,8 +224,8 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
             </p>
           )}
           <div className={dialogActions}>
-            <button type="button" className="ghost" onClick={() => answerAgentStartPrompt(prompt.id, null)}>
-              Cancel
+            <button type="button" className="ghost" disabled={held} onClick={() => answerAgentStartPrompt(prompt.id, null)}>
+              {busy && !held ? "Close" : "Cancel"}
             </button>
             {unconfirmed && picked && (
               <button type="button" className="ghost" disabled={busy} onClick={() => start(true)}>
@@ -266,6 +269,7 @@ function AgentAttachDialog({ prompt }: { prompt: AgentAttachPrompt }) {
   const armed = useArmed();
   const [picked, setPicked] = useState(() => prompt.sessions.find((s) => s.id === prompt.picked)?.id ?? prompt.sessions[0]?.id);
   const [busy, setBusy] = useState(false);
+  const held = useHeld(busy);
   const [error, setError] = useState<string>();
   const join = () => {
     if (!picked) return;
@@ -282,6 +286,8 @@ function AgentAttachDialog({ prompt }: { prompt: AgentAttachPrompt }) {
   const none = !prompt.sessions.length;
   return (
     <Dialog
+      busy={held}
+      running={busy}
       onClose={() => answerAgentAttachPrompt(prompt.id, null)}
       heading={`${prompt.appName} wants to join an agent session`}
       icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
@@ -316,8 +322,8 @@ function AgentAttachDialog({ prompt }: { prompt: AgentAttachPrompt }) {
           </p>
         )}
         <div className={dialogActions}>
-          <button type="button" className="ghost" autoFocus={none} onClick={() => answerAgentAttachPrompt(prompt.id, null)}>
-            Cancel
+          <button type="button" className="ghost" autoFocus={none} disabled={held} onClick={() => answerAgentAttachPrompt(prompt.id, null)}>
+            {busy && !held ? "Close" : "Cancel"}
           </button>
           {!none && (
             <button type="submit" disabled={!armed || busy || !picked}>
