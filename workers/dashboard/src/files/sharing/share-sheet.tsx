@@ -151,6 +151,16 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
   const turn = useRef(0);
   /** With the last read failed: how to show the file once it is read, and what that says of the change before it. */
   const owed = useRef<(now: State) => void>(undefined);
+  /** The change made last, until the file is read after it. */
+  const last = useRef<Promise<void>>(undefined);
+  /** Before something else is said: nothing of what was done earlier shows now, or once the file is read. */
+  const unsay = () => {
+    setError("");
+    setNote("");
+    owed.current = undefined;
+  };
+  /** What was done, after what was said since the last change began: a hand-over is asked while one is on its way. */
+  const alsoSay = (what: string) => setNote((was) => `${was} ${what}`.trim());
 
   const read = useCallback(async (): Promise<State> => {
     if (!liveWorker) return HERE_ONLY;
@@ -196,28 +206,30 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
       };
     });
   }, [read]);
+  /** Reads the file again, for nobody's change. Throws when that fails, unless a change since reads it too. */
+  const refresh = useCallback(async () => {
+    const mine = turn.current;
+    try {
+      const now = await read();
+      if (mine !== turn.current) return;
+      const show = owed.current ?? setState;
+      owed.current = undefined;
+      show(now);
+    } catch (e) {
+      if (mine === turn.current) throw e;
+    }
+  }, [read]);
   // Back on this window, or online: whose it is, and who is asked, may have changed meanwhile. A change made here reads by itself.
   useEffect(() => {
     if (!liveWorker || busy) return;
-    const again = () => {
-      const mine = turn.current;
-      void read().then(
-        (now) => {
-          if (mine !== turn.current) return;
-          const show = owed.current ?? setState;
-          owed.current = undefined;
-          show(now);
-        },
-        () => {},
-      );
-    };
+    const again = () => void refresh().catch(() => {});
     window.addEventListener("focus", again);
     window.addEventListener("online", again);
     return () => {
       window.removeEventListener("focus", again);
       window.removeEventListener("online", again);
     };
-  }, [read, liveWorker, busy]);
+  }, [refresh, liveWorker, busy]);
 
   /** Takes something away in this file. No answer: what may `still` be so is said. Gone already, as after one that got none, is done. */
   const takeAway = <T,>(b: FileApp, call: "_members" | "_links" | "_agents", body: unknown, still: string) =>
@@ -231,21 +243,19 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
    * done all the same, and is then said to be. What went wrong shows at once (`fail`), before that read, and another try
    * needn't wait for it. A read that fails is said too: the sheet is from before.
    */
-  const run = async ({ make, done, said }: Change, fail: (say: (was: string) => string) => void = setError) => {
-    if (busy) return;
+  const run = (change: Change, fail: (say: (was: string) => string) => void = setError) => (busy ? undefined : (last.current = makeAndRead(change, fail)));
+  const makeAndRead = async ({ make, done, said }: Change, fail: (say: (was: string) => string) => void) => {
     const mine = ++turn.current;
     setBusy(true);
-    setError("");
+    unsay();
     setInviteError("");
-    setNote("");
-    owed.current = undefined;
     let failed = false;
     const show = (now: State) => {
       setState(now);
       if (failed && !done(now)) return fail((was) => was.replace(` ${FROM_BEFORE}`, ""));
       setError("");
       fail(() => "");
-      setNote(said(now));
+      alsoSay(said(now));
     };
     try {
       await make(await fileApp(app));
@@ -383,9 +393,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
     if (!state?.me || busy) return;
     turn.current++;
     setBusy(true);
-    setError("");
-    setNote("");
-    owed.current = undefined;
+    unsay();
     try {
       await takeAway(await fileApp(app), "_members", { user: state.me }, "you may still be on this file");
       await deleteLiveWorkerLiveFiles(liveWorker, eraseAppData);
@@ -394,6 +402,22 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
       setError((e as Error).message);
       setBusy(false);
     }
+  }
+
+  /** Asked to take it over, maybe with a change still on its way (`busy`): that one reads the file, and says how it went, first. */
+  async function asked(name: string) {
+    if (!busy) unsay();
+    alsoSay(`Asked ${name}. The file stays yours until a day after they accept.`);
+    await last.current;
+    turn.current++;
+    await refresh().catch(() => {
+      const show = owed.current ?? setState;
+      owed.current = (now) => {
+        show(now);
+        setError((was) => (was === FROM_BEFORE ? "" : was));
+      };
+      setError((was) => was || FROM_BEFORE);
+    });
   }
 
   /** Takes back the ask to take the file over. */
@@ -422,7 +446,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
   async function copy() {
     if (!state || !link?.key) return;
     const url = state.url(link.key);
-    setError("");
+    unsay();
     try {
       await navigator.clipboard.writeText(url);
       setManual("");
@@ -694,7 +718,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
       )}
       <form method="dialog" className={`${dialogActions} sharing-foot [&.sharing-foot]:m-0`}>
         <p className={sharingStatus} role="status">
-          {error ? "" : note || (busy && "Saving…")}
+          {note || (busy && !error && "Saving…")}
         </p>
         {error && (
           <p className={`${sharingStatus} [&.error]:text-danger error [.home-invited_&]:basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui`} role="alert">
@@ -714,7 +738,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
           file={{ app: app.bundleId, file: liveWorker, title: title || "this file" }}
           to={handing}
           onClose={() => setHanding(undefined)}
-          onAsked={() => void run({ make: async () => {}, done: () => true, said: () => `Asked ${nameOf(handing)}. The file stays yours until a day after they accept.` })}
+          onAsked={() => void asked(nameOf(handing))}
         />
       )}
       {leaving && (
