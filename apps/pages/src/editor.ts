@@ -603,10 +603,20 @@ const RULE: ElementTransformer = {
 
 /** The blocks at a moment and what was selected in them, always both: a selection is a count of characters, right only in these. */
 type Shown = { blocks: Block[]; sel?: Sel };
+/** `to`, where the ends of `sel` went as `was` became `now`. A block moved from it, or into it, can put others that weren't selected between them: then only the caret stays. */
+function onlySelected(sel: Sel, was: Block[], to: Sel, now: Block[]): Sel {
+  const between = (blocks: Block[], { anchor, focus }: Sel) => {
+    const [first, last] = [anchor, focus].map((at) => blocks.findIndex((b) => b.id === at.id)).sort((a, b) => a - b);
+    return blocks.slice(first, last! + 1);
+  };
+  const had = new Set(between(was, sel).map((b) => b.id));
+  const others = between(now, to).slice(1, -1).filter((b) => !had.has(b.id));
+  return others.some((b) => was.some((one) => one.id === b.id)) ? { anchor: to.focus, focus: to.focus } : to;
+}
 /** What is selected in blocks somebody changed since: each end with the words it was in. Undefined where they are gone. */
 function carrySel({ blocks, sel }: Shown, now: Block[]): Sel | undefined {
   const [anchor, focus] = [sel?.anchor, sel?.focus].map((at) => at && carryCaret(at, blocks.find((b) => b.id === at.id), now, BLOCKS, (b) => plain(runsOf(b))));
-  return anchor && focus ? { anchor, focus } : undefined;
+  return anchor && focus ? onlySelected(sel!, blocks, { anchor, focus }, now) : undefined;
 }
 /** The same moment, had `edit` been made before it. */
 const had = (shown: Shown, edit: Edit): Shown => {
@@ -887,7 +897,7 @@ export class Editor {
   /** What is selected, in the page's `next` blocks, while the keyboard is in the words. As the screen has it: the browser tells of a new selection only a moment after it is made. */
   #carried(next: Block[]): Sel | undefined {
     const sel = document.activeElement === this.#root ? this.#now() : undefined;
-    return sel && { anchor: this.#carry(sel.anchor, next), focus: this.#carry(sel.focus, next) };
+    return sel && onlySelected(sel, this.blocks, { anchor: this.#carry(sel.anchor, next), focus: this.#carry(sel.focus, next) }, next);
   }
 
   /** A place after the page changed: with the words it is in, whichever block has them now. Undefined where they are gone. */
