@@ -257,9 +257,8 @@ function Trace({ worker, host, owner, repo, trace }: { worker: LiveWorker; host:
   const [problem, setProblem] = useState<string>();
   const [tries, setTries] = useState(0);
   useEffect(() => {
-    // A read for a trace the page has since left is dropped: only the current one's answer shows.
+    // A read since asked for again is dropped. What was read stays on the page while it is.
     let live = true;
-    setFound(undefined);
     setProblem(undefined);
     traceOf(worker, owner, repo, trace).then(
       (r) => live && setFound(r),
@@ -269,7 +268,7 @@ function Trace({ worker, host, owner, repo, trace }: { worker: LiveWorker; host:
       live = false;
     };
   }, [worker, owner, repo, trace, tries]);
-  if (problem) return <div className="mx-auto max-w-3xl px-gutter py-6"><Notice tone="problem" title="Couldn't read this trace" action={{ label: "Try again", run: () => setTries(tries + 1) }}>{problem}</Notice></div>;
+  if (problem && !found) return <div className="mx-auto max-w-3xl px-gutter py-6"><Notice tone="problem" title="Couldn't read this trace" action={{ label: "Try again", run: () => setTries(tries + 1) }}>{problem}</Notice></div>;
   if (!found) return <p className={`py-10 text-center ${MUTED}`}>Reading the trace…</p>;
   if (!found.doc.sessions.length && !found.unread.length) return <ErrorLine className="mx-auto max-w-3xl px-gutter py-6">Its author retracted this trace.</ErrorLine>;
   return (
@@ -279,11 +278,13 @@ function Trace({ worker, host, owner, repo, trace }: { worker: LiveWorker; host:
           <SessionView session={s} people={host.people} />
         </Boundary>
       ))}
-      {found.unread.map((name) => (
-        <p key={name} className={`pb-8 text-meta ${MUTED}`}>
-          The session {name} couldn't be read. Reload to try again.
-        </p>
-      ))}
+      {found.unread.length > 0 && (
+        <div className="pb-8">
+          <Notice tone="problem" title={found.unread.length > 1 ? `${found.unread.length} sessions couldn't be read` : "A session couldn't be read"} action={{ label: "Try again", run: () => setTries(tries + 1) }}>
+            {found.unread.join(", ")}
+          </Notice>
+        </div>
+      )}
     </div>
   );
 }
@@ -342,7 +343,7 @@ function Host({ worker }: { worker: LiveWorker }) {
         </div>
       ) : !host ? null : owner && repo && trace ? (
         <main className="min-h-0 flex-1 overflow-auto">
-          <Trace worker={worker} host={host} owner={owner} repo={repo} trace={trace} />
+          <Trace key={`${owner}/${repo}/${trace}`} worker={worker} host={host} owner={owner} repo={repo} trace={trace} />
         </main>
       ) : (
         <main className="mx-auto w-full max-w-3xl flex-1 overflow-auto px-gutter">
