@@ -235,9 +235,9 @@ export function namedBundle(bytes: Uint8Array, did: string): Uint8Array {
 /**
  * Signs `bytes` (an Alto bundle, a .wbn, or a signed bundle's contents) as an Alto bundle signed by `signers`, as
  * `did`: the bundle names who it is in its manifest's alto.did, so a manifest without one gets it here (namedAs), and
- * one naming another DID is refused. `line`: as signatures takes it. A file of any size is hashed whole; a reader downloads it whole.
+ * one naming another DID is refused. A file of any size is hashed whole; a reader downloads it whole.
  */
-export async function signBundle(bytes: Uint8Array, did: string, signers: Signer[], line?: (typeof SIGNED_LINES)[number]): Promise<Uint8Array> {
+export async function signBundle(bytes: Uint8Array, did: string, signers: Signer[]): Promise<Uint8Array> {
   if (signers.length === 0) throw new Error("No signing key");
   let unsigned = toAppBundle(bytes);
   let app = parseAppHead(unsigned);
@@ -247,12 +247,12 @@ export async function signBundle(bytes: Uint8Array, did: string, signers: Signer
     unsigned = namedAs(unsigned, app.primaryPath, did);
     app = parseAppHead(unsigned);
   }
-  return withSignatures(unsigned, await signatures(app.buildHash, signers, line));
+  return withSignatures(unsigned, await signatures(app.buildHash, signers));
 }
 
-/** The signature section's pairs for a build: each signer's multikey and its signature over `line` (one of SIGNED_LINES) and the build hash. */
-export async function signatures(buildHash: Uint8Array, signers: Signer[], line?: (typeof SIGNED_LINES)[number]): Promise<[string, Uint8Array][]> {
-  const data = signedText(buildHash, line);
+/** The signature section's pairs for a build: each signer's multikey and its signature over SIGNED_LINE and the build hash. */
+export async function signatures(buildHash: Uint8Array, signers: Signer[]): Promise<[string, Uint8Array][]> {
+  const data = signedText(buildHash);
   const pairs: [string, Uint8Array][] = [];
   for (const signer of signers) pairs.push([toMultikey(signer.key), await signer.sign(data)]);
   return pairs;

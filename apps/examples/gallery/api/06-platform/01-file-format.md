@@ -54,7 +54,7 @@ Adding another signature to the same signed content changes the file hash and pr
 
 ## Signing and verification
 
-Alto signs a fixed prefix followed by the 32 raw bytes of the build hash. There are two prefixes, `appos-bundle-integrity\n` and `alto-bundle-integrity\n`, each ending with one newline. **A reader must accept both.** Alto’s signers are moving from the first to the second, and bundles signed with the first stay valid for good. Alto supports ECDSA P-384 with SHA-384 and Ed25519.
+Alto signs a fixed prefix followed by the 32 raw bytes of the build hash. The prefix is `alto-bundle-integrity\n`, ending with one newline. Bundles signed until December 31, 2026 may have `appos-bundle-integrity\n` instead and stay valid for good. **A reader must accept both.** Alto supports ECDSA P-384 with SHA-384 and Ed25519.
 
 A reader checks the index and section hashes, checks every signature and verifies that a signer is authorized by the [app identity](#/spec/app-identity). It applies the release and update policy for that app. It also checks the encoded bytes of each response against its hash. A host reading the entire file can do this up front. A reader using ranges checks each response before use.
 

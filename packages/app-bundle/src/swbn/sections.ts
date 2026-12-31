@@ -23,13 +23,13 @@ import { VerifyError } from "./verify-error.ts";
 /** Web Bundle magic "🌐📦" and version "b2": the first 15 bytes of every b2 bundle, this one's included. */
 const WBN_MAGIC = [0xf0, 0x9f, 0x8c, 0x90, 0xf0, 0x9f, 0x93, 0xa6];
 const HEADER = Uint8Array.from([0x85, 0x48, ...WBN_MAGIC, 0x44, 0x62, 0x32, 0x00, 0x00]);
-/** The line signers use unless they name another. */
-const SIGNED_LINE = "appos-bundle-integrity\n";
+/** What a signature signs, before the build hash. */
+const SIGNED_LINE = "alto-bundle-integrity\n";
 /**
- * The lines a signature may sign: SIGNED_LINE, and its Alto name, which signers are moving to. Readers take both for good:
- * a build is never signed again, so stored builds and .wbn files people kept stay signed under the first.
+ * The lines a signature may be over: SIGNED_LINE, and the one signers used until Dec 31, 2026. Readers take both for good:
+ * a build is never signed again, so stored builds and .wbn files people kept stay signed under the old one.
  */
-export const SIGNED_LINES = [SIGNED_LINE, "alto-bundle-integrity\n"] as const;
+export const SIGNED_LINES = [SIGNED_LINE, "appos-bundle-integrity\n"] as const;
 const MAX_SIGNATURES = 8;
 /** The Web Bundle spec's cap on the section table. */
 const MAX_TABLE = 8192;
