@@ -52,7 +52,7 @@ written under it.
 |---|---|
 | do something, with an icon everybody knows | `IconButton`, in a `.pill` with the ones it belongs with |
 | do something that needs its word | `.tb` in a pill; `button.pill` on its own |
-| do the one main thing in a dialog or an empty page | `.solid-btn`, one at most in sight; beside it `.outline-btn` or `.muted-btn` |
+| do the one main thing in a dialog or an empty page | `.solid-btn`, one at most in sight; beside it `.outline-btn` or `.muted-btn`. On an empty page they stand in `.alone-do` |
 | delete or remove, in a dialog | `.solid-btn.is-danger`: dark red words on light red |
 | delete or remove, with an icon | `IconButton` with the class `is-danger`: a red icon, on light red under the pointer |
 | delete or remove, in a menu | `Item` with `danger`: red words, on light red under the pointer |

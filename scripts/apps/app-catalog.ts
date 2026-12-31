@@ -96,7 +96,7 @@ export function checkCatalog(publicDir: string) {
  * The apps in apps/ that the catalog doesn't list yet, as catalog entries: each one this dashboard is the DID host of,
  * from its manifest, at the feed and bundle it has once a build is uploaded (OWN_APP).
  * Explore lists them for members at /apps/unpublished.json (isStorePath). An app leaves
- * when the catalog lists it. One it listed once and no longer offers (UNLISTED) isn't among them.
+ * when the catalog lists it. One the App Store doesn't show (UNLISTED), listed once or never, isn't among them.
  */
 export function unpublished(catalog: Catalog) {
   const listed = new Set([...catalog.apps, ...UNLISTED].map((a) => a.id));
