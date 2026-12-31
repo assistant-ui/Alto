@@ -62,10 +62,10 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
   const draft = !!liveFile.guest;
   const gone = draft && !!missing && missing === liveFile.actor;
   useLayoutEffect(() => {
-    if (!shown || !gone || refused) return;
+    if (!gone || refused) return;
     deletedDrafts.set(id, missing);
     return () => void deletedDrafts.delete(id);
-  }, [id, shown, gone, missing, refused]);
+  }, [id, gone, missing, refused]);
   useEffect(() => {
     if (!draft || !shown) return;
     let asked = Date.now();

@@ -133,7 +133,7 @@ function marked(url: URL, pressed: boolean): string {
   }
 }
 
-/** The drafts in front whose page says that they were deleted, each by its file with the LiveWorker it was (GuestDraft). */
+/** The drafts with a page open that says they were deleted, whichever is in front, each by its file with the LiveWorker it was (GuestDraft). */
 export const deletedDrafts = new Map<string, string>();
 const DELETED = "alto:deleted-drafts";
 /** Those the page before this one had as it left for a sign-in, finished or not: what was on them is still in this tab. Asked once. */
@@ -204,7 +204,8 @@ function leaveToSignIn(path: string, pressed: boolean) {
   // A sign-in begun in this tab itself, after the one it was opened for was given up: it stays.
   if (!step) besideOver();
   try {
-    if (deletedDrafts.size) sessionStorage.setItem(DELETED, JSON.stringify([...deletedDrafts]));
+    // Also when there are none, so that none of an earlier sign-in stays. A page with no apps (the Discord question) is on the way, and leaves it.
+    if (looks) sessionStorage.setItem(DELETED, JSON.stringify([...deletedDrafts]));
   } catch {
     /* blocked */
   }
