@@ -17,7 +17,8 @@
 //
 // Whether a linked person is still in the server is asked with the bot (GET /guilds/{guild}/members/{user}, 5 a second
 // for the whole server), at most every CHECK_MS while they were in it (LEFT_CHECK_MS while they weren't, or when they
-// press Check again), and kept in the Directory. When Discord can't answer (down, rate limited, no bot token), what was
+// press Check again), and kept in the Directory. The Directory asks, one question at a time for each person: whoever asks
+// meanwhile gets its answer. When Discord can't answer (down, rate limited, no bot token), what was
 // kept decides, and it is asked again RETRY_CHECK_MS later: someone in the server stays in (logged as
 // discord-check-failed), so a Discord outage locks out nobody already in. Someone never linked is gated whatever Discord says,
 // but for our own test accounts, which the dashboard's ALTO_TEST_MEMBERS names (listed).
@@ -58,6 +59,8 @@ const CHECK_MS = 6 * 60 * 60_000;
 const RETRY_CHECK_MS = 5 * 60_000;
 /** Check again asks at most this often for one person. */
 const PRESSED_CHECK_MS = 3000;
+/** Until when the bot asks nothing: Discord's own word, on a 429. The limit is one for the whole server. */
+let quietUntil = 0;
 /** A join or sign-in Discord puts off (429) is tried once more when it says to wait no longer than this. */
 const WAIT_MS = 2500;
 /** The same for "not in the server": shorter, so someone who joined by the invite gets in soon. */
@@ -148,12 +151,16 @@ export class DiscordLinks {
   }
 }
 
-/** The Directory's methods this file calls (workers/cloud/identity/accounts/directory.ts). */
-export interface DiscordStore {
-  discordLinkOf(user: string): Promise<{ discord: string; member: boolean; checked: number } | null>;
-  discordLink(user: string, discord: string, member: boolean): Promise<boolean | "used">;
+/** What discordAccess reads and keeps: the Directory's, called from outside or by itself. */
+interface CheckStore {
+  discordLinkOf(user: string): Promise<{ discord: string; member: boolean; checked: number } | null> | { discord: string; member: boolean; checked: number } | null;
   /** `at`: when it counts as checked. */
-  discordNoteCheck(user: string, discord: string, member: boolean, at: number): Promise<void>;
+  discordNoteCheck(user: string, discord: string, member: boolean, at: number): Promise<void> | void;
+}
+
+/** The Directory's methods this file calls (workers/cloud/identity/accounts/directory.ts). */
+export interface DiscordStore extends CheckStore {
+  discordLink(user: string, discord: string, member: boolean): Promise<boolean | "used">;
   discordBegin(user: string, back: string): Promise<{ state: string; verifier: string }>;
   discordTake(state: string): Promise<{ user: string; verifier: string; back: string } | null>;
 }
@@ -166,12 +173,12 @@ function b64url(bytes: Uint8Array): string {
 }
 
 /** Whether `user` may use Alto now, by their link and the server (see the top of this file). `pressed`: they ask to be looked up now. */
-export async function discordAccess(store: DiscordStore, env: DiscordEnv, user: string, log: Log, pressed = false, fetchImpl: typeof fetch = fetch): Promise<DiscordAccess> {
+export async function discordAccess(store: CheckStore, env: DiscordEnv, user: string, log: Log, pressed = false, fetchImpl: typeof fetch = fetch): Promise<DiscordAccess> {
   const link = await store.discordLinkOf(user);
   if (!link) return "unlinked";
   const kept: DiscordAccess = link.member ? "member" : "left";
   const every = link.member ? CHECK_MS : pressed ? PRESSED_CHECK_MS : LEFT_CHECK_MS;
-  if (Date.now() - link.checked < every) return kept;
+  if (Date.now() - link.checked < every || Date.now() < quietUntil) return kept;
   const inServer = await guildMember(env, link.discord, log, fetchImpl);
   if (inServer === undefined) {
     log("discord-check-failed", { kept });
@@ -196,6 +203,7 @@ async function guildMember(env: DiscordEnv, discord: string, log: Log, fetchImpl
     if (res.ok) return true;
     // 10007 Unknown Member (and 10013 Unknown User): not in the server.
     if (res.status === 404) return false;
+    if (res.status === 429) quietUntil = Date.now() + (Number(res.headers.get("retry-after")) || 1) * 1000;
     log("discord-member-status", { status: res.status });
     return undefined;
   } catch (e) {
