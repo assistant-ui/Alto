@@ -604,20 +604,21 @@ const RULE: ElementTransformer = {
 
 /** The blocks at a moment and what was selected in them, always both: a selection is a count of characters, right only in these. */
 type Shown = { blocks: Block[]; sel?: Sel };
-/** `to`, where the ends of `sel` went as `was` became `now`. A block moved from it, or into it, can put others that weren't selected between them: then only the caret stays. */
-function onlySelected(sel: Sel, was: Block[], to: Sel, now: Block[]): Sel {
-  const between = (blocks: Block[], { anchor, focus }: Sel) => {
-    const [first, last] = [anchor, focus].map((at) => blocks.findIndex((b) => b.id === at.id)).sort((a, b) => a - b);
-    return blocks.slice(first, last! + 1);
+/**
+ * What is selected in blocks somebody changed since: each end with the words it was in, or else where `near` says.
+ * Undefined where they are gone. A block moved from it, or into it, can put others that weren't selected between the
+ * ends: then only the caret stays.
+ */
+function carrySel({ blocks, sel }: Shown, now: Block[], near: (at: Pos) => Pos | undefined = () => undefined): Sel | undefined {
+  const [anchor, focus] = [sel?.anchor, sel?.focus].map((at) => at && (carryCaret(at, blocks.find((b) => b.id === at.id), now, BLOCKS, (b) => plain(runsOf(b))) ?? near(at)));
+  if (!anchor || !focus) return undefined;
+  const between = (all: Block[], { anchor, focus }: Sel) => {
+    const [first, last] = [anchor, focus].map((at) => all.findIndex((b) => b.id === at.id)).sort((a, b) => a - b);
+    return all.slice(first, last! + 1);
   };
-  const had = new Set(between(was, sel).map((b) => b.id));
-  const others = between(now, to).slice(1, -1).filter((b) => !had.has(b.id));
-  return others.some((b) => was.some((one) => one.id === b.id)) ? { anchor: to.focus, focus: to.focus } : to;
-}
-/** What is selected in blocks somebody changed since: each end with the words it was in. Undefined where they are gone. */
-function carrySel({ blocks, sel }: Shown, now: Block[]): Sel | undefined {
-  const [anchor, focus] = [sel?.anchor, sel?.focus].map((at) => at && carryCaret(at, blocks.find((b) => b.id === at.id), now, BLOCKS, (b) => plain(runsOf(b))));
-  return anchor && focus ? onlySelected(sel!, blocks, { anchor, focus }, now) : undefined;
+  const had = new Set(between(blocks, sel!).map((b) => b.id));
+  const others = between(now, { anchor, focus }).slice(1, -1).filter((b) => !had.has(b.id));
+  return others.some((b) => blocks.some((one) => one.id === b.id)) ? { anchor: focus, focus } : { anchor, focus };
 }
 /** The same moment, had `edit` been made before it. */
 const had = (shown: Shown, edit: Edit): Shown => {
@@ -898,15 +899,8 @@ export class Editor {
   /** What is selected, in the page's `next` blocks, while the keyboard is in the words. As the screen has it: the browser tells of a new selection only a moment after it is made. */
   #carried(next: Block[]): Sel | undefined {
     const sel = document.activeElement === this.#root ? this.#now() : undefined;
-    return sel && onlySelected(sel, this.blocks, { anchor: this.#carry(sel.anchor, next), focus: this.#carry(sel.focus, next) }, next);
-  }
-
-  /** A place after the page changed: with the words it is in, whichever block has them now. Undefined where they are gone. */
-  #follow = (pos: Pos, next: Block[]): Pos | undefined => carryCaret(pos, this.#block(pos.id), next, BLOCKS, (b) => plain(runsOf(b)));
-
-  #carry(pos: Pos, next: Block[]): Pos {
-    const near = next[Math.min(Math.max(this.#index(pos.id), 0), next.length - 1)] ?? next[0]!;
-    return this.#follow(pos, next) ?? { id: near.id, at: 0 };
+    const near = ({ id }: Pos): Pos => ({ id: next[Math.min(Math.max(this.#index(id), 0), next.length - 1)]!.id, at: 0 });
+    return carrySel({ blocks: this.blocks, sel }, next, near);
   }
 
   /**
@@ -923,10 +917,10 @@ export class Editor {
     if (!lost || this.picks.some((id) => next.some((b) => b.id === id))) return undefined;
     const [had, ids] = [this.blocks.map((b) => b.id), next.map((b) => b.id)];
     const place = was && gapAfter(was, had, ids);
-    const [anchor, focus] = now ? [this.#follow(now.anchor, next), this.#follow(now.focus, next)] : [];
-    if (anchor && focus) {
-      if (place) this.#gap = { ...place, sel: { anchor, focus } };
-      return { anchor, focus };
+    const kept = carrySel({ blocks: this.blocks, sel: now }, next);
+    if (kept) {
+      if (place) this.#gap = { ...place, sel: kept };
+      return kept;
     }
     const at = place ?? gapOf(had, lost, ids);
     const sel = this.#near(next, gapIndex(at, ids));
