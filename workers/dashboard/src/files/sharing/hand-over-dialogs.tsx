@@ -5,7 +5,8 @@ import { Skeleton, SkeletonWait } from "../../components/skeleton-reveal";
 import { amount } from "../../../../cloud/files/storage/person-storage";
 import { appWithBundleId } from "../../apps/records/store";
 import { useAccount } from "../../account/session";
-import { acceptHandOver, answerLeft, askHandOver, declineHandOver, filePeople, handOverPressed, handOvers, lookHandOver, sharedFilesOwned, takeBackHandOver, whenGoneHandOver, type FilePerson, type HandOverAsk, type HandOverLook, type OwnedFile } from "./hand-over";
+import { onAnswered } from "./answered";
+import { acceptHandOver, answerLeft, askHandOver, declineHandOver, filePeople, handOvers, lookHandOver, sharedFilesOwned, takeBackHandOver, whenGoneHandOver, type FilePerson, type HandOverAsk, type HandOverLook, type OwnedFile } from "./hand-over";
 import { shortDay, shortDayTime } from "alto-ui/by-day";
 import { initials } from "alto-ui/first-letter";
 import { shownName } from "../../../../../packages/protocol/src/shown-name";
@@ -427,7 +428,7 @@ export function useHandOverAsks(signedIn: boolean, visit: string): [HandOverAsk[
     read();
     window.addEventListener("focus", read);
     window.addEventListener("online", read);
-    const off = handOverPressed.on(read);
+    const off = onAnswered(read);
     return () => {
       live = false;
       window.removeEventListener("focus", read);

@@ -1,7 +1,7 @@
 import type { Invite } from "../../../../cloud/files/sharing/inbox";
 import { noAnswer } from "../../platform/cloud/refusal";
 import { fileName } from "../../../../../packages/protocol/src/shown-name";
-import { everyWindow } from "../../platform/browser/every-window";
+import { tellAnswered } from "./answered";
 import { limited } from "../../platform/cloud/answer-limit";
 import { CloudError, cloudJson, lostAnswer } from "../../platform/cloud/request";
 import { dropLiveWorkersCache } from "../../runtime/live-workers/cache";
@@ -36,7 +36,7 @@ export async function answerInvite(i: Pick<Invite, "app" | "id">, accept: boolea
   const told = () => {
     dropLiveWorkersCache(i.app);
     notifyLiveFilesChanged();
-    inviteAnswered.tell();
+    tellAnswered();
   };
   const late = () => {
     over = true;
@@ -52,5 +52,3 @@ export async function answerInvite(i: Pick<Invite, "app" | "id">, accept: boolea
       .finally(told),
   );
 }
-/** An invite was answered, on Home or from its notice: it goes from both. */
-export const inviteAnswered = everyWindow("invite-answered");
