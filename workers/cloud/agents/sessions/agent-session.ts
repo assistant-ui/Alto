@@ -237,7 +237,9 @@ export class AgentSession extends DurableObject<Env> {
   restore(user: string): Promise<boolean | "full"> {
     return this.#inTurn(async () => {
       const s = this.#core.ended();
-      if (s?.owner !== user || this.ctx.storage.kv.get("purge")) return false;
+      // Back already (another tab, or an answer that got lost): theirs says so, and nothing changes.
+      if (!s) return !!this.#core.view(user);
+      if (s.owner !== user || this.ctx.storage.kv.get("purge")) return false;
       if (!(await this.ctx.exports.Workspace.getByName(user).restoreSession(s.id))) return "full";
       const kv = this.ctx.storage.kv;
       const restored = this.#core.restore(user);
