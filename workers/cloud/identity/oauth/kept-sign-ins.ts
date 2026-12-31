@@ -70,11 +70,11 @@ const PROVIDER_MS = 15_000;
 const PROVIDER_BYTES = 65_536;
 
 /**
- * Refusals of a renewal that waiting doesn't end, besides invalid_grant (RFC 6749, 5.2; the last two are GitHub's). Most
- * are about the client, which its publisher may repair, so the sign-in is kept. A new sign-in may be refused for them too:
- * state()'s error says "refused" of both.
+ * Refusals of the app's client that waiting doesn't end (RFC 6749, 5.2; the last is GitHub's). Its publisher may repair
+ * it, so a sign-in whose renewal is refused for one is kept. A new sign-in may be refused for them too: state()'s error
+ * says "refused" of both.
  */
-const REFUSED = new Set<unknown>(["invalid_client", "unauthorized_client", "incorrect_client_credentials", "bad_refresh_token"]);
+const REFUSED = new Set<unknown>(["invalid_client", "unauthorized_client", "incorrect_client_credentials"]);
 
 const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const unb64url = (text: string) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
@@ -147,7 +147,8 @@ export function keptSignIns(host: SignInHost) {
   const fresh = (t: Tokens) => typeof t.expires !== "number" || t.expires - 60_000 > Date.now();
   // The sign-in, when it is this client's, at this token URL, with every scope def asks for, and still good for a token:
   // one that ran out with nothing to renew it is none, for token() and state() alike. One that can be renewed stays,
-  // whatever its provider answers but invalid_grant (state() says signed-out of one it refused, see REFUSED).
+  // whatever its provider answers but that it is over (invalid_grant, GitHub's bad_refresh_token). Of one it refused,
+  // state() says signed-out (see REFUSED).
   const tokensOf = async (def: OAuthDefinition, client: Client | undefined): Promise<Tokens | undefined> => {
     const t = await get<Tokens>(`tokens:${keyOf(def)}`);
     if (!t || !client || t.client !== client.id || t.token !== def.token) return undefined;
@@ -266,7 +267,7 @@ export function keptSignIns(host: SignInHost) {
           return true;
         };
         if (!ok || typeof answer.access_token !== "string") {
-          if (answer.error === "invalid_grant") {
+          if (answer.error === "invalid_grant" || answer.error === "bad_refresh_token") {
             if (host.rows.get(name)?.value === row?.value) drop(name);
             return undefined;
           }
