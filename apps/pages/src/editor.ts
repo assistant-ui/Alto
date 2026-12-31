@@ -557,6 +557,10 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
   return out;
 }
 
+/** How many pictures a paste's HTML shows. Lexical reads none of them. An icon is none: a checkbox of Google Docs, an emoji. */
+const picturesIn = (html: string) =>
+  [...new DOMParser().parseFromString(html, "text/html").images].filter((img) => img.getAttribute("role") !== "presentation" && !(parseFloat(img.getAttribute("width") ?? "") <= 32)).length;
+
 /** Three dashes and a space make a rule, with the line to go on typing under it. */
 const RULE: ElementTransformer = {
   dependencies: [HorizontalRuleNode],
@@ -1811,7 +1815,11 @@ export class Editor {
     }
     // A picture copied from a page is a line of Markdown, whatever comes with it.
     if (!MEDIA_LINE.test(text)) {
-      if (data.types.some((type) => type !== "text/plain")) return false;
+      if (data.types.some((type) => type !== "text/plain")) {
+        const lost = copy ? 0 : picturesIn(data.getData("text/html"));
+        if (lost) this.#opts.onProblem(new Error(`${lost > 1 ? `${lost} pictures weren't pasted. Save each` : "A picture wasn't pasted. Save it"} as a file and drop it on the page.`));
+        return false;
+      }
       if (!isMarkdownPaste(text)) {
         // Lexical would keep the byte order mark and start a new paragraph after a comparison's final line break.
         const line = text.replace(/\n$/, "");
