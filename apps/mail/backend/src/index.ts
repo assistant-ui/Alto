@@ -88,7 +88,7 @@ export class Mail extends DurableObject {
   /** How often what was kept was dropped (forgetKept): what was asked for before that isn't kept after it. */
   #forgotten = 0;
 
-  async #keep(kind: "list" | "message", key: string, value: unknown, forgotten: number) {
+  async #keep(kind: "list" | "message" | "thread", key: string, value: unknown, forgotten: number) {
     let body = JSON.stringify(value);
     if (body.length > MAX_KEPT_CHARS) return;
     const vault = await this.#openVault();
@@ -111,7 +111,7 @@ export class Mail extends DurableObject {
   }
 
   /** Live from the source, kept; or, when the source can't answer, what was kept, with why. */
-  async #read<T extends object>(kind: "list" | "message", key: string, live: () => Promise<T>, opts: { keptFirst?: boolean } = {}): Promise<Kept<T>> {
+  async #read<T extends object>(kind: "list" | "message" | "thread", key: string, live: () => Promise<T>, opts: { keptFirst?: boolean } = {}): Promise<Kept<T>> {
     if (opts.keptFirst) {
       const kept = await this.#kept<T>(key);
       if (kept) return { ...kept.value, at: kept.at };
@@ -158,14 +158,19 @@ export class Mail extends DurableObject {
     return this.#read("list", `list:${source.kind}:${limit}:${after}:${q}`, () => source.list(q, limit, after));
   }
 
-  /** One message. A message doesn't change once read, so the kept copy answers first; `refresh` reads it again. */
+  /**
+   * One message. A message doesn't change once read, so the kept copy answers first; `refresh` reads it again. Its thread
+   * does, by each reply, so it is asked for every time. (Messages kept before Dec 31, 2026 have it in them.)
+   */
   async message(id: unknown, opts?: { refresh?: unknown }): Promise<Kept<{ message: MailMessage & { text: string } }>> {
     this.#person();
     if (typeof id !== "string" || id.length > 500) throw new MailError("invalid", "Name a message.");
     const source = await this.#needSource();
-    const read = await this.#read("message", `${MESSAGES}:${source.kind}:${id}`, async () => ({ message: await source.message(id) }), { keptFirst: opts?.refresh !== true });
+    const read = await this.#read<{ message: Omit<MailMessage, "thread"> & Partial<MailMessage> }>("message", `${MESSAGES}:${source.kind}:${id}`, async () => ({ message: await source.message(id) }), { keptFirst: opts?.refresh !== true });
+    const { threadId, thread: before = [] } = read.message;
+    const thread = threadId ? await this.#read("thread", `thread:${source.kind}:${threadId}`, async () => ({ messages: await source.thread(threadId) })).then((r) => r.messages, () => before) : before;
     // A page opened before Dec 30, 2026 knows no parts, and shows this.
-    return { ...read, message: { ...read.message, text: "Reload Mail to read this email." } };
+    return { ...read, message: { ...read.message, thread, text: "Reload Mail to read this email." } };
   }
 
   /** Drops every list and message kept from Gmail: the page calls it when the person signs out. */
