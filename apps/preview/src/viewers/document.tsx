@@ -4,6 +4,7 @@ import "./text.css";
 import { Code } from "alto-ui/kit/code";
 import { Markdown } from "alto-ui/markdown";
 import { isValidElement, type ComponentProps, type MouseEvent } from "react";
+import { factsAsCode } from "../../../shared/front-matter";
 import { headingIds } from "../../../shared/heading-id";
 
 const Fence = ({ children }: ComponentProps<"pre">) => {
@@ -11,9 +12,6 @@ const Fence = ({ children }: ComponentProps<"pre">) => {
   const language = /language-(\S+)/.exec(children.props.className ?? "")?.[1] ?? "";
   return <Code code={String(children.props.children ?? "").replace(/\n$/, "")} language={language} />;
 };
-
-/** The facts some files start with, between two lines of dashes, are data: shown as such, not as a heading. */
-const withFacts = (text: string) => text.replace(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/, "```yaml\n$1\n```\n\n");
 
 type HastNode = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HastNode[] };
 
@@ -58,7 +56,7 @@ function follow(e: MouseEvent<HTMLElement>) {
 export default function Document({ text }: { text: string }) {
   return (
     <article className="document" onClick={follow}>
-      <Markdown text={withFacts(text)} pre={Fence} rehype={HEADINGS} />
+      <Markdown text={factsAsCode(text)} pre={Fence} rehype={HEADINGS} />
     </article>
   );
 }
