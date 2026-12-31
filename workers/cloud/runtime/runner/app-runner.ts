@@ -2104,6 +2104,7 @@ export class AppRunner extends DurableObject<Env> {
   /** Ends the running facet, and the streams it answered (#cutStreams). */
   #endFacet(reason: string) {
     this.#ended++;
+    this.#stopped = true;
     try {
       this.ctx.facets.abort("app", new Error(reason));
     } catch {
@@ -2123,6 +2124,8 @@ export class AppRunner extends DurableObject<Env> {
 
   /** How often this runner ended its facet: a call sees whether another one did meanwhile (#withFacet). */
   #ended = 0;
+  /** It ended its facet, and none was attached since. */
+  #stopped = false;
 
   /**
    * The last resort for a facet that never stays attached (#withFacet): this whole object starts anew, as a deploy makes
@@ -2748,6 +2751,7 @@ export class AppRunner extends DurableObject<Env> {
           if (this.#ended !== ended) return;
         }
         this.#attached = true;
+        this.#stopped = false;
         if (this.#kv.get("sockets-until") === undefined) this.#lookLater();
         this.#limitsHeard(this.#limits(info));
         this.#sayLimits();
@@ -3052,11 +3056,12 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * Whether the facet whose word brought us here still runs, for a call back into it a moment later. Not only when it is
-   * attached: Cloudflare may have made this object anew under a facet that runs on, and the call attaches it. One this
-   * object ended itself may have had a word on its way, and isn't started for that.
+   * attached: Cloudflare may have made this object anew under a facet that runs on, and asks for a running one's start
+   * again (#facetWith), which takes it for a new one. The call attaches it. One this object ended may have had a word on
+   * its way, and isn't started for that.
    */
   #spoke(): boolean {
-    return this.#attached || !this.#ended;
+    return this.#attached || !this.#stopped;
   }
 
   /**
