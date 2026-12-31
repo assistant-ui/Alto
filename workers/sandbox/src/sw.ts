@@ -347,11 +347,11 @@ self.addEventListener("install", (event: ExtendableEvent & { addRoutes?(rules: o
   // So that a page's last save or beacon gets out in Chrome: a request to a host the fetch listener doesn't answer for goes
   // to the network without asking this worker. Asked, Chrome has the page send it once this worker has declined it, and a
   // page that goes is gone by then, always so where this worker has to start first. Not in other browsers: they lose none,
-  // and with these routes WebKit asks a server for preflights that it skips without. Nor on a companion origin, whose
-  // listener answers for the app's address too.
-  if (APP_ORIGIN || !self.navigator.userAgent.includes("Chrome/")) return;
-  const answered = [self.location.hostname, AI_GATEWAY_HOST].map((hostname) => ({ condition: { urlPattern: new URLPattern({ hostname }) }, source: "fetch-event" }));
-  void event.addRoutes?.([...answered, { condition: { urlPattern: new URLPattern({}) }, source: "network" }]);
+  // and with these routes WebKit asks a server for preflights that it skips without. A companion origin's listener answers
+  // for the app's address, and for no model calls. A sealed copy reaches no other server, so it gets none.
+  if (SEALED || !self.navigator.userAgent.includes("Chrome/")) return;
+  const answered = [self.location.hostname, APP_ORIGIN ? new URL(APP_ORIGIN).hostname : AI_GATEWAY_HOST].map((hostname) => ({ condition: { urlPattern: new URLPattern({ hostname }) }, source: "fetch-event" }));
+  void event.addRoutes?.([...answered, { condition: { urlPattern: new URLPattern({}) }, source: "network" }]).catch(() => {});
 });
 
 self.addEventListener("activate", (event) => {
