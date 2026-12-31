@@ -2074,4 +2074,10 @@ code.blk {
   .sheet {
     padding-inline: 0;
   }
+  /* A Wide or Full column is shrunk to the sheet, not narrowed: more lines would pass the height the shell printed. */
+  .page:is([data-width="wide"], [data-width="full"]) .sheet {
+    width: var(--on-screen);
+    max-width: none;
+    zoom: min(1, tan(atan2(100vw, var(--on-screen))));
+  }
 }
