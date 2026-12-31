@@ -469,7 +469,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     }
     return undefined;
   }
-  /** At the press, before waiting for the last answer to end. */
+  /** Where a message goes, and its answer's turn: right at the press. */
   function outgoing(early?: Early) {
     const box = fresh ? "new" : open!;
     const again = sentFrom(box);
@@ -477,34 +477,45 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     return { id, chat, box, again: !!again, turn: early?.chat === chat ? early.turn : asking(chat) };
   }
   /** Sends a message, with what is `quoted` in it. One that can't be sent is back in its box, but for the quote, and this says false. */
-  async function ask(text: string, own: Attached[], quoted: Attached[], early: Early | undefined): Promise<boolean> {
+  const ask = (text: string, own: Attached[], quoted: Attached[], early: Early | undefined): Promise<boolean> => {
     const next = outgoing(early);
-    const { chat, box } = next;
-    if (!(await ended(chat))) {
-      putBack(box, text, own);
-      startAgain(box);
+    return deliver(next, text, own, quoted, () => {
+      putBack(next.box, text, own);
+      startAgain(next.box);
       // Where it couldn't be read or saved, that is said already.
       setToasts((all) => all !== toasts && all.some((t) => t.problem) ? all : [{ id: Date.now(), text: "This conversation changed since you wrote. Your message is still in the box: read what is new, then send it.", problem: true, unsent: true }]);
-      return false;
-    }
-    return deliver(next, text, own, quoted);
-  }
-  /** The same, once nothing is unfinished there. */
-  function deliver(next: ReturnType<typeof outgoing>, text: string, own: Attached[], quoted: Attached[]): Promise<boolean> {
+    });
+  };
+  /**
+   * All that a message waits for is in here, after its note: should the page close meanwhile, its words are back in the box.
+   * `changed`: the last answer couldn't be ended, so nothing was sent.
+   */
+  async function deliver(next: ReturnType<typeof outgoing>, text: string, own: Attached[], quoted: Attached[], changed: () => void): Promise<boolean> {
+    const { id, chat, box, again } = next;
     // Until its answer began, or it can't be sent or answered: no page here says meanwhile that it wasn't, or answers it too.
-    const sent = hold(next.id);
-    return send(next, text, own, quoted).finally(sent);
+    const sent = hold(id);
+    note(id, { id, box, chat, text, links: own.flatMap(({ name, link }) => (link ? [{ name, link }] : [])) });
+    try {
+      if (unfinished(chat) && !(await ended(chat))) {
+        changed();
+        note(id, again ? { id, box, chat } : undefined);
+        return false;
+      }
+      return await send(next, text, own, quoted, changed);
+    } finally {
+      sent();
+    }
   }
   /** The message `id` to `chat`; `again`: the account may have it. */
-  async function send({ id, chat, box, again, turn }: ReturnType<typeof outgoing>, text: string, own: Attached[], quoted: Attached[]): Promise<boolean> {
+  async function send({ id, chat, box, again, turn }: ReturnType<typeof outgoing>, text: string, own: Attached[], quoted: Attached[], changed: () => void): Promise<boolean> {
     const files = [...own, ...quoted];
     const before: Held = held[chat] ?? { messages: [], rev: 0 };
     const message: Message = { id, from: "person", text, ...(files.length && { files }) };
-    note(id, { id, box, chat, text, links: own.flatMap(({ name, link }) => (link ? [{ name, link }] : [])) });
     const was = before.messages.find((m) => m.id === id);
     let messages = [...before.messages, message];
     put(chat, message);
-    go(chat);
+    // Not back to the one they were in at the press: they may have gone to another since.
+    if (chat !== open) go(chat);
     let rev: number;
     try {
       rev = await save(chat, message);
@@ -514,7 +525,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       if (refusedAs(e) === "went-on") {
         // What is there under this name stays, and this is a message of its own.
         note(id);
-        return deliver(outgoing(), text, own, quoted);
+        return deliver(outgoing(), text, own, quoted, changed);
       }
       if (refusedAs(e) === "gone") {
         // Deleted somewhere else since: the words are kept for a new conversation.
@@ -575,7 +586,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   };
   /** The conversation as the account has it now; undefined where its last message is being answered, or isn't the one shown any more. */
   const lastSeen = async () => {
-    const was = JSON.stringify(shown!.messages.at(-1));
+    const was = JSON.stringify(now.current.held[open!]!.messages.at(-1));
     const all = (await read(open!, head?.rev ?? 0).catch(problem))?.messages;
     const last = all?.at(-1);
     // The page that sends it answers it, or does already.
@@ -584,10 +595,13 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     if (!all || !last || JSON.stringify(last) !== was) return;
     return all;
   };
-  /** Before anything is sent to `chat`: an unfinished last answer is ended, so that a device still writing it stops, and no two do the same. False: it changed meanwhile, or can't be ended. */
+  /** The last answer in `chat`, where that isn't finished. */
+  const unfinished = (chat: string): Answer | undefined => {
+    const last = chat === open ? now.current.held[chat]?.messages.at(-1) : undefined;
+    return last?.from === "assistant" && last.going ? last : undefined;
+  };
+  /** Before anything is sent to `chat`: its unfinished last answer is ended, so that a device still writing it stops, and no two do the same. False: it changed meanwhile, or can't be ended. */
   async function ended(chat: string): Promise<boolean> {
-    const seen = chat === open ? shown?.messages.at(-1) : undefined;
-    if (seen?.from !== "assistant" || !seen.going) return true;
     const last = (await lastSeen())?.at(-1);
     if (last?.from !== "assistant") return false;
     const { going, ...answer } = last;
@@ -616,9 +630,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   };
   /** Goes on from the last answer. */
   const goOn = async (early: Early | undefined) => {
-    const next = outgoing(early);
-    if (!(await ended(next.chat))) return;
-    return deliver(next, "Go on", [], []);
+    // They typed nothing, so nothing goes back to the box.
+    return deliver(outgoing(early), "Go on", [], [], () => {});
   };
 
   async function remove(chat: Head) {
