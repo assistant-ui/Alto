@@ -40,6 +40,8 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   /** Show more's read in flight, by number: a new list read drops it, so it can't touch another folder's list. */
   const [moreLoading, setMoreLoading] = useState(false);
   const moreRead = useRef(0);
+  /** Why Show more last failed: the next press takes that back, never why the list couldn't be read. */
+  const moreFailed = useRef<Problem>(undefined);
 
   useEffect(() => {
     let live = true;
@@ -86,9 +88,10 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   function showMore(q: string, after: string) {
     const mine = ++moreRead.current;
     setMoreLoading(true);
+    setProblem((p) => (p === moreFailed.current ? undefined : p));
     callDirect<Kept<MailList>>(worker, "list", q, { limit: MORE, after })
       .then((r) => mine === moreRead.current && setList((now) => (now?.query === q && now.after === after ? { ...r, query: q, messages: [...now.messages, ...r.messages] } : now)))
-      .catch((e) => mine === moreRead.current && setProblem(problemOf(e)))
+      .catch((e) => mine === moreRead.current && setProblem((moreFailed.current = problemOf(e))))
       .finally(() => mine === moreRead.current && setMoreLoading(false));
   }
 
