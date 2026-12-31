@@ -36,7 +36,7 @@ import { altoDesktop, useTitleBar, windowDrag } from "../../platform/desktop/alt
 import { useHomeView } from "../home/home-view";
 import { failed } from "../panels/say";
 import { signIn } from "../../account/sign-in/sign-in";
-import { stillComing } from "../../files/listing/tree";
+import { stillComing, unlisted } from "../../files/listing/tree";
 import { hasKept } from "../../files/listing/kept-files";
 import { useFiles } from "../../files/listing/use-files";
 import { browseAt, openBrowse } from "../../files/browser/open-browse";
@@ -1050,7 +1050,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
       )}
       {recentsShow && (
         <Section label="Recents" keepAs="recents" end={menuButton("recents", filtered)}>
-          {ready && shown.length === 0 && <p className={hint}>{filtered ? "Nothing matches." : "What you open shows up here."}</p>}
+          {ready && shown.length === 0 && states?.get(CLOUD) !== "loading" && <p className={hint}>{filtered ? "Nothing matches." : unlisted(tree) ?? "What you open shows up here."}</p>}
           {groups?.map((g) => (
             <SidebarGroup key={g.name} label={g.name}>
               {g.rows.map(row)}
