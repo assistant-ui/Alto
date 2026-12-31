@@ -13,7 +13,7 @@ import { defaultBase, type Base } from "./compare";
 import { MODE_ICONS, NewRun } from "./composer";
 import { CraftPanel } from "./craft";
 import { EMPTY, Files } from "./files";
-import { go, type Client } from "./place";
+import { go, isOn, type Client } from "./place";
 import { baseLink, baseName, makerOf, took } from "./words";
 
 /** A run's output (the transcript of its trace or log), loaded when a run's output is first shown. */
@@ -188,7 +188,13 @@ export function Play({ client, worker, run, runs, canEdit, onProblem }: { client
       size="sm"
       disabled={busy}
       title={made?.app ? `Install ${made.app.name} in Alto and open it` : "Have an agent make this an Alto app you can play"}
-      onClick={() => act(async () => (made?.app ? install(worker, made) : go({ run: (await client.commands.play(run.id)).id, output: true })))}
+      onClick={() =>
+        act(async () => {
+          if (made?.app) return install(worker, made);
+          const { id } = await client.commands.play(run.id);
+          if (isOn(run.id)) go({ run: id, output: true });
+        })
+      }
     >
       {busy ? <LoaderCircle className="animate-spin" /> : run.craft ? <AppWindow aria-hidden /> : <PlayIcon aria-hidden />}
       {run.craft ? "Open" : "Play"}
@@ -217,7 +223,7 @@ export function Manage({ client, run, runs, onProblem }: { client: Client; run: 
   const made = run.from === undefined && !run.craft ? runs.filter((r) => r.from === run.id).map((r) => r.id) : [];
   const remove = async () => {
     const text = made.length ? `Its output, files and the app made from it (${made.length === 1 ? "run" : "runs"} ${made.join(", ")}) go for everyone on the file.` : "Its output and files go for everyone on the file.";
-    if (await confirm({ title: `Remove run ${run.id}?`, text, action: "Remove" })) act(() => client.commands.remove(run.id).then(() => go({})));
+    if (await confirm({ title: `Remove run ${run.id}?`, text, action: "Remove" })) act(() => client.commands.remove(run.id).then(() => isOn(run.id) && go({})));
   };
   return (
     <Button variant="outline" size="sm" aria-label="Remove" title="Remove" onClick={() => void remove()}>

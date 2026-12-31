@@ -147,7 +147,8 @@ export async function branchesView(): Promise<ReactNode> {
               try {
                 await repo.createBranch(name, head);
                 say(`Made ${name} from ${on}.`);
-                await goTo(name);
+                // A branch gone to meanwhile stays.
+                if (going === on) await goTo(name);
                 await render();
               } catch (e) {
                 const there = lost(e) && (await server!.headNow(name).catch(() => undefined));

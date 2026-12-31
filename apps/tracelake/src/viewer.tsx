@@ -78,11 +78,13 @@ export function SessionPage({ worker, session, onDeleted }: { worker: LiveWorker
   async function remove() {
     if (!(await confirm({ title: "Delete this session?", text: "Its files leave this file for everyone, and imports won't bring it back.", action: "Delete" }))) return;
     setDeleting(true);
+    // An answer that comes late moves no page opened since.
+    const at = location.pathname;
     const q = new URLSearchParams({ machine: session.machine, agent: session.agent, session: session.session });
     try {
       const res = await worker.fetch(`/api/session?${q}`, { method: "DELETE" });
       if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { message?: string }).message ?? `${res.status}`);
-      onDeleted();
+      if (location.pathname === at) onDeleted();
     } catch (e) {
       setProblem(errorText(e));
       setDeleting(false);
