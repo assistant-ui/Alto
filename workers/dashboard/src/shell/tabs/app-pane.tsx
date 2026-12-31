@@ -629,7 +629,7 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
   }, [app, grants, fileNetwork]);
 
   useEffect(() => {
-    navigation.follow(location);
+    navigation.follow();
   }, [active, side, app, location, navigate, navigation]);
 
   // After follow: a page sent to a step has heard by that who owns its history, and doesn't say once more where it was.
