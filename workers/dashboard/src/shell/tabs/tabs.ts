@@ -18,6 +18,8 @@ const MAX_TABS = 16;
 const MAX_AWAKE_APPS = 3;
 /** Background idle time after which an unpinned, unheld app frame hibernates. */
 const IDLE_HIBERNATE_MS = 10 * 60 * 1000;
+/** How long a tab stays awake for work that isn't saved before it may be picked to sleep, and so asked, again. */
+const ASK_AGAIN_MS = 60 * 1000;
 
 const KEY = "alto:tabs";
 
@@ -192,7 +194,30 @@ export function isAwake(id: string): boolean {
   return isBuiltinId(id) || awake.has(id);
 }
 
-const isProtected = (id: string) => visiblePinned.has(id) || openingPinned.has(id) || isHeld(id);
+/** Tabs asked whether they may sleep, and those that answered no. */
+const asking = new Set<string>();
+const unsaved = new Set<string>();
+let holdsWork = async (_id: string): Promise<boolean> => false;
+/** Whether a tab's page holds work that sleep would lose (close-ask.ts, which reads this file). */
+export const askBeforeSleep = (fn: typeof holdsWork) => void (holdsWork = fn);
+
+const isProtected = (id: string) => visiblePinned.has(id) || openingPinned.has(id) || isHeld(id) || asking.has(id) || unsaved.has(id);
+
+/** Puts `id` to sleep, unless its page says that would lose something. */
+async function sleep(id: string) {
+  asking.add(id);
+  const used = state.used[id];
+  const holds = await holdsWork(id);
+  asking.delete(id);
+  // Used, or closed and opened, since: the answer is from before that.
+  if (awake.has(id) && state.used[id] === used) {
+    if (holds) {
+      unsaved.add(id);
+      setTimeout(() => unsaved.delete(id) && trimAwake(), ASK_AGAIN_MS);
+    } else if (!isProtected(id)) awake.delete(id);
+  }
+  trimAwake();
+}
 
 function touchUsed(idsToTouch: Iterable<string>, now = Date.now()) {
   let changed = false;
@@ -226,11 +251,9 @@ function trimAwake(now = Date.now()) {
       awake.delete(id);
       continue;
     }
-    if (!isProtected(id) && now - (state.used[id] ?? 0) >= IDLE_HIBERNATE_MS) {
-      awake.delete(id);
-    }
+    if (!isProtected(id) && now - (state.used[id] ?? 0) >= IDLE_HIBERNATE_MS) void sleep(id);
   }
-  while (awake.size > MAX_AWAKE_APPS) {
+  while (awake.size - asking.size > MAX_AWAKE_APPS) {
     let victim: string | undefined;
     let oldest = Infinity;
     for (const id of awake) {
@@ -242,7 +265,7 @@ function trimAwake(now = Date.now()) {
       }
     }
     if (!victim) break;
-    awake.delete(victim);
+    void sleep(victim);
   }
   scheduleIdleTrim(now);
   emitAwake();
