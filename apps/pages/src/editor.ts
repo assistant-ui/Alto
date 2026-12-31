@@ -1472,16 +1472,19 @@ export class Editor {
   /**
    * An edit made for this person, by their assistant: drawn and handed on as a change of their own is, and theirs to
    * undo in one step, with what it changes beside the blocks (`was`: the page before). While they write in the page,
-   * their caret stays in its words; else what is selected is let go. It is marked as the assistant's (flagged) until the
-   * person sees to it, unless they have `seen` it already.
+   * their caret stays in its words, and the blocks they picked whole stay picked; else what is selected is let go. It is
+   * marked as the assistant's (flagged) until the person sees to it, unless they have `seen` it already.
    */
   edit({ put, place, remove, from, filesFrom: over, ...page }: Edit, was: Page, seen = false) {
     if (!this.#editable) return;
     const [held, last] = [this.held.map((b) => b.id), this.#undo.at(-1)];
     const next = edited(this.held, { ...(put && { put }), ...(place && { place }), ...(remove && { remove }), ...(from && { from }) });
     const drawn = next.length !== this.held.length || next.some((b, i) => !same(b, this.held[i]));
-    const sel = drawn ? this.#carried(next) : undefined;
+    const picked = drawn && document.activeElement === this.#root ? this.picks : [];
+    const kept = picked.filter((id) => next.some((b) => b.id === id));
+    const sel = !drawn || kept.length ? undefined : picked.length ? this.#near(next, this.#index(picked[0]!)) : this.#carried(next);
     this.#both(page, was, drawn ? () => this.#rebuild(next, sel, SKIP_SCROLL_INTO_VIEW_TAG) : undefined, over);
+    if (kept.length) this.choose(kept);
     const step = this.#undo.at(-1);
     if (!step || step === last) return;
     // What the person types next is a step of theirs.
