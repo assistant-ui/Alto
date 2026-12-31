@@ -1,16 +1,8 @@
 import { decimalSignsOf } from "../../shared/decimal-sign";
 import { cellsOf, nextBar } from "../../shared/markdown-table";
 import { separatorOf } from "../../shared/separator";
+import { isQuotedTsvField } from "../../shared/tsv-quote";
 import { CURRENCIES, parseNumber } from "../shared/sheet";
-
-// A leading quote on the clipboard is literal unless the first unescaped quote after it ends the field.
-function isQuotedTsvField(text: string, start: number): boolean {
-  let end = text.indexOf('"', start + 1);
-  while (end !== -1 && text[end + 1] === '"') end = text.indexOf('"', end + 2);
-  if (end === -1) return false;
-  const next = text[end + 1];
-  return next === undefined || next === "\t" || next === "\r" || next === "\n";
-}
 
 /** The rows of `text`, separated by `separator`: "," or ";" for CSV, "\t" for what Google Sheets and Excel copy. */
 export function parseRows(text: string, separator: "," | ";" | "\t"): string[][] {
