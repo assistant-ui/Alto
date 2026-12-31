@@ -69,7 +69,7 @@ export function languageModelProvider(call: Call) {
       async function* stream() {
         try {
           for await (const part of parts) {
-            const response = fromStreamPart(part);
+            const response = fromStreamPart(part, request.modelOptions?.finishReason === true);
             if (response) yield response;
           }
           settle.resolve();

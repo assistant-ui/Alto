@@ -2,7 +2,7 @@
 // VS Code's language model API, which in this app is Alto's AI (vendor "appos"), so an extension
 // written for a provider and its API key runs here with neither. The model id is passed along as a hint; the host picks.
 // The runner compiles this file's source into the extension, so it imports nothing but `vscode` (and types).
-import type { LanguageModelV4, LanguageModelV4Prompt, LanguageModelV4StreamPart, LanguageModelV4Usage, SharedV4Warning } from "@ai-sdk/provider";
+import type { LanguageModelV4, LanguageModelV4FinishReason, LanguageModelV4Prompt, LanguageModelV4StreamPart, LanguageModelV4Usage, SharedV4Warning } from "@ai-sdk/provider";
 import * as vscode from "vscode";
 
 const VENDOR = "appos"; // a VS Code id from before the Alto rename, as the page's language model keeps it
@@ -50,17 +50,23 @@ function model(provider: string, modelId: string): LanguageModelV4 {
       options.abortSignal?.throwIfAborted();
       const cancel = new vscode.CancellationTokenSource();
       options.abortSignal?.addEventListener("abort", () => cancel.cancel(), { once: true });
-      const response = await chat.sendRequest(messages, { modelOptions: { model: modelId } }, cancel.token);
+      const response = await chat.sendRequest(messages, { modelOptions: { model: modelId, maxOutputTokens: options.maxOutputTokens, finishReason: true } }, cancel.token);
       const stream = new ReadableStream<LanguageModelV4StreamPart>({
         async start(controller) {
           controller.enqueue({ type: "stream-start", warnings });
           controller.enqueue({ type: "text-start", id: "text" });
+          const finish = (unified: "stop" | "length" | "interrupted") => {
+            controller.enqueue({ type: "text-end", id: "text" });
+            controller.enqueue({ type: "finish", finishReason: { unified, raw: undefined }, usage: USAGE });
+          };
           try {
             for await (const delta of response.text) controller.enqueue({ type: "text-delta", id: "text", delta });
-            controller.enqueue({ type: "text-end", id: "text" });
-            controller.enqueue({ type: "finish", finishReason: { unified: "stop", raw: undefined }, usage: USAGE });
+            finish("stop");
           } catch (error) {
-            controller.enqueue({ type: "error", error });
+            // It ended early (src/chat-request.ts): the code is the AI SDK's own word for how.
+            const code = (error as { code?: unknown } | undefined)?.code;
+            if (code === "length" || code === "interrupted") finish(code);
+            else controller.enqueue({ type: "error", error });
           }
           controller.close();
         },
@@ -72,12 +78,14 @@ function model(provider: string, modelId: string): LanguageModelV4 {
       const { stream } = await this.doStream(options);
       let text = "";
       let warnings: SharedV4Warning[] = [];
+      let finishReason: LanguageModelV4FinishReason = { unified: "stop", raw: undefined };
       for await (const part of stream) {
         if (part.type === "stream-start") warnings = part.warnings;
         else if (part.type === "text-delta") text += part.delta;
+        else if (part.type === "finish") finishReason = part.finishReason;
         else if (part.type === "error") throw part.error;
       }
-      return { content: [{ type: "text", text }], finishReason: { unified: "stop", raw: undefined }, usage: USAGE, warnings };
+      return { content: [{ type: "text", text }], finishReason, usage: USAGE, warnings };
     },
   };
 }
