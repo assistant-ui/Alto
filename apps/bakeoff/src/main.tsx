@@ -16,7 +16,8 @@ import { cloudTransport } from "@alto-os/sdk/statewire";
 import { Button } from "alto-ui";
 import { ago } from "alto-ui/ago";
 import { errorText } from "alto-ui/error-text";
-import { Offline, useCanWrite, Waiting } from "alto-ui/live";
+import { Toasts } from "alto-ui/kit/toasts";
+import { useCanWrite, Waiting } from "alto-ui/live";
 import { useOnce } from "alto-ui/once";
 import { ChevronLeft, RotateCcw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -127,7 +128,7 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
         </Bar>
       )}
       <main className="mx-auto max-w-6xl px-gutter pb-10">
-        {runs && <Offline connection={client.connection} unsaved={canEdit} className="my-3" />}
+        {runs && <Toasts connection={client.connection} canEdit={canEdit} />}
         {!runs ? (
           <Waiting connection={client.connection} worker={worker} loading="Loading the runs…" failed="The runs didn't load." />
         ) : place.run === undefined ? (

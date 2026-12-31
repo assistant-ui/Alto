@@ -84,10 +84,7 @@ let markSpace = 0;
 /** The shell's chrome over the header's start (alto.markSpace()), which the header keeps clear of. */
 export const setMarkSpace = (px: number) => void (markSpace = px);
 
-/** A line under every screen's header while it holds: the connection's, when it is down. */
-export const Status = createContext<ReactNode>(null);
-
-/** The header: a way back, the title, and a tool (history) at the end; the Status line under it. */
+/** The header: a way back, the title, and a tool (history) at the end. */
 export function Header({ title, back, extra }: { title: ReactNode; back?: string; extra?: ReactNode }) {
   return (
     <header className="sticky top-0 z-10 shrink-0 bg-background">
@@ -104,7 +101,6 @@ export function Header({ title, back, extra }: { title: ReactNode; back?: string
         <h1 className="truncate text-center text-title">{title}</h1>
         {extra ?? <span />}
       </div>
-      {use(Status)}
     </header>
   );
 }
