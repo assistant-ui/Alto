@@ -201,12 +201,12 @@ function asMove(text: unknown): RowMove | undefined {
     return undefined;
   }
   if (typeof m !== "object" || m === null) return undefined;
-  const { at, count, to, back } = m as Record<string, unknown>;
+  const { at, count, to, back, grow } = m as Record<string, unknown>;
   const row = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < MAX_ROWS;
   if (!row(at) || (back !== undefined && !Number.isInteger(back))) return undefined;
   const taken = back === undefined ? {} : { back: back as number };
   if (row(to) && to >= at) return { at, to, ...taken };
-  return Number.isInteger(count) && count !== 0 && Math.abs(count as number) <= MAX_ROWS ? { at, count: count as number, ...taken } : undefined;
+  return Number.isInteger(count) && count !== 0 && Math.abs(count as number) <= MAX_ROWS ? { at, count: count as number, ...taken, ...(grow === true && { grow }) } : undefined;
 }
 
 /** The file as the host reads and writes it. Sheets (index.ts) gives it. */
@@ -476,7 +476,7 @@ const SheetsHost = resource((file: SheetsFile) => {
         },
       }),
       insert_rows: tool({
-        description: `Inserts empty rows before row \`row\` (1 to ${MAX_ROWS}): \`count\` of them, 1 if left out. The cells from that row down move down, and every formula's references follow the cells they name, as in other spreadsheets. Refused if it would push cells past row ${MAX_ROWS}. Answers how many cells changed, the \`row\` they went in before, and \`moves\`.`,
+        description: `Inserts empty rows before row \`row\` (1 to ${MAX_ROWS}): \`count\` of them, 1 if left out. The cells from that row down move down, and every formula's references follow the cells they name, as in other spreadsheets. A total in the row right under the new ones, such as =SUM(B2:B4) in row 5, takes them in: =SUM(B2:B5). Refused if it would push cells past row ${MAX_ROWS}. Answers how many cells changed, the \`row\` they went in before, and \`moves\`.`,
         parameters: { type: "object", properties: { row: { type: "integer" }, count: { type: "integer" }, moves: MOVES_PARAM }, required: ["row"], additionalProperties: false },
         execute: ({ row, count, moves }, { caller }) => commands.as(caller).insertRows(row, count, seenBy(moves)),
       }),
