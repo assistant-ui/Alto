@@ -47,7 +47,7 @@ export function screenType(value: unknown): ScreenType | undefined {
 }
 
 // Date.parse alone accepts a bare date and rolls February 30 into March.
-function realTime(value: string) {
+export function realTime(value: string) {
   const day = value.slice(0, 10);
   if (!/^\d{4}-\d\d-\d\d$/.test(day) || !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day) return false;
   return /^T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.test(value.slice(10)) && Number.isFinite(Date.parse(value));

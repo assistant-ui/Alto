@@ -3,4 +3,9 @@
 // their own, as Mail reads Gmail; signed into its feed by `pnpm app publish`.
 import { staticApp } from "../static-app.vite.ts";
 
-export default staticApp(import.meta.dirname, 10055);
+export default staticApp(import.meta.dirname, 10055, {
+  screens: [
+    { html: "invite.html", type: "calendar-invite", action: "respond" },
+    { html: "view.html", type: "calendar-invite", action: "view" },
+  ],
+});
