@@ -1,7 +1,7 @@
 import { LIVE_FILES, META, committed, done, req, store } from "../../platform/storage/db";
 import { parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { movePin } from "../../shell/sidebar/pinned";
-import { type LiveFile, invalidateLiveFilesCache, notifyLiveFilesChanged, listLiveFiles, owned, putLiveFile, getLiveFile } from "./records";
+import { type LiveFile, invalidateLiveFilesCache, notifyLiveFilesChanged, listLiveFiles, owned, putLiveFile, getLiveFile, whose } from "./records";
 
 /** Keeps which of an app's files here is its home file on `host`, as the host just said (`home`: its LiveWorker; none there when undefined). */
 export const rememberHome = (did: string, host: string, home: string | undefined, current?: () => boolean) => rememberHomes(host, new Map([[did, home]]), current);
@@ -62,9 +62,12 @@ export async function moveLiveFileTo(id: string, actor: string, guest = false): 
  * A draft made without an account that the cloud deleted, while its page was still open: the file is one that isn't made yet
  * again, so what the page has goes into a new one (alto-ui/begun), of whoever signs in.
  */
-export async function beginAgain(id: string): Promise<void> {
-  const g = await getLiveFile(id);
-  if (!g?.guest) return;
-  await putLiveFile({ ...g, kind: "local", actor: undefined, guest: undefined, of: undefined, unmade: true, createdAt: Date.now() });
+export async function beginAgain(id: string, actor: string, of?: string): Promise<void> {
+  // A claim in another tab must not be undone between the read and the write.
+  const is = await whose();
+  const files = await store("readwrite", LIVE_FILES);
+  const g = (await req(files.get(id))) as LiveFile | undefined;
+  if (!g?.guest || g.of || g.actor !== actor || is(g) !== "ours") return;
+  await committed(files.put({ ...g, kind: "local", actor: undefined, guest: undefined, of, unmade: true, createdAt: Date.now() }));
   notifyLiveFilesChanged();
 }

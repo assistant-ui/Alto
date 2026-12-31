@@ -8,7 +8,7 @@ import { signOutPressed } from "../../account/sign-in/sign-out";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
 import { failed, say } from "../panels/say";
 import { THEMES, onThemeChanged, setTheme, theme } from "../theme";
-import { signIn } from "../../account/sign-in/sign-in";
+import { signInFromMenu } from "../../files/drafts/guest-draft";
 import { useAccounts, useCloudSignIn } from "../../account/identity/host-accounts";
 import { SETTINGS_KEY, openSettings } from "../settings/open";
 import { openMore } from "../panels/more";
@@ -146,7 +146,7 @@ export function AltoMenu({ anchor, side, sideOffset, align = "end", onClose, hel
         </MenuItem>
       )}
       {cloud.status === "signed-out" && (
-        <MenuItem icon={Login03Icon} onClick={() => void signIn()}>
+        <MenuItem icon={Login03Icon} onClick={signInFromMenu}>
           {signInLabel}
         </MenuItem>
       )}

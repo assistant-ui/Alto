@@ -35,7 +35,7 @@ import { MAC_PAGE, onMac, useMacAppOut } from "../../platform/desktop/mac-app";
 import { altoDesktop, useTitleBar, windowDrag } from "../../platform/desktop/alto-desktop";
 import { useHomeView } from "../home/home-view";
 import { failed } from "../panels/say";
-import { signIn } from "../../account/sign-in/sign-in";
+import { signInFromMenu } from "../../files/drafts/guest-draft";
 import { stillComing, unlisted } from "../../files/listing/tree";
 import { hasKept } from "../../files/listing/kept-files";
 import { useFiles } from "../../files/listing/use-files";
@@ -287,7 +287,7 @@ function NavMenu({ onHome, onClose, onNew, onPage }: { onHome: boolean; onClose:
           New
         </Button>
         {signedOut && (
-          <Button outlined className={wide} onClick={() => signIn()}>
+          <Button outlined className={wide} onClick={signInFromMenu}>
             {signInLabel}
           </Button>
         )}

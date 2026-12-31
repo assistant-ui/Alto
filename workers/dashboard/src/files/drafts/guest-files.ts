@@ -43,17 +43,19 @@ export async function guestDraftOf(...ask: Parameters<typeof makeGuestDraft>): P
   }
 }
 
-/** Whether the cloud deleted the draft of live file `id`, made without an account. Not known (no answer): no. */
-export async function draftGone(id: string): Promise<boolean> {
+/** The LiveWorker of the draft the cloud deleted, if known. No answer says nothing about a deletion. */
+export async function draftGone(id: string): Promise<string | undefined> {
   const g = await getLiveFile(id);
-  if (!g?.guest || !g.actor) return false;
-  if (!guestOf(await loadAccount(true))) return accountNow().status === "signed-out";
-  return guestDrafts().then((there) => !there.some((d) => d.id === g.actor), () => false);
+  if (!g?.guest || !g.actor) return;
+  if (!guestOf(await loadAccount(true))) return accountNow().status === "signed-out" ? g.actor : undefined;
+  const there = await guestDrafts().catch(() => undefined);
+  return there && !there.some((d) => d.id === g.actor) ? g.actor : undefined;
 }
 
 /** Leaves for the sign-in from live file `id`, back to it after: a draft deleted meanwhile is made anew then, from what its page still has. `pressed`: sign-in.ts signIn. */
 export async function signInFrom(id: string, path = `/apps/${id}`, pressed = true): Promise<void> {
-  if (await draftGone(id)) await beginAgain(id);
+  const actor = await draftGone(id);
+  if (actor) await beginAgain(id, actor);
   signIn(path, pressed);
 }
 

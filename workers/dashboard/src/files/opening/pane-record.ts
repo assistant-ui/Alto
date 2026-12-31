@@ -5,6 +5,8 @@ import type { InstalledApp } from "../../apps/records/model";
 import { declaredBy, grantsOf, requestPermission, type Grants } from "../../runtime/permissions/permissions";
 import { getLiveFile, shownHere, updateLiveFile, type LiveFile } from "../livefile/records";
 import { isBuiltinId } from "../../shell/tabs/tab-ids";
+import { returningToDraft } from "../../account/sign-in/sign-in";
+import { loadAccount } from "../../account/session";
 
 /** Reads a live file, its installed app, permissions and salt in one readonly IndexedDB transaction. */
 export async function readPaneRecord(id: string): Promise<{
@@ -12,6 +14,8 @@ export async function readPaneRecord(id: string): Promise<{
   installed?: InstalledApp;
   grants: Grants;
 }> {
+  // Otherwise the frame can start with the deleted LiveWorker before readAccount replaces it.
+  if (returningToDraft()?.id === id) await loadAccount();
   const tx = await transaction([LIVE_FILES, APPS, META], "readonly");
   return new Promise((resolve, reject) => {
     let liveFile: LiveFile | undefined;
