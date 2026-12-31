@@ -924,7 +924,7 @@ export function copiedAfter(input: string, since: RowMove[], own?: Range, over =
   return since.length ? inputAfter(input, since, fixedRows(input, own, over)) : input;
 }
 
-/** The rows fixed with $ in a formula but for those of `own`'s cells, each by its token's place there (a move keeps it): twice that, and one more for a range's second end. With each, which end of its range it is: once some rows have moved, that can't be told from the rows. */
+/** The rows fixed with $ in a formula but for those of `own`'s cells, each by its token's place there (a move keeps it): twice that, and one more for a range's second end. With each, which end of its range it is: once some rows have moved, that can't be told from the rows. Of a range in one row, the first end is the top. */
 function fixedRows(input: string, own?: Range, over = false): Map<number, Edge> {
   const out = new Map<number, Edge>();
   if (!isFormula(input)) return out;
@@ -932,7 +932,7 @@ function fixedRows(input: string, own?: Range, over = false): Map<number, Edge> 
     tokenize(input.slice(1)).forEach((t, i) => {
       if (t.t !== "ref") return;
       const top = Math.min(t.a.r ?? MAX_ROWS, t.b?.r ?? MAX_ROWS);
-      [t.a, t.b].forEach((e, j) => e?.ar && !(own && (over || !e.ac) && e.c !== undefined && inRange(own, e.r!, e.c)) && out.set(2 * i + j, e.r === top ? "lo" : "hi"));
+      [t.a, t.b].forEach((e, j) => e?.ar && !(own && (over || !e.ac) && e.c !== undefined && inRange(own, e.r!, e.c)) && out.set(2 * i + j, e.r === top && !(j && t.a.r === top) ? "lo" : "hi"));
     });
   } catch {
     // It can't be read, so it stays as it is (rowsMoved).
