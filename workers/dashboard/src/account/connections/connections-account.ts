@@ -248,7 +248,7 @@ export async function addedSince(app: string, ask: Omit<AddTarget, "app">, decla
 /** Whether the server at `target.url` signs people in itself (MCP's OAuth), before a key is asked for: the Agents page's own add form. */
 export const probeConnection = (target: AddTarget, host?: string) => post<{ oauth: boolean; signIn?: string }>("/custom/probe", "repeatable", target, host);
 
-/** The channel a sign-in's own window tells the dialog's on: { state, id } or { state, error }. */
+/** The channel a sign-in's own window tells the dialog's on: { state, adding } as it is back from the server, then { state, id } or { state, error }. */
 const SIGN_IN_CHANNEL = "alto-connection-sign-in";
 const SIGN_IN_MS = 10 * 60_000;
 /**
@@ -256,20 +256,26 @@ const SIGN_IN_MS = 10 * 60_000;
  * finishes there. Absent: Alto's own.
  */
 const SIGN_IN_HOST = "alto-connection-sign-in-host:";
+/** That the person cancelled a sign-in in Alto, by its state: its window, which nobody here can close once it is at the server's, adds nothing as it comes back. */
+const SIGN_IN_OVER = "alto-connection-sign-in-over:";
 
 /**
  * The dialog's Sign in: `popup` (opened by the click itself, still blank) goes to the server's sign-in page, which
  * sends it back to /settings/connections, where finishSignIn() adds the connection and tells this window. Answers
- * the connection, or throws: the window was closed, the server refused, ten minutes passed.
+ * the connection, or throws: the window was closed, the server refused, ten minutes passed. `how`: `gone` ends it;
+ * `adding` hears that the person signed in and the connection is being added, which nothing stops.
  */
-export const addWithSignIn = (target: AddTarget, popup: Window, signIn?: string, host?: string) =>
+export const addWithSignIn = (target: AddTarget, popup: Window, signIn?: string, host?: string, how?: SignInHow) =>
   // The sign-in host the dialog named: the cloud refuses a server that now sends the person elsewhere.
-  throughSignIn({ ...target, ...(signIn ? { signIn } : {}) }, popup, host);
+  throughSignIn({ ...target, ...(signIn ? { signIn } : {}) }, popup, host, how);
 
 /** Sign in again, for a connection of the person's agent sessions: the new sign-in takes the old one's place, and it goes on where it was. */
 export const renewSignIn = (id: string, popup: Window, host?: string) => throughSignIn({ renew: id }, popup, host);
 
-async function throughSignIn(ask: Record<string, unknown>, popup: Window, host?: string): Promise<{ id: string }> {
+type SignInHow = { gone: AbortSignal; adding: () => void };
+async function throughSignIn(ask: Record<string, unknown>, popup: Window, host?: string, how?: SignInHow): Promise<{ id: string }> {
+  // While it is blank still.
+  how?.gone.addEventListener("abort", () => popup.close());
   let url: URL;
   try {
     url = new URL((await post<{ url: string }>("/custom/oauth", "repeatable", ask, host)).url);
@@ -294,11 +300,20 @@ async function throughSignIn(ask: Record<string, unknown>, popup: Window, host?:
         clearTimeout(late);
         fn();
       };
-      channel.onmessage = (e: MessageEvent<{ state?: string; id?: string; error?: string }>) => {
+      channel.onmessage = (e: MessageEvent<{ state?: string; adding?: true; id?: string; error?: string }>) => {
         if (e.data?.state !== state) return;
+        if (e.data.adding) return how?.adding();
         done(() => (e.data.id ? resolve({ id: e.data.id }) : reject(new ConnectionError("denied", e.data.error ?? "The sign-in didn't finish."))));
       };
       // Closed without an answer: a moment for an answer already on its way, then it is a no.
+      how?.gone.addEventListener("abort", () => {
+        try {
+          localStorage.setItem(`${SIGN_IN_OVER}${state}`, "1");
+        } catch {
+          /* no storage: it is added as it comes back */
+        }
+        done(() => reject(new ConnectionError("denied", "Cancelled.")));
+      });
       const closed = setInterval(() => popup.closed && setTimeout(() => done(() => reject(new ConnectionError("denied", "The sign-in window was closed."))), 1500), 500);
       const late = setTimeout(() => done(() => reject(new ConnectionError("denied", "The sign-in took too long."))), SIGN_IN_MS);
       popup.location.replace(url.href);
@@ -323,6 +338,17 @@ function signInHost(state: string): string | undefined {
   }
 }
 
+/** Whether the person cancelled it in Alto meanwhile: told once. */
+function cancelled(state: string): boolean {
+  try {
+    const over = localStorage.getItem(`${SIGN_IN_OVER}${state}`) !== null;
+    localStorage.removeItem(`${SIGN_IN_OVER}${state}`);
+    return over;
+  } catch {
+    return false;
+  }
+}
+
 /** /settings/connections, in the sign-in's own window: adds the connection with what the server sent back, and tells the dialog's window. */
 export async function finishSignIn(query: URLSearchParams): Promise<{ ok: boolean; message: string }> {
   const state = query.get("state") ?? "";
@@ -330,6 +356,8 @@ export async function finishSignIn(query: URLSearchParams): Promise<{ ok: boolea
   try {
     const code = query.get("code");
     if (!code) throw new ConnectionError("denied", query.get("error_description") ?? query.get("error") ?? "The server didn't sign you in.");
+    if (cancelled(state)) throw new ConnectionError("denied", "You cancelled this in Alto, so nothing was added. You can close this window.");
+    channel.postMessage({ state, adding: true });
     const { id } = await post<{ id: string }>("/custom/oauth", "once", { code, state, ...(query.get("iss") ? { iss: query.get("iss") } : {}) }, signInHost(state));
     channel.postMessage({ state, id });
     return { ok: true, message: "Connected. You can close this window." };
