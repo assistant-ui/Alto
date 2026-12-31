@@ -1,6 +1,6 @@
 // Mentions on the page: the list that comes up as a person types "@" (useMentionPicker), and the names a message
 // mentions, marked in its words (markMentions). Which names those are, the host reads (shared/mentions.ts).
-import { nameMatch } from "alto-ui/find";
+import { findByName, nameMatch } from "alto-ui/find";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { Avatar, Icon } from "alto-ui/kit";
 import { UserGroupIcon } from "@hugeicons/core-free-icons";
@@ -31,7 +31,7 @@ export function useMentionPicker(box: RefObject<HTMLTextAreaElement | null>, tex
     typed === undefined || closed === from
       ? []
       : // A word of the name starts with what was typed, case and accents not counting (0 or 1 of nameMatch).
-        people.filter((p) => (nameMatch(unspaced(p.name), unspaced(typed)) ?? 2) < 2);
+        findByName(people, unspaced(typed), (p) => unspaced(p.name)).filter((p) => nameMatch(unspaced(p.name), unspaced(typed))! < 2);
   // A name typed whole needs no picking.
   const list = matches.length === 1 && matches[0]!.name.toLowerCase() === typed ? [] : matches.slice(0, SHOWN);
   const on = Math.min(at, list.length - 1);

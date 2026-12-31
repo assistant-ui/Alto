@@ -91,7 +91,7 @@ import { commitFirst, composing, shortcutKey } from "alto-ui/keys";
 import { copyText } from "alto-ui/clipboard";
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
-import { nameMatch } from "alto-ui/find";
+import { findByName, nameMatch } from "alto-ui/find";
 import { firstPress } from "alto-ui/first-press";
 import { shownInside } from "alto-ui/here";
 import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
@@ -484,7 +484,7 @@ function LinkForm({ href, pages, onSet }: { href?: string; pages: Listed[]; onSe
     if (link) onSet(link);
   };
   // What is typed finds a page by its name as well: the first few that have it, or the first few of all.
-  const found = pages.filter((p) => !p.byName && nameMatch(p.title || "Untitled", text) !== undefined).slice(0, 5);
+  const found = findByName(pages.filter((p) => !p.byName), text, (p) => p.title || "Untitled").slice(0, 5);
   return (
     <>
       <form className="field link-field" aria-label="Link" onSubmit={set}>

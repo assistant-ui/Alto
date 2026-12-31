@@ -6,7 +6,7 @@ import type { Linkable } from "@alto-os/sdk";
 import { FolderLibraryIcon } from "@hugeicons/core-free-icons";
 import { errorText } from "alto-ui/error-text";
 import { plainKind } from "alto-ui/file-kinds";
-import { nameMatch } from "alto-ui/find";
+import { findByName } from "alto-ui/find";
 import { Icon, type AnyIcon } from "alto-ui/kit/icons";
 import { linkIcon, SignMenu, type SignRow } from "alto-ui/kit/sign-menu";
 import { byTags, type Tag } from "alto-ui/kit/tag-field";
@@ -123,12 +123,11 @@ export function useLinks(typed: string | undefined, load: (ask: boolean) => Prom
     setTab("All");
     read(false);
   }, [typed === undefined]);
-  const has = (name: string) => nameMatch(name, typed!) !== undefined;
   const outside = tab === "Files" || tab === "Apps";
   const offers: LinkRow[] = typed === undefined ? [] : [
-    ...(names?.all ?? []).filter((x) => has(x.name)).map((x) => rowOf(x.name, linkedOf(x))),
+    ...(["file", "app"] as const).flatMap((kind) => findByName((names?.all ?? []).filter((x) => x.kind === kind), typed, (x) => x.name)).map((x) => rowOf(x.name, linkedOf(x))),
     ...(names?.ask && (!typed || outside) ? [{ kind: "names", label: "Show your files and apps", icon: FolderLibraryIcon, about: "Alto asks once", group: outside ? tab : "Files" }] : []),
-    ...(chats ?? names?.chats ?? []).filter((c) => has(c.title)).map((c) => rowOf(c.title, { kind: "chat", to: c.id })),
+    ...findByName(chats ?? names?.chats ?? [], typed, (c) => c.title).map((c) => rowOf(c.title, { kind: "chat", to: c.id })),
   ];
   const few = typed ? 6 : 4;
   const rows = tab === "All" ? offers.filter((o, i) => i - offers.findIndex((x) => x.group === o.group) < few) : offers.filter((o) => o.group === tab);
