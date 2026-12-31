@@ -1259,14 +1259,21 @@ export type Signs = (key: string) => string | undefined;
 export function currencies(cells: Cells): Signs {
   /** By cell, and by range (A1:B9), so a range many formulas read is gone through once. */
   const known = new Map<string, string | undefined>();
+  /** The ranges read, by name. One may reach past the sheet, where there are no cells. */
+  const ranges = new Map<string, Range>();
   let columns: Columns | undefined;
   let work = 0;
   const own = ({ input, format }: Cell) => currencyOf(input) || (format === "currency" && typeof literal(input) === "number" ? "$" : undefined);
   /** What a formula or a range reads; undefined for any other cell. */
   const readBy = (name: string): string[] | undefined => {
-    if (!name.includes(":")) return cells[name] && isFormula(cells[name].input) ? reads(cells[name].input).map(({ g }) => rangeText(g)) : undefined;
-    columns ??= new Columns(Object.keys(cells));
-    return Array.from(columns.in(parseRange(name)!), ([r, c]) => addr(r, c));
+    const range = ranges.get(name);
+    if (range) return Array.from((columns ??= new Columns(Object.keys(cells))).in(range), ([r, c]) => addr(r, c));
+    if (!cells[name] || !isFormula(cells[name].input)) return undefined;
+    return reads(cells[name].input).map(({ g }) => {
+      const part = rangeText(g);
+      if (part.includes(":")) ranges.set(part, g);
+      return part;
+    });
   };
   return (key) => {
     if (cells[key]?.format !== "currency") return undefined;
