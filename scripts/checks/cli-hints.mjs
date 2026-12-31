@@ -14,10 +14,10 @@ const src = join(import.meta.dirname, "../../packages/cli/src");
 const { parseAst } = createRequire(realpathSync(join(import.meta.dirname, "../../node_modules/vite/package.json")))("rolldown/parseAst");
 const fix = process.argv.includes("--fix");
 
-// The CLI's commands: each `case "<word>":` of its own dispatch (cli.ts), and the tools a board serves it.
+// Check the CLI's own dispatch (cli.ts) and board commands used in hints (assistant-ui/inbox, apps/inbox/src/actor/cli.ts).
 const cli = readFileSync(join(src, "cli.ts"), "utf8");
 const COMMANDS = new Set([...cli.matchAll(/case "([a-z][a-z-]*)":/g)].map((m) => m[1]));
-for (const w of "add show tasks note step setup takeover capabilities finish start claim release edit block answer snooze search assign review feedback move".split(" ")) COMMANDS.add(w);
+for (const w of "add show tasks note step setup finish start claim edit snooze feedback move".split(" ")) COMMANDS.add(w);
 const NAMED = /(?<![\w$.@/-]|alto )board ([a-z][a-z-]*)\b(?!'s|-)/g;
 // Some commands are nouns too: "the board channel", "a list of board events" are words, not commands. Those count only
 // in backticks, or as a line's own name before a colon (board channel: …).

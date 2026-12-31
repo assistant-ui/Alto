@@ -1886,7 +1886,7 @@ const effectsOn = (io: Out, board: Attached): Effects => ({
 });
 
 /**
- * A command this CLI doesn't have, on the board it is for (remote.ts): `--board`, else its first argument's key prefix,
+ * A command this CLI doesn't have, on the board it is for (remote.ts): `--board`, else its task key's prefix,
  * else the only board attached. With several attached and none named, each of them (runAcross): a command that lists
  * across boards (board tasks) lists each one's, and one for a single board is refused before anything runs. The board
  * knows where its command names a task (board step add <KEY>: after the subcommand), and says the key: then it runs on

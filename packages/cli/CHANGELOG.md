@@ -22,6 +22,8 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 - `alto inbox project`, and `alto inbox workspace export`, `import`, `compare` and `moved`, are gone, as projects and a
   workspace's move to another host are gone from Inbox. A task moved to another inbox keeps its category.
 - If an inbox replies with `claimed_by_other`, the CLI says to work on something else.
+- The retired top-level commands `takeover`, `release`, `assign` and `review` no longer select an inbox by task key.
+  `alto agent assign` still does.
 - A session is open or ended: `alto inbox session wrap` and the time box (`--minutes`) are gone.
 - `alto inbox session start`, `say`, `rename`, `doc`, `attach`, `detach`, `reopen` and `end` are tools of your
   workspace, as the board's commands are: `--help` on each says what it takes. The notes are written with
