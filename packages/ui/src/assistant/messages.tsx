@@ -104,7 +104,7 @@ function saidIn(assistant: Assistant, { id, words, files, parts, state, error }:
             ["not-configured", "denied", "over-limit"].includes(error.code)
               ? { label: "Open Settings", run: () => void alto.openSettings().catch(() => {}) }
               : last && error.code !== "no-shell"
-                ? { label: "Try again", run: () => assistant.again(id) }
+                ? [...(parts.some((p) => "did" in p && !p.failed) ? [{ label: "Go on", run: () => assistant.send("Go on") }] : []), { label: "Try again", run: () => assistant.again(id) }]
                 : undefined
           }
         />
