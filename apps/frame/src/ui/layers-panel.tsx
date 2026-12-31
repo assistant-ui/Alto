@@ -190,10 +190,11 @@ export function LayersPanel() {
                     }}
                     onKeyDown={(e) => {
                       e.stopPropagation();
-                      if (e.key === "Enter" && !composing(e) && !commitFirst(e)) e.currentTarget.blur();
+                      // The row takes the focus back, which ends the field: on the page, the next arrow would move the layer.
+                      if (e.key === "Enter" && !composing(e) && !commitFirst(e)) focusRow(node.id, false);
                       if (escapes(e)) {
                         e.currentTarget.value = began.current;
-                        e.currentTarget.blur();
+                        focusRow(node.id, false);
                       }
                     }}
                     className="h-6 min-w-0 flex-1 rounded-sm bg-field px-1 outline-2 outline-mark"
