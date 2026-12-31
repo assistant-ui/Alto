@@ -25,7 +25,7 @@ importers:
         version: 0.9.29(@types/react@19.3.4)(react@19.3.1)
       '@assistant-ui/trajectory':
         specifier: 0.1.7
-        version: 0.1.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
+        version: 0.1.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
       '@atcute/identity-resolver':
         specifier: 3.0.1
         version: 3.0.1(@atcute/identity@3.0.1(@atcute/lexicons@3.0.1)(typescript@7.1.2))(@atcute/lexicons@3.0.1)(typescript@7.1.2)
@@ -111,8 +111,8 @@ importers:
         specifier: 4.7.0
         version: 4.7.0
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
       wbn:
         specifier: 0.0.10
         version: 0.0.10
@@ -229,8 +229,8 @@ importers:
         specifier: 2.6.0
         version: 2.6.0
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
 
   apps/artifacts/backend:
     dependencies:
@@ -250,8 +250,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -275,8 +275,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -300,8 +300,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -328,8 +328,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -353,8 +353,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -384,8 +384,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -406,8 +406,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -431,8 +431,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -456,8 +456,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -481,8 +481,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -495,7 +495,7 @@ importers:
         version: link:../../packages/shell
       '@assistant-ui/trajectory':
         specifier: 0.1.7
-        version: 0.1.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
+        version: 0.1.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
       '@pierre/diffs':
         specifier: 1.7.3
         version: 1.7.3(@shikijs/themes@4.7.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1413,8 +1413,8 @@ importers:
         specifier: '>=4'
         version: 5.20261217.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
 
   apps/harvest/backend:
     dependencies:
@@ -1434,8 +1434,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1459,8 +1459,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1484,8 +1484,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1521,8 +1521,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1546,8 +1546,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1571,8 +1571,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1639,8 +1639,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1664,8 +1664,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -1692,8 +1692,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1717,8 +1717,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1742,8 +1742,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1759,7 +1759,7 @@ importers:
         version: 0.9.29(@types/react@19.3.4)(react@19.3.1)
       '@assistant-ui/trajectory':
         specifier: 0.1.7
-        version: 0.1.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
+        version: 0.1.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
       '@cloudflare/workers-types':
         specifier: '>=4'
         version: 5.20261217.1
@@ -1773,8 +1773,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     devDependencies:
       '@types/react':
         specifier: 19.3.4
@@ -1835,8 +1835,8 @@ importers:
         version: 8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
     devDependencies:
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
 
   packages/shell:
     dependencies:
@@ -1851,7 +1851,7 @@ importers:
         version: 0.9.29(@types/react@19.3.4)(react@19.3.1)
       '@assistant-ui/trajectory':
         specifier: 0.1.7
-        version: 0.1.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
+        version: 0.1.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
       alto-ui:
         specifier: workspace:*
         version: link:../ui
@@ -1862,8 +1862,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
       statewire:
-        specifier: 0.38.12
-        version: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+        specifier: 0.38.13
+        version: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
       unist-util-statepatch:
         specifier: 0.1.1
         version: 0.1.1
@@ -5632,8 +5632,8 @@ packages:
   sql.js@1.17.0:
     resolution: {integrity: sha512-HNdo5+2eSTEm7iLcfXUd2mjZX3Oe+5mJ0uDgIpirS7gSLHhZIw9kWDWxNcDVeFGEIBxJlkgo525g0CZJoH8GgA==}
 
-  statewire@0.38.12:
-    resolution: {integrity: sha512-FcevEQ8dsrvxKIn0J6aNcjjHipH3KHAdxodzOxvIpAY3m004wZNytDTl9q4QLvIvfJn6rExJ48D5/mRO7zGj8Q==}
+  statewire@0.38.13:
+    resolution: {integrity: sha512-zY5SHVRK4wbOjHvXn3ZWS9QeKeit43JPxfwcYXPdSWv9vRIZi/Y7Q9rqN8e4K8HBjWAWCNaSFbVImiSaDDlKqA==}
     peerDependencies:
       '@modelcontextprotocol/server': ^2.4.0
       react: ^18 || ^19
@@ -6050,7 +6050,7 @@ snapshots:
       '@types/react': 19.3.4
       react: 19.3.1
 
-  '@assistant-ui/trajectory@0.1.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)':
+  '@assistant-ui/trajectory@0.1.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)':
     dependencies:
       '@base-ui/react': 1.10.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/hast': 3.0.5
@@ -6067,7 +6067,7 @@ snapshots:
       '@types/react': 19.3.4
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
-      statewire: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+      statewire: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     transitivePeerDependencies:
       - '@date-fns/tz'
       - date-fns
@@ -7791,7 +7791,7 @@ snapshots:
     dependencies:
       '@assistant-ui/tap': 0.9.29(@types/react@19.3.4)(react@19.3.1)
       react: 19.3.1
-      statewire: 0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
+      statewire: 0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
     transitivePeerDependencies:
       - '@modelcontextprotocol/server'
       - '@types/react'
@@ -9647,7 +9647,7 @@ snapshots:
 
   sql.js@1.17.0: {}
 
-  statewire@0.38.12(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4):
+  statewire@0.38.13(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4):
     dependencies:
       '@assistant-ui/passport': 0.1.6
       '@assistant-ui/tap': 0.9.29(@types/react@19.3.4)(react@19.3.1)

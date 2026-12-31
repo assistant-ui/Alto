@@ -21,9 +21,9 @@ allowBuilds:
 # minimumReleaseAgeExclude as name@version.
 minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
-  # statewire 0.38.12 (Dec 31 UTC), assistant-ui's own: sends what waits in frames a host takes and refuses
+  # statewire 0.38.13 (Dec 31 UTC), assistant-ui's own: keeps what waits together under 1 MB a frame and refuses
   # a command over 8 MB by itself. Can go after Jan 3.
-  - "statewire@0.38.12"
+  - "statewire@0.38.13"
   # @statewire/query 0.0.4 (Dec 29 UTC), assistant-ui's own: Chat reads an agent's conversation with it. Can go after Jan 1.
   - "@statewire/query@0.0.4"
   # toolport 0.4.7 (Dec 30 UTC), assistant-ui's own: refuses arguments a tool's schema rules out. Statewire needs it.

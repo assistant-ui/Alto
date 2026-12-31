@@ -52,7 +52,7 @@
   },
   "peerDependencies": {
     "vite": "^8.0.0",
-    "statewire": "^0.38.12"
+    "statewire": "^0.38.13"
   },
   "peerDependenciesMeta": {
     "vite": {
@@ -63,6 +63,6 @@
     }
   },
   "devDependencies": {
-    "statewire": "0.38.12"
+    "statewire": "0.38.13"
   }
 }

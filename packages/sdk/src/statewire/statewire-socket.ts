@@ -105,7 +105,7 @@ export function statewireFetch(liveWorker: LiveWorker): Send {
   return async (sub, init) => {
     if (!sub.startsWith("/sw/stream")) {
       const lease = new Headers(init.headers).get(LEASE) ?? "";
-      return lease.startsWith("socket-") ? sendFrame(lease, init) : postFrame(liveWorker, sub, init, own);
+      return lease.startsWith("socket-") ? sendFrame(lease, init) : inParts(liveWorker, sub, init, own);
     }
     try {
       if (!at.http && !at.silent && !at.access && Date.now() >= at.retryAt) {
@@ -143,22 +143,8 @@ interface Tries {
 }
 
 /**
- * One frame over HTTP, in halves where a request can't carry it whole: on a slow line each half that arrives is saved,
- * where the parts of a frame are only saved together. Until Statewire itself keeps what waits together under 1 MB.
- */
-async function postFrame(liveWorker: LiveWorker, sub: string, init: RequestInit, own: Tries): Promise<Response> {
-  const body = init.body as string;
-  if (new TextEncoder().encode(body).byteLength <= MAX_BODY) return liveWorker.fetch(sub, init);
-  const { cmd = [], ...rest } = JSON.parse(body) as { cmd?: unknown[] };
-  // One command is made whole or not at all: its bytes go in parts.
-  if (cmd.length < 2) return inParts(liveWorker, sub, init, own);
-  const half = cmd.length >> 1;
-  const res = await postFrame(liveWorker, sub, { ...init, body: JSON.stringify({ ...rest, cmd: cmd.slice(0, half) }) }, own);
-  return res.ok ? postFrame(liveWorker, sub, { ...init, body: JSON.stringify({ cmd: cmd.slice(half) }) }, own) : res;
-}
-
-/**
- * Statewire sends the commands that wait in frames of at most 8 MB. Over HTTP a frame over MAX_BODY goes in parts.
+ * Statewire puts commands that wait together in a frame of at most MAX_BODY, and a larger command in one of its own, up to
+ * 8 MB. Over HTTP that one goes in parts.
  * All but the last go to /sw/part, where the file keeps them until the last comes to `sub` itself and the host
  * answers for the whole frame (statewire-serve.ts frameParts).
  */
