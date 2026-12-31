@@ -368,7 +368,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
         {r.hunches.map(hunchView)}
       </Section>
       <Section title="Compare">
-        <Lede>{`You judged ${judged} of ${r.hunches.length}. Add the hunches you had that it didn't: each counts against its trust.`}</Lede>
+        <Lede>{`${judged} of ${r.hunches.length} judged. ${owner ? "Add the hunches you had that it didn't: each" : "Each hunch the owner had that it didn't"} counts against its trust.`}</Lede>
         {misses.map((m) => (
           <Row
             key={m.id}
@@ -416,7 +416,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
         )}
       </Section>
       <Colophon>
-        {"Your answers feed trust per principle and future philosophy edits: "}
+        {"The answers feed trust per principle and future philosophy edits: "}
         <Link to="/r" className="underline underline-offset-2">
           Reviews
         </Link>

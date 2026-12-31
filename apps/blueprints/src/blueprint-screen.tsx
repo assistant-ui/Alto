@@ -21,11 +21,11 @@ import { TooLong } from "./too-long";
 function whatOf(p: Proposal): string {
   if (p.edit) {
     if (p.status === "applied") return `Edit, version ${p.version}, in effect: look at it`;
-    if (p.status === "returned") return `Edit, version ${p.version}: sent back to ${p.by} with your comment`;
-    if (p.status === "acknowledged") return `Edit, version ${p.version}: you said it looks good`;
+    if (p.status === "returned") return `Edit, version ${p.version}: sent back to ${p.by} with a comment`;
+    if (p.status === "acknowledged") return `Edit, version ${p.version}: ${decider()} said it looks good`;
     return `Edit, version ${p.version}, ${p.status}`;
   }
-  if (p.status === "returned") return `Proposal: sent back to ${p.by} with your comment`;
+  if (p.status === "returned") return `Proposal: sent back to ${p.by} with a comment`;
   if (p.status !== "pending") return `Proposal, ${p.status}`;
   if (p.kind === "constraint") return p.target === undefined ? `New constraint: waits for ${decider()}` : p.text ? `Constraint change: waits for ${decider()}` : `Constraint removal: waits for ${decider()}`;
   if (!p.text) return `Removal: waits for ${decider()}`;
@@ -236,13 +236,13 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
         </p>
         {front.since && (
           <p className="mt-1.5 text-sm">
-            {s.whole ? "The whole change. " : `New since you last looked, at revision ${front.seen}: only what changed since. `}
+            {s.whole ? "The whole change. " : `New since ${decider()} last looked, at revision ${front.seen}: only what changed since. `}
             <button type="button" className="underline underline-offset-2" onClick={() => patch({ whole: !s.whole })}>
               {s.whole ? "Only what's new" : "The whole change"}
             </button>
           </p>
         )}
-        {!front.since && p.edit && front.seen > 0 && front.seen < p.revision && <p className="mt-1.5 text-sm">{`Revision ${p.revision}: only what it changed since you sent it back.`}</p>}
+        {!front.since && p.edit && front.seen > 0 && front.seen < p.revision && <p className="mt-1.5 text-sm">{`Revision ${p.revision}: only what it changed since it was sent back.`}</p>}
         {conflict && <p className="mt-1.5 text-sm text-destructive">{`Written against version ${p.base}, and a newer version changed the same lines. Send it back for a rewrite.`}</p>}
         {said.slice(-3).map((n, i) => (
           <p key={i} className="mt-1.5 text-muted-foreground">
@@ -327,7 +327,7 @@ export function BlueprintScreen({ s }: { s: BlueprintShown }) {
           <Colophon>
             {data.removed ? "Removed " : `${kindLine(data.blueprint?.kind)} Version ${data.blueprint?.version ?? 0}, `}
             {data.blueprint && <Time at={data.blueprint.updated} />}
-            {returned.length > 0 && ` · ${returned.length === 1 ? "1 change went" : `${returned.length} changes went`} back with your comment`}
+            {returned.length > 0 && ` · ${returned.length === 1 ? "1 change went" : `${returned.length} changes went`} back with a comment`}
             {!!data.reviews && " · "}
             {!!data.reviews && (
               <Link to="/r" className="underline underline-offset-2">
