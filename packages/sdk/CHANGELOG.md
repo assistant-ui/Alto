@@ -9,6 +9,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 ## Unreleased
 
 - `alto.embed`, `alto.embedFile` and `alto.embedData` now follow their slots when content above them grows or shrinks.
+- With `statewire` 0.38.12, a command over 8 MB is refused on its own ("Too large to save (over 8 MB).") and the
+  commands after it are saved. Commands that waited while the connection was silent are saved even when together
+  they come to more than 8 MB.
 - `alto.experimental.assistant` (experimental: it may change or go at any time): a tool may say with `loses(input, { turn })`
   what a call takes away of what people wrote. Alto shows the person that and asks before the call runs. `turn` is the same
   for all calls of one answer, to add up many small losses.

@@ -105,7 +105,7 @@ export function statewireFetch(liveWorker: LiveWorker): Send {
   return async (sub, init) => {
     if (!sub.startsWith("/sw/stream")) {
       const lease = new Headers(init.headers).get(LEASE) ?? "";
-      return lease.startsWith("socket-") ? sendFrame(lease, init) : postFrame(liveWorker, sub, init, own);
+      return lease.startsWith("socket-") ? sendFrame(lease, init) : inParts(liveWorker, sub, init, own);
     }
     try {
       if (!at.http && !at.silent && !at.access && Date.now() >= at.retryAt) {
@@ -142,21 +142,10 @@ interface Tries {
   last: number;
 }
 
-/** One frame over HTTP, in halves where a request can't carry it whole: Statewire puts all the commands that wait in one. */
-async function postFrame(liveWorker: LiveWorker, sub: string, init: RequestInit, own: Tries): Promise<Response> {
-  const body = init.body as string;
-  if (new TextEncoder().encode(body).byteLength <= MAX_BODY) return liveWorker.fetch(sub, init);
-  const { cmd = [], ...rest } = JSON.parse(body) as { cmd?: unknown[] };
-  // One command is made whole or not at all: its bytes go in parts.
-  if (cmd.length < 2) return inParts(liveWorker, sub, init, own);
-  const half = cmd.length >> 1;
-  const res = await postFrame(liveWorker, sub, { ...init, body: JSON.stringify({ ...rest, cmd: cmd.slice(0, half) }) }, own);
-  return res.ok ? postFrame(liveWorker, sub, { ...init, body: JSON.stringify({ cmd: cmd.slice(half) }) }, own) : res;
-}
-
 /**
- * A request of Statewire's, its body in several where one can't carry it (MAX_BODY): all but the last to /sw/part, which
- * the file's half keeps until the last comes to `sub` itself and is answered for the whole (statewire-serve.ts frameParts).
+ * Statewire sends the commands that wait in frames of at most 8 MB. Over HTTP a frame over MAX_BODY goes in parts.
+ * All but the last go to /sw/part, where the file keeps them until the last comes to `sub` itself and the host
+ * answers for the whole frame (statewire-serve.ts frameParts).
  */
 async function inParts(liveWorker: LiveWorker, sub: string, init: RequestInit, own: Tries): Promise<Response> {
   const bytes = typeof init.body === "string" ? new TextEncoder().encode(init.body) : undefined;
@@ -167,7 +156,7 @@ async function inParts(liveWorker: LiveWorker, sub: string, init: RequestInit, o
   const part = (n: number) => bytes.slice(n * MAX_BODY, (n + 1) * MAX_BODY);
   const kept = await Promise.all(Array.from({ length: last }, (_, n) => liveWorker.fetch(`/sw/part?${as}&n=${n}`, { ...init, method: "POST", body: part(n) })));
   const refused = kept.find((res) => !res.ok);
-  // A half from before it knew /sw/part, or a body it won't carry: refused here as too big, as one request is.
+  // A backend from before it knew /sw/part, or a body it won't carry: refused here as too big, as one request is.
   if (refused) return refused.status === 404 || refused.status === 413 ? liveWorker.fetch(sub, init) : refused;
   return liveWorker.fetch(`${sub}?${as}&parts=${last}`, { ...init, body: part(last) });
 }
