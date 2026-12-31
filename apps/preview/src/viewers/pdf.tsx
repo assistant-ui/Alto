@@ -74,14 +74,23 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
     const viewer = new PDFViewer({ container, viewer: container.firstElementChild as HTMLDivElement, eventBus: bus, linkService: links, findController: finder, annotationMode: pdfjs.AnnotationMode.ENABLE, removePageBorders: true });
     links.setViewer(viewer);
     shown.current = { viewer, bus, links };
-    bus.on("pagesinit", () => {
+    let there = false;
+    bus.on("pagesinit", async () => {
       const was = placeIn(reader.original.id);
       viewer.currentScaleValue = "auto";
+      // A page has the first one's size until it is loaded, and the point is counted from its foot. Those beside it are drawn with it.
+      if (was) await Promise.all([was.page - 1, was.page, was.page + 1].map(sized)).catch(() => {});
+      if (!here) return;
       if (was) viewer.scrollPageIntoView({ pageNumber: was.page, destArray: [null, { name: "XYZ" }, was.left, was.top, null] });
+      there = true;
       tell.current.onReady();
     });
+    const sized = async (n: number) => {
+      const view = viewer.getPageView(n - 1);
+      if (view && !view.pdfPage) view.setPdfPage(await viewer.pdfDocument!.getPage(n));
+    };
     bus.on("pagechanging", (e: { pageNumber: number }) => setPage(e.pageNumber));
-    bus.on("updateviewarea", ({ location }: { location: { pageNumber: number; left: number; top: number } }) => keepPlace(reader.original.id, { page: location.pageNumber, left: location.left, top: location.top }));
+    bus.on("updateviewarea", ({ location }: { location: { pageNumber: number; left: number; top: number } }) => there && keepPlace(reader.original.id, { page: location.pageNumber, left: location.left, top: location.top }));
     bus.on("scalechanging", (e: { scale: number }) => setScale(e.scale));
     const count = (e: { matchesCount: Found }) => setFound(e.matchesCount);
     bus.on("updatefindmatchescount", count);
