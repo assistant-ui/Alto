@@ -112,9 +112,8 @@ function saidOf(edit: Edit, before: Page, made = true): string {
 
 /** An edit it sent, over the page as it is now: it reads what is there first, so nothing of it is laid together with an older one. */
 function ownEdit(input: unknown, page: Page): Edit {
-  const { from, filesFrom, titleFrom, ...sent } = (typeof input === "object" && input ? input : {}) as Record<string, unknown>;
-  const edit = readEdit(sent, page);
-  const stray = strayField(sent, edit, EDIT.parameters.properties);
+  const edit = readEdit(input, page);
+  const stray = strayField(input as Edit, edit, EDIT.parameters.properties);
   if (stray) throw new Error(stray);
   return edit;
 }
@@ -206,6 +205,7 @@ function toolsOf(desk: () => Desk, did: (part: Part) => void, may: (change: Chan
         files: { type: "array", items: { type: "string" }, description: "Only these files, by path, and no blocks but the ones named." },
         comments: { type: "boolean", description: "true: the comments too. With ids, only the threads about those blocks, or with no id in it ([]) those about no block; else all of them. false: no comments. Without it, a read that names blocks or files has none. A read that names nothing gives the whole page, with its comments unless this is false." },
       },
+      additionalProperties: false,
     },
     act: ({ ids, files, comments }: { ids?: unknown; files?: unknown; comments?: unknown }) => {
       const page = pageOf(desk());

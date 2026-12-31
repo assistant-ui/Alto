@@ -406,8 +406,21 @@ function saidIn(turns: readonly Turn[]): LanguageModelMessage[] {
   return messages.reverse().flat();
 }
 
+/** What of `sent` its schema refuses with `additionalProperties: false`, in toolport's words, which hold it over MCP. No app's tool here has a schema of choices or references. */
+function unknownIn(schema: any, sent: unknown, at = ""): string[] {
+  if (Array.isArray(sent)) return sent.flatMap((one, i) => unknownIn(schema?.items, one, `${at}[${i}]`));
+  if (typeof sent !== "object" || !sent || !schema) return [];
+  const known = schema.properties ?? {};
+  return Object.entries(sent).flatMap(([name, one]) => {
+    const path = at ? `${at}.${name}` : name;
+    if (Object.hasOwn(known, name)) return unknownIn(known[name], one, path);
+    return schema.additionalProperties === false && one !== undefined ? [`unknown argument "${path}" (${at && `"${at}" `}takes ${Object.keys(known).join(", ") || "none"})`] : [];
+  });
+}
+
 /**
  * Makes a tool of `act`, which says what it did and answers the model (`seen`: the person read this change before it, and approved it). Whatever that is, no more of it than WHOLE goes. `less`: how to ask for less.
+ * A name its schema refuses stops the call before anything else.
  * One that changes something says what with `change`, before it does: with the assistant's `may` it then waits for the
  * person where they want to be asked. With nothing said, `act` goes ahead, as where it will refuse the input itself.
  */
@@ -416,6 +429,8 @@ export const tooling =
   ({ act, change, ...about }: Omit<LanguageModelTool, "execute"> & { act: (input: any, seen: boolean) => Did | Promise<Did>; change?: (input: any) => Change | undefined }): LanguageModelTool => ({
     ...about,
     execute: async (input: unknown) => {
+      const unknown = unknownIn(about.inputSchema, input);
+      if (unknown.length) throw new Error([...unknown, "nothing was done"].join("; "));
       const asked = may && change?.(input);
       const word = asked && (await may(asked));
       if (asked && !word) {
