@@ -25,7 +25,7 @@ import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import { firstWithDial } from "../../../packages/sdk/src/statewire/statewire-socket.ts";
 import { openAppFile } from "../../shared/open-file";
-import { forAssistant, useKeepUnsent } from "../../shared/use-keep-unsent";
+import { notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import type { Commands, State } from "../backend/src/host";
 import { sameNote, type Saw } from "../shared/saw";
 import { place } from "../shared/order";
@@ -109,7 +109,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
   const names = useProfiles(worker, (state?.notes ?? []).flatMap((note) => note.by?.user ?? []));
   const me = people.find((person) => person.me)?.id;
   const [assistant] = useState(() => new NotesAssistant(worker.id));
-  assistant.desk = { notes: state?.notes ?? [], commands: canEdit ? forAssistant<typeof commands>(invoke) : undefined };
+  assistant.desk = { notes: state?.notes ?? [], commands: canEdit ? notKept<typeof commands>(invoke) : undefined };
   // Its chat, whole: a panel where there is room for one, what to ask it, and the person picks which changes it asks about.
   const narrow = useNarrow();
   const width = Math.min(useAssistantLook().wide ?? PANEL, MOST);
