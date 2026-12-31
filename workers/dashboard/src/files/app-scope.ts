@@ -38,8 +38,9 @@ export interface Own {
 }
 
 /**
- * A file without an address yet (on another host, or on this device): a stand-in only open() takes, made from its
- * app and its id (the same on every device for a LiveWorker), but not the id: nothing opens it but the shell.
+ * For a file without an address yet (on another host, or on this device), and in a page that has its address as another
+ * file's (give): a stand-in only the app's own alto.files calls take, made from its app and its id (the same on every
+ * device for a LiveWorker), but not the id: nothing opens it but the shell.
  */
 async function standIn(did: string, key: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${did}\n${key}`));

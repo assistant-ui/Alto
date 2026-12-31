@@ -50,8 +50,8 @@ export function embed(slot: HTMLElement, app: string, path: string): { remove():
 }
 
 /**
- * Shows the file at `address` (its link, as alto.files.list() and the Files app give it) in `slot`, in the app that
- * opens it, read-only: the shell finds the file, checks they may open it and that its app lets its files be shown in
+ * Shows the file at `address` (its link, as alto.files.list() and the Files app give it, but no stand-in:
+ * AppFile.address) in `slot`, in the app that opens it, read-only: the shell finds the file, checks they may open it and that its app lets its files be shown in
  * other apps (alto.embeddableFiles: true in that app's manifest), and runs that app's frame on it over the slot, with
  * its own storage and grants, as a viewer whatever the person's role (the owner too): nothing clicked in the slot
  * changes the file. It stays live as the file changes. This page gets none of it: not the file's data, its app or a
