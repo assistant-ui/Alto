@@ -5,7 +5,6 @@ import type { Role } from "../../../../../packages/protocol/src/live-workers";
 import { signedInFetch, CloudError, cloudJson, cloudAnswer } from "../../platform/cloud/request";
 import { noteUploaded } from "../../apps/install/cloud-bundles";
 import { filesUnread } from "./unread";
-import { addressInUrl } from "../../shell/tabs/navigation/addresses";
 import { CLOUD_TREE_TTL_MS, cloudTreeDrops, cachedTree, recentTree } from "./cloud-cache";
 import { MAX_UNSHARED_BYTES, UNSHARED_APPS } from "../../../../../packages/protocol/src/cloud-headers";
 
@@ -69,11 +68,11 @@ type TreeLine = { folders: CloudFolder[]; trashedSessions: TrashedSession[] | nu
 const TREE_QUIET_MS = 20_000;
 
 async function readTree(byApp: TreeRead["byApp"], got: (tree: CloudTreeSoFar) => void): Promise<void> {
-  const abs = <T extends { app: AppRef; path?: string }>(f: T): T => {
+  const abs = <T extends { app: AppRef }>(f: T): T => {
     const src = new URL(f.app.src, location.origin).href;
     // The newest build the cloud holds of the file's app: it needn't be asked whether it holds it (ensureUploaded).
     noteUploaded(f.app.did, src.split("/").pop()!);
-    return { ...f, app: { ...f.app, src }, ...(f.path && { path: addressInUrl(f.path) }) };
+    return { ...f, app: { ...f.app, src } };
   };
   // It goes with the sign-in, which it may renew: given up on only as signedInFetch does.
   const res = await signedInFetch("/api/cloud/actors?parts", { cache: "no-store" });
