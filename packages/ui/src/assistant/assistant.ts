@@ -10,8 +10,8 @@ import { todayIs } from "../text/by-day";
 import { ownKept, type Follow, type Own } from "../storage/own-kept";
 import { misfit } from "./tool-input";
 
-/** A piece of an answer: its words, or something it did, said once it is done. `failed`: it couldn't. */
-export type Part = { text: string } | { did: string; failed?: true };
+/** A piece of an answer: its words, or something it did, said once it is done. A read still needs an answer after it. */
+export type Part = { text: string } | { did: string; failed?: true; changed?: true };
 /**
  * What goes with a message: a picture, or words, which are a file of the person's or something of the app's (`about`: what
  * the model is told it is) as it was then. Of another app's file, an app or a chat, there is only its name and address.
@@ -323,7 +323,9 @@ export abstract class Assistant {
           else if (delta.trim()) this.#change(id, { parts: [...parts(), { text: delta.trimStart() }] });
         },
       });
-      if (!cut && !parts().some((p) => ("text" in p ? p.text.trim() : !p.failed))) throw new Error("The model ended without an answer.");
+      const last = parts().at(-1);
+      const answered = last && ("text" in last ? last.text.trim() : last.changed && !last.failed);
+      if (!cut && !answered) throw new Error("The model ended without an answer.");
       end = { state: cut ? "cut" : "done" };
     } catch (e) {
       end = signal.aborted ? { state: "stopped" } : { state: "failed", error: problemOf(e) };
@@ -476,11 +478,12 @@ export const tooling =
         did({ did: `Not approved: ${asked.title[0]!.toLowerCase()}${asked.title.slice(1)}`, failed: true });
         throw new Error("The person didn't approve this change, so it wasn't made. Don't try it again, or another way: say so in a sentence, and ask what they want instead.");
       }
-      const { said, answer } = await act(input, word === "seen");
+      const { said, answer, changed = !!change } = await act(input, word === "seen");
       const size = JSON.stringify(answer).length;
       if (size > WHOLE) throw new Error(`That is ${size.toLocaleString("en-US")} characters, and one answer has ${WHOLE.toLocaleString("en-US")} at most. ${less}`);
-      did({ did: said });
+      did({ did: said, ...(changed && { changed: true }) });
       return answer;
     },
   });
-type Did = { said: string; answer: object };
+/** A tool that changes something without a `change` preview says so when it succeeds. */
+type Did = { said: string; answer: object; changed?: boolean };

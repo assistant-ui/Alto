@@ -365,5 +365,8 @@ export async function answer({ chat, turn, messages, model, work, front, file, s
     if (work.made) void alto.drafts.logs(work.made.id).catch(() => {});
   });
   if (full) throw new CloudError("cut", "The answer ran out of room before it was done.");
-  if (!now.some((p) => (p.type === "text" ? p.text.trim() : p.error === undefined))) throw new CloudError("empty", "The model ended without an answer.");
+  // A change can speak for itself. A read needs an answer after it.
+  const last = now.findLast((p) => p.type === "step" || p.text.trim());
+  const changed = last?.type === "step" && last.error === undefined && (CHANGES.has(last.name) || file?.tools.some((t) => IN_FILE + t.name === last.name && t.writes !== "nothing"));
+  if (last?.type !== "text" && !changed) throw new CloudError("empty", "The model ended without an answer.");
 }

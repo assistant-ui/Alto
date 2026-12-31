@@ -212,7 +212,7 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void): OwnTool[] 
         const id = crypto.randomUUID();
         const { name, version } = await commands.add(id, draft);
         onAdded?.(id);
-        return { said: `Added ${draft.title}`, answer: { name, rev: version, ...missing(draft) } };
+        return { said: `Added ${draft.title}`, changed: true, answer: { name, rev: version, ...missing(draft) } };
       }),
   });
   const save = tool({
