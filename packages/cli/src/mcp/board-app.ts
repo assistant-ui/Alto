@@ -48,10 +48,18 @@ function entryOf(file: McpFile): BoardEntry {
   return { url: file.url, name: file.command, ...(dev !== undefined && { dev }) };
 }
 
-/** Who calls on a file: this session's agent (under the host's sign-in agent, as the module names it there), its session, the item it handles. */
-function headersOf(file: McpFile): Record<string, string> {
-  const { agent, session } = new BoardClient(entryOf(file), identityOf()).identity;
-  return { ...(agent && { "x-board-agent": agent }), ...(session && { "x-board-session": session }), ...(process.env.ALTO_RE && { "alto-re": process.env.ALTO_RE }) };
+/**
+ * How a file's MCP requests go out: as every other request of this CLI to it (BoardClient.mcp): its sign-in, a refused
+ * token renewed once, this session's agent under the name the host's sign-in gives it, a workspace that moved followed.
+ */
+function sendTo(file: McpFile): typeof fetch {
+  const workspace = personalTriage();
+  const client = workspace && file.url === workspace.url ? new WorkspaceClient(workspace, identityOf()) : new BoardClient(entryOf(file), identityOf());
+  return async (_url, init) => {
+    // Only calls: the server streams nothing to this command outside their answers.
+    if (init?.method !== "POST" || typeof init.body !== "string") return new Response(null, { status: 405 });
+    return client.mcp(JSON.parse(init.body), Object.fromEntries(new Headers(init.headers)), init.signal ?? undefined);
+  };
 }
 
 /** A task the board filed, into its person's session (the module's attachToSession): the board's own task only. */
@@ -91,7 +99,7 @@ async function checkFile(meta: Record<string, unknown> | undefined, sha256: stri
   return `refused (file_changed): ${id}'s bytes are not the ones its message was signed with: the file changed on the board since. Nothing was written. Ask your owner for it again.`;
 }
 
-const OPTIONS: SpanOptions = { caller: { name: "alto-cli", version: CLI_VERSION }, headers: headersOf, after: intoSession, checkFile };
+const OPTIONS: SpanOptions = { caller: { name: "alto-cli", version: CLI_VERSION }, send: sendTo, after: intoSession, checkFile };
 
 /**
  * Whether a command line is the module's whatever the Board's files serve: one of its own commands (LOCAL: hook,

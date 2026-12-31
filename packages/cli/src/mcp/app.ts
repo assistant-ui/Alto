@@ -53,8 +53,19 @@ type McpCaller = { name: string; version: string };
 
 const entryOf = (file: McpFile): BoardEntry => ({ url: file.url, name: file.command, ...(file.dev !== undefined && { dev: file.dev }) });
 
-async function connectOnce(file: McpFile, caller: McpCaller, headers: Record<string, string>): Promise<Client> {
+/** A server's refusal: its code, its words, and what to do next. `said`: the words for a terminal, where `message` isn't all of them. */
+type Refusal = { code: string; message: string; status?: number; data?: unknown; said?: string; next?: string };
+const refusalIn = (v: unknown): Refusal | undefined => {
+  const r = v as Partial<Refusal> | undefined;
+  return r && typeof r === "object" && typeof r.code === "string" && typeof r.message === "string" && typeof r.status === "number" ? (r as Refusal) : undefined;
+};
+
+async function connectOnce(file: McpFile, caller: McpCaller, headers: Record<string, string>, send?: typeof fetch): Promise<Client> {
   const client = new Client(caller, { versionNegotiation: { mode: "auto" } });
+  if (send) {
+    await client.connect(new StreamableHTTPClientTransport(new URL(file.endpoint), { fetch: send }));
+    return client;
+  }
   const token = await bearer(entryOf(file));
   await client.connect(new StreamableHTTPClientTransport(new URL(file.endpoint), { requestInit: { headers: { ...headers, authorization: `Bearer ${token}` } } }));
   return client;
@@ -67,13 +78,15 @@ const tokenRefused = (error: unknown) => /\b(401|403)\b|unauthori[sz]ed|forbidde
  * A connected client of the file's MCP server, signed in as this CLI is; the harvest CLI's too.
  * A token the server refused (expired, revoked): once more with a new one. Any other failure (offline, the server
  * down) keeps the token and fails at once. Signed out: SignedOut, as the CLI's sign-in says it. `headers`: who calls, beside the
- * sign-in (an agent and its session).
+ * sign-in (an agent and its session). `send`: the app's own way to send a request, which signs it in, says who calls
+ * and answers a refused token itself.
  */
-export async function connect(file: McpFile, caller: McpCaller, headers: Record<string, string> = {}): Promise<Client> {
+export async function connect(file: McpFile, caller: McpCaller, headers: Record<string, string> = {}, send?: typeof fetch): Promise<Client> {
   try {
-    return await connectOnce(file, caller, headers);
+    return await connectOnce(file, caller, headers, send);
   } catch (error) {
-    if (error instanceof SignedOut) throw error;
+    if (error instanceof SignedOut || (send && refusalIn(error))) throw error;
+    if (send) throw new Error(`${file.command}'s MCP server didn't answer (${error instanceof Error ? error.message : String(error)}).`);
     if (!tokenRefused(error)) throw new Error(`${file.command}'s MCP server didn't answer (${error instanceof Error ? error.message : String(error)}).`);
     forgetToken(entryOf(file));
     try {
@@ -92,6 +105,8 @@ export type Span = { root?: McpFile; parts: (McpFile & { name: string })[]; flag
 export type SpanOptions = {
   caller: McpCaller;
   headers?: (file: McpFile) => Record<string, string>;
+  /** How a file's requests go out, in place of the sign-in here and `headers` (connect's `send`). */
+  send?: (file: McpFile) => typeof fetch;
   /** A result's file, written but not yet in its place: refused (a message why) when its bytes' SHA-256 isn't the one expected. */
   checkFile?: (meta: Record<string, unknown> | undefined, sha256: string) => Promise<string | undefined>;
   /** After a call on one file answered. */
@@ -110,7 +125,7 @@ type Listed = { tools: Tool[]; instructions?: string };
 async function toolsOf(file: McpFile, o: SpanOptions): Promise<Listed> {
   const kept = readJson<{ at?: number; tools?: Tool[]; instructions?: string }>(cacheFile(file.endpoint), {});
   if (kept.tools && typeof kept.at === "number" && Date.now() - kept.at < TOOLS_KEPT_MS) return { tools: kept.tools, ...(typeof kept.instructions === "string" && { instructions: kept.instructions }) };
-  const client = await connect(file, o.caller, o.headers?.(file) ?? {});
+  const client = await connect(file, o.caller, o.headers?.(file) ?? {}, o.send?.(file));
   try {
     const tools: Tool[] = [];
     let cursor: string | undefined;
@@ -134,7 +149,7 @@ async function toolsOf(file: McpFile, o: SpanOptions): Promise<Listed> {
 
 /** One call on one file. */
 async function callOn(file: McpFile, name: string, args: Record<string, unknown>, meta: Record<string, unknown> | undefined, o: SpanOptions): Promise<Result> {
-  const client = await connect(file, o.caller, o.headers?.(file) ?? {});
+  const client = await connect(file, o.caller, o.headers?.(file) ?? {}, o.send?.(file));
   try {
     return (await client.callTool({ name, arguments: args, ...(meta && { _meta: meta }) })) as Result;
   } finally {
