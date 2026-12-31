@@ -1001,6 +1001,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
               at={head?.at ?? Date.now()}
               canEdit={canEdit}
               onRetry={() => void retry()}
+              onGoOn={() => void ask("Go on")}
               onReload={() => (setHeld((all) => ({ ...all, [open!]: { ...all[open!]!, rev: -1, failed: undefined } })), setAgain((n) => n + 1))}
             />
           )}
@@ -1312,7 +1313,7 @@ const ThreadWait = () => (
   </div>
 );
 
-function Thread({ chat, held, original, running, made, onProblem, onLink, at, past, canEdit, onRetry, onReload }: { /** It moved here, and what was cut can be had whole. */ original?: Original; /** It is only read: nothing is being answered in it. */ past?: boolean; chat: string; held?: Held; running?: Run; /** The app it is about. */ made?: Made; onProblem?: (e: unknown) => void; onLink?: (link: Linked) => void; at: number; canEdit: boolean; onRetry: () => void; onReload: () => void }) {
+function Thread({ chat, held, original, running, made, onProblem, onLink, at, past, canEdit, onRetry, onGoOn, onReload }: { /** It moved here, and what was cut can be had whole. */ original?: Original; /** It is only read: nothing is being answered in it. */ past?: boolean; chat: string; held?: Held; running?: Run; /** The app it is about. */ made?: Made; onProblem?: (e: unknown) => void; onLink?: (link: Linked) => void; at: number; canEdit: boolean; onRetry: () => void; onGoOn?: () => void; onReload: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   // The newest words stay in view until the person scrolls away from them.
   const foot = useFoot(box, 60);
@@ -1354,7 +1355,7 @@ function Thread({ chat, held, original, running, made, onProblem, onLink, at, pa
           {messages.map((m) => (m.from === "person" ? <Asked key={m.id} message={m} original={original?.has.has(m.id) ? original : undefined} onLink={onLink} /> : running && m.id === last?.id && m.going ? null : <Answered key={m.id} parts={m.parts} whole={original?.has.has(m.id) && !m.again ? () => original.of(m.id) : undefined} model={m.model} onAgain={canEdit && !running && m.id === last?.id && !m.going && !m.stop ? onRetry : undefined}>{m.id === changed && <App made={made!} rev={held.rev} onProblem={onProblem!} />}</Answered>))}
           {running && <Answered parts={running.now.parts} doing={running.now.doing} live />}
           {going && !quiet && <li><ShimmerText>{going === DEVICE ? "Answering in another window" : "Answering on another device"}</ShimmerText></li>}
-          {!running && last?.from === "assistant" && last.stop && <li><Why stop={last.stop} onRetry={canEdit ? onRetry : undefined} /></li>}
+          {!running && last?.from === "assistant" && last.stop && <li><Why stop={last.stop} onRetry={canEdit ? onRetry : undefined} onGoOn={canEdit ? onGoOn : undefined} /></li>}
           {quiet && <li><Why stop={{ code: "closed", message: "Chat closed before this was answered." }} onRetry={canEdit ? onRetry : undefined} /></li>}
         </ol>}
       </SkeletonReveal>
@@ -1541,9 +1542,10 @@ function Answered({ parts, whole, doing, model, live, onAgain, children }: { /**
 }
 
 /** Why there is no answer, or not the whole of one, and what to do about it. */
-function Why({ stop, onRetry }: { stop: Stop; onRetry?: () => void }) {
+function Why({ stop, onRetry, onGoOn }: { stop: Stop; onRetry?: () => void; onGoOn?: () => void }) {
   const again = onRetry && { label: "Try again", run: onRetry };
   if (stop.code === "stopped") return <Notice title="Stopped" action={again} />;
+  if (stop.code === "cut") return <Notice title={stop.message} action={[...(onGoOn ? [{ label: "Go on", run: onGoOn }] : []), ...(again ? [again] : [])]} />;
   const has = /refused|gateway/i.test(stop.message);
   if (stop.code === "not-configured")
     return (
