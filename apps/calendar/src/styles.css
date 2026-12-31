@@ -43,7 +43,10 @@
   font-weight: 500;
 }
 .calendar-event > span:first-child {
-  flex: 0 0 80px;
+  flex: none;
+  min-width: 80px;
+  padding-right: 8px;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
   color: var(--ink-2);
 }
