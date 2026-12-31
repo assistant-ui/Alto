@@ -103,3 +103,46 @@ export function useBoardViewport(root: RefObject<HTMLDivElement | null>) {
 
   return { view, setView, moves, wheelZooms, setWheelZooms, rect, toBoard, zoomAt, viewOf, fit, glide };
 }
+
+/**
+ * While words are written on the board, moves it so that their caret is clear of the bars: a phone's keyboard takes the
+ * lower half of the window, and what is typed can go past its edge. A browser would scroll the board's own box for that,
+ * which `view` doesn't know of, and stop under the tools.
+ */
+export function useCaretInSight(root: RefObject<HTMLDivElement | null>, writing: boolean, view: View, setView: (next: View) => void) {
+  const see = useEvent(() => {
+    const el = root.current;
+    if (!el) return;
+    el.scrollTo(0, 0);
+    const { focusNode, focusOffset } = getSelection()!;
+    const words = el.querySelector("[data-editing] .cv-words");
+    if (!focusNode || !words?.contains(focusNode)) return;
+    const at = document.createRange();
+    at.selectNodeContents(words);
+    at.setStart(focusNode, focusOffset);
+    const next = at.getClientRects()[0];
+    at.collapse(true);
+    // On an empty line a caret may have no box: the line's end, which comes next, has. With no words yet, only their element.
+    const caret = at.getClientRects()[0] ?? next ?? words.getBoundingClientRect();
+    // The bar over the tools on a phone comes first, where there is one.
+    const foot = document.querySelector(".cv-style.is-narrow, .cv-tools")?.getBoundingClientRect().top ?? innerHeight;
+    const by = (from: number, to: number, low: number, high: number) => (from < low ? low - from : Math.max(low - from, Math.min(0, high - to)));
+    const [x, y] = [by(caret.left, caret.right, 16, innerWidth - 16), by(caret.top, caret.bottom, 56, foot - 8)];
+    // From the view that is drawn, which was measured: asked twice before the next draw, it goes no further.
+    if (x || y) setView({ ...view, x: view.x + x, y: view.y + y });
+  });
+  useEffect(() => {
+    if (!writing) return;
+    const el = root.current!;
+    // Once the key has moved the caret. Another key, such as Shift, leaves the board where the person moved it.
+    const onKey = (e: KeyboardEvent) => /^(Arrow|Home|End|Page)/.test(e.key) && requestAnimationFrame(see);
+    addEventListener("resize", see);
+    el.addEventListener("keydown", onKey);
+    for (const type of ["scroll", "input"]) el.addEventListener(type, see);
+    return () => {
+      removeEventListener("resize", see);
+      el.removeEventListener("keydown", onKey);
+      for (const type of ["scroll", "input"]) el.removeEventListener(type, see);
+    };
+  }, [writing]);
+}
