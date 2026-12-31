@@ -1,7 +1,7 @@
 import type { NavigateFunction } from "react-router";
 import { cleanAppPath, moveFor, otherLoad, pageAt, type AppPlace } from "./location";
 import { byStep, countWrite, showInUrl, shows, stepHere, stepNow, stepShown, waiting } from "./history";
-import type { LocationHandler } from "../../../runtime/sandbox/sandbox";
+import type { LocationHandler, StepReply } from "../../../runtime/sandbox/sandbox";
 import { setTabPath } from "../tabs";
 
 /** React Router's key of a step it didn't make. */
@@ -76,8 +76,15 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
   let handoff: "owner" | "page" | undefined;
   /** The step the app was last shown on. The app hears how far the next one lies from it. */
   let index: number | undefined;
+  // history.go queues steps. Two Back calls can both see the last step before either has moved the window.
+  const going: { to: number; reply?: StepReply }[] = [];
+  function cancelSteps() {
+    for (const step of going) step.reply?.();
+    going.length = 0;
+  }
 
   function attach(iframe: HTMLIFrameElement, origin: string): LocationHandler {
+    cancelSteps();
     const attached = { iframe, origin };
     frame = attached;
     at = coming = handoff = undefined;
@@ -89,8 +96,16 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
       const { active, side, navigate } = route();
       // The app's own Back or Forward, never past Alto's first page.
       if (step.by) {
-        if (active && shows(id, side) && (stepShown()?.idx ?? 0) + step.by >= 0) window.history.go(step.by);
-        return;
+        if (!active || !shows(id, side)) return false;
+        const idx = stepShown()?.idx ?? 0;
+        const to = (going.at(-1)?.to ?? idx) + step.by;
+        if (idx + step.by < 0 || to < 0) return false;
+        // history.go silently does nothing past either end, including a step the browser has discarded.
+        const here = window.navigation?.currentEntry;
+        if (here && !window.navigation.entries()[here.index + to - idx]) return false;
+        window.history.go(step.by);
+        if (here || step.reply) going.push({ to, reply: step.reply });
+        return true;
       }
       // A page also says that the shell doesn't own its history as its tab goes behind another: the same page still, on the
       // same load. One served by an older sandbox doesn't say which.
@@ -183,17 +198,21 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
   /** Takes the app to the step the window is on. The render this runs after may be of an earlier one: the app would be sent back from the step it has made since. */
   function follow() {
     const { active, side, navigate } = route();
-    if (!active || !shows(id, side)) return;
+    if (!active || !shows(id, side)) return cancelSteps();
     stepKey = keyNow();
     const { idx = 0 } = stepShown() ?? {};
     const by = idx - (index ?? idx);
     index = idx;
     const now = at;
-    if (!frame || !now) return;
+    if (!frame || !now) return cancelSteps();
     if (keeps()) setTabPath(id, now.path);
     // The address is still on its way to where the app is.
-    if (waiting()) return;
-    const wanted = moveFor(id, stepNow(), now, side);
+    if (waiting()) return cancelSteps();
+    if (by && going[0] && going[0].to !== idx) cancelSteps();
+    const reply = by ? going.shift()?.reply : undefined;
+    // A requested step still reaches the app when two entries have the same address and state.
+    let wanted = moveFor(id, stepNow(), now, side);
+    if (!wanted && reply) wanted = now;
     if (wanted === undefined) showInUrl(id, now, navigate, false, side);
     if (!wanted) {
       if (coming || shown.includes(stepKey)) return;
@@ -206,10 +225,9 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
       // Where the frame is from now on: the next step may come before it says so.
       at = { path: wanted.path, state: wanted.state, doc: wanted.doc ?? now.doc };
       coming = { kind: "history", path: wanted.path, load, tries: 0 };
-      frame.iframe.contentWindow?.postMessage(
-        { type: "alto:navigate", path: wanted.path, state: wanted.state, by, load, own: true, scroll: scrolls.get(scrollKey(id, wanted.path, stepKey)) },
-        frame.origin,
-      );
+      const move = { type: "alto:navigate", path: wanted.path, state: wanted.state, by, load, own: true, scroll: scrolls.get(scrollKey(id, wanted.path, stepKey)) };
+      if (reply) reply(move);
+      else frame.iframe.contentWindow?.postMessage({ ...move, id: null }, frame.origin);
     }
   }
 
@@ -217,6 +235,7 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
     attach,
     follow,
     detach() {
+      cancelSteps();
       frame = undefined;
     },
     path: () => at?.path,

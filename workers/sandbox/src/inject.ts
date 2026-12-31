@@ -556,7 +556,12 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   /** The address of the page the shell loads here. */
   let loading: string | undefined;
   /** Who waits for navigation.back(), forward() or traverseTo(). */
-  const waits: { by: number; info: unknown; end: (entry: Promise<NavigationHistoryEntry>) => void }[] = [];
+  const waits: { id: string; by: number; info: unknown; end: (entry: Promise<NavigationHistoryEntry>) => void; reject: (error: DOMException) => void }[] = [];
+  // A step nobody asked for has a null id. Only an older shell leaves it out, so match by distance there.
+  const take = (id: unknown, by?: number) => {
+    const at = waits.findIndex((one) => id === undefined ? one.by === by : one.id === id);
+    return at < 0 ? undefined : waits.splice(at, 1)[0];
+  };
   /**
    * The steps this page has seen, by their place in the shell's history: what window.navigation tells the app of as its
    * entries, for the frame has one. An entry that was replaced still tells its address and state.
@@ -652,10 +657,14 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     const { entries: all, back, forward, traverseTo } = nav;
     nav.entries = () => (entries.length ? inOrder() : all.call(nav));
     const goes = (n: number, options?: NavigationOptions): NavigationResult => {
-      const committed = n ? new Promise<NavigationHistoryEntry>((end) => waits.push({ by: n, info: options?.info, end })) : Promise.resolve(nav.currentEntry!);
+      const committed = new Promise<NavigationHistoryEntry>((end, reject) => {
+        if (!n) return end(nav.currentEntry!);
+        const id = crypto.randomUUID();
+        waits.push({ id, by: n, info: options?.info, end, reject });
+        by(n, id);
+      });
       const finished = committed.then((entry) => nav.transition?.finished.then(() => entry) ?? entry);
       finished.catch(() => {});
-      if (n) by(n);
       return { committed, finished };
     };
     nav.back = (options) => (shellHistory && shellPages ? goes(-1, options) : back.call(nav, options));
@@ -667,7 +676,10 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   }
   // The app's own Back: Chromium lets no sandboxed frame move the page around it, whose steps these are.
   const go = history.go;
-  const by = (n: number) => (shellHistory && shellPages && n ? post({ type: "alto:location", path: location.pathname + location.search + location.hash, owned: true, by: n }) : go.call(history, n));
+  const by = (n: number, id?: string) => {
+    if (!shellHistory || !shellPages || !n) return go.call(history, n);
+    post({ type: "alto:location", path: location.pathname + location.search + location.hash, owned: true, by: n, ...(id && { id }) });
+  };
   history.go = (n) => by(Math.trunc(Number(n)) || 0);
   history.back = () => by(-1);
   history.forward = () => by(1);
@@ -879,7 +891,8 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // moves once. `load`: the step is on another page of the app's than this one, which is loaded.
   window.addEventListener("message", (e) => {
     if (wrongParent(e)) return;
-    const d = e.data as { type?: unknown; path?: unknown; state?: unknown; by?: unknown; load?: unknown; scroll?: unknown; own?: unknown } | null;
+    const d = e.data as { type?: unknown; id?: unknown; path?: unknown; state?: unknown; by?: unknown; load?: unknown; scroll?: unknown; own?: unknown } | null;
+    if (d?.type === "alto:location:reply") return take(d.id)?.reject(new DOMException("Alto can't take this history step.", "InvalidStateError"));
     if (!d || d.type !== "alto:navigate") return;
     // A page the browser itself put back for the step may not have heard yet.
     if (d.own === true) owns(true);
@@ -905,8 +918,8 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     }
     // 0: a page that just loaded gets its step's state. An older shell doesn't say: Back, as most are.
     const by = Number.isSafeInteger(d.by) ? (d.by as number) : -1;
-    const waiting = waits.splice(0);
-    const step: NonNullable<typeof asked> = { by, type: by || url.href !== was ? "traverse" : "replace", state: own, info: waiting.find((one) => one.by === by)?.info, there: false };
+    const waiting = take(d.id, by);
+    const step: NonNullable<typeof asked> = { by, type: by || url.href !== was ? "traverse" : "replace", state: own, info: waiting?.info, there: false };
     const move = () => (shellHistory ? replaceState : pushState).call(history, state, "", url.pathname + url.search + url.hash);
     let committed: Promise<unknown> | undefined;
     try {
@@ -920,7 +933,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       asked = undefined;
       committed = Promise.reject(error as Error);
     }
-    for (const { end } of waiting) end(Promise.resolve(committed).then(() => nav!.currentEntry!));
+    waiting?.end(Promise.resolve(committed).then(() => nav!.currentEntry!));
     const there = () => {
       const transition = nav?.transition;
       window.dispatchEvent(new PopStateEvent("popstate", { state }));

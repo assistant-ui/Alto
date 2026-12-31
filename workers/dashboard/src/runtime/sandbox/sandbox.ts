@@ -134,7 +134,9 @@ export interface OpenTiming {
   path: OpenPath;
 }
 
-export type LocationHandler = (path: string, step: { push: boolean; state: unknown; owned?: unknown; loaded?: unknown; returned?: number; leaving: boolean; from?: [number, number]; by?: number }) => boolean | void;
+/** The step the app asked for, or no step when the shell refuses it. */
+export type StepReply = (move?: object) => void;
+export type LocationHandler = (path: string, step: { push: boolean; state: unknown; owned?: unknown; loaded?: unknown; returned?: number; leaving: boolean; from?: [number, number]; by?: number; reply?: StepReply }) => boolean | void;
 
 export interface LaunchHandlers {
   onError: (message: string, code?: string) => void;
@@ -148,7 +150,8 @@ export interface LaunchHandlers {
    * page's history state, once the shell owns the page's history (alto:own-history). `owned`: whether the page says
    * the shell owns it now, and `loaded`: whether this is the page's first report (both undefined from an older sandbox,
    * and as the page sent them). `returned`: when it began to load, for a Back or Forward of the browser's. `leaving`: it goes to `path`, another page of the app's, which reports next. `from`: how
-   * far the page it left was scrolled. `by`: the app's own history.go(by). True when a step was added for it.
+   * far the page it left was scrolled. `by`: the app's own history.go(by). True when a step was added or a `by` started.
+   * When a `by` starts, the tab answers `reply` as the step arrives. Otherwise the shell answers it here.
    */
   onLocation?: LocationHandler;
   /** The count the app wants on its tab (alto.setBadge), a whole number, 0 or more; 0 as each launch or reboot starts. */
@@ -760,16 +763,21 @@ export function launch(
         if (entry) pushLog(app.id, entry);
         break;
       }
-      case "alto:location":
+      case "alto:location": {
+        const by = Number.isSafeInteger(data.by) ? (data.by as number) : undefined;
+        const id = data.id;
+        const reply: StepReply | undefined = by && typeof id === "string"
+          ? (move) => post(move ? { ...move, id } : { type: "alto:location:reply", id, error: "InvalidStateError" })
+          : undefined;
         // The app's own Back or Forward follows a press in it. Without one it gets a single one till its next step (a
         // save that took long), or an app could pull back whoever goes Back out of it. What it says of itself counts for
         // nothing here: only a press, or a step that was added.
         if (clickedIn(iframe)) wentAlone = false;
         else if (data.by !== undefined) {
-          if (wentAlone) break;
+          if (wentAlone) return reply?.();
           wentAlone = true;
         }
-        if (
+        const moved =
           typeof data.path === "string" &&
           onLocation?.(data.path, {
             push: data.push === true,
@@ -778,12 +786,14 @@ export function launch(
             loaded: data.loaded,
             returned: Number.isFinite(data.returned) ? (data.returned as number) : undefined,
             leaving: data.leaving === true,
-            by: Number.isSafeInteger(data.by) ? (data.by as number) : undefined,
+            by,
+            reply,
             from: Array.isArray(data.from) && data.from.length === 2 && data.from.every(Number.isFinite) ? (data.from as [number, number]) : undefined,
-          })
-        )
-          wentAlone = false;
+          });
+        if (!moved) reply?.();
+        else if (!by) wentAlone = false;
         break;
+      }
       case "alto:badge":
         // Only a whole number, 0 or more, and only for this frame's own tab: whatever else it sends is dropped.
         if (!Number.isSafeInteger(data.count) || (data.count as number) < 0) break;
