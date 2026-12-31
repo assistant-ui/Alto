@@ -58,7 +58,12 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
     switch Origin.link(url) {
     case .load: web.load(URLRequest(url: url))
     case .outside: openOutside(url)
-    case .refuse: break
+    case .refuse:
+      guard let window = web.window, window.attachedSheet == nil else { return }
+      let alert = NSAlert()
+      alert.messageText = String(localized: "Alto can't open this link")
+      alert.informativeText = String(localized: "It goes to a part of Alto that no link opens.")
+      alert.beginSheetModal(for: window)
     }
   }
 
