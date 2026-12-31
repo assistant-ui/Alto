@@ -30,12 +30,14 @@ export function inverse(op: Op, byId: ById): Op {
  * `op`, an undo or a redo, without what somebody else has changed since: each field that isn't as the step left it (`left`)
  * stays. With it, `left` without those fields, for the way back. Words keep both (`was`). A height, which words also change
  * by themselves, goes with its width. A line's box is one, apart from what its ends are joined to. Where all that is left
- * was so before the step too, as the corner a resize held still, there is nothing to do.
+ * was so before the step too, as the corner a resize held still, there is nothing to do. An item to remove that somebody
+ * deleted is gone already, unless it is still on its way there (`adding`).
  */
-export function unlessChanged(op: Op, left: Op, byId: ById): [op: Op, left: Op] {
+export function unlessChanged(op: Op, left: Op, byId: ById, adding: ReadonlySet<string>): [op: Op, left: Op] {
   const made = new Map<string, Record<string, unknown>>();
   for (const patch of left.change ?? []) made.set(patch.id, { ...made.get(patch.id), ...patch });
-  let theirsToo = false;
+  const gone = new Set(op.remove?.filter((id) => !byId.has(id) && !adding.has(id)));
+  let theirsToo = gone.size > 0;
   const mine = (all: Op): Op => ({
     ...all,
     change: all.change?.flatMap((patch) => {
@@ -57,7 +59,10 @@ export function unlessChanged(op: Op, left: Op, byId: ById): [op: Op, left: Op] 
   });
   const now = mine(op);
   const does = now.change?.some((patch) => Object.entries(patch).some(([key, value]) => key !== "id" && (value ?? null) !== (made.get(patch.id)?.[key] ?? null)));
-  return [theirsToo && !does ? { ...now, change: [] } : now, mine(left)];
+  return [
+    { ...now, remove: op.remove?.filter((id) => !gone.has(id)), ...(theirsToo && !does && { change: [] }) },
+    { ...mine(left), add: left.add?.filter((item) => !gone.has(item.id)) },
+  ];
 }
 
 /**

@@ -2,7 +2,7 @@
 // touched for text fitting, and which items moved locally so they snap instead of gliding).
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { useRef, useState } from "react";
-import { settle } from "../shared/board";
+import { settle, type Item } from "../shared/board";
 import type { ById } from "../shared/geometry";
 import type { Send } from "./board";
 import { batches, inverse, removals, sawIn, unlessChanged, type Op } from "./ops";
@@ -33,6 +33,14 @@ export function useBoardHistory({
   /** When this page last changed each item itself: what it changed is there at once, where another's change glides. */
   const moved = useRef(new Map<string, number>());
 
+  /** Items on their way to the board, or that it refused: nobody deleted those. */
+  const adding = useRef(new Set<string>());
+  const add = async (items: Item[]) => {
+    for (const { id } of items) adding.current.add(id);
+    await send.add(items);
+    for (const { id } of items) adding.current.delete(id);
+  };
+
   const push = (step: Step) => {
     steps.current.push(step);
     if (steps.current.length > 200) steps.current.shift();
@@ -43,7 +51,8 @@ export function useBoardHistory({
   const sendOp = async (op: Op, onChanged?: Changed) => {
     // One that can't be added keeps nothing else of the step away, and is said at the end.
     const refused: unknown[] = [];
-    for (const batch of batches(op.add ?? [])) await send.add(batch).catch((e: unknown) => refused.push(e));
+    for (const { id } of op.add ?? []) adding.current.add(id);
+    for (const batch of batches(op.add ?? [])) await add(batch).catch((e: unknown) => refused.push(e));
     if (op.change?.length) {
       const made = (await send.change(op.change, op.was)) as { ids?: string[]; below?: string[] } | undefined;
       onChanged?.(made?.ids, made?.below);
@@ -93,7 +102,7 @@ export function useBoardHistory({
     if (!step) return undefined;
     onStep?.(step);
     setTick((n) => n + 1);
-    const [op, left] = back ? unlessChanged(step.undo, step.redo, real) : unlessChanged(step.redo, step.undo, real);
+    const [op, left] = back ? unlessChanged(step.undo, step.redo, real, adding.current) : unlessChanged(step.redo, step.undo, real, adding.current);
     if (op.add?.length || op.change?.length || op.remove?.length) {
       // Only what is done now is there to take back.
       (back ? undone : steps).current.push(Object.assign(step, back ? { undo: op, redo: left } : { undo: left, redo: op }));
@@ -109,6 +118,7 @@ export function useBoardHistory({
     canUndo: steps.current.length > 0,
     canRedo: undone.current.length > 0,
     push,
+    add,
     touch: (id: string) => void touched.current.add(id),
     wasTouched: (id: string) => touched.current.has(id),
     markMoved: (id: string) => void moved.current.set(id, performance.now()),
@@ -117,6 +127,10 @@ export function useBoardHistory({
     lastStep: () => steps.current.at(-1),
     dropStep: (step: Step) => {
       steps.current = steps.current.filter((s) => s !== step);
+    },
+    /** Drops the steps that are about this item alone, one that came to nothing. */
+    dropItem: (id: string) => {
+      steps.current = steps.current.filter(({ redo }) => ![...[...(redo.add ?? []), ...(redo.change ?? [])].map((of) => of.id), ...(redo.remove ?? [])].every((of) => of === id));
     },
   };
 }
