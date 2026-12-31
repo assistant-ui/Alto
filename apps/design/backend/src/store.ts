@@ -94,6 +94,12 @@ export class Store {
     return { design: unpack({ ...layout, assets: {} }), assetRefs: Object.keys(assets) };
   }
 
+  /** A page's layers and data, to compare. Its tokens and fonts are every page's: a new one gives them all a new slot. */
+  private own(item: Sheet) {
+    const { boards, data } = this.tree(item).design;
+    return JSON.stringify([boards, data]);
+  }
+
   readAsset(item: Sheet, ref: string) {
     const { assets } = JSON.parse(this.body(item));
     if (!Object.hasOwn(assets, ref)) throw new Error("No such asset on this page.");
@@ -201,8 +207,8 @@ export class Store {
         if (state[changes] !== user) throw new Error("You can only undo or redo your own latest change.");
         step += changes === "undo" ? -1 : 1;
         saved = this.read(step, now + 1);
-        // The page whose design this changed, so the person sees it: the open one if it is among them.
-        const changed = (p: Sheet) => pages.some((was) => was.id === p.id && was.slot !== p.slot);
+        // The page whose own design this changed, so the person sees it: the open one if it is among them, or if there is none.
+        const changed = (p: Sheet) => pages.some((was) => was.id === p.id && was.slot !== p.slot && this.own(was) !== this.own(p));
         const open = saved.pages.find((p) => p.id === page.id);
         page = (open && changed(open) ? open : saved.pages.find(changed) ?? open) ?? saved.pages[0]!;
       } else {
