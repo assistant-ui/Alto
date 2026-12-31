@@ -25,7 +25,8 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   becomes `1\. FC Köln` even after a line break. Pages also writes `--- | ---`
   as `\--- | ---` so a line like `Name | Age` above it stays text.
   Import and multiline plain-text paste remove the escape and keep each
-  nonblank line as a separate paragraph.
+  nonblank line as a separate paragraph. A link or a mark over several
+  lines is written on each of them, so each paragraph keeps it.
 - **Markdown dividers.** Import and multiline plain-text paste read `- - -`,
   `* * *` and `_ _ _` as dividers, with or without spaces or tabs between
   the marks. When you copy or download Markdown, Pages writes a paragraph

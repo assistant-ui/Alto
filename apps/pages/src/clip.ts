@@ -11,7 +11,7 @@ import {
   type SandboxFile,
 } from "../../shared/sandbox/files";
 import { appPage, block, CODES, GRID, gridRows, gridText, inlineText, lineBreaks, linkEnd, LISTS, MAX, mediaOf, mediaText, sandboxFiles, sandboxText, SOLIDS, tableRows, tableText, type Block, type Cell, type Kind, type Media } from "../shared/doc";
-import { BIT, ESCAPED_NUMBER, fromMarkdown, isTag, linkOf, OPENING_NUMBER, plain, toMarkdown, type Color, type Run } from "../shared/inline";
+import { BIT, ESCAPED_NUMBER, fromMarkdown, isTag, linkOf, OPENING_NUMBER, plain, slice, toMarkdown, type Color, type Run } from "../shared/inline";
 
 /** A block with no id yet. */
 export type Loose = Omit<Block, "id">;
@@ -540,6 +540,13 @@ function listIndents(blocks: Loose[]): string[] {
   });
 }
 
+/** A paragraph's lines are read back as a paragraph each (fromText), so a link or a mark over several ends and starts again on every one. */
+function lineByLine(text: string): string {
+  const runs = fromMarkdown(text);
+  let at = 0;
+  return plain(runs).split("\n").map((words) => toMarkdown(slice(runs, at, (at += words.length + 1) - 1))).join("\n");
+}
+
 /** Blocks as Markdown, with one blank line between blocks, two between grids and none between list items. */
 export function toText(blocks: Loose[]): string {
   const indents = listIndents(blocks);
@@ -561,6 +568,7 @@ export function toText(blocks: Loose[]): string {
       } else if (b.kind === "h1" || b.kind === "h2" || b.kind === "h3") {
         text = headingText(protectNumber(text), "write").replace(/(^|[ \t])(#+[ \t]*)$/, "$1\\$2");
       } else if (b.kind === "text") {
+        if (text.includes("\n")) text = lineByLine(text);
         text = text.replace(/[^\r\n]+/g, (line) => paragraph(line, "write"));
       }
       // A sandbox is fences that say so (sandboxFences), which this app reads back as one and any other reads as code.
