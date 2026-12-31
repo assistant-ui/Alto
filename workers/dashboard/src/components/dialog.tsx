@@ -1,4 +1,5 @@
 import { useState, useEffect, useId, useRef, type ComponentPropsWithoutRef, type ReactNode, type RefObject } from "react";
+import { escapes } from "alto-ui/keys";
 import { besideDialog } from "./beside-dialog";
 import { focusFrame, letGo, openings } from "../runtime/sandbox/frame-focus";
 
@@ -51,6 +52,7 @@ export function Dialog({
   ref,
   onClose,
   onCancel,
+  onKeyDown,
   dismissOnBackdrop,
   busy,
   focusHeading,
@@ -111,6 +113,11 @@ export function Dialog({
       aria-labelledby={heading != null ? titleId : props["aria-labelledby"]}
       aria-describedby={description != null ? descriptionId : props["aria-describedby"]}
       closedby={busy ? "none" : undefined}
+      onKeyDown={(e) => {
+        // While something is being composed in one of its fields, Escape ends that and leaves the dialog.
+        if (e.key === "Escape" && !escapes(e)) e.preventDefault();
+        onKeyDown?.(e);
+      }}
       // Escape, in a browser without closedby. Chromium lets a page refuse it once in a row alone: onClose has the next.
       onCancel={(e) => (busy && e.target === e.currentTarget ? e.preventDefault() : onCancel?.(e))}
       // Its own close alone: React passes on that of a dialog opened from inside this one.
