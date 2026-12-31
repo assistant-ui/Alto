@@ -28,6 +28,7 @@ import {
   addrAfter,
   display,
   calculator,
+  currencies,
   currencyOf,
   formatNumber,
   inRange,
@@ -245,17 +246,17 @@ function namesOf(cells: Cells, values: Values, keys: string[]): Map<string, stri
 }
 
 /** How a result moved, from `was` to `now`: "+$120.00 (+8.20%)", "+1.50 points" for a percentage; what it was, for anything but numbers. */
-function change(cell: Cell, was: Value, now: Value): string {
+function change(cell: Cell, was: Value, now: Value, currency?: string): string {
   if (was === now) return "No change";
   if (typeof was !== "number" || typeof now !== "number") {
-    const [before, after] = [display(cell, was), display(cell, now)];
+    const [before, after] = [display(cell, was, currency), display(cell, now, currency)];
     return before === after ? "No change" : `Was ${before || "empty"}`;
   }
   const by = now - was;
-  if (!Number.isFinite(by)) return `Was ${display(cell, was)}`;
+  if (!Number.isFinite(by)) return `Was ${display(cell, was, currency)}`;
   const size = Math.max(Math.abs(was), Math.abs(now));
   let delta = Math.abs(by);
-  if (delta <= 1e-9 * size && display(cell, was) === display(cell, now)) return "No change";
+  if (delta <= 1e-9 * size && display(cell, was, currency) === display(cell, now, currency)) return "No change";
   if (!cell.format && !Number.isSafeInteger(delta)) {
     // Subtraction loses leading digits. Keep the decimal places the larger result has at 15 significant digits.
     const places = 14 - Math.floor(Math.log10(size));
@@ -263,7 +264,7 @@ function change(cell: Cell, was: Value, now: Value): string {
     if (rounded > 0 && Number.isFinite(rounded)) delta = rounded;
   }
   const sign = by < 0 ? "-" : "+";
-  const amount = `${sign}${display(cell, delta)}`;
+  const amount = `${sign}${display(cell, delta, currency)}`;
   if (cell.format === "percent") return amount.replace("%", " points");
   const ratio = Math.abs(by / was);
   return Number.isFinite(ratio) ? `${amount} (${sign}${formatNumber(ratio, "percent")})` : amount;
@@ -319,6 +320,7 @@ export function useTrying(cells: Cells, values: Values, moves: Moves) {
   }, [cells, late, moves]);
   const [calculate] = useState(calculator);
   const triedValues = useMemo(() => (tried === cells ? values : calculate(tried)), [tried, cells, values, calculate]);
+  const signOf = useMemo(() => currencies(tried), [tried]);
   const changes = put(trying);
   /** Changes what is shown, unless it is on its way: then it stands still. A reason for a refusal goes with the next change. */
   const change = (to: (t: Trying) => Partial<Trying>) =>
@@ -330,6 +332,7 @@ export function useTrying(cells: Cells, values: Values, moves: Moves) {
     /** The sheet as it is drawn: with the numbers tried. */
     cells: tried,
     values: triedValues,
+    signOf,
     /** What Keep writes: nothing while no number is other than the sheet's. */
     changes,
     changed: Object.keys(changes).length > 0,
@@ -375,7 +378,7 @@ export function useTrying(cells: Cells, values: Values, moves: Moves) {
 
 /** The panel with the sliders and what they do. `values`: the sheet's own; `active`: the selected cell, which can be added. */
 export function TryPanel({ trial, cells, values, active, canEdit, onKeep, onBack }: { trial: ReturnType<typeof useTrying>; cells: Cells; values: Values; active: string; canEdit: boolean; onKeep: (before: Trying["before"]) => void; onBack: () => void }) {
-  const { trying, here } = trial;
+  const { trying, here, signOf } = trial;
   const keeping = trying?.state === "keeping";
   const [open, setOpen] = useState<string>();
   // A phone's keyboard leaves the panel little room (in Alto the page ends above it, on its own it lies over the page): while
@@ -499,9 +502,9 @@ export function TryPanel({ trial, cells, values, active, canEdit, onKeep, onBack
               return (
                 <li key={key}>
                   <span>{names.get(key)}</span>
-                  <output className={now instanceof SheetError ? "sheet-error" : undefined}>{display(cell, now)}</output>
+                  <output className={now instanceof SheetError ? "sheet-error" : undefined}>{display(cell, now, signOf(key))}</output>
                   <small>{key}</small>
-                  <small>{change(cell, was.has(key) ? was.get(key)! : values(key), now)}</small>
+                  <small>{change(cell, was.has(key) ? was.get(key)! : values(key), now, signOf(key))}</small>
                   <IconButton icon={Cancel01Icon} label={`Take ${key} off`} onClick={firstPress(() => trial.follow(results.filter((other) => other !== key)))} />
                 </li>
               );

@@ -42,6 +42,7 @@ import {
   colName,
   deletedRows,
   deletingRows,
+  currencies,
   display,
   evaluate,
   FORMATS,
@@ -266,6 +267,7 @@ function readingOf(cells: Cells): Reading {
 function readCells(cells: Cells, range?: string, kept: { reading?: Reading } = {}) {
   const requested = range === undefined ? undefined : refused(() => rangeOf(range));
   const { all, rows, values } = (kept.reading ??= readingOf(cells));
+  const signOf = currencies(cells);
   const g = requested ?? all;
   const out: Record<string, Record<string, unknown>> = {};
   let count = 0;
@@ -282,7 +284,7 @@ function readCells(cells: Cells, range?: string, kept: { reading?: Reading } = {
         const cell = cells[key]!;
         const v = values(key);
         const value = v instanceof SheetError ? v.code : v;
-        const text = display(cell, v);
+        const text = display(cell, v, signOf(key));
         out[key] = {
           input: cell.input,
           value,

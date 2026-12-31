@@ -73,6 +73,7 @@ import {
   movesSince,
   movingRows,
   CURRENCIES,
+  currencies,
   NUMBER,
   parseAddr,
   picksRows,
@@ -99,6 +100,7 @@ import {
   type Plan,
   type Range,
   type Snapshot,
+  type Signs,
   type Values,
 } from "../shared/sheet";
 import { asInput, asText, fromCommas, inputsOf, pastedRows } from "./csv";
@@ -259,7 +261,7 @@ function fitNumber(text: string, width: number, widths: Record<string, number>) 
  * The rows in view: each cell's text as it shows, a number to the right, an error in red with why in the footer; the row
  * numbers of the selected rows (`on`, first and last) lit.
  */
-const Rows = memo(function Rows({ first, last, cells, values, lefts, on }: { first: number; last: number; cells: Cells; values: Values; lefts: number[]; on: [number, number] }) {
+const Rows = memo(function Rows({ first, last, cells, values, signOf, lefts, on }: { first: number; last: number; cells: Cells; values: Values; signOf: Signs; lefts: number[]; on: [number, number] }) {
   const [widths, setWidths] = useState<Record<string, number>[]>();
   useLayoutEffect(() => {
     const measure = () => setWidths([numberWidths(400), numberWidths(500)]);
@@ -278,7 +280,7 @@ const Rows = memo(function Rows({ first, last, cells, values, lefts, on }: { fir
       }
       const v = values(key);
       const error = v instanceof SheetError;
-      const text = display(cell, v);
+      const text = display(cell, v, signOf(key));
       tds.push(
         <td
           key={c}
@@ -317,6 +319,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const moves = state?.moves ?? NO_MOVES;
   const [calculate] = useState(calculator);
   const values = useMemo(() => calculate(cells), [calculate, cells]);
+  const signOf = useMemo(() => currencies(cells), [cells]);
   /** Refusals that the panel for trying numbers shows. */
   const saidInPanel = useRef(new WeakSet<object>());
   /** The numbers being tried (try.tsx), and the sheet with them in it: what is drawn. Changes, undo and the file go by `cells`. */
@@ -790,7 +793,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const cell = cells[key];
     if (!cell) return "";
     const v = values(key);
-    const text = display(cell, v);
+    const text = display(cell, v, signOf(key));
     return typeof v === "string" ? asText(text) : text;
   }
 
@@ -1469,7 +1472,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                 ))}
               </tr>
             </thead>
-            <Rows first={first} last={last} cells={trial.cells} values={trial.values} lefts={lefts} on={rowsOn} />
+            <Rows first={first} last={last} cells={trial.cells} values={trial.values} signOf={trial.signOf} lefts={lefts} on={rowsOn} />
           </table>
           {(sel.r1 !== sel.r2 || sel.c1 !== sel.c2) && <div className="sheet-sel" style={rectOf(sel)} />}
           <div className="sheet-active" style={rectOf({ r1: active.r, c1: active.c, r2: active.r, c2: active.c })} />
@@ -1498,7 +1501,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       </div>
 
       <p id="sheet-at" className="sr-only" aria-live="polite">
-        {activeKey} {activeCell ? display(activeCell, activeValue) : "empty"}
+        {activeKey} {activeCell ? display(activeCell, activeValue, trial.signOf(activeKey)) : "empty"}
       </p>
       {problem ? (
         <footer className="sheet-status">

@@ -366,12 +366,11 @@ export function textOf(v: Exclude<Value, SheetError>): string {
   return v === null ? "" : typeof v === "number" ? general(v) : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : v;
 }
 
-/** The full text before fitting it to the column. An unformatted number keeps its spelling as typed. */
-export function display(cell: Cell | undefined, value: Value): string {
+/** The full text before fitting it to the column. An unformatted number keeps its spelling as typed. `sign`: what the Currency format shows (currencies), dollars when left out. */
+export function display(cell: Cell | undefined, value: Value, sign?: string): string {
   if (value instanceof SheetError) return value.code;
   if (typeof value === "number") {
-    // An amount typed in a currency is shown in it, everything else in dollars.
-    if (cell?.format) return formatNumber(value, cell.format, currencyOf(cell.input) || undefined);
+    if (cell?.format) return formatNumber(value, cell.format, currencyOf(cell.input) || sign);
     return cell && !isFormula(cell.input) ? cell.input.trim() : general(value);
   }
   return textOf(value);
@@ -1247,6 +1246,54 @@ export function evaluate(cells: Cells): Values {
 }
 
 type Calculation = { byKey: Values; inputs: (string | undefined)[]; count: number };
+
+/** The sign each cell shows in the Currency format, by address. */
+export type Signs = (key: string) => string | undefined;
+
+/**
+ * The sign the Currency format shows in a cell: the one its amount is typed with, and in a formula the one of the cells
+ * it reads, through other formulas too. "" where those have different ones, and undefined where none has one: then it is
+ * dollars. A number without a sign in the Currency format is dollars as well. Past MAX_WORK it stops: "" from there on.
+ */
+export function currencies(cells: Cells): Signs {
+  /** By cell, and by range (A1:B9), so a range many formulas read is gone through once. */
+  const known = new Map<string, string | undefined>();
+  let columns: Columns | undefined;
+  let work = 0;
+  const own = ({ input, format }: Cell) => currencyOf(input) || (format === "currency" && typeof literal(input) === "number" ? "$" : undefined);
+  /** What a formula or a range reads; undefined for any other cell. */
+  const readBy = (name: string): string[] | undefined => {
+    if (!name.includes(":")) return cells[name] && isFormula(cells[name].input) ? reads(cells[name].input).map(({ g }) => rangeText(g)) : undefined;
+    columns ??= new Columns(Object.keys(cells));
+    return Array.from(columns.in(parseRange(name)!), ([r, c]) => addr(r, c));
+  };
+  return (key) => {
+    if (cells[key]?.format !== "currency") return undefined;
+    // Not by recursion: formulas can read each other in long chains.
+    const pending = [key];
+    const reading = new Map<string, string[]>();
+    while (pending.length) {
+      const name = pending.at(-1)!;
+      const parts = reading.get(name) ?? (known.has(name) ? undefined : readBy(name));
+      if (parts && !reading.has(name)) {
+        if ((work += 1 + parts.length) > MAX_WORK) return "";
+        reading.set(name, parts);
+        for (const part of parts) if (!known.has(part) && !reading.has(part)) pending.push(part);
+        continue;
+      }
+      pending.pop();
+      if (known.has(name)) continue;
+      const cell = cells[name];
+      if (!parts) {
+        known.set(name, cell && own(cell));
+        continue;
+      }
+      const signs = new Set(parts.map((part) => known.get(part)).filter((sign) => sign !== undefined));
+      known.set(name, signs.size > 1 ? "" : signs.size ? [...signs][0] : cell?.format === "currency" ? "$" : undefined);
+    }
+    return known.get(key);
+  };
+}
 
 /** Reuse the result of the last set of inputs. A blank formatted cell still counts toward range work. */
 export function calculator() {
