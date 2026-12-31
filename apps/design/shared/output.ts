@@ -1,5 +1,5 @@
 import { resolveShape, shapeJsx, type Shape } from "./vector";
-import { drawnValue, firstFamily, layers, roundedWidth, shownText, type Design, type Layer, type Op, type Style } from "./model";
+import { drawnValue, firstFamily, layers, roundedWidth, shownText, styleOver, type Design, type Layer, type Op, type Style } from "./model";
 
 export type View = { instance?: boolean; vector?: Shape; id: string; kind: Exclude<Layer["kind"], "instance">; style: Style; text: string; fill?: string; src?: string; input?: string; to?: string; children: View[] };
 
@@ -43,7 +43,7 @@ export function resolve(doc: Design, root: Layer, preview?: Extract<Op, { type: 
       Object.assign(style, { fontFamily: "inherit", fontSize: "inherit", fontWeight: "inherit", lineHeight: "inherit" });
       if (!n.style.border && !layer.style.border) style.borderStyle = n.style.borderWidth || layer.style.borderWidth ? "solid" : "none";
     }
-    for (const [k, v] of Object.entries({ ...n.style, ...layer.style })) {
+    for (const [k, v] of Object.entries(styleOver(n.style, layer.style))) {
       const drawn = drawnValue(doc.tokens, v);
       if (drawn !== undefined) style[k] = drawn;
     }

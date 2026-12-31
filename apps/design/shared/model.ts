@@ -364,6 +364,18 @@ export const fillOf = (n: Layer) => Object.keys(n.style).findLast((key) => key =
 const isPart = (key: string, whole: string) => whole === "borderRadius" ? /^border.+Radius$/.test(key)
   : key.startsWith(whole) && /^(padding(Inline|Block)|flex(Grow|Shrink)|border(Top|Right|Bottom|Left)(Width|Style|Color)?)$/.test(key);
 
+/** An instance's own styles over its component's. A whole value that only the instance has goes under the component's parts of it: those stay until it has its own. */
+export function styleOver(component: Style, own: Style): Style {
+  const style: Style = {};
+  for (const [key, value] of Object.entries(component)) {
+    const wholes = Object.entries(own).filter(([whole]) => !(whole in component) && isPart(key, whole));
+    // With both its own, they are drawn in its own order.
+    if (wholes.length && key in own) continue;
+    Object.assign(style, Object.fromEntries(wholes), { [key]: value });
+  }
+  return Object.assign(style, own);
+}
+
 export function apply(doc: Design, changes: Op[]): Design {
   checkSize(changes);
   const next: Design = { ...JSON.parse(JSON.stringify({ ...doc, assets: {} })), assets: { ...doc.assets } };
@@ -417,11 +429,10 @@ export function apply(doc: Design, changes: Op[]): Design {
       } else for (const [k, v] of Object.entries(change.style)) {
         if (v === null) delete node.style[k];
         else {
-          // A new whole value goes under the parts already there: the later is drawn. Not where an instance has its own, which would go under them too.
+          // A new whole value goes under the parts already there: the later is drawn.
           const parts = k in node.style ? [] : Object.entries(node.style).filter(([key]) => isPart(key, k));
-          const under = parts.length && !layers(next.boards).some((n) => n.source === node.id && k in n.style);
-          if (under) for (const [key] of parts) delete node.style[key];
-          Object.assign(node.style, { [k]: v }, under && Object.fromEntries(parts));
+          for (const [key] of parts) delete node.style[key];
+          Object.assign(node.style, { [k]: v }, Object.fromEntries(parts));
         }
       }
     }
