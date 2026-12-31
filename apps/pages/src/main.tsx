@@ -1163,7 +1163,10 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
     const size = new ResizeObserver(place);
     size.observe(root.current);
     for (const el of layer.current!.querySelectorAll(':scope > :is([data-kind="table"], [data-kind="grid"], [data-kind="example"], [data-kind="media"], [data-kind="math"])')) size.observe(el);
-    return () => (rows.disconnect(), size.disconnect());
+    // On paper a wide table wraps, and is higher.
+    const paper = matchMedia("print");
+    paper.addEventListener("change", place);
+    return () => (rows.disconnect(), size.disconnect(), paper.removeEventListener("change", place));
   }, [editor, tables]);
   return (
     <div ref={layer} className="drawn">
@@ -1209,7 +1212,7 @@ function CalloutMark({ block, onPick }: { block: Block; onPick?: (icon: string) 
   return (
     <div className="drawn-mark" data-for={block.id} data-kind="callout" style={tone && { color: `var(--tx-${tone})` }}>
       {onPick ? (
-        <Pop label="Callout icon" align="start" tip="Change icon" trigger={<button type="button" className="callout-icon" aria-label={icon ? `Callout icon: ${iconSaid(icon)}` : "Callout icon"}>{mark}</button>}>
+        <Pop label="Callout icon" align="start" tip="Change icon" trigger={<button type="button" className="callout-icon on-paper" aria-label={icon ? `Callout icon: ${iconSaid(icon)}` : "Callout icon"}>{mark}</button>}>
           {(close) => <IconPicker value={icon} onPick={(to) => (close(), onPick(to))} />}
         </Pop>
       ) : (
@@ -2144,7 +2147,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
                     align="start"
                     tip="Change icon"
                     trigger={
-                      <button type="button" className="page-icon" aria-label={`Icon: ${iconSaid(icon)}`} data-pick="icon">
+                      <button type="button" className="page-icon on-paper" aria-label={`Icon: ${iconSaid(icon)}`} data-pick="icon">
                         <span key={icon}>
                           <PageIcon icon={icon} size={44} />
                         </span>

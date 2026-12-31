@@ -131,6 +131,7 @@
     "./retry": "./src/storage/retry.ts",
     "./xml-text": "./src/text/xml-text.ts",
     "./zip-name": "./src/files/zip-name.ts",
+    "./print.css": "./src/print.css",
     "./radix.css": "./src/radix.css",
     "./styles.css": "./src/styles.css",
     "./highlight.css": "./src/highlight.css",

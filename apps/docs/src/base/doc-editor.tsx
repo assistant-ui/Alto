@@ -310,7 +310,7 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
       {header != null ? <div className="os-doc-editor-header">{header}</div> : null}
       <div className="os-doc-editor-main">
         <div className="os-doc-page" ref={page}>
-          <article className="os-doc-page-column" aria-label={label}>
+          <main className="os-doc-page-column" aria-label={label}>
             {icon != null ? <div className="os-doc-page-icon">{icon}</div> : null}
             <DocEditable
               as="h1"
@@ -402,7 +402,7 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
                 return row;
               })}
             </div>
-          </article>
+          </main>
           {picked && pickedBlock && !readOnly ? (
             <div ref={toolbar} className="os-doc-editor-float" style={{ top: picked.top, left: picked.left }}>
               <DocSelectionToolbar
