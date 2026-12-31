@@ -82,7 +82,7 @@ export type EmbedOf = {
   role?: "viewer";
   screen?: {
     hello(): unknown;
-    message(data: Record<string, unknown>, post: (msg: unknown) => void, pressed: boolean): void;
+    message(data: Record<string, unknown>, post: (msg: unknown) => void): void;
     type: string;
     action: string;
     changed(): void;

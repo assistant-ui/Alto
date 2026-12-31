@@ -655,8 +655,10 @@ export function launch(
       if (type === "alto:data" || type === "alto:screen-press" || type === "alto:answer") {
         if (type === "alto:answer" && (onlyShows || embed.screen.action === "view")) return;
         presses.hear(event);
-        const pressed = type === "alto:answer" && (TELLS_PRESS ? !!presses.now() : pressedIn(iframe) || presses.mayBePressed("screen-answer"));
-        return embed.screen.message(data, post, pressed);
+        // The person sees a response in the app beside it and sends it there. An edit first needs a press known to be in this
+        // frame, which Safari and Firefox don't always tell: there it can be dropped.
+        if (type === "alto:answer" && embed.screen.action !== "respond" && !(TELLS_PRESS ? presses.now() : pressedIn(iframe))) return;
+        return embed.screen.message(data, post);
       }
     }
     if (onlyShows && !drawsWith(type, data, event.ports, post, picture)) return;

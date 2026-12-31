@@ -144,7 +144,7 @@ Experimental, not available yet. For an installed app screen, `alto:embed` carri
 
 `alto:embed-size` carries the panel height or the reported page height plus Alto’s line. The showing app may recognize the chosen app by its height. A null height restores the original slot size when the page reports none.
 
-Only an unlocked edit or response screen with a recent press can send an answer. The installed screen determines the type and action. The shell forwards it as `alto:embed-answer` with `{ id, revision, data, screenType, action, app: { did, name } }`. The revision ties it to the current data. Alto forwards an edit as a JSON object of at most 64 KB. The host must check it against the type’s data schema. For a response, Alto rejects an app-supplied ID and forwards only registered fields. The host calls `readAnswer` with the entry and those fields to get the entry’s ID and a one-line sentence of up to 120 characters.
+Only an unlocked edit or response screen can send an answer. A response needs no recent press, since the person sees it in the showing app and sends it there. An edit needs one, and is dropped where the browser doesn’t say which frame was pressed. The installed screen determines the type and action. The shell forwards it as `alto:embed-answer` with `{ id, revision, data, screenType, action, app: { did, name } }`. The revision ties it to the current data. Alto forwards an edit as a JSON object of at most 64 KB. The host must check it against the type’s data schema. For a response, Alto rejects an app-supplied ID and forwards only registered fields. The host calls `readAnswer` with the entry and those fields to get the entry’s ID and a one-line sentence of up to 120 characters.
 
 <!-- /app-screens -->
 

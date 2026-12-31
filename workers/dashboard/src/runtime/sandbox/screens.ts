@@ -31,7 +31,7 @@ export type ScreenHost<App extends ScreenApp = ScreenApp, Loaded extends App = A
   offer?(did: string): { name: string; get(): void } | undefined;
   warn(id: string, message: string): void;
   count?(event: "screen-press/control" | "screen-press/other"): void;
-  /** Pin this build. Cap every viewer call in the host. Pass only a verified press to screen.message. */
+  /** Pin this build. Cap every viewer call in the host. Drop an edit's alto:answer without a press known to be in its frame. */
   mount: EmbedShell<Loaded>["mount"];
 };
 
@@ -424,7 +424,7 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
               sent = data;
               return data;
             },
-            message(msg, postToFrame, pressed) {
+            message(msg, postToFrame) {
               if (!live()) return;
               if (msg.type === "alto:data") {
                 send = postToFrame;
@@ -434,7 +434,7 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
                 askedHit = false;
                 host.count?.(msg.control ? "screen-press/control" : "screen-press/other");
               }
-              if (msg.type !== "alto:answer" || !pressed || viewer || frame.inert || !loaded || screen.action === "view") return;
+              if (msg.type !== "alto:answer" || viewer || frame.inert || !loaded || screen.action === "view") return;
               const value = json(msg.data);
               const answer = screen.action === "respond" ? readAnswer(screen.type, data, value)?.answer : value;
               if (!answer || typeof answer !== "object" || Array.isArray(answer)) {
