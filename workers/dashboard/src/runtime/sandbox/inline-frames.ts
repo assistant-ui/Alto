@@ -1,6 +1,7 @@
 import { drawn, LEAVE_FOCUS, NOT_DRAWN } from "./picture";
 import { getApp, noteShown } from "../../apps/records/store";
 import type { InstalledApp } from "../../apps/records/model";
+import { appManifest } from "../../apps/bundles/manifest";
 import { CloudError } from "../../platform/cloud/request";
 import { cleanText } from "../../../../../packages/protocol/src/shown-name";
 import { getLiveFile, liveFilesOf, type LiveFile } from "../../files/livefile/records";
@@ -57,7 +58,7 @@ function frameIn(
   const screen = import.meta.env.VITE_APP_SCREENS === "1" ? embed?.screen : undefined;
   const current = screen && ((a: InstalledApp) => screen.current() && !a.brought && !a.remote &&
     a.bundleId === app.bundleId && a.install === app.install && a.hash === app.hash &&
-    !!a.screens?.some((v) => "type" in v && v.path === opts.startPath && v.type === screen.type && v.action === screen.action));
+    !!appManifest(a).screens?.some((v) => "type" in v && v.path === opts.startPath && v.type === screen.type && v.action === screen.action));
   const onAccess = picture || opts.front ? (_: AccessProblem | null, unread: boolean) => unread && on.fail("Alto can't open this file here.") : undefined;
   const handlers: LaunchHandlers = {
     onError: on.fail,

@@ -7,6 +7,7 @@ import { openPage } from "../../../../../packages/shell/src/external-link";
 import { onAccount, personNow, signOutUnderWay } from "../../account/session";
 import { publisherLabel } from "../../apps/catalog/publisher";
 import type { AppSummary, InstalledApp } from "../../apps/records/model";
+import { appManifest } from "../../apps/bundles/manifest";
 import { getApp, invalidateApps, listApps, onAppsChanged } from "../../apps/records/store";
 import { ghostButton, pillButton } from "../../components/button";
 import { iconTile, monogramTile } from "../../components/looks";
@@ -232,7 +233,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
       if (!offered) return refresh(true);
       viewing = { app: asked, path: offered.path };
       const turn = ++generation;
-      const app = await getApp(asked.id).catch(() => null);
+      const app = await getApp(asked.id).then((a) => a && { ...a, screens: appManifest(a).screens }, () => null);
       if (generation !== turn || key !== accountKey() || signOutUnderWay()) return;
       if (app === null) return failed();
       const screen = app && sameScreen(app);
