@@ -163,14 +163,14 @@ export class Mail extends DurableObject {
   }
 
   /**
-   * One message. A message doesn't change once read, so the kept copy answers first; `refresh` reads it again. Its thread
-   * does, by each reply, so it is asked for every time. (Messages kept before Dec 31, 2026 have it in them.)
+   * One message. A message doesn't change once read, so the kept copy answers first. Its thread does, by each
+   * reply, so it is asked for every time. (Messages kept before Dec 31, 2026 have it in them.)
    */
-  async message(id: unknown, opts?: { refresh?: unknown }): Promise<Kept<{ message: MailMessage & { text: string }; late?: Late }>> {
+  async message(id: unknown): Promise<Kept<{ message: MailMessage & { text: string }; late?: Late }>> {
     this.#person();
     if (typeof id !== "string" || id.length > 500) throw new MailError("invalid", "Name a message.");
     const source = await this.#needSource();
-    const read = await this.#read<{ message: Omit<MailMessage, "thread"> & Partial<MailMessage> }>("message", `${MESSAGES}:${source.kind}:${id}`, async () => ({ message: await source.message(id) }), { keptFirst: opts?.refresh !== true });
+    const read = await this.#read<{ message: Omit<MailMessage, "thread"> & Partial<MailMessage> }>("message", `${MESSAGES}:${source.kind}:${id}`, async () => ({ message: await source.message(id) }), { keptFirst: true });
     const { threadId, thread: before = [] } = read.message;
     const got: { messages: MailSummary[]; at?: number; stale?: string } = threadId
       ? await this.#read("thread", `thread:${source.kind}:${threadId}`, async () => ({ messages: await source.thread(threadId) })).catch((e: unknown) => ({ messages: before, at: before.length ? read.at : undefined, stale: whyOf(e) }))
