@@ -40,15 +40,17 @@ export interface FilePerson {
   image?: string;
 }
 
-const soon = <T,>(kind: "read" | "change", path: string, init?: RequestInit): Promise<T> =>
-  limited(kind, () => new CloudError("unreachable", kind === "read" ? "The Alto cloud didn't answer. Try again." : "The Alto cloud didn't answer. It may be done all the same: look before you try again."), (signal, heard) =>
+const soon = <T,>(kind: "read" | "change", path: string, init?: RequestInit): Promise<T> => {
+  const online = navigator.onLine;
+  return limited(kind, () => new CloudError("unreachable", kind === "read" ? "The Alto cloud didn't answer. Try again." : "The Alto cloud didn't answer. It may be done all the same: look before you try again."), (signal, heard) =>
     cloudJson<T>(path, { ...init, signal })
       .catch((e: unknown) => {
         // Out of reach: fetch's own words differ by browser.
-        throw e instanceof TypeError ? new CloudError("unreachable", noAnswer(kind === "change" && navigator.onLine ? "once" : "repeatable")) : e;
+        throw e instanceof TypeError ? new CloudError("unreachable", noAnswer(kind === "change" && online ? "once" : "repeatable")) : e;
       })
       .finally(heard),
   );
+};
 
 /** The cloud said that files can't be handed over: this page doesn't ask again. */
 let off = false;
