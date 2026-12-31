@@ -71,7 +71,7 @@ function lookKept(): AssistantLook {
 let look = lookKept();
 const hear = new Set<() => void>();
 // Set in another window, it holds here too, for the next change of an answer that is under way. Where the card is stays each window's.
-addEventListener("storage", (e) => {
+addEventListener("storage", (e: StorageEvent) => {
   if (e.key !== KEPT + KEY || e.newValue === null) return;
   const { model, thinking, permission } = lookKept();
   look = { ...look, model, thinking, permission };
