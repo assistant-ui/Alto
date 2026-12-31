@@ -21,11 +21,11 @@
 // words, the first row its headings: [["Name","Due"],["Ana","4 March"]]. Its cells are plain too.
 import { pathProblem, SANDBOX, type SandboxFile } from "../../shared/sandbox/files";
 import { revsAfter, unreadBlocks } from "alto-ui/agent-blocks";
-import { markOf, mayGo, type Unread } from "alto-ui/as-seen";
+import { markOf, revsOfParts, unreadParts, type Unread } from "alto-ui/as-seen";
 import { REACTIONS, TABLE } from "alto-ui/file-rules";
 import { lay, layLine } from "alto-ui/lay";
 import { isOneLine, oneLine } from "alto-ui/one-line";
-import { bothCells, eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
+import { bothCells, cellsApart, eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
 import { hunksOf, lineHunks, type Hunk } from "alto-ui/line-hunks";
 import { rebase, stretch, wordsOf } from "alto-ui/rebase";
 import { BIT, colorOf, fromMarkdown, isTag, MARKS, plain, toMarkdown, type Run } from "./inline";
@@ -484,20 +484,14 @@ export const revOf = (b: Block): string => {
   }
 };
 /** The same of each of the page's files, by its path. */
-export const fileRevs = (files: Readonly<Record<string, string>>): Record<string, string> => Object.fromEntries(Object.entries(files).map(([path, text]) => [path, markOf(text)]));
+export const fileRevs = revsOfParts;
 
 /**
  * What an agent's `edit` of the page would write over or take away without having read it as it is: blocks, and files, whose
  * revs it sends as `fileRevs`. `edit` is what was made of what it `sent` (readEdit).
  */
 export function unreadIn(page: Pick<Page, "blocks" | "files">, edit: Edit, sent: unknown): Unread[] {
-  const named = ((sent as { fileRevs?: unknown } | null)?.fileRevs ?? {}) as Record<string, unknown>;
-  const files = Object.entries(edit.files ?? {}).flatMap(([path, to]): Unread[] => {
-    if (!Object.hasOwn(page.files, path)) return to !== null && named[path] !== undefined ? [{ what: `File ${path}`, named: named[path], text: "", gone: true }] : [];
-    const text = page.files[path]!;
-    const now = markOf(text);
-    return mayGo({ text, rev: now }, named[path], to ?? undefined) ? [] : [{ what: `File ${path}`, named: named[path], now, text }];
-  });
+  const files = unreadParts(page.files, edit.files ?? {}, (sent as { fileRevs?: unknown } | null)?.fileRevs, (path) => `File ${path}`);
   return [...unreadBlocks(page.blocks, edit, sent as { put?: unknown; revs?: unknown }, { revOf, says: BLOCKS.says }), ...files];
 }
 /** The revs of what an edit put there, for its answer. */
@@ -874,6 +868,13 @@ function both(kind: Kind, from: string, mine: string, now: string): string | und
     default:
       return kind satisfies never;
   }
+}
+
+/** The table `mine`, changed from `from`, without what can't stand beside `now` (cellsApart). Undefined where one of them is no table, or both changed its shape. */
+export function tableApart(from: Block | undefined, mine: Block, now: Block): Block | undefined {
+  if (!from || [from, mine, now].some((b) => b.kind !== "table")) return undefined;
+  const cells = cellsApart(tableRows(from.text), tableRows(mine.text), tableRows(now.text));
+  return cells && { ...mine, text: tableText(cells) };
 }
 
 /** How two people's changes to one block are laid together (alto-ui/lay-blocks). */

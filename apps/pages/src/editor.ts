@@ -75,7 +75,7 @@ import {
   type TextFormatType,
 } from "lexical";
 import { withoutBom } from "../../shared/bom";
-import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, readEdit, same, sameLook, SOLIDS, tableText, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
+import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, readEdit, same, sameLook, SOLIDS, tableApart, tableText, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
 import { fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
 import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "../shared/inline";
 
@@ -770,8 +770,8 @@ export class Editor {
       // Lexical runs the root's after every other, once for all an update did, before it draws any of it.
       editor.registerNodeTransform(RootNode, () => this.#check()),
       registerList(editor),
-      editor.registerCommand(PASTE_COMMAND, (e) => ((this.#data = e instanceof ClipboardEvent ? e.clipboardData : null), this.#paste(e) || this.#sayLost(this.#data)), COMMAND_PRIORITY_HIGH),
-      editor.registerCommand(DROP_COMMAND, (e) => this.#sayLost((this.#data = e.dataTransfer)), COMMAND_PRIORITY_HIGH),
+      editor.registerCommand(PASTE_COMMAND, (e) => (this.#hold(e instanceof ClipboardEvent ? e.clipboardData : null), this.#paste(e) || this.#sayLost()), COMMAND_PRIORITY_HIGH),
+      editor.registerCommand(DROP_COMMAND, (e) => (this.#hold(e.dataTransfer), this.#sayLost()), COMMAND_PRIORITY_HIGH),
       // What Lexical read from a paste or a drop, before it places it, with the place it would put it.
       editor.registerCommand(SELECTION_INSERT_CLIPBOARD_NODES_COMMAND, ({ nodes, selection }) => this.#pasted(nodes, selection), COMMAND_PRIORITY_HIGH),
       ...[DELETE_CHARACTER_COMMAND, DELETE_WORD_COMMAND, DELETE_LINE_COMMAND].map((command) => editor.registerCommand(command, (back) => this.#picksBeside(back), COMMAND_PRIORITY_HIGH)),
@@ -1262,15 +1262,19 @@ export class Editor {
 
   /**
    * Takes a step back, or makes it `again`, and puts it on the other list. `now`: the page as it is, and its answer the page
-   * with that done beside the blocks. A table somebody else has changed in the same place since would be there twice: it
-   * stays as it is, a line says so, and the step is without it from then on.
+   * with that done beside the blocks. A table changed again since in the same place would be there twice: its cells that
+   * were stay as they are, or all of it where it has other rows or columns too, a line says so, and the step is without them from then on.
    */
   #turn(step: Step, again: boolean, now = this.#opts.page()): Page {
     const { put, from } = this.#turned(step, again).change;
-    const twice = put?.filter((b) => SOLIDS.includes(b.kind) && this.#block(b.id) && edited(this.blocks, { put: [b], from }).length > this.blocks.length);
+    const isTwice = (b: Block) => edited(this.blocks, { put: [b], from }).length > this.blocks.length;
+    const twice = put?.filter((b) => SOLIDS.includes(b.kind) && this.#block(b.id) && isTwice(b));
     if (twice?.length) {
-      step = unread(step, { put: twice });
-      this.#opts.onProblem(new Error("Somebody else has changed that since, so it stays as it is."));
+      const some = twice.flatMap((b) => tableApart(from?.find((was) => was.id === b.id), b, this.#block(b.id)!) ?? []).filter((b) => !isTwice(b));
+      step = unread(step, { put: twice.filter((b) => !some.some((one) => one.id === b.id)) });
+      const side = again ? "after" : "before";
+      step = { ...step, [side]: { ...step[side], blocks: step[side].blocks.map((b) => some.find((one) => one.id === b.id) ?? b) } };
+      this.#opts.onProblem(new Error("What was changed again since stays as it is."));
     }
     const { to, change, next } = this.#turned(step, again);
     if (Object.keys(change).length || step.page) (again ? this.#undo : this.#redo).push(step);
@@ -1806,7 +1810,7 @@ export class Editor {
   #putIn(pasted: Loose[], { blocks, i, j, from, to }: Spot) {
     const files = pasted.filter((b) => b.kind === "media");
     if (files.length) {
-      const texts = this.#opts.onPasteFiles(files.map((b) => b.text), this.#data?.getData(COPIED_FILES) ?? "");
+      const texts = this.#opts.onPasteFiles(files.map((b) => b.text), this.#held.files);
       pasted = pasted.map((b) => (b.kind === "media" ? { ...b, text: texts.shift()! } : b));
     }
     const [b, end] = [blocks[i]!, blocks[j]!];
@@ -1867,8 +1871,8 @@ export class Editor {
     this.#rebuild([...before, ...first, ...put, ...(on?.fresh ? [on.line] : []), ...rest, ...after], sel);
   }
 
-  /** An address pasted alone is a link. A copy of whole blocks, several lines of plain text or one quoted line (read as Markdown) are placed as blocks. Rich text is Lexical's to read, and comes back as nodes (#pasted). */
-  #paste(e: ClipboardEvent | InputEvent | KeyboardEvent): boolean {
+  /** An address pasted alone is a link. A copy of whole blocks, several lines of plain text or one quoted line (read as Markdown, `inLines` as fromText has it) are placed as blocks. Rich text is Lexical's to read, and comes back as nodes (#pasted). */
+  #paste(e: ClipboardEvent | InputEvent | KeyboardEvent, inLines = false): boolean {
     const data = e instanceof ClipboardEvent ? e.clipboardData : null;
     const s = $getSelection();
     const spot = data && this.#spot(s);
@@ -1914,7 +1918,7 @@ export class Editor {
     let pasted: Loose[];
     try {
       // File import and paste both let fromText remove exactly one leading mark.
-      pasted = fromText(raw);
+      pasted = fromText(raw, inLines);
     } catch (error) {
       e.preventDefault();
       this.#opts.onProblem(error);
@@ -1937,11 +1941,15 @@ export class Editor {
     let blocks = $pasted(nodes);
     if (blocks.some((b) => b.kind === "table" && (!b.text || b.text.length > MAX.text))) {
       // All of it as its plain text then, as if there were nothing else.
-      const words = this.#data?.getData("text/plain");
+      const words = this.#held.text;
       if (!words) return this.#opts.onProblem(new Error(`This table is too big for a page: ${TABLE.rows} rows, ${TABLE.columns} columns and ${MAX.text.toLocaleString("en-US")} characters at most.`)), true;
+      // Pictures that would have gone in are none of its words.
+      const pictures = blocks.filter((b) => b.kind === "media").length;
+      if (pictures) this.#opts.onProblem(leftOut(this.#lost + pictures));
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", words);
-      return this.#editor.dispatchCommand(PASTE_COMMAND, new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+      const e = new ClipboardEvent("paste", { clipboardData, cancelable: true });
+      return this.#paste(e, true) || this.#editor.dispatchCommand(PASTE_COMMAND, e);
     }
     const code = CODES.includes(spot.blocks[spot.i]!.kind);
     let [lost, why] = [this.#lost, undefined as unknown];
@@ -1983,13 +1991,16 @@ export class Editor {
     if (cutting) this.remove(this.picks, true);
   }
 
-  /** What the paste or drop under way holds. The browser empties it after. */
-  #data: DataTransfer | null = null;
+  /** What is read again of the paste or drop under way: a drop's words come in an event of their own, after its data is gone. */
+  #held = { text: "", files: "", html: "" };
+  #hold(data: DataTransfer | null) {
+    this.#held = { text: data?.getData("text/plain") ?? "", files: data?.getData(COPIED_FILES) ?? "", html: data?.getData("text/html") ?? "" };
+  }
   /** How many pictures of the rich text pasted or dropped last Lexical leaves out. */
   #lost = 0;
   /** Counts and says them. Answers false: the rest is Lexical's to read. */
-  #sayLost(data: DataTransfer | null): false {
-    this.#lost = picturesIn(data?.getData("text/html") ?? "");
+  #sayLost(): false {
+    this.#lost = picturesIn(this.#held.html);
     if (this.#lost) this.#opts.onProblem(leftOut(this.#lost));
     return false;
   }

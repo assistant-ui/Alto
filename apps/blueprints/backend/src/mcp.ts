@@ -52,6 +52,7 @@ import { MOST_PROPOSALS, type Store } from "./store";
 import { Refusal, byOf } from "./validate";
 import { MOST_REVIEWS, type Reviews } from "./reviews";
 import { REVIEW_SCHEMA, type Review } from "./reviews-schema";
+import { notSaved } from "../../../shared/whole-commands";
 
 /** The file as the MCP server reads and writes it. Blueprints gives it. */
 interface BlueprintsFile {
@@ -111,7 +112,7 @@ function run<T>(f: () => T, by?: StatewireHost.Caller): T {
     return f();
   } catch (e) {
     if (e instanceof Refusal) throw new StatewireReject(e.message, { code: e.code });
-    throw e;
+    throw notSaved(e) ?? e;
   } finally {
     caller = undefined;
   }

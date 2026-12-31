@@ -6,13 +6,13 @@
  *
  * Where the message is: each place is asked first with no text (`check`), the workspace first (a session's message),
  * then each attached board; the secret goes only to the place that has the message, never to the others.
- * `--board <PREFIX>` asks that board alone; `--board INBOX` the workspace alone.
+ * `--board <PREFIX>` asks that board alone; `--board TRIAGE` the workspace alone.
  */
 import { readFileSync } from "node:fs";
 import { Usage } from "./args.ts";
 import type { Attached } from "./boards.ts";
 import { Refused } from "./client.ts";
-import { INBOX_LANE } from "./inbox.ts";
+import { TRIAGE_LANE } from "./triage.ts";
 import { firstPlace, placesFor } from "./places.ts";
 import type { WorkspaceClient } from "./workspace.ts";
 
@@ -23,7 +23,7 @@ const MAX_SECRET = 4096;
 /** A place a message may be: a board (message.redact) or the workspace (session.redact). */
 type RedactPlace =
   | { kind: "board"; prefix: string; client: Pick<Attached["client"], "command"> }
-  | { kind: "workspace"; prefix: typeof INBOX_LANE; client: Pick<WorkspaceClient, "sessionCommand"> };
+  | { kind: "workspace"; prefix: typeof TRIAGE_LANE; client: Pick<WorkspaceClient, "sessionCommand"> };
 
 export type Redacted = { place: string; message: string; task?: string; session?: string; messages: number; copies: number };
 
@@ -46,7 +46,7 @@ export function readSecret(path: string, read: (path: string | 0) => string = (p
 
 /** The places to ask, in order, for `--board` (or none) over what is attached here. */
 export function redactPlaces(wanted: string | undefined, boards: Attached[], workspace: WorkspaceClient | undefined): RedactPlace[] {
-  const own: RedactPlace | undefined = workspace && { kind: "workspace", prefix: INBOX_LANE, client: workspace };
+  const own: RedactPlace | undefined = workspace && { kind: "workspace", prefix: TRIAGE_LANE, client: workspace };
   return placesFor(wanted, boards, own, (b): RedactPlace => ({ kind: "board", prefix: b.prefix, client: b.client }));
 }
 
@@ -75,7 +75,7 @@ export async function redact(id: string, secret: string, places: RedactPlace[]):
   const { place, task, session } = await locate(id, places);
   if (place.kind === "workspace") {
     const r = await place.client.sessionCommand("session.redact", { id, text: secret });
-    return { place: INBOX_LANE, message: r.message?.id ?? id, ...((r.message?.session ?? session) && { session: r.message?.session ?? session }), messages: r.redacted?.messages ?? 0, copies: r.redacted?.copies ?? 0 };
+    return { place: TRIAGE_LANE, message: r.message?.id ?? id, ...((r.message?.session ?? session) && { session: r.message?.session ?? session }), messages: r.redacted?.messages ?? 0, copies: r.redacted?.copies ?? 0 };
   }
   const { value } = await place.client.command<{ message: string; task: string; messages: number; copies: number }>("message.redact", { message: id, text: secret });
   return { place: place.prefix, message: value.message, task: value.task ?? task, messages: value.messages, copies: value.copies };
@@ -83,6 +83,6 @@ export async function redact(id: string, secret: string, places: RedactPlace[]):
 
 /** The line `board redact` prints. */
 export function redactedText(r: Redacted): string {
-  const where = r.place === INBOX_LANE ? `your session's thread${r.session ? ` (${r.session})` : ""}` : `${r.task ?? "the board"} on ${r.place}`;
+  const where = r.place === TRIAGE_LANE ? `your session's thread${r.session ? ` (${r.session})` : ""}` : `${r.task ?? "the board"} on ${r.place}`;
   return `Took the secret out of ${r.message} in ${where}: ${r.messages === 1 ? "1 message" : `${r.messages} messages`}, ${r.copies === 1 ? "1 copy" : `${r.copies} copies`} in all now read [redacted].`;
 }

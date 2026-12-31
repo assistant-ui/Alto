@@ -124,10 +124,10 @@ export function measure(look: Placed, full: Size): { size: Size; matrix: Matrix 
   return { size, matrix: then(m, [size.w / is.w, 0, 0, size.h / is.h, 0, 0]) };
 }
 
-/** What is on a picture, put on one that was made out of it as it shows and is `to` large. */
-export function carried(look: Placed, full: Size, to: Size) {
-  const { size, matrix } = measure(look, full);
-  const m = then(matrix, [to.w / size.w, 0, 0, to.h / size.h, 0, 0]);
+/** What is on a picture, put where it shows on another one, which is `to` large and shows as `as` says: whole, where it was made out of this one. */
+export function carried(look: Placed, full: Size, to: Size, as: Placed = PLAIN) {
+  const [was, is] = [measure(look, full), measure(as, to)];
+  const m = then(then(was.matrix, [is.size.w / was.size.w, 0, 0, is.size.h / was.size.h, 0, 0]), inverse(is.matrix));
   return {
     mark: (mark: Mark): Mark => ({ ...mark, size: Math.max(0.5, mark.size * scaleOf(m)), points: moved(mark.points, m) }),
     thread: (thread: Thread): Thread => {

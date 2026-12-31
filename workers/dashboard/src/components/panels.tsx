@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyn
 import { Group, Panel, Separator, usePanelRef, type Layout, type LayoutChangedMeta } from "react-resizable-panels";
 import { shortcutKey } from "alto-ui/keys";
 import { IconButton } from "./button";
-import { besideDialog } from "./beside-dialog";
+import { besideDialog, stayWhileComposing } from "./beside-dialog";
 import { useKept } from "../platform/storage/use-kept";
 import { IconSwap, type IconName } from "./icon";
 import { glass, panelHandle, panelTitle } from "./looks";
@@ -191,6 +191,7 @@ function PanelSheet({ side, label, header, close, open, onClose, children }: {
       ref={dialog}
       className={`panel-sheet fixed top-0 right-auto bottom-0 left-0 w-[min(18rem,100vw_-_48px)] h-full max-w-none max-h-none m-0 pt-[var(--safe-top)] px-0 pb-[var(--safe-bottom)] border-0 bg-background text-foreground flex-col [transform:translateX(-100%)] [transition:transform_200ms_cubic-bezier(0.4,0,0.2,1),overlay_200ms_allow-discrete,display_200ms_allow-discrete] open:flex open:[transform:none] backdrop:bg-scrim backdrop:opacity-0 backdrop:[transition:opacity_200ms_ease-in-out,overlay_200ms_allow-discrete,display_200ms_allow-discrete] open:backdrop:opacity-100 starting:open:[transform:translateX(-100%)] starting:open:backdrop:opacity-0 motion-reduce:[transition:none]! [&.panel-sheet]:motion-reduce:backdrop:[transition:none]! ${side === "right" ? "panel-sheet-right [&.panel-sheet-right]:top-0 [&.panel-sheet-right]:right-0 [&.panel-sheet-right]:bottom-0 [&.panel-sheet-right]:left-auto [&.panel-sheet-right]:w-[min(26rem,100vw_-_48px)] [&.panel-sheet-right]:[transform:translateX(100%)] [&.panel-sheet-right]:open:[transform:none] [&.panel-sheet-right]:starting:open:[transform:translateX(100%)]" : "panel-sheet-left"}`}
       aria-label={label}
+      onKeyDown={stayWhileComposing}
       onClose={onClose}
       onClick={(e) => besideDialog(e) && onClose()}
     >

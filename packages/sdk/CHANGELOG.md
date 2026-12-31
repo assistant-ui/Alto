@@ -13,6 +13,18 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - `connections.fetch` takes a `Blob`, `ArrayBuffer` or typed array as a body, for an Atmosphere account's
   `uploadBlob` (20 MiB at most). An Atmosphere call can fail with the new `"approve"`: the person is asked to approve the
   app on their account, and the app tries again after.
+- When a file opens or closes beside an app, the step the app is on keeps the app's `history.state`. Before, that step
+  lost it, and Back to it reached the app as a `popstate` with `null`: a Next.js app changed its address and went on
+  showing the page it came from, and so did an app of several HTML pages. This holds for every app, whatever version it
+  is built with, and needs no new build.
+
+## 0.0.19
+
+- `@alto-os/sdk/statewire`: without a WebSocket, a command over 1 MB is saved, up to 8 MB. Before, the page sent it again
+  and again, held back every command after it, and a reload lost them all. Your app's page and backend both need a new
+  build; with an older backend such a command still isn't saved.
+- A page with a part of `min-height: 100vh` whose contents come and go grows its frame half as much. It still grows a
+  little at each change: let the body fit its contents.
 
 ## 0.0.18
 

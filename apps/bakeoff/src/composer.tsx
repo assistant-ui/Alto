@@ -5,7 +5,7 @@ import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { commitFirst } from "alto-ui/keys";
 import { keys } from "alto-ui/kit/tip";
-import { beside } from "alto-ui/lay";
+import { beside, together } from "alto-ui/lay";
 import { ownKept, type Own } from "alto-ui/own-kept";
 import { ArrowUp, Bot, ChevronDown, Cpu, FlaskConical, FolderGit2, Gauge, Globe, Hammer, ScanSearch, ShieldCheck, SquareTerminal, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
@@ -91,7 +91,10 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
   const offered = offeredAgents(client.state?.agents);
   // What was typed and not run yet comes back after Alto put the tab to sleep; running it drops it.
   const key = composerKey(from?.id ?? removed);
-  const [left] = useState(() => own.kept<KeptRun>(key));
+  const [left] = useState(() => {
+    const kept = own.kept<KeptRun>(key);
+    return kept && { ...kept, prompt: together(kept.prompt) };
+  });
   const [prompt, setPrompt] = useState(left?.prompt ?? from?.prompt ?? "");
   // The pickers: as the run to run again had them, or the first agent offered with its defaults, until others are picked.
   const [usual] = useState<Picks>(() => {
@@ -125,7 +128,7 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
   const said = useRef(left ?? untouched);
   /** A prompt somebody wrote: the one of the run to run again is nobody's. */
   const written = (text = "") => (text === untouched.prompt ? "" : text);
-  /** Keeps what was typed and picked here, or nothing. What this window didn't change stays as another one has it, and that one's prompt under this one's. */
+  /** Keeps what was typed and picked here, or nothing. What this window didn't change stays as another one has it, and that one's prompt beside this one's. */
   function keep(typed?: KeptRun) {
     const had = said.current;
     const now = (said.current = typed ?? untouched);

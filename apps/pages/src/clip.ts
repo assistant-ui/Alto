@@ -326,8 +326,8 @@ export function skillIn(text: string): { name: string; skill: string; under: str
   return skill.length > MAX.skill || !isOneLine(skill) ? undefined : { name: name!.trim(), skill, under: all.slice(top.length) };
 }
 
-/** Read pasted, imported or template Markdown as blocks. Report the source line if a block cannot be saved. */
-export function fromText(text: string): Loose[] {
+/** Read pasted, imported or template Markdown as blocks. Report the source line if a block cannot be saved; with `inLines`, a table too big for a page is put in as its lines. */
+export function fromText(text: string, inLines = false): Loose[] {
   const out: Loose[] = [];
   const add = (made: Loose, line: number) => {
     try {
@@ -404,14 +404,18 @@ export function fromText(text: string): Loose[] {
         if (at > j && startsTable(at)) break;
         while (j <= at) rows.push(cellsOf(lines[j++]!));
       }
-      if (rows.length > TABLE.rows || rows.some((row) => row.length > TABLE.columns)) {
+      const big = rows.length > TABLE.rows || rows.some((row) => row.length > TABLE.columns);
+      if (big && !inLines) {
         throw new Error(
           `Split the table starting on line ${i + 1}. Each table can have up to ${TABLE.rows} rows and ${TABLE.columns} columns.`,
         );
       }
-      add({ kind: "table", text: tableText(rows) }, i);
-      i = j - 1;
-      continue;
+      const text = tableText(rows);
+      if (!inLines || (!big && text.length <= MAX.text)) {
+        add({ kind: "table", text }, i);
+        i = j - 1;
+        continue;
+      }
     }
     const row = ROW.exec(line);
     const head = HEAD.exec(line);

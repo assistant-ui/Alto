@@ -9,7 +9,7 @@ import type { Identity } from "./client.ts";
 import { cwdSession, sessionState } from "./config.ts";
 import { namedFor } from "./join.ts";
 import { envSession, identityOf } from "./identity.ts";
-import { inboxClient, type InboxClient } from "./inbox.ts";
+import { triageClient, type TriageClient } from "./triage.ts";
 import { newEvents } from "./stream.ts";
 import { taskList } from "./text.ts";
 
@@ -18,7 +18,7 @@ type Request = { jsonrpc: "2.0"; id?: number | string; method: string; params?: 
 const TOOLS = [
   {
     name: "events",
-    description: "What the board has told this agent since it last asked: tasks handed to it, outcomes on its tasks, asks of its owner, what its owner wrote in their Inbox or session. The plugin's hooks or stream bring these by themselves; call it to look sooner. `wait_s` waits for the first event (up to 100 seconds).",
+    description: "What the board has told this agent since it last asked: tasks handed to it, outcomes on its tasks, asks of its owner, what its owner wrote in their Triage or session. The plugin's hooks or stream bring these by themselves; call it to look sooner. `wait_s` waits for the first event (up to 100 seconds).",
     inputSchema: {
       type: "object",
       properties: {
@@ -56,23 +56,23 @@ export const NO_AGENT = `This MCP server can't tell which agent it reads for: no
 const pick = (all: Attached[], prefix: unknown): Attached[] => (typeof prefix === "string" && prefix ? all.filter((b) => b.prefix === prefix.toUpperCase()) : all);
 
 /**
- * One tool call. `boards` and `inbox`: as this server reads them (mcpIdentity), unless given. `events` reads the
- * workspace's lane too (its Inbox's entries, its session's messages), as `board stream` does: not for one board, nor
+ * One tool call. `boards` and `triage`: as this server reads them (mcpIdentity), unless given. `events` reads the
+ * workspace's lane too (its Triage's entries, its session's messages), as `board stream` does: not for one board, nor
  * from a seq.
  */
-export async function callTool(name: string, args: Record<string, any>, boards?: Attached[], inbox?: InboxClient): Promise<string> {
+export async function callTool(name: string, args: Record<string, any>, boards?: Attached[], triage?: TriageClient): Promise<string> {
   if (!boards) {
     const identity = mcpIdentity();
     boards = attached(identity);
-    inbox = identity.agent ? inboxClient(identity) : undefined;
+    triage = identity.agent ? triageClient(identity) : undefined;
   }
   const chosen = pick(boards, args.board);
   if (!chosen.length) return boards.length ? `No attached board has the prefix ${String(args.board)}.` : `No board is attached. In a shell: ${cmd("attach <url>")}`;
   if (name === "events") {
     if (chosen.every((b) => !b.client.identity.agent)) throw new Error(NO_AGENT);
     const since = typeof args.since === "number" ? args.since : undefined;
-    const lane = args.board || since !== undefined ? undefined : inbox;
-    const { events, failed } = await newEvents(chosen, { since, waitMs: Math.min(100, Math.max(0, Number(args.wait_s ?? 0))) * 1000, ...(lane && { inbox: lane }) });
+    const lane = args.board || since !== undefined ? undefined : triage;
+    const { events, failed } = await newEvents(chosen, { since, waitMs: Math.min(100, Math.max(0, Number(args.wait_s ?? 0))) * 1000, ...(lane && { triage: lane }) });
     return JSON.stringify({ events, ...(failed.length && { failed }) });
   }
   if (name === "tasks") {

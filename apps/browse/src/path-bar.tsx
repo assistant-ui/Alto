@@ -56,7 +56,7 @@ export function PathBar() {
       </span>
       {b.short !== "unread" && (
         <SkeletonReveal loading={b.short === "waiting"} skeleton={<Skeleton width={44} />}>
-          <span className="path-count">{b.several.length > 0 ? `${countOf(b.several)} selected` : [b.entries.length < b.total && `${b.entries.length} of`, b.query ? `${b.total} found` : items(b.total)].filter(Boolean).join(" ")}</span>
+          <span className="path-count" role="status">{b.several.length > 0 ? `${countOf(b.several)} selected` : [b.entries.length < b.total && `${b.entries.length} of`, b.query ? `${b.total} found` : items(b.total)].filter(Boolean).join(" ")}</span>
         </SkeletonReveal>
       )}
     </footer>

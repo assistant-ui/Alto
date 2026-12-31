@@ -18,7 +18,7 @@
  *   the check is on: the keys are harness-launcher's), the signatures seen (a file each), what each agent was handed as it
  *   came, and the hashes signed messages gave their files (trust.ts, AUI-465).
  * - `coding-agent.json`: the coding agent last picked in `board agent`'s picker, its default next time (AUI-488).
- * - `cwd-sessions.json` (below), `inbox.json` (inbox.ts), `named.json` (join.ts), `posted/` (trust.ts), `streams/`
+ * - `cwd-sessions.json` (below), `inbox.json` (triage.ts), `named.json` (join.ts), `posted/` (trust.ts), `streams/`
  *   (listening.ts) and `replay/` (replay.ts): each described where it is read.
  * The Alto CLI keeps its own beside these: `files.json`, `files/` and `setup.json` (its surface.ts, setup.ts).
  * A key missing from one of these files was removed, never just not yet written: a token or grant dropped at sign-out

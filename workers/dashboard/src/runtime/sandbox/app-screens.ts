@@ -7,12 +7,14 @@ import { openPage } from "../../../../../packages/shell/src/external-link";
 import { onAccount, personNow, signOutUnderWay } from "../../account/session";
 import { publisherLabel } from "../../apps/catalog/publisher";
 import type { AppSummary, InstalledApp } from "../../apps/records/model";
+import { appManifest } from "../../apps/bundles/manifest";
 import { getApp, invalidateApps, listApps, onAppsChanged } from "../../apps/records/store";
 import { ghostButton, pillButton } from "../../components/button";
 import { iconTile, monogramTile } from "../../components/looks";
 import { choiceKey, chooseScreen, chosen, installKey, onChoiceChanged } from "../../apps/records/screen-choices";
 import { fileShellCount } from "../../platform/telemetry/error-filing";
 import type { EmbedOf, EmbedShell } from "./embeds";
+import { SCREEN_APPS } from "./app-screen-hosts";
 import { pushLog } from "./logs";
 
 const nameOf = (a: { name: string }) => cleanText(a.name, 40) ?? "This app";
@@ -22,7 +24,7 @@ function maker(a: AppSummary) {
 }
 const warned = new Set<string>();
 function screenFor(a: AppSummary, type: ScreenType, action: ScreenAction, path?: string) {
-  if (a.brought || a.remote) return;
+  if (a.brought || a.remote || !SCREEN_APPS.includes(a.bundleId)) return;
   const [screen, duplicate] = a.screens?.filter(v => "type" in v && v.type === type && v.action === action) ?? [];
   if (duplicate && !warned.has(a.id)) {
     warned.add(a.id);
@@ -232,7 +234,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
       if (!offered) return refresh(true);
       viewing = { app: asked, path: offered.path };
       const turn = ++generation;
-      const app = await getApp(asked.id).catch(() => null);
+      const app = await getApp(asked.id).then((a) => a && { ...a, screens: appManifest(a).screens }, () => null);
       if (generation !== turn || key !== accountKey() || signOutUnderWay()) return;
       if (app === null) return failed();
       const screen = app && sameScreen(app);

@@ -66,11 +66,9 @@ Tab reveals an Open button at the top of a shown file that opens it in its own t
 
 Each embedded app keeps its own access and storage. The surrounding page gets no file contents. Outside the shell these methods can leave the slot empty. To embed in a regular website, use [`@alto-os/shell`](#/embed-an-app).
 
-<!-- app-screens -->
+### List your app’s screens
 
-### Open data in an installed app
-
-**Experimental, not available yet.** A screen is a page of your app. Declare its type in `vite.config.ts`. The default action is `view`.
+**Experimental.** A screen is a page of your app that takes data. List your screens in `vite.config.ts`, each with the type of data it shows or a schema of its own. The plugin builds the pages and writes the list into the manifest. Alto doesn’t open screens from other apps yet. A website can hand a page data today with [`data`](../04-shell-api/01-shell-api.md#live-options).
 
 ```ts
 import { alto } from "@alto-os/sdk/vite";
@@ -84,13 +82,13 @@ export default {
 };
 ```
 
+The default action is `view`. `edit` gives the changed data back and `respond` gives an answer.
+
 | Type | Data | Actions |
 | --- | --- | --- |
 | `candidate` | One candidate and a screening note | `view`, `edit`, `respond` with `{ step }` where `step` is `interview`, `next`, `hold` or `reject` |
-| `calendar-invite` | An invite and nearby events | `view`, `edit`, `respond` with `{ start, answer }` where `answer` is `accepted`, `tentative` or `declined` |
+| `calendar-invite` | An invite and nearby events | `view`, `edit`, `respond` with `{ start, answer }`: `start` is the entry’s own `invite.start` (the same moment), `answer` is `accepted`, `tentative` or `declined` |
 | `mail` | A plain text message or a draft without an ID or date | `view`, `edit`. Only Inbox sends mail. |
-
-A `view` screen keeps the viewer role in Alto. An app can still contact its own server. It takes presses and scrolls and can’t answer. An `edit` screen returns the changed data as a JSON object of at most 64 KB. The host must validate an edit against the type’s data schema before using it. A `respond` screen returns the type’s answer. For either, the first press on the cover restarts the page with the person’s rights. New data locks it again. Call `alto.answer` right after a press in the unlocked page.
 
 ```ts
 import { alto } from "@alto-os/sdk";
@@ -102,11 +100,11 @@ alto.onData<"calendar-invite">(({ invite }) => {
 });
 ```
 
-Check incoming values before using them. Alto leaves validation to the receiver. When an ID refers to a record in your app, **read your own record by ID**. Show “Not found” for an unknown ID. Never fill in a name from the entry. The hello’s `embedded.app` identifies the showing app.
+Check incoming values before using them. Alto leaves validation to the receiver. When an ID refers to a record in your app, **read your own record by ID**. Show “Not found” for an unknown ID. Never fill in a name from the entry.
 
 The file’s URL identifies the screen. For example, `list/index.html` opens at `/list/` with title “List” and `compose.html` at `/compose.html` with title “Compose”. Set `title` to choose another name. Give the file relative to the Vite root. The plugin builds it alongside `index.html` and your other entries, or uses the copy in `public/`. Only the root `index.html` needs a manifest link. An app can have up to 16 screens and one per type and action. Listing a screen grants no `alto.embed` access.
 
-For your own data shape, use `{ html: "compose.html", input: message, output: draft }`. The optional `output` describes the answer. Inbox matches only registered types. Use any Standard Schema that provides JSON Schema for draft 2020-12, such as Zod 4. The plugin reads the schemas from the config and bundles the JSON under `_alto/screens/`. It never runs your page. In the page, import just the type.
+For your own data shape, use `{ html: "compose.html", input: message, output: draft }`. The optional `output` describes the answer. Use any Standard Schema that provides JSON Schema for draft 2020-12, such as Zod 4. The plugin reads the schemas from the config and bundles the JSON under `_alto/screens/`. It never runs your page. In the page, import just the type.
 
 ```ts
 import { alto } from "@alto-os/sdk";
@@ -118,7 +116,15 @@ alto.onData<z.infer<typeof message>>(data => showDraft(data));
 
 Apps without the plugin can write `alto.screens` by hand as an array of `{ path, title, type, action }` or `{ path, title, input, output? }` entries, with a URL path for the page and bundled JSON file paths for the schemas.
 
-For example, call `alto.answer({ step: "interview" })`. Alto forwards only the fields listed above and ignores others, such as an `id`. Inbox uses `readAnswer` to get the ID and the sentence “Interview: Iris Bell” from the original entry and the response. The name comes from the entry even when the screen knows the candidate by a different name.
+<!-- app-screens -->
+
+### Open data in an installed app
+
+**Experimental, not available yet.** An entry in Inbox can open in one of your app’s [screens](#list-your-apps-screens).
+
+A `view` screen keeps the viewer role in Alto. An app can still contact its own server. It takes presses and scrolls and can’t answer. An `edit` screen returns the changed data as a JSON object of at most 64 KB. The host must validate an edit against the type’s data schema before using it. A `respond` screen returns the type’s answer. For either, the first press on the cover restarts the page with the person’s rights. New data locks it again. Call `alto.answer` right after a press in the unlocked page.
+
+For example, call `alto.answer({ step: "interview" })`. Alto forwards only the fields listed above and ignores others, such as an `id`. Alto drops an invite’s answer for another time than the entry’s. Inbox uses `readAnswer` to get the ID and the sentence “Interview: Iris Bell” from the original entry and the response. The name comes from the entry even when the screen knows the candidate by a different name.
 
 Alto keeps the keyboard where the person put it and refuses requests for AI, connections and dialogs from a viewer. Keyboard protection depends in part on Alto’s script in the page. The viewer role limits access to data Alto keeps. Your app’s own code must check the caller’s role before every write. In a LiveWorker, allow a write only if `this.env.alto.caller()?.role` is `"owner"` or `"editor"`.
 

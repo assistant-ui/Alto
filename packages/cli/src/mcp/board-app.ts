@@ -5,7 +5,7 @@
  * (`tasks`) runs on each. No workspace here: the boards attached here (boards.json).
  *
  * What isn't a tool yet runs in the Board module as before: the commands it has itself (its LOCAL: stream,
- * hook, session, thread, reply, inbox, agent, routing, …) and `add --message`, told from their words alone, so they
+ * hook, session, thread, reply, triage, agent, routing, …) and `add --message`, told from their words alone, so they
  * never touch the network to be routed; and every command while the Board's files serve no MCP (a build from before
  * alto.mcp, or one that can't be reached: kept a minute, spanToolNames). `alto board` alone lists the tools.
  *
@@ -19,7 +19,7 @@ import { BoardClient } from "../client.ts";
 import { main as boardModule, LOCAL } from "../cli.ts";
 import { withNamedDates } from "../dates.ts";
 import { identityOf } from "../identity.ts";
-import { personalInbox } from "../inbox.ts";
+import { personalTriage } from "../triage.ts";
 import { runSpan, spanToolNames, type McpFile, type Span, type SpanOptions } from "./app.ts";
 import { movedEndingRefusal } from "../moved-ending.ts";
 import { sessionName } from "../session.ts";
@@ -37,14 +37,14 @@ const endpointOf = (url: string) => `${url.replace(/\/+$/, "")}/mcp`;
 
 /** The Board's files here: the workspace (which lists its boards), else the boards attached here. */
 function boardSpan(): Span {
-  const workspace = personalInbox();
+  const workspace = personalTriage();
   if (workspace) return { root: { url: workspace.url, command: COMMAND, endpoint: endpointOf(workspace.url), ...(workspace.dev !== undefined && { dev: workspace.dev }) }, parts: [], flag: "board" };
   return { parts: Object.entries(boards()).map(([prefix, e]) => ({ name: prefix, url: e.url, command: COMMAND, endpoint: endpointOf(e.url), ...(e.dev !== undefined && { dev: e.dev }) })), flag: "board" };
 }
 
 /** A file as the module's client takes it: a board's on this machine signs in as the workspace's member does. */
 function entryOf(file: McpFile): BoardEntry {
-  const dev = file.dev ?? (isLoopback(file.url) ? personalInbox()?.dev : undefined);
+  const dev = file.dev ?? (isLoopback(file.url) ? personalTriage()?.dev : undefined);
   return { url: file.url, name: file.command, ...(dev !== undefined && { dev }) };
 }
 
@@ -57,7 +57,7 @@ function headersOf(file: McpFile): Record<string, string> {
 /** A task the board filed, into its person's session (the module's attachToSession): the board's own task only. */
 async function intoSession(file: McpFile & { name?: string }, result: { _meta?: Record<string, unknown> }, io: Out): Promise<void> {
   const asked = result._meta?.["board/session"];
-  const workspace = personalInbox();
+  const workspace = personalTriage();
   if (!Array.isArray(asked) || !workspace) return;
   for (const s of asked as { attach?: unknown; id?: unknown }[]) {
     const key = typeof s?.attach === "string" && s.attach.length <= 40 ? s.attach : undefined;
@@ -115,7 +115,7 @@ function toolNamed(argv: readonly string[], tools: Set<string>): string | undefi
   return tools.has(first) ? first : undefined;
 }
 
-const FOOTER = "\nOn this machine too: alto board help lists every command, the ones that aren't tools yet (stream, hook, session, thread, reply, inbox, agent, routing, …) with them.";
+const FOOTER = "\nOn this machine too: alto board help lists every command, the ones that aren't tools yet (stream, hook, session, thread, reply, triage, agent, routing, …) with them.";
 
 /** `alto board …`: a tool over MCP, or the Board module's command. */
 export async function boardCommand(argv: string[], io: Out): Promise<number> {
@@ -131,7 +131,7 @@ export async function boardCommand(argv: string[], io: Out): Promise<number> {
   if (!name) return boardModule(argv, io);
   let given = argv;
   if (!argv.includes("--help") && !argv.includes("-h")) {
-    const workspace = personalInbox();
+    const workspace = personalTriage();
     // A lone `-` is the text on stdin, as in the module's commands.
     given = await withNamedDates(textFromStdin(argv), async () => (workspace ? new WorkspaceClient(workspace, identityOf()).dates() : []));
     const [command, ...rest] = given;

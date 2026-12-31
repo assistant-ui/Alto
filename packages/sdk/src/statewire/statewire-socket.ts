@@ -101,10 +101,11 @@ export function statewireFetch(liveWorker: LiveWorker): Send {
   let door = doors.get(liveWorker.path);
   if (!door) doors.set(liveWorker.path, (door = { http: false, silent: false, access: false, failed: 0, retryAt: 0, plain: 0 }));
   const at = door;
+  const own: Tries = { page: crypto.randomUUID(), last: 0 };
   return async (sub, init) => {
     if (!sub.startsWith("/sw/stream")) {
       const lease = new Headers(init.headers).get(LEASE) ?? "";
-      return lease.startsWith("socket-") ? sendFrame(lease, init) : postFrame(liveWorker, sub, init);
+      return lease.startsWith("socket-") ? sendFrame(lease, init) : postFrame(liveWorker, sub, init, own);
     }
     try {
       if (!at.http && !at.silent && !at.access && Date.now() >= at.retryAt) {
@@ -113,7 +114,7 @@ export function statewireFetch(liveWorker: LiveWorker): Send {
         // Aborted meanwhile: Statewire dials again.
         init.signal?.throwIfAborted();
       }
-      const res = await liveWorker.fetch(sub, init);
+      const res = await inParts(liveWorker, sub, init, own);
       // Let in, the answer said their role. Refused, the next one over HTTP says when they are let in again.
       if (res.ok) at.access = false;
       else if (res.status === 401 || res.status === 403) at.access = true;
@@ -135,15 +136,40 @@ function sendFrame(lease: string, init: RequestInit): Response {
   return Response.json({});
 }
 
+/** What a file knows a transport's requests in parts by: its id, and which of them it is, as a try takes the place of the one before. */
+interface Tries {
+  page: string;
+  last: number;
+}
+
 /** One frame over HTTP, in halves where a request can't carry it whole: Statewire puts all the commands that wait in one. */
-async function postFrame(liveWorker: LiveWorker, sub: string, init: RequestInit): Promise<Response> {
+async function postFrame(liveWorker: LiveWorker, sub: string, init: RequestInit, own: Tries): Promise<Response> {
   const body = init.body as string;
   if (new TextEncoder().encode(body).byteLength <= MAX_BODY) return liveWorker.fetch(sub, init);
   const { cmd = [], ...rest } = JSON.parse(body) as { cmd?: unknown[] };
-  if (cmd.length < 2) return liveWorker.fetch(sub, init);
+  // One command is made whole or not at all: its bytes go in parts.
+  if (cmd.length < 2) return inParts(liveWorker, sub, init, own);
   const half = cmd.length >> 1;
-  const res = await postFrame(liveWorker, sub, { ...init, body: JSON.stringify({ ...rest, cmd: cmd.slice(0, half) }) });
-  return res.ok ? postFrame(liveWorker, sub, { ...init, body: JSON.stringify({ cmd: cmd.slice(half) }) }) : res;
+  const res = await postFrame(liveWorker, sub, { ...init, body: JSON.stringify({ ...rest, cmd: cmd.slice(0, half) }) }, own);
+  return res.ok ? postFrame(liveWorker, sub, { ...init, body: JSON.stringify({ cmd: cmd.slice(half) }) }, own) : res;
+}
+
+/**
+ * A request of Statewire's, its body in several where one can't carry it (MAX_BODY): all but the last to /sw/part, which
+ * the file's half keeps until the last comes to `sub` itself and is answered for the whole (statewire-serve.ts frameParts).
+ */
+async function inParts(liveWorker: LiveWorker, sub: string, init: RequestInit, own: Tries): Promise<Response> {
+  const bytes = typeof init.body === "string" ? new TextEncoder().encode(init.body) : undefined;
+  // Past Statewire's own limit no host takes it, in parts or whole.
+  if (!bytes || bytes.byteLength <= MAX_BODY || bytes.byteLength > 8 * MAX_BODY) return liveWorker.fetch(sub, init);
+  const as = `page=${own.page}&try=${++own.last}`;
+  const last = Math.ceil(bytes.byteLength / MAX_BODY) - 1;
+  const part = (n: number) => bytes.slice(n * MAX_BODY, (n + 1) * MAX_BODY);
+  const kept = await Promise.all(Array.from({ length: last }, (_, n) => liveWorker.fetch(`/sw/part?${as}&n=${n}`, { ...init, method: "POST", body: part(n) })));
+  const refused = kept.find((res) => !res.ok);
+  // A half from before it knew /sw/part, or a body it won't carry: refused here as too big, as one request is.
+  if (refused) return refused.status === 404 || refused.status === 413 ? liveWorker.fetch(sub, init) : refused;
+  return liveWorker.fetch(`${sub}?${as}&parts=${last}`, { ...init, body: part(last) });
 }
 
 /** A socket to the file's Statewire host, not open yet; undefined on a host that carries none. */

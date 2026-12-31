@@ -159,7 +159,7 @@ export const limitUsedUp = (limit: SpendLimit, spent: number) => spent >= limitM
  */
 export function overLimitReason(limit: SpendLimit, spent: number | undefined, where = ""): string {
   return spent !== undefined && limitUsedUp(limit, spent)
-    ? `This app reached its AI spend limit for today${where} (${formatLimit(limit)}).`
+    ? `This app reached its daily AI spend limit${where} (${formatLimit(limit)}). Limits reset at midnight UTC.`
     : `This request could take this app over its AI spend limit${where} (${formatLimit(limit)}).`;
 }
 

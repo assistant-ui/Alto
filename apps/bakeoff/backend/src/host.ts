@@ -121,6 +121,8 @@ export interface BakeoffFile {
   /** Where convert runs' bundles go; undefined on a host without blob storage. */
   blobs(): Blobs | undefined;
   atomic: Atomic;
+  /** In a duplicate, fails the runs that came with it still running, once, and answers them. Throws while there is no room to. */
+  duplicated(): Run[];
 }
 
 const writer = (ctx: StatewireHost.Ctx, what: string) => canWrite(ctx) || reject(`Only the file's owner and editors ${what}.`, "forbidden");
@@ -344,6 +346,11 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (!Array.isArray(kinds) || !kinds.every((k) => KINDS_OF_RUN.includes(k))) reject(`kinds is a list of ${KINDS_OF_RUN.join(", ")}.`, "bad-kind");
       if (!isPlace(on)) reject(`on is ${Object.keys(PLACES).join(" or ")}.`, "bad-place");
       if (ticket !== undefined) text(ticket, 100, "A claim's ticket");
+      // Before a run goes here: later, it would be taken for one that came with the duplicate.
+      for (const r of file.duplicated()) {
+        show(r);
+        if (mounted.has(r.id)) remount(r.id, file.runs.detail(r.id));
+      }
       const { run, abandoned } = file.runs.claim(runner, this.caller.auth!, agents, kinds, on, ticket);
       const now = file.runs.agents();
       if (now.join() !== state.agents.join()) state.agents.splice(0, state.agents.length, ...now);

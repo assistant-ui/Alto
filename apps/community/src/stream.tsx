@@ -400,7 +400,14 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                       reveal={firstRun && m.id === "welcome" && !revealed && (revealed = true)}
                       quoteName={m.reply ? nameOf(m.reply.author) : ""}
                       onReply={() => setReplying(m)}
-                      onEdit={() => ((typed.current = { over: { message: m, at: version() } }), setEditing({ id: m.id, at: version() }))}
+                      onEdit={() => {
+                        const { text, over, sent } = typed.current;
+                        // One is changed at a time: what was typed over another is for the person to copy.
+                        if (text?.trim() && text !== over?.message.text && !sent) onLost("Your other edit was closed.", text);
+                        typed.current = { over: { message: m, at: version() } };
+                        unsent.type(place.id, typed.current);
+                        setEditing({ id: m.id, at: version() });
+                      }}
                       onEdited={async (text) => {
                         const [mine, was] = [typed.current, typed.current.text];
                         mine.sent = true;

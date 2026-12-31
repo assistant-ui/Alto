@@ -151,6 +151,10 @@ export class PageFiles {
   async #load(media: Media, coming?: true): Promise<Blob> {
     if (coming) this.#coming.add(media.id);
     this.#set(media.id, { coming });
+    // Others on the page wait for it, as they do for an upload.
+    const tell = () => void this.#worker.fetch(`/media/${media.id}?coming`, { method: "PUT" }).catch(() => {});
+    if (coming) tell();
+    const telling = coming && setInterval(tell, 30_000);
     let done: (() => void) | undefined;
     try {
       for (let tries = 0; ; tries++) {
@@ -177,6 +181,8 @@ export class PageFiles {
       done?.();
       this.#set(media.id, { problem: errorText(e) });
       throw e;
+    } finally {
+      clearInterval(telling);
     }
   }
 

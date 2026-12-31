@@ -17,7 +17,7 @@
     "sandbox:deploy": "pnpm sandbox:build && pnpm sandbox:upload",
     "sandbox:upload": "node scripts/deploy-worker.mjs workers/sandbox/wrangler.jsonc",
     "dashboard:build": "pnpm dashboard:build:shell && pnpm explore:build",
-    "dashboard:build:shell": "VITE_ALTO_SANDBOX_ORIGIN='https://{key}.apps.auiusercontent.com' vite build -c workers/dashboard/vite.config.ts",
+    "dashboard:build:shell": "VITE_APP_SCREENS=1 VITE_ALTO_SANDBOX_ORIGIN='https://{key}.apps.auiusercontent.com' vite build -c workers/dashboard/vite.config.ts",
     "explore:build": "vite build -c workers/dashboard/explore/vite.config.ts",
     "host:kit": "node packages/host-kit/build.mjs",
     "shell:build": "vite build -c packages/shell/vite.config.ts && tsc -p packages/shell/tsconfig.build.json && node scripts/prune-types.mjs packages/shell",

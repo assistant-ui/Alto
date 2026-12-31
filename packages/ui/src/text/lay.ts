@@ -340,12 +340,23 @@ export function layInto(field: HTMLInputElement | HTMLTextAreaElement, from: str
   return both.text;
 }
 
+/** What stands between two windows' words in what is kept of a draft (beside): a line nobody types. */
+const APART = "\n\0\n";
+/** What a window that opens shows of a kept draft: the words of each window in it, those that stand there already once. */
+export const together = (kept: string): string => kept.split(APART).reduce((all, text) => (!all ? text : has(all, text) ? all : `${all}\n${text}`));
+
 /**
- * What is kept of a draft that several windows write, `was`, once `said` in this window became `now`: the lines this window didn't have, another
- * window's not sent yet, stay under it.
+ * What is kept of a draft that several windows write, `was`, once `said` in this window became `now`. Each window's words stand
+ * there by themselves, so what another one has, not sent yet, stays whole, also where it says the same. A window that read what was
+ * there as it opened (together) has all of that.
  */
 export function beside(was: string, said: string, now: string): string {
-  const mine = new Set(`${said}\n${now}`.split("\n"));
-  const theirs = was.split("\n").filter((line) => !line || !mine.has(line)).join("\n").replace(/^\n+|\n+$/g, "");
-  return now && theirs ? `${now}\n${theirs}` : now || theirs;
+  const texts = was ? was.split(APART) : [];
+  let at = -1;
+  for (let n = 1; said && at < 0 && n <= texts.length; n++) {
+    at = texts.findIndex((_, i) => i + n <= texts.length && together(texts.slice(i, i + n).join(APART)) === said);
+    if (at >= 0) texts.splice(at, n);
+  }
+  if (now) texts.splice(Math.max(at, 0), 0, now);
+  return texts.join(APART);
 }

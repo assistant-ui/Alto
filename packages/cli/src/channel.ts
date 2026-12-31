@@ -32,11 +32,11 @@ import { followLanesWith, type Identity } from "./client.ts";
 import { sessionState } from "./config.ts";
 import { envSession, identityOf } from "./identity.ts";
 import { sessionLaneFollower, sessionLanes, type SessionLaneOptions } from "./session-lane.ts";
-import { inboxClient, personalInbox } from "./inbox.ts";
+import { triageClient, personalTriage } from "./triage.ts";
 import type { Message } from "./protocol.ts";
 import { stream, type Lanes } from "./stream.ts";
 import { printable } from "./remote.ts";
-import { clip, INBOX, type Brief } from "./text.ts";
+import { clip, INBOX, isTriage, type Brief } from "./text.ts";
 import { WorkspaceClient } from "./workspace.ts";
 import { checking, notePosted, verifyAnswer } from "./trust.ts";
 import { DELIVERY_WAIT_MS, noteStatus, transcriptHasChannel } from "./channel-check.ts";
@@ -113,8 +113,8 @@ export function channelIdentity(env: NodeJS.ProcessEnv = process.env): Identity 
 function channelLanes(env: NodeJS.ProcessEnv = process.env): Lanes {
   const identity = channelIdentity(env);
   if (!identity?.agent) return { boards: [] };
-  const inbox = inboxClient(identity);
-  return { boards: attached(identity), ...(inbox && { inbox }) };
+  const triage = triageClient(identity);
+  return { boards: attached(identity), ...(triage && { triage }) };
 }
 
 /** The reply tool: on a task's conversation, or in the owner's session thread. Answers the line it says. */
@@ -125,12 +125,12 @@ export async function reply(args: Record<string, unknown>, identity: Identity): 
   const session = typeof args.session === "string" && args.session.trim() ? args.session.trim() : undefined;
   if (!task === !session) throw new Error("Name one place: task (the event's task) or session (the event's session).");
   if (session) {
-    const entry = personalInbox();
+    const entry = personalTriage();
     if (!entry) throw new Error("No workspace of yours is attached here, so no session to answer in.");
     const r = await new WorkspaceClient(entry, identity).sessionCommand("session.say", { text, session });
     return `Said in the session ${session}${r.message ? ` (${r.message.id})` : ""}.`;
   }
-  if (task === INBOX) throw new Error("The Inbox is no task's: place the message on a task first (the event's next says how), then reply on that task.");
+  if (isTriage(task!)) throw new Error("Triage is no task's: place the message on a task first (the event's next says how), then reply on that task.");
   const board = boardFor({ key: task! }, identity);
   const replyTo = typeof args.reply_to === "string" && args.reply_to.trim() ? args.reply_to.trim() : undefined;
   const { value } = await board.client.command<Message>("message.post", { task, text, ...(replyTo && { replyTo }) });

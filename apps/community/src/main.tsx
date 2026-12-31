@@ -37,7 +37,7 @@ import { optimistic, setOptimisticSelf } from "./optimistic";
 import { clock, drawn, now, saw, version } from "./saw";
 import { ChannelList, CommunityMenu } from "./sidebar";
 import { StreamView } from "./stream";
-import { keepDrafts, openDrafts, unsent, type Answered } from "./unsent";
+import { openDrafts, unsent, type Answered } from "./unsent";
 import { useMentions } from "./use-mentions";
 import { useSend } from "./use-send";
 
@@ -166,7 +166,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
   const sendOnce = useOnce(outbox);
   // What went wrong before is over once it is tried again.
   const once: typeof sendOnce = (key, send, how) => (setToasts([]), sendOnce(key, send, how));
-  const { pending, returned, lost, uploads, hasUnsent, post, sendMessage, arrived, keepLost, dismissLost } = useSend({
+  const { pending, returned, lost, uploads, post, sendMessage, arrived, keepLost, dismissLost } = useSend({
     worker,
     state,
     send,
@@ -175,11 +175,8 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
     onNotice: (text) => setToasts([{ id: Date.now(), text, problem: true }]),
     onStreamDeleted: (id) => setEditing((e) => (e?.what === "post" && e.channel.id === id ? undefined : e)),
   });
-  // Alto wants to restart the page. Only the page has a message the file hasn't taken, the files attached to one not
-  // sent, and words whose place is gone, till their notice is closed; drafts are kept in this browser. For what else is open, a message being changed, say, Alto looks for itself.
-  const onlyHere = useRef(false);
-  onlyHere.current = hasUnsent;
-  useEffect(() => alto.onRestart(() => (onlyHere.current || !keepDrafts() ? false : undefined)), []);
+  // Alto wants to restart the page. For what else is open, a new channel's name, say, Alto looks for itself.
+  useEffect(() => alto.onRestart(() => (unsent.onlyHere() ? false : undefined)), []);
   /** Says what is going on while it takes long, and then what went wrong, if anything did. */
   function busy(text: string, work: Promise<unknown>) {
     const id = Date.now();

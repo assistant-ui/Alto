@@ -1,24 +1,24 @@
 /**
- * The places a command that finds one thing by its id asks (`board attachment get`, `board redact`): `--board INBOX`
+ * The places a command that finds one thing by its id asks (`board attachment get`, `board redact`): `--board TRIAGE`
  * the workspace alone, `--board <PREFIX>` that board alone, nothing the workspace first and then every attached board.
  */
 import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
 import { NONE, type Attached } from "./boards.ts";
-import { INBOX_LANE } from "./inbox.ts";
+import { isTriage } from "./text.ts";
 
 export const NO_WORKSPACE = `No workspace of yours is attached here. Run: ${cmd("workspace")} attach <url>   (its URL, from the Board page's Your workspace)`;
 
 /** The places to ask, in order, for `--board` (or none): the workspace as `own`, each board as `asBoard` makes it. */
 export function placesFor<P>(wanted: string | undefined, boards: Attached[], own: P | undefined, asBoard: (board: Attached) => P): P[] {
   const upper = wanted?.toUpperCase();
-  if (upper === INBOX_LANE) {
+  if (upper && isTriage(upper, boards.map((b) => b.prefix))) {
     if (!own) throw new Usage(NO_WORKSPACE);
     return [own];
   }
   if (upper) {
     const found = boards.find((b) => b.prefix === upper);
-    if (!found) throw new Usage(`No attached board has the prefix ${upper}. Attached: ${[...boards.map((b) => b.prefix), ...(own ? [`${INBOX_LANE} (your workspace)`] : [])].join(", ") || "none"}.`);
+    if (!found) throw new Usage(`No attached board has the prefix ${upper}. Attached: ${[...boards.map((b) => b.prefix), ...(own ? ["TRIAGE (your workspace)"] : [])].join(", ") || "none"}.`);
     return [asBoard(found)];
   }
   if (!own && !boards.length) throw new Usage(NONE);
