@@ -141,7 +141,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
 
   /** How far the page itself scrolled the list last, to tell the person's scrolling from it. */
   const put = useRef(0);
-  /** Every scroll of the page's own goes through here. Not one that is animated (jump): nobody's place is looked for then. */
+  /** Every scroll of the page's own goes through here. Not one that is animated (jump), which the next jump stops. */
   const scrollTo = (box: HTMLElement, to: number) => {
     box.scrollTop = to;
     put.current = box.scrollTop;
@@ -284,9 +284,11 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
 
   /** Shows a message (one a reply answers, or a pinned one), reading older history until it is here. */
   async function jump(id: string) {
-    // The press that asked for it says stayHere too, once it is through.
-    await null;
-    search.current.over = true;
+    // An earlier jump's scroll stops here. Its last frame is still to come, and would count as the person's; the press
+    // that asked for this one says stayHere too, once it is through.
+    if (scroller.current) scrollTo(scroller.current, scroller.current.scrollTop);
+    await new Promise(requestAnimationFrame);
+    stayHere();
     const mine = (jumping.current = {});
     if (scroller.current) put.current = scroller.current.scrollTop;
     const el = await reach((rows) => rows.find((row) => row.dataset.id === id), () => jumping.current !== mine);
