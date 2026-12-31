@@ -1,4 +1,5 @@
-import { forget } from "alto-ui/kept";
+import { alto } from "@alto-os/sdk";
+import { forget, noRoom } from "alto-ui/kept";
 import { bytesOf, own } from "./changes";
 import { id } from "./repository";
 import { branch, path, setIsFile, setPath } from "./state";
@@ -32,6 +33,9 @@ export const keptNew = (on: string, dir: string) => own.kept<KeptNew>(newKey(on,
 export const keepNew = (on: string, dir: string, file?: KeptNew) => own.keep(newKey(on, dir), file);
 /** Drops all of these of the repository `repo`, whoever's: the person deleted it. */
 export const forgetEdits = (repo: string) => forget((key) => key.endsWith(` ${editKeyOf(repo)}`) || key.includes(` ${newKeysOf(repo)}`));
+/** Whether one of these is only in this page, as the browser has no room for it. Alto doesn't start the page again by itself meanwhile. */
+export const onlyHere = () => noRoom((key) => / codestorage:(edit|new):/.test(key));
+alto.onRestart(() => (onlyHere() ? false : undefined));
 /** Goes to the file last typed in, unless they have gone to another one. An edit of a file that isn't there now waits for it. */
 export async function reopen(): Promise<boolean> {
   const at = path;

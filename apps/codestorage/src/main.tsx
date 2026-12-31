@@ -25,13 +25,14 @@ import { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { channel, deleteRepo, getMeta, loadFiles } from "./store";
 import { Boundary } from "alto-ui/boundary";
+import { onNoRoom } from "alto-ui/kept";
 import { named } from "alto-ui/named";
 import { movedUnder, saveStaged, slot, togetherSoon } from "./changes";
 import { CommitBar } from "./commit-bar";
 import { head } from "./committed";
 import { Header, Notice, Someones } from "./header";
 import { UploadAsk } from "./import-export";
-import { forgetEdits } from "./kept-edits";
+import { forgetEdits, onlyHere } from "./kept-edits";
 import { setScroller, showAgain } from "./navigation";
 import { Broken, render } from "./render";
 import { nameFile } from "./repo-name";
@@ -42,6 +43,7 @@ import { NOTE } from "./ui";
 
 function Forge() {
   const v = useSyncExternalStore(subscribe, () => shown);
+  const full = useSyncExternalStore(onNoRoom, onlyHere);
   return (
     <div className="flex h-dvh flex-col text-body">
       <Boundary of={v}>
@@ -61,6 +63,10 @@ function Forge() {
           <Opening failed={v.openFailed} />
         )}
       </main>
+      {/* Under the page, so what they type in doesn't move. */}
+      <div role="status" className="shrink-0 bg-sidebar">
+        {full && <p className="border-t px-gutter py-2.5 text-center">This browser has no room left: your last edits stay only while this page is open. Press Done to keep them with your changes.</p>}
+      </div>
       {v.bar && (
         <Boundary key={v.bar.n}>
           <CommitBar items={v.bar.items} />
