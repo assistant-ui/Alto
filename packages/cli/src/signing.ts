@@ -45,7 +45,8 @@ export type Signature = SignedWords | LegacySignature;
 /**
  * What a step asks, as the page and the CLI both read it, for an answer's `asked`: an ask's question, a review's look, an
  * approval's summary and, when it has one, its detail on the lines after (a tool approval's input), a choice's prompt
- * with each option (`<id>: <label>`, a line each).
+ * with each option (`<id>: <label>`, a line each), and for any other step on a person, a newer kind too, its title. The CLI
+ * shows a step by this (text.ts stepText), so what the owner's words are about is what they signed.
  */
 export function askedOf(step: { type: string; data: Record<string, unknown> }): string {
   const d = step.data;
@@ -53,7 +54,7 @@ export function askedOf(step: { type: string; data: Record<string, unknown> }): 
   if (step.type === "user.approve") return s(d.detail) ? `${s(d.summary)}\n${s(d.detail)}` : s(d.summary);
   if (step.type === "user.review") return s(d.look);
   if (step.type === "user.choose") return [s(d.prompt), ...((Array.isArray(d.options) ? d.options : []) as { id?: unknown; label?: unknown }[]).map((o) => `${s(o.id)}: ${s(o.label)}`)].join("\n");
-  return s(d.question);
+  return step.type.startsWith("user.") && step.type !== "user.ask" ? s(d.title) : s(d.question);
 }
 
 /** The key's algorithm, for generateKey and importKey: ES384, the one @statewire/signature accepts. */

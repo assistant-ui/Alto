@@ -1,6 +1,7 @@
 /** How the CLI prints an inbox: one line per task, a task with its steps, an event as one short sentence. */
 // ".ts", as in every file here: tsc writes ".js" (tsconfig rewriteRelativeImportExtensions).
 import { cmd } from "./edition.ts";
+import { askedOf } from "./signing.ts";
 import { when } from "./when.ts";
 import { clipPasted, mended } from "./pasted.ts";
 import { type Agent, type DocumentResponse, type BoardEvent, type By, type LogEntry, type Message, type MessageMode, type Step } from "./protocol.ts";
@@ -47,11 +48,8 @@ export const stepText = (step: Pick<Step, "data" | "type">): string => {
   if (step.type === "user.choose" && typeof data.prompt === "string") return `${data.prompt} [${((data.options as { label: string; recommended?: true }[] | undefined) ?? []).map((o) => `${o.label}${recommendedMark(o)}`).join(" | ")}]`;
   // An approval: what happens on Approve.
   if (step.type === "user.approve" && typeof data.summary === "string") return data.summary;
-  // A person's step reads as what an answer on it is signed for (signing.ts askedOf, AUI-465), never another field.
-  if (step.type === "user.ask") return typeof data.question === "string" && data.question ? data.question : step.type;
-  if (step.type === "user.review") return typeof data.look === "string" && data.look ? data.look : step.type;
-  // A card, and any newer kind of step on a person: its few words are its title.
-  if (step.type.startsWith("user.")) return typeof data.title === "string" && data.title ? data.title : step.type;
+  // Any other step on a person, a newer kind too, is shown as what the person's words about it are signed for.
+  if (step.type.startsWith("user.")) return askedOf({ type: step.type, data }) || step.type;
   for (const field of ["question", "brief", "what"]) if (typeof data[field] === "string" && data[field]) return data[field] as string;
   return step.type;
 };
