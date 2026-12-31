@@ -295,9 +295,13 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
     stayHere();
     const mine = (jumping.current = {});
     if (scroller.current) put.current = scroller.current.scrollTop;
-    const el = await reach((rows) => rows.find((row) => row.dataset.id === id), () => jumping.current !== mine);
-    // Drawn while the list scrolls there, what is still being read (for an earlier jump, or as they scrolled up) would stop it halfway.
-    await reading.current;
+    let el: HTMLElement | undefined;
+    do {
+      el = await reach((rows) => rows.find((row) => row.dataset.id === id), () => jumping.current !== mine);
+      // Drawn while the list scrolls there, what is still being read (for an earlier jump, or as they scrolled up) would stop it halfway.
+      await reading.current;
+      // What was here may have been dropped meanwhile (a break): then it is looked for again.
+    } while (el && !el.isConnected);
     if (!el || jumping.current !== mine) return;
     jumping.current = undefined;
     // The connection may have broken again while it was read.
