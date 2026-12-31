@@ -143,7 +143,7 @@ function exportBounds(doc: Doc, ids: readonly string[], measure: MeasureText): R
 }
 
 /** A standalone SVG of the nodes (with their contents), cropped to what they paint. */
-export function exportSvg(doc: Doc, ids: readonly string[], measure: MeasureText = (n) => estimateTextWidth(n.content, n.fontSize)): string | undefined {
+export function exportSvg(doc: Doc, ids: readonly string[], measure: MeasureText = estimateTextWidth): string | undefined {
   const bounds = exportBounds(doc, ids, measure);
   if (!bounds) return undefined;
   // In the canvas's paint order, bottom first, whatever order they were selected in.

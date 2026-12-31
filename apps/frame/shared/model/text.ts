@@ -30,17 +30,21 @@ export function textHeight(content: string, fontSize: number): number {
 const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff01-\uff60]/g;
 
 /**
- * Rough width without a DOM (0.55 em per character, twice that for a wide one). The canvas replaces it
+ * Rough width without a DOM: 0.55 em per character, 0.7 for a capital or in a mono font, twice that for a wide one. The canvas replaces it
  * with a real measurement; this keeps the model usable on its own.
  */
-export function estimateTextWidth(content: string, fontSize: number): number {
-  return Math.max(...textLines(content).map((line) => line.replace(WIDE, "xx").length)) * fontSize * 0.55;
+export function estimateTextWidth({ content, fontFamily, fontSize }: Pick<TextNode, "content" | "fontFamily" | "fontSize">): number {
+  const em = (line: string) => {
+    const { length } = line.replace(WIDE, "xx");
+    return fontFamily === "mono" ? length * 0.7 : length * 0.55 + (line.match(/\p{Lu}/gu)?.length ?? 0) * 0.15;
+  };
+  return Math.max(...textLines(content).map(em)) * fontSize;
 }
 
 /**
  * `ops` with room for the words where a set gives a text other ones, or another size, and no width or height: an agent
- * has no browser to measure them in, and auto layout places the next layer by the box. Scale the width with the font
- * for the same words, but in a box less than half as wide as they are. Otherwise only widen it, as it may leave room on purpose.
+ * has no browser to measure them in, and auto layout places the next layer by the box. The box keeps its width as long as
+ * the words' estimated width fits in it, and gets that estimate otherwise. It never gets narrower.
  * Size each text once a batch, as a long text takes long to measure.
  */
 export function withTextBoxes<T extends Op>(nodes: Readonly<Record<string, SceneNode>>, ops: readonly T[]): T[] {
@@ -76,17 +80,8 @@ export function withTextBoxes<T extends Op>(nodes: Readonly<Record<string, Scene
   const sized = [...ops];
   for (const { node, widthFrom: was, heightFrom, at } of texts.values()) {
     if (sameText(node, was) && sameText(node, heightFrom)) continue;
-    const [high, wide] = [textHeight(node.content, node.fontSize), estimateTextWidth(node.content, node.fontSize)];
-    const before = estimateTextWidth(was.content, was.fontSize);
-    const fits = before > 0 && was.width >= before / 2;
-    let width: number;
-    if (fits && node.content === was.content) {
-      // Keep fractional pixels for the return trip. Rounding error at the limit must still leave the box in range.
-      width = Math.max(wide / 2, (was.width * node.fontSize) / was.fontSize);
-    } else {
-      const needed = fits ? Math.min(wide, (was.width * wide) / before) : wide;
-      width = Math.max(was.width, Math.ceil(needed));
-    }
+    const [high, wide] = [textHeight(node.content, node.fontSize), estimateTextWidth(node)];
+    const width = Math.max(was.width, Math.ceil(wide));
     const height = Math.max(high, heightFrom.height + high - textHeight(heightFrom.content, heightFrom.fontSize));
     // From where its lines are aligned, so they stay where they were.
     const x = node.x - (width - was.width) * { left: 0, center: 0.5, right: 1 }[node.align];
