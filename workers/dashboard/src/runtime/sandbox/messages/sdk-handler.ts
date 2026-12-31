@@ -270,8 +270,8 @@ export async function cloudRequest(
       const { own, missing } = await loadOwnFiles(current);
       // One of the person's own hosts may be off for long: its files are left out. Without the cloud's it is no list.
       if (missing.includes(CLOUD)) throw filesUnread();
-      if (msg.type === "alto:files-list") return { files: await give(own, listOwn(own, typeof msg.folder === "string" ? msg.folder : undefined), asks?.frame) } satisfies Reply<"alto:files-list">;
-      return { files: await give(own, recentOwn(own, msg.limit), asks?.frame) } satisfies Reply<"alto:files-recent">;
+      if (msg.type === "alto:files-list") return { files: give(own, listOwn(own, typeof msg.folder === "string" ? msg.folder : undefined), asks?.frame) } satisfies Reply<"alto:files-list">;
+      return { files: give(own, recentOwn(own, msg.limit), asks?.frame) } satisfies Reply<"alto:files-recent">;
     }
     case "alto:files-open-address": {
       // alto.files.open(address): one of those, in its tab.
