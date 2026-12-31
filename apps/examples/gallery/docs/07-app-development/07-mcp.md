@@ -63,6 +63,7 @@ export function useArrivalTools(state, commands, events) {
           type: "object",
           properties: { id: { type: "string" } },
           required: ["id"],
+          additionalProperties: false,
         },
         annotations: { idempotentHint: true },
         execute: ({ id }, { caller }) => commands.as(caller).add(id),

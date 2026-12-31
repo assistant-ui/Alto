@@ -8,6 +8,9 @@ type Desk = { page: string; doc: Design; revision: number; selected?: string; wr
 type Action = { type: "artboard"; name: string; width?: number; height?: number; jsx?: string }
   | { type: "append"; id: string; jsx: string } | { type: "duplicate"; ids: string[] } | Op;
 
+/** What an action of these types takes: any other name in it is refused. The rest are the page's own changes, which are checked as they are made. */
+const TAKES: Record<string, string[]> = { artboard: ["type", "name", "width", "height", "jsx"], append: ["type", "id", "jsx"], duplicate: ["type", "ids"] };
+
 const summary = (doc: unknown) => JSON.stringify(doc, (k, v) => k === "assets" ? Object.keys(v) : v);
 /** The most characters of the page's summary that go with a message. */
 const SHOWN = 160_000;
@@ -42,7 +45,10 @@ export class DesignAssistant extends Assistant {
             if (!Array.isArray(actions) || !actions.length || actions.length > 100) throw new Error("Send 1 to 100 actions.");
             let next = doc;
             const ops: Op[] = [];
-            for (const action of actions) {
+            for (const [i, action] of actions.entries()) {
+              const takes = TAKES[action.type];
+              const unknown = takes && Object.keys(action).find((name) => !takes.includes(name));
+              if (unknown) throw new Error(`unknown argument "actions[${i}].${unknown}" (${action.type} takes ${takes.join(", ")}); nothing was done`);
               let edits: Op[];
               const { nodes, fonts, tokens } = (action.type === "artboard" || action.type === "append") && action.jsx ? parseSource(action.jsx, next) : { nodes: [], tokens: {}, fonts: [] };
               const assets = nodes.length ? await prepare(next, nodes, tokens, (url) => importPicture(url)) : [];
