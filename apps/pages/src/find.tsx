@@ -108,16 +108,20 @@ const same = <T,>(a: T[], b: T[], like = (x: T, y: T) => x === y) => a.length ==
 
 /** By a sign or a line's end, with or without a space between: where an item or a sentence is cut. */
 const BY_SIGN = /(?<=(?:^|[\p{P}\p{S}])\s*)|(?=\s*(?:$|[\p{P}\p{S}]))/muy;
+/** Between two letters: in a word, or anywhere in a script without spaces. */
+const IN_WORD = /(?<=[\p{L}\p{N}\p{M}])(?=[\p{L}\p{N}\p{M}])/uy;
 
 /** Where a match starts once `long` characters are taken out of its block, as late as at `last`. Undefined when it went with them. */
 function afterCut({ text, start, end }: Occurrence, last: number, long: number) {
-  const bySign = (at: number) => ((BY_SIGN.lastIndex = at), BY_SIGN.test(text) ? 1 : 0);
+  const is = (where: RegExp, at: number) => ((where.lastIndex = at), where.test(text));
+  // A cut hardly ends inside the match when another leaves it whole, nor inside a word.
+  const likely = (at: number) => (at > start && at < end ? -9 : is(IN_WORD, at) ? -2 : is(BY_SIGN, at) ? 1 : 0);
   // "red apple, green apple." is "red apple." without ", green apple" and without "apple, green ": of the cuts that
-  // leave the same text it is the one with most ends by a sign, or the last of these.
-  let [from, most] = [last, -1];
+  // leave the same text it is the one with the likeliest ends, or the last of these.
+  let [from, most] = [last, -Infinity];
   for (let at = last; at === last || (at >= 0 && text[at] === text[at + long]); at--) {
-    const signs = bySign(at) + bySign(at + long);
-    if (signs > most) [from, most] = [at, signs];
+    const ends = likely(at) + likely(at + long);
+    if (ends > most) [from, most] = [at, ends];
   }
   return end <= from ? start : start >= from + long ? start - long : undefined;
 }
