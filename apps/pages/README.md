@@ -233,6 +233,7 @@ with them too. A block left with no words gives its id to the first block that t
 holds no words and no block puts nothing in, and what is selected stays. A picture in rich text
 goes in, as a block, where its bytes are in the text itself (a `data:` address in base64 of a PNG, JPEG, GIF or WebP).
 Pages takes no other picture into its files, and says how many were left out.
+Words in `<del>`, `<s>` or `<strike>` are struck. A list whose items all start with a checkbox is to-dos, with their ticks.
 
 Several lines, or a block such as a picture, a table or a heading, pasted in the middle of a block's words give the
 words after them another id. A comment on those words stays with the words before the place, and its own are no longer
