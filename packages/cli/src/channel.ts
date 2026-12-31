@@ -159,7 +159,7 @@ function relayOf(options: { identity: () => Identity | undefined; lastTask: () =
     const state = identity.session ? sessionState(identity.session) : undefined;
     return state?.runs?.[identity.session!]?.[0]?.key ?? options.lastTask();
   };
-  const close = (p: Pending, reason: string) => p.board.client.op(p.key, [{ op: "step.close", step: p.step, reason }]).catch(() => {});
+  const close = (p: Pending, reason: string, kind?: "no_longer_actionable") => p.board.client.op(p.key, [{ op: "step.close", step: p.step, ...(kind && { kind }), reason }]).catch(() => {});
   return {
     pending,
     async request(params: PermissionRequest): Promise<void> {
@@ -223,8 +223,9 @@ function relayOf(options: { identity: () => Identity | undefined; lastTask: () =
       }
       return ours;
     },
-    async end(): Promise<void> {
-      await Promise.all([...pending.values()].map((p) => close(p, "The Claude Code session ended before an answer.")));
+    async end(reason: string): Promise<void> {
+      // Unanswered: the inbox takes no other end of one from an agent.
+      await Promise.all([...pending.values()].map((p) => close(p, reason, "no_longer_actionable")));
       pending.clear();
     },
   };
@@ -339,10 +340,14 @@ export function channelServer(options: { version: string; send: (message: Out) =
       open: true,
       identity: identityOf(envSession(env), env),
       updated: async (wants, signal) => {
-        needed = wants ?? CLI_CONTRACT + 1;
-        if (options.takeOver && Number(env.INBOX_CHANNEL_CONTRACT ?? 0) < needed) {
+        const wanted = wants ?? CLI_CONTRACT + 1;
+        if (options.takeOver && Number(env.INBOX_CHANNEL_CONTRACT ?? 0) < wanted) {
           startUpdate({ force: true });
-          if ((await waitForUpdate(needed, signal)) || signal.aborted) return !signal.aborted;
+          if (await waitForUpdate(wanted, signal)) {
+            needed = wanted;
+            return true;
+          }
+          if (signal.aborted) return false;
         }
         await queue;
         for (const { timer, say } of late.splice(0)) clearTimeout(timer), say("Then restart this session.");
@@ -356,7 +361,7 @@ export function channelServer(options: { version: string; send: (message: Out) =
         // What it holds goes out first: the new one reads on from the place the stream kept.
         controller.abort();
         gate.end();
-        await relay.end();
+        await relay.end("The channel restarted: answer in the terminal.");
         options.takeOver!(needed);
       },
       (error: unknown) => {
@@ -416,7 +421,7 @@ export function channelServer(options: { version: string; send: (message: Out) =
       await followed;
       // What it holds goes out before it ends, as every line the stream handed it does.
       gate.end();
-      await relay.end();
+      await relay.end("The Claude Code session ended before an answer.");
     },
   };
 }
