@@ -250,7 +250,7 @@ export function namedScreen(type: unknown, action: unknown = "view"): NamedScree
 }
 
 export function screenPathError(path: string): string | undefined {
-  if (path.startsWith("/__alto/")) return "/__alto/ is reserved for Alto.";
+  if (path === "/__alto" || path.startsWith("/__alto/")) return "/__alto is reserved for Alto.";
   if (path.length > 256) return "A screen path can have at most 256 characters.";
   if (!EMBEDDABLE_PATH.test(path)) return "A screen path must start with a single / and contain no whitespace, ? or #.";
   // A dot segment (including %2e) or backslash can route to a different, even reserved, page.

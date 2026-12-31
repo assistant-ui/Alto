@@ -224,7 +224,7 @@ export async function stageApp(src: string | URL | ArrayBuffer | Uint8Array, opt
 export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embed {
   let live: LiveOptions = options;
   const { path } = options;
-  if (path !== undefined && (typeof path !== "string" || path === "/__alto" || screenPathError(path))) {
+  if (path !== undefined && (typeof path !== "string" || screenPathError(path))) {
     throw new TypeError('Set path to a page in the app, e.g. "/reply.html".');
   }
   let spendLimit = pageSpendLimit(options.spendLimit);

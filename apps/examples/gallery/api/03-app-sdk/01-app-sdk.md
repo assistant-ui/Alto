@@ -120,7 +120,7 @@ import type { message } from "./schemas.ts";
 alto.onData<z.infer<typeof message>>(data => showDraft(data));
 ```
 
-Apps without the plugin can write `alto.screens` by hand as an array of `{ path, title, type, action, calls? }` or `{ path, title, input, output?, calls? }` entries, with a URL path for the page and bundled JSON file paths for the schemas.
+Apps without the plugin can write `alto.screens` by hand as an array of `{ path, title, type, action, calls? }` or `{ path, title, input, output?, calls? }` entries, with a URL path for the page and bundled JSON file paths for the schemas. Alto ignores screens at the reserved path `/__alto` or anywhere under it.
 
 <!-- app-screens -->
 
