@@ -912,8 +912,8 @@ export class Editor {
     // With nothing in it but that line, nothing came of the paste.
     const none = line && ready.blocks.length === this.blocks.length + 1 && ready.blocks.some((b) => b.id === line && b.kind === "text" && !b.text);
     const drawn = $drawn();
-    const read = $rows();
-    if (drawn.length !== read.length || drawn.some((key, i) => key !== read[i]!.key)) this.#opts.onProblem(new Error("That can't be put there, so the page is as it was. Put it on a line of its own."));
+    const read = [...ready.ids.keys()];
+    if (drawn.length !== read.length || drawn.some((key, i) => key !== read[i])) this.#opts.onProblem(new Error("That can't be put there, so the page is as it was. Put it on a line of its own."));
     else if (!none && this.#keeps(ready.blocks)) return void (line && this.choose([]), (this.#ready = ready));
     $addUpdateTag(REMOTE);
     this.#build(this.blocks);
