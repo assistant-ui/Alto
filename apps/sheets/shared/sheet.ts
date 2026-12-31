@@ -1833,16 +1833,19 @@ const MAX_CRITERION = 255;
 /**
  * The cells a criterion picks, as SUMIF and COUNTIF read it: a value (5, "done", TRUE) picks the cells equal to it, and
  * one in text may start with = <> < > <= or >= (">10", "<>done"). A number picks numbers; text picks text, case aside,
- * with * for any characters and ? for one (~* and ~? for themselves); "" picks empty cells, and "<>" the others.
+ * with * for any characters and ? for one (~* and ~? for themselves); "" picks empty cells, and "<>" the others. Text
+ * that reads as a number, as "00712", picks that number and the cells with the same text.
  */
 function criterion(want: Exclude<Value, SheetError>, run: Run): ((v: Value) => boolean) | SheetError {
   let op = "=";
   let operand: Exclude<Value, SheetError> = want ?? 0;
+  let written: string | undefined;
   if (typeof want === "string") {
     const length = characters(want);
     if (length > MAX_CRITERION) return new SheetError("#VALUE!", `A criterion has at most ${MAX_CRITERION} characters; this one has ${length}.`);
     const m = /^(<=|>=|<>|=|<|>)?([\s\S]*)$/.exec(want)!;
     op = m[1] ?? "=";
+    if (op === "=" || op === "<>") written = caseKey(m[2]!);
     const word = m[2]!.trim().toUpperCase();
     operand = m[2] === "" ? "" : (parseNumber(m[2]!) ?? (word === "TRUE" ? true : word === "FALSE" ? false : m[2]!));
   }
@@ -1850,7 +1853,7 @@ function criterion(want: Exclude<Value, SheetError>, run: Run): ((v: Value) => b
   if (typeof operand === "number" || typeof operand === "boolean") {
     const kind = typeof operand;
     const n = Number(operand);
-    return (v) => (typeof v === kind ? holds(difference(Number(v), n)) : op === "<>");
+    return (v) => (typeof v === kind ? holds(difference(Number(v), n)) : typeof v === "string" && folded(v, run).key === written ? op === "=" : op === "<>");
   }
   if (op === "=" || op === "<>") {
     const text = caseKey(operand);
