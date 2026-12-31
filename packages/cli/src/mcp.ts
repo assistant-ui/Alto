@@ -18,20 +18,20 @@ type Request = { jsonrpc: "2.0"; id?: number | string; method: string; params?: 
 const TOOLS = [
   {
     name: "events",
-    description: "What the board has told this agent since it last asked: tasks handed to it, outcomes on its tasks, asks of its owner, what its owner wrote in their session. The plugin's hooks or stream bring these by themselves; call it to look sooner. `wait_s` waits for the first event (up to 100 seconds).",
+    description: "What the inbox has told this agent since it last asked: tasks handed to it, outcomes on its tasks, asks of its owner, what its owner wrote in their session. The plugin's hooks or stream bring these by themselves; call it to look sooner. `wait_s` waits for the first event (up to 100 seconds).",
     inputSchema: {
       type: "object",
       properties: {
-        since: { type: "integer", minimum: 0, description: "Read from this seq instead of where this agent last read (one board only)." },
+        since: { type: "integer", minimum: 0, description: "Read from this seq instead of where this agent last read (one inbox only)." },
         wait_s: { type: "integer", minimum: 0, maximum: 100, description: "How long to wait for an event when there is none. Default 0." },
-        board: { type: "string", description: "A board's prefix. Default: every attached board." },
+        board: { type: "string", description: "An inbox's prefix. Default: every attached inbox." },
       },
     },
   },
   {
     name: "tasks",
-    description: "The open tasks of the attached boards: In progress and Final review (the owner's), and the Backlog.",
-    inputSchema: { type: "object", properties: { board: { type: "string", description: "A board's prefix. Default: every attached board." }, everyone: { type: "boolean", description: "On a shared board, everyone's tasks In progress." } } },
+    description: "The open tasks of the attached inboxes: In progress and Final review (the owner's), and the Backlog.",
+    inputSchema: { type: "object", properties: { board: { type: "string", description: "An inbox's prefix. Default: every attached inbox." }, everyone: { type: "boolean", description: "In a shared inbox, everyone's tasks In progress." } } },
   },
 ];
 
@@ -67,7 +67,7 @@ export async function callTool(name: string, args: Record<string, any>, boards?:
     triage = identity.agent ? triageClient(identity) : undefined;
   }
   const chosen = pick(boards, args.board);
-  if (!chosen.length) return boards.length ? `No attached board has the prefix ${String(args.board)}.` : `No board is attached. In a shell: ${cmd("attach <url>")}`;
+  if (!chosen.length) return boards.length ? `No attached inbox has the prefix ${String(args.board)}.` : `No inbox is attached. In a shell: ${cmd("attach <url>")}`;
   if (name === "events") {
     if (chosen.every((b) => !b.client.identity.agent)) throw new Error(NO_AGENT);
     const since = typeof args.since === "number" ? args.since : undefined;

@@ -54,69 +54,69 @@ import { normalCode, sha256 } from "./signing.ts";
 const VERSION: string = CLI_VERSION;
 
 
-export const HELP = `board: read and write a board, follow its events, register this session on it.
+export const HELP = `board: read and write an inbox, follow its events, register this session on it.
 
-Sign-in and boards
+Sign-in and inboxes
   board login [<url>] | logout [<url>] | whoami [<url>]  [--board <PREFIX>]
-                                   Sign in with a board's host (the URL names it). Without one, every sign-in kept
-                                   here: each attached board's host, and each other host or app (on a personal host)
-                                   signed in here; login then only those with no sign-in yet. --board: that board's
+                                   Sign in with an inbox's host (the URL names it). Without one, every sign-in kept
+                                   here: each attached inbox's host, and each other host or app (on a personal host)
+                                   signed in here; login then only those with no sign-in yet. --board: that inbox's
                                    host alone. whoami: who you are on each.
   board attach <url> [--name <name> --prefix <PREFIX>] [--routing-template personal|assistant-ui] [--pair <code>]
-                                   Attach a board (the URL is in its "Connect an agent" dialog), or by its file's
+                                   Attach an inbox (the URL is in its "Connect an agent" dialog), or by its file's
                                    address in Alto (https://<host>/<handle>/<folders>/<name>), or its page's URL
-                                   from the address bar (https://<host>/a/<app>/<id>). A new board is set up
+                                   from the address bar (https://<host>/a/<app>/<id>). A new inbox is set up
                                    with --name and --prefix. Signs you in first when needed. Your own workspace (its
                                    sessions) comes too, where the host lists one and none is attached here.
                                    --pair <code>: finds the device that showed it, as board pair does (the Connect
                                    dialog puts its own device's code here).
-  board boards [--json]            The boards attached here, by prefix and name (--json: each one's URL too, the
-                                   board's own, which a rename or a move of its file doesn't change).
+  board boards [--json]             The inboxes attached here, by prefix and name (--json: each one's URL too, the
+                                   inbox's own, which a rename or a move of its file doesn't change).
   board detach <PREFIX>
   board pair <code> [--name <name>]
-                                   Finds one of your devices by the code its Board page shows (the menu, This device)
+                                   Finds one of your devices by the code its Inbox page shows (the menu, This device)
                                    and prints the command that pairs it with this machine: sudo <node>
                                    <harness-launcher's bin.js> run pair <code> --key <key> --name <name>, by absolute
                                    paths, which you run yourself.
                                    From then on your words reach your agent as yours only when a device paired here
-                                   signed them; any other message the board says is yours is marked unverified. The
-                                   key comes from your boards and is shown only when it hashes to the code.
+                                   signed them; any other message the inbox says is yours is marked unverified. The
+                                   key comes from your inboxes and is shown only when it hashes to the code.
   board devices [remove <code>] [--json]
                                    The devices paired here (harness-launcher's /etc/harness-launcher/paired-keys.json,
                                    or harnessd's /etc/harnessd/paired-keys.json while that isn't there), each with its
                                    code; remove: prints the command, with sudo, that unpairs one no longer trusted
                                    from the list it is on.
-  (The board's own commands below: its setup, name, members, routing rule and lanes.)
+  (The inbox's own commands below: its setup, name, members, routing rule and lanes.)
 
-Read (and the board's own commands below: its tasks, a task, its log, presence, Bosun's alerts)
+Read (and the inbox's own commands below: its tasks, a task, its log, presence, Bosun's alerts)
   board thread <KEY> [--board <PREFIX>] [--json]
-                                   A task's conversation (TRIAGE: the board's Triage), each message with its id, author,
+                                   A task's conversation (TRIAGE: the inbox's Triage), each message with its id, author,
                                    time, whole text and files (their ids, for board attachment get). Your owner's words
                                    are checked here against the devices paired here: one no paired device signed says
                                    it is unverified.
   board triage [--board <PREFIX>] [--json]
-                                   The messages still in every attached board's Triage, oldest first: board, id, time,
-                                   author, first line. A board that can't be read says why; the others still list.
+                                   The messages still in every attached inbox's Triage, oldest first: inbox, id, time,
+                                   author, first line. An inbox that can't be read says why; the others still list.
                                    board thread TRIAGE --board <PREFIX> has a message whole.
   board workspace [attach [<url>] | detach | link <PREFIX> | unlink <PREFIX>] [--json]
-                                   Your workspace: one file that links the boards you work across and holds your
-                                   sessions. attach: it and every board it links, in one step (each board signs in as
+                                   Your workspace: one file that links the inboxes you work across and holds your
+                                   sessions. attach: it and every inbox it links, in one step (each inbox signs in as
                                    board attach does; without a URL, the workspace attached here). link: an attached
-                                   board into it; unlink: out of it (its tasks stay where they are). Alone: its boards,
+                                   inbox into it; unlink: out of it (its tasks stay where they are). Alone: its inboxes,
                                    and which are attached here.
   board dates [list] [--json] | set <name> <YYYY-MM-DD> [--why <text>] | remove <name>
                                    Named dates (in your workspace): a day named once ("Back from the trip") that snoozes and
                                    time waits follow: board snooze <KEY> --until '<name>' (or @<name>; step add|edit
                                    --until too). set: a new one, or one moved: every open snooze or wait that follows it
-                                   on your boards moves with it, and each task's agent is asked to check it still holds.
+                                   in your inboxes moves with it, and each task's agent is asked to check it still holds.
                                    --why: what it is ("an estimate: not booked yet"). remove: what followed it
                                    keeps its time as a plain date.
   board session [show [<id> | --session <id>] | list] [--json]
                                    Your sessions (in your workspace): each a stretch of focused thinking with its own
-                                   thread and the tasks it holds from any board. Several can be open at once, a tab of
+                                   thread and the tasks it holds from any inbox. Several can be open at once, a tab of
                                    your owner's page each. Its owner's messages there stay there: answer them there, and
                                    never move them (board place refuses). One that asks for work:
-                                   board add '<title>' --message <its id> --session <id> files the task (the board's add
+                                   board add '<title>' --message <its id> --session <id> files the task (the inbox's add
                                    flags as ever), its description opening with their words quoted, when, and a link
                                    back; the session shows your reply under the message, "started <task>", its status
                                    live, and the task joins the session.
@@ -136,33 +136,33 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    saved as "file", with its ending where it is one of those, a text's or a document's.
                                    Never overwrites without --force. --temp: into a new temporary folder, no name kept:
                                    "file" and that ending. Without --board it looks in your workspace (its session
-                                   thread's files) first, then on boards attached here, then on other boards your
-                                   workspace links. --board <PREFIX> asks one board. --board TRIAGE asks only
+                                   thread's files) first, then in inboxes attached here, then in other inboxes your
+                                   workspace links. --board <PREFIX> asks one inbox. --board TRIAGE asks only
                                    your workspace.
 
-Write (and the board's own commands below: file, claim, start and finish a task; its steps, phase, ending and fields)
+Write (and the inbox's own commands below: file, claim, start and finish a task; its steps, phase, ending and fields)
   board redact <message id> --text-file <path>|- --board <PREFIX>|TRIAGE
                                        A secret pasted into a message by mistake (a token, a sign-in code), taken out
-                                       of every copy the board keeps (the workspace's, for a session's message): it
+                                       of every copy the inbox keeps (the workspace's, for a session's message): it
                                        reads [redacted] there, in its earlier versions, in replies quoting it, on the
                                        lane and in the logs. The secret comes from the file, or stdin (-), never the
                                        command line, and is never printed. The message stays, marked; its task's log
-                                       says a secret went. The board's owner, or their own agent. Never undone.
+                                       says a secret went. The inbox's owner, or their own agent. Never undone.
   board place <message id> <KEY> [--board <PREFIX>]
                                        Move a message (with what answers it) into a task's conversation. Its id, author,
                                        time and files go along; "Moved to …" stays where it was. A task of another
-                                       attached board takes your owner's own message with copies of its files; answers to
-                                       it stay. On a board others are on too, a voice note goes as its words only: its
+                                       attached inbox takes your owner's own message with copies of its files; answers to
+                                       it stay. In an inbox others are on too, a voice note goes as its words only: its
                                        recording stays here, on the "Moved to …" line. For new work, board add first.
                                        A message of a session isn't placed: it stays there (board add --message cites it).
-  board move <KEY> --to <PREFIX>       Move a task to another attached board, whole: there it has its steps (each with
+  board move <KEY> --to <PREFIX>       Move a task to another attached inbox, whole: there it has its steps (each with
                                        its age and runs), its log, its conversation (with copies of its files) and its
                                        project; here it is gone, and its key points to the new one (a read or a write of
-                                       it says where it went). To a board others are on, a voice note goes as its words
+                                       it says where it went). To an inbox others are on, a voice note goes as its words
                                        only; its recording stays here. A step whose PR merged or closed already (read
                                        with gh) arrives closed. The owner's own agent moves the owner's own task for them
-                                       when they own both boards (unless they turned "My agent can change settings for
-                                       me" off in Settings). Any other agent asks its person once ("Move to <board>?"),
+                                       when they own both inboxes (unless they turned "My agent can change settings for
+                                       me" off in Settings). Any other agent asks its person once ("Move to <inbox>?"),
                                        and their Move on the task's page does it. Refused while a step's run is live, or
                                        for an approval the host holds. The same command again finishes a stopped move
                                        and makes nothing twice.
@@ -170,17 +170,17 @@ Write (and the board's own commands below: file, claim, start and finish a task;
                                        Several at once (at most 30): any other agent asks its person once, one ask
                                        naming them all, whose Move all moves each; a person (or the owner's own agent, as
                                        above) moves each now, and one that fails is reported while the rest still move.
-                                       (Into a phase, board move <KEY> backlog|…, is the board's own command.)
+                                       (Into a phase, board move <KEY> backlog|…, is the inbox's own command.)
 
 Events
   board stream [--from <seq>|now] [--board <PREFIX>] [--json] [--for <time>]
-                                   Follow events: one JSON array per line, nothing else. The board plugin's monitor runs
+                                   Follow events: one JSON array per line, nothing else. The inbox plugin's monitor runs
                                    it for the whole session and keeps its place: an agent never starts one itself, but
-                                   as board connect says. With the alto plugin every session's monitor follows the board from the session's start. --for 29m (or 90s, 1h): it ends after that long, before a
+                                   as board connect says. With the alto plugin every session's monitor follows the inbox from the session's start. --for 29m (or 90s, 1h): it ends after that long, before a
                                    watch's limit (Claude Code's Monitor: 30 minutes), and on any other exit too, with a
                                    last line {"kind":"paused"} that says where it stopped and the command that goes on
                                    from there (next). Without --board, --from or --json it follows what is attached here
-                                   as that changes: a board or your workspace attached later too, and with none yet
+                                   as that changes: an inbox or your workspace attached later too, and with none yet
                                    it waits for one. --json: for a program that keeps its own position: each event
                                    whole on its own line, from --from (else the head); no position saved, no heartbeat;
                                    with --for it ends at its time too, without the paused line.
@@ -190,32 +190,32 @@ Events
                                    picked (mode: listen, suggest or build; its text starts with what that asks).
                                    With your workspace attached (and no --board or --from), your sessions' messages come
                                    too. --board TRIAGE: your workspace's lane alone (with --from, a seq of it).
-                                   A board it can't reach (refused, full, signed out, down) is tried again until it
+                                   An inbox it can't reach (refused, full, signed out, down) is tried again until it
                                    answers, the others followed meanwhile; after 5 minutes a line says so ({"kind":
                                    "down"}, with why), and another when it is back ({"kind": "back"}). Not with --json.
                                    As the plugin's monitor (no --board, --from or --json): with BOARD_MONITOR=off it ends
                                    at once, and with INBOX_CHANNEL=on (board agent --channels) it waits quietly for the
-                                   session, which hears the board through the channel. board monitor: the same.
-                                   With BOARD_HEARS=off it is a copy: the same rows, and the board never counts it as
+                                   session, which hears the inbox through the channel. board monitor: the same.
+                                   With BOARD_HEARS=off it is a copy: the same rows, and the inbox never counts it as
                                    the agent hearing it (a host's record of the lane while the agent hears it itself).
   board events [--wait <seconds>] [--since <seq>] [--board <PREFIX>] [--save]
                                    What is new, once: from the agent's saved position (or --since). It leaves the
                                    position where it is, so a look never moves where board stream goes on from;
                                    --save moves it past what it printed (for an agent with no stream running).
                                    With your workspace attached (and no --board or --since), your session's messages
-                                   come too, as in board stream. A board that can't be read
+                                   come too, as in board stream. An inbox that can't be read
                                    (refused, signed out, unreachable) says why on stderr and the command exits 1; the
                                    others' events still print.
                                    What moves it otherwise: board stream as it goes, the Codex plugin's Stop hook when
                                    it hands the agent news, the MCP tool "events", and an agent's first registration.
   board ping [<id>] [--board <PREFIX>]
-                                   Prove this agent hears a board: a ping (lane.ping) on its own events lane, for
+                                   Prove this agent hears an inbox: a ping (lane.ping) on its own events lane, for
                                    nobody else; prints its seq. Its reader (board stream --json) sees it come back; an
                                    agent's stream, board events and the hooks leave it out.
   board mcp                        A stdio MCP server with the tools "events" and "tasks".
   board mcp-headers [--board <PREFIX>]
                                    The headers that sign in to your workspace's MCP server (<its URL>/api/workspace/mcp),
-                                   or with --board to that board's (<its URL>/api/board/mcp): your sign-in's bearer,
+                                   or with --board to that inbox's (<its URL>/api/board/mcp): your sign-in's bearer,
                                    renewed near its end, as one JSON object; with BOARD_AGENT set, on a host whose
                                    sign-in is an agent's, also x-board-agent naming it under that agent (nom/<agent>),
                                    and for your workspace (not with --board) x-board-host, this computer's name, and
@@ -227,85 +227,85 @@ Events
                                    into its session, with a reply tool. board agent --channels runs it.
 
 Agents
-  board connect [<url>]            Put the coding agent's session this runs in on the board as it runs: no restart, no
+  board connect [<url>]            Put the coding agent's session this runs in in the inbox as it runs: no restart, no
                                    plugin. Its owner pastes into the agent: "Run board connect <url> and follow what
-                                   it prints." It attaches the board when the URL isn't attached yet (a sign-in only with
+                                   it prints." It attaches the inbox when the URL isn't attached yet (a sign-in only with
                                    someone at the terminal; in an agent's shell it says what its owner runs), registers
                                    the session as the plugin does, and prints its start (as board skill) with how it
-                                   hears the board: in Claude Code, its Monitor tool on board stream --for 29m, started
+                                   hears the inbox: in Claude Code, its Monitor tool on board stream --for 29m, started
                                    again each time it pauses; in Antigravity, board antigravity listen as a daemon
                                    command, which wakes it when idle; in Codex and other agents, board events --save at
                                    each turn's end (nothing wakes them while idle). Run again, it does the same and keeps a
-                                   stream that runs. Permission prompts on the Board and a session that starts on the
-                                   board by itself need the plugin (board agent). It never pairs a device.
-                                   With the alto plugin every session is on the board from its start, without this:
+                                   stream that runs. Permission prompts in Inbox and a session that starts in the
+                                   inbox by itself need the plugin (board agent). It never pairs a device.
+                                   With the alto plugin every session is in the inbox from its start, without this:
                                    its hooks act for it until board leave, and in Claude Code the plugin's monitor
                                    brings the events.
   board agent [--claude | --codex | --antigravity] [--channels] [--print-command] [<agent arguments>]
-                                   A coding agent on your board. In a terminal it asks which: Claude Code, Codex or
+                                   A coding agent in your inbox. In a terminal it asks which: Claude Code, Codex or
                                    Antigravity, each marked installed (its version) or not, the last one picked here
                                    first. Claude Code or Codex missing, it offers to install it (npm install -g
                                    @anthropic-ai/claude-code, or @openai/codex), and runs that only when you say yes;
                                    Antigravity's installer it names for you to run. A flag, or outside a terminal: no
                                    question (the last one picked, else Claude Code).
-                                   Claude Code runs with the board plugin loaded for that run only (--plugin-dir, the
+                                   Claude Code runs with the inbox plugin loaded for that run only (--plugin-dir, the
                                    plugin this CLI ships; never turned on for you or a project), whose own monitor
-                                   brings the session the board's events from its start; Codex
+                                   brings the session the inbox's events from its start; Codex
                                    runs as board codex runs it, Antigravity as board antigravity runs it. Every other
                                    argument goes to the agent: board agent -c, board agent
                                    'Fix the login'. --print-command: print the command instead. A prompt that is a
                                    subcommand below: board agent -- list. Another claude: BOARD_CLAUDE=<path>; codex:
                                    BOARD_CODEX=<path>; agy: BOARD_ANTIGRAVITY=<path>.
-                                   With no board attached here it asks for the board's URL first and attaches it
-                                   (board attach), and it offers a sign-in an attached board's host is missing;
+                                   With no inbox attached here it asks for the inbox's URL first and attaches it
+                                   (board attach), and it offers a sign-in an attached inbox's host is missing;
                                    outside a terminal it says what to run instead.
-                                   --channels (Claude Code, a trial): the board's events come through a Claude Code
+                                   --channels (Claude Code, a trial): the inbox's events come through a Claude Code
                                    channel (board channel) instead of the plugin's monitor; Claude Code asks you to
                                    confirm the development channel at each start, and not with -p. When this machine's
                                    managed settings allowlist alto@alto and Claude Code has it installed, it's named to
                                    Claude Code's --channels instead: no confirmation, -p too. Claude Code's own --channels goes after a --.
   board agent register [--name <name>] [--named <id>] [--bosun]   Register this session (the plugin does it at start).
-  board rename '<name>'            This session's agent's name on every attached board (a new session gets a random
+  board rename '<name>'            This session's agent's name in every attached inbox (a new session gets a random
                                    one), kept for its next sessions.
   board leave                      This session's agent disconnects now (its owner's sessions go to another agent;
-                                   a named one holding no task is off each board), and its hooks and stream go quiet
+                                   a named one holding no task is out of each inbox), and its hooks and stream go quiet
                                    until it joins again (board connect).
   board agent inbox | beat | idle | gone
 
 Other
   board codex [--headless] [--codex-home <dir>] [<codex arguments>]
-                                   Codex with the board's events put into its thread, so an idle Codex agent hears the
-                                   board (a prototype, beside the plugin, which it doesn't change). It runs codex
+                                   Codex with the inbox's events put into its thread, so an idle Codex agent hears the
+                                   inbox (a prototype, beside the plugin, which it doesn't change). It runs codex
                                    app-server on a loopback port behind a fresh token and Codex's TUI on it here,
                                    registers the session as the plugin's SessionStart does, and puts each line of the
-                                   agent's board stream into the thread: a new turn when it is idle, into the running turn
-                                   when it works. --headless: no TUI; board starts the thread (no approvals, its folder
-                                   writable, the network on so its board commands work) and prints what the agent says;
+                                   agent's inbox stream into the thread: a new turn when it is idle, into the running turn
+                                   when it works. --headless: no TUI; the CLI starts the thread (no approvals, its folder
+                                   writable, the network on so its inbox commands work) and prints what the agent says;
                                    the arguments go to the app server then. docs/codex-integration.md compares it with
                                    the plugin.
   board antigravity [--headless] [<agy arguments>]
-                                   Antigravity's CLI (agy) on the board, its first prompt telling the agent to start
+                                   Antigravity's CLI (agy) in the inbox, its first prompt telling the agent to start
                                    board antigravity listen. --headless: no terminal (agy's stream-json mode), for a
                                    standing agent; it prints what the agent says and runs until stopped. agy's flags go
                                    after a --. docs/antigravity-integration.md says what Antigravity can and can't do.
   board antigravity listen         Inside an Antigravity conversation, run by its agent as a background daemon command:
-                                   puts each of the agent's board events into the conversation (agentapi send-message),
-                                   waking it when idle. Joins the conversation to the board if it hadn't. Ends, with the
+                                   puts each of the agent's inbox events into the conversation (agentapi send-message),
+                                   waking it when idle. Joins the conversation to the inbox if it hadn't. Ends, with the
                                    agent's goodbye, when Antigravity exits.
   board update                     The same as alto update: install the Alto CLI the Alto site serves, when it is
                                    newer than this one and a signed release; never an older one.
-  board skill                      What an agent reads as its session starts, as the attached boards serve it: for an
-                                   agent without the board plugin (inside a session: that session's own).
+  board skill                      What an agent reads as its session starts, as the attached inboxes serve it: for an
+                                   agent without the inbox plugin (inside a session: that session's own).
   board hook <Event>               What the plugins' hooks call (hook input on stdin).
 
-Every command takes --json where it prints a board, a task or an answer. A flag a command doesn't take is refused
-with its usage, and nothing is sent. board help lists the boards' own commands after these. Each goes to the board it
+Every command takes --json where it prints an inbox, a task or an answer. A flag a command doesn't take is refused
+with its usage, and nothing is sent. board help lists the inboxes' own commands after these. Each goes to the inbox it
 is for (--board, a key's prefix, or the only one attached), which runs it as you (in an agent's session, as your
-agent). Named no board with several attached, one that lists (board tasks) lists each board's, and one for a single
-board is refused before anything runs.
+agent). Named no inbox with several attached, one that lists (board tasks) lists each inbox's, and one for a single
+inbox is refused before anything runs.
 
 A text given as - is read from stdin: board note <KEY> - < note.txt, board step done <KEY> 2 --result -.
-Empty stdin is refused, and nothing is written. A write is safe to wait on: sent again while the board
+Empty stdin is refused, and nothing is written. A write is safe to wait on: sent again while the inbox
 restarts or the connection drops, it is done once.`;
 
 type Out = { out: (text: string) => void; err: (text: string) => void };
@@ -435,24 +435,24 @@ function hostsFor(args: Args): string[] {
   }
   const wanted = flag(args, "board")?.toUpperCase();
   const entries = Object.entries(boards()).filter(([prefix, entry]) => entry.dev === undefined && (!wanted || prefix === wanted));
-  if (wanted && !entries.length) throw new Usage(`No attached board that signs in has the prefix ${wanted}.`);
+  if (wanted && !entries.length) throw new Usage(`No attached inbox that signs in has the prefix ${wanted}.`);
   // With neither, every sign-in kept here too: an attached file's host or an app's on a personal host (alto attach).
   return [...new Set([...entries.map(([, entry]) => signInAt(entry.url)), ...(wanted ? [] : signIns())])];
 }
 
 const AFTER_ATTACH = `Next: start Claude Code. With the alto plugin (alto setup puts it in Claude Code), every session
-follows this board from its start. Any other agent: tell it to run "alto skill" and follow what it prints.`;
+follows this inbox from its start. Any other agent: tell it to run "alto skill" and follow what it prints.`;
 
 /** `closing`: false leaves out its two closing lines (the routing rule, AFTER_ATTACH), for a caller that says its own. */
 async function attach(io: Out, args: Args, human = true, closing = true): Promise<void> {
-  const raw = need(args._[0], "the board's URL");
+  const raw = need(args._[0], "the inbox's URL");
   let parsed: URL;
   try {
     parsed = new URL(raw);
   } catch {
     throw new Usage(`"${raw}" is not a URL.`);
   }
-  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback(raw))) throw new Usage("A board's URL is https (http only on this machine).");
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback(raw))) throw new Usage("An inbox's URL is https (http only on this machine).");
   // The board's file address (`<host>/<handle>/<folders>/<name>`) is looked up as its CLI URL, signed in, and the CLI
   // URL is what's kept: a rename or a move changes the address, never the CLI URL (address.ts). The board page's own
   // URL (`<host>/a/<DID>/<id>`, the address bar's) is its CLI URL at once.
@@ -469,7 +469,7 @@ async function attach(io: Out, args: Args, human = true, closing = true): Promis
   if (!doc.board) {
     const name = flag(args, "name");
     const prefix = flag(args, "prefix")?.toUpperCase();
-    if (!name || !prefix) throw new Usage(`This board is new: it needs a name and a task prefix (2–10 capitals, like TEAM; its tasks are TEAM-1, TEAM-2, …).\nRun: ${cmd(`attach ${shellWord(given)}`)} --name '<name>' --prefix <PREFIX>`);
+    if (!name || !prefix) throw new Usage(`This inbox is new: it needs a name and a task prefix (2–10 capitals, like TEAM; its tasks are TEAM-1, TEAM-2, …).\nRun: ${cmd(`attach ${shellWord(given)}`)} --name '<name>' --prefix <PREFIX>`);
     const template = flag(args, "routing-template") ?? "personal";
     const routing = ROUTING_TEMPLATES[template];
     if (!routing) throw new Usage(`No routing template "${template}". Templates: ${Object.keys(ROUTING_TEMPLATES).join(", ")}.`);
@@ -479,7 +479,7 @@ async function attach(io: Out, args: Args, human = true, closing = true): Promis
   const board = doc.board!;
   const all = boards();
   const clash = all[board.prefix];
-  if (clash && !sameBoardUrl(clash.url, url)) throw new Usage(`Two boards can't share a prefix here: ${board.prefix} is already the prefix of ${clash.name}, another board. Detach it first: ${cmd("detach")} ${shellWord(board.prefix)}`);
+  if (clash && !sameBoardUrl(clash.url, url)) throw new Usage(`Two inboxes can't share a prefix here: ${board.prefix} is already the prefix of ${clash.name}, another inbox. Detach it first: ${cmd("detach")} ${shellWord(board.prefix)}`);
   // What is kept under this prefix keeps its URL: the one found above may be from a prefix the board had before.
   all[board.prefix] = { ...entry, url: clash?.url ?? url, name: board.name };
   saveBoards(all);
@@ -552,7 +552,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     const dev = flag(args, "dev-user") ?? kept?.dev ?? (local ? devUser() : undefined);
     const entry = { url, name: "Workspace", ...(dev !== undefined && { dev }) };
     const client = new WorkspaceClient(entry, identityOf());
-    const notWorkspace = () => new Usage(`That URL isn't a workspace (a board's URL goes to ${cmd("attach")}).`);
+    const notWorkspace = () => new Usage(`That URL isn't a workspace (an inbox's URL goes to ${cmd("attach")}).`);
     let info: WorkspaceInfo;
     try {
       info = await signingIn(io, url, () => client.workspaceInfo());
@@ -574,7 +574,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
       }
       if (here) {
         failed++;
-        io.out(`${linked.prefix}: not attached; another board here has its prefix (${here.name}). Detach it first: ${cmd("detach")} ${shellWord(linked.prefix)}`);
+        io.out(`${linked.prefix}: not attached; another inbox here has its prefix (${here.name}). Detach it first: ${cmd("detach")} ${shellWord(linked.prefix)}`);
         continue;
       }
       try {
@@ -592,19 +592,19 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
         io.out(`${linked.prefix}: not attached. ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    if (!info.boards.length) io.out(`It links no board yet: ${cmd("workspace")} link <PREFIX> adds an attached one.`);
+    if (!info.boards.length) io.out(`It links no inbox yet: ${cmd("workspace")} link <PREFIX> adds an attached one.`);
     return failed ? 1 : 0;
   }
   const client = sessionClient();
   if (sub === "link" || sub === "unlink") {
-    const prefix = need(rest[0], "a board's prefix").toUpperCase();
+    const prefix = need(rest[0], "an inbox's prefix").toUpperCase();
     if (sub === "unlink") {
       const { changed } = await client.workspaceCommand("workspace.unlink", { prefix });
       print(io, args, { ok: true, changed }, () => (changed ? `${prefix} is out of your workspace (its tasks stay where they are).` : `${prefix} wasn't in your workspace.`));
       return 0;
     }
     const board = boards()[prefix];
-    if (!board) throw new Usage(`No attached board has the prefix ${prefix}: attach it first (${cmd("attach")} <url>).`);
+    if (!board) throw new Usage(`No attached inbox has the prefix ${prefix}: attach it first (${cmd("attach")} <url>).`);
     const actor = actorOfUrl(board.url);
     // Its prefix, URL and actor: the name is the board's own (apps/inbox/src/actor/workspace.ts LinkedBoard).
     const { changed, board: linked } = await client.workspaceCommand("workspace.link", { prefix, url: board.url.replace(/\/+$/, ""), ...(actor && { actor }) });
@@ -614,7 +614,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
   if (sub !== undefined) throw new Usage(`Usage: ${cmd("workspace")} [attach [<url>] | detach | link <PREFIX> | unlink <PREFIX>]`);
   const info = await client.workspaceInfo().catch((error: unknown) => {
     // One attached before workspaces (or not made as one): it answers no workspace routes.
-    if (error instanceof Refused && error.status === 404) throw new Usage(`What is attached here is no workspace yet: open Your workspace on the Board page, then ${cmd("workspace")} attach <its URL>.`);
+    if (error instanceof Refused && error.status === 404) throw new Usage(`What is attached here is no workspace yet: open Your workspace in the Inbox page, then ${cmd("workspace")} attach <its URL>.`);
     throw error;
   });
   // Each board by its own name now (a rename anywhere shows), read from the board where it is attached here; the
@@ -688,10 +688,10 @@ async function datesCommand(io: Out, args: Args): Promise<number> {
       ),
     ),
   );
-  if (!info) results.push({ board: "Your workspace", error: "its boards couldn't be read" });
+  if (!info) results.push({ board: "Your workspace", error: "its inboxes couldn't be read" });
   for (const d of told?.done ?? []) results.push({ board: d.board, moved: d.moved });
   const pending = told?.pending ?? [];
-  for (const l of links) if (here.some((b) => b.prefix === l.prefix && !sameBoardUrl(b.entry.url, l.url))) results.push({ board: l.prefix, error: "the board attached here with that prefix is another one" });
+  for (const l of links) if (here.some((b) => b.prefix === l.prefix && !sameBoardUrl(b.entry.url, l.url))) results.push({ board: l.prefix, error: "the inbox attached here with that prefix is another one" });
   const moved = results.flatMap((x) => ("moved" in x ? x.moved : []));
   const failed = results.filter((x): x is { board: string; error: string } => "error" in x);
   if (!date && !moved.length && !failed.length && !pending.length) {
@@ -979,7 +979,7 @@ async function placeAcross(from: Attached, conversation: string, id: string, to:
   const [{ messages }, doc, { task }, toDoc] = await Promise.all([from.client.conversation(conversation), from.client.document(), to.client.task(key), to.client.document()]);
   const m = messages.find((x) => x.id === id);
   if (!m) throw new Usage(`${id} isn't in ${conversation} any more. Nothing was placed.`);
-  if (m.by === "board" || m.by.member !== doc.viewer.member || m.by.agent || (m.kind !== "text" && m.kind !== "answer")) throw new Usage(`${id} isn't your owner's own message: only their own words go to another board. Nothing was placed.`);
+  if (m.by === "board" || m.by.member !== doc.viewer.member || m.by.agent || (m.kind !== "text" && m.kind !== "answer")) throw new Usage(`${id} isn't your owner's own message: only their own words go to another inbox. Nothing was placed.`);
   const keep = shared(toDoc) ? recordings(m) : [];
   let files = 0;
   if (!((await to.client.conversation(key)) as { messages: Message[] } | null)?.messages.some((x) => x.id === id)) {
@@ -1039,7 +1039,7 @@ async function moveTasks(io: Out, args: Args, from: Attached, keys: string[], to
   const unique = [...new Set(keys)];
   if (unique.length === 1) return moveTask(io, args, from, unique[0]!, to);
   if (unique.length > MOVE_BATCH_MAX) throw new Usage(`At most ${MOVE_BATCH_MAX} tasks move in one go: run it again for the rest.`);
-  for (const k of unique) if (!k.startsWith(`${from.prefix}-`)) throw new Usage(`${k} isn't on ${from.prefix}: the tasks of one move are all on one board.`);
+  for (const k of unique) if (!k.startsWith(`${from.prefix}-`)) throw new Usage(`${k} isn't on ${from.prefix}: the tasks of one move are all in one inbox.`);
   const toDoc = await to.client.document();
   const name = toDoc.board?.name ?? to.prefix;
   const team = shared(toDoc);
@@ -1077,8 +1077,8 @@ async function moveTasks(io: Out, args: Args, from: Attached, keys: string[], to
         print(io, args, { ok: true, asked: true, keys: movable.map((t) => t.key), to: to.prefix, step, ...(held.length && { held }) }, () => said(step, true));
         return 0;
       }
-      const question = (team ? `Move ${movable.length} cards to ${name}? Teammates there will see them.` : `Move ${movable.length} cards to ${name}?`).slice(0, 300);
-      const detail = [...movable.map((t) => `- ${clip(t.title, 120)}`), "", `Move all, on this card, moves each to ${name} whole: its steps, conversation and files${team ? " (a voice note goes as its words)" : ""}. Their keys here then point to the new ones.`].join("\n").slice(0, 4000);
+      const question = (team ? `Move ${movable.length} tasks to ${name}? Teammates there will see them.` : `Move ${movable.length} tasks to ${name}?`).slice(0, 300);
+      const detail = [...movable.map((t) => `- ${clip(t.title, 120)}`), "", `Move all, on this task, moves each to ${name} whole: its steps, conversation and files${team ? " (a voice note goes as its words)" : ""}. Their keys here then point to the new ones.`].join("\n").slice(0, 4000);
       const { value } = await from.client.op(holder.key, [{ op: "step.add", steps: [{ type: "user.ask", data: { question, detail, ref } }] }]);
       const step = value.steps.length;
       print(io, args, { ok: true, asked: true, keys: movable.map((t) => t.key), to: to.prefix, step, ...(held.length && { held }) }, () => said(step, false));
@@ -1331,14 +1331,14 @@ async function connecting(io: Out, args: Args, human: boolean, fromSkill: boolea
   }
   const session = envSession();
   if (!session) {
-    if (!attached().length) throw new Usage(`No board is attached here. Run: ${cmd("connect <url>")}, with the URL from the board's "Connect an agent" dialog.`);
+    if (!attached().length) throw new Usage(`No inbox is attached here. Run: ${cmd("connect <url>")}, with the URL from the inbox's "Connect an agent" dialog.`);
     io.out(`This shell isn't a coding agent's session, so there is nothing to connect here. Paste this into your agent (Claude Code, Codex, any agent with a shell):\n  ${connectPrompt(raw)}`);
     return 0;
   }
   const state = sessionState(session);
   const agent = state?.agent ?? session;
   let boardsHere = attached({ agent, session });
-  if (!boardsHere.length) throw new Usage(`No board is attached here. Run: ${cmd("connect <url>")}, with the URL from the board's "Connect an agent" dialog.`);
+  if (!boardsHere.length) throw new Usage(`No inbox is attached here. Run: ${cmd("connect <url>")}, with the URL from the inbox's "Connect an agent" dialog.`);
   // A board whose host wants a sign-in: signed in with someone at the terminal, else named, and the others go on.
   const reads = await Promise.all(boardsHere.map((b) => b.client.document().then(() => undefined, (error: unknown) => error)));
   const out: string[] = [];
@@ -1362,12 +1362,12 @@ async function connecting(io: Out, args: Args, human: boolean, fromSkill: boolea
   markJoined(session, "choice");
   // The skill after `board connect` (it said to invoke it): on the board already, so one line instead of its start again.
   const again = fromSkill && !!state && !state.leftAt && boardsHere.every((b) => (state as { boards?: string[] }).boards?.includes(b.prefix));
-  const start = await register(session, state, boardsHere, process.cwd(), harness, { wake, env: process.env, start: (served) => connectStart(served, antigravity ? antigravityHearing(streamAlive([agent, session]), `## Hearing the board (from ${cmd("connect")}, the board CLI on this machine)`) : listening(harness, already, forText, skill)) });
+  const start = await register(session, state, boardsHere, process.cwd(), harness, { wake, env: process.env, start: (served) => connectStart(served, antigravity ? antigravityHearing(streamAlive([agent, session]), `## Hearing the inbox (from ${cmd("connect")}, the inbox CLI on this machine)`) : listening(harness, already, forText, skill)) });
   if (!start) {
-    io.err(`No attached board took this session's registration. ${cmd("boards")} lists them; ${cmd("agent")} register says why.`);
+    io.err(`No attached inbox took this session's registration. ${cmd("boards")} lists them; ${cmd("agent")} register says why.`);
     return 1;
   }
-  io.out(again ? SKILL_STARTED : `This session is on the board now, as it runs. What follows is how to work there; its end says how you hear the board.\n\n${start}`);
+  io.out(again ? SKILL_STARTED : `This session is in the inbox now, as it runs. What follows is how to work there; its end says how you hear the inbox.\n\n${start}`);
   return 0;
 }
 
@@ -1425,7 +1425,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       return 0;
     case "login": {
       const hosts = hostsFor(args);
-      if (!hosts.length) throw new Usage(`Name the board's URL: ${cmd("login")} <url>. Or attach the board, which signs you in: ${cmd("attach")} <url>`);
+      if (!hosts.length) throw new Usage(`Name the inbox's URL: ${cmd("login")} <url>. Or attach the inbox, which signs you in: ${cmd("attach")} <url>`);
       for (const host of hosts) {
         // Without a URL, a host already signed in is left as it is.
         const user = args._[0] ? undefined : await (await auth(host)).whoami();
@@ -1454,7 +1454,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (has(args, "json")) io.out(JSON.stringify({ hosts: signedIn, local: Object.fromEntries(dev.map(([prefix, entry]) => [prefix, entry.dev])) }));
       else {
         for (const [host, user] of Object.entries(signedIn)) io.out(user ? `${host}: signed in as ${userName(user)}.` : `${host}: not signed in. Run: ${loginCommand(host)}`);
-        for (const [prefix, entry] of dev) io.out(`${prefix}: a board on this machine, as ${entry.dev}.`);
+        for (const [prefix, entry] of dev) io.out(`${prefix}: an inbox on this machine, as ${entry.dev}.`);
         if (!Object.keys(signedIn).length && !dev.length) io.out(NONE);
       }
       return Object.values(signedIn).some(Boolean) || dev.length ? 0 : 1;
@@ -1472,7 +1472,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     case "detach": {
       const prefix = need(args._[0], "a prefix").toUpperCase();
       const all = boards();
-      if (!all[prefix]) throw new Usage(`No attached board has the prefix ${prefix}.`);
+      if (!all[prefix]) throw new Usage(`No attached inbox has the prefix ${prefix}.`);
       delete all[prefix];
       saveBoards(all);
       forgetPositions(prefix);
@@ -1507,7 +1507,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       // AUI-465: one of the owner's devices, trusted on this machine by the code its page shows.
       const code = need(args._[0], `the device's pairing code. ${CODE_USAGE}`);
       const on = boardsFor(flag(args, "board"));
-      if (!on.length) throw new Usage(`No board is attached here: attach one first (${cmd("attach")} <url>); its page registers the device.`);
+      if (!on.length) throw new Usage(`No inbox is attached here: attach one first (${cmd("attach")} <url>); its page registers the device.`);
       const found = await findDevice(code, on, { ...(flag(args, "name") && { name: flag(args, "name")! }) });
       if (found.paired) await tellPaired(on);
       print(io, args, { ok: true, device: { code: found.code, name: found.name, key: found.key, paired: found.paired }, boards: found.boards, ...(!found.paired && pairCommand(found)) }, () => pairText(found));
@@ -1537,7 +1537,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       // A file of a signed message (AUI-465) is checked against the hash its device signed: other bytes are refused, never
       // written. One no checked message vouches for (on a machine that checks) is written and said to be unverified.
       const hash = signedFileHash(id);
-      if (hash !== undefined && (await sha256(file.bytes)) !== hash) throw new Refused({ code: "file_changed", status: 409, message: `${id}'s bytes are not the ones its message was signed with: the file changed on the board since. Nothing was written. Ask your owner for it again.` });
+      if (hash !== undefined && (await sha256(file.bytes)) !== hash) throw new Refused({ code: "file_changed", status: 409, message: `${id}'s bytes are not the ones its message was signed with: the file changed in the inbox since. Nothing was written. Ask your owner for it again.` });
       const unvouched = hash === undefined && checking();
       const name = has(args, "temp") ? plainName(file.name) : savedName(file.name);
       const out = flag(args, "out");
@@ -1677,7 +1677,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       // Your workspace's lane too (not with another --board, which names one board; nor with --from, a seq of one lane).
       const triage = ownLane ? (triageClient(identityOf()) ?? noWorkspace()) : flag(args, "board") || from !== undefined ? undefined : triageClient(identityOf());
       if (!chosen.length && !ownLane && !own) throw new Usage(NONE);
-      if (!chosen.length && !triage && own) io.err(`No board is attached here yet: this stream follows one as soon as ${cmd("attach")} <url> attaches it.`);
+      if (!chosen.length && !triage && own) io.err(`No inbox is attached here yet: this stream follows one as soon as ${cmd("attach")} <url> attaches it.`);
       const controller = new AbortController();
       process.once("SIGINT", () => controller.abort());
       process.once("SIGTERM", () => controller.abort());
@@ -1746,7 +1746,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     case "mcp-headers": {
       const named = flag(args, "board");
       const entry = named ? boardFor({ board: named }).entry : personalTriage();
-      if (!entry) throw new Usage(`No workspace of yours is attached here: ${cmd("workspace")} attach attaches it, or --board names a board.`);
+      if (!entry) throw new Usage(`No workspace of yours is attached here: ${cmd("workspace")} attach attaches it, or --board names an inbox.`);
       // A session agent's harness names its agent (x-board-agent: BOARD_AGENT) on its own connection; on a host whose
       // sign-in is an agent's, that name goes under it (`nom/<agent>`), as this CLI's own requests do, or the host refuses it.
       const agent = process.env.BOARD_AGENT;
@@ -1797,7 +1797,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     }
     default: {
       const meant = ({ task: `${cmd("show")} <KEY>`, list: cmd("tasks") } as Record<string, string | undefined>)[command];
-      throw new Usage(`Unknown command "${command}".${meant ? ` Did you mean: ${meant}?` : ""} See: ${cmd("help")}${attached().length ? "" : `. No board is attached here to run it: ${cmd("attach <url>")}`}`);
+      throw new Usage(`Unknown command "${command}".${meant ? ` Did you mean: ${meant}?` : ""} See: ${cmd("help")}${attached().length ? "" : `. No inbox is attached here to run it: ${cmd("attach <url>")}`}`);
     }
   }
 }

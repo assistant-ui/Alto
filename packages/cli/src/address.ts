@@ -16,7 +16,7 @@ import { boards, saveBoards } from "./config.ts";
 // An address must name one of the Board's files.
 export { BOARD_APP };
 
-export const NO_BOARD_THERE = "No board at that address you can open.";
+export const NO_BOARD_THERE = "No inbox at that address you can open.";
 
 /**
  * The address in a board URL: a path of a handle and a name at least, outside the host's /api/ (a CLI URL is under it,

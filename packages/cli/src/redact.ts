@@ -68,6 +68,6 @@ export async function redact(id: string, secret: string, wanted: string, workspa
 
 /** The line `board redact` prints. */
 export function redactedText(r: Redacted): string {
-  const where = r.place === TRIAGE_LANE ? `your session's thread${r.session ? ` (${r.session})` : ""}` : `${r.task ?? "the board"} on ${r.place}`;
+  const where = r.place === TRIAGE_LANE ? `your session's thread${r.session ? ` (${r.session})` : ""}` : `${r.task ?? "the inbox"} on ${r.place}`;
   return `Took the secret out of ${r.message} in ${where}: ${r.messages === 1 ? "1 message" : `${r.messages} messages`}, ${r.copies === 1 ? "1 copy" : `${r.copies} copies`} in all now read [redacted].`;
 }

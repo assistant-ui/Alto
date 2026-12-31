@@ -103,9 +103,9 @@ export async function findWorkspace(board: BoardEntry): Promise<string | undefin
 export function workspaceText(info: WorkspaceInfo, attachedHere: Record<string, { url: string }>): string {
   const lines = info.boards.map((b) => {
     const here = attachedHere[b.prefix];
-    const mark = !here ? `  (not attached here: ${cmd("workspace")} attach adds it)` : sameBoardUrl(here.url, b.url) ? "" : "  (another board is attached here under this prefix)";
+    const mark = !here ? `  (not attached here: ${cmd("workspace")} attach adds it)` : sameBoardUrl(here.url, b.url) ? "" : "  (another inbox is attached here under this prefix)";
     return `  ${b.prefix}  ${b.name ?? ""}${mark}`;
   });
-  if (!lines.length) return `Your workspace links no board yet (${cmd("workspace")} link <PREFIX>).`;
-  return [`Your workspace (${info.boards.length === 1 ? "1 board" : `${info.boards.length} boards`}):`, ...lines].join("\n");
+  if (!lines.length) return `Your workspace links no inbox yet (${cmd("workspace")} link <PREFIX>).`;
+  return [`Your workspace (${info.boards.length === 1 ? "1 inbox" : `${info.boards.length} inboxes`}):`, ...lines].join("\n");
 }

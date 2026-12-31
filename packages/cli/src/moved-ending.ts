@@ -55,5 +55,5 @@ export function movedEndingRefusal(command: string, args: Args, boards: readonly
       return prefix !== own && boards.includes(prefix);
     });
   if (!other) return undefined;
-  return `${key} lives on as ${other}, a card on another board: a move to another board ends as Same as the new card. ${drop ? `${cmd("move")} ${key} drop` : `${cmd("finish")} ${key}`} --kind same-as --of ${other} --note '<why>'`;
+  return `${key} lives on as ${other}, a task in another inbox: a move to another inbox ends as Same as the new task. ${drop ? `${cmd("move")} ${key} drop` : `${cmd("finish")} ${key}`} --kind same-as --of ${other} --note '<why>'`;
 }

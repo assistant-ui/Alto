@@ -38,7 +38,7 @@ const std: Out = {
   err: (text) => void process.stderr.write(`${printable(String(text))}\n`),
 };
 
-export const HELP = `alto: the Alto CLI. One install attaches a coding agent (Claude Code, Codex or Antigravity) to Alto apps, the Board first.
+export const HELP = `alto: the Alto CLI. One install attaches a coding agent (Claude Code, Codex or Antigravity) to Alto apps, Inbox first.
 
 Start here:
   1. alto setup                   Add Alto to Claude Code (alto setup --codex: to Codex).
@@ -49,51 +49,51 @@ Every command:
 
   alto attach <url|address> [--as <name>]
                                   Attach a file (its URL or its address in Alto) here, signing you in when needed.
-                                  A board goes to the Board's commands; a file of an app with an MCP server runs as
+                                  An inbox goes to Inbox's commands; a file of an app with an MCP server runs as
                                   its app's name (--as: another), its tools as alto <name> <tool> --<arg> <value>.
                                   The first time in a terminal, it asks whether to install the Alto plugin in Claude
                                   Code and a board command too (alto setup installs them at any time). Elsewhere it
                                   only attaches.
 ${groupHelp("files")}
-  … --re <item>                   On any command: the write handles that item (the board marks it handled).
-  alto detach <name>              Let a file go (a board: alto board detach <PREFIX>).
+  … --re <item>                   On any command: the write handles that item (the inbox marks it handled).
+  alto detach <name>              Let a file go (an inbox: alto board detach <PREFIX>).
   alto <name> [--help]            The tools of the file attached as <name>, with their arguments.
   alto <name> <tool words> [<args>] [--<arg> <value>] … [--json]
                                   Call one (step.done is alto <name> step done): positionals and flags from its
                                   schema, --<arg>-file <path|-> for any text. <tool> --help describes one.
   alto setup [--no-plugin] [--no-shim]
-                                  Install the Alto plugin in Claude Code for every session, in place of the Board
+                                  Install the Alto plugin in Claude Code for every session, in place of the old board
                                   CLI's plugin, and a board command (when the name is free).
   alto setup --codex [--codex-home <dir>] | --antigravity
                                   Put the Alto plugin in Codex (on, its hooks trusted, as Codex's /hooks would) or
-                                  in Antigravity (on), so their sessions follow your boards too.
-  alto board [<tool> …]           The Board's tools, on every board your workspace links: a task key names its board
+                                  in Antigravity (on), so their sessions follow your inboxes too.
+  alto board [<tool> …]           Inbox's tools, in every inbox your workspace links: a task key names its inbox
                                   (alto board show AUI-12), --board <PREFIX> names one, tasks lists them all.
                                   alto board help lists the commands that aren't tools yet too (stream, hook,
                                   session, thread, …). board <command> runs the same where setup added it,
                                   and so does alto inbox <command> (alto inbox alone lists what waits on you).
   alto login [<url>] | logout [<url>] | whoami [<url>]
-                                  Sign in with a file's host (without a URL: each attached board's). Without a URL,
+                                  Sign in with a file's host (without a URL: each attached inbox's). Without a URL,
                                   logout and whoami cover every app sign-in kept here; alto host logout ends the
                                   sign-in for host actions.
 ${groupHelp("hosts")}
-  alto stream                     The attached boards' events, as the plugin's monitor runs it.
+  alto stream                     The attached inboxes' events, as the plugin's monitor runs it.
   alto events | ping | hook <Event> | skill | connect | rename '<name>' | leave
-                                  The Board's commands of these names (alto board help describes each).
-  alto pair <code>                Print the command that pairs your device (by the code its Board page shows) with
+                                  Inbox's commands of these names (alto board help describes each).
+  alto pair <code>                Print the command that pairs your device (by the code its Inbox page shows) with
                                   this machine.
   alto devices [remove <code>]    The devices paired with this machine (alto board help says more).
   alto agent [--claude | --codex | --antigravity] [--channels] [<agent arguments>]
-                                  A coding agent on the board: Claude Code with the Alto plugin for that run, Codex or
+                                  A coding agent in the inbox: Claude Code with the Alto plugin for that run, Codex or
                                   Antigravity's CLI (in a terminal with no flag, it asks which). --channels (Claude
-                                  Code, a trial): the boards' events through a Claude Code channel. Claude Code may
+                                  Code, a trial): the inboxes' events through a Claude Code channel. Claude Code may
                                   ask you to confirm it.
   alto update                     Install the Alto CLI the Alto site serves, when it is a newer signed release. The
                                   CLI does this itself at most once an hour; ALTO_AUTO_UPDATE=0 turns that off.
   ${DEV_HELP}
   alto version | help
 
-Config: ~/.config/alto (ALTO_CONFIG_DIR). The first command copies a Board CLI's ~/.config/board here.`;
+Config: ~/.config/alto (ALTO_CONFIG_DIR). The first command copies an Inbox CLI's ~/.config/board here.`;
 
 /** The entries of HELP that name `command` (its first line, `alto <command>` or `| <command>`, and the lines under it); all of it when none does. */
 export function helpFor(command: string): string {
@@ -156,7 +156,7 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
   // `alto inbox <command>` is `alto board <command>` by the app's new name. Alone, or with flags, it is what waits.
   if (argv[0] === "inbox" && argv[1] && !argv[1].startsWith("-")) argv = ["board", ...argv.slice(1)];
   const [command = "help", ...rest] = argv;
-  if (copied && command !== "hook" && command !== "stream" && command !== "monitor") io.err(`alto: copied the Board CLI's settings from ${copied} (it stays as it was).`);
+  if (copied && command !== "hook" && command !== "stream" && command !== "monitor") io.err(`alto: copied the Inbox CLI's settings from ${copied} (it stays as it was).`);
   // `alto <command> --help` prints that command's part of the help and runs nothing: agents probe with it. An attached
   // file's name (its tools) and alto board answer --help themselves. alto agent passes its arguments on to the coding
   // agent, so only its first one asks this. A -h after -- is an argument, not a question.
@@ -220,7 +220,7 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
     const file = fileNamed(command);
     if (file) {
       if (file.surface === "mcp") return await runMcp(file, rest, io, { name: "alto-cli", version: CLI_VERSION });
-      io.err(`alto: ${command} serves its commands at ${file.endpoint}, which this CLI doesn't run yet (only the Board's).`);
+      io.err(`alto: ${command} serves its commands at ${file.endpoint}, which this CLI doesn't run yet (only Inbox's).`);
       return 1;
     }
   } catch (error) {
@@ -282,7 +282,7 @@ async function attachFile(argv: string[], io: Out): Promise<number | undefined> 
   if (!surface) throw new Usage(`That file's app serves no agent surface (GET <file>/agent): nothing for an agent to attach to.`);
   if (surface.surface === "cli") {
     if (surface.command === "board") return undefined;
-    throw new Usage(`That file's app serves commands of its own, which this CLI doesn't run yet (only the Board's).`);
+    throw new Usage(`That file's app serves commands of its own, which this CLI doesn't run yet (only Inbox's).`);
   }
   if (!command) throw new Usage(`That file's app has no name to run it by here: attach it with --as <name>.`);
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(command)) throw new Usage(`${JSON.stringify(command).slice(0, 40)} isn't a name: up to 32 lowercase letters, digits and dashes, starting with a letter.`);

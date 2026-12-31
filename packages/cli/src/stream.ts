@@ -411,7 +411,7 @@ export async function stream(
       if (connected || saidDown || options.json || Date.now() - upAt < downMs) return;
       saidDown = true;
       const minutes = Math.round((Date.now() - upAt) / 60_000);
-      write(JSON.stringify({ kind: "down", board: board.prefix, since: new Date(upAt).toISOString(), text: `${board.prefix}: no connection to this board's events for ${minutes} min${lastError ? ` (${lastError})` : ""}; still trying.` }));
+      write(JSON.stringify({ kind: "down", board: board.prefix, since: new Date(upAt).toISOString(), text: `${board.prefix}: no connection to this inbox's events for ${minutes} min${lastError ? ` (${lastError})` : ""}; still trying.` }));
     };
     const down = options.json ? undefined : setInterval(sayDown, Math.min(downMs, 30_000));
     try {
@@ -464,7 +464,7 @@ export async function stream(
                 lastError = "";
                 if (saidDown) {
                   saidDown = false;
-                  write(JSON.stringify({ kind: "back", board: board.prefix, text: `${board.prefix}: connected to this board's events again.` }));
+                  write(JSON.stringify({ kind: "back", board: board.prefix, text: `${board.prefix}: connected to this inbox's events again.` }));
                 }
                 // A first watch starts at the head: kept as its position at once, so the next one resumes there even
                 // when nothing came in this one (a quiet lane saved nothing, and the next began at its own head).

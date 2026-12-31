@@ -27,7 +27,7 @@ function statements(src: string): Statement[] {
   let i = 0;
   let table: string[] = [];
   const fail = (what: string): never => {
-    throw new TomlError(`config.toml isn't TOML Board can read (line ${src.slice(0, i).split("\n").length}: ${what}).`);
+    throw new TomlError(`config.toml isn't TOML Inbox can read (line ${src.slice(0, i).split("\n").length}: ${what}).`);
   };
   const spaces = () => {
     while (src[i] === " " || src[i] === "\t") i++;

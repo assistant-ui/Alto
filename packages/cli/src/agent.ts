@@ -202,12 +202,12 @@ function urlProblem(value: string | undefined): string | undefined {
   } catch {
     return "That isn't a URL. Copy it again from the dialog.";
   }
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(text))) return "A board's URL is https (http only on this machine).";
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(text))) return "An inbox's URL is https (http only on this machine).";
   return undefined;
 }
 
 /** The form's question when no board is attached. */
-export const URL_QUESTION = `Paste your board's URL from the Board's "Connect an agent" dialog`;
+export const URL_QUESTION = `Paste your inbox's URL from Inbox's "Connect an agent" dialog`;
 
 /** The picker's question (AUI-488). */
 export const PICK_QUESTION = "Which coding agent?";
@@ -304,7 +304,7 @@ async function offerInstall(agent: CodingAgent, form: Form, how: { tty: boolean;
  * start, else the code to exit with: 0 when the person cancels, the command's own when attaching or signing in failed.
  */
 async function prepare(ready: Readiness, setup: Setup, form: Form, name: string): Promise<number | undefined> {
-  const title = ready.none ? "No board is attached here" : "Not signed in";
+  const title = ready.none ? "No inbox is attached here" : "Not signed in";
   const p = await form.open(title, title);
   const line = (show: (text: string) => void) => (text: string) => void (text.trim() && show(text.trim()));
   const io: Out = { out: line((t) => p.log.message(t)), err: line((t) => p.log.error(t)) };
@@ -373,11 +373,11 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
   }
   // --channels is Claude Code's: it names Claude Code.
   if (own.codex && own.channels) {
-    io.err(`${cmd("agent")} --channels is Claude Code's (its Board channel); Codex hears the board through ${cmd("codex")}. Leave out --channels or --codex.`);
+    io.err(`${cmd("agent")} --channels is Claude Code's (its Inbox channel); Codex hears the inbox through ${cmd("codex")}. Leave out --channels or --codex.`);
     return 2;
   }
   if (own.antigravity && own.channels) {
-    io.err(`${cmd("agent")} --channels is Claude Code's (its Board channel); Antigravity hears the board through ${cmd("antigravity listen")}. Leave out --channels or --antigravity.`);
+    io.err(`${cmd("agent")} --channels is Claude Code's (its Inbox channel); Antigravity hears the inbox through ${cmd("antigravity listen")}. Leave out --channels or --antigravity.`);
     return 2;
   }
   const tty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
@@ -398,7 +398,7 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
   const route = own.channels && agent === "claude" ? channelRoute(env) : undefined;
   const launch = claudeCommand(rest, { env, ...(route && { route }) });
   if (agent === "claude") {
-    if (!existsSync(join(PLUGIN_DIR, ".claude-plugin", "plugin.json"))) return fail(1, `${cmd("agent")}: the board plugin isn't in ${PLUGIN_DIR}. Install the CLI again: ${reinstallCommand()}`);
+    if (!existsSync(join(PLUGIN_DIR, ".claude-plugin", "plugin.json"))) return fail(1, `${cmd("agent")}: the inbox plugin isn't in ${PLUGIN_DIR}. Install the CLI again: ${reinstallCommand()}`);
     if (launch.channels && route === "development") {
       // Claude Code ignores the development channel flag with -p: the session would hear nothing, monitor off.
       if (launch.args.some((a) => a === "-p" || a === "--print"))

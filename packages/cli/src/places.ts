@@ -13,7 +13,7 @@ import { isTriage } from "./text.ts";
 import { TRIAGE_LANE } from "./triage.ts";
 import { isUpdateRequired } from "./update.ts";
 
-export const NO_WORKSPACE = `No workspace of yours is attached here. Run: ${cmd("workspace")} attach <url>   (its URL, from the Board page's Your workspace)`;
+export const NO_WORKSPACE = `No workspace of yours is attached here. Run: ${cmd("workspace")} attach <url>   (its URL, from the Inbox page's Your workspace)`;
 
 /** The places to ask, in order, for `--board` (or none): the workspace as `own`, each board as `asBoard` makes it. */
 function placesFor<P>(wanted: string | undefined, boards: Attached[], own: P | undefined, asBoard: (board: Attached) => P): P[] {
@@ -24,7 +24,7 @@ function placesFor<P>(wanted: string | undefined, boards: Attached[], own: P | u
   }
   if (upper) {
     const found = boards.find((b) => b.prefix === upper);
-    if (!found) throw new Usage(`No attached board has the prefix ${upper}. Attached: ${[...boards.map((b) => b.prefix), ...(own ? ["TRIAGE (your workspace)"] : [])].join(", ") || "none"}.`);
+    if (!found) throw new Usage(`No attached inbox has the prefix ${upper}. Attached: ${[...boards.map((b) => b.prefix), ...(own ? ["TRIAGE (your workspace)"] : [])].join(", ") || "none"}.`);
     return [asBoard(found)];
   }
   if (!own && !boards.length) throw new Usage(NONE);

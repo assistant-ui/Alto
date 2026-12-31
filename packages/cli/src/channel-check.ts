@@ -118,7 +118,7 @@ function failedServerCache(env: NodeJS.ProcessEnv = process.env): string | undef
 export function channelPreflight(env: NodeJS.ProcessEnv = process.env, probe = probeChannel): { error?: string; warning?: string } {
   const cache = failedServerCache(env);
   const warning = cache
-    ? `alto agent --channels: Claude Code remembers the board channel's server as failed (${cache}) and may skip it in this session without a word. If the board's events don't come, remove its ${CHANNEL_SERVER} entry there.`
+    ? `alto agent --channels: Claude Code remembers the inbox channel's server as failed (${cache}) and may skip it in this session without a word. If the inbox's events don't come, remove its ${CHANNEL_SERVER} entry there.`
     : undefined;
   const bin = cliOnPath(env);
   if (!bin)
@@ -179,22 +179,22 @@ export function transcriptHasChannel(env: NodeJS.ProcessEnv = process.env): bool
 /** What the session reads when the channel server never started. */
 export const notStarted = (env: NodeJS.ProcessEnv = process.env) =>
   [
-    `The board's channel isn't on in this session: Claude Code didn't start its server ${CHANNEL_SERVER} (\`${cmd("channel")}\`), so your boards' events wouldn't reach you through it.`,
+    `The inbox's channel isn't on in this session: Claude Code didn't start its server ${CHANNEL_SERVER} (\`${cmd("channel")}\`), so your inboxes' events wouldn't reach you through it.`,
     `In /mcp it shows with a ✗ if it failed to start; Claude Code then skips it in later sessions until its ${CHANNEL_SERVER} entry is removed from ${join(claudeConfigDir(env), "mcp-needs-auth-cache.json")}.`,
-    "This monitor follows your boards instead. Tell your owner the channel didn't start.",
+    "This monitor follows your inboxes instead. Tell your owner the channel didn't start.",
   ].join(" ");
 
 /** What the session reads when Claude Code dropped the channel's messages. */
 export const DROPPED = [
-  "Claude Code isn't delivering the board channel's messages in this session: plugin:alto@inline is most likely not on its approved channels allowlist. Claude Code says so only among its start's notices (behind \"more notices hidden\", ctrl+o).",
+  "Claude Code isn't delivering the inbox channel's messages in this session: plugin:alto@inline is most likely not on its approved channels allowlist. Claude Code says so only among its start's notices (behind \"more notices hidden\", ctrl+o).",
   `${cmd("agent")} --channels names it to --dangerously-load-development-channels: confirm the development channel when Claude Code asks at the start. allowedChannelPlugins in a settings file doesn't count for it.`,
-  "This monitor follows your boards instead. Tell your owner the channel isn't heard.",
+  "This monitor follows your inboxes instead. Tell your owner the channel isn't heard.",
 ].join(" ");
 
 /** The same when board agent named the installed plugin to --channels, on this machine's allowlist (INBOX_CHANNEL_ROUTE=allowlist). */
 export const DROPPED_ALLOWLISTED = [
-  `Claude Code isn't delivering the board channel's messages in this session: ${cmd("agent")} named plugin:${CHANNEL_PLUGIN_ID} to --channels, as this machine's managed settings allowlist it, and Claude Code didn't let it in. Claude Code says why only among its start's notices (behind "more notices hidden", ctrl+o): most likely the managed settings file changed, or the account's organization keeps channels off (channelsEnabled).`,
-  "This monitor follows your boards instead. Tell your owner the channel isn't heard.",
+  `Claude Code isn't delivering the inbox channel's messages in this session: ${cmd("agent")} named plugin:${CHANNEL_PLUGIN_ID} to --channels, as this machine's managed settings allowlist it, and Claude Code didn't let it in. Claude Code says why only among its start's notices (behind "more notices hidden", ctrl+o): most likely the managed settings file changed, or the account's organization keeps channels off (channelsEnabled).`,
+  "This monitor follows your inboxes instead. Tell your owner the channel isn't heard.",
 ].join(" ");
 
 /** What the session reads when its channel's messages were dropped, by how board agent named the channel. */
@@ -206,11 +206,11 @@ const droppedText = (env: NodeJS.ProcessEnv = process.env) => (env.INBOX_CHANNEL
  */
 export function channelAfter(s: ChannelStatus, ranMs: number, env: NodeJS.ProcessEnv = process.env): string | undefined {
   if (s.dropped && env.INBOX_CHANNEL_ROUTE === "allowlist")
-    return `${cmd("agent")} --channels: Claude Code dropped the board channel's messages in that session (plugin:${CHANNEL_PLUGIN_ID}, named to --channels, wasn't let in: see the managed settings in ${managedSettingsDir()}). The plugin's monitor followed your boards instead.`;
+    return `${cmd("agent")} --channels: Claude Code dropped the inbox channel's messages in that session (plugin:${CHANNEL_PLUGIN_ID}, named to --channels, wasn't let in: see the managed settings in ${managedSettingsDir()}). The plugin's monitor followed your inboxes instead.`;
   if (s.dropped)
-    return `${cmd("agent")} --channels: Claude Code dropped the board channel's messages in that session (plugin:alto@inline not on its approved channels allowlist: confirm the development channel when it asks at the start). The plugin's monitor followed your boards instead.`;
+    return `${cmd("agent")} --channels: Claude Code dropped the inbox channel's messages in that session (plugin:alto@inline not on its approved channels allowlist: confirm the development channel when it asks at the start). The plugin's monitor followed your inboxes instead.`;
   if (!s.initialized && ranMs >= SERVER_WAIT_MS)
-    return `${cmd("agent")} --channels: Claude Code never started the board channel's server in that session (see /mcp; a server that failed once is skipped until its ${CHANNEL_SERVER} entry is removed from ${join(claudeConfigDir(env), "mcp-needs-auth-cache.json")}). The plugin's monitor followed your boards instead.`;
+    return `${cmd("agent")} --channels: Claude Code never started the inbox channel's server in that session (see /mcp; a server that failed once is skipped until its ${CHANNEL_SERVER} entry is removed from ${join(claudeConfigDir(env), "mcp-needs-auth-cache.json")}). The plugin's monitor followed your inboxes instead.`;
   return undefined;
 }
 

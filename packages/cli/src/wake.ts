@@ -19,7 +19,7 @@ export function withoutOtherSessions(env: NodeJS.ProcessEnv, keep: string): Node
   return own;
 }
 
-export const NOT_REGISTERED = `didn't register on any attached board (is it signed in? ${cmd("whoami")}). Its events won't reach it.`;
+export const NOT_REGISTERED = `didn't register in any attached inbox (is it signed in? ${cmd("whoami")}). Its events won't reach it.`;
 
 /** One line of `board stream` as the harness is handed it: led by `lead`, and named by its first 120 characters. */
 export const eventsInto = (lead: string, send: (text: string, what: string) => void) => (line: string) => send(`${lead}\n${line}`, line.length > 120 ? `${line.slice(0, 117)}...` : line);

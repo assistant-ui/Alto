@@ -595,7 +595,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
     const prefix = typeof value === "string" ? /^([A-Za-z][A-Za-z0-9]*)-\d+$/.exec(value)?.[1] : undefined;
     if (prefix) {
       const part = await byName(prefix);
-      if (!part) throw new ToolError(`${value} is on no ${flag ?? "file"} here (${parts.map((p) => p.name).join(", ") || "none"}).`, "invalid_args");
+      if (!part) throw new ToolError(`${value} is in no ${flag === "board" ? "inbox" : (flag ?? "file")} here (${parts.map((p) => p.name).join(", ") || "none"}).`, "invalid_args");
       return { one: part };
     }
     if (across === "merge" || across === "lines" || across === "first") return { across };

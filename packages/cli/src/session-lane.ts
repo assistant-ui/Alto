@@ -231,7 +231,7 @@ async function fromBoard(client: BoardClient, from: number | "now", open: boolea
     clearTimeout(timer);
     signal.removeEventListener("abort", stop);
   }
-  if (!start) throw new Error("the board didn't answer");
+  if (!start) throw new Error("the inbox didn't answer");
   return { start, rows };
 }
 
@@ -276,7 +276,7 @@ export function sessionLaneFollower(lanes: Record<string, SessionLane>, o: Sessi
     const direct = (at: number | "now", why: string) => {
       if (!off.has(prefix!)) {
         off.add(prefix!);
-        o.say(prefix!, `${prefix}: your agent session ${why}, so this board's events come from the board itself for now. Nothing is lost. If it stays so, the session may have lost its name there (Connect an agent, Alto sessions).`);
+        o.say(prefix!, `${prefix}: your agent session ${why}, so this inbox's events come from the inbox itself for now. Nothing is lost. If it stays so, the session may have lost its name there (Connect an agent, Alto sessions).`);
       }
       return client.follow(at, { onStart, onEvent: (row) => feed.drain(handlers, [row]) }, signal, undefined, { open: open && !started, direct: true });
     };
@@ -295,7 +295,7 @@ export function sessionLaneFollower(lanes: Record<string, SessionLane>, o: Sessi
       feed.out = true;
       return direct(rows.at(-1)!.seq, "missed an event");
     }
-    if (off.delete(prefix!)) o.say(prefix!, `${prefix}: this board's events come through your agent session again.`);
+    if (off.delete(prefix!)) o.say(prefix!, `${prefix}: this inbox's events come through your agent session again.`);
     await new Promise<void>((resolve) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const hand = () => ((timer = undefined), feed.drain(handlers));

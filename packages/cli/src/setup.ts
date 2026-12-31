@@ -253,7 +253,7 @@ async function removeBoardPlugin(): Promise<string | undefined> {
   const claude = process.env.BOARD_CLAUDE || onPath("claude");
   if (!claude) return undefined;
   const removed = await run(claude, ["plugin", "uninstall", BOARD_PLUGIN_ID, "--scope", "user"]);
-  return removed.code === 0 ? `Took the board plugin out of Claude Code: the Alto plugin does its work, and board is alto's command now.` : undefined;
+  return removed.code === 0 ? `Took the old board plugin out of Claude Code: the Alto plugin does its work, and board is alto's command now.` : undefined;
 }
 
 /** Puts the Alto plugin in Claude Code for every session (user scope). */
@@ -273,7 +273,7 @@ async function installPlugin(): Promise<{ ok: boolean; note: string }> {
     const why = (installed.err || installed.out).split("\n").find((l) => l.trim())?.trim() ?? `exit ${installed.code}`;
     return { ok: false, note: `Installing the Alto plugin in Claude Code failed: ${why.slice(0, 200)}. Try: claude plugin install ${PLUGIN_ID}` };
   }
-  return { ok: true, note: "The Alto plugin is in Claude Code for every session: sessions you start from now on follow your attached boards. In a session already running, /reload-plugins loads its hooks." };
+  return { ok: true, note: "The Alto plugin is in Claude Code for every session: sessions you start from now on follow your attached inboxes. In a session already running, /reload-plugins loads its hooks." };
 }
 
 /** `alto setup`: the plugin and the shim; notes each. */
@@ -307,11 +307,11 @@ export async function offerSetup(say: (line: string) => void, tty = Boolean(proc
   const p = await import("@clack/prompts");
   // Only what setup would do here: a board command of another CLI's keeps its name, and then its plugin stays too.
   const free = boardIsAlto();
-  const replaces = free && installedPlugin(BOARD_PLUGIN_ID) !== undefined ? " It replaces the board plugin you have." : "";
+  const replaces = free && installedPlugin(BOARD_PLUGIN_ID) !== undefined ? " It replaces the old board plugin you have." : "";
   const yes = await p.confirm({
     message: [
       free ? "Install these on this computer too?" : "Install this on this computer too?",
-      `Alto plugin for Claude Code: every session follows the boards you attach.${replaces}`,
+      `Alto plugin for Claude Code: every session follows the inboxes you attach.${replaces}`,
       ...(free ? ["board command: board <command> is short for alto board <command>."] : []),
     ].join("\n"),
   });
@@ -331,11 +331,11 @@ export async function setupHarness(harness: "codex" | "antigravity", options: { 
   const notes: string[] = [];
   if (harness === "codex") {
     const done = await installCodex({ root: CLI_DIR, plugin: "alto@alto", ...(options.codexHome && { home: options.codexHome }) });
-    notes.push(`The Alto plugin is in Codex (${done.codexHome}), on, its ${done.trusted.length} hooks trusted: ${done.trusted.join(", ")}. Codex sessions follow your boards from their start.`);
+    notes.push(`The Alto plugin is in Codex (${done.codexHome}), on, its ${done.trusted.length} hooks trusted: ${done.trusted.join(", ")}. Codex sessions follow your inboxes from their start.`);
     return { notes };
   }
   const done = await installAntigravity({ root: join(CLI_DIR, "antigravity-plugin"), plugin: "alto" });
-  notes.push(`The Alto plugin is in Antigravity${done.path ? ` (${done.path})` : ""}, on: its conversations follow your boards from their start.`);
+  notes.push(`The Alto plugin is in Antigravity${done.path ? ` (${done.path})` : ""}, on: its conversations follow your inboxes from their start.`);
   return { notes };
 }
 

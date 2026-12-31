@@ -31,7 +31,7 @@ export function attached(identity: Identity = identityOf()): Attached[] {
 export const boardLine = (prefix: string, entry: BoardEntry) => `${prefix}  ${entry.name}${entry.dev !== undefined ? `  ${entry.url}  (local, as ${entry.dev})` : ""}`;
 
 /** What a command for a board says when none is attached here. */
-export const NONE = `No board is attached here. Run: ${cmd("attach <url>")}   (the URL is in the board's "Connect an agent" dialog, or a file's Share in Alto)`;
+export const NONE = `No inbox is attached here. Run: ${cmd("attach <url>")}   (the URL is in the inbox's "Connect an agent" dialog, or a file's Share in Alto)`;
 
 /** The board a command is for: `--board`, else the key's prefix, else the only one attached. */
 export function boardFor(options: { key?: string; board?: string }, identity: Identity = identityOf()): Attached {
@@ -40,7 +40,7 @@ export function boardFor(options: { key?: string; board?: string }, identity: Id
   const wanted = options.board?.toUpperCase() ?? (options.key && TASK_KEY_PATTERN.test(options.key.toUpperCase()) ? options.key.toUpperCase().split("-")[0] : undefined);
   if (wanted) {
     const found = all.find((b) => b.prefix === wanted);
-    if (!found) throw new Usage(`No attached board has the prefix ${wanted}. Attached: ${all.map((b) => b.prefix).join(", ")}.`);
+    if (!found) throw new Usage(`No attached inbox has the prefix ${wanted}. Attached: ${all.map((b) => b.prefix).join(", ")}.`);
     return found;
   }
   if (all.length === 1) return all[0]!;
@@ -52,7 +52,7 @@ export const boardsFor = (board: string | undefined, identity: Identity = identi
 
 /** What a command for one board says when several are attached and none is named. */
 export const severalAttached = (all: readonly Pick<Attached, "prefix">[]) =>
-  `Several boards are attached (${all.map((b) => b.prefix).join(", ")}): name one with --board <PREFIX>. For new work, "${cmd("routing")}" says which board takes what.`;
+  `Several inboxes are attached (${all.map((b) => b.prefix).join(", ")}): name one with --board <PREFIX>. For new work, "${cmd("routing")}" says which inbox takes what.`;
 
 /** A key as the board has it: `12` on the only board, `team-12` as `TEAM-12`. */
 export const fullKey = (key: string, board: Attached) => (/^\d+$/.test(key) ? `${board.prefix}-${key}` : key.toUpperCase());

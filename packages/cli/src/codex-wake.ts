@@ -38,7 +38,7 @@ import { stream } from "./stream.ts";
 import { NOT_REGISTERED, aborted, ended, eventsInto, serial, stop, withoutOtherSessions, type Ended } from "./wake.ts";
 
 /** What each delivered line starts with: the session's start the board serves for wake "app-server" tells the agent so. */
-export const EVENTS_LEAD = `Board events (from ${cmd("codex")}). Act on each one (its "next" is the command to run):`;
+export const EVENTS_LEAD = `Inbox events (from ${cmd("codex")}). Act on each one (its "next" is the command to run):`;
 const TOKEN_ENV = "BOARD_CODEX_REMOTE_TOKEN";
 /**
  * A headless thread has nobody to approve anything, so it asks for nothing ("never"), and it needs the network: its
@@ -136,7 +136,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
     queue.add(async () => {
       try {
         const how = await deliver(server!, target, text);
-        if (options.headless) options.out(`board → codex (${how === "started" ? "new turn" : "into the running turn"}): ${what}`);
+        if (options.headless) options.out(`inbox → codex (${how === "started" ? "new turn" : "into the running turn"}): ${what}`);
       } catch (error) {
         say(`${cmd("codex")}: couldn't put ${what} into Codex's thread: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -161,14 +161,14 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
       say(`${cmd("codex")}: the session ${NOT_REGISTERED}`);
       return;
     }
-    if (start.stdout) send(start.stdout, "the board's guide");
+    if (start.stdout) send(start.stdout, "the inbox's guide");
     const abort = new AbortController();
     // As `board stream` runs for the plugin's monitor: every attached board, and the person's own workspace when attached;
     // it starts with what already waits on the agent (AUI-451).
     const identity = { agent: state.agent, session };
     const triage = triageClient(identity);
     const running = stream(attached(identity), { signal: abort.signal, open: true, ...(triage && { triage }), write: eventsInto(EVENTS_LEAD, send) }).catch((error) => {
-      say(`${cmd("codex")}: the board's events stopped: ${error instanceof Error ? error.message : String(error)}`);
+      say(`${cmd("codex")}: the inbox's events stopped: ${error instanceof Error ? error.message : String(error)}`);
     });
     stopStream = async () => {
       abort.abort();

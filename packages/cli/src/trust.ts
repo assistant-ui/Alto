@@ -248,8 +248,8 @@ const WHY: Record<Why, string> = {
   old: "signed more than a day ago",
   replayed: "a signature already seen on another message",
   duplicate: "another message here has the same id",
-  unposted: "from the board: no board CLI on this machine posted it",
-  reposted: "changed since a board CLI on this machine posted it (its words, task, reply, quoted step, mode or files)",
+  unposted: "from the inbox: no inbox CLI on this machine posted it",
+  reposted: "changed since an inbox CLI on this machine posted it (its words, task, reply, quoted step, mode or files)",
 };
 
 /**

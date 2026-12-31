@@ -206,7 +206,7 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
       type: "session.unheard",
       session: event.session,
       message: event.waiting,
-      text: `Nobody has answered your owner in their session ${event.session} since ${when(event.since)}: its agent, ${event.agent}, ${why}. The Board page says so to them and offers another agent. Bring ${event.agent} back if you run it, or tell your owner where they read you; the session is ${event.agent}'s until your owner picks another agent, so don't answer its work there.`,
+      text: `Nobody has answered your owner in their session ${event.session} since ${when(event.since)}: its agent, ${event.agent}, ${why}. The Inbox page says so to them and offers another agent. Bring ${event.agent} back if you run it, or tell your owner where they read you; the session is ${event.agent}'s until your owner picks another agent, so don't answer its work there.`,
       next: `${cmd("session")} show --session ${sid}`,
     };
   }

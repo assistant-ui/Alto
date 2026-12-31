@@ -47,7 +47,7 @@ export function findCodex(env: NodeJS.ProcessEnv = process.env, app: string | un
 /** The checkout this CLI runs from: its root holds the marketplace (`.agents/plugins/marketplace.json`). */
 function checkoutRoot(): string {
   const root = fileURLToPath(new URL("../../..", import.meta.url));
-  if (!existsSync(join(root, ".agents", "plugins", "marketplace.json"))) throw new CodexError(`This board CLI isn't running from a checkout of assistant-ui/inbox (no .agents/plugins/marketplace.json in ${root}).`);
+  if (!existsSync(join(root, ".agents", "plugins", "marketplace.json"))) throw new CodexError(`This inbox CLI isn't running from a checkout of assistant-ui/inbox (no .agents/plugins/marketplace.json in ${root}).`);
   return resolve(root);
 }
 
@@ -184,7 +184,7 @@ export async function installCodex(options: { home?: string; cwd?: string; env?:
   }
   const untrusted = again.hooks.filter((h) => h.trustStatus !== "trusted");
   if (untrusted.length || !again.hooks.length) {
-    throw new CodexError(`Codex still doesn't trust ${untrusted.length ? untrusted.map((h) => `${hookName(h)} (${h.trustStatus})`).join(", ") : `${id}'s hooks (it lists none now)`} after Board wrote ${config}. Trust them in Codex's /hooks instead.`);
+    throw new CodexError(`Codex still doesn't trust ${untrusted.length ? untrusted.map((h) => `${hookName(h)} (${h.trustStatus})`).join(", ") : `${id}'s hooks (it lists none now)`} after Inbox wrote ${config}. Trust them in Codex's /hooks instead.`);
   }
   return { codexHome, config, marketplace: root, hooks: again.hooks, trusted: again.hooks.map(hookName).sort(), changed };
 }

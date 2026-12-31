@@ -40,7 +40,7 @@ import { stream } from "./stream.ts";
 import { NOT_REGISTERED, aborted, ended, eventsInto, serial, stop as stopChild, withoutOtherSessions } from "./wake.ts";
 
 /** What each message the listener sends starts with (its lines are the stream's, one list of events each). */
-export const EVENTS_LEAD = `Board events (from ${LISTEN_COMMAND}). Act on each one (its "next" is the command to run):`;
+export const EVENTS_LEAD = `Inbox events (from ${LISTEN_COMMAND}). Act on each one (its "next" is the command to run):`;
 /** The board commands a task is worked with, each taking words and FLAGS. Reads and task writes alone. */
 const TASK_COMMANDS =
   "help|skill|events|tasks|show|log|thread|boards|bosun|feedback|presence|add|start|note|reply|place|step|run|claim|finish|move|ending|snooze|rank|edit|ack|watch|unwatch|session (?:show|list|say)|agent (?:inbox|list|beat|idle)";
@@ -143,7 +143,7 @@ export async function runListen(options: ListenOptions): Promise<number> {
   const session = env.ANTIGRAVITY_CONVERSATION_ID;
   const exe = env.ANTIGRAVITY_AGENTAPI_EXE;
   if (!session || !exe || !env.ANTIGRAVITY_LS_ADDRESS)
-    throw new Usage(`${LISTEN_COMMAND} runs inside an Antigravity conversation, as a background command its agent starts (run_command with IsDaemon: true): only there can it put messages into the conversation. Elsewhere: ${cmd("antigravity")} starts Antigravity on the board.`);
+    throw new Usage(`${LISTEN_COMMAND} runs inside an Antigravity conversation, as a background command its agent starts (run_command with IsDaemon: true): only there can it put messages into the conversation. Elsewhere: ${cmd("antigravity")} starts Antigravity in the inbox.`);
   if (!attached().length) throw new Usage(NONE);
   const cwd = options.cwd ?? process.cwd();
   const say = (line: string) => options.err(`${LISTEN_COMMAND}: ${line}`);
@@ -151,7 +151,7 @@ export async function runListen(options: ListenOptions): Promise<number> {
   const send = (text: string, what: string) => {
     queue.add(() =>
       sendMessage(exe, session, text, env).then(
-        () => options.out(`board → antigravity: ${what}`),
+        () => options.out(`inbox → antigravity: ${what}`),
         (error: Error) => say(`couldn't put ${what} into the conversation: ${error.message}`),
       ),
     );
@@ -159,7 +159,7 @@ export async function runListen(options: ListenOptions): Promise<number> {
 
   let state = sessionState(session);
   if (state && !state.leftAt && streamAlive([state.agent, session])) {
-    options.out(`${LISTEN_COMMAND}: one runs for this conversation already (${state.name}); it brings the board's events. Nothing to do.`);
+    options.out(`${LISTEN_COMMAND}: one runs for this conversation already (${state.name}); it brings the inbox's events. Nothing to do.`);
     return 0;
   }
   // Not on the board yet (no plugin, or it hadn't joined): it joins here, and its start is the first message.
@@ -167,12 +167,12 @@ export async function runListen(options: ListenOptions): Promise<number> {
     const start = await hook("SessionStart", { session_id: session, cwd, source: "startup" }, { harness: "antigravity", wake: "mcp", env, start: (served) => connectStart(served, antigravityHearing(true)) });
     state = sessionState(session);
     if (!state) throw new Usage(`This conversation ${NOT_REGISTERED}`);
-    if (start.stdout) send(start.stdout, "the board's guide");
+    if (start.stdout) send(start.stdout, "the inbox's guide");
   }
   // On the board by itself once, and its reason is gone (join.ts, AUI-767): as its hooks, it follows nothing.
   const joined = () => !!joinedOf(session, env, cwd);
   if (!joined()) {
-    options.out(`${LISTEN_COMMAND}: this conversation is off the board: its join has ended, so there is nothing to follow. Only its owner puts it back on (they can run ${cmd("connect")}).`);
+    options.out(`${LISTEN_COMMAND}: this conversation is out of the inbox: its join has ended, so there is nothing to follow. Only its owner puts it back in (they can run ${cmd("connect")}).`);
     return 0;
   }
 
@@ -195,7 +195,7 @@ export async function runListen(options: ListenOptions): Promise<number> {
   const triage = triageClient(identity);
   // What waits on the agent was in its start (wake "mcp" lists it), so the stream brings only what comes next.
   const running = stream(attached(identity), { signal: stop.signal, identity, joined, ...(triage && { triage }), write: eventsInto(EVENTS_LEAD, send) }).catch((error: unknown) => {
-    say(`the board's events stopped: ${error instanceof Error ? error.message : String(error)}`);
+    say(`the inbox's events stopped: ${error instanceof Error ? error.message : String(error)}`);
   });
   options.out(`${LISTEN_COMMAND}: ${state.name} (${state.agent}) hears ${attached(identity).map((b) => b.prefix).join(", ")}; its events go into conversation ${session}.`);
   const why = await Promise.race([ended, running.then(() => "stopped" as const)]);

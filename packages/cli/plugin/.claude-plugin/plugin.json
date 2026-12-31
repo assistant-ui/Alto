@@ -1,7 +1,7 @@
 {
   "name": "alto",
   "version": "0.5.0",
-  "description": "Every session follows the boards you attached with alto attach: it registers on them, reports its sub-agents and gets their events.",
+  "description": "Every session follows the inboxes you attached with alto attach: it registers on them, reports its sub-agents and gets their events.",
   "author": {
     "name": "Alto"
   },

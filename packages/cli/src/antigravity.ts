@@ -111,19 +111,19 @@ export const LISTEN_COMMAND = `${cmd("antigravity")} listen`;
  * How an Antigravity conversation hears the board (the start's last part, in place of the board's line on how events
  * arrive): the listener, once it runs (`listening`), else how to start it.
  */
-export function antigravityHearing(listening: boolean, head = "## Hearing the board (from the board CLI on this machine)"): string {
-  if (listening) return [head, "", `This conversation hears the board already: \`${LISTEN_COMMAND}\` runs and puts the board's events into it as messages. Don't start it again, and don't start \`${cmd("stream")}\`.`].join("\n");
+export function antigravityHearing(listening: boolean, head = "## Hearing the inbox (from the inbox CLI on this machine)"): string {
+  if (listening) return [head, "", `This conversation hears the inbox already: \`${LISTEN_COMMAND}\` runs and puts the inbox's events into it as messages. Don't start it again, and don't start \`${cmd("stream")}\`.`].join("\n");
   return [
     head,
     "",
-    `Start the board's listener now, before anything else: run \`${LISTEN_COMMAND}\` with your run_command tool as a daemon (IsDaemon: true, no NotificationTimeoutSeconds). It runs for the whole conversation and puts the board's events into it as messages: they wake you when you are idle and reach you mid-turn. Run it once; if it says one runs already, that one is yours. Don't start \`${cmd("stream")}\`.`,
-    "Each message it sends is a list of board events. Act on each one: its `next` is the command to run. Until it runs, the board's news reaches you as each of your turns ends.",
-    "Reply and act with the board commands, as the guide says.",
+    `Start the inbox's listener now, before anything else: run \`${LISTEN_COMMAND}\` with your run_command tool as a daemon (IsDaemon: true, no NotificationTimeoutSeconds). It runs for the whole conversation and puts the inbox's events into it as messages: they wake you when you are idle and reach you mid-turn. Run it once; if it says one runs already, that one is yours. Don't start \`${cmd("stream")}\`.`,
+    "Each message it sends is a list of inbox events. Act on each one: its `next` is the command to run. Until it runs, the inbox's news reaches you as each of your turns ends.",
+    "Reply and act with the inbox commands, as the guide says.",
   ].join("\n");
 }
 
 /** The first prompt `board antigravity` gives agy: start the listener, then wait for the board. */
-export const LAUNCH_PROMPT = `You are on the board as your owner's agent. First, run \`${LISTEN_COMMAND}\` with your run_command tool as a daemon (IsDaemon: true): it puts the board's events into this conversation. Then act on each event it brings, as the board's guide says, and otherwise wait.`;
+export const LAUNCH_PROMPT = `You are in the inbox as your owner's agent. First, run \`${LISTEN_COMMAND}\` with your run_command tool as a daemon (IsDaemon: true): it puts the inbox's events into this conversation. Then act on each event it brings, as the inbox's guide says, and otherwise wait.`;
 
 /** How a headless agent writes a text into a command: in double quotes, a backtick or a $ would be refused. */
 export const QUOTE_TEXT = String.raw`Put text in a command in single quotes, a ' in it as '\''.`;

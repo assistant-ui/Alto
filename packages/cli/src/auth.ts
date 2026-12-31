@@ -409,7 +409,7 @@ export async function deviceHeaders(url: string, method: string, to: string | UR
 /** The Authorization header's value for a board. */
 export async function bearer(entry: BoardEntry, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>): Promise<string> {
   if (entry.dev !== undefined) {
-    if (!isLoopback(entry.url)) throw new Error("A development sign-in only works for a board on this machine.");
+    if (!isLoopback(entry.url)) throw new Error("A development sign-in only works for an inbox on this machine.");
     return `dev:${entry.dev}`;
   }
   const cached = cachedToken(entry.url);

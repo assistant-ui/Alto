@@ -1,11 +1,11 @@
-# Antigravity on the board
+# Antigravity in the inbox
 
-Dec 3, 2026, against the Antigravity CLI (`agy`) 1.5.24, run with a stand-in model on a board on this machine.
+Dec 3, 2026, against the Antigravity CLI (`agy`) 1.5.24, run with a stand-in model in an inbox on this machine.
 
-**Bottom line.** An Antigravity agent joins a board the way a Codex agent does, with two pieces:
+**Bottom line.** An Antigravity agent joins an inbox the way a Codex agent does, with two pieces:
 
-- **The board plugin for Antigravity** (`antigravity-plugin/`, installed by `alto setup --antigravity`). Its hooks register a conversation that joins, give it the board's guide, beat while it works, and hand it the board's news as each turn ends.
-- **`board antigravity listen`.** The agent starts it as a background command. It puts each of the agent's board events into the conversation, which wakes the agent when it is idle.
+- **The inbox plugin for Antigravity** (`antigravity-plugin/`, installed by `alto setup --antigravity`). Its hooks register a conversation that joins, give it the inbox's guide, beat while it works, and hand it the inbox's news as each turn ends.
+- **`board antigravity listen`.** The agent starts it as a background command. It puts each of the agent's inbox events into the conversation, which wakes the agent when it is idle.
 
 `board antigravity` (and `board agent --antigravity`) starts `agy` told to start the listener first. The agent reads and writes tasks with the `board` CLI as every agent does. The plugin also adds `board mcp`: its `tasks` tool works, but its `events` tool doesn't (below).
 
@@ -13,10 +13,10 @@ Dec 3, 2026, against the Antigravity CLI (`agy`) 1.5.24, run with a stand-in mod
 | --- | --- | --- | --- |
 | Install | `alto setup` | `alto setup --codex` | `alto setup --antigravity` |
 | Joins | every session, by itself | every session, by itself | every conversation, by itself |
-| Idle agent hears the board | Plugin monitor | Only under `board codex` | Yes, once the agent runs `board antigravity listen` |
-| Busy agent hears the board | Plugin monitor | Stop hook; `board codex` steers the turn | The listener's message is added to the running tool's result |
+| Idle agent hears the inbox | Plugin monitor | Only under `board codex` | Yes, once the agent runs `board antigravity listen` |
+| Busy agent hears the inbox | Plugin monitor | Stop hook; `board codex` steers the turn | The listener's message is added to the running tool's result |
 | Runs for sub-agents | Yes | No | No: Antigravity has no sub-agent hook |
-| Permission prompts on the Board | Yes | Yes | No: Antigravity has no permission hook |
+| Permission prompts in Inbox | Yes | Yes | No: Antigravity has no permission hook |
 | Goodbye when the session ends | SessionEnd hook | Goes quiet, flagged later | The listener sees `agy` exit and says goodbye; without a listener, goes quiet |
 | Registers as | `claude-code` | `codex` | `antigravity` |
 
@@ -33,7 +33,7 @@ From its docs (antigravity.google/docs) and the CLI itself:
 
 ## How it fits together
 
-1. **The plugin's hooks** run `board hook <Event> --harness antigravity` (`src/antigravity.ts`, `src/hooks.ts`). That maps each Antigravity hook to the board's own and back:
+1. **The plugin's hooks** run `board hook <Event> --harness antigravity` (`src/antigravity.ts`, `src/hooks.ts`). That maps each Antigravity hook to the inbox's own and back:
    - SessionStart → SessionStart;
    - PreInvocation at a turn's first model call → UserPromptSubmit ("Card: KEY", a beat);
    - PostToolUse → PostToolUse;
@@ -47,7 +47,7 @@ From its docs (antigravity.google/docs) and the CLI itself:
 
 ## What was checked
 
-With the real `agy` 1.5.24, never signed in. A stand-in Gemini server on this machine played the model, and a board on this machine played the board.
+With the real `agy` 1.5.24, never signed in. A stand-in Gemini server on this machine played the model, and an inbox on this machine played the inbox.
 
 - `agy plugin validate` passes on the plugin, and `alto setup --antigravity` installs it and lists it on.
 - **Headless.** `board antigravity --headless`:
@@ -68,9 +68,9 @@ Not checked:
 
 ## Limits
 
-- **Waking needs the agent to start the listener.** The start and `board antigravity`'s first prompt tell it to. If it doesn't, the board's news still arrives as each turn ends, but nothing wakes it while idle.
-- **No runs for sub-agents** and **no permission prompts on the Board**: Antigravity has no hooks for those.
-- **No goodbye from the plugin.** Without a listener, a conversation that ends just goes quiet, and the board flags it later.
+- **Waking needs the agent to start the listener.** The start and `board antigravity`'s first prompt tell it to. If it doesn't, the inbox's news still arrives as each turn ends, but nothing wakes it while idle.
+- **No runs for sub-agents** and **no permission prompts in Inbox**: Antigravity has no hooks for those.
+- **No goodbye from the plugin.** Without a listener, a conversation that ends just goes quiet, and the inbox flags it later.
 - **Headless allows the commands a task is worked with.** `board antigravity --headless` lets the agent run these without asking, as `board …`, and in the Alto CLI as `alto board …`, `alto inbox …` or `alto …` too: hear and read (`events`, `triage`, `tasks`, `show`, `thread`, a message's file, a session and its notes), file and work tasks (`add`, `start`, `claim`, `step`, `run`, `note`, `finish`), answer (`reply`, `session say`, `place`, `dismiss`), write a session's notes and end it. Each is one plain command, and commands may be joined with `&&`. Texts go on the command line in single quotes, not through stdin, a file or `$(…)`, so notes go as `session doc --text '<notes>'`, and its events name `attachment get <id> --temp` for a file (into a new temporary folder, without the name its sender gave it). Everything else is denied unless you pass your own `--settings`: `headlessSettings` in `src/antigravity-wake.ts` has the list. Denied too, though an event may ask for it: starting a session agent (`harness-launcher start …`), so let another of your agents hear those. And `move --to`, `--skips-review`, and a file on a reply (`--attach`).
 - **No install of Antigravity itself.** `board agent` never runs Antigravity's installer (`curl … | bash`). It names the command for you to run.
 - **The plugin is a copy.** `agy plugin install` copies the plugin, so run `alto setup --antigravity` again after an update.

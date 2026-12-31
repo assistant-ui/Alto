@@ -61,7 +61,7 @@ const neverSent = (error: unknown) => {
 class WriteUnknown extends Error {
   constructor(cause: unknown) {
     super(
-      `The board didn't answer (${cause instanceof Error ? cause.message : String(cause)}), so this may or may not have happened. Check before doing it again (${cmd("show")} <KEY>, ${cmd("thread")} <KEY>); the same command again is safe only once you know it didn't.`,
+      `The inbox didn't answer (${cause instanceof Error ? cause.message : String(cause)}), so this may or may not have happened. Check before doing it again (${cmd("show")} <KEY>, ${cmd("thread")} <KEY>); the same command again is safe only once you know it didn't.`,
     );
     this.name = "WriteUnknown";
   }
@@ -80,7 +80,7 @@ function refusedOf(status: number, parsed: unknown, text: string): Refused {
   const refusal = parsed as (Partial<Refusal> & { error?: unknown }) | undefined;
   if (refusal && typeof refusal.code === "string") return new Refused({ code: refusal.code, status, message: refusal.message ?? refusal.code, data: refusal.data });
   if (refusal && typeof refusal.error === "string") return new Refused({ code: refusal.error, status, message: refusal.message ?? `The cloud answered ${status} (${refusal.error}).` }, true);
-  return new Refused({ code: `http_${status}`, status, message: `The board answered ${status}: ${text.slice(0, 200)}` }, true);
+  return new Refused({ code: `http_${status}`, status, message: `The inbox answered ${status}: ${text.slice(0, 200)}` }, true);
 }
 
 export type Identity = { agent?: string; session?: string };
@@ -329,7 +329,7 @@ export class BoardClient {
         const response = await send();
         if (!RESTARTING.has(response.status)) return response;
         await response.body?.cancel().catch(() => {});
-        lost = new Error(`the board answered ${response.status}`);
+        lost = new Error(`the inbox answered ${response.status}`);
       } catch (error) {
         if (error instanceof SignedOut || (unlessUnsent && neverSent(error))) throw error;
         lost = error;

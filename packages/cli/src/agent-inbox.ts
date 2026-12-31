@@ -69,7 +69,7 @@ export function itemLine({ item }: Found): string {
 /** `alto inbox` and `board agent inbox`: what waits on this agent, each with its command. `boards`: how many were asked. */
 export function inboxText(found: readonly Found[], more: number, unread: readonly Unread[] = [], boards = Infinity): string {
   const failed = unread.map((u) => `${u.board} couldn't be read, so something may wait there: ${unreadWhy(u)}`);
-  if (!found.length) return [failed.length >= boards ? "No board could be read." : `Nothing waits on you${failed.length ? " on the boards that could be read" : ""}.`, ...failed].join("\n");
+  if (!found.length) return [failed.length >= boards ? "No inbox could be read." : `Nothing waits on you${failed.length ? " in the inboxes that could be read" : ""}.`, ...failed].join("\n");
   return [
     `${found.length + more} wait${found.length + more === 1 ? "s" : ""} on you. Handle each with its command, or dismiss one that needs nothing: alto dismiss <id> '<why>'.`,
     ...found.map(itemLine),
@@ -81,7 +81,7 @@ export function inboxText(found: readonly Found[], more: number, unread: readonl
 /** The Stop hook's hold, n of HOLDS: why the stop waits, and what lets it go. */
 export function holdText(found: readonly Found[], more: number, n: number): string {
   return [
-    `Before you stop: ${found.length + more === 1 ? "1 item waits" : `${found.length + more} items wait`} on you on your boards. Handle each with its command (--re <id> ties the write to it), or dismiss one that needs nothing: alto dismiss <id> '<why>'. Hold ${n} of ${HOLDS}: after the ${HOLDS === 3 ? "third" : `${HOLDS}th`}, the stop goes ahead and each item tells its owner you stopped with it.`,
+    `Before you stop: ${found.length + more === 1 ? "1 item waits" : `${found.length + more} items wait`} on you in your inboxes. Handle each with its command (--re <id> ties the write to it), or dismiss one that needs nothing: alto dismiss <id> '<why>'. Hold ${n} of ${HOLDS}: after the ${HOLDS === 3 ? "third" : `${HOLDS}th`}, the stop goes ahead and each item tells its owner you stopped with it.`,
     ...found.map(itemLine),
     ...(more ? [`And ${more} more: alto inbox lists them.`] : []),
   ].join("\n");
