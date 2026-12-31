@@ -52,7 +52,7 @@ function TextArea() {
     return onPageAway(() => saveTextEdit(editor, written.current), undefined, true);
   }, [editor]);
   if (!textEdit) return null;
-  const node = textEdit.isNew ? newLayer(doc, textEdit) : textEdit.node;
+  const node = newLayer(doc, textEdit);
   // A new node isn't in the document yet; add it so its parents' transforms apply.
   const withNode = { ...doc, nodes: { ...doc.nodes, [node.id]: node } };
   const m = multiply([viewport.zoom, 0, 0, viewport.zoom, viewport.x, viewport.y], worldMatrix(withNode, node));
