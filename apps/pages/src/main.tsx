@@ -79,6 +79,7 @@ import { ago } from "alto-ui/ago";
 import { useAppName } from "alto-ui/app-name";
 import { listRow } from "alto-ui/in-time";
 import { AskAlto, PANEL as CHAT, useDocked } from "alto-ui/ask-alto";
+import "alto-ui/caret-in-sight";
 import { useSharedDraft } from "alto-ui/shared-draft";
 import { mayRestart, onRestart } from "alto-ui/restart";
 import { AskField, type Asked } from "alto-ui/ask-field";

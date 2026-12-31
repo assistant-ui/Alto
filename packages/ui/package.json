@@ -8,6 +8,7 @@
     "**/*.css",
     "./src/storage/kept.ts",
     "./src/kit/mark-space.ts",
+    "./src/input/caret-in-sight.ts",
     "./src/kit/theme.tsx"
   ],
   "exports": {
@@ -77,6 +78,7 @@
     "./keys": "./src/input/keys.ts",
     "./named": "./src/text/named.ts",
     "./moved-caret": "./src/input/moved-caret.ts",
+    "./caret-in-sight": "./src/input/caret-in-sight.ts",
     "./refused-caret": "./src/input/refused-caret.ts",
     "./kit": "./src/kit/index.tsx",
     "./kit/*.css": "./src/kit/*.css",

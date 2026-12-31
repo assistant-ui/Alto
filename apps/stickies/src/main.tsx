@@ -11,6 +11,7 @@ import { dropDeleted, openBoard, type BoardFile, type LiveBoardFile } from "../.
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useLiveBoard } from "../../shared/use-live-board";
 import { AppName } from "alto-ui/app-name";
+import "alto-ui/caret-in-sight";
 import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
 import { Bar, Confirm, Icon, IconButton, Toasts, Waiting, useNarrow, type Connection, type Toast } from "alto-ui/kit";
 import { useRemovedWords } from "alto-ui/removed-words";

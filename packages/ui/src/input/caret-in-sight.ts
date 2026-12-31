@@ -1,0 +1,42 @@
+// Imported by an app where people write down a long page: the line they write in stays in sight when the page gets lower.
+// On a phone the shell ends the page above the keyboard, and the browser doesn't scroll what is in it after that.
+import { atCaret } from "./own-undo";
+
+/** How far down the page the caret's line ends. */
+function caretFoot(el: Element | null): number | undefined {
+  if (el instanceof HTMLTextAreaElement) {
+    let foot: number | undefined;
+    atCaret(el, el.selectionDirection === "backward" ? el.selectionStart : el.selectionEnd, (end, copy) => {
+      copy.style.top = `${el.offsetTop - el.scrollTop}px`;
+      foot = end.getBoundingClientRect().bottom;
+    });
+    return foot;
+  }
+  const { focusNode: node, focusOffset: at } = getSelection()!;
+  if (!node || !(el as HTMLElement | null)?.isContentEditable) return;
+  const caret = document.createRange();
+  caret.setStart(node, at);
+  // On an empty line the caret has no box of its own: the line has, and Docs' last one goes on to the page's foot.
+  for (const on of [caret, node.childNodes[at], node, node.parentElement] as (Partial<Element> | undefined)[]) {
+    const box = on?.getBoundingClientRect?.();
+    if (box?.height) return Math.min(box.bottom, box.top + 24);
+  }
+}
+
+let high = innerHeight;
+// Scrolls up a line that was in sight and isn't since the page got lower, just into sight again.
+addEventListener("resize", () => {
+  const fell = high - innerHeight;
+  high = innerHeight;
+  if (fell <= 0) return;
+  let foot = caretFoot(document.activeElement) ?? 0;
+  for (let box = document.activeElement; box; box = box.parentElement) {
+    if (!/auto|scroll/.test(getComputedStyle(box).overflowY)) continue;
+    const under = foot - Math.min(high, box.getBoundingClientRect().bottom);
+    // Under by a line more than the page fell, it was out of sight before: the person is reading elsewhere.
+    if (under <= 0 || under > fell + 16) continue;
+    const top = box.scrollTop;
+    box.scrollTop += Math.ceil(under);
+    foot -= box.scrollTop - top;
+  }
+});
