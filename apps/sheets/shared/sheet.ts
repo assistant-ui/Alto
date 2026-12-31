@@ -322,8 +322,22 @@ export function general(n: number): string {
   return String(Number.isFinite(rounded) ? rounded : n);
 }
 
-function grouped(n: number, digits: number): string {
-  const [whole, part] = Math.abs(round(n, digits)).toFixed(digits).split(".");
+/**
+ * A non-negative number times 10^shift with `digits` decimals, written from its shortest digits: toFixed would show a
+ * double's binary noise from 1e14 up and switch to exponents at 1e21.
+ */
+function fixed(r: number, digits: number, shift: number): string[] {
+  if (!Number.isFinite(r)) return [String(r)];
+  const [mantissa, exponent] = r.toExponential().split("e");
+  const decimal = mantissa!.replace(".", "");
+  const point = r === 0 ? 1 : Number(exponent) + 1 + shift;
+  const whole = point <= 0 ? "0" : decimal.slice(0, point).padEnd(point, "0");
+  const part = point < 0 ? "0".repeat(-point) + decimal : decimal.slice(point);
+  return digits > 0 ? [whole, part.padEnd(digits, "0")] : [whole];
+}
+
+function grouped(n: number, digits: number, shift = 0): string {
+  const [whole, part] = fixed(Math.abs(round(n, digits + shift)), digits, shift);
   const text = `${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${part ? `.${part}` : ""}`;
   return n < 0 && /[1-9]/.test(text) ? `-${text}` : text;
 }
@@ -336,7 +350,7 @@ export function formatNumber(n: number, format: Format): string {
       const [mantissa, exponent] = general(n).split("e");
       return `${mantissa}e+${Number(exponent) + 2}%`;
     }
-    return `${grouped(shiftDecimal(round(n, 4), 2), 2)}%`;
+    return `${grouped(n, 2, 2)}%`;
   }
   if (format === "currency") {
     const text = grouped(n, 2);
