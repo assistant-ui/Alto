@@ -5,7 +5,7 @@ import { EMOJI } from "../components/emoji";
 import { MAX_ICON_BYTES } from "../../../../packages/shell/src/bundle-meta";
 import { devIcon, newDevAppId, DEV_ICON } from "../developer/dev-store";
 import { AppIcon } from "../components/app-icon";
-import { Dialog, dialogActions } from "../components/dialog";
+import { Dialog, dialogActions, useHeld } from "../components/dialog";
 import { FileInput } from "../components/file-input";
 import { ImageCropper, cropImage, type ImageCrop } from "./image-cropper";
 import { Tabs } from "../components/tabs";
@@ -54,6 +54,7 @@ export default function CreateAppDialog({ onClose, onSubmit }: {
   const [id] = useState(newDevAppId);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const held = useHeld(busy);
   const [error, setError] = useState<string | null>(null);
   /** Why pasted SVG code wasn't taken as the icon; any change to the icon clears it. */
   const [iconError, setIconError] = useState<string | null>(null);
@@ -122,7 +123,7 @@ export default function CreateAppDialog({ onClose, onSubmit }: {
   );
 
   return (
-    <Dialog ref={dialog} className={`${sheetLook} create-app [&_.tabs_[role='tab']]:h-8 [&_.tabs_[role='tab']]:py-0 [&_.tabs_[role='tab']]:px-3.5 [&_[role='tabpanel']:not(:empty)]:flex [&_[role='tabpanel']:not(:empty)]:flex-col [&_[role='tabpanel']:not(:empty)]:gap-3 [&_[role='tabpanel']:not(:empty)]:mt-3`} dismissOnBackdrop onClose={onClose} heading="Create app">
+    <Dialog ref={dialog} busy={held} className={`${sheetLook} create-app [&_.tabs_[role='tab']]:h-8 [&_.tabs_[role='tab']]:py-0 [&_.tabs_[role='tab']]:px-3.5 [&_[role='tabpanel']:not(:empty)]:flex [&_[role='tabpanel']:not(:empty)]:flex-col [&_[role='tabpanel']:not(:empty)]:gap-3 [&_[role='tabpanel']:not(:empty)]:mt-3`} dismissOnBackdrop onClose={onClose} heading="Create app">
       <form
         // SVG code pasted anywhere in the dialog is the icon.
         onPaste={(e) => {
@@ -140,7 +141,7 @@ export default function CreateAppDialog({ onClose, onSubmit }: {
           setBusy(true);
           setError(null);
           (async () => onSubmit(name.trim(), { id, icon: kind === "image" && image && crop ? await cut(image.file, crop) : icon }))().then(
-            () => dialog.current?.close(),
+            () => dialog.current?.open && onClose(),
             (err: unknown) => fail(err instanceof Error ? err.message : String(err)),
           );
         }}
@@ -250,7 +251,7 @@ export default function CreateAppDialog({ onClose, onSubmit }: {
           </p>
         )}
         <div className={dialogActions}>
-          <button type="button" className="ghost" onClick={() => dialog.current?.close()}>
+          <button type="button" className="ghost" disabled={held} onClick={() => dialog.current?.close()}>
             Cancel
           </button>
           <button disabled={busy || !name.trim()}>{busy ? "Creating…" : "Create"}</button>
