@@ -7,7 +7,7 @@ import { Assistant, tagged, tooling, WHOLE, type Change as Said, type Job, type 
 import { losing } from "alto-ui/gone";
 import type { useStatewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
-import { draftOf, EXAMPLE, lostIn, packagesOf, svgOf, type Component, type Draft, type SandboxFile } from "../shared/item";
+import { draftOf, EXAMPLE, lostNote, packagesOf, svgOf, type Component, type Draft, type SandboxFile } from "../shared/item";
 import { HOME } from "./home";
 import { ALL } from "./kit";
 import { readKit, tokensOf } from "./kit-inspector";
@@ -161,10 +161,9 @@ function changeOf(title: string, draft: Draft, to: Record<string, string | null>
 /** What the preview can't load, and what isn't there wherever it is installed, so the model can say so or put it right. */
 const missing = (draft: Draft) => {
   const packages = packagesOf(draft.files).filter((name) => !name.startsWith("@hugeicons/") && !["@ui-sdk/react", "@paper-design/shaders-react", "diagrammatic"].includes(name));
-  const lost = lostIn(draft.files);
   const note = [
     packages.length && `Run can't show it: ${packages.join(", ")} isn't here. It installs with its packages all the same.`,
-    lost.length && `Not among its files: ${lost.join(", ")}. Add what it imports or take the import out: where it is installed, it may not build.`,
+    lostNote(draft.files),
   ].filter(Boolean);
   return note.length ? { note: note.join(" ") } : {};
 };

@@ -65,9 +65,12 @@ export function packagesOf(files: readonly SandboxFile[]): string[] {
 }
 
 /** What a component imports by a relative path that none of the files it installs is at. A path out of its folder is the project's own. */
-export function lostIn(files: readonly SandboxFile[]): string[] {
+function lostIn(files: readonly SandboxFile[]): string[] {
   const own = files.filter((f) => f.path !== EXAMPLE);
-  const there = new Set(own.flatMap(({ path }) => [path, path.replace(/\.([jt]sx?|json)$/, ""), path.replace(/(^|\/)index\.\w+$/, "")]));
+  const there = new Set(own.flatMap(({ path }) => {
+    const bare = path.replace(/(\.d)?\.([jt]sx?|json)$/, "");
+    return [path, bare, bare.replace(/(^|\/)index$/, "")];
+  }));
   return own.flatMap((file) =>
     importsOf(file)
       .filter((id) => {
@@ -76,6 +79,11 @@ export function lostIn(files: readonly SandboxFile[]): string[] {
       })
       .map((id) => `${id} (in ${file.path})`),
   );
+}
+
+export function lostNote(files: readonly SandboxFile[]): string | undefined {
+  const lost = lostIn(files);
+  return lost.length ? `Not among its files: ${lost.join(", ")}. Add what it imports or take the import out: where it is installed, it may not build.` : undefined;
 }
 
 /** The component as shadcn's command reads it: its files land together in components/<name>. */
