@@ -1,7 +1,7 @@
 // Holds what a model sends a tool to the tool's schema, which nothing between the two does.
 
 /** What of `sent` its schema refuses with `additionalProperties: false`, in toolport's words, which hold it over MCP. No app's tool here has a schema of choices or references. */
-export function unknownIn(schema: any, sent: unknown, at = ""): string[] {
+function unknownIn(schema: any, sent: unknown, at = ""): string[] {
   if (Array.isArray(sent)) return sent.flatMap((one, i) => unknownIn(schema?.items, one, `${at}[${i}]`));
   if (typeof sent !== "object" || !sent || !schema) return [];
   const known = schema.properties ?? {};
@@ -18,10 +18,11 @@ export function misfit(schema: any, sent: unknown): string | undefined {
   const given = (sent ?? {}) as Record<string, unknown>;
   const wrong = [
     ...unknownIn(schema, given),
-    ...Object.entries<{ type?: string }>(schema.properties ?? {}).flatMap(([name, { type }]) => {
+    ...Object.entries<{ type?: string | string[] }>(schema.properties ?? {}).flatMap(([name, { type }]) => {
       const one = given[name] ?? undefined;
       if (one === undefined) return schema.required?.includes(name) ? [`missing required argument "${name}"`] : [];
-      return type && typeOf(one) !== type ? [`"${name}" expected ${type}, got ${typeOf(one)}`] : [];
+      const is = [typeOf(one), ...(Number.isInteger(one) ? ["integer"] : [])];
+      return type && ![type].flat().some((t) => is.includes(t)) ? [`"${name}" expected ${type}, got ${typeOf(one)}`] : [];
     }),
   ];
   return wrong.length ? [...wrong, "nothing was done"].join("; ") : undefined;
