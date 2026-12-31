@@ -8,8 +8,8 @@ import { inPicture, READ_ONLY, sdkRequest } from "./messages/sdk-requests";
 /** The sandbox flags of such a frame: no pages or tabs of its own, no downloads, no forms. */
 export const PICTURE_FLAGS = "allow-scripts allow-same-origin";
 
-/** What such a frame may use of the browser: nothing, and it is told by name to leave the keyboard alone. */
-export const PICTURE_ALLOW = "focus-without-user-activation 'none'";
+/** A shown file leaves the keyboard where the person put it. */
+export const LEAVE_FOCUS = "focus-without-user-activation 'none'";
 /** What showFileIn says of a file that has none. */
 export const NOT_DRAWN = "There is no picture of it. Open it to see it.";
 /**
@@ -26,6 +26,7 @@ const DRAWS: ReadonlySet<string> = new Set([
   "alto:hold",
   "alto:release",
   "alto:embed-size",
+  "alto:focus",
   "alto:blank",
   "alto:log",
   "alto:error-report",
@@ -77,20 +78,63 @@ export function drawsWith(type: string, data: Record<string, unknown>, ports: re
 const quiet = new Set<HTMLIFrameElement>();
 let keyboard: Element | null = null;
 let looking: ReturnType<typeof setInterval> | undefined;
-/** How often it is looked for: no browser says that a page in a frame took the keyboard from another frame. */
-const LOOK_MS = 100;
-/** `frame`'s page may take the keyboard by itself, inert as its box is: it goes back to where it was. Answers what ends that. */
+let soon: ReturnType<typeof setTimeout> | undefined;
+/** A move between frames can come without a focus event. One timer checks them all. */
+const LOOK_MS = 32;
+
+function look(event?: FocusEvent) {
+  const at = document.activeElement;
+  if (at === keyboard) return;
+  if (!quiet.has(at as HTMLIFrameElement)) return void (keyboard = at);
+  if (event || soon !== undefined) return;
+  if (keyboard instanceof HTMLIFrameElement && keyboard.isConnected) {
+    const frame = keyboard;
+    frame.contentWindow?.focus();
+    if (/^https?:/.test(frame.src)) frame.contentWindow?.postMessage({ type: "alto:restore-caret" }, new URL(frame.src).origin);
+  } else if (keyboard instanceof HTMLElement && keyboard.isConnected && keyboard !== document.body) keyboard.focus({ preventScroll: true });
+  if (document.activeElement === at) (at as HTMLElement).blur();
+}
+
+// Let the press that moved focus arrive and the browser finish setting activeElement.
+function afterFocus() {
+  soon ??= setTimeout(() => {
+    soon = undefined;
+    look();
+  }, 0);
+}
+
+/** WebKit can keep the showing frame's element focused. Let it go so activeElement names the window with the keyboard. */
+export function keyboardIn(frame: HTMLIFrameElement, event: MessageEvent<{ type: string; key?: boolean }> & { userActivation?: { isActive: boolean } | null }) {
+  if (!quiet.has(frame)) return;
+  const webkit = "GestureEvent" in window;
+  const at = document.activeElement;
+  if (webkit && at instanceof HTMLIFrameElement && at !== frame) {
+    if (!quiet.has(at)) keyboard = at;
+    at.blur();
+  }
+  // A press lets the person select and copy until they go elsewhere.
+  const activation = "userActivation" in event ? event.userActivation : navigator.userActivation;
+  if (event.data.type === "alto:pressed" && !event.data.key && activation?.isActive && document.activeElement === frame) keyboard = frame;
+  else if (webkit) afterFocus();
+}
+
+/** Keep the keyboard where the person put it while this file is shown. */
 export function leavesKeyboard(frame: HTMLIFrameElement): () => void {
   quiet.add(frame);
-  looking ??= setInterval(() => {
-    const at = document.activeElement;
-    if (!quiet.has(at as HTMLIFrameElement)) return void (keyboard = at);
-    if (keyboard instanceof HTMLElement && keyboard.isConnected && keyboard !== document.body) keyboard.focus({ preventScroll: true });
-    else (at as HTMLElement).blur();
-  }, LOOK_MS);
+  frame.addEventListener("focus", afterFocus);
+  window.addEventListener("blur", afterFocus);
+  document.addEventListener("focusin", look);
+  looking ??= setInterval(look, LOOK_MS);
+  look();
   return () => {
+    frame.removeEventListener("focus", afterFocus);
     quiet.delete(frame);
+    if (keyboard === frame) keyboard = null;
     if (quiet.size) return;
+    window.removeEventListener("blur", afterFocus);
+    document.removeEventListener("focusin", look);
+    clearTimeout(soon);
+    soon = undefined;
     clearInterval(looking);
     looking = undefined;
     keyboard = null;

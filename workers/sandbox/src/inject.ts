@@ -148,8 +148,17 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       }, 5000);
       const onHello = (e: MessageEvent) => {
         if (wrongParent(e)) return;
-        const d = e.data as { type?: unknown; id?: unknown } | null;
+        const d = e.data as { type?: unknown; id?: unknown; embedded?: { role?: string } } | null;
         if (d?.type !== "alto:hello:reply" || d.id !== bootHelloId) return;
+        // In WebKit the shown file's window tells Alto when it has the keyboard.
+        if (webkit && d.embedded?.role === "viewer") {
+          const focused = () => {
+            keyTold = -Infinity;
+            post({ type: "alto:focus" });
+          };
+          window.addEventListener("focus", focused);
+          if (document.hasFocus()) focused();
+        }
         clearTimeout(timer);
         window.removeEventListener("message", onHello);
         resolve(d);
@@ -295,7 +304,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       if (e.timeStamp - keyTold < 1000) return;
       keyTold = e.timeStamp;
     }
-    post({ type: "alto:pressed" });
+    post({ type: "alto:pressed", key: e.type === "keydown" });
   };
   for (const type of ["pointerdown", "pointerup", "click", "keydown"]) window.addEventListener(type, pressed, { capture: true, passive: true });
   // ⌘S or Ctrl+S that the app does nothing with is the shell's (alto:save-key): it never opens the browser's own "Save
@@ -308,6 +317,18 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // Shift may be down: some keyboards have the period there.
   const assistantKey = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.altKey && e.key === ".";
   const shellKey = (e: KeyboardEvent) => saveKey(e) || assistantKey(e);
+  // When Alto returns the keyboard to this page, put the caret back in the field the person just left.
+  let caret: { field: HTMLElement; at: number } | undefined;
+  window.addEventListener("focusout", (e) => {
+    const field = e.composedPath()[0];
+    caret = field instanceof HTMLElement && (field.isContentEditable || field.matches("input, textarea")) ? { field, at: performance.now() } : undefined;
+  }, true);
+  window.addEventListener("message", (e) => {
+    if (wrongParent(e) || e.data?.type !== "alto:restore-caret" || !caret) return;
+    const { field, at } = caret;
+    caret = undefined;
+    if (performance.now() - at < 500 && field.isConnected && document.hasFocus() && document.activeElement === document.body) field.focus({ preventScroll: true });
+  });
   // The assistant's panel takes the focus, and the browser forgets the field that had it here. As the focus comes back to
   // this page, so does the field's, unless the person pressed somewhere themselves. The panel may load first, so it is
   // given a few seconds to take it.

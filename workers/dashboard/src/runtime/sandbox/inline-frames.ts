@@ -1,4 +1,4 @@
-import { drawn, NOT_DRAWN, PICTURE_ALLOW } from "./picture";
+import { drawn, LEAVE_FOCUS, NOT_DRAWN } from "./picture";
 import { getApp, noteShown } from "../../apps/records/store";
 import type { InstalledApp } from "../../apps/records/model";
 import { CloudError } from "../../platform/cloud/request";
@@ -65,7 +65,8 @@ function frameIn(
     frame.referrerPolicy = "no-referrer";
     frame.title = picture && opts.liveFile ? liveFileTitle(opts.liveFile, target) : target.name;
     if (picture) frame.tabIndex = -1;
-    frame.allow = picture ? PICTURE_ALLOW : frameAllowFor(target.permissions, embed ? { ...grants, clipboard: undefined } : grants, target.apis);
+    frame.allow = picture ? LEAVE_FOCUS : frameAllowFor(target.permissions, embed ? { ...grants, clipboard: undefined } : grants, target.apis);
+    if (!picture && embed?.role === "viewer") frame.allow += `; ${LEAVE_FOCUS}`;
     box.append(frame);
     const liveFile = opts.liveFile && { ...opts.liveFile, did: target.bundleId };
     try {

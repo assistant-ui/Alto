@@ -1,6 +1,6 @@
 import { frameBoot } from "./frame-boot";
 import { frameVisibility } from "./frame-visibility";
-import { drawsWith, leavesKeyboard, NOT_IN_PICTURE, PICTURE_FLAGS } from "./picture";
+import { drawsWith, keyboardIn, leavesKeyboard, NOT_IN_PICTURE, PICTURE_FLAGS } from "./picture";
 import { openSettings } from "../../shell/settings/open";
 import { getApp, onAppsChanged, updateApp } from "../../apps/records/store";
 import type { InstalledApp, VerifiedSummary } from "../../apps/records/model";
@@ -626,6 +626,7 @@ export function launch(
 
   const onMessage = async (type: string, data: Record<string, unknown>, event: MessageEvent, post: FramePost): Promise<void> => {
     if (awaited && !BEFORE_KNOWN.has(type) && !(await awaited)) return;
+    if (type === "alto:focus" || (type === "alto:pressed" && (viewer || data.key))) keyboardIn(iframe, event);
     if (onlyShows && !drawsWith(type, data, event.ports, post, picture)) return;
     presses.hear(event);
     post = visibility.track(data.id, post);
@@ -970,7 +971,7 @@ export function launch(
 
   if (persist) noteOpen(app.id, abort.signal);
   const unmark = markRunning(app.id);
-  const offKeyboard = untouched ? leavesKeyboard(iframe) : undefined;
+  const offKeyboard = untouched || viewer ? leavesKeyboard(iframe) : undefined;
   const untrack = trackFrame(app.id, iframe);
   const unshown = frameShows(iframe, onlyShows);
   const quiet = () => {
