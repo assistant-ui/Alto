@@ -20,7 +20,12 @@ export class MovedCaret extends Component<object, object, Held> {
     return was ? { el: el!, was } : null;
   }
   override componentDidUpdate(_props: object, _state: object, held: Held) {
-    if (held && document.activeElement === held.el && held.el.contains(held.was[0]) && held.el.contains(held.was[2]) && placed()?.some((at, i) => at !== held.was[i])) getSelection()!.setBaseAndExtent(...held.was);
+    if (!held || document.activeElement !== held.el || !held.el.contains(held.was[0]) || !held.el.contains(held.was[2])) return;
+    // The same draw may have made the words shorter, and an offset past a node's end throws.
+    const within = (node: Node, at: number) => Math.min(at, node instanceof Text ? node.length : node.childNodes.length);
+    const [anchor, from, focus, to] = held.was;
+    const was = [anchor, within(anchor, from), focus, within(focus, to)] as const;
+    if (placed()?.some((at, i) => at !== was[i])) getSelection()!.setBaseAndExtent(...was);
   }
   override render() {
     return null;
