@@ -177,7 +177,7 @@ export function channelCommands({
       });
       file.store.removeCategory(id);
       state.categories = state.categories.filter((x) => x.id !== id);
-      state.categories.forEach((x, i) => x.pos !== i && ((x.pos = i), file.store.setCategory(x)));
+      [...state.categories].sort((a, b) => a.pos - b.pos).forEach((x, i) => x.pos !== i && ((x.pos = i), file.store.setCategory(x)));
       return { deleted: id };
     },
   };
