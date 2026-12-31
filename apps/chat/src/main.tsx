@@ -319,6 +319,14 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     pages.addEventListener("message", hear);
     return () => pages.removeEventListener("message", hear);
   }, [go]);
+  // A page that closes mid-answer doesn't say so, but its lock is free then.
+  const elsewhere = Object.keys(others).sort().join(" ");
+  useEffect(() => {
+    if (!elsewhere) return;
+    const look = async (chat: string) => (await isBusy(chat, chat)) || setOthers(({ [chat]: _, ...rest }) => rest);
+    const timer = setInterval(() => elsewhere.split(" ").forEach((chat) => void look(chat)), 3000);
+    return () => clearInterval(timer);
+  }, [elsewhere]);
 
   // Read as it opens, and again when another page changed it. This page's own answer is newer than the file's.
   const stale = !!open && !!head && !runs[open] && shown?.rev !== head.rev;
