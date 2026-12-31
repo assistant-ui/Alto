@@ -33,4 +33,6 @@ window.dbatScreenOf = (source) => {
   // A child of a screen belongs to the same launch.
   while (source.parent && source.parent !== window && source.parent !== source) source = source.parent;
   for (const [iframe, frame] of running) if (iframe.contentWindow === source) return frame.screen;
+  // A window that no running frame holds (one that an app opened, say) can't tell whose it is: no token.
+  throw new Error("no frame");
 };
