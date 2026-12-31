@@ -125,8 +125,9 @@ export function keep(key: string, value: unknown, now?: "now") {
  *
  * The same `to` again, before it is stored, goes last in place of the one that waits, and nothing is read or made for it
  * until it is written or asked for: one that puts in what the page has by then may be given for each word of an answer.
+ * Answers whether it is stored: written `now`, and taken.
  */
-export function change<T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now", alone?: () => T | undefined) {
+export function change<T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now", alone?: () => T | undefined): boolean {
   const own = here.get(key);
   clearTimeout(own?.timer);
   const waiting = own && waits(own) ? own : undefined;
@@ -135,9 +136,12 @@ export function change<T>(key: string, to: (was: T | undefined, there: T | undef
   // A whole value that waits is this page's first change: it is over what is there, as it was to be.
   const changes = [...(waiting ? (waiting.changes ?? [() => waiting.value]) : []).filter((one) => one !== to), to as Change];
   const value = again ? waiting!.value : changes.reduce((was, next) => next(was, base), base);
-  if (!again && value === undefined) return keep(key, undefined);
+  if (!again && value === undefined) return keep(key, undefined), false;
   here.set(key, { value, changes, base, full: own?.full, alone: alone ?? waiting?.alone, ...(again && { stale: true }), timer: setTimeout(() => write(key), WAIT_MS) });
-  if (now) write(key);
+  if (!now) return false;
+  write(key);
+  const wrote = here.get(key);
+  return !!wrote && !waits(wrote);
 }
 
 /** The keys that start with `prefix` and have something kept under them, without it. */

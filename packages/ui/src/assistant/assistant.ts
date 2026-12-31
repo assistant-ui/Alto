@@ -139,10 +139,11 @@ export abstract class Assistant {
   #before: Promise<unknown> = Promise.resolve();
   /** The answer whose changes the person approved all at once. */
   #approved?: AbortSignal;
-  /** The messages this window loaded and didn't change since: another one may still be answering them, so what is kept of them goes before what this one has. */
+  /** The messages this window loaded, or ended and stored, and didn't change since: another one may be answering them again, so what is kept of them goes before what this one has. */
   #asKept = new WeakSet<Turn>();
   // Its messages, its draft and how it is open, each put with what the others keep there (Own.change), as this window has it by then.
-  readonly #among = (kept: Turn[]) => together(kept, this.#state.turns.map((t) => (this.#asKept.has(t) && kept.find((one) => one.id === t.id)) || t));
+  readonly #byNow = (kept: Turn[]) => this.#state.turns.map((t) => (this.#asKept.has(t) && kept.find((one) => one.id === t.id)) || t);
+  readonly #among = (kept: Turn[]) => together(kept, this.#byNow(kept));
   readonly #keepTurns = chatWith(({ turns }) => ({ turns: this.#among(turns) }));
   /** The same where messages left this window: in one change with what comes in their place and how it is open, so what is kept is never empty in between. */
   readonly #keepWithout = (gone: ReadonlySet<string>) => chatWith(({ turns }) => ({ turns: this.#among(turns.filter((turn) => !gone.has(turn.id))), open: this.#state.open, slim: this.#state.slim }));
@@ -292,7 +293,8 @@ export abstract class Assistant {
     this.stop();
     const { turns, past } = this.#state;
     const to = past.find((talk) => talk.id === id);
-    const here = turns.length ? [{ id: crypto.randomUUID(), at: Date.now(), turns: newest(turns.map(halted)) }] : [];
+    const now = this.#byNow(this.#own.every<Chat>(this.#key)[0]?.turns ?? []);
+    const here = turns.length ? [{ id: crypto.randomUUID(), at: Date.now(), turns: newest(now.map(halted)) }] : [];
     this.set({ turns: to?.turns ?? [], past: newestTalks([...here, ...past.filter((talk) => talk !== to)]), news: false });
   }
 
@@ -333,6 +335,8 @@ export abstract class Assistant {
     // The conversation was started over meanwhile: nothing of this answer is left to end.
     if (!this.#find(id)) return;
     this.#change(id, end);
+    const ended = this.#find(id)!;
+    if (this.#own.change(this.#key, this.#keepTurns, "now", this.#alone)) this.#asKept.add(ended);
     if (end.state !== "stopped") this.set({ news: true });
   }
 }
