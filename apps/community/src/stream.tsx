@@ -15,13 +15,14 @@ import type { Send } from "./main";
 import { type Mentionable } from "./mentions";
 import { MessageRow, PendingRow, when } from "./message-row";
 import { version } from "./saw";
-import { replyOf, unsent, type Answered, type Words } from "./unsent";
+import { draftOf, replyOf, unsent, type Answered, type Words } from "./unsent";
 
 /** Whether the welcome's words came in already on this page: they do once. */
 let revealed = false;
 
 /** Messages by one author within this long of the one before show under one name. */
 const RUN_MS = 5 * 60_000;
+const CLOSED = "You can't post here any more.";
 
 export function StreamView({ place, start, documents, send, touched, read, me, members, agents, working, canWrite, canPost, cannotPost, isAdmin, pinned, goTo, firstRun, pending, threads, unreadThread, worker, problem, returned, mentionable, uploads, dropping, onAttach, onRetryUpload, onRemoveUpload, onSend, onRetry, onEdit, onLost, onDelete, onCopy, onReact, onPin, onThread, onSeen, onArrived, onInvite }: {
   place: Place;
@@ -452,8 +453,9 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
           </Fold>
         </div>
       </div>
-      {canPost ? (
-        <Composer key={place.id} place={place} returned={returned} mentionable={mentionable} replying={replying} replyName={replying ? nameOf(replying.author) : ""} replyAgent={replyAgent} onCancelReply={() => setReplying(undefined)} uploads={uploads} dropping={dropping} onAttach={onAttach} onRetryUpload={onRetryUpload} onRemoveUpload={onRemoveUpload} onSend={(text) => {
+      {canPost || draftOf(place.id) ? (
+        // Written before they couldn't post any more: still here to copy.
+        <Composer key={place.id} place={place} closed={canPost ? undefined : (cannotPost ?? CLOSED)} returned={returned} mentionable={mentionable} replying={replying} replyName={replying ? nameOf(replying.author) : ""} replyAgent={replyAgent} onCancelReply={() => setReplying(undefined)} uploads={uploads} dropping={dropping} onAttach={onAttach} onRetryUpload={onRetryUpload} onRemoveUpload={onRemoveUpload} onSend={(text) => {
           foot.toFoot();
           stayHere();
           onSend(text, replying);
@@ -463,7 +465,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
         // Attached before they couldn't post any more: still here to take off.
         <div className="composer">
           <UploadTray uploads={uploads} onRetry={onRetryUpload} onRemove={onRemoveUpload} />
-          <p className="composer-note">{cannotPost ?? "You can't post here any more."}</p>
+          <p className="composer-note">{cannotPost ?? CLOSED}</p>
         </div>
       ) : (
         cannotPost && <p className="composer-note">{cannotPost}</p>

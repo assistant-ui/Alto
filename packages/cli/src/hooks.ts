@@ -429,8 +429,9 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       // The Alto CLI's agent inbox (agent-inbox.ts): the stop waits while items do, up to HOLDS times in a row with
       // nothing handled (a stop after a hold is one in a row; one with something handled since starts again at 1). Past
       // that it lets go, and each board hears the agent stopped with what waits. Items it stopped with before don't hold
-      // it. Claude Code's sessions only, since only Claude Code has the plugin's hook; a Codex one's Stop hands it news.
-      const inbox = alto() && state.harness === "claude-code" ? await inboxOf(boards).catch(() => undefined) : undefined;
+      // it. Claude Code's sessions only, since only Claude Code has the plugin's hook; a Codex one's Stop hands it news. Not a
+      // named agent's: whoever runs it says when it stops.
+      const inbox = alto() && state.harness === "claude-code" && state.kind !== "named" ? await inboxOf(boards).catch(() => undefined) : undefined;
       const holding = (inbox?.found ?? []).filter((f) => !f.item.stopped);
       const ids = holding.map((f) => f.item.id);
       const before = input.stop_hook_active ? state.holds : undefined;
@@ -844,8 +845,8 @@ export async function pluginHook(event: string, input: HookInput, options: HookO
     return { code: 0 };
   }
   // Not when another monitor brings the events (board agent's board-monitor: BOARD_MONITOR=on), a host does (off), or
-  // the board channel (BOARD_CHANNEL=on).
-  const elsewhere = env.BOARD_MONITOR === "on" || env.BOARD_MONITOR === "off" || env.BOARD_CHANNEL === "on";
+  // the board channel (INBOX_CHANNEL=on).
+  const elsewhere = env.BOARD_MONITOR === "on" || env.BOARD_MONITOR === "off" || env.INBOX_CHANNEL === "on";
   const skill = harness === "claude-code" && !elsewhere && loaded?.harness === "claude-code" ? skillOf(loaded.monitor) : undefined;
   const hearing = !!skill && streamAlive([pluginKey(session), session, env.BOARD_AGENT]);
   const start = skill && !hearing ? (served: (Served | undefined)[]) => connectStart(served, joinListening(skill)) : undefined;
@@ -877,7 +878,7 @@ export async function runHook(event: string, args: Args): Promise<number> {
     const harness = flag(args, "harness");
     if (harness === "antigravity") return await antigravityHook(event);
     // `board agent --channels` (AUI-455): its events come through the channel, whatever the plugin's hook says.
-    const wake = process.env.BOARD_CHANNEL === "on" && harness === "claude-code" ? "channel" : flag(args, "wake");
+    const wake = process.env.INBOX_CHANNEL === "on" && harness === "claude-code" ? "channel" : flag(args, "wake");
     const result = await pluginHook(event, readStdin(), {
       ...(harness === "claude-code" || harness === "codex" || harness === "other" ? { harness } : {}),
       ...(wake === "monitor" || wake === "mcp" || wake === "channel" ? { wake } : {}),

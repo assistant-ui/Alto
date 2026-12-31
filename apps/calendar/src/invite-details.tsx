@@ -6,7 +6,7 @@ import type { DayEvent, InviteDay } from "../backend/src/index";
 import { daysOf, dayKey, hour, interval, when } from "./dates";
 import "./invite.css";
 
-type Invite = NonNullable<InviteDay["event"]>;
+type Invite = Extract<InviteDay, { state: "found" }>["event"];
 
 function Around({ event, events, more }: { event: Invite; events: DayEvent[]; more: boolean }) {
   const [expanded, setExpanded] = useState(false);

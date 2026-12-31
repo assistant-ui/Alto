@@ -33,6 +33,9 @@ import { useHere } from "alto-ui/here";
 import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { cx, Icon, IconButton, Item, Menu, Toasts, useNarrow, Waiting } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
+import { keepScroll } from "alto-ui/places";
+import { RefusedWords } from "alto-ui/unsaved";
+import { useRefusedWords } from "alto-ui/use-refused-words";
 import {
   memo,
   useEffect,
@@ -78,7 +81,6 @@ import {
   parseAddr,
   picksRows,
   parseRange,
-  rangeAfter,
   rangeText,
   Refused,
   pickedAfter,
@@ -394,9 +396,10 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   /** The sheet's row moves this page has followed. */
   const followed = useRef(moves.n);
 
+  const words = useRefusedWords();
   /** Whether a restart now would lose something. */
   const unsaved = useRef<() => boolean>(undefined);
-  unsaved.current = () => outbox.entries.length > 0 || trial.changed || (!!editingRef.current && writes(editingRef.current));
+  unsaved.current = () => !!words.refused || outbox.entries.length > 0 || trial.changed || (!!editingRef.current && writes(editingRef.current));
   useEffect(() => alto.onRestart(() => (unsaved.current!() ? false : undefined)), []);
 
   async function run(work: () => Promise<unknown>) {
@@ -420,6 +423,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const rectOf = (g: Range) => ({ left: lefts[g.c1]!, top: HEAD_H + g.r1 * ROW_H, width: lefts[g.c2 + 1]! - lefts[g.c1]!, height: (g.r2 - g.r1 + 1) * ROW_H });
   const first = clamp(Math.floor(view.top / ROW_H) - OVERSCAN, 0, MAX_ROWS - 1);
   const last = clamp(Math.ceil((view.top + view.height) / ROW_H) + OVERSCAN, 0, MAX_ROWS - 1);
+
+  useLayoutEffect(() => (state ? keepScroll(worker.id, scroller.current!) : undefined), [!state]);
 
   // The rows in view follow the scroll and the grid's size.
   useEffect(() => {
@@ -588,6 +593,11 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     // The step's addresses are right for the count it was sent at, wherever the file then made it.
     const n = moves.n;
     const sent = commands.write(changes, undefined, n).then((): Step => ({ kind: "cells", before, after, n }));
+    sent.catch((e: unknown) => {
+      const written: Record<string, string> = {};
+      for (const [key, { input }] of Object.entries(changes)) if (input?.trim()) written[key] = `${key}\t${input}`;
+      words.add(e, written);
+    });
     track(sent);
     return sent;
   }
@@ -783,9 +793,9 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       else if (!row) return forget(GONE);
       else headerCell({ r: row.r }, w.shift);
     } else if (w.do === "goto") {
-      // The range as it was named then: its rows where they are now, if they are still together.
-      const since = movesSince(moves, w.n);
-      if (commit()) selectRange((since && rangeAfter(w.g, since)) ?? w.g);
+      // The range as it was named then: its rows where they are now.
+      const [r1, r2] = pickedAfter(w.g.r1, w.g.r2, movesSince(moves, w.n) ?? []);
+      if (commit()) selectRange({ ...w.g, r1, r2 });
     } else if (w.do === "rows") rowsAt(w.where);
     else if (w.do === "sort") sort(w.descending);
     else if (w.do === "format") format(w.change);
@@ -1419,7 +1429,12 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             onFocus={() => canEdit && !editingRef.current && (waits() ? focusGrid() : setEditing(activeEdit("bar")))}
             ref={barInput}
             onChange={(e) => setEditing({ ...(editingRef.current ?? activeEdit("bar")), text: e.target.value, pointing: undefined })}
-            onKeyDown={(e) => composes(e) || editKey(e)}
+            onKeyDown={(e) => {
+              if (composes(e)) return;
+              // Shift+Tab leaves the grid at column A and comes here: it goes on to the address box, unless it saves what was typed.
+              if (e.key === "Tab" && e.shiftKey && active.c === 0 && (!editing || (editing.from === "bar" && !writes(editing)))) return;
+              editKey(e);
+            }}
             onCompositionStart={() => (barComposing.current = true)}
             onCompositionEnd={(e) => ((barComposing.current = false), composedIn(e.currentTarget.value))}
             onBlur={() => editingRef.current?.from === "bar" && commit()}
@@ -1522,6 +1537,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       )}
       {trial.trying && <TryPanel key={trial.trying.id} trial={trial} cells={cells} values={values} active={activeKey} canEdit={canEdit} onKeep={keepTried} onBack={stopTrying} />}
       <Toasts connection={connection} canEdit={canEdit} />
+      <RefusedWords words={words} name="Sheets text.txt" />
     </main>
   );
 }

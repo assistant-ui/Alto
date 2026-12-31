@@ -55,13 +55,14 @@ export class Calendar extends DurableObject {
   }
 
   /** The browser supplies the local day boundaries as instants. Null means Google needs a sign-in. */
-  async invite(input: { id?: string; start: string; end: string }): Promise<InviteDay | null> {
+  async invite(input: { id?: string; at: string; start: string; end: string }): Promise<InviteDay | null> {
     const host = this.#alto;
     const caller = host?.caller();
     const owner = caller?.role === "viewer" ? (await host?.members())?.owner : undefined;
     if (!ownerMayLook(caller, owner)) throw new GoogleError("forbidden", "Only this file's owner can see their calendar.");
 
-    const { id, start, end } = input ?? {};
+    const { id, at, start, end } = input ?? {};
+    if (!Number.isFinite(instant(at))) throw new GoogleError("invalid", "Give the invite's start time.");
     const from = instant(start);
     const to = instant(end);
     if (!(to > from && to - from <= 48 * 60 * 60_000)) {
@@ -71,12 +72,15 @@ export class Calendar extends DurableObject {
     // The file's OAuth handle can give a viewer a token too. Only use it after checking who they are.
     const google = this.#google();
     try {
-      const event = id === undefined ? null : await getInvite(google, id);
+      const { occurrenceId, ...invite } = await getInvite(google, id, at);
       // A moved invite needs a new window from the browser. Don't send the old day's calendar along with it.
-      if (event && !event.allDay && (Date.parse(event.start) >= to || Date.parse(event.end) <= from)) {
-        return { event, events: [], more: false };
+      if (invite.state === "found" && !invite.event.allDay) {
+        const { event } = invite;
+        const begins = Date.parse(event.start);
+        const ends = event.endTimeUnspecified ? begins : Date.parse(event.end);
+        if (begins >= to || (begins < from && ends <= from)) return { ...invite, events: [], more: false };
       }
-      return { event, ...await listDay(google, start, end, id) };
+      return { ...invite, ...await listDay(google, start, end, id, occurrenceId) };
     } catch (e) {
       if (e instanceof GoogleError && (e.code === "signed-out" || e.code === "forbidden")) return null;
       throw e;

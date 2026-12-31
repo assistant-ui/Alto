@@ -9,6 +9,8 @@ export interface PinsControllerDeps {
   getViewport: () => HTMLElement;
   getWorld: () => HTMLElement;
   getRegistry: () => Registry | undefined;
+  /** The URL the source was opened with. A signed one renews; this stays. */
+  getSource: () => string;
   sourceFetch: (path: string, init?: RequestInit) => Promise<Response>;
   inspect: (iframe: HTMLIFrameElement, x: number, y: number) => Promise<InspectReport>;
   say: (text: string) => void;
@@ -19,8 +21,8 @@ export interface PinsControllerDeps {
 export function createPinsController(deps: PinsControllerDeps) {
   let commenting = false;
   let pins: PinState[] = [];
-  /** The spot being commented on, and the last comment sent from it: sent again unchanged, it goes as the same pin. */
-  let pending: { frame: Placed; x: number; y: number; report?: Promise<InspectReport>; sent?: { comment: string; id: string } } | undefined;
+  /** The spot being commented on, the source it is on, and the last comment sent from it: sent again unchanged, it goes as the same pin. */
+  let pending: { source: string; frame: Placed; x: number; y: number; report?: Promise<InspectReport>; sent?: { comment: string; id: string } } | undefined;
   /** Pins this page sent: a read of the source's pins that started before one is older than what shows. */
   let pinsSent = 0;
   /** Reads of the source's pins started, and the one whose list shows: an older read that finishes later doesn't. */
@@ -114,7 +116,7 @@ export function createPinsController(deps: PinsControllerDeps) {
     // The spot is read as it is now, so the element and crop sent are what the comment was written about, even when the
     // scene changes while it is typed.
     const iframe = world.querySelector<HTMLIFrameElement>(`[data-frame="${CSS.escape(f.id)}"][data-ready] iframe`);
-    pending = { frame: f, x, y, ...(iframe && { report: deps.inspect(iframe, x, y) }) };
+    pending = { source: deps.getSource(), frame: f, x, y, ...(iframe && { report: deps.inspect(iframe, x, y) }) };
     world.querySelector(".pin.pending")?.remove();
     const box = world.querySelector<HTMLElement>(`[data-frame="${CSS.escape(f.id)}"]`)!;
     box.append(deps.el("div", { className: "pin pending", style: `left:${x}px;top:${y}px` }));
@@ -142,6 +144,8 @@ export function createPinsController(deps: PinsControllerDeps) {
     const registry = deps.getRegistry();
     if (!pending || !registry?.feedback || !comment.trim() || sending) return;
     const spot = pending;
+    // The words stay when another source opens, and its scenes can have the same names.
+    if (spot.source !== deps.getSource()) return deps.say("This comment is about another source. Click its spot here first.");
     const { frame: f, x, y } = spot;
     // A retry of the same words (its answer was lost) keeps the pin's id, so the source keeps it once.
     const id = spot.sent?.comment === comment.trim() ? spot.sent.id : newPinId();
@@ -154,14 +158,17 @@ export function createPinsController(deps: PinsControllerDeps) {
       // Read when the pin was placed; now only if its page hadn't loaded by then.
       const iframe = deps.getWorld().querySelector<HTMLIFrameElement>(`[data-frame="${CSS.escape(f.id)}"] iframe`);
       const report: InspectReport = await (spot.report ?? (iframe ? deps.inspect(iframe, x, y) : {}));
+      if (spot.source !== deps.getSource()) throw new Error("another source is open now.");
       deps.say("Sending…");
       const pin = { id, scene: f.scene.id, device: f.device, scheme: f.scheme, x, y, comment: comment.trim(), ...(report.element && { element: report.element }) };
       const res = await deps.sourceFetch(registry.feedback, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, ...(report.crop && { crop: report.crop }) }) });
       const body = (await res.json().catch(() => ({}))) as { pin?: unknown; error?: string };
       if (!res.ok) throw new Error(body.error ?? `${registry.name} answered ${res.status}.`);
       const [sent] = parsePins({ pins: [body.pin ?? { ...pin, state: "open", label: "Sent" }] });
-      if (sent) pins = [sent, ...pins.filter((p) => p.id !== sent.id)];
-      pinsSent++;
+      if (spot.source === deps.getSource()) {
+        if (sent) pins = [sent, ...pins.filter((p) => p.id !== sent.id)];
+        pinsSent++;
+      }
       // Its box closes, unless the person added to it while it went: that text stays, to send as a pin of its own.
       const now = draftBox()?.value.trim();
       if (draft?.n === sentDraft && (now === undefined || now === comment.trim())) closeDraft();

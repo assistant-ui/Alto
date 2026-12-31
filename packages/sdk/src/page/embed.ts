@@ -50,8 +50,8 @@ export function embed(slot: HTMLElement, app: string, path: string): { remove():
 }
 
 /**
- * Shows the file at `address` (its link, as alto.files.list() and the Files app give it) in `slot`, in the app that
- * opens it, read-only: the shell finds the file, checks they may open it and that its app lets its files be shown in
+ * Shows the file at `address` (its link, as alto.files.list() and the Files app give it, but no stand-in:
+ * AppFile.address) in `slot`, in the app that opens it, read-only: the shell finds the file, checks they may open it and that its app lets its files be shown in
  * other apps (alto.embeddableFiles: true in that app's manifest), and runs that app's frame on it over the slot, with
  * its own storage and grants, as a viewer whatever the person's role (the owner too): nothing clicked in the slot
  * changes the file. It stays live as the file changes. This page gets none of it: not the file's data, its app or a
@@ -127,7 +127,7 @@ export function embedData(
 }
 
 /** The part of `slot` (at `r`) that shows, where what it scrolls in cuts it off; undefined for all of it. */
-function seenOf(slot: HTMLElement, r: DOMRect): { x: number; y: number; width: number; height: number } | undefined {
+function seenOf(slot: HTMLElement, r: DOMRect, boxes?: Map<Element, DOMRect>): { x: number; y: number; width: number; height: number } | undefined {
   let [left, top, right, bottom] = [r.left, r.top, r.right, r.bottom];
   let position = getComputedStyle(slot).position;
   for (let el = slot.parentElement; el && el !== document.body && position !== "fixed"; el = el.parentElement) {
@@ -136,11 +136,103 @@ function seenOf(slot: HTMLElement, r: DOMRect): { x: number; y: number; width: n
     if (position === "absolute" && style.position === "static" && style.transform === "none") continue;
     position = style.position;
     if (style.overflowX === "visible" && style.overflowY === "visible") continue;
-    const box = el.getBoundingClientRect();
+    let box = boxes?.get(el);
+    if (!box) {
+      box = el.getBoundingClientRect();
+      boxes?.set(el, box);
+    }
     [left, top, right, bottom] = [Math.max(left, box.left), Math.max(top, box.top), Math.min(right, box.right), Math.min(bottom, box.bottom)];
   }
   if (left <= r.left && top <= r.top && right >= r.right && bottom >= r.bottom) return undefined;
   return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+}
+
+type Place = (boxes?: Map<Element, DOMRect>) => void;
+let follow: ReturnType<typeof followSlots> | undefined;
+
+// A sibling of the slot or of any ancestor can move it without resizing it, even inside a fixed-size scroller.
+// Watch those boxes once for the whole page. Intersection ratios can stay unchanged when a slot is clipped.
+function followSlots() {
+  const slots = new Map<Place, HTMLElement>();
+  const detached = new Set<HTMLElement>();
+  const paths = new Set<Node>();
+  let frame = 0;
+  let changed = true;
+  const send = () => {
+    const boxes = new Map<Element, DOMRect>();
+    for (const [place, slot] of slots) {
+      if (detached.has(slot) && slot.isConnected) refresh();
+      place(boxes);
+    }
+  };
+  const sizes = new ResizeObserver(send);
+  const watch = (child: Element) => sizes.observe(child, { box: "border-box" });
+  const children = new MutationObserver((records) => {
+    if (changed) return;
+    // A list can grow every frame. Only a slot or ancestor moving needs a new walk.
+    for (const { removedNodes, addedNodes } of records) {
+      for (const node of removedNodes) {
+        if (paths.has(node)) return refresh();
+        if (node instanceof Element) sizes.unobserve(node);
+      }
+      for (const node of addedNodes) if (node instanceof Element) watch(node);
+    }
+    // Even a removal alone needs a measurement after layout, without forcing layout here.
+    sizes.unobserve(document.documentElement);
+    sizes.observe(document.documentElement);
+  });
+  function measure() {
+    frame = 0;
+    if (!changed) return send();
+    changed = false;
+    sizes.disconnect();
+    children.disconnect();
+    detached.clear();
+    paths.clear();
+    for (const slot of slots.values()) {
+      if (!slot.isConnected) {
+        detached.add(slot);
+        sizes.observe(slot);
+        continue;
+      }
+      for (let el = slot.parentElement; el && !paths.has(el); el = el.parentElement) {
+        paths.add(el);
+        children.observe(el, { childList: true });
+        for (const child of el.children) watch(child);
+      }
+    }
+    for (const slot of slots.values()) paths.add(slot);
+    sizes.observe(document.documentElement);
+  }
+  const later = () => void (frame ||= requestAnimationFrame(measure));
+  function refresh() {
+    changed = true;
+    later();
+  }
+  const events = new AbortController();
+  const { signal } = events;
+  addEventListener("scroll", later, { capture: true, passive: true, signal });
+  addEventListener("resize", later, { signal });
+  // Text directly in a fixed-size parent can wrap without resizing any element. WebKit can skip loadingdone.
+  const fonts = () => void document.fonts.ready.then(() => !signal.aborted && later());
+  document.fonts.addEventListener("loading", fonts, { signal });
+  if (document.fonts.status === "loading") fonts();
+  return (slot: HTMLElement, place: Place) => {
+    slots.set(place, slot);
+    refresh();
+    place();
+    return () => {
+      if (!slots.delete(place)) return;
+      if (slots.size) return refresh();
+      if (frame) cancelAnimationFrame(frame);
+      sizes.disconnect();
+      children.disconnect();
+      detached.clear();
+      paths.clear();
+      events.abort();
+      follow = undefined;
+    };
+  };
 }
 
 /** Asks the shell to show `what` over `slot`, and follows the slot as it moves and sizes. */
@@ -148,24 +240,17 @@ function showIn(slot: HTMLElement, what: { app: string; path: string } | { addre
   if (window.parent === window) return { id: "", remove() {} };
   const id = `embed-${++embedSeq}`;
   let sent = "";
-  let frame = 0;
+  follow ??= followSlots();
   // Where the slot is in this frame's viewport, sent when it changes (its size, a scroll, the layout around it).
-  const send = () => {
-    frame = 0;
+  const stop = follow(slot, (boxes) => {
     const r = slot.getBoundingClientRect();
     const rect = { x: r.left, y: r.top, width: r.width, height: r.height };
-    const seen = seenOf(slot, r);
+    const seen = seenOf(slot, r, boxes);
     const key = JSON.stringify([rect, seen]);
     if (key === sent) return;
     sent = key;
     tell("alto:embed", { id, ...what, rect, ...(seen && { seen }) });
-  };
-  const later = () => void (frame ||= requestAnimationFrame(send));
-  const sizes = new ResizeObserver(later);
-  sizes.observe(slot);
-  sizes.observe(document.documentElement);
-  addEventListener("scroll", later, { capture: true, passive: true });
-  addEventListener("resize", later);
+  });
   const onMessage = (e: MessageEvent) => {
     const d = e.data as SlotReply | null;
     if (!fromShell(e) || d?.id !== id) return;
@@ -174,14 +259,10 @@ function showIn(slot: HTMLElement, what: { app: string; path: string } | { addre
     slot.style.height = `${d.height}px`;
   };
   addEventListener("message", onMessage);
-  send();
   return {
     id,
     remove() {
-      if (frame) cancelAnimationFrame(frame);
-      sizes.disconnect();
-      removeEventListener("scroll", later, { capture: true });
-      removeEventListener("resize", later);
+      stop();
       removeEventListener("message", onMessage);
       tell("alto:embed-end", { id });
     },

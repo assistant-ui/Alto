@@ -2,6 +2,7 @@
    plus its mark (vermilion: the selection, the pressed tool, the primary action) and the cobalt of snap guides. */
 @import "alto-ui/styles.css";
 @import "alto-ui/kit/shared.css";
+@import "alto-ui/kit/notice.css";
 @import "alto-ui/kit/toasts.css";
 
 :root {

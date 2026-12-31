@@ -1,5 +1,6 @@
 import { ArrowRight02Icon } from "@hugeicons/core-free-icons";
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { firstPress } from "../input/first-press";
 import { cx } from "./cx";
 import { Icon, type AnyIcon } from "./icons";
 import { IconButton } from "./icon-button";
@@ -82,7 +83,7 @@ export function Suggestions({ label = "Suggestions", items: all, whole, onOpen, 
             {more && <div key={i ? "under" : "top"} className="suggest-more">{more}</div>}
             {!still && <IconButton icon={ArrowRight02Icon} label="Open" className="suggest-go" onClick={() => onOpen(id)} />}
             {onDismiss && !stays && (
-              <button type="button" className="suggest-close" aria-label="Dismiss" onClick={() => dismiss(id, 1)}>
+              <button type="button" className="suggest-close" aria-label="Dismiss" onClick={firstPress(() => dismiss(id, 1))}>
                 <Icon name="close" size={9} />
               </button>
             )}

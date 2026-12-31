@@ -56,21 +56,39 @@ export async function fetchBundle(url: string, credentials?: RequestCredentials)
   return res.arrayBuffer();
 }
 
+/** Out of reach is an outage too, as hostSilent is; fetch's own words differ by browser. */
+const lost = (url: string) => (e: unknown): never => {
+  throw e instanceof TypeError ? new BundleRangeError(noAnswer("repeatable", new URL(url, location.href).host), "fetch", { cause: e }) : e;
+};
+
 /**
- * What an app's host answers, once all of it is here. It may take as long as it comes: a large one takes its time on a
- * slow line, a host that says nothing doesn't get it.
+ * What an app's host answers, as it comes: a large one takes its time on a slow line, a host that says nothing for as long
+ * as `limited` gives it doesn't get it. A `signal` is the caller's own limit, in place of that one: an app's first opening
+ * waits longer. Whoever needs no more of it cancels the body.
  */
-export const askHost = (url: string, init?: RequestInit): Promise<Response> =>
-  limited("log", hostSilent, async (signal, heard) => {
-    // Out of reach is an outage too, as hostSilent is; fetch's own words differ by browser.
-    const lost = (e: unknown): never => {
-      throw e instanceof TypeError ? new BundleRangeError(noAnswer("repeatable", new URL(url, location.href).host), "fetch", { cause: e }) : e;
-    };
-    const res = await fetch(url, { ...init, signal }).catch(lost);
-    heard();
-    const counted = res.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform: (part, to) => (heard(), to.enqueue(part)) }));
-    return new Response(await new Response(counted).arrayBuffer().catch(lost), res);
+export async function askHost(url: string, init?: RequestInit): Promise<Response> {
+  const own = init?.signal;
+  const within = <T,>(ask: (signal: AbortSignal) => Promise<T>) => (own ? ask(own) : limited("log", hostSilent, ask));
+  const res = await within((signal) => fetch(url, { ...init, signal }).catch(lost(url)));
+  const from = res.body?.getReader();
+  let ended: unknown;
+  const body = from && new ReadableStream<Uint8Array>({
+    async pull(to) {
+      const { done, value } = await within(() => from.read().catch(lost(url))).catch((e: unknown) => {
+        void from.cancel().catch(() => {});
+        throw (ended = e);
+      });
+      if (done) to.close();
+      else to.enqueue(value);
+    },
+    cancel: (why) => from.cancel(why),
   });
+  const answer = Object.defineProperty(new Response(body, res), "url", { value: res.url });
+  // Chrome's says "Failed to fetch" whatever ended the body.
+  const whole = answer.arrayBuffer.bind(answer);
+  answer.arrayBuffer = () => whole().catch((e: unknown) => Promise.reject(ended ?? e));
+  return answer;
+}
 
 /** The app's bundle at `url` by range (askHost). */
 export const hostSource = (url: string): HttpRangeSource => new HttpRangeSource(url, (_, init) => askHost(url, init));

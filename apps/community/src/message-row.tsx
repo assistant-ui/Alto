@@ -3,6 +3,7 @@ import { ago } from "alto-ui/ago";
 import { dayOf } from "alto-ui/by-day";
 import { Avatar, IconButton, Item, LearnMore, Menu, TextReveal } from "alto-ui/kit";
 import { Markdown } from "alto-ui/markdown";
+import { useMinute } from "alto-ui/use-minute";
 import { memo, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { quoted, type Message, type Thread } from "../shared/community";
 import { EVERYONE } from "../shared/mentions";
@@ -61,6 +62,7 @@ export function MessageRow({ m, run, apart, name, image, me, canWrite, canReply,
   files?: ReactNode;
   children?: ReactNode;
 }) {
+  useMinute();
   const mine = m.author === me;
   // Every row is drawn as a message comes, and a date is slow to write: once a day will do.
   const today = new Date().toDateString();

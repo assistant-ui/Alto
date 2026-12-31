@@ -1093,12 +1093,12 @@ class Columns {
 const offSheet = (r: number, c: number) =>
   new SheetError("#REF!", `${colName(c)}${r + 1} is off the sheet: it has rows 1 to ${MAX_ROWS} and columns A to ${colName(MAX_COLS - 1)}.`);
 
-/** Text read as a number for arithmetic (Excel's rule: "3" is 3), or #VALUE!. */
+/** Text read as a number for arithmetic (Excel's rule: "3" is 3), or #VALUE!. Empty text isn't 0: a missing number would go unseen. */
 function toNumber(v: Value): number | SheetError {
   if (v instanceof SheetError || typeof v === "number") return v;
   if (v === null) return 0;
   if (typeof v === "boolean") return v ? 1 : 0;
-  if (v.trim() === "") return 0;
+  if (v.trim() === "") return new SheetError("#VALUE!", "One value is empty text, where a number goes.");
   return parseNumber(v) ?? new SheetError("#VALUE!", `“${v.length > 20 ? `${v.slice(0, 20)}…` : v}” is text, where a number goes.`);
 }
 
@@ -1544,15 +1544,15 @@ function scalar(n: Node, run: Run): Value {
       if (n.g.r1 === n.g.r2 && n.g.c1 === n.g.c2) return run.at(n.g.r1, n.g.c1);
       return new SheetError("#VALUE!", `${rangeText(n.g)} is a range, where one value goes. Add it up with SUM(${rangeText(n.g)}), say.`);
     case "neg": {
-      const v = toNumber(scalar(n.x, run));
+      const v = numberIn(n.x, run);
       return v instanceof SheetError ? v : -v;
     }
     case "pct": {
-      const v = toNumber(scalar(n.x, run));
+      const v = numberIn(n.x, run);
       return v instanceof SheetError ? v : shiftDecimal(v, -2);
     }
     case "bin":
-      return binary(n.op, scalar(n.a, run), scalar(n.b, run), run);
+      return binary(n, run);
     case "call": {
       // Every cell it reads has its value by now (evaluate computes them first), so its result stands for the run.
       const key = keyOf(n);
@@ -1570,7 +1570,22 @@ const textTooLong = () =>
     `A text result can have at most ${MAX_INPUT} characters. Join fewer cells.`,
   );
 
-function binary(op: string, a: Value, b: Value, run: Run): Value {
+/** A node's value read as a number, as toNumber() does. For empty text, the error names the cell that holds it. */
+function numberIn(n: Node, run: Run, v = scalar(n, run)): number | SheetError {
+  const cell = typeof v === "string" && v.trim() === "" && cellOf(n, run);
+  return cell ? new SheetError("#VALUE!", `${cell} holds empty text, where a number goes.`) : toNumber(v);
+}
+
+/** The cell a node takes its value from as it is, if it does. */
+function cellOf(n: Node, run: Run): string | undefined {
+  if (n.k === "call" && n.name === "IF") return cellOf(ifBranch(n.args, run), run);
+  return n.k === "ref" ? addr(n.r, n.c) : n.k === "range" ? addr(n.g.r1, n.g.c1) : undefined;
+}
+
+function binary(n: Extract<Node, { k: "bin" }>, run: Run): Value {
+  const { op } = n;
+  const a = scalar(n.a, run);
+  const b = scalar(n.b, run);
   if (a instanceof SheetError) return a;
   if (b instanceof SheetError) return b;
   if (op === "&") {
@@ -1581,9 +1596,9 @@ function binary(op: string, a: Value, b: Value, run: Run): Value {
     const d = compare(a, b);
     return op === "=" ? d === 0 : op === "<>" ? d !== 0 : op === "<" ? d < 0 : op === ">" ? d > 0 : op === "<=" ? d <= 0 : d >= 0;
   }
-  const x = toNumber(a);
+  const x = numberIn(n.a, run, a);
   if (x instanceof SheetError) return x;
-  const y = toNumber(b);
+  const y = numberIn(n.b, run, b);
   if (y instanceof SheetError) return y;
   if (op === "/" && y === 0) return new SheetError("#DIV/0!", "Division by zero.");
   const v = op === "+" ? x + y : op === "-" ? x - y : op === "*" ? x * y : op === "/" ? x / y : x ** y;
@@ -1833,16 +1848,19 @@ const MAX_CRITERION = 255;
 /**
  * The cells a criterion picks, as SUMIF and COUNTIF read it: a value (5, "done", TRUE) picks the cells equal to it, and
  * one in text may start with = <> < > <= or >= (">10", "<>done"). A number picks numbers; text picks text, case aside,
- * with * for any characters and ? for one (~* and ~? for themselves); "" picks empty cells, and "<>" the others.
+ * with * for any characters and ? for one (~* and ~? for themselves); "" picks empty cells, and "<>" the others. Text
+ * that reads as a number, as "00712", picks that number and the cells with the same text.
  */
 function criterion(want: Exclude<Value, SheetError>, run: Run): ((v: Value) => boolean) | SheetError {
   let op = "=";
   let operand: Exclude<Value, SheetError> = want ?? 0;
+  let written: string | undefined;
   if (typeof want === "string") {
     const length = characters(want);
     if (length > MAX_CRITERION) return new SheetError("#VALUE!", `A criterion has at most ${MAX_CRITERION} characters; this one has ${length}.`);
     const m = /^(<=|>=|<>|=|<|>)?([\s\S]*)$/.exec(want)!;
     op = m[1] ?? "=";
+    if (op === "=" || op === "<>") written = caseKey(m[2]!);
     const word = m[2]!.trim().toUpperCase();
     operand = m[2] === "" ? "" : (parseNumber(m[2]!) ?? (word === "TRUE" ? true : word === "FALSE" ? false : m[2]!));
   }
@@ -1850,7 +1868,7 @@ function criterion(want: Exclude<Value, SheetError>, run: Run): ((v: Value) => b
   if (typeof operand === "number" || typeof operand === "boolean") {
     const kind = typeof operand;
     const n = Number(operand);
-    return (v) => (typeof v === kind ? holds(difference(Number(v), n)) : op === "<>");
+    return (v) => (typeof v === kind ? holds(difference(Number(v), n)) : typeof v === "string" && folded(v, run).key === written ? op === "=" : op === "<>");
   }
   if (op === "=" || op === "<>") {
     const text = caseKey(operand);
@@ -2039,20 +2057,20 @@ function call(name: string, args: Node[], run: Run): Value {
       return b instanceof SheetError ? b : !b;
     }
     case "ABS": {
-      const n = toNumber(scalar(args[0]!, run));
+      const n = numberIn(args[0]!, run);
       return n instanceof SheetError ? n : Math.abs(n);
     }
     case "ROUND":
     case "ROUNDUP":
     case "ROUNDDOWN": {
-      const n = toNumber(scalar(args[0]!, run));
+      const n = numberIn(args[0]!, run);
       if (n instanceof SheetError) return n;
-      const d = args[1] ? toNumber(scalar(args[1], run)) : 0;
+      const d = args[1] ? numberIn(args[1], run) : 0;
       if (d instanceof SheetError) return d;
       return round(n, d, name);
     }
     case "NPV": {
-      const rate = toNumber(scalar(args[0]!, run));
+      const rate = numberIn(args[0]!, run);
       if (rate instanceof SheetError) return rate;
       const payments = numbers(args.slice(1), run, true);
       if (payments instanceof SheetError) return payments;
@@ -2070,13 +2088,13 @@ function call(name: string, args: Node[], run: Run): Value {
     case "IRR": {
       const payments = numbers(args.slice(0, 1), run, true);
       if (payments instanceof SheetError) return payments;
-      const guess = args[1] ? toNumber(scalar(args[1], run)) : 0.1;
+      const guess = args[1] ? numberIn(args[1], run) : 0.1;
       return guess instanceof SheetError ? guess : irr(payments, guess, run);
     }
     case "PMT": {
       const given: number[] = [];
       for (const arg of args) {
-        const n = toNumber(scalar(arg, run));
+        const n = numberIn(arg, run);
         if (n instanceof SheetError) return n;
         given.push(n);
       }

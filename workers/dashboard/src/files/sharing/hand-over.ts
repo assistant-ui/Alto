@@ -2,11 +2,11 @@
 // never an app's. Off, or on a cloud from before it, there is none of it to see.
 
 import { shareCall } from "../../runtime/live-workers/sharing";
+import { tellAnswered } from "./answered";
 import { limited } from "../../platform/cloud/answer-limit";
 import { fileName } from "../../../../../packages/protocol/src/shown-name";
 import type { Role } from "../../../../../packages/protocol/src/live-workers";
 import type { Declined, HandOverLook } from "../../../../cloud/files/sharing/hand-over";
-import { noAnswer } from "../../platform/cloud/refusal";
 import { cloudJson, CloudError } from "../../platform/cloud/request";
 import { dropCloudTreeCache } from "../listing/cloud-cache";
 import { cloudTree, WHOLE } from "../listing/cloud-tree";
@@ -42,21 +42,15 @@ export interface FilePerson {
 
 /** `ended`: runs as the request ends, and before that when it is given up on. */
 const soon = <T,>(kind: "read" | "change", path: string, init?: RequestInit, ended = () => {}): Promise<T> => {
-  const online = navigator.onLine;
   const late = () => {
     ended();
     return new CloudError("unreachable", kind === "read" ? "The Alto cloud didn't answer. Try again." : "The Alto cloud didn't answer. It may be done all the same: look before you try again.");
   };
   return limited(kind, late, (signal, heard) =>
-    cloudJson<T>(path, { ...init, signal })
-      .catch((e: unknown) => {
-        // Out of reach: fetch's own words differ by browser.
-        throw e instanceof TypeError ? new CloudError("unreachable", noAnswer(kind === "change" && online ? "once" : "repeatable")) : e;
-      })
-      .finally(() => {
-        heard();
-        ended();
-      }),
+    cloudJson<T>(path, { ...init, signal }).finally(() => {
+      heard();
+      ended();
+    }),
   );
 };
 
@@ -83,25 +77,25 @@ export async function lookHandOver(f: Pick<OwnedFile, "app" | "file">): Promise<
   return look;
 }
 
-/** Something was pressed of a hand-over, whatever was heard of it and however late: Home reads again what this person is asked. */
-export const HAND_OVER_PRESSED = "alto:hand-over-pressed";
-const press = <T,>(f: Pick<OwnedFile, "app" | "file">, body: object): Promise<T> =>
+const press = <T,>(f: Pick<OwnedFile, "app" | "file">, body: object, ended = () => {}): Promise<T> =>
   soon<T>("change", "/hand-overs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, app: f.app, file: f.file }) }, () => {
     // Whose it is may have changed: the next listing says.
     dropCloudTreeCache();
-    window.dispatchEvent(new Event(HAND_OVER_PRESSED));
+    ended();
   });
+/** This person answers what they are asked. Whatever was heard of it and however late, that is read again. */
+const answer = <T,>(a: HandOverAsk, body: object) => press<T>(a, { ...body, id: a.id }, tellAnswered);
 export const askHandOver = (f: OwnedFile, to: string) => press<{ id: string; expiresAt: number }>(f, { op: "ask", to });
 export const takeBackHandOver = (f: OwnedFile, id: string) => press<{ ok: true }>(f, { op: "back", id });
-export const declineHandOver = (a: HandOverAsk) => press<{ ok: true }>(a, { op: "decline", id: a.id });
+export const declineHandOver = (a: HandOverAsk) => answer<{ ok: true }>(a, { op: "decline" });
 /** They would take it after all: the owner hears so, and can ask them again. */
 export const wouldTakeOver = (f: Pick<OwnedFile, "app" | "file">) => press<{ ok: true }>(f, { op: "willing" });
 /** `due`: when it is theirs. */
-export const acceptHandOver = (a: HandOverAsk, keepOpen: boolean) => press<{ ok: true; due?: number }>(a, { op: "accept", id: a.id, ...(keepOpen ? { keepOpen } : {}) });
+export const acceptHandOver = (a: HandOverAsk, keepOpen: boolean) => answer<{ ok: true; due?: number }>(a, { op: "accept", ...(keepOpen ? { keepOpen } : {}) });
 /** The owner says what becomes of the file when their account closes and nobody took it over: deleted, or to an editor of it. */
 export const whenGoneHandOver = (f: OwnedFile, deleted: boolean) => press<{ ok: true }>(f, { op: "when-gone", deleted });
 /** Who got a file as its owner's account closed keeps it, or passes it on to the next editor. */
-export const answerLeft = (a: HandOverAsk, how: "keep" | "pass-on") => press<{ ok: true }>(a, { op: how, id: a.id });
+export const answerLeft = (a: HandOverAsk, how: "keep" | "pass-on") => answer<{ ok: true }>(a, { op: how });
 
 /** Who is on the file, its owner first. */
 export const filePeople = (f: Pick<OwnedFile, "app" | "file">): Promise<FilePerson[]> => shareCall<{ people: FilePerson[] }>({ did: f.app }, f.file, "_people").then((r) => r.people);

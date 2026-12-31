@@ -137,6 +137,9 @@ function App({ store }: { store: Store }) {
     void store.summaries().then((list) => (setSaved(list), setRead(true)), (e: unknown) => setProblem(`Couldn't read your summaries: ${errorText(e)}`));
     return store.watch(setSaved);
   }, [store]);
+  // Alto asks before it closes the tab: one being written stops with the page, and one that isn't saved is only here.
+  const onlyHere = !!busy || waiting.length > 0;
+  useEffect(() => (onlyHere ? alto.onRestart(() => false) : undefined), [onlyHere]);
   const name = useAppName();
   useEffect(() => {
     const title = saved.find((s) => s.key === shown?.key)?.ref ?? name;

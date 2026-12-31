@@ -22,7 +22,7 @@ import { alreadyOffered } from "../../apps/install/offered";
 import { PRODUCT_NAME } from "../../name";
 import { frameAllowFor } from "../permissions/permissions";
 import type { EmbedOf, EmbedShell } from "./embeds";
-import { SCREEN_HOSTS } from "./app-screen-hosts";
+import { opensScreens } from "./app-screen-hosts";
 import { placeGoneIn } from "../../apps/updates/place-gone";
 import { fileToEmbed } from "./embed-file";
 import { told } from "./messages/sdk-handler";
@@ -56,9 +56,7 @@ function frameIn(
 ) {
   const { picture } = opts;
   const screen = import.meta.env.VITE_APP_SCREENS === "1" ? embed?.screen : undefined;
-  const current = screen && ((a: InstalledApp) => screen.current() && !a.brought && !a.remote &&
-    a.bundleId === app.bundleId && a.install === app.install && a.hash === app.hash &&
-    !!appManifest(a).screens?.some((v) => "type" in v && v.path === opts.startPath && v.type === screen.type && v.action === screen.action));
+  const current = screen && ((a: InstalledApp) => !a.brought && !a.remote && screen.current({ ...a, screens: appManifest(a).screens }));
   const onAccess = picture || opts.front ? (_: AccessProblem | null, unread: boolean) => unread && on.fail("Alto can't open this file here.") : undefined;
   const handlers: LaunchHandlers = {
     onError: on.fail,
@@ -245,7 +243,7 @@ export async function embedShell(app: InstalledApp, hold?: () => () => void): Pr
     cleanText,
     report: (text) => pushLog(app.id, { level: "error", text, time: Date.now() }),
   };
-  if (import.meta.env.VITE_APP_SCREENS === "1" && SCREEN_HOSTS.includes(app.bundleId)) shell.slot = (await import("./app-screens")).dataSlot(shell);
+  if (import.meta.env.VITE_APP_SCREENS === "1" && opensScreens(app)) shell.slot = (await import("./app-screens")).dataSlot(shell);
   return shell;
 }
 

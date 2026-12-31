@@ -9,6 +9,7 @@ import { Boundary } from "../controls/boundary";
 import { cn } from "../controls/cn";
 import { addressed, bounded, isQuick, tooMuch, unkerned } from "./markdown-limits";
 import { ownPicture } from "./own-picture";
+import { ranges } from "./ranges";
 import { useWithin } from "./use-within";
 
 /** Inside a link's text, where an image can't be a link of its own. */
@@ -59,7 +60,7 @@ type Read = { text: string; tree?: Tree };
 const Drawn = ({ read: { text, tree }, pre, rehype }: Omit<Props, "text"> & { read: Read }) => (
   <div className={cn("prose", unkerned(text))}>
     <ReactMarkdown
-      remarkPlugins={tree ? [] : [remarkGfm, remarkCjkFriendly, addressed]}
+      remarkPlugins={tree ? [] : [remarkGfm, ranges, remarkCjkFriendly, addressed]}
       // An app's steps change the tree they get, and React may draw more than once.
       rehypePlugins={[tree ? () => () => (rehype?.length ? structuredClone(tree) : tree) as never : bounded, ...(rehype ?? [])]}
       components={{ a: Link, img: Image, ...(pre && { pre }) }}

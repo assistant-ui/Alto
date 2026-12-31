@@ -304,12 +304,20 @@ export async function canMakeOnHosts(): Promise<boolean> {
 
 /**
  * The Files app's New, at a host and folder: the user picks the app, where and the name. The file made there its
- * app (the caller opens it in its app) and whose it is, or null when they cancelled.
+ * app (the caller opens it in its app) and whose it is, or null when they cancelled, and for a button pressed again
+ * before the dialog covered it.
  */
 export async function createAnyFile(at: { host: string; folder: string }): Promise<{ id: string; app: InstalledApp; title?: string; who: string | null | undefined } | null> {
-  const made = await ask(undefined, { mode: "new", at });
-  return made?.app ? { id: made.ids[0], app: made.app, who: made.who, ...titled(made.app, made.name) } : null;
+  if (makingAny) return null;
+  makingAny = true;
+  try {
+    const made = await ask(undefined, { mode: "new", at });
+    return made?.app ? { id: made.ids[0], app: made.app, who: made.who, ...titled(made.app, made.name) } : null;
+  } finally {
+    makingAny = false;
+  }
 }
+let makingAny = false;
 
 /** The name typed in New as the file's title on this device, so the app sees it (alto.liveFile()); none when it is the app's own. */
 const titled = (app: Pick<InstalledApp, "name">, name?: string): { title?: string } => (name && name !== app.name ? { title: name } : {});

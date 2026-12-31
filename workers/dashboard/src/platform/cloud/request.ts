@@ -1,5 +1,5 @@
 import { limited } from "./answer-limit";
-import { brokeOff, readRefusal } from "./refusal";
+import { brokeOff, noAnswer, noneHere, readRefusal } from "./refusal";
 import { ShellError } from "../telemetry/shell-error";
 
 /** How long a signed-in request waits for its answer to start before it is sent again. */
@@ -37,8 +37,11 @@ export class CloudError extends ShellError {
     message: string,
     /** Sent to the app's frame next to the code (version, build, hash). */
     readonly details: Record<string, unknown> = {},
-    /** The cloud decided it, and not for who asks (the sign-in, their storage): it says the same however soon it is asked again. */
-    readonly final = false,
+    /**
+     * False: nobody decided anything, so asking again may well work (Refusal).
+     * "for-all": the cloud decided it, and not for who asks (the sign-in, their storage): it says the same however soon it is asked again.
+     */
+    readonly answered: boolean | "for-all" = code !== "unreachable",
     /** No answer said what became of it, so a change may be in all the same (lostAnswer). */
     readonly lost = false,
   ) {
@@ -46,34 +49,37 @@ export class CloudError extends ShellError {
   }
 }
 
-/** Whether a change that failed with `e` may be in all the same: the connection was lost, or its server broke off under it. */
-export const lostAnswer = (e: unknown): boolean => e instanceof TypeError || (e instanceof ShellError && "lost" in e && e.lost === true);
+const unanswered = (changes: boolean) => (e: unknown): never => {
+  if ((e as { name?: unknown } | null)?.name === "AbortError") throw e;
+  throw new CloudError("unreachable", noAnswer(changes ? "once" : "repeatable"), {}, false, changes);
+};
 
-function cloudFetch(path: string, init: RequestInit): Promise<Response> {
-  return fetch(`/api/cloud${path}`, { credentials: "same-origin", cache: "no-store", ...init });
+function cloudFetch(path: string, init: RequestInit, changes: boolean): Promise<Response> {
+  // A device already offline sent nothing.
+  const online = navigator.onLine;
+  return fetch(`/api/cloud${path}`, { credentials: "same-origin", cache: "no-store", ...init }).catch(unanswered(changes && online));
 }
 
 export async function cloudJson<T>(path: string, init: RequestInit = {}): Promise<T> {
-  return cloudAnswer<T>(await cloudFetch(path, init), (init.method ?? "GET") !== "GET");
+  const changes = (init.method ?? "GET") !== "GET";
+  return cloudAnswer<T>(await cloudFetch(path, init, changes), changes);
 }
 
 /** The same, limited: who has a way in to the person's files, and who a handle is. */
 export const readSoon = <T>(path: string, then = "Reload the page to try again."): Promise<T> =>
   limited("read", () => new CloudError("unreachable", `The Alto cloud didn't answer. ${then}`), async (signal, heard) => {
-    const res = await cloudFetch(path, { signal });
+    const res = await cloudFetch(path, { signal }, false);
     heard();
     return cloudAnswer<T>(res, false);
   });
 
-/** The JSON of `res`, or its refusal, thrown. `changes`: whether the call changes anything, so that no word of what became of it is a lost answer. */
+/** The JSON of `res`, or its refusal, thrown ("no-cloud": this Alto has none). A body cut off partway is no answer. `changes`: whether the call changes anything, so that no word of what became of it is a lost answer. */
 export async function cloudAnswer<T>(res: Response, changes: boolean): Promise<T> {
-  const type = res.headers.get("content-type") ?? "";
-  // A page where JSON should be: no cloud on this shell ("unavailable"), or with a server error, one that is down.
-  if (!type.includes("json")) throw new CloudError(res.status >= 500 ? "unreachable" : "unavailable", `The Alto cloud didn't answer as expected (${res.status}). Try again.`, {}, false, changes && brokeOff(res.status, null));
-  const body = (await res.json()) as T;
-  if (!res.ok) {
-    const { code, message, answered } = readRefusal(res.status, body, "unreachable");
-    throw new CloudError(code, message, {}, answered && ![401, 403, 507].includes(res.status), changes && brokeOff(res.status, body as { error?: unknown } | null));
-  }
-  return body;
+  const json = res.headers.get("content-type")?.includes("json");
+  const body = json ? (await res.json().catch(unanswered(changes))) as { error?: unknown } | null : null;
+  if (res.ok && json) return body as T;
+  if (noneHere(res.status, body?.error)) throw new CloudError("no-cloud", "The Alto cloud is not available here.");
+  if (!json) throw new CloudError("unreachable", `The Alto cloud didn't answer as expected (${res.status}). Try again.`, {}, false, changes && brokeOff(res.status, null));
+  const { code, message, answered } = readRefusal(res.status, body, "unreachable");
+  throw new CloudError(code, message, {}, answered && ([401, 403, 507].includes(res.status) || "for-all"), changes && brokeOff(res.status, body));
 }

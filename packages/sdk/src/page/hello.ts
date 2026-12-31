@@ -26,6 +26,8 @@ export interface Hello {
   selection?: EmbeddedSelection | null;
   /** A site runs this frame (@alto-os/shell's embed), not Alto (alto.onSite). */
   site?: true;
+  /** This shell accepts alto.embedData from this page. */
+  canEmbedData?: true;
   /** JSON the page embedding this app gave it (alto.onData). */
   data?: unknown;
   /** Where the host's DBAT broker is (backend.token()): its frame name in the shell and the host's origin. */

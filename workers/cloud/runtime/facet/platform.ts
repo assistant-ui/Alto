@@ -152,9 +152,19 @@ const GUEST_SPARE_ROWS = __GUEST_SPARE_ROWS__;
 const GUEST_PAGES = __GUEST_PAGES__;
 /** The platform's close of a draft's socket whose place a newer page took (__altoDisplace). */
 const DISPLACED = 4409;
-/** When each socket the app accepted last said anything: a page that is there pings every few seconds. */
+/**
+ * When a draft's page last said anything (heard), and when it was last used (used): a page that is there pings every few
+ * seconds, with a message of two letters, and that is no use.
+ */
+const seenAt = () => ({ __proto__: null, heard: DATE_NOW(), used: DATE_NOW() });
+const says = (at, data) => {
+  at.heard = DATE_NOW();
+  if (lengthOf(data) > 2) at.used = at.heard;
+};
+/** Not heard for this long, it is gone: a page pings every 10 s, one long out of sight at least once a minute. */
+const GONE_MS = 75_000;
+/** The same of each socket the app accepted itself. */
 const heardAt = construct(WM, []);
-const heard = (ws) => apply(WM_GET, heardAt, [ws]) ?? 0;
 let draftFull = () => false;
 onFull(() => draftFull());
 /** What the facet before this one had been billed and had computed as it ended itself in the middle of a command (state.undo), and since when an event of a socket ran in it. This isolate is one file's alone, and outlives its facets. */
@@ -162,6 +172,10 @@ let overran;
 /** The object running in this isolate, and the one before it until the next is attached: what that one had counted when it ended. */
 let facetNow;
 let facetBefore;
+/** The tag of a hibernatable WebSocket whose events go to handlers the app gave with it (env.alto.acceptWebSocket). */
+const HANDLED_TAG = "appos.handled";
+/** While one of those is open a timer stands, so the object doesn't hibernate: that would forget the handlers, and what the app keeps in memory. */
+const AWAKE_MS = 30_000;
 /** How long an attached facet runs its WebSockets' events before it asks its supervisor again whether it may (#whenAttached). */
 const ASK_MS = 60_000;
 /** How long a facet's prop room is good for once its host gave it: less than the 10 s a facet is idle before it hibernates. */
@@ -191,7 +205,7 @@ function wrap(Base, name) {
   reparent(Base);
   const Platform = class extends DurableObject {
     #ctx;
-    #state = { __proto__: null, platform: null, info: null, usedAt: 0, answeredAt: 0, waits: 0, open: false };
+    #state = { __proto__: null, platform: null, info: null, usedAt: 0, answeredAt: 0, waits: 0, open: false, handled: construct(WM, []) };
     #app;
     constructor(ctx, env) {
       super(ctx, env);
@@ -207,13 +221,8 @@ function wrap(Base, name) {
         if (p && typeof p.lateSocket === "function") p.lateSocket().catch(() => {});
       };
       runs = () => this.#runs();
-      draftFull = () => {
-        if (state.may === undefined) return false;
-        const accepted = acceptedSockets();
-        let n = 0;
-        for (let i = 0; i < accepted.length; i++) if (apply(WS_STATE, own(accepted[i], 0), []) === 1) n++;
-        return n >= GUEST_PAGES;
-      };
+      draftFull = () => state.may !== undefined && this.#openHere() >= GUEST_PAGES;
+      state.accept = (ws, handlers) => accept(ws, undefined, handlers);
       // What it was given is used up: its supervisor hears it at once.
       state.short = () => {
         const p = state.platform;
@@ -234,14 +243,22 @@ function wrap(Base, name) {
       // workerd keeps them with the socket through hibernation: the platform's record of who opened it. A socket is
       // accepted only inside a call the platform made (a request, an RPC: not the constructor or what it started), and
       // only once its tags read back as written.
-      const accept = (ws, tags) => {
+      const accept = (ws, tags, handlers) => {
         const store = current();
         if (!store) throw new ERROR("alto: a WebSocket is accepted while a request runs, in its fetch().");
-        if (state.may !== undefined && call("getWebSockets", ctx, "getWebSockets", []).length >= GUEST_PAGES) throw new ERROR("alto: this draft has too many pages open.");
+        // It keeps the object awake, and counts as use: only one somebody dialled may.
+        if (handlers && apply(WM_GET, opening, [store]) !== true) throw new ERROR("alto: env.alto.acceptWebSocket takes a WebSocket while the request for it runs.");
+        if (draftFull()) throw new ERROR("alto: this draft has too many pages open.");
         const user = own(store, "user");
         const grant = own(store, "grant");
         const all = [];
-        if (IS_ARRAY(tags)) for (let i = 0; i < tags.length; i++) if (!starts(tags[i], "appos.")) push(all, tags[i]);
+        if (IS_ARRAY(tags)) {
+          for (let i = 0; i < tags.length; i++) {
+            // Read once: a getter of the app's may answer otherwise the second time.
+            const tag = "" + tags[i];
+            if (!starts(tag, "appos.")) push(all, tag);
+          }
+        }
         if (typeof user === "string" && user) {
           push(all, "appos.user:" + user);
           const roles = own(store, "roles");
@@ -255,6 +272,7 @@ function wrap(Base, name) {
           push(all, CALLER_TAG + JSON_STRINGIFY(who));
         }
         if (typeof grant === "string" && grant) push(all, "appos.grant:" + grant);
+        if (handlers) push(all, HANDLED_TAG);
         const r = call("accept", ctx, "acceptWebSocket", [ws, all]);
         // The tags as workerd keeps them: a socket with a person and no tag of them would outlive their access.
         if (typeof user === "string" && user) {
@@ -267,6 +285,10 @@ function wrap(Base, name) {
             } catch {}
             throw new ERROR("alto: the WebSocket's person wasn't kept with it.");
           }
+        }
+        if (handlers) {
+          apply(WM_SET, state.handled, [ws, { __proto__: null, handlers, at: seenAt() }]);
+          this.#stayAwake();
         }
         return r;
       };
@@ -493,6 +515,7 @@ function wrap(Base, name) {
         return true;
       };
       let asleep = 0;
+      let awake = false;
       let open = inUse === true;
       const sockets = call("getWebSockets", this.#ctx, "getWebSockets", []);
       for (let i = 0; i < sockets.length; i++) {
@@ -501,8 +524,11 @@ function wrap(Base, name) {
         // Whoever opens one from outside has a token that ends: one without an end is the app's own, and leads nowhere.
         if (!see(sockets[i], until) || typeof until !== "number") continue;
         open = true;
-        if (!asleep || until < asleep) asleep = until;
+        if (this.#isHandled(sockets[i])) awake = true;
+        else if (!asleep || until < asleep) asleep = until;
       }
+      // One of those keeps the object awake, as one the app accepted itself does.
+      if (awake && asleep) asleep = null;
       // One to another server has no end here, whoever's request opened it.
       const accepted = acceptedSockets();
       for (let i = 0; i < accepted.length; i++) {
@@ -527,14 +553,15 @@ function wrap(Base, name) {
      * the file's size, so it needn't call back into the facet that called it. Its answer isn't used: what holds for the
      * file comes by the supervisor's own calls alone (__altoFull, __altoMost).
      */
-    #wrote(data) {
+    #wrote(data, apart) {
       const state = this.#state;
       // What it is taken to compute by its length; what each message is, its supervisor adds (account.ts guestMessagesMs).
       if (state.may !== undefined) state.busy = (state.busy ?? 0) + (lengthOf(data) / 1024) * GUEST_KB_MS;
       // A guest's messages cost their draft too (workers/cloud/files/guests/guest-id.ts GUEST_COST), and many rows at once are told at once.
       state.heard = (state.heard ?? 0) + 1;
       // Whether or not they write: cursors don't.
-      state.sinceBusy = (state.sinceBusy ?? 0) + 1;
+      // One of env.alto.acceptWebSocket (apart) has a limit of its own already.
+      if (!apart) state.sinceBusy = (state.sinceBusy ?? 0) + 1;
       if (state.sinceBusy >= BUSY_MESSAGES && DATE_NOW() - (state.busyAt ?? 0) >= BUSY_MS) {
         state.sinceBusy = 0;
         state.busyAt = DATE_NOW();
@@ -598,8 +625,16 @@ function wrap(Base, name) {
         const inAccept = own(accepted[i], 1);
         if (inAccept(current) !== store) continue;
         const ws = own(accepted[i], 0);
-        apply(WM_SET, heardAt, [ws, DATE_NOW()]);
-        apply(WS_LISTEN, ws, ["message", (event) => (apply(WM_SET, heardAt, [ws, DATE_NOW()]), this.#wrote(own(event, "data")))]);
+        const at = seenAt();
+        apply(WM_SET, heardAt, [ws, at]);
+        apply(WS_LISTEN, ws, [
+          "message",
+          (event) => {
+            const data = own(event, "data");
+            says(at, data);
+            this.#wrote(data);
+          },
+        ]);
         // After the event: a socket whose other side went without a word still says it is open while its close is told.
         const ended = () => apply(SET_TIMEOUT, globalThis, [() => this.#tellOpen(), 0]);
         apply(WS_LISTEN, ws, ["close", ended]);
@@ -612,12 +647,38 @@ function wrap(Base, name) {
       const state = this.#state;
       const p = state.platform;
       if (state.most === undefined || !p || typeof p.open !== "function") return;
-      const accepted = acceptedSockets();
-      let n = 0;
-      for (let i = 0; i < accepted.length; i++) if (apply(WS_STATE, own(accepted[i], 0), []) === 1) n++;
+      const n = this.#openHere(true);
       if (n === (state.openTold ?? 0)) return;
       state.openTold = n;
       p.open(n, state.nth).catch(() => {});
+    }
+    /** How many WebSockets are open: all of them, or (awake) those alone that keep this object awake. */
+    #openHere(awake) {
+      const accepted = acceptedSockets();
+      let n = 0;
+      for (let i = 0; i < accepted.length; i++) if (apply(WS_STATE, own(accepted[i], 0), []) === 1) n++;
+      const sockets = call("getWebSockets", this.#ctx, "getWebSockets", []);
+      for (let i = 0; i < sockets.length; i++) if (apply(WS_STATE, sockets[i], []) === 1 && (!awake || this.#isHandled(sockets[i]))) n++;
+      return n;
+    }
+    /** Whether its events go to handlers the app gave with it, not to the app's own methods. */
+    #isHandled(ws) {
+      let tags = [];
+      try {
+        tags = call("getTags", this.#ctx, "getTags", [ws]) ?? [];
+      } catch {}
+      for (let i = 0; i < tags.length; i++) if (tags[i] === HANDLED_TAG) return true;
+      return false;
+    }
+    #stayAwake() {
+      const state = this.#state;
+      if (state.awake) return;
+      state.awake = true;
+      const look = () => {
+        state.awake = call("getWebSockets", this.#ctx, "getWebSockets", [HANDLED_TAG]).length > 0;
+        if (state.awake) apply(SET_TIMEOUT, globalThis, [look, AWAKE_MS]);
+      };
+      apply(SET_TIMEOUT, globalThis, [look, AWAKE_MS]);
     }
     // A hibernated WebSocket's events run as the person who opened it, never as nobody's default (the owner).
     async webSocketMessage(ws, message) {
@@ -626,7 +687,7 @@ function wrap(Base, name) {
       try {
         return await this.#heardFrom("webSocketMessage", ws, [ws, message]);
       } finally {
-        this.#wrote(message);
+        this.#wrote(message, this.#isHandled(ws));
       }
     }
     // Either way one hibernatable socket less is open, which only this event says: the supervisor looks again.
@@ -634,6 +695,7 @@ function wrap(Base, name) {
       try {
         return await this.#heardFrom("webSocketClose", ws, [ws, code, reason, wasClean]);
       } finally {
+        this.#tellOpen();
         lateSocket();
       }
     }
@@ -641,6 +703,7 @@ function wrap(Base, name) {
       try {
         return await this.#heardFrom("webSocketError", ws, [ws, error]);
       } finally {
+        this.#tellOpen();
         lateSocket();
       }
     }
@@ -664,10 +727,28 @@ function wrap(Base, name) {
     #socket(name, ws, args) {
       // Closed here already (#close): what its other side still sends isn't heard (as inContext in alto-prims.js).
       if (name === "webSocketMessage" && apply(WS_STATE, ws, []) !== 1) return undefined;
-      const app = this.#app;
-      const fn = app[name];
+      let app = this.#app;
+      let fn;
+      if (!this.#isHandled(ws)) fn = app[name];
+      else {
+        const kept = apply(WM_GET, this.#state.handled, [ws]);
+        // The object was made anew under its open socket, and the handlers went with it: its page dials again.
+        if (!kept) {
+          try {
+            apply(WS_CLOSE, ws, [1012, "restarted"]);
+          } catch {}
+          return undefined;
+        }
+        if (name === "webSocketMessage") says(kept.at, args[1]);
+        app = kept.handlers;
+        fn = name === "webSocketMessage" ? app.message : app.close;
+        args = name === "webSocketMessage" ? [args[1]] : name === "webSocketClose" ? [args[1], args[2]] : [1006, ""];
+      }
       if (typeof fn !== "function") return undefined;
       const { who, grant } = this.#who(ws);
+      // Its token has run out, and the supervisor's look that closes it hasn't come yet.
+      const ends = own(who, "until");
+      if (name === "webSocketMessage" && typeof ends === "number" && ends <= DATE_NOW()) return expire(ws);
       const store =
         who && typeof who.user === "string" && who.user
           ? {
@@ -679,6 +760,8 @@ function wrap(Base, name) {
             }
           : { user: undefined, roles: [], socket: true };
       return this.#whenAttached(() => {
+        // It may have closed while this waited: whoever opened it may no longer be let in.
+        if (name === "webSocketMessage" && apply(WS_STATE, ws, []) !== 1) return undefined;
         const go = () => run(store, () => apply(fn, app, args));
         const ran = this.#runs();
         return ran ? until(go, ran) : go();
@@ -725,19 +808,25 @@ function wrap(Base, name) {
       this.#state.need = need;
     }
     /**
-     * A draft made without an account has all its pages connected, and one more comes: the socket that has been silent the
-     * longest goes (DISPLACED), so a page that vanished without a word holds no place. Its page, if it is there, says so
-     * and doesn't come back by itself. What it sent before this ran, ran. False: there is no socket to close.
+     * A draft made without an account has all its pages connected, and one more comes: a page that is gone gives its place
+     * (DISPLACED), else the one that was last used the longest ago. That page says so and doesn't come back by itself. What it sent before this ran, ran. False: there is no socket to close.
      */
     __altoDisplace() {
       if (this.#unattached()) return UNATTACHED_ANSWER;
       const accepted = acceptedSockets();
       let oldest;
-      for (let i = 0; i < accepted.length; i++) {
-        const ws = own(accepted[i], 0);
-        if (apply(WS_STATE, ws, []) !== 1) continue;
-        if (!oldest || heard(ws) < heard(oldest)) oldest = ws;
-      }
+      let since = 0;
+      const now = DATE_NOW();
+      const see = (ws, at) => {
+        // One that is gone goes before any that is there.
+        const from = !at ? -1 : now - at.heard > GONE_MS ? at.heard - now : at.used;
+        if (apply(WS_STATE, ws, []) !== 1 || (oldest && from >= since)) return;
+        oldest = ws;
+        since = from;
+      };
+      for (let i = 0; i < accepted.length; i++) see(own(accepted[i], 0), apply(WM_GET, heardAt, [own(accepted[i], 0)]));
+      const handled = call("getWebSockets", this.#ctx, "getWebSockets", [HANDLED_TAG]);
+      for (let i = 0; i < handled.length; i++) see(handled[i], apply(WM_GET, this.#state.handled, [handled[i]])?.at);
       if (!oldest) return false;
       try {
         apply(WS_CLOSE, oldest, [DISPLACED, "displaced"]);

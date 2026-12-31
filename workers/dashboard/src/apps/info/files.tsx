@@ -5,6 +5,7 @@ import { Icon } from "../../components/icon";
 import { Menu, MenuItem } from "../../components/menu";
 import { ago } from "alto-ui/ago";
 import { formatSize } from "alto-ui/files";
+import { useMinute } from "alto-ui/use-minute";
 import { type AppSummary, type InstalledApp } from "../records/model";
 import { getApp } from "../records/store";
 import { stillComing, unlisted, type FileTree } from "../../files/listing/tree";
@@ -46,6 +47,7 @@ type Undo = keyof typeof UNDOES;
  * keeps files in (`keeps`): of any other, just what there is something to take back on, if anything.
  */
 export function Held({ app, files: all, tree, onOpen, keeps }: { app: AppSummary; files: HomeFile[]; keeps: boolean } & Pick<AppFilesProps, "tree" | "onOpen">) {
+  useMinute();
   const failed = tree instanceof Error ? tree.message : undefined;
   const listed = tree instanceof Error ? undefined : tree;
   const loading = hostsThat(listed, "loading").filter((host) => stillComing(listed!, host, app.bundleId));

@@ -10,10 +10,11 @@ import { NONE, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, 
 import { BoardClient, Refused, agentAt, agentSays, refusedByCaller, type TaskRead } from "./client.ts";
 import { boards, configDir, dropSessionState, forgetPositions, position, readJson, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
 import { register, registerWith, runHook } from "./hooks.ts";
-import { stepForRun } from "./runs.ts";
 import { shellFlag, shellWord } from "./shell.ts";
 import { envHarness, envSession, identityOf } from "./identity.ts";
 import { movedEndingRefusal } from "./moved-ending.ts";
+import { NotFound } from "./mcp/app.ts";
+import { messageAt } from "./mcp/board-app.ts";
 import { serveMcp } from "./mcp.ts";
 import { serveChannel } from "./channel.ts";
 import { channelWatch } from "./channel-check.ts";
@@ -32,11 +33,11 @@ import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type Project
 import { compareWorkspaces, exportWorkspace, importWorkspace, markMoved, moveClient } from "./workspace-move.ts";
 import { datesText, startOf as dayStart, withNamedDates, type Moved } from "./dates.ts";
 import { STAYS_IN_SESSION, citeQuote, sessionName, sessionText, sessionsText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
-import { VIEW_HELP, checkViewSize, isView, viewArgs, viewCheck, viewRefusal } from "./view.ts";
+import { viewArgs } from "./view.ts";
 import { filePlaces, findAttachment } from "./attachment.ts";
 import { NO_WORKSPACE } from "./places.ts";
 import { readSecret, redact, redactPlaces, redactedText } from "./redact.ts";
-import { COMMAND_KEY, TASK_KEY_PATTERN, isOffline, type Agent, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
+import { COMMAND_KEY, TASK_KEY_PATTERN, type Agent, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
 import { DEFAULT_ROUTING, ROUTING_TEMPLATES, rulesText } from "./routing.ts";
 import { startOf } from "./prompts.ts";
 import { newEvents, stream } from "./stream.ts";
@@ -48,10 +49,10 @@ import { joinedOf, markJoined, pluginOf, saveNamed } from "./join.ts";
 import { OneBoard, printable, runAcross, runOnBoard, saidLine, type Effects } from "./remote.ts";
 import { CLI_VERSION, forgetHeard, isUpdateRequired, movedLine, nudgeLine, updateLine, waitForUpdate } from "./update.ts";
 import { autoUpdate, cliName, newsLine, selfUpdate } from "./self-update.ts";
-import { INBOX, NEXT, UNVERIFIED_ASK, clip, inTriage, triageText, isGone, isTriage, memberName, projectPath, resolveProject, stepText, taskLine, threadText, type Check } from "./text.ts";
+import { INBOX, NEXT, UNVERIFIED_ASK, clip, inTriage, triageText, isTriage, memberName, projectPath, resolveProject, stepText, threadText, type Check } from "./text.ts";
 import { plainPasted } from "./pasted.ts";
 import { CODE_USAGE, commandText, devicesText, findDevice, pairCommand, pairText, tellPaired, unpairCommand } from "./pairing.ts";
-import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, inPerson, pairedKeys, notePosted, signedFileHash, unverified } from "./trust.ts";
+import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, inPerson, pairedKeys, signedFileHash, unverified } from "./trust.ts";
 import { normalCode, sha256 } from "./signing.ts";
 
 /** The package's version (package.json), as `board version` and `board mcp` give it. */
@@ -198,21 +199,6 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    workspace alone.
 
 Write (and the board's own commands below: file, claim, start and finish a task; its steps, phase, ending and fields)
-  board run start <KEY> [<N>] [--summary <text>] [--run <id>]
-                                       Say a worker is on the task: a run on step N (default: the step the run is on,
-                                       else the agent's only open one). Prints the run's id; several workers, several
-                                       runs. A run that moves to another step leaves the last one open again.
-                                       Until the run ends the watcher doesn't call the task idle; board run beat and
-                                       board run end (the board's) keep it alive and end it. The plugin's hooks run
-                                       these for a harness's sessions and sub-agents (README: Runs); they are for other
-                                       harnesses and scripts.
-  board reply <KEY|message id> [<text>] [--attach <path>[,<path>…]]
-                                       Post in a task's conversation (as this agent, inside a session); a message id
-                                       replies to that message. --attach: files on it (a screenshot, a PDF), each
-                                       uploaded first. With files you may leave out the text, except for views.
-                                       ${VIEW_HELP}
-                                       Triage is no conversation: place a message there first (board place), then
-                                       reply on its task.
   board redact <message id> --text-file <path>|- [--board <PREFIX> | --board TRIAGE]
                                        A secret pasted into a message by mistake (a token, a sign-in code), taken out
                                        of every copy the board keeps (the workspace's, for a session's message): it
@@ -280,7 +266,7 @@ Events
                                    answers, the others followed meanwhile; after 5 minutes a line says so ({"kind":
                                    "down"}, with why), and another when it is back ({"kind": "back"}). Not with --json.
                                    As the plugin's monitor (no --board, --from or --json): with BOARD_MONITOR=off it ends
-                                   at once, and with BOARD_CHANNEL=on (board agent --channels) it waits quietly for the
+                                   at once, and with INBOX_CHANNEL=on (board agent --channels) it waits quietly for the
                                    session, which hears the board through the channel. board monitor: the same.
                                    With BOARD_HEARS=off it is a copy: the same rows, and the board never counts it as
                                    the agent hearing it (a host's record of the lane while the agent hears it itself).
@@ -345,23 +331,19 @@ ${JOIN_HELP}
                                    outside a terminal it says what to run instead.
                                    --channels (Claude Code, a trial): the board's events come through a Claude Code
                                    channel (board channel) instead of the plugin's monitor; Claude Code asks you to
-                                   confirm the development channel at each start, and not with -p. With the Board's
-                                   own CLI (not alto), when this machine's managed settings allowlist
-                                   board-channel@agentbase and Claude Code has it installed (it may be off: board
-                                   agent turns it on for that run), it's named to Claude Code's --channels instead:
-                                   no confirmation, -p too. Claude Code's own --channels goes after a --.
+                                   confirm the development channel at each start, and not with -p. When this machine's
+                                   managed settings allowlist alto@alto and Claude Code has it installed, it's named to
+                                   Claude Code's --channels instead: no confirmation, -p too. Claude Code's own --channels goes after a --.
   board agent register [--name <name>] [--named <id>] [--bosun]   Register this session (the plugin does it at start).
   board rename '<name>'            This session's agent's name on every attached board (a new session gets a random
                                    one), kept for its next sessions.
   board leave                      This session's agent disconnects now (its owner's sessions go to another agent;
                                    a named one holding no task is off each board), and its hooks and stream go quiet
                                    until it joins again (board connect).
-  board agent list | inbox | beat | idle | gone
+  board agent inbox | beat | idle | gone
   board agent adopt <agent id>     Take the In progress tasks of an agent of yours that went away.
   board agent name [<name>] [--clear]   What you call your own agent, on every page of yours (your workspace's: New
                                    thread's mark, its threads). No name: says it; --clear: pages say "agent".
-  board agent assign <KEY> [<agent>] [--none]   Put one of the claimant's agents on a task (this session's agent by
-                                   default; --none takes it off). The claimant or the board's owner in person may.
 
 Other
   board install codex [--codex-home <dir>]
@@ -408,14 +390,11 @@ your agent). Named no board with several attached, it goes to each: one that lis
 one for a single board is refused before anything runs. board help lists the board's own commands after these, from
 the board (--board <PREFIX>: that one's; else the first attached).
 
-A text given as - is read from stdin: board note <KEY> - < note.txt, board step done <KEY> 2 --result -, board reply
-<KEY> -. Empty stdin is refused, and nothing is written. A write is safe to wait on: sent again while the board
+A text given as - is read from stdin: board note <KEY> - < note.txt, board step done <KEY> 2 --result -.
+Empty stdin is refused, and nothing is written. A write is safe to wait on: sent again while the board
 restarts or the connection drops, it is done once.`;
 
 type Out = { out: (text: string) => void; err: (text: string) => void };
-/** A byte count as a limit reads: "1 GB", "25 MB". */
-const sizeLabel = (bytes: number) => (bytes >= 1024 ** 3 && Number.isInteger(bytes / 1024 ** 3) ? `${bytes / 1024 ** 3} GB` : `${Math.round(bytes / 1024 ** 2)} MB`);
-
 /** What a board says is text here, never a terminal's control codes; piped on, stdout stays as it is. */
 const std: Out = {
   out: (text) => void process.stdout.write(`${process.stdout.isTTY ? printable(String(text)) : text}\n`),
@@ -457,19 +436,14 @@ const FLAGS: Record<string, readonly string[]> = {
   "attachment get": ["out", "force", "temp", "board"],
   // board move <KEY> --to <PREFIX>: to another board (into a phase, board move <KEY> <phase>, is the board's).
   move: ["board", "to"],
-  reply: ["attach", "board"],
   redact: ["text-file", "board"],
   place: ["new", "with", "alone", "board", "text", "back", "session"],
-  // board run start (board run beat and end are the board's).
-  "run start": ["summary", "run", "board"],
   "agent register": ["name", "named", "bosun", "board"],
-  "agent list": ["board"],
   "agent inbox": ["board"],
   "agent beat": ["agent", "waiting", "board"],
   "agent idle": ["agent", "board"],
   "agent gone": ["agent", "board"],
   "agent adopt": ["agent", "board"],
-  "agent assign": ["agent", "none", "board"],
   "agent name": ["clear"],
   rename: [],
   leave: [],
@@ -495,16 +469,16 @@ const FLAGS: Record<string, readonly string[]> = {
 };
 /** `inbox` is what `triage` was called before: it goes on working. */
 const ALIASES: Record<string, string> = { "--help": "help", "-h": "help", "--version": "version", inbox: "triage" };
-const WITH_SUBCOMMANDS = new Set(["agent", "run", "routing", "attachment", "session", "project", "install", "dates"]);
+const WITH_SUBCOMMANDS = new Set(["agent", "routing", "attachment", "session", "project", "install", "dates"]);
 /** The commands this CLI has (run's cases), whose --help is HELP. Any other goes to the board (remote.ts). */
 export const LOCAL = new Set([...Object.keys(FLAGS).map((name) => name.split(" ")[0]!), ...WITH_SUBCOMMANDS, ...Object.keys(ALIASES), "hook"]);
 
 /**
  * The board's half of a command this CLI has too: `board move <KEY> <phase>` (move --to is this CLI's: it carries the
- * task between two boards) and `board run beat|end` (run start is: it reads this session's sub-agents here). It goes to
+ * task between two boards). It goes to
  * the board as any command this CLI doesn't have, its --help too.
  */
-const boardHalf = (command: string, args: Args) => (command === "move" && flag(args, "to") === undefined) || (command === "run" && args._[0] !== "start");
+const boardHalf = (command: string, args: Args) => (command === "move" && flag(args, "to") === undefined);
 
 /** The help's lines for a command: each entry whose first line names it, with the lines that go on under it. */
 const usageOf = (name: string): string => usageIn(HELP, name);
@@ -530,12 +504,6 @@ const need = (value: string | undefined, what: string): string => {
 };
 
 const print = (io: Out, args: Args, value: unknown, text: () => string) => io.out(has(args, "json") ? JSON.stringify(value) : text());
-
-async function showTask(io: Out, args: Args, board: Attached, task: Task, lead?: string) {
-  if (has(args, "json")) return io.out(JSON.stringify({ ok: true, task }));
-  const doc = await board.client.document();
-  io.out(`${lead ? `${lead}\n` : ""}${taskLine(task, doc)}`);
-}
 
 const login = (io: Out, url: string) => signIn(url, (line) => io.out(line));
 
@@ -1462,34 +1430,6 @@ async function registerAgent(board: Attached, options: { session?: string; name?
 }
 
 /**
- * Where `board reply` posts: a task's conversation (its key), the board's Triage (INBOX), or the conversation of a
- * message (its id), replying to that message. A message is found in Triage and the conversations of the boards
- * attached (or `--board`), newest first.
- */
-async function replyTarget(target: string, boardFlag: string | undefined): Promise<{ board: Attached; key: string; replyTo?: string }> {
-  if (isTriage(target)) return { board: boardFor({ board: boardFlag }), key: INBOX };
-  if (/^\d+$/.test(target) || TASK_KEY_PATTERN.test(target.toUpperCase())) {
-    const board = boardFor({ key: target, board: boardFlag });
-    return { board, key: fullKey(target, board) };
-  }
-  const chosen = boardFlag ? [boardFor({ board: boardFlag })] : attached();
-  if (!chosen.length) throw new Usage(NONE);
-  for (const board of chosen) {
-    // Triage is no task's, so not among the topics: looked at first.
-    const triage = await board.client.conversation(INBOX).catch(() => undefined);
-    if (triage?.messages.some((m) => m.id === target)) return { board, key: INBOX, replyTo: target };
-    const { topics } = await board.client.topics();
-    const newest = [...topics].sort((a, b) => b.last.at.localeCompare(a.last.at)).slice(0, 50);
-    for (const topic of newest) {
-      if (topic.last.id === target) return { board, key: topic.task, replyTo: target };
-      const { messages } = await board.client.conversation(topic.task);
-      if (messages.some((m) => m.id === target)) return { board, key: topic.task, replyTo: target };
-    }
-  }
-  throw new Usage(`No message ${target} in the newest conversations here. Reply on its task instead: ${cmd("reply")} <KEY> '…'`);
-}
-
-/**
  * `board place` onto another board's task: the boards are apart (often on different hosts), so this client, signed in
  * on both, carries the message. For each message, in order: unless the other board has it already (a retry), each of
  * its files is downloaded here and uploaded there, then it is posted there in person (`placed`: its author's own words
@@ -1558,16 +1498,17 @@ async function placeInSession(io: Out, args: Args, id: string): Promise<number> 
   const session = view.session;
   if (!session || session.state === "ended") throw new Usage(named ? `The session ${named} has ended: the message goes into an open one. Nothing was moved.` : `No session is open: the message goes into an open one (${cmd("session")} start opens one). Nothing was moved.`);
   const inSession = new Set(view.messages.map((m) => m.id));
-  const found = await replyTarget(id, flag(args, "board")).catch((error: unknown) => {
+  const found = await messageAt(id, flag(args, "board")).catch((error: unknown) => {
     // Gone from every board here: in the session already (a retry after its board let it go).
-    if (inSession.has(id)) return undefined;
+    if (error instanceof NotFound && inSession.has(id)) return undefined;
     throw error;
   });
   if (!found) {
     print(io, args, { ok: true, moved: [id], session: session.id }, () => `${id} is in the session ${sessionName(session)} already. Answer there: ${cmd("session")} say ${shellFlag("session", session.id)} '…'`);
     return 0;
   }
-  const { board, key: conversation } = found;
+  const { prefix, task: conversation } = found;
+  const board = boardFor({ board: prefix });
   const [{ messages }, doc] = await Promise.all([board.client.conversation(conversation), board.client.document()]);
   const ids = [...new Set([id, ...(flag(args, "with")?.split(",").map((m) => m.trim()).filter(Boolean) ?? [])])];
   const moving = ownMessages(messages, ids, conversation, doc.viewer.member, "go into their session. Nothing was moved.");
@@ -1998,21 +1939,6 @@ async function agentCommand(io: Out, args: Args): Promise<number | void> {
     print(io, args, { ok: true, agentName: me.agentName ?? null }, () => (me.agentName ? `Your agent is ${me.agentName} now, on every page of yours.` : 'Your agent\'s name is cleared: pages say "agent".'));
     return;
   }
-  if (sub === "assign") {
-    const board = boardFor({ key: args._[1], board: flag(args, "board") });
-    const key = fullKey(need(args._[1], "a task key"), board);
-    let agent: string | null = null;
-    if (!has(args, "none")) {
-      const wanted = need(args._[2] ?? flag(args, "agent") ?? identityOf().agent, "an agent (its id or name), or run inside a registered session");
-      const { task } = await board.client.task(key);
-      const doc = await board.client.document();
-      // A name picks the claimant's agent of that name; anything else is sent as an id.
-      agent = doc.agents.find((a) => a.owner === task.claimedBy && (a.id === wanted || a.name === wanted))?.id ?? wanted;
-    }
-    const { value } = await board.client.op(key, [{ op: "agent.assign", agent }]);
-    await showTask(io, args, board, value, agent ? `${key} is with ${agent}:` : `No agent is on ${key} now:`);
-    return;
-  }
   const session = envSession();
   const identity = identityOf(session);
   const all = boardsFor(flag(args, "board"), identity);
@@ -2041,23 +1967,6 @@ async function agentCommand(io: Out, args: Args): Promise<number | void> {
     print(io, args, { items: found.map(({ board, item }) => ({ board: board.prefix, ...item })), more, ...(unread.length && { unread: unread.map((u) => ({ board: u.board, error: unreadWhy(u) })) }) }, () => waitingText(found, more, unread, all.length));
     return unread.length ? 1 : 0;
   }
-  if (sub === "list") {
-    for (const board of all) {
-      const doc = await board.client.document();
-      const now = Date.now();
-      if (has(args, "json")) {
-        io.out(JSON.stringify({ board: board.prefix, agents: doc.agents }));
-        continue;
-      }
-      io.out(`${board.prefix}: ${doc.agents.length || "no"} agents`);
-      for (const agent of doc.agents) {
-        const tasks = doc.tasks.filter((t) => t.agent === agent.id && t.phase === "in_progress").map((t) => t.key);
-        const state = isGone(agent, now) ? "gone" : isOffline(agent, now) ? "offline" : "connected";
-        io.out(`  ${agent.name}  ${state}  ${agent.harness} ${agent.kind}${agent.bosun ? " bosun" : ""}  ${memberName(doc, agent.owner)}  ${agent.cwd ?? ""}  id ${agent.id}${agent.id === identity.agent ? "  (this session)" : ""}${tasks.length ? `  tasks: ${tasks.join(", ")}` : ""}`);
-      }
-    }
-    return;
-  }
   if (sub === "adopt") {
     const from = need(args._[1], "the id of the agent that went away");
     const me = need(flag(args, "agent") ?? identity.agent, "an agent to adopt them (run inside a registered session, or --agent <id>)");
@@ -2081,56 +1990,6 @@ async function agentCommand(io: Out, args: Args): Promise<number | void> {
     return;
   }
   throw new Usage(`Unknown: ${cmd(`agent ${sub}`)}. See: ${cmd("help")}`);
-}
-
-/**
- * `board run start`: a worker's run on a task (`run.start`), how an agent working through the CLI says someone is on a
- * card, as the plugin's hooks do for a harness's sub-agents. It stays here, on the session's machine: it says when the
- * run is no sub-agent of this session (unbeaten), which only this machine's session state knows. Its beat and end
- * (`board run beat|end`) are the board's own commands; the watcher's `bosun.idle` (case silent) flags a run silent for
- * 30 minutes (no beat, no step edit, no progress), so a worker that died doesn't hide its card for good.
- */
-async function runStart(io: Out, args: Args): Promise<void> {
-  const board = boardFor({ key: args._[1], board: flag(args, "board") });
-  const key = fullKey(need(args._[1], "a task key"), board);
-  const { task } = await board.client.task(key);
-  const runs = task.steps.flatMap((s, i) => (s.type === "agent.run" ? (s.data.runs ?? []).filter((r) => !r.endedAt).map((r) => ({ agent: r.agent, n: i + 1 })) : []));
-  const named = args._[2]?.replace(/^#/, "");
-  const id = flag(args, "run") ?? `${identityOf().agent ?? "run"}-${Math.random().toString(36).slice(2, 8)}`;
-  let n: number;
-  if (named) {
-    if (!/^\d+$/.test(named)) throw new Usage(`The step is its number: ${cmd("run")} start KEY N`);
-    n = Number(named);
-  } else {
-    // The step the run is on already, else the only open one: never a guess among several (AUI-710).
-    const open = task.steps.map((s, i) => ({ s, n: i + 1 })).filter(({ s }) => s.type === "agent.run" && s.state !== "closed" && s.state !== "outcome");
-    const pick = stepForRun(task, id);
-    if (pick === undefined)
-      throw new Usage(open.length ? `${key} has ${open.length} open steps of the agent's (${open.map((o) => o.n).join(", ")}). Name the one to run on: ${cmd("run")} start ${shellWord(key)} <N>` : `${key} has no open step of the agent's to run on. Add one: ${cmd("step")} add ${shellWord(key)} '<what>' --start`);
-    n = pick + 1;
-  }
-  const step = task.steps[n - 1];
-  if (!step) throw new Usage(`${key} has no step ${n}.`);
-  const summary = flag(args, "summary") ?? (args._.slice(3).join(" ") || stepText(step));
-  const { value } = await board.client.op(key, [
-    { op: "run.start", step: `#${n}`, agent: id, summary },
-    { op: "run.beat", agent: id, at: new Date().toISOString() },
-  ]);
-  const warning = unbeaten(id, runs.filter((r) => r.n === n && r.agent !== id).map((r) => r.agent));
-  if (warning) io.err(warning);
-  print(io, args, { ok: true, run: id, task: value, ...(warning && { warning }) }, () => `${key} step ${n}: run ${id} started. Beat it every few minutes (${cmd("run")} beat ${shellWord(key)} ${shellFlag("run", id)}); end it with ${cmd("run")} end ${shellWord(key)} ${shellFlag("run", id)} --result '…'`);
-}
-
-/**
- * Why a run bound by hand may go unbeaten (AUI-125: 9 of 10 silent alerts were such runs): an id no sub-agent of this
- * session has (the plugin's hooks beat only those), beside a run already going on the step. Undefined: nothing to say.
- */
-function unbeaten(id: string, others: readonly string[]): string | undefined {
-  const session = envSession();
-  const state = session ? sessionState(session) : undefined;
-  if (!state || id === session || state.seen?.includes(id) || state.runs?.[id]) return undefined;
-  const beside = others.length ? ` The step already has ${others.join(", ")} going; a second run isn't needed.` : "";
-  return `Note: ${id} is no sub-agent of this session, so its tool activity won't beat this run: beat it yourself, or bind the sub-agent by its own id (--run <agent id>).${beside}`;
 }
 
 async function routing(io: Out, args: Args): Promise<void> {
@@ -2402,43 +2261,6 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       print(io, args, { ok: true, ...r }, () => redactedText(r));
       return 0;
     }
-    case "reply": {
-      const target = need(args._[0], "a task key or a message id");
-      if (args.flags.attach === true) throw new Usage("Name the files: --attach <path>[,<path>…]");
-      const paths = (flag(args, "attach") ?? "").split(",").map((p) => p.trim()).filter(Boolean);
-      const text = paths.length ? args._.slice(1).join(" ") : need(args._.slice(1).join(" "), "the reply's text");
-      const refusal = viewRefusal(text, paths);
-      if (refusal) throw new Usage(refusal);
-      // Every file is checked before anything is sent: a missing or too large one stops the reply, not half of it.
-      const sizes = paths.map((path) => {
-        let size: number;
-        try {
-          size = statSync(path).size;
-        } catch (error) {
-          throw new Usage(`Can't read ${path}: ${(error as NodeJS.ErrnoException).code === "ENOENT" ? "no such file" : (error as Error).message}.`);
-        }
-        if (isView(path)) checkViewSize(path, size);
-        return size;
-      });
-      const { board, key, replyTo } = await replyTarget(target, flag(args, "board"));
-      // The board's own cap (GET info), the one the page and the board check: refused here, before any upload.
-      const max = paths.length ? (await board.client.info()).maxAttachmentBytes : undefined;
-      const over = max ? paths.findIndex((_, i) => sizes[i]! > max) : -1;
-      if (over >= 0) throw new Usage(`${paths[over]} is too large: a file is at most ${sizeLabel(max!)} on this board.`);
-      const files = paths.map((path) => ({ name: basename(path), bytes: readFileSync(path) }));
-      const checks = files.filter(({ name }) => isView(name)).map(({ name, bytes }) => viewCheck(name, bytes));
-      for (const check of checks) {
-        const exit = await runOnBoard(board.client, "views", check, { out: () => {}, err: io.err });
-        if (exit === undefined) break; // A board from before views.
-        if (exit !== 0) return exit;
-      }
-      // A refused post takes its uploads back off the board (withUploads), so a retry finds room.
-      const { value, attachments } = await board.client.postWithFiles({ task: key, text, ...(replyTo && { replyTo }) }, files);
-      // Posted here (AUI-465): an agent on this machine reading it later knows it came from a CLI here, not the board.
-      if (value?.id) notePosted(board.prefix, value.id, { task: key, text, replyTo, files: attachments });
-      print(io, args, value, () => `Replied on ${key === INBOX ? "Triage" : key} (${value.id})${attachments.length ? ` with ${attachments.length === 1 ? "1 file" : `${attachments.length} files`}` : ""}.`);
-      return 0;
-    }
     case "place": {
       // `--session` alone or with a session's id (AUI-417). A message's id or a task's key after it is no session's: a
       // positional, after a bare --session.
@@ -2463,7 +2285,8 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (fresh === !!target) throw new Usage(`Name where it goes: ${cmd("place")} <message id> <KEY>, or --new [<title>] for a new task.`);
       // Another attached board's task: the message goes there with copies of its files (placeAcross).
       const there = target && !/^\d+$/.test(target) && TASK_KEY_PATTERN.test(target.toUpperCase()) ? boardFor({ key: target }) : undefined;
-      const found = await replyTarget(id, flag(args, "board")).catch(async (error) => {
+      const found = await messageAt(id, flag(args, "board"), there?.prefix).catch(async (error) => {
+        if (!(error instanceof NotFound)) throw error;
         // Gone from every board here: placed there already (a retry after it was let go here).
         if (there && (await there.client.conversation(fullKey(target!, there)).catch(() => null))?.messages.some((m) => m.id === id)) return undefined;
         // One of the owner's messages in a session: it stays there (AUI-480).
@@ -2476,10 +2299,10 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
         print(io, args, { ok: true, moved: [id], thread: { id: key }, away: true }, () => `${id} is in ${key} already. Reply there: ${cmd("reply")} ${shellWord(key)} '…'`);
         return 0;
       }
-      const board = found.board;
+      const board = boardFor({ board: found.prefix });
       if (there && there.prefix !== board.prefix) {
         const withIds = flag(args, "with")?.split(",").map((m) => m.trim()).filter(Boolean) ?? [];
-        const moved = await placeAcross(found.board, found.key, [id, ...withIds], there, fullKey(target!, there));
+        const moved = await placeAcross(board, found.task, [id, ...withIds], there, fullKey(target!, there));
         print(io, args, { ok: true, ...moved }, () => `Placed ${moved.moved.length > 1 ? `${moved.moved.length} messages` : id} in ${moved.thread.id}${moved.thread.title ? ` (${moved.thread.title})` : ""} on ${there.prefix}${moved.files ? `, with ${moved.files === 1 ? "its file" : `${moved.files} files`}` : ""}${moved.kept ? ` (others are on ${there.prefix}: ${moved.kept === 1 ? "its recording stays" : `${moved.kept} recordings stay`} on ${board.prefix}, words only there)` : ""}. Reply there: ${cmd("reply")} ${shellWord(moved.thread.id)} '…'`);
         return 0;
       }
@@ -2487,7 +2310,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
         ...(target ? { to: fullKey(target, board) } : { new: true, ...(flag(args, "new") && { title: flag(args, "new") }) }),
         ...(flag(args, "with") && { with: flag(args, "with")!.split(",").map((m) => m.trim()).filter(Boolean) }),
         ...(has(args, "alone") && { alone: true }),
-        from: found.key,
+        from: found.task,
       };
       const moved = await board.client.threadsCommand<{ moved: string[]; thread: { id: string; title?: string } }>("moveMessage", [id, input]);
       print(io, args, { ok: true, ...moved }, () => `Placed ${moved.moved.length > 1 ? `${moved.moved.length} messages` : id} in ${moved.thread.id}${moved.thread.title ? ` (${moved.thread.title})` : ""}. Reply there: ${cmd("reply")} ${shellWord(moved.thread.id)} '…'`);
@@ -2523,11 +2346,6 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       print(io, args, { ok: true, ...r }, () => `${r.agent} left: it shows as disconnected now, and hears nothing more in this session. To come back: ${cmd("connect")}.`);
       return 0;
     }
-    case "run":
-      // board run start; its beat and end are the board's own commands.
-      if (boardHalf(command, args)) return await onBoardOrUnknown(command, argv, args, io);
-      await runStart(io, args);
-      return 0;
     // `board monitor`: the same as `board stream`, by the name of what it is for (the plugin calls `board stream`, which
     // a CLI from before `board monitor` has too).
     case "monitor":
@@ -2544,23 +2362,23 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const forText = flag(args, "for");
       const forMs = forText === undefined ? undefined : durationMs(forText);
       if (has(args, "for") && forMs === undefined) throw new Usage("--for is a time: 29m, 90s, 1h.");
-      // As the plugin's monitor, unless the session hears the board another way. BOARD_CHANNEL=on (board agent
+      // As the plugin's monitor, unless the session hears the board another way. INBOX_CHANNEL=on (board agent
       // --channels, AUI-455): the channel follows it, and this waits quietly for the whole session (a monitor that ends is
       // news Claude Code hands the model). BOARD_MONITOR=off (a host that feeds the board's events to its agent itself, as
       // nomOS does): it ends at once. A CLI from before these guards ignores them (the plugin's line once held them).
-      // Launched by board agent --channels (BOARD_CHANNEL_STATUS, AUI-474), it watches that the channel is heard: a server
+      // Launched by board agent --channels (INBOX_CHANNEL_STATUS, AUI-474), it watches that the channel is heard: a server
       // Claude Code never started, or a first message it dropped, and it says why and follows the board itself.
       let channelOff = false;
       // A session that hears the board another way: no stream for it to re-arm, which would loop. The board plugin's
       // monitor running for the session (its skill started it, AUI-489) is one.
       const inSession = envSession();
-      if (own && forMs !== undefined && (process.env.BOARD_CHANNEL === "on" || process.env.BOARD_MONITOR === "off" || (!!inSession && pluginStreamAlive(inSession)))) {
+      if (own && forMs !== undefined && (process.env.INBOX_CHANNEL === "on" || process.env.BOARD_MONITOR === "off" || (!!inSession && pluginStreamAlive(inSession)))) {
         io.out(NOT_NEEDED);
         return 0;
       }
-      if (own && process.env.BOARD_CHANNEL === "on") {
+      if (own && process.env.INBOX_CHANNEL === "on") {
         const keep = setInterval(() => {}, 2 ** 31 - 1);
-        const status = process.env.BOARD_CHANNEL_STATUS;
+        const status = process.env.INBOX_CHANNEL_STATUS;
         if (!status) await new Promise<never>(() => {});
         const why = await channelWatch(status!);
         clearInterval(keep);

@@ -1,8 +1,9 @@
 import type { Invite } from "../../../../cloud/files/sharing/inbox";
-import { noAnswer } from "../../platform/cloud/refusal";
+import { lostAnswer, noAnswer } from "../../platform/cloud/refusal";
 import { fileName } from "../../../../../packages/protocol/src/shown-name";
+import { tellAnswered } from "./answered";
 import { limited } from "../../platform/cloud/answer-limit";
-import { CloudError, cloudJson, lostAnswer } from "../../platform/cloud/request";
+import { CloudError, cloudJson } from "../../platform/cloud/request";
 import { dropLiveWorkersCache } from "../../runtime/live-workers/cache";
 import { notifyLiveFilesChanged } from "../livefile/records";
 
@@ -35,7 +36,7 @@ export async function answerInvite(i: Pick<Invite, "app" | "id">, accept: boolea
   const told = () => {
     dropLiveWorkersCache(i.app);
     notifyLiveFilesChanged();
-    window.dispatchEvent(new Event(INVITE_ANSWERED));
+    tellAnswered();
   };
   const late = () => {
     over = true;
@@ -51,5 +52,3 @@ export async function answerInvite(i: Pick<Invite, "app" | "id">, accept: boolea
       .finally(told),
   );
 }
-/** An invite was answered here, on Home or from its notice: the other goes too. */
-export const INVITE_ANSWERED = "alto:invite-answered";

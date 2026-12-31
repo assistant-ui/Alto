@@ -107,9 +107,9 @@ Put it under the category Explore lists it in for the team, by what it is for: `
 - `alto.agents` (list, watch, end, show) answers with the viewer's own sessions that have the file open, not the
   file's: a page another editor opens sees none of the owner's. Never take a session missing from it as ended; act on
   an end the page heard (watch's `"ended"`). For one that ended while no page looked, keep who bound it (the command's
-  `this.caller.auth`) and let the file drop only the caller's own that their `list()` no longer has (Inbox's `settle`).
+  `this.caller.auth`) and let the file drop only the caller's own that their `list()` no longer has (Community's page, `apps/community/src/agents.tsx`).
   The file hears every end itself first: its LiveWorker's `onSessionEnded({ session, at })` runs as a session that had it
-  open ends, however it ends (Inbox's backend unbinds that session's threads there); the page's checks are the fallback.
+  open ends, however it ends (Community's backend lets that session's agent go there); the page's checks are the fallback.
   The file that started a session also hears each turn its agent ends, `onTurnEnded({ session, turn, at, status })`:
   how it ended ("completed", "failed", "interrupted"), never what was said. Both events may come
   twice, for the same session or `turn` (an end with a later `at`): make their handlers safe to run again.

@@ -223,7 +223,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
     }
   }
 
-  const draft = useDraft(worker.id, state?.notes, (text) => run(() => once("add", (id) => commands.add(text, id))));
+  const draft = useDraft(worker.id, state?.notes, (text, as) => run(() => once(`add:${as}`, (id) => commands.add(text, id), { as })));
   /** A note that is spoken: its words come into the field, to look at before they are added. */
   const [hearing, setHearing] = useState<ReturnType<typeof dictate>>();
   const speak = (into: HTMLTextAreaElement, write: (text: string) => void) => {

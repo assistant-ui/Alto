@@ -3,14 +3,13 @@ import { Button, cn, ConfirmButton, Input, Popover, PopoverContent, PopoverTrigg
 import { ChevronDown, Code, Copy, Download, KeyRound, Terminal } from "lucide-react";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { type GitToken } from "./server";
-import { ago } from "alto-ui/ago";
 import { downloadBundle } from "./import-export";
 import { openView } from "./navigation";
 import { render } from "./render";
 import { otherHost, server, worker } from "./repository";
 import { copy, fail, say, waitFor } from "./say";
 import { redraw, subscribe } from "./state";
-import { Box, BOX, BOX_BODY, IconButton, ITEM, LIST, META, NARROW, NOTE, PAGE_TITLE, POP_ITEM, POP_LABEL, POP_RULE } from "./ui";
+import { Box, BOX, BOX_BODY, IconButton, ITEM, LIST, META, NARROW, NOTE, PAGE_TITLE, POP_ITEM, POP_LABEL, POP_RULE, When } from "./ui";
 
 /** Open to git from the web (alto.requestOpenWeb()), and its address once it has one. */
 export let openWeb: { url?: string; since: number } | null = null;
@@ -260,7 +259,7 @@ export async function cloneView(): Promise<ReactNode> {
                   {t.name}
                 </span>
                 <span className={META}>
-                  {`Made ${ago(t.created)} · ${t.used ? `used ${ago(t.used)}` : "not used yet"}`}
+                  Made <When ms={t.created} /> · {t.used ? <>used <When ms={t.used} /></> : "not used yet"}
                   <ShownAbove id={t.id} />
                 </span>
               </span>
@@ -290,7 +289,7 @@ export async function cloneView(): Promise<ReactNode> {
               <li key={p.user} className={ITEM}>
                 <span className="grid min-w-0 flex-1 gap-1">
                   <span className="font-medium break-all">{nameOf(p.user)}</span>
-                  <span className={META}>{`${p.tokens} ${p.tokens === 1 ? "token" : "tokens"} · ${p.used ? `used ${ago(p.used)}` : "not used yet"}`}</span>
+                  <span className={META}>{`${p.tokens} ${p.tokens === 1 ? "token" : "tokens"} · `}{p.used ? <>used <When ms={p.used} /></> : "not used yet"}</span>
                 </span>
                 <ConfirmButton
                   ask="Revoke all?"

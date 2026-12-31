@@ -9,6 +9,7 @@ import { Button, Select } from "alto-ui";
 import { ago } from "alto-ui/ago";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
+import { useMinute } from "alto-ui/use-minute";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { byDay, fromGithub, people, shown, type Commit, type GithubCommit, type Order } from "../shared/commits";
@@ -64,6 +65,7 @@ async function openIndex(): Promise<IndexStore> {
 }
 
 function App() {
+  useMinute();
   const [commits, setCommits] = useState<Commit[]>();
   /** The index reaches the repository's first commit. */
   const [done, setDone] = useState(false);

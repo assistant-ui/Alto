@@ -56,6 +56,18 @@ type Selection = {
 /** A selection as a shown page gets it: with the app it is in. */
 export type EmbeddedSelection = Selection & { app: { did: string; name: string } };
 
+/** A trusted install and the screens from its checked manifest. Keep id stable through updates.
+ * install changes on reinstall. Older installs use their original addedAt instead. */
+export type ScreenApp = {
+  id: string;
+  bundleId: string;
+  name: string;
+  hash?: string;
+  icon?: string;
+  screens?: readonly { type?: string; action?: string; path: string }[];
+  embeddable?: string[];
+} & ({ install: string; addedAt?: number } | { install?: string; addedAt: number });
+
 /** What launch() needs to run a frame as a shown page: who shows it, the selection there, and its height going back. */
 export type EmbedOf = {
   by: { did: string; name: string };
@@ -74,7 +86,8 @@ export type EmbedOf = {
     type: string;
     action: string;
     changed(): void;
-    current(): boolean;
+    /** Before starting or resuming, check the fresh install too. Call changed() if it no longer fits. */
+    current(app?: ScreenApp): boolean;
   };
 };
 

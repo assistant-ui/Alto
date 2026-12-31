@@ -75,8 +75,8 @@ export interface Plan {
   relays: number;
   notices: number;
   devices: number;
-  /** Their store on alto.town, with every app in it, or none: nothing in it is deleted. */
-  published: { store: string; apps: { slug: string; listed: boolean; offered: boolean }[] }[];
+  /** Every app in their store on alto.town, none without one: nothing in it is deleted. */
+  published: { slug: string; listed: boolean; offered: boolean }[];
   /** The keys Mint holds that they own or sign with, who else signs with each, and whom they said it passes to: handles, else ids. */
   keys: { did: string; owner: boolean; members: string[]; passes: string | null }[];
   /** Nothing of theirs is left but the closing's own record. */
@@ -327,12 +327,9 @@ export class Operator extends WorkerEntrypoint<Env> {
       if (to && handOverOn(this.env)) f.passes = ((await this.#dir.handleOf(to)) as string | null) ?? to;
       if (f.passes && !("ask" in look && look.ask?.due !== undefined) && "whenGone" in look && look.whenGone && "byLink" in look.whenGone) f.byLink = true;
     });
-    const published: Plan["published"] = [];
     const answer = await personStore(x, user).call(user, "apps", {});
-    if (!("refused" in answer && answer.refused.code === "no-store")) {
-      const mine = unwrap(answer).apps;
-      if (mine.length) published.push({ store: "alto.town", apps: mine.map((a) => ({ slug: a.slug, listed: !a.unlisted, offered: !!a.production })) });
-    }
+    const mine = "refused" in answer && answer.refused.code === "no-store" ? [] : unwrap(answer).apps;
+    const published = mine.map((a) => ({ slug: a.slug, listed: !a.unlisted, offered: !!a.production }));
     const handle = async (id: string) => (await this.#dir.handleOf(id)) ?? id;
     const keys = await Promise.all(held.map(async (k) => {
       const to = k.owner ? closing?.pass[k.did] : undefined;
@@ -342,7 +339,7 @@ export class Operator extends WorkerEntrypoint<Env> {
     const signIn = about.at !== null || profile !== null;
     const count = { invites: invites.length, connections: conn.custom.length, sessions: sessions.length + trashed.length, hosts: hosts.length, relays: relays.length, notices: notices.length, devices: devices.length };
     // An app's handle, and apps out of the store, stay.
-    const empty = !apps.length && !keys.length && !about.handles.some((h) => h.now || h.becomes !== "the app's") && !signIn && !discord && !providers.length && !ai.key.saved && Object.values(count).every((n) => !n) && !published.some((p) => p.apps.some((a) => a.listed));
+    const empty = !apps.length && !keys.length && !about.handles.some((h) => h.now || h.becomes !== "the app's") && !signIn && !discord && !providers.length && !ai.key.saved && Object.values(count).every((n) => !n) && !published.some((a) => a.listed);
     return { user, closing, team, about, signIn, discord: discord !== null, apps, providers, aiKey: ai.key.saved, ...count, published, keys, empty };
   }
 
@@ -355,7 +352,7 @@ export class Operator extends WorkerEntrypoint<Env> {
       const there = kept ? kept === app && (await appStore(this.#x, kept).hasFile(className, name)) : ALL.some((of) => all[of].includes(s));
       if (!there) throw new Error(`Nothing was deleted. There is no "${s}" to leave out: give the name as the run printed it.`);
     }
-    const listed = plan.published.flatMap((p) => p.apps.filter((a) => a.listed).map((a) => `${p.store}/${a.slug}`));
+    const listed = plan.published.filter((a) => a.listed).map((a) => `alto.town/${a.slug}`);
     // Other people's files run on these apps: they are taken out of the store, never deleted.
     if (listed.length && !unlist) throw new Error(`Nothing was deleted. They publish ${listed.join(", ")}: ask them, then run it with --unlist, which takes the apps out of the store.`);
     if (await readShut(this.env.BLOBS)) throw new Error("Nothing was deleted. A file is being restored (RESTORE.md), and may be one of theirs: finish that first.");
@@ -552,12 +549,10 @@ export class Operator extends WorkerEntrypoint<Env> {
     }
 
     if (at.part === "published") {
-      for (const p of (await this.#plan(user, all, { skip })).published) {
-        for (const { slug } of p.apps.filter((a) => a.listed)) {
-          if (!unlist) throw new Error(`They published ${p.store}/${slug} meanwhile: run it with --unlist.`);
-          unwrap(await personStore(x, user).call(user, "unlist", { app: slug }));
-          did.push(`unlisted ${p.store}/${slug}`);
-        }
+      for (const { slug } of (await this.#plan(user, all, { skip })).published.filter((a) => a.listed)) {
+        if (!unlist) throw new Error(`They published alto.town/${slug} meanwhile: run it with --unlist.`);
+        unwrap(await personStore(x, user).call(user, "unlist", { app: slug }));
+        did.push(`unlisted alto.town/${slug}`);
       }
       return to(next);
     }

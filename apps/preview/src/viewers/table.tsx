@@ -9,22 +9,24 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { extensionOf } from "alto-ui/file-kinds";
 import { encodingOf, wordsOf } from "alto-ui/file-text";
+import { keepScroll } from "alto-ui/places";
 import { decimalSignOf, decimalSignsOf } from "../../../shared/decimal-sign";
 import { formatRows } from "../../../shared/format-rows";
 import { separatorOf } from "../../../shared/separator";
+import { isQuotedTsvField } from "../../../shared/tsv-quote";
 import { NotUtf8, Tools, useKeys, useWhole, type ViewerProps } from "../viewer";
 
 const ROW = 32;
 const MOST = 100 * 1024 * 1024;
 
-/** The rows of a table's text. Quoted cells may hold the separator, line breaks and doubled quotes. */
+/** The rows of a table's text. Quoted cells may hold the separator, line breaks and doubled quotes. Between tabs, a quote that isn't around a whole cell is a letter of it. */
 export function parse(text: string, by: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
   while (i < text.length) {
     let cell = "";
-    if (text[i] === '"') {
+    if (text[i] === '"' && (by !== "\t" || isQuotedTsvField(text, i))) {
       for (i++; i < text.length; ) {
         const end = text.indexOf('"', i);
         if (end < 0) {
@@ -127,6 +129,8 @@ export default function Table(props: ViewerProps) {
       sizes.disconnect();
     };
   }, []);
+
+  useLayoutEffect(() => (rows ? keepScroll(props.reader.original.id, scroller.current!) : undefined), [props.reader, !rows]);
 
   const columns = useMemo(() => {
     if (!rows) return [];

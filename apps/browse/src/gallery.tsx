@@ -1,4 +1,5 @@
 import { ScrollFade } from "alto-ui/kit";
+import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { backTo, placeName, type Entry } from "./files";
 import { useBrowse } from "./browse-context";
@@ -21,6 +22,7 @@ const center = (strip: HTMLElement, behavior: ScrollBehavior) => strip.querySele
 
 /** A gallery: the selected thing large, the first one until there is one, over a strip of everything here. */
 export function Gallery() {
+  useMinute();
   const b = useBrowse();
   const lead = leadOf(b.entries, b.selected);
   const at = b.entries.findIndex((e) => e.id === lead);

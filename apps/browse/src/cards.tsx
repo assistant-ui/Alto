@@ -3,6 +3,7 @@ import { Icon, ScrollFade, Skeleton, SkeletonReveal } from "alto-ui/kit";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { radioKeys } from "alto-ui/keys";
 import { daysLeft, isDraft, pathTo } from "alto-ui/files";
+import { useMinute } from "alto-ui/use-minute";
 import { byShape, byTab, tabsIn, tabsOf, type Shape } from "./facets";
 import { hasTrash, pinsIn, hostLabel, placeName, type Entry, picturedAt } from "./files";
 import { placeIcon, useBrowse } from "./browse-context";
@@ -178,6 +179,7 @@ function Sheet({ entry }: { entry: Extract<Entry, { kind: "file" | "trashed" }> 
 
 /** Where a file is, in a picture and its folders, that it is shared, and when it was last opened: under its name. */
 function CardLine({ entry }: { entry: Extract<Entry, { kind: "file" }> }) {
+  useMinute();
   const b = useBrowse();
   const index = b.index!;
   const { file } = entry;
@@ -199,6 +201,7 @@ function CardLine({ entry }: { entry: Extract<Entry, { kind: "file" }> }) {
 
 /** As a start page's: the file fills its card, as it is now, over its name and where it is, with Pin and More on it under the pointer. In Trash, where none runs, it is its app's icon alone, and so is an app being made: Alto draws only its own. */
 function Card({ entry, lead }: { entry: Entry; lead: boolean }) {
+  useMinute();
   const b = useBrowse();
   const option = useRef<HTMLDivElement>(null);
   return (

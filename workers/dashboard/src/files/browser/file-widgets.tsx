@@ -98,7 +98,8 @@ function Frame({ widget, paused, onState }: { widget: FileWidget; paused: boolea
   const box = useRef<HTMLDivElement>(null);
   const shown = useLiveFile(box, widget.key, widget.show, (state) => onState(widget.key, state)) === "shown";
 
-  // Over its card, wherever that is now: after every render of Home, and when the window or the card changes size.
+  // Over its card, wherever that is now: after every render of Home, and when the card or the box they are both in changes
+  // size. What moves that box moves them both.
   useLayoutEffect(() => {
     const el = box.current!;
     const slot = document.querySelector<HTMLElement>(`[${WIDGET_SLOT}="${CSS.escape(widget.key)}"]`);

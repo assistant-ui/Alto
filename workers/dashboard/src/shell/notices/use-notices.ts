@@ -9,7 +9,7 @@ import type { InstalledApp } from "../../apps/records/model";
 import { grantsOf } from "../../runtime/permissions/permissions";
 import { failed } from "../panels/say";
 import { dropNotice, noticesNow, readNotices, type CloudNotice } from "./cloud-notices";
-import { INVITE_ANSWERED } from "../../files/sharing/invitations";
+import { onAnswered } from "../../files/sharing/answered";
 
 /** `from`: the app it is from, if this device has it. `ask`: that app, when it was never asked whether it may send notifications. */
 export type Note = CloudNotice & { id: string; from?: InstalledApp; ask?: InstalledApp };
@@ -81,16 +81,16 @@ const inView = () => document.visibilityState === "visible" && load();
 /** Told once the cloud has what was done here: a window in view reads again, a hidden one as it is looked at. */
 const windows = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel("alto-notices");
 const tellWindows = () => windows?.postMessage(null);
-const answered = () => (load(), tellWindows());
 let timer: ReturnType<typeof setInterval> | undefined;
 let offAccount: (() => void) | undefined;
+let offAnswered: (() => void) | undefined;
 function subscribe(fn: () => void) {
   if (listeners.size === 0) {
     offAccount = onAccount(load);
     load();
     timer = setInterval(inView, EVERY_MS);
     document.addEventListener("visibilitychange", inView);
-    window.addEventListener(INVITE_ANSWERED, answered);
+    offAnswered = onAnswered(load);
     windows?.addEventListener("message", inView);
   }
   listeners.add(fn);
@@ -100,7 +100,7 @@ function subscribe(fn: () => void) {
     offAccount?.();
     clearInterval(timer);
     document.removeEventListener("visibilitychange", inView);
-    window.removeEventListener(INVITE_ANSWERED, answered);
+    offAnswered?.();
     windows?.removeEventListener("message", inView);
   };
 }

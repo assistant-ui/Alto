@@ -56,9 +56,7 @@ class LaneError extends Error {}
 /** A subscription the server refused (an MCP error, or an HTTP one but 5xx and 429): not a failure of the network. */
 class SubscriptionRefused extends LaneError {}
 
-/** The most files and bytes a tool takes in its `attach`, as its listing says (`_meta["board/attach"]`). */
-type Caps = { files: number; bytes: number };
-type Served = { tools: Map<string, Caps | undefined>; types?: string[] };
+type Served = { tools: Set<string>; types?: string[] };
 
 /** Per server URL and caller. Without `served` there is no MCP. Without `types` its lane cannot stream. */
 const known = new Map<string, { served?: Served; until: number }>();
@@ -145,11 +143,7 @@ async function servedBy(client: BoardClient, signal: AbortSignal): Promise<Serve
     known.set(key, { until: Date.now() + UNSERVED_MS });
     return undefined;
   }
-  const capsOf = (t: Record<string, unknown>): Caps | undefined => {
-    const c = (t._meta as Record<string, unknown> | undefined)?.["board/attach"] as Partial<Caps> | undefined;
-    return typeof c?.files === "number" && typeof c.bytes === "number" ? { files: c.files, bytes: c.bytes } : undefined;
-  };
-  const tools = new Map(listedTools.flatMap((t) => (typeof t.name === "string" ? [[t.name, capsOf(t)] as const] : [])));
+  const tools = new Set(listedTools.flatMap((t) => (typeof t.name === "string" ? [t.name] : [])));
   // The lane over MCP needs the `events` tool's `open` (what waits, as GET events gives it) beside the events.
   const open = !!(listedTools.find((t) => t.name === "events")?.inputSchema as { properties?: Record<string, unknown> } | undefined)?.properties?.open;
   const names = (events ?? []).filter((e) => typeof e.name === "string" && e.name !== OWNER_WORDS && Array.isArray(e.delivery) && e.delivery.includes("push")).map((e) => e.name as string);
@@ -161,11 +155,6 @@ async function servedBy(client: BoardClient, signal: AbortSignal): Promise<Serve
 
 /** The lane's events this server streams (`lane` alone, else each type's), or undefined when it can't serve this stream (no events, no `events` tool with `open`). */
 const typesOf = async (client: BoardClient, signal: AbortSignal) => (await servedBy(client, signal))?.types;
-
-/** A tool's `attach` caps as its server lists them (callToolsWith), or none: then no file goes as its argument. */
-export async function toolCaps(client: BoardClient, name: string): Promise<Caps | undefined> {
-  return (await servedBy(client, new AbortController().signal))?.tools.get(name);
-}
 
 function decodeToolResult(name: string, result: Record<string, unknown>): unknown {
   const text = (result.content as { type?: string; text?: string }[] | undefined)?.find((c) => c.type === "text")?.text ?? "";

@@ -9,7 +9,7 @@
  *   flag not taken, a setting that doesn't count), and says so only among its start's hidden notices.
  *
  * So, before claude starts, the `board` on that PATH is asked whether it has the command (channelPreflight). After, the
- * channel server notes in a file of the launch's (BOARD_CHANNEL_STATUS, board agent sets it) when Claude Code started it,
+ * channel server notes in a file of the launch's (INBOX_CHANNEL_STATUS, board agent sets it) when Claude Code started it,
  * when it pushed its first message, and whether that message reached the session's transcript. The plugin's monitor,
  * asleep while the channel follows the board, watches that file (channelWatch): a server that never started, or a
  * message that never arrived, and it says why, in words the session reads, and follows the board itself.
@@ -30,8 +30,7 @@ export const DELIVERY_WAIT_MS = 10_000;
 const PROBE_MS = 15_000;
 
 /**
- * The CLI the channel plugin's `<cli> channel` runs (channel-plugin/.claude-plugin/plugin.json: `board`, or `alto` in
- * the Alto CLI's): the first on the PATH claude gets.
+ * The CLI the channel plugin's `<cli> channel` runs (plugin/hooks/channel.sh): the first on the PATH claude gets.
  */
 export function cliOnPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
   return onPath(edition.cli, env);
@@ -42,9 +41,9 @@ export function cliOnPath(env: NodeJS.ProcessEnv = process.env): string | undefi
  * at once with 0; one without it refuses ("Unknown command").
  */
 export function probeChannel(bin: string, env: NodeJS.ProcessEnv = process.env): { ok: boolean; said: string } {
-  const { BOARD_CHANNEL: _, ...rest } = env;
+  const { INBOX_CHANNEL: _, ...rest } = env;
   const r = spawnSync(bin, ["channel"], { input: "", encoding: "utf8", timeout: PROBE_MS, env: rest });
-  const said = `${r.stderr ?? ""}${r.stdout ?? ""}`.split("\n").find((l) => l.trim() && !/BOARD_CHANNEL isn't on/.test(l))?.trim() ?? "";
+  const said = `${r.stderr ?? ""}${r.stdout ?? ""}`.split("\n").find((l) => l.trim() && !/INBOX_CHANNEL isn't on/.test(l))?.trim() ?? "";
   if (r.error) return { ok: false, said: r.error.message };
   return { ok: r.status === 0, said };
 }
@@ -52,8 +51,10 @@ export function probeChannel(bin: string, env: NodeJS.ProcessEnv = process.env):
 /** Claude Code's own folder: CLAUDE_CONFIG_DIR, else ~/.claude. */
 const claudeConfigDir = (env: NodeJS.ProcessEnv = process.env) => env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 
-/** board-channel as Claude Code installs it from this repository's marketplace (.claude-plugin/marketplace.json, AUI-491). */
-export const CHANNEL_PLUGIN_ID = "board-channel@agentbase";
+/** The alto plugin, which has the channel, as Claude Code installs it from this package's marketplace. */
+export const CHANNEL_PLUGIN_ID = "alto@alto";
+/** How Claude Code names its server: in the transcript, and in its file of servers that failed. */
+const CHANNEL_SERVER = "plugin:alto:inbox";
 
 const jsonAt = (file: string): unknown => {
   try {
@@ -71,10 +72,10 @@ export function managedSettingsDir(platform: NodeJS.Platform = process.platform)
 }
 
 /**
- * Whether this machine's managed settings put board-channel@agentbase on Claude Code's channel allowlist
+ * Whether this machine's managed settings put alto@alto on Claude Code's channel allowlist
  * (`allowedChannelPlugins`, which replaces Anthropic's own list). On a personal account only the managed file's list
  * counts; user, project and local settings are ignored (AUI-455). Claude Code takes an entry as `{ "marketplace":
- * "agentbase", "plugin": "board-channel" }` or as the string `board-channel@agentbase`. A file that can't be read: no.
+ * "alto", "plugin": "alto" }` or as the string `alto@alto`. A file that can't be read: no.
  */
 export function channelAllowlisted(dir = managedSettingsDir()): boolean {
   let dropIns: string[] = [];
@@ -87,16 +88,15 @@ export function channelAllowlisted(dir = managedSettingsDir()): boolean {
     const list = (jsonAt(file) as { allowedChannelPlugins?: unknown } | undefined)?.allowedChannelPlugins;
     return (
       Array.isArray(list) &&
-      list.some((e: unknown) => e === CHANNEL_PLUGIN_ID || (typeof e === "object" && e !== null && (e as { marketplace?: unknown }).marketplace === "agentbase" && (e as { plugin?: unknown }).plugin === "board-channel"))
+      list.some((e: unknown) => e === CHANNEL_PLUGIN_ID || (typeof e === "object" && e !== null && (e as { marketplace?: unknown }).marketplace === "alto" && (e as { plugin?: unknown }).plugin === "alto"))
     );
   });
 }
 
 /**
- * Whether Claude Code has board-channel@agentbase installed, on or off (its plugins' record, plugins/installed_plugins.json
- * in its folder, with the plugin still where the record says). A copy loaded by --plugin-dir is board-channel@inline,
- * which no allowlist entry for agentbase lets in: the allowlist needs this one. It comes from this repository's
- * marketplace alone, and runs `board channel`.
+ * Whether Claude Code has alto@alto installed, on or off (its plugins' record, plugins/installed_plugins.json in its
+ * folder, with the plugin still where the record says). A copy loaded by --plugin-dir is alto@inline, which the
+ * allowlist's entry doesn't let in.
  */
 export function channelInstalled(env: NodeJS.ProcessEnv = process.env): boolean {
   const record = jsonAt(join(claudeConfigDir(env), "plugins", "installed_plugins.json")) as { plugins?: Record<string, unknown> } | undefined;
@@ -108,7 +108,7 @@ export function channelInstalled(env: NodeJS.ProcessEnv = process.env): boolean 
 function failedServerCache(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const file = join(claudeConfigDir(env), "mcp-needs-auth-cache.json");
   try {
-    return readFileSync(file, "utf8").includes("board-channel") ? file : undefined;
+    return readFileSync(file, "utf8").includes(CHANNEL_SERVER) ? file : undefined;
   } catch {
     return undefined;
   }
@@ -118,7 +118,7 @@ function failedServerCache(env: NodeJS.ProcessEnv = process.env): string | undef
 export function channelPreflight(env: NodeJS.ProcessEnv = process.env, probe = probeChannel): { error?: string; warning?: string } {
   const cache = failedServerCache(env);
   const warning = cache
-    ? `${edition.cli} agent --channels: Claude Code remembers the board channel's server as failed (${cache}) and may skip it in this session without a word. If the board's events don't come, remove its board-channel entry there.`
+    ? `${edition.cli} agent --channels: Claude Code remembers the board channel's server as failed (${cache}) and may skip it in this session without a word. If the board's events don't come, remove its ${CHANNEL_SERVER} entry there.`
     : undefined;
   const cli = edition.cli;
   const bin = cliOnPath(env);
@@ -171,7 +171,7 @@ export function transcriptHasChannel(env: NodeJS.ProcessEnv = process.env): bool
   for (const dir of dirs) {
     try {
       const text = readFileSync(join(projects, dir, `${session}.jsonl`), "utf8");
-      if (text.split("\n").some((l) => l.includes("<channel") && l.includes("plugin:board-channel"))) return true;
+      if (text.split("\n").some((l) => l.includes("<channel") && l.includes(CHANNEL_SERVER))) return true;
     } catch {}
   }
   return false;
@@ -180,38 +180,38 @@ export function transcriptHasChannel(env: NodeJS.ProcessEnv = process.env): bool
 /** What the session reads when the channel server never started. */
 export const notStarted = (env: NodeJS.ProcessEnv = process.env) =>
   [
-    `The board's channel isn't on in this session: Claude Code didn't start its board-channel server (\`${cmd("channel")}\`), so your boards' events wouldn't reach you through it.`,
-    `In /mcp it shows with a ✗ if it failed to start; Claude Code then skips it in later sessions until its board-channel entry is removed from ${join(claudeConfigDir(env), "mcp-needs-auth-cache.json")}.`,
+    `The board's channel isn't on in this session: Claude Code didn't start its server ${CHANNEL_SERVER} (\`${cmd("channel")}\`), so your boards' events wouldn't reach you through it.`,
+    `In /mcp it shows with a ✗ if it failed to start; Claude Code then skips it in later sessions until its ${CHANNEL_SERVER} entry is removed from ${join(claudeConfigDir(env), "mcp-needs-auth-cache.json")}.`,
     "This monitor follows your boards instead. Tell your owner the channel didn't start.",
   ].join(" ");
 
 /** What the session reads when Claude Code dropped the channel's messages. */
 export const DROPPED = [
-  "Claude Code isn't delivering the board channel's messages in this session: plugin:board-channel@inline is most likely not on its approved channels allowlist. Claude Code says so only among its start's notices (behind \"more notices hidden\", ctrl+o).",
+  "Claude Code isn't delivering the board channel's messages in this session: plugin:alto@inline is most likely not on its approved channels allowlist. Claude Code says so only among its start's notices (behind \"more notices hidden\", ctrl+o).",
   `${cmd("agent")} --channels names it to --dangerously-load-development-channels: confirm the development channel when Claude Code asks at the start. allowedChannelPlugins in a settings file doesn't count for it.`,
   "This monitor follows your boards instead. Tell your owner the channel isn't heard.",
 ].join(" ");
 
-/** The same when board agent named the installed plugin to --channels, on this machine's allowlist (BOARD_CHANNEL_ROUTE=allowlist). */
+/** The same when board agent named the installed plugin to --channels, on this machine's allowlist (INBOX_CHANNEL_ROUTE=allowlist). */
 export const DROPPED_ALLOWLISTED = [
   `Claude Code isn't delivering the board channel's messages in this session: ${cmd("agent")} named plugin:${CHANNEL_PLUGIN_ID} to --channels, as this machine's managed settings allowlist it, and Claude Code didn't let it in. Claude Code says why only among its start's notices (behind "more notices hidden", ctrl+o): most likely the managed settings file changed, or the account's organization keeps channels off (channelsEnabled).`,
   "This monitor follows your boards instead. Tell your owner the channel isn't heard.",
 ].join(" ");
 
 /** What the session reads when its channel's messages were dropped, by how board agent named the channel. */
-const droppedText = (env: NodeJS.ProcessEnv = process.env) => (env.BOARD_CHANNEL_ROUTE === "allowlist" ? DROPPED_ALLOWLISTED : DROPPED);
+const droppedText = (env: NodeJS.ProcessEnv = process.env) => (env.INBOX_CHANNEL_ROUTE === "allowlist" ? DROPPED_ALLOWLISTED : DROPPED);
 
 /**
  * What board agent says in the terminal once claude has exited (`ranMs`: how long it ran): the channel wasn't heard. A
  * session too short for the server to have started says nothing.
  */
 export function channelAfter(s: ChannelStatus, ranMs: number, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  if (s.dropped && env.BOARD_CHANNEL_ROUTE === "allowlist")
+  if (s.dropped && env.INBOX_CHANNEL_ROUTE === "allowlist")
     return `${cmd("agent")} --channels: Claude Code dropped the board channel's messages in that session (plugin:${CHANNEL_PLUGIN_ID}, named to --channels, wasn't let in: see the managed settings in ${managedSettingsDir()}). The plugin's monitor followed your boards instead.`;
   if (s.dropped)
-    return `${cmd("agent")} --channels: Claude Code dropped the board channel's messages in that session (plugin:board-channel@inline not on its approved channels allowlist: confirm the development channel when it asks at the start). The plugin's monitor followed your boards instead.`;
+    return `${cmd("agent")} --channels: Claude Code dropped the board channel's messages in that session (plugin:alto@inline not on its approved channels allowlist: confirm the development channel when it asks at the start). The plugin's monitor followed your boards instead.`;
   if (!s.initialized && ranMs >= SERVER_WAIT_MS)
-    return `${cmd("agent")} --channels: Claude Code never started the board channel's server in that session (see /mcp; a server that failed once is skipped until its board-channel entry is removed from ${join(claudeConfigDir(env), "mcp-needs-auth-cache.json")}). The plugin's monitor followed your boards instead.`;
+    return `${cmd("agent")} --channels: Claude Code never started the board channel's server in that session (see /mcp; a server that failed once is skipped until its ${CHANNEL_SERVER} entry is removed from ${join(claudeConfigDir(env), "mcp-needs-auth-cache.json")}). The plugin's monitor followed your boards instead.`;
   return undefined;
 }
 

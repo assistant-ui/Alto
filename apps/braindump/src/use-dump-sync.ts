@@ -2,7 +2,7 @@
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { forget } from "alto-ui/kept";
 import { lay } from "alto-ui/lay";
-import { onPageAway, restartIfBack } from "alto-ui/on-page-away";
+import { behind, onPageAway } from "alto-ui/on-page-away";
 import { ownKept } from "alto-ui/own-kept";
 import { useCallback, useEffect, useRef, useState, type CompositionEvent } from "react";
 import type { State, Wrote } from "../backend/src/host";
@@ -13,6 +13,9 @@ type Long = { text: string; from: string; rev?: number };
 let known = () => {};
 let left = () => {};
 const own = ownKept({ known: () => known(), left: () => left() });
+
+/** A save: its text, the file's it was changed from, its number, and the number of the one it went right behind. */
+type Going = { text: string; over: { text: string; rev?: number }; n: number; after?: number };
 
 /** The name of `file`'s too long text here. */
 const longKeyOf = (file: string) => `long:${file}`;
@@ -53,13 +56,14 @@ export function useDumpSync({
   const base = useRef<{ text: string; rev?: number }>({ text: "" });
   /** The save on its way. One at a time: until it is answered, whose text the file has can't be told. */
   const saving = useRef<Promise<void>>(undefined);
-  /** What it sent, over which revision, and its number. */
-  const going = useRef<{ sent: string; rev?: number; n: number }>(undefined);
+  /** What it sent; and as the page leaves, what went right behind it. */
+  const going = useRef<Going>(undefined);
+  const last = useRef<{ save: Going; answer: Promise<Wrote> }>(undefined);
   /** This page's id for the file, and how many saves it has sent: a save sent again goes in once (Commands.write). */
   const [page] = useState(() => crypto.randomUUID());
   const count = useRef(0);
   /** A save whose answer never came: sent again as it was before anything else, so it is known whether the file has it. */
-  const unsure = useRef<{ sent: string; over: { text: string; rev?: number }; n: number }>(undefined);
+  const unsure = useRef<Going>(undefined);
   const newest = useRef(state);
   newest.current = state;
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -155,26 +159,33 @@ export function useDumpSync({
     if (saving.current) return saving.current.then(() => saveNow.current());
     // Too long, it stays in the box, which says so, and is saved once it isn't.
     if (!unsure.current && (latest.current === base.current.text || latest.current.length > MAX_CHARS)) return;
-    const { sent, over, n } = unsure.current ?? { sent: latest.current, over: base.current, n: ++count.current };
+    const save: Going = (going.current = unsure.current ?? { text: latest.current, over: base.current, n: ++count.current });
     const had = newest.current?.rev;
     let again = false;
-    going.current = { sent, rev: over.rev, n };
-    saving.current = commands.write(sent, over.rev, page, n).then(
-      (answer) => {
-        const { rev, text: theirs } = answer as Partial<Wrote>;
-        unsure.current = undefined;
-        problemRef.current(undefined);
-        if (theirs !== undefined) return hear(theirs, rev);
-        base.current = { text: sent, rev };
-        again = latest.current !== sent;
-      },
-      (e: unknown) => {
-        // Not in the file for sure: the box keeps it, and the next change, or the file's next text, saves it again.
-        unsure.current = carriedOut(e) ? { sent, over, n } : undefined;
-        problemRef.current(errorText(e));
-      },
-    );
+    const answered = (save: Going, answer: Promise<Partial<Wrote>>) =>
+      answer.then(
+        ({ rev, text: theirs }) => {
+          unsure.current = undefined;
+          problemRef.current(undefined);
+          if (theirs !== undefined) return hear(theirs, rev);
+          base.current = { text: save.text, rev };
+          again = latest.current !== save.text;
+        },
+        (e: unknown) => {
+          // Not in the file for sure: the box keeps it, and the next change, or the file's next text, saves it again.
+          unsure.current = carriedOut(e) ? save : undefined;
+          problemRef.current(errorText(e));
+        },
+      );
+    saving.current = answered(save, commands.write(save.text, save.over.rev, page, save.n, save.after) as Promise<Wrote>);
     await saving.current;
+    // What went right behind it as the page left, which is back.
+    while (last.current) {
+      const { save, answer } = last.current;
+      last.current = undefined;
+      saving.current = answered(save, answer);
+      await saving.current;
+    }
     saving.current = undefined;
     // Asked again with the next change, or now when something came from the file meanwhile.
     if (unsure.current) return newest.current?.rev === had ? undefined : soon.current();
@@ -188,16 +199,15 @@ export function useDumpSync({
   // What was typed in the last moment goes with the page, or as it is hidden: a phone ends such a page without a word.
   useEffect(() => {
     const leave = () => {
-      const on = saving.current && going.current;
+      const [text, on] = [latest.current, saving.current && going.current];
       if (on) {
-        // No answer comes in time: what was typed since goes right behind it.
-        if (latest.current === on.sent || latest.current.length > MAX_CHARS) return;
-        going.current = { sent: latest.current, rev: on.rev, n: ++count.current };
-        commands.write(latest.current, on.rev, page, count.current, on.n).catch(() => {});
-        restartIfBack();
+        if (text.length > MAX_CHARS) return;
+        const save: Going = { text, over: on.over, n: ++count.current, after: on.n };
+        const answer = behind(on, text, (after) => commands.write(text, on.over.rev, page, save.n, after) as Promise<Wrote>);
+        if (answer) last.current = { save: (going.current = save), answer };
       }
       // No time to ask about one without an answer first: over the text it was written on, as it is.
-      else if (unsure.current) commands.write(latest.current, base.current.rev, page, ++count.current).catch(() => {});
+      else if (unsure.current) commands.write(text, base.current.rev, page, ++count.current).catch(() => {});
       else void saveNow.current();
     };
     return onPageAway(() => void saveNow.current(), leave);

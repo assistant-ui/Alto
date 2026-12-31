@@ -3,6 +3,7 @@
 // person puts on the page shows at once, from here, while it uploads.
 import { Download01Icon, PauseIcon, PlayIcon, VolumeHighIcon, VolumeOffIcon } from "@hugeicons/core-free-icons";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { askAgain } from "alto-ui/ask-again";
 import { errorText } from "alto-ui/error-text";
 import { fileIcon } from "alto-ui/file-icon";
 import { kindOf } from "alto-ui/file-kinds";
@@ -259,13 +260,10 @@ async function other(page: string): Promise<LiveWorker | undefined> {
 async function upload(worker: LiveWorker, id: string, blob: Blob, onShare: (share: number) => void = () => {}): Promise<void> {
   for (let at = 0; at < blob.size; at += MEDIA.part) {
     const body = await blob.slice(at, at + MEDIA.part).arrayBuffer();
-    for (let tries = 0; ; tries++) {
-      const res = await worker.fetch(`/media/${id}?size=${blob.size}&at=${at}`, { method: "PUT", body, headers: { "content-type": "application/octet-stream" } }).catch(() => undefined);
-      if (res?.ok) break;
+    const res = await askAgain(() => worker.fetch(`/media/${id}?size=${blob.size}&at=${at}`, { method: "PUT", body, headers: { "content-type": "application/octet-stream" } })).catch(() => undefined);
+    if (!res?.ok) {
       const said = (await res?.json().catch(() => undefined)) as { message?: string } | undefined;
-      // The page's own refusal stands. Anything else may pass.
-      if (tries === 3 || (res && (res.status < 500 || res.status === 501 || res.status === 507))) throw new Error(said?.message ?? "It didn't upload. Check your connection.");
-      await wait(500 * 2 ** tries);
+      throw new Error(said?.message ?? "It didn't upload. Check your connection.");
     }
     onShare(Math.min(1, (at + MEDIA.part) / blob.size));
   }

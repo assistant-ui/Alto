@@ -48,6 +48,7 @@ const KEEP = 24;
 let opened: Opened | undefined;
 let source: Source | undefined;
 let registry: Registry | undefined;
+let openedUrl = "";
 let schemes: Scheme[] = readSchemes();
 let sections: Section[] = [];
 let frames: Placed[] = [];
@@ -69,6 +70,7 @@ const pinsController = createPinsController({
   getViewport: () => viewport,
   getWorld: () => world,
   getRegistry: () => registry,
+  getSource: () => openedUrl,
   sourceFetch,
   inspect,
   say,
@@ -124,6 +126,7 @@ async function sourceFetch(path: string, init: RequestInit = {}): Promise<Respon
 
 async function load(src: Source) {
   source = src;
+  openedUrl = src.url;
   // A URL the file keeps (not a host's signed one): the form starts from it, to fix it or point at another.
   if (!src.refresh) typedUrl ||= src.url;
   title = src.name;

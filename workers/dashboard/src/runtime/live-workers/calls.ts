@@ -38,7 +38,7 @@ export async function actorCall(app: FileApp, id: string, call: string, method: 
  */
 export function refusal(res: Response, out: { error?: string; message?: string; unsent?: boolean } | null, changes: boolean): CloudError {
   const lost = changes && !out?.unsent && (out?.error === "cloud-unavailable" || brokeOff(res.status, out));
-  return new CloudError(out?.error ?? "error", out?.message ?? `Something went wrong (${res.status}). Try again.`, { status: res.status, ...(out?.unsent === true && { unsent: true }) }, false, lost);
+  return new CloudError(out?.error ?? "error", out?.message ?? `Something went wrong (${res.status}). Try again.`, { status: res.status, ...(out?.unsent === true && { unsent: true }) }, readRefusal(res.status, out).answered, lost);
 }
 
 /**

@@ -19,7 +19,7 @@ import type { Kept } from "alto-ui/shared-draft";
 import { useKept, useUnkeptNote } from "alto-ui/shared-kept";
 import { useMoveIn } from "alto-ui/move-in";
 import { MoveQuestion } from "alto-ui/move-question";
-import { useMemo, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { MAX_CHARS, MAX_NOTES, SIZE, freeSpot, place, type Color, type Note, type State } from "../shared/board";
 import type { Commands } from "../backend/src/host";
@@ -132,9 +132,16 @@ function Board({ state, send, canEdit, connection = HERE, note, onCloseNote }: {
       return kept;
     }
   }
+  /** What the first press of a double click was on: Remove may have gone by the second, which is on the ground then. */
+  const first = useRef<EventTarget>(null);
+  useEffect(() => {
+    const note = (e: globalThis.MouseEvent) => void (e.detail < 2 && (first.current = e.target));
+    addEventListener("mousedown", note, true);
+    return () => removeEventListener("mousedown", note, true);
+  }, []);
   /** A double click on the ground puts one up there, its top under the pointer. */
   function addAt(e: MouseEvent) {
-    if (!canEdit || (e.target as Element).closest(".sticky, button")) return;
+    if (!canEdit || [e.target, first.current].some((at) => at instanceof Element && at.closest(".sticky, button"))) return;
     const box = ground.current?.getBoundingClientRect();
     add(listed || !box ? undefined : place(e.clientX - box.left - SIZE / 2, e.clientY - box.top - 20));
   }

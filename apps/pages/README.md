@@ -99,6 +99,12 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   as many backticks. Only spaces and tabs may follow them. Backticks four
   or more columns farther in than the opening line stay in the code. A tab
   advances to the next multiple of four columns.
+  Each line of the code loses as much indentation as the opening line has, so
+  code set in under a list item keeps only its own. A fence can also open on
+  the item's own line, as in "1. ```bash": it comes in as the code alone.
+  Where it doesn't close before that item ends, the line is words. The item
+  ends at its list's next number, or at a line set in less than both its text
+  and the code's first line, if that starts a block or follows a blank line.
 - **Markdown math.** Inside a math block, Pages writes a line containing only
   `$$` as `\$$` and a literal `\$$` as `\\$$`. Import and plain-text paste
   remove one backslash and keep the spaces around the line.

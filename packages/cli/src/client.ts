@@ -5,7 +5,7 @@
 import { hostname } from "node:os";
 import { cmd } from "./edition.ts";
 import { join } from "node:path";
-import { bearer, forgetToken, hostOf, SignedOut } from "./auth.ts";
+import { bearer, forgetToken, SignedOut } from "./auth.ts";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import { callersMistake } from "./exit.ts";
 import { hearLatest } from "./update.ts";
@@ -87,15 +87,16 @@ function refusedOf(status: number, parsed: unknown, text: string): Refused {
 export type Identity = { agent?: string; session?: string };
 
 /**
- * The agent each host's sign-in is, where a host signs every CLI in as one of its owner's agents (a personal Alto host,
+ * The agent the sign-in is on each file, where a host signs every CLI in as one of its owner's agents (a personal Alto host,
  * such as nomOS's: `nom`), learned from its refusal (`agent_not_yours` with `data.signIn`) and kept in
- * `sign-in-agents.json`. On such a host this CLI's agent is that agent's sub-agent (AUI-1092): `nom/antigravity`,
+ * `sign-in-agents.json` by the file's URL (one board never names this agent on another). On such a host this CLI's agent is that agent's sub-agent (AUI-1092): `nom/antigravity`,
  * `nom/<session>`, which the Board takes as the sign-in's own; elsewhere it is as it was.
  */
+const keyOf = (url: string) => url.replace(/\/+$/, "");
 const signInAgentsFile = () => join(configDir(), "sign-in-agents.json");
 const signInAgentOf = (url: string): string | undefined => {
   try {
-    return readJson<Record<string, string>>(signInAgentsFile(), {})[hostOf(url)];
+    return readJson<Record<string, string>>(signInAgentsFile(), {})[keyOf(url)];
   } catch {
     return undefined;
   }
@@ -153,15 +154,12 @@ export const followLanesWith = (follower: LaneFollower | undefined): LaneFollowe
  * Another way to send some writes: the Alto CLI's sends them as the actor's MCP tools (assistant-ui/alto packages/cli
  * lane-mcp.ts), registered as it starts; this CLI registers none. `call` answers the tool's result (its structured
  * content), throws its refusal as Refused (the server answered it and did nothing), or answers "unserved" where the
- * server has no such tool or won't take the request: the write goes as before. `caps`: the most files and bytes a tool
- * takes in its `attach`, as its listing says (`_meta["board/attach"]`), or none. A tool's call is one JSON string, which
- * Node caps at about 400 MB: a file goes as a tool's argument only within these caps, never a big one.
- * The writes: a reply with files (`reply`), a secret taken out (`redact`, `session.redact`), a routing rule
+ * server has no such tool or won't take the request: the write goes as before.
+ * The writes: a secret taken out (`redact`, `session.redact`), a routing rule
  * (`routing.set`), the agent's own (agent.register, .update, .beat, .idle, .gone), and the hooks' (`hook`).
  */
 export type ToolCaller = {
   call: (client: BoardClient, name: string, args: Record<string, unknown>) => Promise<unknown>;
-  caps: (client: BoardClient, name: string) => Promise<{ files: number; bytes: number } | undefined>;
   /**
    * A tool called at once, without listing the server's tools first (a hook's process lists none: one call, not
    * three): its result, its refusal thrown, "unserved" where the server is known not to serve it (no such method or
@@ -241,18 +239,19 @@ export class BoardClient {
   constructor(entry: BoardEntry, identity: Identity = {}, fetcher: typeof fetch = fetch) {
     this.entry = entry;
     this.identity = entry.dev === undefined ? underSignIn(identity, signInAgentOf(entry.url)) : identity;
-    this.fetcher = fetcher;
+    // No redirect is followed: a request says who asks and what, for this file's host alone.
+    this.fetcher = (input, init) => fetcher(input, { ...init, redirect: "error" });
   }
 
   /**
-   * A refusal that names this host's sign-in agent (signInIn): kept for the host, and this client's agent named under it
+   * A refusal that names the sign-in's agent here (signInIn): kept for this file, and this client's agent named under it
    * from now on. True when the call should be sent again as that.
    */
   protected learnSignIn(refused: Refused): boolean {
     const over = signInIn(refused, this.identity);
     if (!over) return false;
     try {
-      writeJson(signInAgentsFile(), { ...readJson<Record<string, string>>(signInAgentsFile(), {}), [hostOf(this.entry.url)]: over });
+      writeJson(signInAgentsFile(), { ...readJson<Record<string, string>>(signInAgentsFile(), {}), [keyOf(this.entry.url)]: over });
     } catch {
       // Not kept: this process names it all the same.
     }
@@ -627,27 +626,6 @@ export class BoardClient {
     return value === "unserved" || value === "unanswered" ? otherwise() : (value as T);
   }
 
-  /**
-   * A message posted on a task (`board reply`), with its files: as the `reply` tool with their bytes where one sends it
-   * (callToolsWith) and they are within the tool's caps as the board lists them, else uploaded first (withUploads). One
-   * the tool refuses (it posted nothing) goes as uploads too, which answer for themselves. Its message, and its files' ids.
-   */
-  async postWithFiles(args: { task: string; text: string; replyTo?: string }, files: readonly { name: string; bytes: Uint8Array }[]): Promise<{ value: Message; attachments: string[] }> {
-    const caps = toolCaller && files.length ? await toolCaller.caps(this, "reply").catch(() => undefined) : undefined;
-    if (caps && files.length <= caps.files && files.reduce((n, f) => n + f.bytes.byteLength, 0) <= caps.bytes) {
-      const sent = await toolCaller!.call(this, "reply", { key: args.task, text: args.text, ...(args.replyTo && { replyTo: args.replyTo }), attach: files.map((f) => ({ name: f.name, data: Buffer.from(f.bytes).toString("base64") })) }).catch((error: unknown) => {
-        if (error instanceof Refused) return "unserved";
-        throw error;
-      });
-      if (sent !== "unserved") {
-        const value = sent as Message;
-        return { value, attachments: (value.attachments ?? []).map((a) => a.id) };
-      }
-    }
-    let attachments: string[] = [];
-    const { value } = await this.withUploads(files, (ids) => ((attachments = ids), this.command<Message>("message.post", { ...args, ...(ids.length && { attachments: ids }) })));
-    return { value, attachments };
-  }
   /** One of the conversations' commands the page sends (`POST threads/commands`), as this caller: e.g. moveMessage. */
   threadsCommand = <T = unknown>(name: string, args: unknown[]) => this.request<T>("POST", "threads/commands", { name, args });
   /** `once`: the write's own Idempotency-Key, for one that several callers may send at the same time (hooks.ts): done once. */

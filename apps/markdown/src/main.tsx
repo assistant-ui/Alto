@@ -15,9 +15,10 @@ import { isQuick, tooMuch, unkerned } from "alto-ui/markdown-limits";
 import { withoutPictures } from "alto-ui/markdown-pictures";
 import { useMoveIn } from "alto-ui/move-in";
 import { MoveNotes } from "alto-ui/move-notes";
+import { keepScroll } from "alto-ui/places";
 import { Unsaved } from "alto-ui/unsaved";
 import { type Job, useWithin } from "alto-ui/use-within";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { titleOf } from "../shared/title";
 import {
@@ -74,6 +75,9 @@ function Markdown() {
   }, [canEdit]);
   // An empty file opens editing, before the effect above has turned that off for a viewer.
   const editing = canEdit && v.editing;
+  const main = useRef<HTMLElement>(null);
+  const read = v.started && !editing ? v.worker?.id : undefined;
+  useLayoutEffect(() => (read ? keepScroll(read, main.current!) : undefined), [read]);
   return (
     <div className="flex h-dvh flex-col">
       <MoveNotes moved={moved} />
@@ -123,7 +127,7 @@ function Markdown() {
           </Notice>
         </div>
       )}
-      <main className="flex min-h-0 flex-1 flex-col overflow-auto">
+      <main ref={main} className="flex min-h-0 flex-1 flex-col overflow-auto">
         {v.failed && (
           <div role="alert" className="mx-auto flex max-w-md flex-col items-center gap-3 px-4 py-10 text-center">
             <p>This document can't be opened right now. Nothing in it was changed.</p>

@@ -5,6 +5,7 @@ import { getApp, listApps } from "../apps/records/store";
 import { openedHere } from "../apps/install/opened";
 import type { AppSummary } from "../apps/records/model";
 import { CloudError } from "../platform/cloud/request";
+import { noAnswer } from "../platform/cloud/refusal";
 import { loadAccount } from "../account/session";
 import { findOrCreateLiveFile } from "../files/livefile/create";
 import { CLOUD, parseLiveWorkerId } from "../../../../packages/protocol/src/live-workers";
@@ -35,7 +36,7 @@ import { BUNDLE_HASH } from "../../../../packages/app-bundle/src/swbn/integrity"
 import { pageWait, shareOpen } from "../components/looks";
 import { useCloudSignIn } from "../account/identity/host-accounts";
 import { liveWorkerStartPath } from "../files/sharing/links";
-import { cloudBundleInfo, fetchCloudBundle, latestCloudBundle } from "../apps/install/cloud-bundles";
+import { cloudBundleInfo, fetchCloudBundle, latestCloudBundle, latestCloudBundleOrThrow } from "../apps/install/cloud-bundles";
 import { appHash } from "../apps/bundles/bytes";
 
 // A share link: /a/<app DID>/<LiveWorker id>?h=<bundle hash>#k=<invite key>
@@ -113,8 +114,8 @@ export async function appForLink(linked: string, linkedHint: string | undefined,
   let app: Pick<AppSummary, "id" | "bundleId" | "name"> | undefined = (await listApps()).find((a) => a.bundleId === did);
   // The newest build the cloud holds beats an older hint (links outlive builds). One signed as the DID this copy is still
   // to move to isn't its to run: the move brings it.
-  const ask = async () => {
-    const held = await latestCloudBundle(did);
+  const ask = async (get = latestCloudBundle) => {
+    const held = await get(did);
     return held?.did && held.did !== did ? undefined : held;
   };
   if (app) {
@@ -147,7 +148,11 @@ export async function appForLink(linked: string, linkedHint: string | undefined,
       : undefined;
     // Checked as its sandbox checks it (installBundle). Cached, not on Home: the live file below goes to Recent.
     app = cloud ?? (await fromFeed(did, link, allowed));
-    if (!app) throw new Error("The app for this link can't be found.");
+    if (!app) {
+      // Only the cloud can say there's no build. If it holds one, the download may work next time.
+      const there = await ask(latestCloudBundleOrThrow);
+      throw there ? new CloudError("unreachable", noAnswer()) : new Error("The app for this link can't be found.");
+    }
   }
   return app;
 }
@@ -162,7 +167,8 @@ export function ShareOpen() {
   const { did = "", id = "" } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const [error, setError] = useState<{ text: string; signedOut: boolean } | null>(null);
+  const [error, setError] = useState<{ text: string; signedOut: boolean; again: boolean } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   // A share link's question: join the file, as the app it opens in (none known yet for a team app). `answer` says yes or no.
   const [asking, setAsking] = useState<{ app?: string; gives: LinkGives & { member?: undefined }; answer: (yes: boolean) => void } | null>(null);
   const [signedOut, setSignedOut] = useState<{ app?: string } | null>(null);
@@ -243,13 +249,13 @@ export function ShareOpen() {
       }
       relaunchTab(liveFile.id, key && id ? liveWorkerStartPath(id, key) : undefined);
       navigate(`/apps/${liveFile.id}`, { replace: true });
-    })().catch((e: unknown) => !dead && setError({ text: e instanceof Error ? e.message : String(e), signedOut: e instanceof CloudError && e.code === "signed-out" }));
+    })().catch((e: unknown) => !dead && setError({ text: e instanceof Error ? e.message : String(e), signedOut: e instanceof CloudError && e.code === "signed-out", again: e instanceof CloudError && !e.answered }));
     return () => {
       dead = true;
     };
     // The link is read once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [did, hint]);
+  }, [did, hint, attempt]);
 
   if (signedOut) {
     return (
@@ -295,7 +301,7 @@ export function ShareOpen() {
       <div className={shareOpen} role="alert">
         <h2>{error.signedOut ? "Sign in to open this link" : "Can't open this link"}</h2>
         <p>{error.text}</p>
-        {error.signedOut && <Button onClick={() => signIn()}>{signInLabel}</Button>}
+        {error.signedOut ? <Button onClick={() => signIn()}>{signInLabel}</Button> : error.again && <Button onClick={() => (setError(null), setAttempt((n) => n + 1))}>Try again</Button>}
       </div>
     );
   }

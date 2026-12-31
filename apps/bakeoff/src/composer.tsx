@@ -11,7 +11,7 @@ import { ArrowUp, Bot, ChevronDown, Cpu, FlaskConical, FolderGit2, Gauge, Globe,
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { MODES, type Mode, type Place as RunsOn } from "../shared/craft";
 import { AGENTS, EFFORTS, MODELS, TESTS, TEST_NAMES, defaultModel, isEffort, isModel, type Agent, type Run, type RunBase, type Test } from "../shared/runs";
-import { go, placeOf, type Client } from "./place";
+import { openPlace, placeOf, type Client } from "./place";
 import { baseOfText, baseText } from "./words";
 
 /** A craft run's mode, each with its icon: the composer's mode picker and a run's facts show them. */
@@ -191,7 +191,7 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
         ({ id }) => {
           sent.current = true;
           keep();
-          if (location.pathname + location.search === at) go({ run: id });
+          if (location.pathname + location.search === at) openPlace({ run: id });
         },
         (err: unknown) => setProblem(errorText(err)),
       )

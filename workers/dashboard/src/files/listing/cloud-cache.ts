@@ -1,4 +1,5 @@
-import { CloudError, cloudJson, lostAnswer } from "../../platform/cloud/request";
+import { lostAnswer } from "../../platform/cloud/refusal";
+import { CloudError, cloudJson } from "../../platform/cloud/request";
 import { withKeepalive } from "../../../../../packages/protocol/src/keepalive";
 import type { CloudFolder, TreeRead } from "./cloud-tree";
 

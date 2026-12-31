@@ -41,13 +41,13 @@ const Approval = ({ assistant, change: { title, lines = [] } }: { assistant: Ass
       </div>
     )}
     <div className="chat-ask-foot">
-      <button type="button" className="outline-btn" onClick={() => assistant.approve(false)}>
+      {/* The second press of two may be on the next change, which nobody read. */}
+      <button type="button" className="outline-btn" onClick={firstPress(() => assistant.approve(false))}>
         Deny
       </button>
       <button type="button" className="outline-btn" onClick={() => assistant.approve(true, true)}>
         Approve all
       </button>
-      {/* The second press of two may be on the next change, which nobody read. */}
       <button type="button" className="solid-btn" onClick={firstPress(() => assistant.approve(true))}>
         Approve
       </button>

@@ -5,7 +5,7 @@ import type { Toast } from "alto-ui/kit";
 import { lay, type Kept } from "alto-ui/lay";
 import { rebase } from "alto-ui/rebase";
 import { useRemovedWords } from "alto-ui/removed-words";
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MAX_CHARS, MAX_SIDE, type Item } from "../shared/board";
 import type { ById } from "../shared/geometry";
 import type { Send } from "./board";
@@ -21,7 +21,6 @@ export function useBoardWords({
   real,
   canEdit,
   send,
-  root,
   history,
   holding,
   drawingParts,
@@ -34,7 +33,6 @@ export function useBoardWords({
   real: ById;
   canEdit: boolean;
   send: Send;
-  root: RefObject<HTMLDivElement | null>;
   history: BoardHistory;
   holding: () => boolean;
   drawingParts: Drawing["parts"];
@@ -132,10 +130,7 @@ export function useBoardWords({
   const latest = useEvent((id: string) => real.get(id) as Wordy | undefined);
   /** What was written in an item (Given): text the caret left with no words goes. */
   const onText = useEvent<Parameters<OnText>, ReturnType<OnText>>(async (id, typed, need, how, from, caret) => {
-    if (how === "left") {
-      setEditing(undefined);
-      root.current?.focus({ preventScroll: true });
-    }
+    if (how === "left") setEditing(undefined);
     if (how === "pause" && movingOut?.()) return false;
     const item = real.get(id) as Wordy | undefined;
     const now = typing.current?.id === id ? typing.current : { id, text: "", h: 0 };

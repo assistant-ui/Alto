@@ -33,6 +33,7 @@ import { outage } from "../../../../../../packages/app-bundle/src/swbn/range";
 import { sdkRequest, mustDeclare, READ_ONLY, type SdkRequestName } from "./sdk-requests";
 import type { ShellRequestReply as Reply } from "../../../../../../packages/sdk/src/page/shell-request-shapes";
 import type { EmbedOf } from "../embeds";
+import { opensScreens } from "../app-screen-hosts";
 import { brokerHello } from "../../dbat/shell";
 import { brokerHelloFor } from "../../dbat/remote";
 import type { FrameOf } from "../../../../../../packages/shell/src/dbat";
@@ -169,6 +170,7 @@ export async function cloudRequest(
       // A page another app shows (src/runtime/sandbox/embeds.ts): which app, and what is selected there now.
       // A file's (alto.embedFile) runs as a viewer at most (`role`): @alto-os/sdk caps its own calls with it too.
       ...(embed ? { embedded: { app: embed.by, ...(embed.role ? { role: embed.role } : {}) }, selection: embed.selection.get() } : {}),
+      ...(import.meta.env.VITE_APP_SCREENS === "1" && !embed && !picture && opensScreens(app) && { canEmbedData: true }),
       ...(import.meta.env.VITE_APP_SCREENS === "1" && embed?.screen && { data: embed.screen.hello() }),
       // DBAT: where this host's broker is (src/runtime/dbat/shell.ts), for the app's own token (backend.token()). A file on
       // another host gets its host's broker only when the app first needs it (alto:dbat-broker): looking it up costs
@@ -270,8 +272,8 @@ export async function cloudRequest(
       const { own, missing } = await loadOwnFiles(current);
       // One of the person's own hosts may be off for long: its files are left out. Without the cloud's it is no list.
       if (missing.includes(CLOUD)) throw filesUnread();
-      if (msg.type === "alto:files-list") return { files: await give(own, listOwn(own, typeof msg.folder === "string" ? msg.folder : undefined), asks?.frame) } satisfies Reply<"alto:files-list">;
-      return { files: await give(own, recentOwn(own, msg.limit), asks?.frame) } satisfies Reply<"alto:files-recent">;
+      if (msg.type === "alto:files-list") return { files: give(own, listOwn(own, typeof msg.folder === "string" ? msg.folder : undefined), asks?.frame) } satisfies Reply<"alto:files-list">;
+      return { files: give(own, recentOwn(own, msg.limit), asks?.frame) } satisfies Reply<"alto:files-recent">;
     }
     case "alto:files-open-address": {
       // alto.files.open(address): one of those, in its tab.

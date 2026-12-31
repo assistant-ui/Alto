@@ -31,6 +31,7 @@ import { readFilter, StatewireReject, useStatewireCommands, useStatewireState, t
 import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { mayGo, notDone } from "alto-ui/as-seen";
+import { LastWrites } from "alto-ui/last-words-host";
 import { withoutBom } from "../../../shared/bom";
 import { elsewhere } from "../../../shared/mcp";
 import { leftOpen, lf, SEPARATOR, slideRevs, split, startOf, titleOf, trimLeadingBlankLines, trimTrailingBlanks } from "../../shared/deck";
@@ -212,18 +213,17 @@ const SlidesHost = resource((file: SlidesFile) => {
     return { rev: saved.rev };
   }
 
-  /** The page's save the deck is as it left it, in this process: enough for one sent right behind it (`after`). */
-  const [newest] = useState((): { page?: string; n?: number; rev?: number } => ({}));
+  const [writes] = useState(() => new LastWrites<number>());
 
   const commands = useStatewireCommands(wholeCommands(file, ctl, {
     write(text: string, rev?: number, replacing?: Replacing | number | boolean, page?: string, n?: number, after?: number) {
-      if (after !== undefined && newest.page === page && newest.n === after && newest.rev === state.rev) rev = state.rev;
+      if (writes.isBehind(page, after, state.rev)) rev = state.rev;
       const saved = save(this, text, rev, typeof replacing === "number" || replacing === true || (typeof replacing === "object" && replacing) ? replacing : undefined);
       if (file.deck.saves.took(page, n)) {
         const saves = file.deck.saves.all();
         for (const gone of Object.keys(state.saves!)) if (!(gone in saves)) delete state.saves![gone];
         state.saves![page!] = saves[page!]!;
-        Object.assign(newest, { page, n, rev: saved.rev });
+        writes.left(page, n, saved.rev);
       }
       return saved;
     },

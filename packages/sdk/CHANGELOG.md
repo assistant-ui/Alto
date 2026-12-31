@@ -8,6 +8,7 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- `alto.embed`, `alto.embedFile` and `alto.embedData` now follow their slots when content above them grows or shrinks.
 - `alto.experimental.assistant` (experimental: it may change or go at any time): a tool may say with `loses(input, { turn })`
   what a call takes away of what people wrote. Alto shows the person that and asks before the call runs. `turn` is the same
   for all calls of one answer, to add up many small losses.

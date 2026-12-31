@@ -72,7 +72,16 @@ function fenceAt(lines: string[], i: number): { block: Loose; end: number } | un
   };
   let close = shut(i);
   if (close < 0) return undefined;
-  const held = (from: number, to: number) => lines.slice(from + 1, to).join("\n");
+  /** Its lines, each without as much of its indentation as the opening line has: in a list's item, that is the list's. */
+  const held = (from: number, to: number) => {
+    const most = columns(FENCE.exec(lines[from]!)![1]!);
+    const words = (line: string) => {
+      let at = 0;
+      while (/[ \t]/.test(line.charAt(at)) && columns(line.slice(0, at + 1)) <= most) at++;
+      return line.slice(at);
+    };
+    return lines.slice(from + 1, to).map(words).join("\n");
+  };
   const path = SANDBOX.exec(lines[i]!)?.[1];
   // Adjacent fences share a row. One blank line starts a new row and two start a new grid.
   if (CELL.test(lines[i]!)) {
@@ -359,9 +368,19 @@ export function fromText(text: string, inLines = false): Loose[] {
       add({ kind: "media", text: file }, i);
       continue;
     }
-    if (FENCE.test(line)) {
-      const fence = fenceAt(lines, i);
-      if (fence) {
+    const row = ROW.exec(line);
+    const inItem = !!row && !row[4] && FENCE.test(row[5]!);
+    if (inItem || FENCE.test(line)) {
+      // On a list item's own line ("1. ```bash") it is read as one of its own, set in as far as the item's text, or its first line of code where that is less.
+      const far = (l: string) => columns(/^\s*/.exec(l)![0]);
+      const text = inItem ? columns(line.slice(0, -row[5]!.length)) : 0;
+      const least = lines[i + 1]?.trim() ? Math.min(text, far(lines[i + 1]!)) : text;
+      const fence = fenceAt(inItem ? lines.with(i, " ".repeat(least) + row[5]!) : lines, i);
+      // The item ends at its list's next number, or at a line less far in that starts a block or comes after a blank one. A fence that closes only then isn't its own.
+      const ends = (l: string, k: number) =>
+        (l.trim() && far(l) < least && (!lines[i + k]!.trim() || (i + 1 + k < fence!.end && startsBlock(l)))) ||
+        (row![3] && far(l) < text && Number(ROW.exec(l)?.[3]) === Number(row![3]) + 1);
+      if (fence && !(inItem && lines.slice(i + 1, fence.end + 1).some(ends))) {
         add(fence.block, i);
         i = fence.end;
         continue;
@@ -417,7 +436,6 @@ export function fromText(text: string, inLines = false): Loose[] {
         continue;
       }
     }
-    const row = ROW.exec(line);
     const head = HEAD.exec(line);
     if (DIVIDER.test(line)) add({ kind: "divider", text: "" }, i);
     else if (head) {

@@ -148,6 +148,8 @@ written under it.
 | let people try an app, and read its code | `Sandbox` from `alto-ui/kit/sandbox`, with the app's `icon` and its `files`. Code that isn't trusted runs in an iframe with a `sandbox` of its own |
 | show how long each step of a run took | `TraceWaterfall` with a span for each step |
 | say something that stays true, in the page | `Notice`, its `tone` `info`, `good`, `warning` or `problem`. One at a time where you can. For text a file refused, `Unsaved` (`alto-ui/unsaved`) |
+| take a row, a file or a question away at one press | `firstPress` (`alto-ui/first-press`) round what the button does: the second press of a double-click is on the next one |
+| say how long ago something was | `ago` or `agoShort` (`alto-ui/ago`), and `useMinute` (`alto-ui/use-minute`) in the component that says it, or "just now" stays on a page left open |
 | say that what somebody just did failed, in one line beside it | `ErrorLine` (`alto-ui/kit/error-line`), which screen readers say. Never a red `p` of your own |
 | show a list whose newest is at its foot (a chat, a log, words that stream in) | `useFoot` (`alto-ui/use-foot`): it goes along with what comes until the person goes up, and again once they are back down |
 | draw what other people wrote (a file, a README, a row of theirs) | `Boundary` (`alto-ui/boundary`) round each, with what converts it inside, too: one that can't be drawn says so in its place, and the page stays. Without one, React takes the whole page away. It catches only what is thrown while drawing: things read together each need a catch of their own. Code and names from others go through `showMarks` (`alto-ui/hidden-marks`) |
@@ -155,7 +157,7 @@ written under it.
 | give an assistant a face | `Orb` from `alto-ui/kit/orb`, with its name as the `seed` and half its size as the `radius`. One large one to a page |
 | let people pick a wallpaper (a cover, a card's picture) | `BgChoice` from `alto-ui/kit/bg-choice`, in a `Pop`; `bgGradient(bgColors(name, dark))` from `alto-ui/kit/bg-colors` draws the one picked, small |
 | put color behind a page, as a wallpaper | `Bg` from `alto-ui/kit/bg`, with its `name` (one of `BACKGROUNDS`, or any name) and `dark` for its dark look. It fills what it is put in. `motion` off holds it still. One to a page; `swatch` for a small picture of it |
-| scroll a part of the page | `ScrollFade`, which fades an edge while there is more. Anything else that scrolls has the kit's scroll bar by itself: a thin round thumb on no track, there while the pointer is over it. Never set `scrollbar-width: thin` or `scrollbar-color`, which turn it off; `scrollbar-width: none` hides it. With `sr-only` text in it, it is positioned (`relative`): else Firefox scrolls the whole page as far down as that text |
+| scroll a part of the page | `ScrollFade`, which fades an edge while there is more. Anything else that scrolls has the kit's scroll bar by itself: a thin round thumb on no track, there while the pointer is over it. Never set `scrollbar-width: thin` or `scrollbar-color`, which turn it off; `scrollbar-width: none` hides it. With `sr-only` text in it, it is positioned (`relative`): else what is around it scrolls as far down as that text, into blank space |
 | let a person choose light or dark | `ThemeToggle` from `alto-ui/kit/theme`. Only where an app needs its own: without it an app follows the system |
 | change an icon as it is pressed | `IconButton` with `swap` |
 | show a person, people | `Avatar`, `AvatarGroup` |

@@ -5,7 +5,8 @@ import { Skeleton, SkeletonWait } from "../../components/skeleton-reveal";
 import { amount } from "../../../../cloud/files/storage/person-storage";
 import { appWithBundleId } from "../../apps/records/store";
 import { useAccount } from "../../account/session";
-import { acceptHandOver, answerLeft, askHandOver, declineHandOver, filePeople, HAND_OVER_PRESSED, handOvers, lookHandOver, sharedFilesOwned, takeBackHandOver, whenGoneHandOver, type FilePerson, type HandOverAsk, type HandOverLook, type OwnedFile } from "./hand-over";
+import { onAnswered } from "./answered";
+import { acceptHandOver, answerLeft, askHandOver, declineHandOver, filePeople, handOvers, lookHandOver, sharedFilesOwned, takeBackHandOver, whenGoneHandOver, type FilePerson, type HandOverAsk, type HandOverLook, type OwnedFile } from "./hand-over";
 import { shortDay, shortDayTime } from "alto-ui/by-day";
 import { initials } from "alto-ui/first-letter";
 import { shownName } from "../../../../../packages/protocol/src/shown-name";
@@ -427,12 +428,12 @@ export function useHandOverAsks(signedIn: boolean, visit: string): [HandOverAsk[
     read();
     window.addEventListener("focus", read);
     window.addEventListener("online", read);
-    window.addEventListener(HAND_OVER_PRESSED, read);
+    const off = onAnswered(read);
     return () => {
       live = false;
       window.removeEventListener("focus", read);
       window.removeEventListener("online", read);
-      window.removeEventListener(HAND_OVER_PRESSED, read);
+      off();
     };
   }, [signedIn, visit]);
   return [asks, (a) => (over.current.add(a.id), setAsks((all) => all.filter((x) => x.id !== a.id))), (a, due) => setAsks((all) => all.map((x) => (x.id === a.id ? { ...x, due } : x)))];

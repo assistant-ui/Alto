@@ -130,8 +130,13 @@ export function locate(doc: Design, id: string) {
   return found;
 }
 
+/** What a layer is drawn as: an instance, as its component. */
+export const drawnAs = (doc: Design, n: Layer): Layer => (n.source ? locate(doc, n.source).node : n);
+/** Whether a layer has words of its own: a container draws only what is in it. */
+export const hasText = (doc: Design, n: Layer): boolean => !container(drawnAs(doc, n)) && drawnAs(doc, n).kind !== "vector";
+
 /** The text a layer shows: the shared data it is bound to, or its own. An instance without either shows its component's. */
-export function shownText(doc: Design, n: Layer, source = n.source ? locate(doc, n.source).node : n) {
+export function shownText(doc: Design, n: Layer, source = drawnAs(doc, n)) {
   const bind = n.bind ?? (n.text ? undefined : source.bind);
   return bind ? doc.data[bind]! : n.text || source.text;
 }

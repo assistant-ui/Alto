@@ -10,6 +10,8 @@ import { useCanWrite, Waiting } from "alto-ui/live";
 import { useMoveIn, useMoveSend } from "alto-ui/move-in";
 import { MoveNotes } from "alto-ui/move-notes";
 import { Sending } from "alto-ui/on-page-away";
+import { RefusedWords } from "alto-ui/unsaved";
+import { useRefusedWords } from "alto-ui/use-refused-words";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useStatewire } from "statewire";
 import type { Commands, Presence, State } from "../backend/src/host";
@@ -100,8 +102,9 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
   }, [editor, writer]);
 
   // Changes on their way to the file: only this page has them.
+  const words = useRefusedWords();
   const [sending] = useState(() => new Sending());
-  useEffect(() => alto.onRestart(async () => ((await sending.settled()) ? (typing() ? undefined : true) : false)), []);
+  useEffect(() => alto.onRestart(async () => (!words.refused && (await sending.settled()) ? (typing() ? undefined : true) : false)), [words.refused]);
   const isReady = state !== undefined && saved !== undefined;
   useEffect(() => {
     if (!isReady || editor) return;
@@ -114,6 +117,12 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
         })
         .catch((error: unknown) => {
           console.error("[frame] the file refused a change:", error);
+          const written: Record<string, string> = {};
+          for (const op of ops) {
+            if (op.type === "create" && op.node.type === "text") written[op.node.id] = op.node.content;
+            if (op.type === "set" && op.props.content !== undefined) written[op.id] = op.props.content;
+          }
+          words.add(error, written);
           made.refused(errorText(error));
           return undefined;
         });
@@ -195,6 +204,7 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
     <>
       <PresenceContext.Provider value={presence}>{workspace}</PresenceContext.Provider>
       <MoveNotes moved={moved} connection={connection} canEdit={writer} />
+      <RefusedWords words={words} name="Frame text.txt" />
     </>
   );
 }

@@ -15,7 +15,7 @@ body, .design-workspace { overflow: clip; }
 @keyframes design-late { from { visibility: hidden; } }
 .design-canvas[data-pan], .design-canvas[data-pan] * { cursor: grab; }
 .design-canvas[data-pan]:active, .design-canvas[data-pan]:active * { cursor: grabbing; }
-.design-start, .design-unsaved {
+.design-start {
   position: absolute;
   width: min(404px, calc(100% - 32px));
   top: 48%;
@@ -28,7 +28,6 @@ body, .design-workspace { overflow: clip; }
 .design-start h2 { font-size: 15px; font-weight: 500; line-height: 20px; }
 .design-start .create-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .design-start .create-tile { text-align: center; }
-.design-unsaved { z-index: 40; background: var(--surface); padding: 12px; border-radius: 16px; box-shadow: var(--shadow-float); }
 .design-canvas {
   position: absolute;
   inset: 0;
@@ -187,12 +186,12 @@ body, .design-workspace { overflow: clip; }
 .design-values { max-height: 25dvh; overflow-wrap: anywhere; }
 .design-values strong { font-weight: 500; }
 @media (min-width: 721px) {
-  .design-workspace :is(.chat-bubble,.chat) { right: calc(16px + var(--right-room)); transition: none; }
+  .design-workspace :is(.chat-bubble,.chat,.alto-eyes) { right: calc(16px + var(--right-room)); transition: none; }
   .design-workspace .chat { max-width: calc(100% - 32px - var(--right-room)); }
   .design-workspace[data-tight] .design-zoom { bottom: 56px; }
 }
 @media (max-width: 720px) {
-  .design-workspace .chat-bubble { bottom: 8px; right: 8px; transition: none; }
+  .design-workspace :is(.chat-bubble,.alto-eyes) { bottom: 8px; right: 8px; transition: none; }
   .design-history { position: fixed; bottom: 50px; right: 8px; }
   .design-tools { bottom: 8px; left: calc(50% - 8px); }
   .design-zoom { bottom: 50px; left: 8px; }

@@ -7,6 +7,7 @@ import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
+import { type Gap, gapAfter, gapIndex, gapKey, gapOf } from "alto-ui/gap";
 import { shortcutKey } from "alto-ui/keys";
 import { Toasts } from "alto-ui/kit/toasts";
 import { Waiting } from "alto-ui/kit/waiting";
@@ -15,8 +16,12 @@ import { useCanWrite } from "alto-ui/live";
 import { MovedCaret } from "alto-ui/moved-caret";
 import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
+import { keepScroll } from "alto-ui/places";
+import { RefusedWords } from "alto-ui/unsaved";
+import { useRefusedWords } from "alto-ui/use-refused-words";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import { cut } from "../../../packages/protocol/src/cut";
@@ -72,25 +77,59 @@ function Doc({ worker }: { worker: LiveWorker }) {
   const [saving, setSaving] = useState(0);
   const [problem, setProblem] = useState<string>();
   // Every edit goes to the file as it is made. A name being typed in the bar isn't one yet: Alto looks for itself.
+  const words = useRefusedWords();
   const [sending] = useState(() => new Sending());
-  useEffect(() => alto.onRestart(async () => ((await sending.settled()) ? (document.activeElement instanceof HTMLInputElement ? undefined : true) : false)), []);
+  useEffect(() => alto.onRestart(async () => (!words.refused && (await sending.settled()) ? (document.activeElement instanceof HTMLInputElement ? undefined : true) : false)), [words.refused]);
   /** How many edits the file refused, and the block of the last one, shown again once the editor is drawn anew. */
   const [refused, setRefused] = useState({ times: 0, block: "" });
   const [outline, setOutline] = useState(true);
   const roomy = useWide();
   /** The list just pasted, until the next edit here, and the paragraph under it that has the caret: Undo there takes the list out. */
   const pasted = useRef<{ list: Block[]; under: EventTarget }>(undefined);
+  useLayoutEffect(() => (state ? keepScroll(worker.id, document.querySelector(".os-doc-page")!) : undefined), [!state, refused.times]);
   useLayoutEffect(() => {
     if (refused.block) document.querySelector(`[data-doc-block="${refused.block}"]`)?.scrollIntoView({ block: "nearest" });
   }, [refused]);
   const blocks = state?.order.flatMap((id) => state.blocks[id] ?? []) ?? [];
+  const visible = blocks.length ? blocks : START;
   // Someone else cut the block the caret is in, or their version stands in its place: it goes with the words it was in.
   // Looked at before this draw, with the words on the screen then: after a key of this person's they are the new ones already.
   const caret = state && caretNow();
+  const order = useRef<string[]>([]);
+  const page = useRef<HTMLDivElement>(null);
+  /** The place of a block that somebody took from under the caret (alto-ui/gap), and where the caret is meanwhile; with no words left to put it in, the page itself has the keyboard. */
+  const gap = useRef<Gap & { id?: string; at?: number }>(undefined);
+  const isAtGap = (at: ReturnType<typeof caretNow>) => !!gap.current && at?.id === gap.current.id && at?.at === gap.current.at && (!!at || document.activeElement === page.current);
+  const wasAtGap = isAtGap(caret || undefined);
+  // Forget the gap as soon as the caret leaves it.
+  useEffect(() => {
+    function moved() {
+      if (gap.current && !isAtGap(caretNow())) gap.current = undefined;
+    }
+    document.addEventListener("selectionchange", moved);
+    return () => document.removeEventListener("selectionchange", moved);
+  }, []);
   useLayoutEffect(() => {
+    const was = order.current;
+    const now = (order.current = blocks.map((b) => b.id));
     const to = caret && carryCaret(caret, { id: caret.id, type: "paragraph", text: caret.words }, blocks, BLOCKS);
+    const at = caretNow();
+    // Its words went nowhere: near where it was, as with no caret what is typed would be lost.
+    const isLost = !!caret && !to && !now.includes(caret.id) && !at;
+    const place = wasAtGap ? gapAfter(gap.current!, was, now) : isLost ? gapOf(was, caret.id, now) : undefined;
+    gap.current = place && { ...place, id: at?.id, at: at?.at };
+    if (place && !at) {
+      const i = gapIndex(place, now);
+      const next = visible.slice(i).find((b) => b.text !== undefined);
+      const near = next ?? visible.slice(0, i).findLast((b) => b.text !== undefined);
+      if (near) putCaret({ id: near.id, at: next ? 0 : (near.text ?? "").length });
+      else page.current?.focus({ preventScroll: true });
+      const { id, at } = caretNow() ?? {};
+      gap.current = { ...place, id, at };
+      return;
+    }
     // Not where an edit made here in the same draw has already put it in another block.
-    if (to && to.id !== caret.id && (caretNow() ?? caret).id === caret.id) putCaret(to);
+    if (to && to.id !== caret.id && (at ?? caret).id === caret.id) putCaret(to);
   });
   // A document with nothing in it yet starts with the name its file was given, in New say.
   const shown = useRef(state);
@@ -127,13 +166,22 @@ function Doc({ worker }: { worker: LiveWorker }) {
       .add(commands.edit(edit))
       .then(
         () => setProblem(undefined),
-        (e: unknown) => setProblem(errorText(e)),
+        (e: unknown) => {
+          const written: Record<string, string> = {};
+          for (const block of edit.put ?? []) {
+            // Splitting a paragraph adds no new words.
+            if (block.text !== undefined && edit.from?.some((before) => before.text?.includes(block.text!))) continue;
+            written[block.id] = block.rows?.map((row) => row.join("\t")).join("\n") ?? block.text ?? "";
+          }
+          if (edit.title !== undefined) written["$title"] = edit.title;
+          words.add(e, written);
+          setProblem(errorText(e));
+        },
       )
       .finally(() => setSaving(sending.size));
     setSaving(sending.size);
   }
 
-  const visible = blocks.length ? blocks : START;
   function paste(event: React.ClipboardEvent) {
     const target = event.target;
     if (!canEdit || event.defaultPrevented || !(target instanceof HTMLParagraphElement) || target.textContent) return;
@@ -158,6 +206,22 @@ function Doc({ worker }: { worker: LiveWorker }) {
     if (!from.length) return;
     event.preventDefault();
     send({ remove: from.map((b) => b.id), from });
+  }
+
+  /** The first words that come in after somebody took the block away: a block of this person's own takes them, where it was. */
+  function fillGap(event: React.KeyboardEvent | React.ClipboardEvent) {
+    const does = gapKey(event.nativeEvent);
+    if (!does || !canEdit || !isAtGap(caretNow())) return;
+    if (does === "nothing") {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const i = gapIndex(gap.current!, order.current);
+    gap.current = undefined;
+    const own: Block = { id: crypto.randomUUID(), type: "paragraph", text: "" };
+    flushSync(() => send(diff(blocks, [...blocks.slice(0, i), own, ...blocks.slice(i)])));
+    putCaret({ id: own.id, at: 0 });
   }
 
   const editor = (
@@ -192,10 +256,11 @@ function Doc({ worker }: { worker: LiveWorker }) {
     />
   );
   return (
-    <div className="os-root docs" onPaste={paste} onKeyDown={undoPaste}>
+    <div ref={page} tabIndex={-1} className="os-root docs" onPasteCapture={fillGap} onPaste={paste} onKeyDownCapture={fillGap} onKeyDown={undoPaste}>
       <Toasts connection={connection} canEdit={canEdit} toasts={[]} onClose={() => {}} />
       <MovedCaret />
       {editor}
+      <RefusedWords words={words} name="Docs text.txt" />
     </div>
   );
 }

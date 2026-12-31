@@ -9,6 +9,7 @@ import { alto } from "@alto-os/sdk";
 import { Button, cn } from "alto-ui";
 import { ago } from "alto-ui/ago";
 import { canMove, daysLeft, fileKind, formatSize, goesForGood, sharesAgain, unlisted, type BackTo } from "alto-ui/files";
+import { useMinute } from "alto-ui/use-minute";
 import { memo, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Crumbs, Search, Tools } from "./bar";
@@ -19,6 +20,7 @@ import { confirmIt, fileItems, find, focusSearch, folderItems, getShown, go, has
 
 /** Search's results: each file with where it is, under its name on a tile or a phone, in Where in the list. */
 function Results({ v, found }: { v: Snapshot; found: Found }) {
+  useMinute();
   if (!found.length) return <Empty>{`No files match “${v.query.trim()}”. Search looks at names, not what's in files.`}</Empty>;
   const at = pickIn(found, v.selected);
   return found.map((result, i) => (
@@ -74,6 +76,7 @@ function Hosts({ v }: { v: Snapshot }) {
 }
 
 function Host({ v, view }: { v: Snapshot; view: Extract<View, { level: "host" }> }) {
+  useMinute();
   const index = v.index!;
   const { folders, files } = useMemo(() => itemsIn(index, view.host, view.folder, v.sort), [index, view.host, view.folder, v.sort]);
   if (!folders.length && !files.length) {
@@ -124,6 +127,7 @@ function Host({ v, view }: { v: Snapshot; view: Extract<View, { level: "host" }>
 }
 
 function Trash({ v }: { v: Snapshot }) {
+  useMinute();
   if (!v.trash.length) return hasTrashStatus() ? null : <Empty>Trash is empty.</Empty>;
   return v.trash.map((t) => {
     // The shell says who gets in again, in no SDK type.

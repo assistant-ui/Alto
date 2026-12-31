@@ -10,6 +10,7 @@ import { ErrorLine } from "alto-ui/kit/error-line";
 import { Toasts } from "alto-ui/kit/toasts";
 import { Button } from "alto-ui";
 import { useCanWrite, Waiting } from "alto-ui/live";
+import { keepScroll } from "alto-ui/places";
 import { Unsaved } from "alto-ui/unsaved";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -53,6 +54,9 @@ function Deck({ worker }: { worker: LiveWorker }) {
   useEffect(() => {
     if (!ed.slides.length) setPresenting(undefined);
   }, [ed.slides.length]);
+
+  const listed = !!state && !editing && presenting === undefined;
+  useLayoutEffect(() => (listed ? keepScroll(worker.id) : undefined), [listed]);
 
   useLayoutEffect(() => {
     const at = focusOnExit.current;

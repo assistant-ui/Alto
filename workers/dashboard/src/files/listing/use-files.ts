@@ -40,8 +40,9 @@ function follow() {
       who = personHere();
       const turn = ++generation;
       if (!first) return filesSoFar();
-      first = false;
       const kept = await keptFiles().catch(() => undefined);
+      // Asked again meanwhile, as when who is signed in was read: that reading shows them.
+      if (turn === generation) first = false;
       if (!kept) return filesSoFar();
       if (turn === generation && who === personHere()) show(kept);
       return filesSoFar(true, 0);

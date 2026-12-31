@@ -1,6 +1,7 @@
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
+import { AltoEyes, EarlierChats, useAltoReady } from "alto-ui/alto-eyes";
 import { AskAlto } from "alto-ui/ask-alto";
 import { mayRestart, onRestart } from "alto-ui/restart";
 import { isBusy, useAssistant } from "alto-ui/assistant";
@@ -10,7 +11,8 @@ import { useHere } from "alto-ui/here";
 import { ShimmerText, Skeleton, SkeletonReveal, Toasts, Waiting, type Toast } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
 import { Sending } from "alto-ui/on-page-away";
-import { Unsaved } from "alto-ui/unsaved";
+import { RefusedWords } from "alto-ui/unsaved";
+import { useRefusedWords } from "alto-ui/use-refused-words";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
@@ -20,6 +22,7 @@ import type { Change, PageEdit } from "../backend/src/store";
 import type { Viewport } from "../../shared/viewport";
 import { download } from "./project";
 import { DesignAssistant } from "./assistant";
+import { offerDesign } from "./offer";
 import { FileBar } from "alto-ui/file-bar";
 import { textOf } from "alto-ui/file-text";
 import { elementOf } from "./canvas";
@@ -101,13 +104,13 @@ function File({ worker }: { worker: LiveWorker }) {
   const [assistant] = useState(() => new DesignAssistant(worker.id));
   const working = useAssistant(assistant, (a) => a.turns.some(isBusy));
   const [toasts, say] = useState<Toast[]>([]);
-  const [unsaved, keep] = useState<{ text: string; why: string }>();
+  const words = useRefusedWords();
   const [sending] = useState(() => new Sending());
   /** How many Undos, Redos and changes to the pages aren't answered. They show here only once they are. */
   const [waiting, wait] = useState(0);
   /** This page's last write, and how many of those that count the revision up here at once aren't answered: until then it is a guess. */
   const [sent] = useState({ last: undefined as string | undefined, counted: 0 });
-  useEffect(() => onRestart(() => sending.size || unsaved ? false : undefined, () => sending.settled()), [unsaved]);
+  useEffect(() => onRestart(() => sending.size || words.refused ? false : undefined, () => sending.settled()), [words.refused]);
   const shown = selected && shownText(state.doc, selected);
   useEffect(() => {
     alto.setSelection(selected ? { label: selected.name, text: shown } : null);
@@ -151,8 +154,9 @@ function File({ worker }: { worker: LiveWorker }) {
       await send(revision, changes, uid());
     } catch (e) {
       if (Array.isArray(changes)) {
-        const words = changes.flatMap((c) => c.type === "set" && c.fields.text ? [c.fields.text] : []);
-        if (words.length) keep({ text: words.join("\n"), why: errorText(e) });
+        const written: Record<string, string> = {};
+        for (const c of changes) if (c.type === "set" && c.fields.text) written[c.id] = c.fields.text;
+        words.add(e, written);
       }
       throw e;
     }
@@ -208,6 +212,15 @@ function File({ worker }: { worker: LiveWorker }) {
     write: canEdit ? (changes, revision, request) => send(revision, changes, request, true) : undefined,
   };
   else assistant.desk = undefined;
+  /** Alto's own assistant works in this file, and Design's has no answer to end. */
+  const ready = useAltoReady();
+  const altos = ready && !working;
+  const known = !!state;
+  // Alto's works on the same, on whichever page is open.
+  useEffect(() => known && ready ? offerDesign(() => {
+    if (!assistant.desk) throw new Error("The page is still loading. Try again in a moment.");
+    return assistant.desk;
+  }, canEdit) : undefined, [known, ready, canEdit, assistant]);
   return <>
     {working && canEdit && <div className="pill is-words design-working" role="status"><ShimmerText>Working on the design…</ShimmerText></div>}
     {waiting > 0 && live && !working && <div className="pill is-words design-working is-late" role="status"><ShimmerText>Saving…</ShimmerText></div>}
@@ -217,14 +230,11 @@ function File({ worker }: { worker: LiveWorker }) {
         <button className="outline-btn" onClick={() => reload(retry + 1)}>Try again</button></div> :
       !state && connection.degraded ? <Waiting worker={worker} connection={connection} what="design" /> :
       <SkeletonReveal loading={!state} skeleton={<div className="alone"><Skeleton width={240} height={160} /></div>}>
-        {state && <main className="design-editor"><Editor key={state.page} {...{ views, pageScroll, layersOpen, showLayers, choose, manage, importPages, backup, worker, state, canEdit, me, selectedIds, select, people, edit, run }}>
-          <AskAlto assistant={assistant} placeholder={canEdit ? "Work with this design" : "Ask about this design"} mayRestart={mayRestart} />
+        {state && <main className="design-editor"><Editor key={state.page} {...{ views, pageScroll, layersOpen, showLayers, choose, manage, importPages, backup, worker, state, canEdit, me, selectedIds, select, people, edit, run }} earlier={altos && <EarlierChats assistant={assistant} app="Design" />}>
+          {altos ? <AltoEyes /> : <AskAlto assistant={assistant} placeholder={canEdit ? "Work with this design" : "Ask about this design"} mayRestart={mayRestart} />}
         </Editor></main>}
       </SkeletonReveal>}
-    {unsaved && <div className="design-unsaved">
-      <Unsaved why={unsaved.why} text={() => unsaved.text} name="Design text.txt" />
-      <button className="muted-btn" onClick={() => keep(undefined)}>Dismiss</button>
-    </div>}
+    <RefusedWords words={words} name="Design text.txt" />
     <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => say((all) => all.filter((t) => t.id !== id))} />
   </>;
 }

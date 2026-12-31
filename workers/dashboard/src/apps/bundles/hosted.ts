@@ -11,6 +11,7 @@ import { parseDid, type Trust } from "../../../../../packages/app-bundle/src/swb
 import { checkUpdateUrl, type UpdateEntry } from "../../../../../packages/app-bundle/src/swbn/updates";
 import type { KeptPart } from "../../../../../packages/app-bundle/src/swbn/range";
 import { OPENING_MS, hostSilent, readBundleAt, type BundleAt } from "../../../../../packages/shell/src/read-hosted";
+import { askHost } from "./bytes";
 import { quotedName } from "../../../../../packages/protocol/src/shown-name";
 
 /**
@@ -35,7 +36,7 @@ export async function readHosted(url: string, didHint?: string, { trust, until }
   // A first one is waited for longer: there is nothing to open without it.
   const signal = until ?? AbortSignal.timeout(trust ? 15_000 : OPENING_MS);
   const read = await readBundleAt(url, {
-    fetcher: (input, init) => fetch(input, { ...init, signal }),
+    fetcher: (_, init) => askHost(url, { ...init, signal }),
   }).catch((error: unknown) => {
     throw signal.aborted && !trust ? hostSilent(error) : error;
   });

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ago } from "../text/ago";
+import { useMinute } from "../text/use-minute";
 import { Icon, Item, Menu, SkeletonReveal } from "../kit";
 import type { AppInfoProps } from "./index";
 import { channelName, CUSTOM, Fact, Facts, FactsSkeleton, Long, Part, When } from "./parts";
@@ -8,6 +9,7 @@ import { updatesOf, type AppUpdates, type ListedApp } from "./says";
 const MODES = { auto: "Automatic", ask: "Ask first", off: "Off" };
 /** How an app gets its updates, and how the last check went. */
 export function Updates({ app, askFeed, onInstalled }: { app: ListedApp; askFeed: AppInfoProps["askFeed"]; onInstalled: () => void }) {
+  useMinute();
   const [read, setRead] = useState<AppUpdates | "failed">();
   const [doing, setDoing] = useState<"check" | "install">();
   const here = useRef(true);

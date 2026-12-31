@@ -9,6 +9,7 @@ import { ArrowDownRight01Icon, BubbleChatIcon, Delete02Icon, MinusSignIcon, More
 import { memo, useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { useAppName } from "../files/app-name";
 import { agoShort } from "../text/ago";
+import { useMinute } from "../text/use-minute";
 import { escapes } from "../input/keys";
 import { AgentDots, cx, Glass, IconButton, Item, keep, Line, Menu, PanelSize, Sub, Tip } from "../kit";
 import type { SignRow } from "../kit/sign-menu";
@@ -181,6 +182,7 @@ export const AskAlto = memo(function AskAlto({ assistant, placeholder, useOffers
 
 /** The chats about this file, the one that is here first, to go back to. Nothing with none. */
 function Chats({ assistant, up }: { assistant: Assistant; up: boolean }) {
+  useMinute();
   const name = useAssistant(assistant, (a) => nameOfChat(a.turns));
   const past = useAssistant(assistant, (a) => a.past);
   if (!name && !past.length) return null;

@@ -69,6 +69,8 @@ export interface Env extends SealingEnv {
   ALTO_ADMINS?: string;
   /** Who may connect a computer (agentbase.ts mayAddHost). */
   ALTO_HOST_OWNERS?: string;
+  /** Whose files' apps get env.alto.acceptWebSocket (app-runner.ts #attach): accounts' ids with spaces between, "*" for everyone. Unset: nobody's. */
+  ALTO_SOCKETS?: string;
   /** For whom the chat app they chose may read the agents on their computers (assistant-line.ts linesOn): accounts' ids, "*" for everyone. Unset: nobody. */
   ALTO_ASSISTANT_HOSTS?: string;
   /** For whom the assistant may work in the file in front (shell-entry.ts rolesRoute), the same way. */

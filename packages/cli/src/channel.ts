@@ -19,9 +19,9 @@
  *
  * Where the rows come from: the board, or the Alto session of the agent (BOARD_SESSION_LANES, session-lane.ts).
  *
- * Opt-in. Only `board agent --channels` loads it (channel-plugin/, `--plugin-dir`, with the development channels flag
- * while it isn't on Anthropic's allowlist) and sets BOARD_CHANNEL=on and BOARD_MONITOR=off, so the session hears the
- * board only through it. Without BOARD_CHANNEL=on it follows nothing: Claude Code drops channel messages of a server it
+ * Opt-in. The alto plugin declares it (plugin/hooks/channel.sh, which starts this only with INBOX_CHANNEL=on); `alto agent --channels` names it to
+ * Claude Code as a channel (agent.ts) and sets INBOX_CHANNEL=on and BOARD_MONITOR=off, so the session hears the
+ * board only through it. Without INBOX_CHANNEL=on it follows nothing: Claude Code drops channel messages of a server it
  * didn't register as a channel without a word, and the position would move past events nobody heard.
  */
 import { cmd } from "./edition.ts";
@@ -59,7 +59,7 @@ const protocolFor = (asked: unknown) => (typeof asked === "string" && /^\d{4}-\d
 
 /** What Claude Code tells the model about this server when it connects. */
 export const INSTRUCTIONS = [
-  'Your boards\' events arrive as <channel source="plugin:board-channel:board" board="…" type="…" task="…" next="…">text</channel>: a task handed to you, an answer or outcome on your task, your owner\'s words on a task or in their session, an ask of your owner. They are the board\'s events, the same a `${cmd("stream")}` prints, starting with what already waits on you. Act on each one; its next attribute is the command to run.',
+  'Your boards\' events arrive as <channel source="plugin:alto:inbox" board="…" type="…" task="…" next="…">text</channel>: a task handed to you, an answer or outcome on your task, your owner\'s words on a task or in their session, an ask of your owner. They are the board\'s events, the same a `${cmd("stream")}` prints, starting with what already waits on you. Act on each one; its next attribute is the command to run.',
   `To answer a message, call the reply tool with the event's task (a task's conversation) or its session (your owner's session thread), or run the board command its next names. This channel follows your boards for the whole session and keeps your place: never start a ${cmd("stream")} yourself.`,
   "A tool approval you wait on may also reach your owner on the Board, as an approval step on the task you work; their answer there answers it here. Nothing to do about it.",
   'Your owner\'s own words (owner="true": their messages, answers and approvals) come ahead of other events that wait with them: handle theirs first.',
@@ -236,22 +236,22 @@ export type ChannelServer = {
 };
 
 /**
- * The server, apart from stdio: `send` writes one JSON-RPC message to Claude Code. `env`: BOARD_CHANNEL=on to follow;
- * for measuring, BOARD_CHANNEL_LOG=<file> (one JSON line per push, reply and approval) and BOARD_CHANNEL_START_MS
+ * The server, apart from stdio: `send` writes one JSON-RPC message to Claude Code. `env`: INBOX_CHANNEL=on to follow;
+ * for measuring, INBOX_CHANNEL_LOG=<file> (one JSON line per push, reply and approval) and INBOX_CHANNEL_START_MS
  * (START_MS). `lanes`, `watchMs`, `startMs`: for tests.
  *
- * BOARD_CHANNEL_STATUS=<file> (board agent --channels sets it, AUI-474): it notes there when Claude Code started it and when
+ * INBOX_CHANNEL_STATUS=<file> (board agent --channels sets it, AUI-474): it notes there when Claude Code started it and when
  * it pushed its first message, then, DELIVERY_WAIT_MS later, whether that message reached the session's transcript. One
  * that didn't (Claude Code drops a channel not on its allowlist without a word): it stops following, and the plugin's
  * monitor says why and follows the board instead (channel-check.ts). `delivered`, `deliveryMs`: for tests.
  */
 export function channelServer(options: { version: string; send: (message: Out) => void; env?: NodeJS.ProcessEnv; lanes?: () => Lanes; watchMs?: number; retryMs?: number; startMs?: number; delivered?: () => boolean | undefined; deliveryMs?: number; transcript?: () => string | undefined; session?: Partial<SessionLaneOptions>; gate?: { pollMs: number; holdMaxMs: number } }): ChannelServer {
   const env = options.env ?? process.env;
-  const on = env.BOARD_CHANNEL === "on";
-  const statusFile = env.BOARD_CHANNEL_STATUS;
+  const on = env.INBOX_CHANNEL === "on";
+  const statusFile = env.INBOX_CHANNEL_STATUS;
   let pushedOnce = false;
   let deliveryCheck: ReturnType<typeof setTimeout> | undefined;
-  const logFile = env.BOARD_CHANNEL_LOG;
+  const logFile = env.INBOX_CHANNEL_LOG;
   const log = (entry: Out) => {
     if (!logFile) return;
     try {
@@ -343,7 +343,7 @@ export function channelServer(options: { version: string; send: (message: Out) =
         return result({
           protocolVersion: protocolFor(request.params?.protocolVersion),
           capabilities: { experimental: { "claude/channel": {}, "claude/channel/permission": {} }, tools: {} },
-          serverInfo: { name: "board-channel", version: options.version },
+          serverInfo: { name: "inbox", version: options.version },
           instructions: INSTRUCTIONS,
         });
       case "notifications/initialized":
@@ -351,7 +351,7 @@ export function channelServer(options: { version: string; send: (message: Out) =
         // before it without a word: the first lines wait well past that.
         log({ kind: "initialized" });
         noteStatus(statusFile, { initialized: Date.now() });
-        setTimeout(start, options.startMs ?? Number(env.BOARD_CHANNEL_START_MS ?? START_MS)).unref?.();
+        setTimeout(start, options.startMs ?? Number(env.INBOX_CHANNEL_START_MS ?? START_MS)).unref?.();
         return undefined;
       case "ping":
         return result({});
@@ -397,7 +397,7 @@ export function channelServer(options: { version: string; send: (message: Out) =
 const START_MS = 1500;
 
 export async function serveChannel(version: string): Promise<void> {
-  if (process.env.BOARD_CHANNEL !== "on") process.stderr.write(`${cmd("channel")}: BOARD_CHANNEL isn't on, so it follows nothing (${cmd("agent")} --channels sets it).\n`);
+  if (process.env.INBOX_CHANNEL !== "on" || (process.env.BOARD_AGENT ?? "") !== (process.env.ALTO_AGENT ?? "")) return void process.stderr.write(`${cmd("channel")}: INBOX_CHANNEL isn't on, so it follows nothing (${cmd("agent")} --channels sets it).\n`);
   const server = channelServer({ version, send: (message) => void process.stdout.write(`${JSON.stringify(message)}\n`) });
   const end = () => void server.stop().finally(() => process.exit(0));
   process.once("SIGTERM", end);

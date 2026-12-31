@@ -80,7 +80,7 @@ export const revsOfParts = (parts: Readonly<Record<string, string>>): Record<str
 /**
  * Of a thing's texts (`there`, by key), those a call would write over (`to`; null takes one away) unread. `revs`: the rev of each as the
  * call names it. The call has to bring them: what the page remembers of its own answers is no receipt. A text has to have all that the call
- * writes over: where that is a thing's place, its place.
+ * writes over: where that is a thing's place, its place. And its answer has the new rev of all that it changed, also of what it didn't name.
  */
 export function unreadParts(there: Readonly<Record<string, string>>, to: Readonly<Record<string, string | null>>, revs: unknown, what: (key: string) => string): Unread[] {
   const named = (typeof revs === "object" && revs ? revs : {}) as Record<string, unknown>;

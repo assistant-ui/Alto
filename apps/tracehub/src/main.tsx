@@ -12,6 +12,7 @@ import { shortDayTime } from "alto-ui/by-day";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { Notice } from "alto-ui/kit/notice";
+import { newFile } from "alto-ui/new-file";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -368,7 +369,7 @@ function Start({ problem }: { problem: string }) {
     <div className="mx-auto max-w-3xl px-gutter py-10 text-body">
       <h1 className="text-title"><AppName /></h1>
       <p className={`py-3 ${MUTED}`}>{problem}</p>
-      <Button variant="secondary" onClick={() => void alto.newLiveFile()}>
+      <Button variant="secondary" onClick={() => void newFile()}>
         New TraceHub host
       </Button>
     </div>

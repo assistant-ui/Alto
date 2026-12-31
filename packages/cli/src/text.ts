@@ -222,7 +222,7 @@ export const taskLine = (task: Task, doc: DocumentResponse, now = Date.now()): s
  * What `board tasks` lists, and the board MCP's `tasks` with it (mcp.ts: one rule, AUI-529). Each place's tasks in
  * order: In progress and Final review the caller's alone (`mine`, or on a shared board unless `everyone`), the Backlog
  * everyone's. And what is asked of the caller on others' tasks: a person's step whose `who` is them, open (one under way
- * is no longer theirs: an approval given is the host's to send, as the board's Needs input has it, derive.ts needsOf),
+ * is no longer theirs: an approval given is the host's to send, as the page's Needs you has it),
  * and up by the board's turn (its `up`: not waiting on an open step).
  */
 export function tasksOf(doc: Pick<DocumentResponse, "viewer" | "board" | "tasks" | "turns">, options: { everyone?: boolean; mine?: boolean }) {

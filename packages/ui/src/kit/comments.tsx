@@ -2,6 +2,7 @@
 import { ArrowUp02Icon, Cancel01Icon, Delete02Icon, MoreHorizontalIcon, PencilEdit02Icon, SmileIcon, SparklesIcon, Tick02Icon, UndoIcon, UserIcon } from "@hugeicons/core-free-icons";
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { agoShort } from "../text/ago";
+import { useMinute } from "../text/use-minute";
 import { REACTIONS } from "../files/file-rules";
 import { commitFirst, composing, escapes } from "../input/keys";
 import { Avatar } from "./avatar";
@@ -32,12 +33,15 @@ export const commentAuthor = ({ by, mine, agent }: Pick<ThreadComment, "by" | "m
 /** The face of who wrote it. */
 export const CommentFace = ({ by, agent, size = 24 }: Pick<ThreadComment, "by" | "agent"> & { size?: number }) => <Avatar name={by.name} image={by.image} icon={agent ? SparklesIcon : by.name || by.image ? undefined : UserIcon} size={size} />;
 /** When it was written, and whether it was changed since. */
-export const CommentTime = ({ at, edited }: Pick<ThreadComment, "at" | "edited">) => (
-  <time dateTime={new Date(at).toISOString()} title={WHEN.format(at)}>
-    {agoShort(at)}
-    {edited && " · edited"}
-  </time>
-);
+export const CommentTime = ({ at, edited }: Pick<ThreadComment, "at" | "edited">) => {
+  useMinute();
+  return (
+    <time dateTime={new Date(at).toISOString()} title={WHEN.format(at)}>
+      {agoShort(at)}
+      {edited && " · edited"}
+    </time>
+  );
+};
 
 /** Enter sends it, Shift Enter starts a line, Escape gives up, and it grows with its lines. `was`: the words it starts with. `most`: how many characters a comment has at most: one with more waits (TooLong). `readOnly`: for a person who may not send now, whose words stay. `focus`: it starts with the keyboard, and gives it back as it goes. `refocus`: to what, where what had it is gone (useGiveBack). `keep`: a name its words are kept under until they are sent, cleared or given up, for when it is drawn again on this page. */
 export function CommentField({ label, was = "", focus, most, readOnly, refocus, keep, onSend, onCancel }: { label: string; was?: string; focus?: boolean; most?: number; readOnly?: boolean; refocus?: () => HTMLElement | null; keep?: string; onSend: (text: string) => void; onCancel?: () => void }) {

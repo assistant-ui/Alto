@@ -105,10 +105,13 @@ import { Float, menuKey, SignRows } from "alto-ui/kit/sign-menu";
 import { isDark, setDark, useDark } from "alto-ui/kit/theme";
 import { useCanWrite } from "alto-ui/live";
 import { useMarquee } from "alto-ui/marquee";
+import { keepScroll } from "alto-ui/places";
+import { newFile } from "alto-ui/new-file";
 import { saveName } from "alto-ui/save-name";
 import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
 import { useTemplateAsked } from "alto-ui/templates";
+import { useMinute } from "alto-ui/use-minute";
 import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useSyncExternalStore } from "react";
 import { useStatewire, type Statewire } from "statewire";
 import { useFirstContent } from "../../shared/first-content";
@@ -485,7 +488,7 @@ function LinkForm({ href, pages, onSet }: { href?: string; pages: Listed[]; onSe
   return (
     <>
       <form className="field link-field" aria-label="Link" onSubmit={set}>
-        <input aria-label="Address" placeholder="Paste a link, or find a page" autoFocus autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+        <input aria-label="Address" placeholder="Paste a link, or find a page" autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
         <IconButton type="submit" icon={ArrowUp02Icon} label={href ? "Change link" : "Add link"} className="send" disabled={!link || link === href} />
       </form>
       {found.length > 0 && (
@@ -1773,6 +1776,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     held.current?.editable(canEdit);
     held.current?.set(blocks);
   });
+  useLayoutEffect(() => (editor && !coding ? keepScroll(file, root.current!.closest(".page")!) : undefined), [!editor, coding]);
   const comesBack = !!editor && canEdit;
   useLayoutEffect(() => {
     if (!comesBack) return;
@@ -2399,7 +2403,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           >
             {/* A page of the person's own, in its own tab: blank (Alto makes it, as its New does), from a template, or from a file. */}
             <Sub icon={Add01Icon} label="New page" width={188}>
-              <Item icon={File01Icon} onSelect={() => void alto.newLiveFile().catch((e: unknown) => say(errorText(e), true))}>
+              <Item icon={File01Icon} onSelect={() => void newFile().catch((e: unknown) => say(errorText(e), true))}>
                 Blank page
               </Item>
               <Item icon={LayoutTemplateIcon} onSelect={() => setTemplates("new")}>
@@ -2426,7 +2430,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
               <Item icon={FileAddIcon} onSelect={() => onMake({ parent: file })}>
                 Add subpage
               </Item>
-              <Item icon={Add01Icon} onSelect={() => void alto.newLiveFile().catch((e: unknown) => say(errorText(e), true))}>
+              <Item icon={Add01Icon} onSelect={() => void newFile().catch((e: unknown) => say(errorText(e), true))}>
                 New page
               </Item>
             </Sub>
@@ -2565,7 +2569,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
 
       <Float show={marking}>
         {() => (
-        <div ref={sized} className="pill floats marks" role="toolbar" aria-label={whole ? "Selected blocks" : "Selected text"} style={over(box!, 32)} onKeyDown={(e) => e.key === "Escape" && e.currentTarget.contains(e.target as Node) && root.current?.focus({ preventScroll: true })}>
+        <div ref={sized} className="pill floats marks" role="toolbar" aria-label={whole ? "Selected blocks" : "Selected text"} style={over(box!, 32)} onKeyDown={(e) => e.key === "Escape" && e.currentTarget.contains(e.target as Node) && editor?.back()}>
           <button type="button" className="tb" onMouseDown={keep} onClick={askAbout}>
             <Icon name={AltoLogo} />
             <span>Ask AI</span>
@@ -2604,7 +2608,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
                   />
                 )}
               </Pop>
-              <Pop label="Link" side="bottom" onOpenChange={(open) => (setBusy(open), open && listed.reload())} trigger={<IconButton icon={Link02Icon} label="Link" shortcut={whole ? undefined : "mod+k"} on={!!chosen!.href} data-link />}>
+              <Pop label="Link" side="bottom" focus="auto" onOpenChange={(open) => (setBusy(open), open && listed.reload())} trigger={<IconButton icon={Link02Icon} label="Link" shortcut={whole ? undefined : "mod+k"} on={!!chosen!.href} data-link />}>
                 {(close) => <LinkForm href={chosen!.href} pages={(listed.pages ?? []).filter((p) => p.file.actor !== file)} onSet={(href) => (close(), editor!.link(href))} />}
               </Pop>
               {chosen!.href && <IconButton icon={Unlink02Icon} label="Remove link" onClick={() => editor!.link(undefined)} />}
@@ -2716,7 +2720,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           actions={
             <>
               <IconButton icon={FileAddIcon} label="Add subpage" onClick={() => onMake({ parent: file })} />
-              <IconButton icon={Add01Icon} label="New page" onClick={() => void alto.newLiveFile().catch((e: unknown) => say(errorText(e), true))} />
+              <IconButton icon={Add01Icon} label="New page" onClick={() => void newFile().catch((e: unknown) => say(errorText(e), true))} />
             </>
           }
           onClose={() => setLeft(undefined)}
@@ -3041,6 +3045,7 @@ export function TemplatePage({ template, onSettled }: { template: Template; onSe
  * covered: on a narrow window the line says "Offline copy", and its More shows the rest. `onAgain`: asks the file again.
  */
 export function KeptPage({ file, copy, onAgain, onSettled }: { file: string; copy: Copy<State>; onAgain: () => void; onSettled: () => void }) {
+  useMinute();
   const editor = useRef<Editor>(undefined);
   useEffect(onSettled, [onSettled]);
   const [whole, setWhole] = useState(false);

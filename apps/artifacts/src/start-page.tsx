@@ -10,6 +10,7 @@ import { onPageBack } from "alto-ui/on-page-away";
 import { radioKeys } from "alto-ui/keys";
 import { Dialog, Icon, IconButton, Item, Menu, Segments, Sidebar, SidebarItem, SidebarSection, Sub, Toasts, type Toast } from "alto-ui/kit";
 import { Panels, usePanels } from "alto-ui/kit/panels";
+import { useMinute } from "alto-ui/use-minute";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Artifact } from "../backend/src/host";
 import { cleanTitle, KINDS, titleProblem, type Kind } from "../shared/kinds";
@@ -42,6 +43,7 @@ type Looking = { tab: Tab; view: View; query: string; folder?: string };
 
 /** The artifacts, or one folder's: a name, a search and Create, the kinds, then each as a picture of itself or as a row. */
 function Gallery({ artifacts, looking, look, onOpen, create, menu }: { artifacts: Listed[]; looking: Looking; look: (next: Partial<Looking>) => void; onOpen: (artifact: Listed) => void; create: ReactNode; menu: (artifact: Listed) => ReactNode }) {
+  useMinute();
   const { tab, view, query, folder } = looking;
   const inFolder = folder === undefined ? artifacts : artifacts.filter((a) => a.file.folder === folder);
   const named = findByName(inFolder, query, nameOf);

@@ -4,7 +4,7 @@ import { startWork } from "../../shell/tabs/work";
 import { askHost, hostSource } from "../bundles/bytes";
 import { BUNDLE_MAX_BYTES } from "../../../../../packages/app-bundle/src/swbn/updates";
 import { bundleUrl } from "../../../../../packages/protocol/src/bundle-url";
-import { CloudError, cloudJson, cloudAnswer } from "../../platform/cloud/request";
+import { CloudError, cloudJson } from "../../platform/cloud/request";
 import { deviceStore } from "../../platform/storage/device-store";
 
 /** The builds the cloud was seen to hold, kept on this device so that no open asks again: the last ones. It says when it has lost one (forgetUploaded). */
@@ -41,6 +41,8 @@ export interface LazyBundle {
  */
 async function uploadBig(base: string, url: string, hash: string): Promise<boolean> {
   const probe = await askHost(url, { headers: { range: "bytes=0-0" }, credentials: "omit" });
+  // A host that ignores Range is already sending the whole bundle.
+  void probe.body?.cancel().catch(() => {});
   const size = Number(/\/(\d+)$/.exec(probe.headers.get("content-range") ?? "")?.[1]);
   if (!(size > BUNDLE_MAX_BYTES)) return false;
   const source = hostSource(url);
@@ -97,7 +99,7 @@ export async function ensureUploaded(did: string, bundle: ArrayBuffer | LazyBund
           await cloudJson(base, { method: "POST", body, headers: { "content-type": "application/octet-stream" } });
         }
       } catch (e) {
-        if (e instanceof CloudError && e.final) refusedUploads.set(key, { said: e, at: Date.now() });
+        if (e instanceof CloudError && e.answered === "for-all") refusedUploads.set(key, { said: e, at: Date.now() });
         // A build sent twice is there once, and whatever waits for it wasn't sent: with its answer lost, nothing may be done all the same.
         throw e instanceof CloudError && e.lost ? new CloudError(e.code, "The Alto cloud didn't answer. Try again.") : e;
       }
@@ -114,7 +116,7 @@ export async function ensureUploaded(did: string, bundle: ArrayBuffer | LazyBund
 
 /** A bundle the cloud stores, by hash; checked against the hash before it is used. */
 export async function fetchCloudBundle(did: string, hash: string): Promise<ArrayBuffer> {
-  const res = await fetch(bundleUrl(did, hash), { credentials: "omit" });
+  const res = await askHost(bundleUrl(did, hash), { credentials: "omit" });
   if (!res.ok) throw new CloudError("not-found", "The Alto cloud has no build with that hash.");
   const bytes = await res.arrayBuffer();
   if ((await bundleHash(bytes)) !== hash) throw new CloudError("bad-hash", "The bundle does not match its hash.");
@@ -137,10 +139,13 @@ export async function latestCloudBundle(did: string): Promise<{ version: string;
   return latestCloudBundleOrThrow(did).catch(() => undefined);
 }
 
-/** latestCloudBundle, but a cloud that couldn't answer throws: undefined only when it holds no build of `did` (404). */
+/** latestCloudBundle, but a cloud that couldn't answer throws: undefined only when it holds no build of `did` to name, or this Alto has no cloud. */
 export async function latestCloudBundleOrThrow(did: string): Promise<{ version: string; build?: number; hash: string; did?: string } | undefined> {
-  const res = await fetch(`/api/cloud/bundles/${encodeURIComponent(did)}/latest`, { credentials: "same-origin", cache: "no-store" });
-  if (res.status === 404) return undefined;
-  const latest = await cloudAnswer<{ version: string; build?: number; hash?: string; did?: string }>(res, false);
-  return latest.hash ? { ...latest, hash: latest.hash } : undefined;
+  try {
+    const latest = await cloudJson<{ version: string; build?: number; hash?: string; did?: string }>(`/bundles/${encodeURIComponent(did)}/latest`);
+    return latest.hash ? { ...latest, hash: latest.hash } : undefined;
+  } catch (e) {
+    if (e instanceof CloudError && (e.code === "not-found" || e.code === "no-cloud")) return undefined;
+    throw e;
+  }
 }

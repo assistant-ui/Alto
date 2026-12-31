@@ -19,6 +19,9 @@ interface CfServerSocket {
   addEventListener(type: "close", fn: (ev?: unknown) => void): void;
 }
 
+/** env.alto.acceptWebSocket, where the host has it: the runtime then counts each message's computing for itself. */
+export type AcceptSocket = (ws: CfServerSocket, handlers: { message(data: unknown): void; close(code: number, reason: string): void }) => void;
+
 /**
  * Before the attach's first frame where the page sent it with the dial (statewire-socket.ts firstWithDial): Statewire gets
  * it as the socket is accepted, by the same way as one that comes on the socket, so who may attach is checked before
@@ -31,7 +34,7 @@ const FIRST_MOST = 2684;
 /**
  * A Statewire handler's answer as a LiveWorker gives it: an attach over a WebSocket completed, any other as it came.
  */
-export function withSocket(res: Response, request?: Request): Response {
+export function withSocket(res: Response, request?: Request, accept?: AcceptSocket): Response {
   const up = upgradeOf(res);
   if (!up) return res;
   const Pair = (globalThis as unknown as { WebSocketPair?: new () => Record<0 | 1, CfServerSocket> }).WebSocketPair;
@@ -41,7 +44,6 @@ export function withSocket(res: Response, request?: Request): Response {
   const pair = new Pair();
   const client = pair[0];
   const server = pair[1];
-  server.accept();
   let onMessage: ((ev: { data: unknown }) => void) | null = null;
   let onClose: ((ev?: unknown) => void) | null = null;
   // The attach's first frame, where the page sent it with the dial: it is taken now, and not again when it comes on the socket.
@@ -54,12 +56,17 @@ export function withSocket(res: Response, request?: Request): Response {
   } catch {
     // Not read: it comes on the socket. So too a page's try of the length alone, which is no frame (statewire-socket.ts untilSocket).
   }
-  server.addEventListener("message", (ev) => {
-    const again = early !== undefined && ev.data === early;
+  const message = (data: unknown) => {
+    const again = early !== undefined && data === early;
     early = undefined;
-    if (!again) onMessage?.({ data: ev.data });
-  });
-  server.addEventListener("close", (ev) => onClose?.(ev));
+    if (!again) onMessage?.({ data });
+  };
+  if (accept) accept(server, { message, close: (code, reason) => onClose?.({ code, reason }) });
+  else {
+    server.accept();
+    server.addEventListener("message", (ev) => message(ev.data));
+    server.addEventListener("close", (ev) => onClose?.(ev));
+  }
   up.attach({
     send: (data) => server.send(data),
     // By this Statewire lets a page go that is far behind.

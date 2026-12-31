@@ -2,7 +2,7 @@
 import { Menu, MenuItem, MenuSeparator, MenuSub } from "../../components/menu";
 import { AgentDots } from "../../agents/sessions/agent-dots";
 import { appsOn } from "../../../../cloud/agents/sessions/protocol";
-import { useSetUpWords } from "../../platform/desktop/mac-app";
+import { setUpWords } from "../../platform/desktop/mac-app";
 import { addToSession, removeFromSession, startWithFile, type FileAgents, type TabFile } from "../../agents/sessions/file-agents";
 import { NotConfirmed } from "../../account/identity/device-key";
 import type { AppSummary } from "../../apps/records/model";
@@ -36,7 +36,7 @@ const startOn = async (file: TabFile, h: { id: string; name: string }, name: str
  */
 function AgentItems({ file, agents, name }: { file: TabFile; agents: FileAgents; name: string }) {
   const { attached, others, hosts, offline } = agents;
-  const setUp = useSetUpWords(agents.mayAdd);
+  const setUp = setUpWords(agents.mayAdd);
   return (
     <>
       <MenuSub label="Add agent" icon="robot-01">

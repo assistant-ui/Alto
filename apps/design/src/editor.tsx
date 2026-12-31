@@ -7,6 +7,7 @@ import type { HerePerson } from "alto-ui/here";
 import { Confirm, CreateTiles, Dialog, FileInput, IconButton, Item, Line, Menu, Sub, useNarrow } from "alto-ui/kit";
 import { Code } from "alto-ui/kit/code";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { Viewport } from "../../shared/viewport";
 import type { PageEdit } from "../backend/src/store";
 import type { State } from "../backend/src/host";
@@ -16,7 +17,7 @@ import { LayerList, type LibrarySection } from "./layers";
 import { useDrawing } from "./drawing";
 import { Inspector } from "./inspector";
 import { Library } from "./library";
-import { apply, artboard, container, duplicate, layers, locate, make, type Layer, type Op } from "../shared/model";
+import { apply, artboard, container, drawnAs, duplicate, hasText, layers, locate, make, type Layer, type Op } from "../shared/model";
 import { importedBoard } from "../shared/paper-layout";
 import { Import } from "./import";
 import { exportJsx, fontRules } from "../shared/output";
@@ -41,6 +42,8 @@ const items = [
 
 type Props = {
   children: ReactNode;
+  /** What stands in the bar before the app's own buttons. */
+  earlier?: ReactNode;
   choose: (id: string) => void; manage: (target: string, op: PageEdit) => Promise<boolean>; backup: () => void;
   importPages: (file: File) => Promise<boolean>;
   views: Map<string, Viewport>;
@@ -64,12 +67,14 @@ const shapes = [
   { name: "Line", icon: MinusSignIcon, width: "100%", height: 1, borderRadius: 0 },
 ];
 
-export function Editor({ importPages, views, pageScroll, layersOpen, showLayers, choose, manage, backup, worker, state, selectedIds, select, canEdit, me, people, edit, run, children }: Props) {
+export function Editor({ importPages, views, pageScroll, layersOpen, showLayers, choose, manage, backup, worker, state, selectedIds, select, canEdit, me, people, edit, run, children, earlier }: Props) {
   useDrawing(state);
   const { doc } = state;
   const narrow = useNarrow();
   const [width, resize] = useState(innerWidth);
   const [right, showRight] = useState(false);
+  /** How often the inspector was asked for its Design tab. */
+  const [asked, askDesign] = useState(0);
   const [leftWidth, setLeft] = useState(264);
   const [rightWidth, setRight] = useState(296);
   const [hand, pan] = useState(false);
@@ -80,7 +85,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   const picked = useRef<string>(undefined);
   /** Tab was the last key, with no press of the pointer since: Enter is for the button it led to. Once pressed, that button, which Enter presses again. */
   const tabbed = useRef<unknown>(false);
-  /** The selected layer as a key was typed in a field, and when. Where somebody deletes that layer, its field goes too: what is typed on isn't read as shortcuts. */
+  /** The selected layer as a key was typed in a field, and when. Where somebody deletes that layer, its field goes too: what is typed on isn't read as shortcuts. Nor is it after a double press that led to no field. */
   const typed = useRef<{ layer: string; at: number }>(undefined);
   // An edit answered on another page selects nothing there.
   useEffect(() => () => void (picked.current = undefined), []);
@@ -113,6 +118,26 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   function inspect(on: boolean) {
     showRight(on);
     if (on && !split) showLayers(false);
+  }
+  /** Answers whether there is a field for it. */
+  function toText() {
+    const field = document.querySelector<HTMLTextAreaElement>(".panel textarea");
+    field?.focus();
+    field?.select();
+    return !!field;
+  }
+  /** A layer pressed twice: what is typed next is its text, not shortcuts that add layers. */
+  function openText() {
+    flushSync(() => inspect(true));
+    const words = !!selected && hasText(doc, selected) && drawnAs(doc, selected).kind !== "image";
+    if (words && toText()) return;
+    if (words) {
+      flushSync(() => askDesign((n) => n + 1));
+      if (toText()) return;
+      // Its text is shared data, or somebody locked it.
+      document.querySelector<HTMLElement>(".panel:not(.is-left)")?.focus({ preventScroll: true });
+    }
+    typed.current = { layer: "pressed twice", at: performance.now() };
   }
   function toggleLayers() {
     if (!split) showRight(false);
@@ -234,9 +259,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   useEffect(() => {
     if (!selected || focusText.current !== selected.id || !properties) return;
     focusText.current = undefined;
-    const field = document.querySelector<HTMLTextAreaElement>(".panel textarea");
-    field?.focus();
-    field?.select();
+    toText();
   }, [selected?.id, properties]);
   useEffect(() => {
     const change = () => resize(innerWidth);
@@ -283,7 +306,8 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
         const pressed = tabbed.current && (event.target as Element).matches('button:not(.design-row[aria-pressed="true"])');
         if (event.key === "Enter" && selected && !pressed) return inspect(true);
         if (canEdit && !lock) {
-          if (k === "t") return insertItem(1);
+          // The key itself isn't typed in the field that takes the focus.
+          if (k === "t") { event.preventDefault(); return insertItem(1); }
           if (k === "f") return insertItem(0);
           if (k === "r") return shape(0);
           if (k === "o") return shape(1);
@@ -332,7 +356,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
         <CreateTiles label="New artboard" tiles={sizes.map((s) => ({ label: s.name, icon: s.icon, color: s.color, sketch: s.sketch, onClick: () => create(s) }))} />
         <button type="button" className="muted-btn" onClick={() => open({ kind: "jsx" })}>Insert JSX</button>
       </>}
-    </div> : <Canvas {...{ state, views, people, selected, edit, focus }} canEdit={canEdit} extra={ids.slice(1)} hand={hand || space} left={leftRoom} right={rightRoom} select={press} inspect={() => inspect(true)} />}
+    </div> : <Canvas {...{ state, views, people, selected, edit, focus }} canEdit={canEdit} extra={ids.slice(1)} hand={hand || space} left={leftRoom} right={rightRoom} select={press} inspect={openText} />}
     <FileBar open={{ file: worker.id, people, canEdit, run, items: () => <Item icon={Download01Icon} onSelect={backup}>Download design</Item> }}
       left={<>
         {canEdit && (board || undo || redo) && <div className="pill design-history">
@@ -344,11 +368,11 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
           {canEdit && insert}
         </div>
       </>}
-      right={board && <div className="pill">
+      right={<>{earlier}{board && <div className="pill">
         {selected && <IconButton icon={SidebarRightIcon} label="Properties" shortcut="mod+i" on={properties} onClick={() => inspect(!properties)} />}
         <IconButton icon={PlayIcon} label="Preview" onClick={() => open({ kind: "preview" })} />
         <IconButton icon={SourceCodeIcon} label="Export code" onClick={() => open({ kind: "code" })} />
-      </div>} />
+      </div>}</>} />
     {board && <div className="pill design-tools" role="toolbar" aria-label="Canvas tools">
       <IconButton label="Select layers" icon={Cursor01Icon} on={!hand && !space} shortcut="V" onClick={() => pan(false)} />
       <IconButton label="Pan canvas" icon={HandIcon} on={hand || space} shortcut="H" onClick={() => pan(!hand)} />
@@ -363,7 +387,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     </div>}
     {left && <LayerList pageScroll={pageScroll} pages={state.pages} page={state.page} manage={canEdit ? manage : undefined}
       choose={(id) => { if (narrow) showLayers(false); choose(id); }} doc={doc} chosen={ids} width={leftRoom ? leftRoom - 16 : 264} size={setLeft} pick={reveal} edit={canEdit ? edit : undefined} close={() => showLayers(false)} library={library} insert={(node) => void add([node])} />}
-    {properties && selected && <Inspector node={selected} doc={doc} edit={edit} editTo={editTo} select={reveal}
+    {properties && selected && <Inspector asked={asked} node={selected} doc={doc} edit={edit} editTo={editTo} select={reveal}
       selected={chosen} canEdit={canEdit} lock={lock} width={rightRoom ? rightRoom - 16 : 296} size={setRight}
       group={() => void group()} ungroup={() => void ungroup()} picture={() => chooseImage(selected)}
       savePng={() => void run(png)} code={() => open({ kind: "code" })} close={() => inspect(false)} duplicate={copy} remove={askRemove} library={library} />}

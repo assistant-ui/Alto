@@ -259,6 +259,10 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     res = new Response(null, { status: 302, headers: { Location: DISCORD_INVITE, "Cache-Control": "no-store" } });
   } else if (movedDoc(pathname)) {
     res = new Response(null, { status: 301, headers: { Location: `${movedDoc(pathname)}${requestUrl.search}`, "Cache-Control": "public, max-age=3600" } });
+  } else if (pathname === "/linux") {
+    // curl -fsSL https://alto-os.com/linux | sh: Alto Agent Host's installer, as its release has it (packages/cli/scripts/site.mjs packHost). In a browser, its text to read.
+    const file = await env.ASSETS.fetch(new Request(new URL("/alto-agent-host.sh", request.url), { method: request.method === "HEAD" ? "HEAD" : "GET" }));
+    res = file.ok ? new Response(file.body, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache" } }) : new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
   } else if (pathname === "/llms.txt") {
     // For agents: what Alto is, how to start, and the docs as Markdown (the landing page's build makes it with the docs).
     res = await env.ASSETS.fetch(new Request(new URL(`${EXPLORE}llms.txt`, request.url)));
