@@ -71,8 +71,7 @@ export type Task = {
   key: string;
   title: string;
   description: string;
-  project?: string;
-  /** Its own category: a lane's id, or `other`; missing: its project's. */
+  /** Its category: a lane's id, or `other`; missing: Other. */
   category?: string;
   phase: Phase;
   ending?: { kind: string; reason?: string; at: Time; by: By; review?: ReviewStep[] };
@@ -93,7 +92,6 @@ export type BoardDocument = {
   board: Board | null;
   members: Member[];
   agents: Agent[];
-  projects: { id: string; name: string; parent?: string; /** Its lane; missing: its parent's. */ lane?: string }[];
   settings: Settings;
   tasks: Task[];
 };
@@ -125,8 +123,8 @@ export type BoardEvent = { seq: number; member: MemberId; agent?: AgentId; type:
 /** A task's Bosun state (GET bosun/states): each condition holding now, with its incident once alerted. */
 export type BosunCondition = { kind: string; case?: string; task: string; subject: string; reason: string; since: string; incident?: { id: string; kind: string; pings: number; openedAt: string; lastAlertAt?: string } };
 export type BosunState = { task: string; accounted: boolean; conditions: BosunCondition[] };
-/** A task as `GET tasks` lists every one (`board tasks --all`): `project` its path, `category` its own category's id, `completedAt` its ending's time once Completed. */
-export type TaskRow = { key: string; title: string; phase: Phase; ending?: { kind: string; reason?: string; of?: string }; project?: string; category?: string; createdAt: Time; updatedAt: Time; completedAt?: Time };
+/** A task as `GET tasks` lists every one (`board tasks --all`): `category` its category's id, `completedAt` its ending's time once Completed. */
+export type TaskRow = { key: string; title: string; phase: Phase; ending?: { kind: string; reason?: string; of?: string }; category?: string; createdAt: Time; updatedAt: Time; completedAt?: Time };
 export type Presence = { members: Record<MemberId, { here: boolean; agents: Record<AgentId, "connected" | "working" | "waiting">; hearing?: Record<AgentId, boolean> }> };
 export type Refusal = { code: string; status: number; message: string; data?: Record<string, unknown> };
 export type CommandResult<T = unknown> = { value: T; undoToken?: string };

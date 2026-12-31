@@ -19,7 +19,10 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
   settings allow `alto@alto` as a channel starts it without a confirmation. `INBOX_CHANNEL=on` turns it on for a run
   (it was `BOARD_CHANNEL`).
 - A named agent whose environment has its name in `ALTO_AGENT` and `BOARD_AGENT` follows the boards through this CLI.
-- `alto inbox session start`, `say`, `rename`, `doc`, `attach`, `detach`, `wrap`, `reopen` and `end` are tools of your
+- `alto inbox project`, and `alto inbox workspace export`, `import`, `compare` and `moved`, are gone, as projects and a
+  workspace's move to another host are gone from Inbox. A task moved to another inbox keeps its category.
+- A session is open or ended: `alto inbox session wrap` and the time box (`--minutes`) are gone.
+- `alto inbox session start`, `say`, `rename`, `doc`, `attach`, `detach`, `reopen` and `end` are tools of your
   workspace, as the board's commands are: `--help` on each says what it takes. The notes are written with
   `--text-file <path|->` or `--text` (they were `--set-file` and `--set`), and `rename` names a session with
   `--session` alone. They no longer ask any board, so one that is down doesn't stop them.

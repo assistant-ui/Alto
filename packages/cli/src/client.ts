@@ -259,27 +259,6 @@ export class BoardClient {
     return true;
   }
 
-  /**
-   * A workspace that moved (its 409 `moved`, `data.movedTo`): where this client goes instead, or undefined to stay
-   * refused. A board never moves this way; the workspace's and Triage's clients follow it (workspace-move.ts).
-   */
-  protected followMove(_to: { url?: string; actor?: string }): BoardEntry | undefined {
-    return undefined;
-  }
-  /** The refusal's new place, when it says this moved and this client follows it there. */
-  #moved(refused: Refused): boolean {
-    if (refused.code !== "moved" || refused.status !== 409) return false;
-    const to = refused.data?.movedTo as { url?: string; actor?: string } | undefined;
-    const next = to && typeof to === "object" ? this.followMove(to) : undefined;
-    if (!next || next.url === this.entry.url) return false;
-    this.entry = next;
-    return true;
-  }
-  /** Sent again after a refusal: as the sign-in's sub-agent (learnSignIn), or to where the workspace moved. */
-  protected again(refused: Refused): boolean {
-    return this.learnSignIn(refused) || this.#moved(refused);
-  }
-
   /** Headers of this client's own on every request: the workspace's and Triage's clients add agentSays. */
   protected says(): Record<string, string> {
     return {};
@@ -326,23 +305,12 @@ export class BoardClient {
     // A JSON-RPC answer (an MCP error) is the caller's to read.
     if (!parsed || typeof parsed !== "object" || parsed.jsonrpc !== undefined || typeof parsed.code !== "string") return new Response(text, { status: response.status, headers: response.headers });
     const refused = refusedOf(response.status, parsed, text);
-    if (!retried && this.again(refused)) return this.mcp(body, headers, signal, true);
+    if (!retried && this.learnSignIn(refused)) return this.mcp(body, headers, signal, true);
     throw refused;
   }
 
   private url(path: string) {
     return `${this.entry.url.replace(/\/$/, "")}/api/${this.area}/${path}`;
-  }
-
-  /** One request as it is, bytes in or out (a workspace's move, workspace-move.ts), signed in as every other; a 401 once more. */
-  protected async raw(method: string, path: string, body?: Uint8Array, type?: string, retried = false): Promise<Response> {
-    const response = await this.fetcher(this.url(path), { method, headers: await this.headers(type ? { "content-type": type } : {}), ...(body && { body: body as Uint8Array<ArrayBuffer> }) });
-    if (response.status === 401 && !retried && this.entry.dev === undefined) {
-      await response.body?.cancel().catch(() => {});
-      forgetToken(this.entry);
-      return this.raw(method, path, body, type, true);
-    }
-    return response;
   }
 
   /** Waits between the tries of a write whose outcome is unknown (tests set none). */
@@ -404,7 +372,7 @@ export class BoardClient {
     if (!response.ok) {
       const refused = refusedOf(response.status, parsed, text);
       // Once: as the sign-in's sub-agent, or at the workspace's new place (a write keeps its Idempotency-Key).
-      if (!retried && this.again(refused)) return this.request(method, path, body, true, key, signal);
+      if (!retried && this.learnSignIn(refused)) return this.request(method, path, body, true, key, signal);
       throw refused;
     }
     return parsed as T;
@@ -683,7 +651,7 @@ export class BoardClient {
       } catch {}
       const refused = new Refused({ code: refusal?.code ?? refusal?.error ?? `http_${response.status}`, status: response.status, message: refusal?.message ?? `The events lane answered ${response.status}.`, ...(refusal?.data && { data: refusal.data }) }, typeof refusal?.code !== "string");
       // Once: as the sign-in's sub-agent, or the moved workspace's lane at its new place (its seqs are the same there).
-      if (!retried && this.again(refused)) return this.#follow(from, handlers, signal, open, copy, true);
+      if (!retried && this.learnSignIn(refused)) return this.#follow(from, handlers, signal, open, copy, true);
       throw refused;
     }
     const decoder = new TextDecoder();

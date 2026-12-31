@@ -17,11 +17,9 @@ import { cmd } from "./edition.ts";
 import { join } from "node:path";
 import { Usage } from "./args.ts";
 import { BoardClient, Refused, agentSays, type Identity } from "./client.ts";
-import { boards, configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
+import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import type { MessageMode } from "./protocol.ts";
 import { when } from "./when.ts";
-import { printable } from "./remote.ts";
-import { shellWord } from "./shell.ts";
 import { UNVERIFIED_ASK, modeAsk, word, type Check } from "./text.ts";
 import { forAnother, isSessionEvent, sessionBrief, type SessionLaneEvent } from "./session.ts";
 
@@ -39,52 +37,12 @@ type TriageInfo = { kind: string; protocol: string; head: number; unplaced: numb
 
 const TRIAGE_SOURCES = ["typed", "phone", "pebble", "voice", "slack", "board", "cli"] as const;
 
-/** Whether this machine knows `url`'s host: it signed in there (hosts.json), or a board attached here is on it. */
-function knownHost(url: string): boolean {
-  let origin: string;
-  try {
-    origin = new URL(url).origin;
-  } catch {
-    return false;
-  }
-  const origins = (list: string[]) => list.some((u) => { try { return new URL(u).origin === origin; } catch { return false; } });
-  const hosts = Object.keys(readJson<Record<string, unknown>>(join(configDir(), "hosts.json"), {}));
-  const attached = Object.values(boards()).map((b) => b.url);
-  return origins(hosts) || origins(attached);
-}
-
-/**
- * The workspace attached here moved to another host (AUI-1092: its 409 `moved` names the new URL): inbox.json names the
- * new one from now on, and the client goes there. Its lane's seqs are the same there, so `board stream`'s positions
- * hold. A workspace this machine doesn't have attached (one read by its URL) isn't followed.
- */
-export function followPersonal(entry: BoardEntry, to: { url?: string }): BoardEntry | undefined {
-  const kept = personalTriage();
-  if (!to.url || !/^https?:\/\//.test(to.url) || !kept || kept.url.replace(/\/+$/, "") !== entry.url.replace(/\/+$/, "")) return undefined;
-  const url = to.url.replace(/\/+$/, "");
-  // Only to a host this machine knows already (review 2084): one it has signed in to, or one of its attached boards'.
-  // Anywhere else is the person's to choose: said, and not followed.
-  if (!knownHost(url)) {
-    process.stderr.write(`${printable(`Your workspace says it moved to ${url}, a host this machine doesn't know: not followed. If you moved it there, attach it: ${cmd("workspace")} attach ${shellWord(url)}`)}\n`);
-    return undefined;
-  }
-  // A workspace on this machine (a dev server's) keeps the person it signs in as; any other signs in as a host's does.
-  const local = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(url) && !url.includes("/api/cloud/cli/");
-  const next: BoardEntry = { url, name: kept.name, ...(local && kept.dev !== undefined && { dev: kept.dev }) };
-  savePersonalTriage(next);
-  process.stderr.write(`${printable(`Your workspace moved to ${next.url}: attached there now.`)}\n`);
-  return next;
-}
-
 /** Triage over HTTP: the same requests, sign-in and retries as a board's, under `/api/triage/`. */
 export class TriageClient extends BoardClient {
   protected override readonly area: string = "triage";
   protected override readonly mcpArea: string = "workspace";
   protected override says() {
     return agentSays(this.identity.agent);
-  }
-  protected override followMove(to: { url?: string }) {
-    return followPersonal(this.entry, to);
   }
 
   triageInfo = () => this.request<TriageInfo>("GET", "info");

@@ -7,7 +7,6 @@
  *   board workspace attach <url>      the workspace, its Triage and its boards (each signs in like any board)
  *   board workspace                   its boards (which are attached here) and how many Triage entries wait
  *   board workspace link <PREFIX>     an attached board into the workspace; unlink <PREFIX> takes it out
- *   board project link|unlink|links  projects on different boards linked into one (AUI-157), kept in the workspace
  */
 import { cmd } from "./edition.ts";
 import { bearer } from "./auth.ts";
@@ -16,15 +15,12 @@ import { BoardClient, agentSays } from "./client.ts";
 import type { BoardEntry } from "./config.ts";
 import type { Moved, NamedDate } from "./dates.ts";
 import type { Session, SessionCommandResult, SessionView } from "./session.ts";
-import { followPersonal } from "./triage.ts";
 
 /** A board the workspace links (apps/inbox/src/actor/workspace.ts LinkedBoard): `name` only as last kept; the board's own is shown. */
 export type LinkedBoard = { prefix: string; name?: string; url: string; actor?: string; linkedAt: number };
-/** A project of one of its boards: the board's prefix and the project's id there (apps/inbox/src/actor/workspace.ts ProjectRef). */
-export type ProjectRef = { board: string; project: string };
 /** What the workspace's dates.set and dates.remove answer (apps/inbox/src/actor/workspace.ts dateFanOut). */
 export type DateToolAnswer = { date?: NamedDate; was?: NamedDate; removed?: NamedDate; changed: boolean; dates: NamedDate[]; done: { board: string; moved: Moved[] }[]; pending: { board: string; why: string }[]; unreached: { board: string; why: string }[] };
-export type WorkspaceInfo = { kind: string; protocol: string; boards: LinkedBoard[]; projectLinks?: ProjectRef[][]; head: number; unplaced: number; writeFirst?: boolean; moved?: { to: { actor?: string; url?: string }; at: number }; importing?: true };
+export type WorkspaceInfo = { kind: string; protocol: string; boards: LinkedBoard[]; head: number; unplaced: number; writeFirst?: boolean; };
 
 /** Its owner's own settings (apps/inbox/src/actor/workspace.ts WorkspaceMe). */
 export type WorkspaceMe = { github?: string | null; agentName?: string };
@@ -36,25 +32,13 @@ export class WorkspaceClient extends BoardClient {
   protected override says() {
     return agentSays(this.identity.agent);
   }
-  protected override followMove(to: { url?: string }) {
-    return followPersonal(this.entry, to);
-  }
 
-  /** Its info; a workspace attached here that moved (AUI-1092): the one it moved to, attached in its place. */
-  workspaceInfo = async (): Promise<WorkspaceInfo> => {
-    const info = await this.request<WorkspaceInfo>("GET", "info");
-    const next = info.moved ? this.followMove(info.moved.to) : undefined;
-    if (!next) return info;
-    this.entry = next;
-    return this.request<WorkspaceInfo>("GET", "info");
-  };
+  workspaceInfo = () => this.request<WorkspaceInfo>("GET", "info");
   /** Its owner's own settings: their GitHub login, and what they call their own agent (AUI-1065). */
   me = () => this.request<WorkspaceMe>("GET", "me");
   /** Each field given replaces its own (null clears it); one not given stays. */
   setMe = (patch: { github?: string | null; agentName?: string | null }) => this.request<WorkspaceMe>("PUT", "me", patch);
   workspaceCommand = (command: "workspace.link" | "workspace.unlink", args: Record<string, unknown>) => this.request<{ board?: LinkedBoard; changed: boolean }>("POST", "commands", { command, args });
-  /** Projects linked into one, or each on its own again: every link as it is now comes back. */
-  projectLinks = (command: "workspace.link_projects" | "workspace.unlink_projects", projects: ProjectRef[]) => this.request<{ changed: boolean; projectLinks: ProjectRef[][] }>("POST", "commands", { command, args: { projects } });
   /** The named dates (dates.ts, AUI-565). */
   dates = () => this.request<{ dates: NamedDate[] }>("GET", "dates").then((r) => r.dates);
   /**
@@ -74,7 +58,7 @@ export class WorkspaceClient extends BoardClient {
     return this.request<SessionView>("GET", q ? `session?${q}` : "session");
   };
   sessions = () => this.request<{ sessions: Session[] }>("GET", "sessions");
-  sessionCommand = (command: `session.${"start" | "say" | "attach" | "join" | "detach" | "wrap" | "reopen" | "end" | "started" | "take" | "rename" | "redact" | "doc"}`, args: Record<string, unknown>) =>
+  sessionCommand = (command: `session.${"start" | "say" | "attach" | "join" | "detach" | "reopen" | "end" | "started" | "take" | "rename" | "redact" | "doc"}`, args: Record<string, unknown>) =>
     this.viaTool(command, args, () => this.request<SessionCommandResult>("POST", "commands", { command, args }), (value) => value as SessionCommandResult);
 }
 

@@ -1,13 +1,13 @@
 /**
  * A person's sessions, in their workspace (apps/inbox/src/actor/sessions.ts; AUI-142): a stretch of focused thinking
- * with one thread, and the tasks it holds from any board. Each open, then wrapping up, then ended. Several can be open
+ * with one thread, and the tasks it holds from any board. Each open, then ended. Several can be open
  * at once (AUI-417), a tab of the owner's page each: each command below takes
  * --session <id> for the one it is for, and naming none it is the one open (several open: refused, with them all).
  * One whose tab the owner closed (AUI-485: `closedAt`) is still open, so still one of them: a message you write there
  * opens its tab again (AUI-536), as his own reopening does.
  *
- *   board session                       the open one: title, time box, its tasks and its thread
- *   board session start|say|rename|doc|attach|detach|wrap|reopen|end   the workspace's own tools (mcp/board-app.ts)
+ *   board session                       the open one: title, its tasks and its thread
+ *   board session start|say|rename|doc|attach|detach|reopen|end   the workspace's own tools (mcp/board-app.ts)
  *   board session list                  the latest sessions
  *   board place <message id> --session  one of the owner's messages on a task into an open one (cli.ts placeInSession)
  *   board add '<title>' --message <id>  a task started from one of his session messages, citing it (cli.ts addFromSession);
@@ -23,14 +23,14 @@ import { saidLine } from "./remote.ts";
 import { shellFlag } from "./shell.ts";
 import { DICTATED, UNVERIFIED_ASK, UNVERIFIED_LINE, fileLine, getFile, modeAsk, plainCommands, word, type Check } from "./text.ts";
 
-export type SessionState = "open" | "wrapping" | "ended";
+export type SessionState = "open" | "ended";
 /** `agent`: the agent of the owner's that answers in it (AUI-439: he picks one beside Send when several are connected). */
 /** `closedAt`: when the owner closed its tab (AUI-485): open still; no tab of his until he opens it again, or a message there opens it (AUI-536). */
 /**
  * `launch`: a session agent's session (AUI-719): its owner asked for a coding agent of that kind (claude, codex, antigravity),
  * which answers there as `agent`; `heardAt`: when it first showed up.
  */
-export type Session = { id: string; title: string | null; state: SessionState; startedAt: number; endsAt?: number; endedAt?: number; digest?: string; by?: string; agent?: string; closedAt?: number; launch?: string; heardAt?: number };
+export type Session = { id: string; title: string | null; state: SessionState; startedAt: number; endedAt?: number; digest?: string; by?: string; agent?: string; closedAt?: number; launch?: string; heardAt?: number };
 export type SessionFile = { id: string; name: string; type: string; size: number };
 /** `decided`: the owner's answer to the start on its line in the page (AUI-151), made on the task's board too. */
 export type SessionMove = { board: string; task: string; copy: string; at: number; by?: string; decided?: { choice: "acknowledged" | "backlog" | "dropped"; at: number } };
@@ -56,7 +56,7 @@ export type SessionCommandResult = { session: Session | null; changed: boolean; 
  * `session.unheard`: his words there wait and its agent can't hear them, told to another of his that is there.
  */
 export type SessionLaneEvent = (
-  | { seq: number; at: number; type: "session.started" | "session.wrapping" | "session.reopened" | "session.ended" | "session.renamed"; session: Session }
+  | { seq: number; at: number; type: "session.started" | "session.reopened" | "session.ended" | "session.renamed"; session: Session }
   | { seq: number; at: number; type: "session.message" | "session.moved" | "session.decided" | "session.taken"; session: string; message: SessionMessage }
   | { seq: number; at: number; type: "session.attached" | "session.detached"; session: string; keys: string[]; by?: string }
   | { seq: number; at: number; type: "session.doc"; session: string; doc: { rev: number; at: number; by?: string; sections?: string[]; cleared?: true } }
@@ -112,19 +112,11 @@ export function citeQuote(m: Pick<SessionMessage, "id" | "text" | "at">, s: Pick
   return `${quoted}\n\nFrom [your message](${at}) in the session ${sessionName(s)}, ${when(m.at)}.`;
 }
 
-/** The time box in words: "42 min left", "10 min over", or nothing without one. */
-export function timeLeft(s: Pick<Session, "endsAt">, now: number): string {
-  if (s.endsAt === undefined) return "";
-  const min = Math.round((s.endsAt - now) / 60_000);
-  return min >= 0 ? `${min} min left` : `${-min} min over its time box`;
-}
-
 /** The session as `board session` prints it. `checks`: each of the owner's messages' signature check (AUI-465). */
-export function sessionText(view: SessionView, now: number, last = 30, checks?: ReadonlyArray<Check | undefined>): string {
+export function sessionText(view: SessionView, last = 30, checks?: ReadonlyArray<Check | undefined>): string {
   const s = view.session;
-  if (!s) return `No session is open. ${cmd("session")} start ['title'] [--minutes N] opens one.`;
-  const left = timeLeft(s, now);
-  const head = `Session ${s.id} ${sessionName(s)}: ${stateText(s)}, since ${when(s.startedAt)}${left ? `, ${left}` : ""}${s.endedAt ? `, ended ${when(s.endedAt)}` : ""}${s.agent ? `; ${s.agent} answers in it` : ""}.`;
+  if (!s) return `No session is open. ${cmd("session")} start ['title'] opens one.`;
+  const head = `Session ${s.id} ${sessionName(s)}: ${stateText(s)}, since ${when(s.startedAt)}${s.endedAt ? `, ended ${when(s.endedAt)}` : ""}${s.agent ? `; ${s.agent} answers in it` : ""}.`;
   const tasks = view.tasks.length ? `Tasks (${view.tasks.length}): ${view.tasks.map((t) => t.key).join(", ")}` : "Tasks: none attached yet.";
   const notes = view.doc?.text ? `Notes: revision ${view.doc.rev} by ${view.doc.by ?? "the owner"}, ${lines(view.doc.text)} (${cmd("session")} doc prints them).` : `Notes: none yet (${cmd("session")} doc).`;
   const shown = view.messages.slice(-last);
@@ -157,8 +149,8 @@ const NOTES_ARE = "one short page you write and your owner reads (## Goals, ## C
 /** The command that writes the notes of a session (`session`: the flag that names it) whole over revision `rev`: on stdin, or in the command for an agent that has no stdin. */
 const WRITE_NOTES = (session: string, rev: string | number) => `${cmd("session")} doc ${session} ${plainCommands() ? "--text '<notes>'" : "--text-file -"} --base ${rev}`;
 
-/** Its state in words: wrapping up, open or ended, and whether the owner closed its tab (AUI-485: open still). */
-const stateText = (s: Pick<Session, "state" | "closedAt">) => `${s.state === "wrapping" ? "wrapping up" : s.state}${s.state !== "ended" && s.closedAt !== undefined ? " (tab closed)" : ""}`;
+/** Its state in words: open or ended, and whether the owner closed its tab (AUI-485: open still). */
+const stateText = (s: Pick<Session, "state" | "closedAt">) => `${s.state}${s.state !== "ended" && s.closedAt !== undefined ? " (tab closed)" : ""}`;
 
 /** The latest sessions, one line each. */
 export function sessionsText(sessions: Session[]): string {
@@ -174,7 +166,7 @@ export type OpenSession = Pick<Session, "id" | "title" | "state" | "closedAt">;
  * again with --session (`again`: it with `<id>` where the id goes).
  */
 export function severalOpen(open: readonly OpenSession[], again: string): { message: string; next: string } {
-  const lines = open.map((s) => `  ${saidLine(s.id, 80)}  ${saidLine(sessionName(s), 80)}  ${stateText({ ...s, state: s.state === "wrapping" ? "wrapping" : "open" })}`);
+  const lines = open.map((s) => `  ${saidLine(s.id, 80)}  ${saidLine(sessionName(s), 80)}  ${stateText({ ...s, state: "open" })}`);
   const closed = open.some((s) => s.closedAt !== undefined);
   return {
     message: `${open.length} sessions are open (a tab of your owner's each${closed ? "; one whose tab he closed is open still" : ""}), so this needs the one it is for:\n${lines.join("\n")}`,
@@ -274,16 +266,7 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
       ...base,
       type: "session.started",
       session: event.session.id,
-      text: `Your owner started a session ${sessionName(event.session)}${event.session.endsAt ? ` until ${when(event.session.endsAt)}` : ""}.`,
-      next: SESSION_SAY(sid),
-    };
-  }
-  if (event.type === "session.wrapping") {
-    return {
-      ...base,
-      type: "session.wrapping",
-      session: event.session.id,
-      text: `Your owner is wrapping up the session ${sessionName(event.session)}. Close it in rounds in its thread: first a digest (what was said, what got built, what's kept, what needs them), then each loose end one at a time (keep, park, kill or delegate) until none are left; when they say it's done, ${cmd("session")} end --session ${sid} --digest '<what it settled>'.`,
+      text: `Your owner started a session ${sessionName(event.session)}.`,
       next: SESSION_SAY(sid),
     };
   }
@@ -292,7 +275,7 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
       ...base,
       type: "session.reopened",
       session: event.session.id,
-      text: `Your owner went back to the session ${sessionName(event.session)}: it is open again, not wrapping up. Stop the close's rounds.`,
+      text: `Your owner went back to the session ${sessionName(event.session)}: it is open again.`,
       next: SESSION_SAY(sid),
     };
   }

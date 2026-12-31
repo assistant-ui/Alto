@@ -126,7 +126,7 @@ async function checkFile(meta: Record<string, unknown> | undefined, sha256: stri
 const OPTIONS: SpanOptions = { caller: { name: "alto-cli", version: CLI_VERSION }, send: sendTo, upload, after, checkFile, hint: (code) => (Object.hasOwn(NEXT, code) && !NEXT[code]!.includes("KEY") ? NEXT[code] : undefined) };
 
 /** The session's commands that are its workspace's tools; `session`, `session show`, `list` and `move` are the module's. */
-const SESSION_TOOLS = new Set(["start", "say", "rename", "doc", "attach", "detach", "wrap", "reopen", "end"]);
+const SESSION_TOOLS = new Set(["start", "say", "rename", "doc", "attach", "detach", "reopen", "end"]);
 
 /** The agent commands that are the inboxes' tools; the others are this machine's own agent, and `agent <words>` starts one. */
 const AGENT_TOOLS = new Set(["list", "assign"]);

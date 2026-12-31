@@ -29,8 +29,7 @@ import { runCodexWake } from "./codex-wake.ts";
 import { TomlError } from "./codex-toml.ts";
 import { settledSteps } from "./settled.ts";
 import { TRIAGE_LANE, TriageClient, copyId, entriesText, triageClient, personalTriage, savePersonalTriage, sourceOf, type TriageEntry } from "./triage.ts";
-import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type ProjectRef, type WorkspaceInfo } from "./workspace.ts";
-import { compareWorkspaces, exportWorkspace, importWorkspace, markMoved, moveClient } from "./workspace-move.ts";
+import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type WorkspaceInfo } from "./workspace.ts";
 import { datesText, startOf as dayStart, withNamedDates, type Moved } from "./dates.ts";
 import { STAYS_IN_SESSION, citeQuote, sessionName, sessionText, sessionsText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
 import { viewArgs } from "./view.ts";
@@ -49,7 +48,7 @@ import { joinedOf, markJoined, pluginOf, saveNamed } from "./join.ts";
 import { OneBoard, printable, runAcross, runOnBoard, saidLine, type Effects } from "./remote.ts";
 import { CLI_VERSION, forgetHeard, isUpdateRequired, movedLine, nudgeLine, updateLine, waitForUpdate } from "./update.ts";
 import { autoUpdate, cliName, newsLine, selfUpdate } from "./self-update.ts";
-import { INBOX, NEXT, UNVERIFIED_ASK, clip, inTriage, triageText, isTriage, memberName, projectPath, resolveProject, stepText, threadText, type Check } from "./text.ts";
+import { INBOX, NEXT, UNVERIFIED_ASK, clip, inTriage, triageText, isTriage, memberName, stepText, threadText, type Check } from "./text.ts";
 import { plainPasted } from "./pasted.ts";
 import { CODE_USAGE, commandText, devicesText, findDevice, pairCommand, pairText, tellPaired, unpairCommand } from "./pairing.ts";
 import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, inPerson, pairedKeys, signedFileHash, unverified } from "./trust.ts";
@@ -120,7 +119,7 @@ Sign-in and boards
   board routing set <PREFIX> (<text> | --file <path> | --template <name>)
                                    Its owner sets it, or their own agent for them (unless they turned "My agent can
                                    change settings for me" off in Settings).
-  (The board's own commands below: its setup, name, members, capabilities, internal names and lanes.)
+  (The board's own commands below: its setup, name, members, internal names and lanes.)
 
 Read (and the board's own commands below: its tasks, a task, its log, presence, Bosun's alerts)
   board thread <KEY> [--board <PREFIX>] [--json]
@@ -146,23 +145,6 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    board attach does; without a URL, the workspace attached here). link: an attached
                                    board into it; unlink: out of it (its tasks stay where they are). Alone: its boards,
                                    and which are attached here.
-  board workspace export <dir> [--from <url>] | import <dir> --to <url> | compare <url> <url>
-                  | moved --to <url> [--from <url>] | moved --clear [--from <url>]
-                                   Your workspace moved to another host, nothing lost: export writes every table's rows
-                                   and every file into <dir>, counted and hashed; import puts them into an empty
-                                   workspace, which checks each table and file before it opens; compare checks two.
-                                   moved marks the old one (the attached one without --from): it then refuses all but
-                                   its info and export and names the new one, which the Board page, this CLI and nomOS
-                                   follow; --clear takes the mark off. Every id, position and the lane's seqs stay.
-  board project link <BOARD>:<project> <BOARD>:<project>… | unlink <BOARD>:<project>… | links [--json]
-                                   Projects on different boards of your workspace as one (LIFE:Alto AUI:Alto; a
-                                   project by its name or path, Customers/Athena). Kept in your workspace, and only
-                                   listed here: the Board page goes by category now and shows no projects. Each board
-                                   keeps its own, and nobody else sees the link. unlink: each on its own again. links:
-                                   every link.
-  board project rename <BOARD>:<project> <new name>
-                                   A project's new name on its board (AUI:Docs Handbook). It keeps its place, its
-                                   sub-projects, its lane, its links and every task in it: tasks name it by its id.
   board dates [list] [--json] | set <name> <YYYY-MM-DD> [--why <text>] | remove <name>
                                    Named dates (in your workspace): a day named once ("Back from the trip") that snoozes and
                                    time waits follow: board snooze <KEY> --until '<name>' (or @<name>; step add|edit
@@ -423,13 +405,10 @@ const FLAGS: Record<string, readonly string[]> = {
   "routing show": [],
   "routing set": ["file", "template"],
   triage: ["board", "all", "source", "dev-user", "file"],
-  workspace: ["dev-user", "from", "to", "clear"],
+  workspace: ["dev-user"],
   "dates list": [],
   "dates set": ["why"],
   "dates remove": [],
-  "project link": [],
-  "project unlink": [],
-  "project links": [],
   "session show": ["id", "session"],
   "session move": ["new", "board", "text", "session"],
   "session list": [],
@@ -469,7 +448,7 @@ const FLAGS: Record<string, readonly string[]> = {
 };
 /** `inbox` is what `triage` was called before: it goes on working. */
 const ALIASES: Record<string, string> = { "--help": "help", "-h": "help", "--version": "version", inbox: "triage" };
-const WITH_SUBCOMMANDS = new Set(["agent", "routing", "attachment", "session", "project", "install", "dates"]);
+const WITH_SUBCOMMANDS = new Set(["agent", "routing", "attachment", "session", "install", "dates"]);
 /** The commands this CLI has (run's cases), whose --help is HELP. Any other goes to the board (remote.ts). */
 export const LOCAL = new Set([...Object.keys(FLAGS).map((name) => name.split(" ")[0]!), ...WITH_SUBCOMMANDS, ...Object.keys(ALIASES), "hook"]);
 
@@ -484,7 +463,7 @@ const boardHalf = (command: string, args: Args) => (command === "move" && flag(a
 const usageOf = (name: string): string => usageIn(HELP, name);
 
 /** The subcommand a command with subcommands runs when none is named. */
-const DEFAULT_SUB: Record<string, string> = { routing: "show", session: "show", dates: "list", project: "links" };
+const DEFAULT_SUB: Record<string, string> = { routing: "show", session: "show", dates: "list" };
 
 /** Refuses a flag the command doesn't take, with the command's usage. A command or subcommand it doesn't know is run()'s to refuse. */
 function checkFlags(command: string, given: Args): void {
@@ -767,7 +746,6 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     if (!info.boards.length) io.out(`It links no board yet: ${cmd("workspace")} link <PREFIX> adds an attached one.`);
     return failed ? 1 : 0;
   }
-  if (sub === "export" || sub === "import" || sub === "compare" || sub === "moved") return moveCommand(io, sub, rest, args);
   const client = sessionClient();
   if (sub === "link" || sub === "unlink") {
     const prefix = need(rest[0], "a board's prefix").toUpperCase();
@@ -784,7 +762,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     print(io, args, { ok: true, changed, board: linked }, () => (changed ? `Linked ${board.name} (${prefix}) into your workspace.` : `${board.name} (${prefix}) is in your workspace already.`));
     return 0;
   }
-  if (sub !== undefined) throw new Usage(`Usage: ${cmd("workspace")} [attach [<url>] | link <PREFIX> | unlink <PREFIX> | export <dir> | import <dir> --to <url> | compare <url> <url> | moved --to <url>|--clear]`);
+  if (sub !== undefined) throw new Usage(`Usage: ${cmd("workspace")} [attach [<url>] | link <PREFIX> | unlink <PREFIX>]`);
   const info = await client.workspaceInfo().catch((error: unknown) => {
     // A Triage attached before workspaces (or one not made as a workspace): it answers no workspace routes.
     if (error instanceof Refused && error.status === 404) throw new Usage(`The Triage attached here is no workspace yet: open Your workspace on the Board page, then ${cmd("workspace")} attach <its URL>.`);
@@ -807,116 +785,6 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
   );
   const shown = { ...info, boards: named };
   print(io, args, shown, () => workspaceText(shown, attachedHere));
-  return 0;
-}
-
-/** `board workspace export|import|compare|moved` (workspace-move.ts): a workspace moved to another host. */
-async function moveCommand(io: Out, sub: "export" | "import" | "compare" | "moved", rest: string[], args: Args): Promise<number> {
-  const say = (line: string) => io.out(line);
-  const at = (url: string) => {
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      throw new Usage(`"${url}" is not a URL.`);
-    }
-    const local = isLoopback(url) && !parsed.pathname.startsWith("/api/cloud/cli/");
-    return moveClient(url, identityOf(), flag(args, "dev-user") ?? (local ? devUser() : undefined));
-  };
-  const attachedOr = (url: string | undefined) => {
-    if (url) return at(url);
-    const kept = personalTriage();
-    if (!kept) throw new Usage(NO_WORKSPACE);
-    return moveClient(kept.url, identityOf(), kept.dev);
-  };
-  if (sub === "export") {
-    const written = await exportWorkspace(attachedOr(flag(args, "from")), resolve(need(rest[0], "a folder to export into")), say);
-    return written.drift?.length || written.missing?.length ? 1 : 0;
-  }
-  if (sub === "import") return (await importWorkspace(at(need(flag(args, "to"), "--to <the new, empty workspace's URL>")), resolve(need(rest[0], "the export's folder")), say)) ? 0 : 1;
-  if (sub === "compare") return (await compareWorkspaces(at(need(rest[0], "a workspace's URL")), at(need(rest[1], "the other workspace's URL")), say)) ? 0 : 1;
-  const clear = has(args, "clear");
-  const to = flag(args, "to");
-  if (clear === !!to) throw new Usage(`${cmd("workspace")} moved --to <the new workspace's URL> | --clear`);
-  await markMoved(attachedOr(flag(args, "from")), to, say);
-  return 0;
-}
-
-/**
- * `board project link <BOARD>:<project> <BOARD>:<project>…`, `unlink <BOARD>:<project>…`, `links` (AUI-157): projects on
- * different boards of your workspace linked into one, kept in the workspace (apps/inbox/src/actor/workspace.ts), never
- * on a board. Each project by its name or path on its board, as `board add --project` takes it.
- */
-async function projectCommand(io: Out, args: Args): Promise<number> {
-  const [sub = DEFAULT_SUB.project!, ...rest] = args._;
-  const usage = `Usage: ${cmd("project")} link <BOARD>:<project> <BOARD>:<project>… | unlink <BOARD>:<project>… | links | rename <BOARD>:<project> <new name>`;
-  if (!["link", "unlink", "links", "rename"].includes(sub)) throw new Usage(usage);
-  if (sub === "rename") return renameProject(io, args, rest, usage);
-  const client = sessionClient();
-  const docs = new Map<string, Promise<DocumentResponse>>();
-  const docOf = (prefix: string) => {
-    // Async, so a board not attached here is a rejected promise (the links' read takes it as unknown), not a throw.
-    if (!docs.has(prefix)) docs.set(prefix, (async () => boardFor({ board: prefix }).client.document())());
-    return docs.get(prefix)!;
-  };
-  const named = (r: ProjectRef, doc: DocumentResponse | undefined) => `${r.board}:${doc?.projects.some((p) => p.id === r.project) ? projectPath(doc, r.project) : r.project}`;
-  if (sub === "links") {
-    const info = await client.workspaceInfo();
-    const links = info.projectLinks ?? [];
-    // Each board's names, where it's attached here (one that isn't: its projects by id).
-    const read = new Map<string, DocumentResponse | undefined>();
-    for (const b of new Set(links.flat().map((r) => r.board))) read.set(b, await docOf(b).catch(() => undefined));
-    const lines = links.map((l) => l.map((r) => named(r, read.get(r.board))));
-    print(io, args, { projectLinks: links }, () => (lines.length ? [`Linked projects (${lines.length}):`, ...lines.map((l) => `  ${l.join(" = ")}`)].join("\n") : `No projects are linked across your boards (${cmd("project")} link LIFE:Alto AUI:Alto links two).`));
-    return 0;
-  }
-  const refs = await Promise.all(
-    rest.map(async (raw) => {
-      const m = /^([A-Za-z][A-Za-z0-9]{0,15}):(.+)$/.exec(raw);
-      if (!m) throw new Usage(`"${raw}": name a project as <BOARD>:<project>, as LIFE:Alto or AUI:Customers/Athena.\n${usage}`);
-      const board = m[1]!.toUpperCase();
-      const doc = await docOf(board);
-      return { ref: { board, project: resolveProject(doc, m[2]!) }, doc };
-    }),
-  );
-  if (sub === "link" && refs.length < 2) throw new Usage(`Linking takes two projects or more, each on another board.\n${usage}`);
-  if (sub === "unlink" && !refs.length) throw new Usage(usage);
-  const said = refs.map((r) => named(r.ref, r.doc)).join(sub === "link" ? " and " : ", ");
-  const { changed, projectLinks } = await client.projectLinks(sub === "link" ? "workspace.link_projects" : "workspace.unlink_projects", refs.map((r) => r.ref));
-  print(io, args, { ok: true, changed, projectLinks }, () =>
-    sub === "link"
-      ? changed
-        ? `Linked ${said} in your workspace (only you see the link; the Board page shows no projects).`
-        : `${said} are linked already.`
-      : changed
-        ? `${said}: on ${refs.length === 1 ? "its" : "their"} own again.`
-        : `${said} wasn't linked.`,
-  );
-  return 0;
-}
-
-/**
- * `board project rename <BOARD>:<project> <new name>`: the board's `project.update` with a name. Tasks, lanes and the
- * workspace's links name a project by its id, so only its name changes.
- */
-async function renameProject(io: Out, args: Args, rest: string[], usage: string): Promise<number> {
-  const [raw, ...words] = rest;
-  const m = raw ? /^([A-Za-z][A-Za-z0-9]{0,15}):(.+)$/.exec(raw) : null;
-  const name = words.join(" ").replace(/\s+/g, " ").trim();
-  if (!m || !name) throw new Usage(`Name the project as <BOARD>:<project> and its new name: ${cmd("project")} rename AUI:Docs Handbook.\n${usage}`);
-  const board = m[1]!.toUpperCase();
-  const { client } = boardFor({ board });
-  const doc = await client.document();
-  const id = resolveProject(doc, m[2]!);
-  const was = projectPath(doc, id);
-  const project = doc.projects.find((p) => p.id === id)!;
-  if (project.name === name) {
-    print(io, args, { ok: true, changed: false, project: id }, () => `${board}:${was} is called that already.`);
-    return 0;
-  }
-  await client.command("project.update", { project: id, name });
-  const now = projectPath({ projects: doc.projects.map((p) => (p.id === id ? { ...p, name } : p)) }, id);
-  print(io, args, { ok: true, changed: true, project: id, from: was, to: now }, () => `${board}:${was} is now ${board}:${now}: its tasks, sub-projects, lane and links stay with it.`);
   return 0;
 }
 
@@ -1242,7 +1110,7 @@ async function sessionCommand(io: Out, given: Args): Promise<number> {
   if (sub === "show") {
     const view = await sessionView(client, named ?? flag(args, "id"));
     const checks = await sessionChecks(view);
-    print(io, args, { ...view, ...(checks.length && { checks: view.messages.map((_, i) => checks[i] ?? null) }) }, () => sessionText(view, Date.now(), undefined, checks));
+    print(io, args, { ...view, ...(checks.length && { checks: view.messages.map((_, i) => checks[i] ?? null) }) }, () => sessionText(view, undefined, checks));
     return 0;
   }
   if (sub === "list") {
@@ -1729,7 +1597,6 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
   const { messages, reads } = await from.client.conversation(key);
   const open = task.steps.filter((s) => s.state !== "closed");
   const settled = await settledSteps(open);
-  const pathOf = (doc: DocumentResponse, task: Task) => (task.project && doc.projects.some((p) => p.id === task.project) ? projectPath(doc, task.project).split("/") : []);
   const keep: string[] = [];
   let copied = 0;
   // What the other board has taken: the messages by id, the log up to its last seq (`task.depart` `accepted`).
@@ -1739,8 +1606,7 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
    * files are copied just before its part goes; each part's files are taken with it), the last part with the task.
    */
   const carry = async (doc: DocumentResponse, { task, log, category }: TaskRead, messages: Message[], reads: Record<string, string>) => {
-    // Where it is here, by name (`category` too): each board has its own ids for projects and categories.
-    const path = pathOf(doc, task);
+    // Its category goes by name: each board has its own ids.
     type Part = { log: LogEntry[]; messages: Message[] };
     const parts: Part[] = [{ log: [], messages: [] }];
     const sizes = [0];
@@ -1778,7 +1644,6 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
     const { value } = await send(parts.at(-1)!, {
       task,
       ...(Object.keys(reads).length && { reads }),
-      ...(path.length && { project: path }),
       ...(category && { category }),
       ...(settled.size && { settled: [...settled].map(([step, why]) => ({ step, why: why.slice(0, 1000) })) }),
     });
@@ -1814,11 +1679,10 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
     }
   }
   const left = open.filter((s) => settled.has(s.id)).map((s) => `step ${task.steps.indexOf(s) + 1} arrived closed: ${settled.get(s.id)!}`);
-  const path = pathOf(latestDoc, latest);
   moved?.(arrived.key);
-  print(io, args, { ok: true, from: key, to: arrived.key, board: to.prefix, steps: latest.steps.length, messages: sent.messages.size, files: copied, ...(gone.kept && { kept: gone.kept }), ...(path.length && { project: path.join("/") }), ...(left.length && { settled: left }) }, () =>
+  print(io, args, { ok: true, from: key, to: arrived.key, board: to.prefix, steps: latest.steps.length, messages: sent.messages.size, files: copied, ...(gone.kept && { kept: gone.kept }), ...(left.length && { settled: left }) }, () =>
     [
-      `Moved ${key} to ${arrived.key} on ${to.prefix}${path.length ? ` (project ${path.join("/")})` : ""}: ${latest.steps.length} step${latest.steps.length === 1 ? "" : "s"}, ${sent.messages.size} message${sent.messages.size === 1 ? "" : "s"}${copied ? `, ${copied} file${copied === 1 ? "" : "s"}` : ""}. ${key} points there now.`,
+      `Moved ${key} to ${arrived.key} on ${to.prefix}: ${latest.steps.length} step${latest.steps.length === 1 ? "" : "s"}, ${sent.messages.size} message${sent.messages.size === 1 ? "" : "s"}${copied ? `, ${copied} file${copied === 1 ? "" : "s"}` : ""}. ${key} points there now.`,
       ...(gone.kept ? [`  Others are on ${to.prefix}: voice notes went as their words only; ${gone.kept === 1 ? "the recording stays" : `${gone.kept} recordings stay`} on ${from.prefix} (${cmd("attachment")} get <id> ${shellFlag("board", from.prefix)}).`] : []),
       ...left.map((l) => `  ${l}.`),
     ].join("\n"),
@@ -2191,8 +2055,6 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     }
     case "workspace":
       return await workspaceCommand(io, args);
-    case "project":
-      return await projectCommand(io, args);
     case "dates":
       return await datesCommand(io, args);
     case "session":
