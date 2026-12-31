@@ -2,6 +2,7 @@
 import { Upload04Icon } from "@hugeicons/core-free-icons";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { onRestart } from "alto-ui/restart";
+import { errorText } from "alto-ui/error-text";
 import { formatSize } from "alto-ui/files";
 import { commenting, Icon, IconButton, ImageGeneration, type Toast } from "alto-ui/kit";
 import { MAX_BYTES, PART } from "alto-ui/original";
@@ -79,7 +80,15 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
       if (!from) void alto.setTitle(bare(given.name)).catch(() => {});
       return true;
     } catch (e) {
-      if (!(e instanceof DOMException && e.name === "AbortError")) problem(e);
+      if (e instanceof DOMException && e.name === "AbortError") return false;
+      if (!made || !url) return problem(e), false;
+      // Nobody has this one but the page, and another costs again: it stays here until it is in the file, or they let it go.
+      const close = say({
+        text: "The picture is made, but it isn't in the file yet",
+        detail: errorText(e),
+        problem: true,
+        action: { label: "Try again", stays: true, run: () => void (going.current || (close(), bring(given, { made: new AbortController(), from }))) },
+      });
       return false;
     } finally {
       setSending(undefined);

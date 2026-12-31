@@ -109,7 +109,7 @@ export class PictureAssistant extends Assistant {
           additionalProperties: false,
         },
         act: async ({ words, change, shape }: { words: string; change: boolean; shape?: string }) => {
-          if (!(await now().does.make(words, change, shape))) throw new Error("The person stopped it, or it couldn't be kept.");
+          if (!(await now().does.make(words, change, shape))) throw new Error("The person stopped it, or it is made and couldn't be kept yet: the page then offers them Try again. Don't make another unless they ask.");
           return { said: change ? "Changed the picture" : "Made a new picture", answer: { done: true } };
         },
       }),
