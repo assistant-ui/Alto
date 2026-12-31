@@ -1,5 +1,5 @@
 /**
- * A person's board workspace (apps/board/src/actor/workspace.ts): one actor that links the boards they work across and
+ * A person's board workspace (apps/inbox/src/actor/workspace.ts): one actor that links the boards they work across and
  * holds their Triage. Attaching it here attaches its Triage (inbox.json, as `board triage attach` does) and every board it
  * links that isn't attached yet, so one URL brings the whole workspace to an agent. `board attach <board url>` attaches
  * the person's own workspace too, where the host lists it (findWorkspace), so its Triage and sessions reach the agent.
@@ -18,15 +18,15 @@ import type { Moved, NamedDate } from "./dates.ts";
 import type { Session, SessionCommandResult, SessionView } from "./session.ts";
 import { followPersonal } from "./triage.ts";
 
-/** A board the workspace links (apps/board/src/actor/workspace.ts LinkedBoard): `name` only as last kept; the board's own is shown. */
+/** A board the workspace links (apps/inbox/src/actor/workspace.ts LinkedBoard): `name` only as last kept; the board's own is shown. */
 export type LinkedBoard = { prefix: string; name?: string; url: string; actor?: string; linkedAt: number };
-/** A project of one of its boards: the board's prefix and the project's id there (apps/board/src/actor/workspace.ts ProjectRef). */
+/** A project of one of its boards: the board's prefix and the project's id there (apps/inbox/src/actor/workspace.ts ProjectRef). */
 export type ProjectRef = { board: string; project: string };
-/** What the workspace's dates.set and dates.remove answer (apps/board/src/actor/workspace.ts dateFanOut). */
+/** What the workspace's dates.set and dates.remove answer (apps/inbox/src/actor/workspace.ts dateFanOut). */
 export type DateToolAnswer = { date?: NamedDate; was?: NamedDate; removed?: NamedDate; changed: boolean; dates: NamedDate[]; done: { board: string; moved: Moved[] }[]; pending: { board: string; why: string }[]; unreached: { board: string; why: string }[] };
 export type WorkspaceInfo = { kind: string; protocol: string; boards: LinkedBoard[]; projectLinks?: ProjectRef[][]; head: number; unplaced: number; writeFirst?: boolean; moved?: { to: { actor?: string; url?: string }; at: number }; importing?: true };
 
-/** Its owner's own settings (apps/board/src/actor/workspace.ts WorkspaceMe). */
+/** Its owner's own settings (apps/inbox/src/actor/workspace.ts WorkspaceMe). */
 export type WorkspaceMe = { github?: string | null; agentName?: string };
 
 /** The workspace over HTTP: its own routes under `/api/workspace/` (its Triage's, under `/api/triage/`, are TriageClient's). */

@@ -1,6 +1,6 @@
 /**
  * Every text this CLI and its boards put in front of an agent (AUI-443, AUI-468, AUI-486), each once. A board serves the
- * session's start and the hooks' words from its own build of these (apps/board/src/prompts.ts adds each board's rule and
+ * session's start and the hooks' words from its own build of these (apps/inbox/src/prompts.ts adds each board's rule and
  * the session on it; GET api/board/prompts), so a new board build changes them with no new CLI. The CLI falls back to
  * its own copy for a board it can't reach, and joins several boards' answers (joinParts). Nothing here imports Node:
  * the Board's Agent prompts page shows these too.

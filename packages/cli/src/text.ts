@@ -1,6 +1,6 @@
 /** How the CLI prints a board: one line per task, a task with its steps, an event as one short sentence. */
 // ".ts", as in every file here but the tests (node-loads.test.ts): the board app loads this file as it is under Node
-// too (apps/board/src/actor/cli.ts, `board dev-server`); tsc writes ".js" (tsconfig rewriteRelativeImportExtensions).
+// too (apps/inbox/src/actor/cli.ts, `board dev-server`); tsc writes ".js" (tsconfig rewriteRelativeImportExtensions).
 import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
 import { when } from "./when.ts";
@@ -8,7 +8,7 @@ import { clipPasted, mended } from "./pasted.ts";
 import { shellWord } from "./shell.ts";
 import { DANGLING_MS, isOffline, type Agent, type BosunCondition, type BosunState, type DocumentResponse, type BoardEvent, type By, type LogEntry, type Message, type MessageMode, type Run, type Step, type Task, type TaskRow } from "./protocol.ts";
 
-/** The mark after a recommended option where options are listed, and a text without it (the board's own: board-engine's board.ts). */
+/** The mark after a recommended option where options are listed, and a text without it (the board's own: inbox-engine's board.ts). */
 export const recommendedMark = (o: { recommended?: unknown }): string => (o.recommended === true ? " (recommended)" : "");
 export const unmarked = (text: string): string => {
   const bare = text.replace(/[([]\s*recommended\s*[)\]]\s*$/i, "");
@@ -63,7 +63,7 @@ export const agentOf = (doc: Pick<DocumentResponse, "agents">, id: string | unde
 /**
  * An agent's name as people read it: a session agent of a member's named agent (it ran in that agent's folder, or it
  * is gone and its folder unknown: a session imported from before named agents) is that agent; any other its own name.
- * The board app's page names agents the same way (apps/board adapter/names.ts agentAs).
+ * The board app's page names agents the same way (apps/inbox adapter/names.ts agentAs).
  */
 export function agentName(doc: Pick<DocumentResponse, "agents">, id: string): string {
   const a = agentOf(doc, id);

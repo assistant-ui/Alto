@@ -1,7 +1,7 @@
 /**
  * A board's routing rule: which new work it takes. The templates a new board can start from (`board attach` and `board
  * setup --routing-template <name>`, `board routing set --template <name>`), and each attached board's rule as `board
- * routing` shows it. The guide that tells an agent how to read the rules is the board's own (apps/board/src/prompts.ts).
+ * routing` shows it. The guide that tells an agent how to read the rules is the board's own (apps/inbox/src/prompts.ts).
  */
 import type { DocumentResponse } from "./protocol.ts";
 

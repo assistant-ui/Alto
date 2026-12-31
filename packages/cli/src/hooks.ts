@@ -10,7 +10,7 @@
  * - SessionStart: registers the session as an agent on every attached board; prints the guide and any adoption offers
  *   as context (again after a compact). The agent's open tasks come as its stream's first events (stream.ts `open`);
  *   a session with no stream (the Codex plugin's) has them listed here. Every word of it is the boards' (AUI-443: GET
- *   prompts, apps/board/src/prompts.ts), joined across them (prompts.ts joinParts), and so are the other hooks' words,
+ *   prompts, apps/inbox/src/prompts.ts), joined across them (prompts.ts joinParts), and so are the other hooks' words,
  *   kept in the session's state from its start (textsOf); a board that doesn't answer leaves this CLI's own copy of the
  *   guide (prompts.ts GUIDE).
  * - UserPromptSubmit, PostToolUse: a board attached after the session started (`board attach` as the last step of a

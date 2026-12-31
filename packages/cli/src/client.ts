@@ -119,7 +119,7 @@ const signInIn = (refused: Refused, identity: Identity): string | undefined => {
   const over = refused.code === "agent_not_yours" ? refused.data?.signIn : undefined;
   return typeof over === "string" && /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,150}$/.test(over) && underSignIn(identity, over) !== identity ? over : undefined;
 };
-/** An item of a board's agent inbox (apps/board/src/engine/agent-inbox.ts). Its `text` is the board's words. */
+/** An item of a board's agent inbox (apps/inbox/src/engine/agent-inbox.ts). Its `text` is the board's words. */
 export type InboxItem = { id: string; kind: "outcome" | "words" | "turn"; task: string; title: string; text: string; command: string; waitedOn?: string; stopped?: { agent?: string; at: string } };
 export type Op = { op: string } & Record<string, unknown>;
 /** A row of a lane: a board's, or the workspace's, whose `at` is a number (a board's: an ISO time). */
@@ -191,9 +191,9 @@ function toolOf(command: string, args: Record<string, unknown>): [string, Record
   if (WORKSPACE_TOOLS.has(command)) return [command, args];
   return undefined;
 }
-/** The workspace's tools that tell its boards themselves (apps/board/src/statewire/workspace-mcp.ts): no protocol command's. */
+/** The workspace's tools that tell its boards themselves (apps/inbox/src/statewire/workspace-mcp.ts): no protocol command's. */
 const WORKSPACE_TOOLS = new Set(["dates.set", "dates.remove", "triage.place"]);
-/** The board's hook tools that write (apps/board/src/statewire/mcp.ts hookTools): each takes its `once` key. */
+/** The board's hook tools that write (apps/inbox/src/statewire/mcp.ts hookTools): each takes its `once` key. */
 const HOOK_WRITES = new Set(["hook.register", "hook.run", "hook.run.end", "hook.run.beat", "agent.inbox.handle"]);
 /** The protocol commands of an agent's own that are the board's tools as they are (its MCP server's agentTools). */
 const AGENT_TOOLS = new Set(["agent.register", "agent.update", "agent.beat", "agent.idle", "agent.gone"]);
@@ -295,7 +295,7 @@ export class BoardClient {
       ...(this.identity.session && { "x-board-session": this.identity.session }),
       ...this.says(),
       // The agent inbox's item this command handles (the Alto CLI's `alto … --re <item>`, agent-inbox.ts): the board
-      // marks it handled by the write (apps/board/src/engine/agent-inbox.ts).
+      // marks it handled by the write (apps/inbox/src/engine/agent-inbox.ts).
       ...(process.env.ALTO_RE && { "alto-re": process.env.ALTO_RE }),
       ...extra,
     };

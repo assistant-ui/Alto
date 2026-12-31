@@ -1,5 +1,5 @@
 /**
- * What waits on this agent, as its boards keep it (`GET <board>/agent/inbox`, apps/board/src/engine/agent-inbox.ts):
+ * What waits on this agent, as its boards keep it (`GET <board>/agent/inbox`, apps/inbox/src/engine/agent-inbox.ts):
  * `alto inbox`, and `board agent inbox` in either CLI. In the Alto CLI also the Stop hook (hooks.ts), which holds the stop
  * while items wait (HOLDS), and two ways to close an item beside the board's own rule: `--re <item>` on the command that
  * handles it, and `alto dismiss <item> '<why>'`.

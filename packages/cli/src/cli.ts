@@ -779,7 +779,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     const board = boards()[prefix];
     if (!board) throw new Usage(`No attached board has the prefix ${prefix}: attach it first (${cmd("attach")} <url>).`);
     const actor = actorOfUrl(board.url);
-    // Its prefix, URL and actor: the name is the board's own (apps/board/src/actor/workspace.ts LinkedBoard).
+    // Its prefix, URL and actor: the name is the board's own (apps/inbox/src/actor/workspace.ts LinkedBoard).
     const { changed, board: linked } = await client.workspaceCommand("workspace.link", { prefix, url: board.url.replace(/\/+$/, ""), ...(actor && { actor }) });
     print(io, args, { ok: true, changed, board: linked }, () => (changed ? `Linked ${board.name} (${prefix}) into your workspace.` : `${board.name} (${prefix}) is in your workspace already.`));
     return 0;
@@ -844,7 +844,7 @@ async function moveCommand(io: Out, sub: "export" | "import" | "compare" | "move
 
 /**
  * `board project link <BOARD>:<project> <BOARD>:<project>…`, `unlink <BOARD>:<project>…`, `links` (AUI-157): projects on
- * different boards of your workspace linked into one, kept in the workspace (apps/board/src/actor/workspace.ts), never
+ * different boards of your workspace linked into one, kept in the workspace (apps/inbox/src/actor/workspace.ts), never
  * on a board. Each project by its name or path on its board, as `board add --project` takes it.
  */
 async function projectCommand(io: Out, args: Args): Promise<number> {
@@ -2063,7 +2063,7 @@ async function onBoard(given: string[], args: Args, io: Out): Promise<number | u
 /**
  * After `board name` renamed a board: the name this machine keeps for it (board boards), as the board has it now.
  * Failing leaves the old label, and the board renamed. A workspace shows every board by its own name, so it has none to
- * change (apps/board/src/actor/workspace.ts LinkedBoard).
+ * change (apps/inbox/src/actor/workspace.ts LinkedBoard).
  */
 async function keepBoardName(board: Attached): Promise<void> {
   const name = (await board.client.document().catch(() => undefined))?.board?.name;

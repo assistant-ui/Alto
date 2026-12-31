@@ -1,6 +1,6 @@
 /**
  * The one rule for whether a refused call is the caller's to act on (exit 2, which bin/failure-log.js doesn't log) or
- * a failure (exit 1, logged): the CLI's (client.ts), the board's own commands (apps/board src/actor/cli.ts) and the
+ * a failure (exit 1, logged): the CLI's (client.ts), the board's own commands (apps/inbox src/actor/cli.ts) and the
  * Alto CLI's own commands (its host.ts) all ask it. The caller's: a 4xx that the server coded (its answer names the
  * refusal). An inconclusive status or an answer with no code (a proxy's or platform's page) is a failure.
  */

@@ -1,6 +1,6 @@
 /**
  * What a hook reads and decides on a board, run by the plugin's hooks (hooks.ts) and by the board's own hook tools
- * (apps/board/src/statewire/mcp.ts hookTools), which run this same code inside the board for the Alto CLI's hooks, so
+ * (apps/inbox/src/statewire/mcp.ts hookTools), which run this same code inside the board for the Alto CLI's hooks, so
  * the two never disagree. No Node here: the board's bundle imports it. An agent's run on a task (bindRun: the step it
  * goes on, a step of its own, or a note on a finished task), the agent as the board holds it (agentIn), its owner's
  * live agents' looks (liveLooks), and the runs given agents have going (openRuns).

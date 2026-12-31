@@ -1,5 +1,5 @@
 /**
- * A person's own Triage (apps/board/src/actor/triage.ts): one actor of class `Inbox` per person, in the Board app beside
+ * A person's own Triage (apps/inbox/src/actor/triage.ts): one actor of class `Inbox` per person, in the Board app beside
  * their boards. What they write goes there first; their agent places each entry on a task of the attached board it
  * belongs to (each board's routing rule says which), and when the words are private the board gets a redacted copy
  * while the original stays only in Triage. Only its owner reads it. The client keeps its URL in `inbox.json`
@@ -25,7 +25,7 @@ import { shellWord } from "./shell.ts";
 import { UNVERIFIED_ASK, modeAsk, word, type Check } from "./text.ts";
 import { forAnother, isSessionEvent, sessionBrief, type SessionLaneEvent } from "./session.ts";
 
-/** How a Triage entry reads on the board's lane and here (apps/board/src/actor/triage.ts TriageEntry). */
+/** How a Triage entry reads on the board's lane and here (apps/inbox/src/actor/triage.ts TriageEntry). */
 export type TriagePlacement = { board: string; task: string; copy: string; text?: string; at: number; by?: string };
 export type TriageFile = { id: string; name: string; type: string; size: number };
 /**
@@ -33,7 +33,7 @@ export type TriageFile = { id: string; name: string; type: string; size: number 
  * `replyTo`: the Triage message it follows up (written in that message's view on the page): it goes where that one goes.
  */
 export type TriageEntry = { id: string; text: string; at: number; source: string; from?: { board: string; task?: string }; files?: TriageFile[]; mode?: MessageMode; replyTo?: string; placement?: TriagePlacement };
-/** What the workspace's triage.place answers (apps/board/src/actor/workspace.ts placeEntry). */
+/** What the workspace's triage.place answers (apps/inbox/src/actor/workspace.ts placeEntry). */
 export type PlaceToolAnswer = { entry: TriageEntry; board: string; task: string; copy: string; changed: boolean; redacted?: true; kept?: number };
 type TriageInfo = { kind: string; protocol: string; head: number; unplaced: number };
 
@@ -156,7 +156,7 @@ export function entriesText(entries: TriageEntry[], all: boolean): string {
 export const TRIAGE_LANE = "INBOX";
 
 /**
- * What Triage's lane says (apps/board/src/actor/triage.ts TriageEvent): its entries, and its workspace's sessions
+ * What Triage's lane says (apps/inbox/src/actor/triage.ts TriageEvent): its entries, and its workspace's sessions
  * (session.ts). `to`: the one agent of the owner's a row is for (AUI-439); `routed`: what the workspace gives an agent
  * in place of another's row, only its place in the lane.
  */

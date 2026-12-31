@@ -1,5 +1,5 @@
 /**
- * A workspace moved whole to another host (AUI-1092; apps/board/src/actor/workspace-move.ts is the workspace's side):
+ * A workspace moved whole to another host (AUI-1092; apps/inbox/src/actor/workspace-move.ts is the workspace's side):
  *
  *   board workspace export <dir> [--from <url>]     every table's rows and every file's bytes into <dir>, each table
  *                                                   counted and hashed as read, and the workspace's own counts and

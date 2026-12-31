@@ -1,5 +1,5 @@
 /**
- * A person's sessions, in their workspace (apps/board/src/actor/sessions.ts; AUI-142): a stretch of focused thinking
+ * A person's sessions, in their workspace (apps/inbox/src/actor/sessions.ts; AUI-142): a stretch of focused thinking
  * with one thread, and the tasks it holds from any board. Each open, then wrapping up, then ended. Several can be open
  * at once (AUI-417), a tab of the owner's page each: each command below takes
  * --session <id> for the one it is for, and naming none it is the one open (several open: refused, with them all).
@@ -100,7 +100,7 @@ const CITE_MAX = 4000;
 /**
  * Where a task started from one of the owner's session messages came from (AUI-480), as its description opens: his
  * words quoted, then which session and when, "your message" linking back to it. Never a message of his on the card. The
- * link is the Board page's own route (apps/board/src/ui/route.ts: that session's thread, at that message), written as
+ * link is the Board page's own route (apps/inbox/src/ui/route.ts: that session's thread, at that message), written as
  * a path: the page opens it in place, on whatever host shows it (AUI-531: a host URL the CLI knows, its CLI route, is
  * no page).
  */

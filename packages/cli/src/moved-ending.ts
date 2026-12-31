@@ -37,7 +37,7 @@ export function movedEndingRefusal(command: string, args: Args, boards: readonly
     said = flag(args, "kind");
     why = flag(args, "why") ?? flag(args, "note");
   } else {
-    // As the board reads a finish (apps/board/src/actor/cli.ts): `--reason <ending> --note <why>`, or `--reason <why>`.
+    // As the board reads a finish (apps/inbox/src/actor/cli.ts): `--reason <ending> --note <why>`, or `--reason <why>`.
     const reason = flag(args, "reason");
     const note = flag(args, "note");
     const named = reason && ENDING_WORDS.has(word(reason)) ? word(reason) : undefined;
