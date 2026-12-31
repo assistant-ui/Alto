@@ -123,6 +123,7 @@ const ITEM = {
     repo: { type: "string", description: "The repository it was posted from (owner/name)." },
     text: { type: "string", description: "The text, whole unless it has fewer characters than size." },
     size: { type: "integer", description: "The whole text's length in characters." },
+    rest: { type: "integer", description: "Only where list cut the text: where the rest of it starts, to pass as from." },
     note: { type: "string", description: "Its last mark's note." },
     links: { type: "array", items: { type: "string" }, description: "Its last mark's links." },
     updated: { type: "string", description: "When it was last posted again (ISO 8601)." },
@@ -237,12 +238,12 @@ const HarvestHost = resource((file: HarvestFile) => {
         execute: ({ text, card, repo, commit, run, cwd, source, key, facts, mark }, { caller }) => commands.as(caller).post(text, card, { repo, commit, run, cwd }, { source, key, facts, mark }),
       })),
       list: tool({
-        description: `Items, newest first, each with its whole text, its status (changed and changedBy: when and by whom it was last set), and its last mark's note and links. A page holds what fits in about ${LIST_CHARS.toLocaleString("en-US")} characters; pass its next as before for the next one. An item longer than that comes alone, cut (size is its whole length): list it again by id with from, the characters read so far, for the rest.`,
+        description: `Items, newest first, each with its whole text, its status (changed and changedBy: when and by whom it was last set), and its last mark's note and links. A page holds what fits in about ${LIST_CHARS.toLocaleString("en-US")} characters; pass its next as before for the next one. An item longer than that comes alone, cut (size is its whole length): list it again by id, with its rest as from, for the rest.`,
         parameters: {
           type: "object",
           properties: {
             id: { type: "string", description: "Only this item (h_…): harvest show. It comes with its history: every post, update, mark and return to New." },
-            from: { type: "integer", description: "With id: the item's text from this character on (0-based), to read the rest of an item that came cut." },
+            from: { type: "integer", description: "With id: the item's text from here on, to read the rest of an item that came cut: the rest it came with." },
             status: { type: "string", enum: STATES, description: "Only items in this status." },
             source: { type: "string", enum: SOURCES, description: "Only items of this source (review includes older items with no source)." },
             key: { type: "string", description: "Only the item of this case (ER-12)." },

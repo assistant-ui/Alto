@@ -250,7 +250,8 @@ export class Items {
       }
       // The next page starts with it.
       if (items.length) return { items, next: seq + 1 };
-      items.push(cut(item, (t) => fits([{ ...item, text: t }])));
+      const part = cut(item, (t) => fits([{ ...item, text: t, rest: item.size }]));
+      items.push({ ...part, rest: (query.from ?? 0) + [...part.text].length });
       return { items, next: seq };
     }
     // Every row read fit: there may be older ones.
