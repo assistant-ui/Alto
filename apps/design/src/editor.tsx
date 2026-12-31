@@ -130,6 +130,16 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     if (id && inspectSelection) inspect(true);
     else if (!id || narrow) showRight(false);
   }
+  /** Picks what is pressed on the canvas. Answers with how to put the selection and the panels back. */
+  function press(id?: string, multi?: boolean) {
+    pick(id, !narrow, multi);
+    return () => {
+      picked.current = ids[0];
+      select(ids);
+      showRight(right);
+      showLayers(layersOpen);
+    };
+  }
   function reveal(id: string, multi = false) {
     const owner = !multi && doc.boards.find((b) => b.id === id || layers(b.children).some((c) => c.id === id));
     if (owner && owner.id !== current?.board.id) center({ id: owner.id });
@@ -326,7 +336,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
         <CreateTiles label="New artboard" tiles={sizes.map((s) => ({ label: s.name, icon: s.icon, color: s.color, sketch: s.sketch, onClick: () => create(s) }))} />
         <button type="button" className="muted-btn" onClick={() => open({ kind: "jsx" })}>Insert JSX</button>
       </>}
-    </div> : <Canvas {...{ state, views, people, selected, edit, focus }} canEdit={canEdit} extra={ids.slice(1)} hand={hand || space} left={leftRoom} right={rightRoom} select={(id, multi) => pick(id, !narrow, multi)} restore={(was) => { picked.current = was[0]; select(was); }} inspect={() => inspect(true)} />}
+    </div> : <Canvas {...{ state, views, people, selected, edit, focus }} canEdit={canEdit} extra={ids.slice(1)} hand={hand || space} left={leftRoom} right={rightRoom} select={press} inspect={() => inspect(true)} />}
     <FileBar open={{ file: worker.id, people, canEdit, run, items: () => <Item icon={Download01Icon} onSelect={backup}>Download design</Item> }}
       left={<>
         {canEdit && (board || undo || redo) && <div className="pill design-history">
