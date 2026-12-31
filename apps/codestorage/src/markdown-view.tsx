@@ -14,10 +14,12 @@ import { Marks, NOTE } from "./ui";
 
 export const isMarkdown = (path: string) => /\.(md|markdown|mdown)$/i.test(path);
 
-function markdownHooks(dir: string) {
+/** `doc`: where the file `shown` is drawn. */
+function markdownHooks(shown: string, doc: ParentNode) {
   return {
-    dir,
-    open: (p: string, section?: string) => void openLinked(p, section),
+    dir: parentDir(shown),
+    // A section of the file that is shown already: it isn't drawn again, so nothing later would scroll to it.
+    open: (p: string, section?: string) => (p === shown && section !== undefined ? scrollToSection(doc, section) : void openLinked(p, section)),
     async image(p: string) {
       const data = imageType(p) ? await bytesOf(p).catch(() => undefined) : undefined;
       return data ? imageUrl(p, data) : undefined;
@@ -47,7 +49,7 @@ export function Markdown({ text, p }: { text: string; p: string }) {
       try {
         const html = make();
         if (html === undefined) throw new TooMuch();
-        doc.replaceChildren(pageOf(html, markdownHooks(parentDir(p))));
+        doc.replaceChildren(pageOf(html, markdownHooks(p, doc)));
         setWhy(undefined);
         setDrawn((n) => n + 1);
       } catch (e) {
