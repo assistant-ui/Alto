@@ -4,6 +4,7 @@ import { cut } from "../../../../packages/protocol/src/cut";
 import { GUEST_READ_MOST, GUEST_READING_ROWS, guestBudget, guestCarried, guestMessagesMs, guestShort, guestExit, guestFacet, guestRows, guestRequest, guestTaken, guestUnheard, guestUnsaidCpu, type GuestAccount, type GuestEnded } from "../../files/guests/account";
 import { pendingIndex, type Entry } from "../../files/drive/pending-index";
 import { appRunner, appStore, keptDid, publicDid, storageDid, type StorageDid } from "../../identity/did/did-alias";
+import { named } from "../../agents/sessions/agentbase";
 import { SESSION_ID } from "../../agents/sessions/protocol";
 import { randomId } from "../../b64";
 import { firstSecret } from "../../ai-keys";
@@ -1254,8 +1255,8 @@ export class AppRunner extends DurableObject<Env> {
     if (a?.state === "open" && a.left < -GUEST_COST.hold && isGuest(this.#meta()?.owner ?? "")) this.#endFacet(FACET_RESTARTED);
   }
   /**
-   * A draft has all its pages connected, and one more comes: the newest wins. The socket that has been silent the longest
-   * goes (the facet's __altoDisplace). Only a socket gives its place: its page is told, and doesn't come back by itself; a
+   * A draft has all its pages connected, and one more comes: the newest wins. A page that is gone gives its place, else the
+   * one that was last used the longest ago (the facet's __altoDisplace). Only a socket gives its place: its page is told, and doesn't come back by itself; a
    * stream's would. False: no socket could be taken, and the one that comes waits.
    */
   async #guestDisplace(): Promise<boolean> {
@@ -2716,6 +2717,8 @@ export class AppRunner extends DurableObject<Env> {
           origins: shellOrigins(this.env),
           // env.alto.host: the cloud's one host service, Mint's, for the Mint app (platformHostCall).
           ...(this.#isMint(meta.app) ? { hostCalls: "answers" } : {}),
+          // env.alto.acceptWebSocket. Without it the app accepts its WebSockets itself.
+          ...(named(this.env.ALTO_SOCKETS, meta.owner) ? { sockets: true } : {}),
           // Its owner's storage is full: the runtime keeps its database from growing.
           full: this.#kv.get<string>("stored-full"),
           ...(isGuest(meta.owner) ? this.#guestInfo() : {}),

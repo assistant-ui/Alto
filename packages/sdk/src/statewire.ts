@@ -45,7 +45,7 @@
 // and the page reports why to Alto (stream-stopped: the reason and status only), unless the file was deleted.
 import { credential, serveHost, type StatewireHost } from "statewire/host";
 import type { StatewireMcp } from "statewire/mcp";
-import { DAY_MS, fileClients, frameParts, withSocket, type Sql } from "./statewire/statewire-serve.ts";
+import { DAY_MS, fileClients, frameParts, withSocket, type AcceptSocket, type Sql } from "./statewire/statewire-serve.ts";
 
 export { cloudTransport } from "./statewire/cloud-transport.ts";
 export type { Sql };
@@ -168,7 +168,7 @@ export function statewireFile(host: () => Parameters<typeof serveHost>[0], env: 
       if (whole instanceof Response) return whole;
       asked = whole;
     }
-    return withSocket(await handler(asked), request);
+    return withSocket(await handler(asked), request, (env as { alto?: { acceptWebSocket?: AcceptSocket } } | null | undefined)?.alto?.acceptWebSocket);
   };
 }
 

@@ -22,8 +22,8 @@ const RETRY_MS = [5_000, 40_000, 150_000, 600_000];
 /**
  * The socket is pinged this often, whatever comes in on it, and at once when it has been quiet this long; a host that
  * hibernates or runs no timers answers it. The cloud relies on it: on a draft made without an account that has all its
- * pages connected, the page that has said nothing for the longest gives its place to a new one (the runtime's
- * __altoDisplace), and a page that only watches says nothing else.
+ * pages connected, a page that says nothing any more is the first to give its place to a new one, and one that only pings
+ * is there, but not used (the runtime's __altoDisplace).
  */
 const PING_MS = 10_000;
 /** A ping unanswered this long: the socket is dropped, and Statewire dials again. */
