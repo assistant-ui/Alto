@@ -1,5 +1,5 @@
 // Read-only commit history, activity, language breakdown, and tree diffs for a Repo.
-import { isGenerated, lineCounts, tooLargeToDiff } from "alto-ui/diff-counts";
+import { isGenerated, lineCounter, tooLargeToDiff } from "alto-ui/diff-counts";
 import type { CommitObject, ReadCommitResult, TreeEntry } from "isomorphic-git";
 import { asText } from "./content";
 import { isVendored, languageFor } from "./languages";
@@ -12,7 +12,7 @@ export interface FileChange {
   before?: string;
   after?: string;
   /**
-   * Lines added and removed (lineCounts), so a page says them before it diffs: 0 and 0 for a binary file or a submodule,
+   * Lines added and removed (lineCounter), so a page says them before it diffs: 0 and 0 for a binary file or a submodule,
    * which have no lines; none when they weren't counted (past COUNT_MAX, or a side couldn't be read).
    */
   add?: number;
@@ -353,8 +353,9 @@ export function languages(repo: HistoryRepo, commit: string): Promise<LanguageBy
 /** What a commit changed against its first parent: each file, with its lines added and removed when it's text. */
 export async function changesIn(repo: HistoryRepo, oid: string): Promise<FileChange[]> {
   const files = await filesChangedIn(repo, oid);
+  const lines = lineCounter();
   let left = COUNT_MAX;
-  for (const f of files) left = await count(repo, f, left);
+  for (const f of files) left = await count(repo, f, left, lines);
   return files;
 }
 
@@ -450,12 +451,12 @@ async function filesChangedIn(repo: HistoryRepo, oid: string): Promise<FileChang
 }
 
 /**
- * Sets a changed file's lines added and removed, whether a tool wrote it and whether it's too large to diff
- * (tooLargeToDiff); what's left of `left` (COUNT_MAX) after its reads. A submodule or a binary file has no lines: 0
- * and 0. Uncounted (no lines set), and nothing left, when a side would pass what's left; uncounted when a side can't
- * be read: an object the repository lacks, a delta made from one past OBJECT_MAX, or the request's read budget spent.
+ * Sets a changed file's lines added and removed (`lines` counts them), whether a tool wrote it and whether it's too
+ * large to diff (tooLargeToDiff); what's left of `left` (COUNT_MAX) after its reads. A submodule or a binary file has no
+ * lines: 0 and 0. Uncounted (no lines set), and nothing left, when a side would pass what's left; uncounted when a side
+ * can't be read: an object the repository lacks, a delta made from one past OBJECT_MAX, or the request's read budget spent.
  */
-async function count(repo: HistoryRepo, f: FileChange, left: number): Promise<number> {
+async function count(repo: HistoryRepo, f: FileChange, left: number, lines: ReturnType<typeof lineCounter>): Promise<number> {
   if (isSubmodule(f)) {
     Object.assign(f, { add: 0, del: 0 });
     return left;
@@ -482,7 +483,7 @@ async function count(repo: HistoryRepo, f: FileChange, left: number): Promise<nu
     texts.push(text);
   }
   const [a, b] = texts as [string, string];
-  Object.assign(f, lineCounts(a, b), isGenerated(b || a) && { generated: true }, tooLargeToDiff(a, b) && { tooLarge: true });
+  Object.assign(f, lines(a, b), isGenerated(b || a) && { generated: true }, tooLargeToDiff(a, b) && { tooLarge: true });
   return left;
 }
 
