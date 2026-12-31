@@ -400,8 +400,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     let writing: Promise<unknown> = Promise.resolve();
     const write = (extra: Partial<Answer>) => (writing = writing.catch(() => {}).then(() => save(chat, message(extra), how)));
     let saving = 0;
-    // Written again somewhere else, that one stays: this one needn't go on.
-    const step = () => (saving++, void write({ going: DEVICE }).catch((e: unknown) => (refusedAs(e) === "changed" ? stop.abort() : refusedAs(e) === "gone" && clearInterval(beat))).finally(() => saving--));
+    // Written again or deleted somewhere else: this one needn't go on.
+    const step = () => (saving++, void write({ going: DEVICE }).catch((e: unknown) => (refusedAs(e) === "changed" || refusedAs(e) === "gone") && stop.abort()).finally(() => saving--));
     show();
     // So another page here knows that this one answers.
     const done = hold(chat);
