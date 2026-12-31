@@ -58,7 +58,6 @@ import {
   MIN_WIDTH,
   noteMove,
   parseAddr,
-  parseRange,
   RANGE_HELP,
   rangeOf,
   rangeText,
@@ -202,25 +201,17 @@ function asMove(text: unknown): RowMove | undefined {
     return undefined;
   }
   if (typeof m !== "object" || m === null) return undefined;
-  const { at, count, to, back, grow, totals } = m as Record<string, unknown>;
+  const { at, count, to, back, totals, ...kept } = m as Record<string, unknown>;
   const row = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < MAX_ROWS;
   if (!row(at) || (back !== undefined && !Number.isInteger(back))) return undefined;
   const taken = back === undefined ? {} : { back: back as number };
   if (row(to) && to >= at) return { at, to, ...taken };
   if (typeof count !== "number" || !Number.isInteger(count) || count === 0 || Math.abs(count) > MAX_ROWS) return undefined;
-  if (typeof grow === "number") {
-    if (count < 0 || !Number.isInteger(grow) || grow < 1 || grow > Math.max(1, MAX_ROWS - at - count) || totals !== undefined) return undefined;
-    return { at, count, ...taken, grow };
-  }
-  const move: RowMove = { at, count, ...taken, ...(grow === true && { grow }) };
-  if (grow === true && totals !== undefined) {
-    if (count < 0 || !totals || typeof totals !== "object" || Array.isArray(totals)) return undefined;
-    for (const [key, rows] of Object.entries(totals)) {
-      if (parseRange(key)?.r2 !== at - 1 || !Number.isInteger(rows) || rows < 2 || at + count + rows > MAX_ROWS) return undefined;
-    }
-    move.totals = totals as Record<string, number>;
-  }
-  return move;
+  // Until Dec 31, 2026 an insert kept `true` for its one row of totals, with the longer runs by their range in `totals`.
+  const grow = kept.grow === true ? Math.max(1, ...Object.values(totals ?? {})) : kept.grow;
+  if (grow === undefined) return { at, count, ...taken };
+  if (typeof grow !== "number" || count < 0 || !Number.isInteger(grow) || grow < 1 || grow > Math.max(1, MAX_ROWS - at - count)) return undefined;
+  return { at, count, ...taken, grow };
 }
 
 /** The file as the host reads and writes it. Sheets (index.ts) gives it. */

@@ -681,9 +681,6 @@ export function shift(input: string, dr: number, dc: number): string {
 /** The top or the bottom end of a range. */
 type Edge = "lo" | "hi";
 
-/** Older inserts kept a separate run length for each range totaled in more than one row. */
-type LegacyTotals = Record<string, number>;
-
 /** How many consecutive rows from `at` total any range ending just above the insert. */
 function totalsBelow(cells: Cells, at: number): number {
   let r = at;
@@ -708,10 +705,10 @@ function totalsBelow(cells: Cells, at: number): number {
  * range takes in rows inserted inside it and loses the deleted ones; a reference to a cell deleted, or a range
  * deleted whole, becomes #REF!, and so does a cell pushed off the sheet (a range's end stops at its last row).
  * One whose last text in quotes isn't closed yet, as while it is typed, is followed too.
- * `r`: the formula's row before an insert. `grow` says how many rows of totals take it in, per range on older moves.
+ * `r`: the formula's row before an insert. `grow` says how many rows of totals take it in.
  * `only`: just these rows follow (fixedRows), each as the end of its range that it was, and the others stay as written.
  */
-function rowsMoved(input: string, at: number, count: number, r?: number, grow: number | LegacyTotals = 0, only?: Map<number, Edge>): string {
+function rowsMoved(input: string, at: number, count: number, r?: number, grow = 0, only?: Map<number, Edge>): string {
   if (!isFormula(input) || !count) return input;
   let toks: Token[];
   try {
@@ -721,9 +718,7 @@ function rowsMoved(input: string, at: number, count: number, r?: number, grow: n
   }
   const src = input.slice(1);
   const last = at - count - 1;
-  const under = r !== undefined && r >= at && (typeof grow !== "number" || r < at + grow)
-    ? addedUp(input, r).filter((g) => g.r2 === at - 1 && (typeof grow === "number" || r === at || r - at < (grow[rangeText(g)] ?? 0)))
-    : [];
+  const under = r !== undefined && r >= at && r < at + grow ? addedUp(input, r).filter((g) => g.r2 === at - 1) : [];
   /** Where row `r` goes, or undefined for a deleted one; `edge` says which end of a range it is, which stays inside. */
   const row = (r: number, edge?: Edge): number | undefined => {
     if (r < at) return r;
@@ -817,10 +812,9 @@ export function movingRows(cells: Cells, at: number, count: number, grow = false
 /**
  * Rows inserted (count over 0) or deleted (under 0) at row `at` (from 0), or the rows `at` to `to` sorted. `back`:
  * the move takes that one back (by its number, the count it made): deleted rows put back, a sort undone. `grow`:
- * how many rows of totals take in an insert. Earlier inserts without `grow` grew none. With `grow: true` only
- * the first row grew, except where `totals` kept a longer run for a particular range.
+ * how many rows of totals take in an insert. Without it, none do.
  */
-export type RowMove = ({ at: number; count: number; grow?: number | true; totals?: LegacyTotals } | { at: number; to: number }) & { back?: number };
+export type RowMove = ({ at: number; count: number; grow?: number } | { at: number; to: number }) & { back?: number };
 /** How many row moves the sheet has had, and the last of them, oldest first: the last is move number `n`. */
 export type Moves = { n: number; last: RowMove[] };
 /** Twice the steps a page keeps to undo: taking each of a person's own row moves back counts one more. */
@@ -877,21 +871,7 @@ function withRows(since: (RowMove & { n?: number })[], at: number, n: number): {
       else moves.push({ ...m, to: at - 1 }, { ...m, at: at + n, to: m.to + n });
     } else if (m.count > 0) {
       const insert = { ...m, at: m.at <= at ? m.at : m.at + n };
-      if (typeof m.grow === "number" && m.at <= at && at < m.at + m.grow) insert.grow = m.grow + n;
-      if (m.totals) {
-        insert.totals = {};
-        for (const [key, rows] of Object.entries(m.totals)) {
-          if (m.at <= at) {
-            insert.totals[key] = at < m.at + rows ? rows + n : rows;
-            continue;
-          }
-          const g = parseRange(key)!;
-          // A range starting at the cut could have started anywhere in the deleted rows, or just after them.
-          const first = g.r1 > at ? g.r1 + n : g.r1;
-          const last = g.r1 >= at ? g.r1 + n : g.r1;
-          for (let r1 = first; r1 <= last; r1++) insert.totals[rangeText({ ...g, r1, r2: insert.at - 1 })] = rows;
-        }
-      }
+      if (m.grow && m.at <= at && at < m.at + m.grow) insert.grow = m.grow + n;
       moves.push(insert);
       if (m.at <= at) at += m.count;
     } else {
@@ -984,7 +964,7 @@ export function keysAfter<T>(byKey: Record<string, T>, since: RowMove[]): Record
 export function inputAfter(input: string, since: RowMove[], key?: string, only?: Map<number, Edge>): string {
   let r = key && isFormula(input) ? parseAddr(key)?.r : undefined;
   for (const m of since) {
-    if (!("to" in m)) input = rowsMoved(input, m.at, m.count, r, m.grow === true ? m.totals ?? 1 : m.grow, only);
+    if (!("to" in m)) input = rowsMoved(input, m.at, m.count, r, m.grow, only);
     r = r === undefined ? r : rowAfter(r, [m]);
   }
   return input;
