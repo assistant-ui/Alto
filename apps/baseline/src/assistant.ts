@@ -34,14 +34,14 @@ export class Readings {
   }
 }
 
-/** One change of its own to a note: what the note said right before it, none for a note it added, and right after. */
-export type Wrote = { from?: string; to: string };
+/** One change of its own to a note: what the note said right before it, none for a note it added, and right after. `turn`: the answer it was made in. */
+export type Wrote = { id: number; turn: string; from?: string; to: string };
 
 /**
  * What a note says (`now`) with its changes taken back, the last one first: each by itself, so what anybody else
  * wrote before, between or after them stays. One whose words somebody wrote in since is `left` as it is.
  */
-export function takenBack(wrote: readonly Wrote[], now: string): { text: string; left: boolean } {
+export function takenBack(wrote: readonly Pick<Wrote, "from" | "to">[], now: string): { text: string; left: boolean } {
   let left = false;
   for (const { from, to } of [...wrote].reverse()) {
     if (from === undefined) continue;
@@ -58,9 +58,9 @@ export type Desk = { notes: State["notes"]; commands?: ReturnType<typeof useStat
 export class NotesAssistant extends Assistant {
   desk: Desk = { notes: [] };
   /** It added a note, or changed one: the page marks it (alto-ui/flag), or where the person `read` all it says now, before they approved it, marks it no more. */
-  onChanged?: (id: number, wrote: Wrote, read: boolean) => void;
+  onChanged?: (wrote: Wrote, read: boolean) => void;
 
-  protected job({ words }: Turn, did: (part: Part) => void): Job {
+  protected job({ id: turn, words }: Turn, did: (part: Part) => void): Job {
     const readings = new Readings();
     const seen = new Map<number, string>();
     const pictured = new Set(this.desk.notes.flatMap((note) => (note.picture ? note.id : [])));
@@ -76,7 +76,7 @@ export class NotesAssistant extends Assistant {
       ]
         .filter(Boolean)
         .join("\n\n"),
-      tools: this.desk.commands ? toolsOf(() => this.desk, readings, did, this.may, (...made) => this.onChanged?.(...made)) : [],
+      tools: this.desk.commands ? toolsOf(() => this.desk, readings, did, this.may, (wrote, read) => this.onChanged?.({ ...wrote, turn }, read)) : [],
     };
   }
 }
@@ -85,7 +85,7 @@ export class NotesAssistant extends Assistant {
  * What changes the notes `desk` has, for its own assistant and for Alto's (offer.ts). `readings`: what each note said
  * as the model read it. Its change begins there, so what somebody else writes meanwhile stays.
  */
-export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) => void, may?: Assistant["may"], onChanged?: NotesAssistant["onChanged"]): OwnTool[] {
+export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) => void, may?: Assistant["may"], onChanged?: (wrote: Omit<Wrote, "turn">, read: boolean) => void): OwnTool[] {
   const tool = tooling(did, "Send less.", may);
   const commands = () => {
     const { commands } = desk();
@@ -103,7 +103,7 @@ export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) 
         // Known as the file keeps it, trimmed: a space more would pass for one somebody else took out.
         const text = sent.text.trim();
         const { id } = await commands().add(text, null, null, true);
-        onChanged?.(id, { to: text }, read);
+        onChanged?.({ id, to: text }, read);
         return { said: "Added a note", answer: { id, rev: readings.give(id, text) } };
       },
     }),
@@ -123,7 +123,7 @@ export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) 
         const from = readings.of(id, rev);
         // A file still served by a build from before it answered with these says neither.
         const { was = from, now = text } = await commands().change(id, text, from);
-        onChanged?.(id, { from: was, to: now }, read);
+        onChanged?.({ id, from: was, to: now }, read);
         return { said: "Changed a note", answer: { id, rev: readings.give(id, text) } };
       },
     }),

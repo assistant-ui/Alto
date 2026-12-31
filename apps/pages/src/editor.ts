@@ -22,6 +22,7 @@ import { $createListItemNode, $createListNode, $isListItemNode, $isListNode, Lis
 import { BOLD_ITALIC_STAR, BOLD_STAR, CHECK_LIST, CODE, HEADING, HIGHLIGHT, INLINE_CODE, ITALIC_STAR, ORDERED_LIST, QUOTE, registerMarkdownShortcuts, STRIKETHROUGH, UNORDERED_LIST, type ElementTransformer } from "@lexical/markdown";
 import { $createHeadingNode, $createQuoteNode, $isHeadingNode, $isQuoteNode, HeadingNode, QuoteNode, registerRichText } from "@lexical/rich-text";
 import { $patchStyleText } from "@lexical/selection";
+import { lastAnswer } from "alto-ui/last-answer";
 import { composing, escapes, shortcutKey } from "alto-ui/keys";
 import { type Gap, gapAfter, gapIndex, gapKey, gapOf } from "alto-ui/gap";
 import { carryCaret } from "alto-ui/lay-blocks";
@@ -685,7 +686,7 @@ function turned({ tags: left, files: held, look: wore, ...from }: Edit, { tags: 
  * What the assistant changed that this person hasn't seen to: the blocks it is in, in runs that follow each other, and
  * the block over each place it took some out of (null: the page's top). With neither, it changed what is beside them. `title`: the page's name or icon too.
  */
-export type Flagged = { answers: number; runs: string[][]; gaps: (string | null)[]; title: boolean };
+export type Flagged = { /** Of more than one answer. */ earlier: boolean; runs: string[][]; gaps: (string | null)[]; title: boolean };
 
 export interface EditorOptions {
   /** An id for a new block. */
@@ -1354,7 +1355,7 @@ export class Editor {
     const gaps = new Set(steps.flatMap((step) => step.flag!.gone.map((over) => over.find((id) => at.has(id)) ?? null)));
     // Beside a block that is marked, the mark says it.
     const alone = [...gaps].filter((id) => !(id && put.has(id)) && !put.has(this.held[id === null ? 0 : at.get(id)! + 1]?.id ?? ""));
-    return { answers: new Set(steps.map((step) => step.flag!.turn)).size, runs, gaps: this.held.length ? alone : [], title: steps.some((step) => step.page && ("title" in step.page.after || "icon" in step.page.after)) };
+    return { earlier: lastAnswer(steps, (step) => step.flag!.turn).earlier, runs, gaps: this.held.length ? alone : [], title: steps.some((step) => step.page && ("title" in step.page.after || "icon" in step.page.after)) };
   }
   /** The person has seen to what the assistant changed: it stays, theirs to undo as before. */
   accept() {
@@ -1365,10 +1366,10 @@ export class Editor {
   /** Takes back the last answer still marked. Earlier answers stay marked. Redo makes it again. */
   refuse() {
     if (!this.#editable) return;
-    const turn = this.#undo.findLast((step) => step.flag)?.flag?.turn;
-    if (turn === undefined) return;
-    const steps = this.#undo.filter((step) => step.flag?.turn === turn).map((step) => step.flag!.read.reduce(unread, step)).reverse();
-    this.#undo = this.#undo.filter((step) => step.flag?.turn !== turn);
+    const { last } = lastAnswer(this.#undo.filter((step) => step.flag), (step) => step.flag!.turn);
+    if (!last.length) return;
+    const steps = last.map((step) => step.flag!.read.reduce(unread, step)).reverse();
+    this.#undo = this.#undo.filter((step) => !last.includes(step));
     // Each is taken back from what the one before it left, which the page's file doesn't have yet.
     let page = this.#opts.page();
     for (const step of steps) page = this.#turn(step, false, page);

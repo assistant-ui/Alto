@@ -16,11 +16,11 @@ const BAR = 48;
 /**
  * `els`: what stands changed, on the page as it is now. `over`: what else floats at the page's foot, as a selector: the pill
  * stays above it, as above the chat. `onAsk`: what to change instead, in the person's words; without it that isn't offered. `onProblem`: why dictation is over.
- * `last`: earlier answers stay marked after Undo.
+ * `last`: earlier answers stay marked after Undo, which takes back the newest (alto-ui/last-answer).
  * `mayRestart`: the app's word on what is only on its page, before it starts again for the microphone.
  * `onRestart`: the page starts again to have the microphone, and this is gone after it: the app keeps those words.
  */
-export function Flag({ els, over, last, onUndo, onAsk, onAccept, onProblem, mayRestart, onRestart }: { els: () => (Element | null | undefined)[]; over?: string; last?: boolean; onUndo: () => void; onAsk?: (words: string) => void; onAccept: () => void; onProblem: (why: string) => void; mayRestart: MayRestart; onRestart: (words: string) => void }) {
+export function Flag({ els, over, last, onUndo, onAsk, onAccept, onProblem, mayRestart, onRestart }: { els: () => (Element | null | undefined)[]; over?: string; last: boolean; onUndo: () => void; onAsk?: (words: string) => void; onAccept: () => void; onProblem: (why: string) => void; mayRestart: MayRestart; onRestart: (words: string) => void }) {
   const [asking, setAsking] = useState(false);
   const [at, setAt] = useState<{ x: number; top: number }>();
   /** Under the lowest of what is in sight, or at the window's foot where that goes on past it. */
