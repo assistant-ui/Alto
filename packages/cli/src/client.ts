@@ -5,7 +5,7 @@
 import { hostname } from "node:os";
 import { cmd } from "./edition.ts";
 import { join } from "node:path";
-import { bearer, forgetToken, hostOf, SignedOut } from "./auth.ts";
+import { bearer, forgetToken, SignedOut } from "./auth.ts";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import { callersMistake } from "./exit.ts";
 import { hearLatest } from "./update.ts";
@@ -87,15 +87,16 @@ function refusedOf(status: number, parsed: unknown, text: string): Refused {
 export type Identity = { agent?: string; session?: string };
 
 /**
- * The agent each host's sign-in is, where a host signs every CLI in as one of its owner's agents (a personal Alto host,
+ * The agent the sign-in is on each file, where a host signs every CLI in as one of its owner's agents (a personal Alto host,
  * such as nomOS's: `nom`), learned from its refusal (`agent_not_yours` with `data.signIn`) and kept in
- * `sign-in-agents.json`. On such a host this CLI's agent is that agent's sub-agent (AUI-1092): `nom/antigravity`,
+ * `sign-in-agents.json` by the file's URL (one board never names this agent on another). On such a host this CLI's agent is that agent's sub-agent (AUI-1092): `nom/antigravity`,
  * `nom/<session>`, which the Board takes as the sign-in's own; elsewhere it is as it was.
  */
+const keyOf = (url: string) => url.replace(/\/+$/, "");
 const signInAgentsFile = () => join(configDir(), "sign-in-agents.json");
 const signInAgentOf = (url: string): string | undefined => {
   try {
-    return readJson<Record<string, string>>(signInAgentsFile(), {})[hostOf(url)];
+    return readJson<Record<string, string>>(signInAgentsFile(), {})[keyOf(url)];
   } catch {
     return undefined;
   }
@@ -241,18 +242,19 @@ export class BoardClient {
   constructor(entry: BoardEntry, identity: Identity = {}, fetcher: typeof fetch = fetch) {
     this.entry = entry;
     this.identity = entry.dev === undefined ? underSignIn(identity, signInAgentOf(entry.url)) : identity;
-    this.fetcher = fetcher;
+    // No redirect is followed: a request says who asks and what, for this file's host alone.
+    this.fetcher = (input, init) => fetcher(input, { ...init, redirect: "error" });
   }
 
   /**
-   * A refusal that names this host's sign-in agent (signInIn): kept for the host, and this client's agent named under it
+   * A refusal that names the sign-in's agent here (signInIn): kept for this file, and this client's agent named under it
    * from now on. True when the call should be sent again as that.
    */
   protected learnSignIn(refused: Refused): boolean {
     const over = signInIn(refused, this.identity);
     if (!over) return false;
     try {
-      writeJson(signInAgentsFile(), { ...readJson<Record<string, string>>(signInAgentsFile(), {}), [hostOf(this.entry.url)]: over });
+      writeJson(signInAgentsFile(), { ...readJson<Record<string, string>>(signInAgentsFile(), {}), [keyOf(this.entry.url)]: over });
     } catch {
       // Not kept: this process names it all the same.
     }
