@@ -1,7 +1,7 @@
 {
   "packages": [
-    "@alto-os/sdk@0.0.12",
-    "@alto-os/shell@0.0.11"
+    "@alto-os/sdk@0.0.18",
+    "@alto-os/shell@0.0.15"
   ],
   "covered": {
     "@alto-os/sdk": [
@@ -27,14 +27,17 @@
       "Capability",
       "ColorSchemePreference",
       "EmbedError",
+      "EmbedOptions",
       "EmbeddedApp",
       "LiveOptions",
       "PermissionRequest",
+      "Services",
       "SpendLimit",
       "SpendStore",
       "aiGateway",
       "embedApp",
-      "loadBundle"
+      "loadBundle",
+      "unstable_tool"
     ],
     "@alto-os/shell/loader": [],
     "@alto-os/shell/react": [

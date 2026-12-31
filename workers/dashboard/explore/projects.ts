@@ -20,12 +20,12 @@ export function archive(slug: string, files: Project) {
 // Explicit names because the gallery tree can contain private working files, generated output and dependencies.
 const APP = [
   ".gitignore", "package.json", "tsconfig.json", "index.html", "vite.config.ts", "next.config.ts",
-  "main.js", "style.css", "main.tsx", "main.ts", "use-match-media.ts", "public/icon.svg", "public/manifest.webmanifest",
+  "main.js", "style.css", "main.tsx", "main.ts", "mail.tsx", "open.tsx", "screens.ts", "reply.html", "drafts.html", "use-match-media.ts", "public/icon.svg", "public/manifest.webmanifest",
   "backend/index.ts", "src/main.tsx", "src/app/layout.tsx", "src/app/page.tsx",
 ];
 const HOST = [
   ".gitignore", "package.json", "tsconfig.json", "index.html", "vite.config.ts", "src/main.ts", "src/main.tsx",
-  "src/host.ts", "src/host.tsx", "src/index.css", "src/echo-model.ts", "api/ai.ts", "api/reports.ts",
+  "src/host.ts", "src/host.tsx", "src/mail.ts", "src/screen.ts", "src/index.css", "src/echo-model.ts", "api/ai.ts", "api/reports.ts",
 ];
 
 export function exampleProject(slug: string, dir: string, read: (path: string) => string, readme: string) {
@@ -34,7 +34,8 @@ export function exampleProject(slug: string, dir: string, read: (path: string) =
     for (const name of names) {
       const path = `${folder}/${name}`;
       if (!existsSync(join(dir, path))) continue;
-      const text = read(join(dir, path));
+      const released = join(dir, "published", path);
+      const text = read(existsSync(released) ? released : join(dir, path));
       files[path] = name === "package.json" ? published(text) : text;
       if (name === "package.json" && files[path].includes("workspace:")) throw new Error(`docs: unpublished dependency in ${slug}/${path}`);
     }

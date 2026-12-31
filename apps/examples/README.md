@@ -11,6 +11,9 @@ Inside this repository, the examples and gallery use both packages from the work
 and the ZIPs in [Alto docs](https://alto-os.com/docs) use the npm versions listed in
 [`gallery/published.ts`](gallery/published.ts). A new version can land on main before npm makes it available.
 
+A project using an unreleased API can keep the small adapters for npm in `published/app/` or `published/host/`.
+The Code tab and ZIP use them in place of the matching files. Remove those adapters when the pinned versions support the API.
+
 Before updating the downloads, check that the release appears in `npm view @alto-os/shell versions` or
 `npm view @alto-os/sdk versions`. Update `gallery/published.ts` and run `pnpm explore:build` at the repository root.
 Unzip a project from `workers/dashboard/dist/explore/docs/projects/` outside the workspace and follow its

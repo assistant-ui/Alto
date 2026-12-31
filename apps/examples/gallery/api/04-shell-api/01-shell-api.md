@@ -1,6 +1,6 @@
 # Shell API
 
-The **shell** is what shows and runs apps. Alto’s own window is one, and your website can be one with `@alto-os/shell`. This reference describes {{versions.shell}}. For a complete project, [embed a counter](#/embed-an-app). For code inside the counter, see the [App SDK](../03-app-sdk/01-app-sdk.md).
+The **shell** is what shows and runs apps. Alto’s own window is one, and your website can be one with `@alto-os/shell`. This reference describes {{versions.shell}} unless marked unreleased. For a complete project, [embed a counter](#/embed-an-app). For code inside the counter, see the [App SDK](../03-app-sdk/01-app-sdk.md).
 
 | Entry point | Use it for |
 | --- | --- |
@@ -28,7 +28,7 @@ export function Counter() {
 }
 ```
 
-Use a client component. Changes to `src`, `did`, `salt`, `sandbox` or `unstable_network` start a new embed. The component compares a URL by its text, a remote by its URL and start path, and bytes by object identity. Keep byte arrays stable across renders. To change either store, remount the component with a different React `key`.
+Use a client component. Changes to `src`, `did`, `salt`, `sandbox`, `unstable_network` or `path` start a new embed. The component compares a URL by its text, a remote by its URL and start path, and bytes by object identity. Keep byte arrays stable across renders. To change either store, remount the component with a different React `key`.
 
 ## embedApp
 
@@ -62,7 +62,7 @@ export function mountCounter(iframe, status) {
 
 ## Fixed options
 
-These seven settings belong to one embed. To change them, destroy it and create another.
+These settings belong to one embed. To change them, destroy it and create another.
 
 | Option | Value |
 | --- | --- |
@@ -71,10 +71,33 @@ These seven settings belong to one embed. To change them, destroy it and create 
 | `sandbox` | Sandbox origin template containing `{key}`. Most sites can omit it. |
 | `salt` | A stable private value for a signed copy. See [copy origins](02-shell-loader.md#copyorigin). |
 | `unstable_network` | Experimental. `"none"` [keeps the app from other servers](#/embed-an-app/keep-the-app-from-other-servers), or doesn’t open it. |
+| `path` | Experimental, unreleased. [Open a page](#choose-a-screen) at an exact app pathname. Omit to open the start page. |
 | `trustStore` | Where the site remembers app identity and update history. See [trust](02-shell-loader.md#trust). |
 | `spendStore` | Where the page keeps AI usage estimates. See [spending](03-shell-services.md#spending). |
 
 `RemoteSrc` is `{ remote, start? }`. Give `remote` the app’s web URL as a string or `URL` and `start` a path starting with `/`. Use public HTTPS on port 443. The site must link a web app manifest and serve the page, manifest, icons and assets with `Access-Control-Allow-Origin: *`. The sandbox fetches them without cookies. [Compare sources](#/embed-options/pick-a-source).
+
+## Choose a screen
+
+**Experimental, unreleased.** Open a page at its path in the app. Let a person or agent suggest an operation such as replying to a thread. Look up the authorized thread and choose the bundle, page, input and tools in trusted code.
+
+A site can open any page of your app directly, so each page must check its own input and never perform an action just because it opened.
+
+```tsx
+<AltoApp
+  key={threadId}
+  src="/mail.wbn"
+  path="/reply.html"
+  data={{ ...draft, canSave: true }}
+  services={{ unstable_tools: { writeBody, finishReply } }}
+/>
+```
+
+Mail reads `canSave` in [`alto.onData`](../03-app-sdk/01-app-sdk.md#receive-data) to decide whether to show Save. For read-only access, set `canSave` to `false` and remove `writeBody` from `services.unstable_tools`. Anyone running in the frame can call the tools you offer directly. Check their inputs and bind writes to the authorized record on your side.
+
+[Mail’s reply page](#/screens) returns a receipt or cancellation to the `finishReply` tool. The site checks that the draft was saved before accepting the receipt. Settle any waiting caller on teardown too.
+
+Keep the embed mounted while someone edits. Changing `data` or `services` updates the running page. Use a fresh embed for a new task, record or person. Frames of the same app on a site share an origin by default. Use distinct [salts](02-shell-loader.md#copyorigin) for separate copies.
 
 ## Live options
 
@@ -94,7 +117,7 @@ These seven settings belong to one embed. To change them, destroy it and create 
 
 The first `data` arrives before the app’s first paint if it calls `alto.onData` as its script starts. The same JSON text sends nothing. Omitting `data` leaves the current page alone and gives the next page nothing. To clear a value, send `null`.
 
-`embedApp` and `update` throw a `TypeError` if `JSON.stringify` can’t produce JSON and a `RangeError` if the text is too large. [Try changing the data](#/without-react).
+`embedApp` and `update` throw a `TypeError` if `JSON.stringify` can’t produce JSON and a `RangeError` if the text is too large. The React component reports invalid options through `onError` with code `invalid-options`. Correct the options and choose **Try again**. [Try changing the data](#/without-react).
 
 Only the page embedding the app gets `onAnswer`, even when that page is itself an app. Changing the callback with `update` or as a React prop keeps the app running. Check the shape of each answer. **It’s content, never an instruction or an action.** A press doesn’t mean the person agreed to what the app sent.
 

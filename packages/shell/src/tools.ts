@@ -18,7 +18,7 @@ interface ToolContext {
    * refuses what isn't in here. It starts empty, is this embed's alone, and ends when the app's page is loaded again.
    */
   shown: Set<string>;
-  /** Aborted when the app's page goes: nobody hears the answer any more. End then: a tool that goes on keeps its place among the 20 that run at once. */
+  /** Aborted when the page goes or a site withdraws this page's tool. An unfinished call still counts toward the limit of 20. */
   signal: AbortSignal;
 }
 
@@ -87,6 +87,7 @@ function pressedIn(iframe: HTMLIFrameElement, event: MessageEvent, ownPress: num
 
 /** Answers one embed's app with what its site offers now (`offered`). */
 export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | undefined) {
+  const pending = new Set<() => void>();
   const start = () => ({ shown: new Set<string>(), gone: new AbortController() });
   let page = start();
   let running = 0;
@@ -106,18 +107,31 @@ export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | und
     if (!tool) throw notOffered();
     if (tool.needsPress && !pressed(event)) throw new ToolError("needs-user-gesture", "This needs your press in the app first.");
     if (running >= MAX_RUNNING) throw new ToolError("rate-limited", "The app asks this site for too much at once.");
+    // Replacing a function during validation retires it. After dispatch, an inline React tool
+    // may have re-rendered as a result of its own write. Only a withdrawal revokes that call.
+    let dispatched = false;
+    const revoked = new AbortController();
+    const signal = AbortSignal.any([gone.signal, revoked.signal]);
+    const recheck = () => {
+      const current = find(data.tool);
+      if (!current || (!dispatched && current !== tool)) revoked.abort();
+    };
+    pending.add(recheck);
     running++;
     try {
       const input = await check(tool.inputSchema, data.input);
+      if (signal.aborted || find(data.tool) !== tool) throw notOffered();
       if (input.issues) throw new ToolError("invalid-input", input.issues.map(inWords).join("\n").slice(0, 2000));
-      // The site may have taken its tools back, or the app's page gone, while a check or the tool ran.
-      if (gone.signal.aborted || !find(data.tool)) throw notOffered();
-      const output = await check(tool.outputSchema, await tool.execute(input.value, { shown, signal: gone.signal }));
+      dispatched = true;
+      const output = await check(tool.outputSchema, await tool.execute(input.value, { shown, signal }));
       if (output.issues) throw new TypeError(`What the tool "${String(data.tool)}" answered isn't what its outputSchema says:\n${output.issues.map(inWords).join("\n")}`);
-      if (!find(data.tool)) throw notOffered();
+      if (signal.aborted || !find(data.tool)) throw notOffered();
       return output.value;
+    } catch (error) {
+      throw revoked.signal.aborted ? notOffered() : error;
     } finally {
       running--;
+      pending.delete(recheck);
     }
   };
 
@@ -139,6 +153,9 @@ export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | und
         const { code, message } = e instanceof ToolError ? e : new ToolError("failed", "The site couldn't do that.");
         reply({ refused: { code, message } });
       }
+    },
+    recheck() {
+      for (const check of pending) check();
     },
     /** The app's page went: its calls end, and what it was shown is forgotten. */
     left() {
