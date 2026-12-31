@@ -38,13 +38,23 @@ if ((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTimin
   }
   last = undefined;
 }
-window.addEventListener("pagehide", () => {
+let saving: ReturnType<typeof setTimeout> | undefined;
+let savedAt = -Infinity;
+function save() {
+  clearTimeout(saving);
+  saving = undefined;
+  savedAt = performance.now();
   try {
+    // Refused, for its size say, none is there: an older one would name pages the apps have left.
+    sessionStorage.removeItem(KEPT);
     sessionStorage.setItem(KEPT, JSON.stringify({ last: keyNow(), all: [...scrolls], pages: pagesToKeep() }));
   } catch {
     // As above.
   }
-});
+}
+/** As a page changes, as soon as its step is written, and at most twice a second: a tab the browser discards has no pagehide. */
+const saveSoon = () => void (saving ??= setTimeout(save, savedAt + 500 - performance.now()));
+window.addEventListener("pagehide", save);
 /** `path`: an address of the app's, which starts with "/". `step`: the step's key; none for the tab's own. */
 const scrollKey = (id: string, path: string, step?: string) => `${id} ${step === undefined ? "" : `${step} `}${path}`;
 function keepScroll(to: Scroll, ...of: Parameters<typeof scrollKey>) {
@@ -219,7 +229,7 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
         iframe.contentWindow?.postMessage({ type: "alto:navigate", path: asked.path, state: asked.state, by: 0, load, own: true, scroll }, origin);
         return;
       }
-      if (at) keepPage(at);
+      if (at) (keepPage(at), saveSoon());
       return showInUrl(id, at, navigate, push, side);
     };
   }
