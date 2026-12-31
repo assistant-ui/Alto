@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { openSignIn } from "../connections/connections-account";
 import { Button, ghostButton } from "../../components/button";
 import { agentsError } from "../../components/looks";
@@ -7,10 +7,22 @@ import { agentsError } from "../../components/looks";
  * `where`: the personal host it is on; none: Alto's. `over`: the sign-in is known to have ended, so it stands out. */
 export function SignInAgain({ connection, where, over, before, after, onDone }: { connection: string; where?: string; over?: true; before: string; after: string; onDone?: () => void }) {
   const [state, setState] = useState<{ busy?: true; done?: true; error?: string }>({});
-  const start = () => {
+  const turn = useRef(0);
+  const start = async () => {
+    const mine = ++turn.current;
     setState({ busy: true });
-    // Its window seems closed: it can be tried again. The first one still counts if it is finished.
-    void (async () => openSignIn({ renew: connection }, where, (says) => setState({ busy: says === "finishing" || undefined })).done)().then(() => (setState({ done: true }), onDone?.()), (e: Error) => setState({ error: e.message }));
+    try {
+      await openSignIn({ renew: connection }, where, (says) => {
+        if (mine === turn.current) setState({ busy: says === "finishing" || undefined });
+      }).done;
+    } catch (e) {
+      if (mine === turn.current) setState({ error: (e as Error).message });
+      return;
+    }
+    // A window that seemed closed can still finish. Once either succeeds, neither can undo it.
+    turn.current++;
+    setState({ done: true });
+    onDone?.();
   };
   return (
     <>
