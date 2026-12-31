@@ -48,7 +48,8 @@
 //                                             are older ones, and trust per principle over its last reviews
 //     GET  /reviews/<id>                      { review, answers, misses, principles }: principles are the philosophy's
 //     POST /reviews { subject, philosophy, summary, hunches, needsSimon?, by? }   an agent files its review
-//     POST /reviews/<id>/answer { hunch, agree, note? }              the owner in person: agree or disagree with a verdict
+//     POST /reviews/<id>/answer { hunch, agree, note?, was? }        the owner in person: agree or disagree with a verdict;
+//                                             was: the answer as read ({ agree, note? }), refused (409) once it changed
 //     POST /reviews/<id>/miss { text, principle? }                  the owner in person: a hunch the review missed
 //     POST /reviews/<id>/miss/<m>/remove                            the owner in person: takes miss m (m1, m2, …) back
 //     GET  /changes?after=<seq>&limit=        { changes, head }: what happened, in order, for a host that tells its
@@ -240,7 +241,7 @@ export class Blueprints extends DurableObject<Env> {
       const name = await this.#ownerName(who.user);
       if (rp[3]) return json({ removed: this.#reviews.unmiss(id, rp[3], name) });
       const b = await body();
-      if (rp[2] === "answer") return json(this.#reviews.answer(id, { hunch: b.hunch, agree: b.agree, note: b.note, by: name }));
+      if (rp[2] === "answer") return json(this.#reviews.answer(id, { hunch: b.hunch, agree: b.agree, note: b.note, was: b.was, by: name }));
       return json({ miss: this.#reviews.miss(id, { text: b.text, principle: b.principle, by: name }) }, 201);
     }
     if (path === "/edits" && method === "POST") {
