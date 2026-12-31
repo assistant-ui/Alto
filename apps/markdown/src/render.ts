@@ -6,6 +6,7 @@ import { Marked, type Token } from "marked";
 import { htmlTooMuch } from "alto-ui/markdown-limits";
 import { withoutBom } from "../../shared/bom";
 import { cjkBold } from "../../shared/cjk-bold";
+import { factsAsCode } from "../../shared/front-matter";
 import { headingIds } from "../../shared/heading-id";
 import { inlineWords } from "../../shared/heading-words";
 import { named } from "../../shared/named";
@@ -68,7 +69,7 @@ export function render(source: string): string | undefined {
     },
   });
   try {
-    const html = md.parse(withoutBom(source), { async: false });
+    const html = md.parse(factsAsCode(withoutBom(source)), { async: false });
     return htmlTooMuch(html) ? undefined : html;
   } catch {
     // marked ran out of stack.
