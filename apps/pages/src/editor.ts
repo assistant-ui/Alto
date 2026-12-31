@@ -701,9 +701,8 @@ export class Editor {
   #ids = new Map<NodeKey, string>();
   #keys = new Map<string, NodeKey>();
   /**
-   * The file's block each of the editor's was drawn from, while this person hasn't changed it. Lexical writes a block
-   * its own way (a row set in two steps under one that isn't, some other spelling of a mark): the file's is still the
-   * same block.
+   * The file's block each of the editor's was drawn from, while this person hasn't changed it. Lexical may write a
+   * block its own way (some other spelling of a mark): the file's is still the same block.
    */
   #from = new Map<string, Block>();
   /** The one block shown is START, which the file doesn't have yet. */
