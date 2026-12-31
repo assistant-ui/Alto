@@ -133,7 +133,7 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
         ) : place.run === undefined ? (
           <Runs client={client} runs={runs} canEdit={canEdit} />
         ) : run ? (
-          <RunPage client={client} worker={worker} run={run} runs={runs} output={!!place.output} picked={place.base} again={again && canEdit} canEdit={canEdit} problem={problem?.run === run.id ? problem.text : undefined} />
+          <RunPage key={run.id} client={client} worker={worker} run={run} runs={runs} output={!!place.output} picked={place.base} again={again && canEdit} canEdit={canEdit} problem={problem?.run === run.id ? problem.text : undefined} />
         ) : (
           <Gone key={`${turn} ${place.run}`} client={client} id={place.run} canEdit={canEdit} />
         )}
