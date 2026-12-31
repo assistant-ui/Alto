@@ -41,10 +41,12 @@ const STEADY_MS = 600;
 /** The showing app controls the slot's position, clipping and other slots. Check again in the click itself. */
 function steady(box: HTMLElement) {
   let seen: DOMRectReadOnly | undefined;
+  let slotY = 0;
   let since = Infinity;
+  let lastRevealPress = -Infinity;
   let last = "";
   let frame = 0;
-  const check = (button?: HTMLButtonElement, cover = false) => {
+  const check = (button?: HTMLButtonElement, reveal?: (dy: number) => void) => {
     if (!box.isConnected) return false;
     const r = box.getBoundingClientRect();
     const layer = box.parentElement!;
@@ -54,14 +56,17 @@ function steady(box: HTMLElement) {
     const y = viewport?.offsetTop ?? 0;
     // A tall slot can't fit. Track both its position and the part inside the host, visual viewport and seen cut.
     const tall = r.height > Math.min(bounds.height, viewport?.height ?? innerHeight);
+    const hostTop = Math.max(y, bounds.top);
+    const hostBottom = Math.min(y + (viewport?.height ?? innerHeight), bounds.bottom);
     const left = Math.max(x, bounds.left, r.left, bounds.left + (seen?.left ?? 0));
-    const top = Math.max(y, bounds.top, r.top, bounds.top + (seen?.top ?? 0));
+    const top = Math.max(hostTop, r.top, bounds.top + (seen?.top ?? 0));
     const right = Math.min(x + (viewport?.width ?? innerWidth), bounds.right, r.right, bounds.left + (seen?.right ?? Infinity));
-    const bottom = Math.min(y + (viewport?.height ?? innerHeight), bounds.bottom, r.bottom, bounds.top + (seen?.bottom ?? Infinity));
+    const bottom = Math.min(hostBottom, r.bottom, bounds.top + (seen?.bottom ?? Infinity));
     const whole = (a: DOMRect) => a.width > 0 && a.height > 0 && a.left >= left && a.top >= top && a.right <= right && a.bottom <= bottom;
+    const eligible = tall || (!seen && whole(r));
     // Reject any overlap by another slot. Also hit-test the corners and middle for shell UI.
     const clear = (x: number, y: number) => box.contains(document.elementFromPoint(x, y));
-    const visible = !document.hidden && left < right && top < bottom && (tall || (!seen && whole(r))) &&
+    const visible = !document.hidden && left < right && top < bottom &&
       box.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
       ![...layer.children].some((s) => {
         if (s === box) return false;
@@ -69,13 +74,14 @@ function steady(box: HTMLElement) {
         return other.right > left && other.left < right && other.bottom > top && other.top < bottom;
       }) && clear(left + 1, top + 1) && clear(right - 1, top + 1) && clear(left + 1, bottom - 1) &&
       clear(right - 1, bottom - 1) && clear((left + right) / 2, (top + bottom) / 2);
-    // The panel can scroll or reflow without the box moving.
-    const positions = [r.x, r.y, r.width, r.height, left, top, right, bottom];
+    // Time spent cut off never counts as steady for unlocking.
+    const positions = [Number(eligible), r.x, r.y, r.width, r.height, left, top, right, bottom];
     let shown = false;
+    // The panel can scroll or reflow without the box moving.
     if (visible) for (const el of box.querySelectorAll("button")) {
       const a = el.getBoundingClientRect();
       positions.push(a.x, a.y, a.width, a.height);
-      if (el === button) shown = (cover && tall ? a.bottom > top && a.top < bottom : whole(a)) &&
+      if (el === button) shown = (reveal && (tall || !eligible) ? a.bottom > top && a.top < bottom : whole(a)) &&
         el.contains(document.elementFromPoint((Math.max(left, a.left) + Math.min(right, a.right)) / 2, (Math.max(top, a.top) + Math.min(bottom, a.bottom)) / 2));
     }
     const key = visible ? positions.join() : "";
@@ -83,7 +89,25 @@ function steady(box: HTMLElement) {
       last = key;
       since = key ? performance.now() : Infinity;
     }
-    return shown && performance.now() - since >= STEADY_MS;
+    if (!shown) return false;
+    const now = performance.now();
+    if (!reveal || tall) return eligible && now - since >= STEADY_MS;
+    // A burst of clicks can outlast the scroll and its steady check.
+    if (now - lastRevealPress < STEADY_MS) {
+      lastRevealPress = now;
+      return false;
+    }
+    if (now - since < STEADY_MS) return false;
+    if (eligible) return true;
+    // The host measures seen before the shell rounds the slot to device pixels.
+    const above = Math.max(hostTop - r.top, seen ? seen.top - slotY : 0);
+    const below = Math.max(r.bottom - hostBottom, seen ? slotY + r.height - seen.bottom : 0);
+    if (above > 0 || (below > 0 && r.height <= bottom - hostTop)) {
+      lastRevealPress = now;
+      reset();
+      reveal(above > 0 ? -Math.ceil(above) : Math.ceil(below));
+    }
+    return false;
   };
   const watch = () => {
     check();
@@ -94,8 +118,9 @@ function steady(box: HTMLElement) {
   watch();
   return {
     check, reset,
-    placed(rect: DOMRectInit | null) {
+    placed(rect: DOMRectInit | null, y: number) {
       seen = rect ? DOMRectReadOnly.fromRect(rect) : undefined;
+      slotY = y;
       reset();
     },
     stop() {
@@ -320,8 +345,12 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
         if (viewer) {
           cover.onpointerenter = cover.onpointerdown = cover.onfocus = () => { status.textContent = "Press to use"; };
           cover.onpointerleave = cover.onblur = () => { status.textContent = "Read-only"; };
+          const reveal = (dy: number) => {
+            cover.onkeydown = (e) => { if (e.key === "Enter" && e.repeat) e.preventDefault(); };
+            post({ type: "alto:embed-scroll", dy });
+          };
           cover.onclick = (e) => {
-            if (!e.isTrusted || !live() || !loaded || !guard.check(cover, true)) return;
+            if (!e.isTrusted || !live() || !loaded || !guard.check(cover, reveal)) return;
             cover.onpointerenter = cover.onfocus = cover.onpointerleave = cover.onblur = null;
             cover.onpointerdown = cover.onpointerup = cover.onkeydown = cover.onkeyup = cover.onclick = again;
             status.textContent = "Unlocking…";

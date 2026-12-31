@@ -172,7 +172,7 @@ export type EmbedShell<App extends { embeddable?: string[] }> = {
   /** An app screen whose content comes by a separate message. A shell without this ignores both. */
   slot?(box: HTMLDivElement, by: EmbedOf["by"], post: (msg: Record<string, unknown>) => void): {
     receive(message: Record<string, unknown>): void;
-    placed(seen: Rect | null): void;
+    placed(seen: Rect | null, y: number): void;
     stop(): void;
   };
   /** The files (`is`, by their address) that are small pictures: at most `most` at once, counted apart, so they never take a page's place. */
@@ -391,7 +391,7 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
       const now = shown.get(id);
       if (now) {
         place(now.box, rect, seen);
-        if (slots) now.slot?.placed(seen);
+        if (slots) now.slot?.placed(seen, rect.y);
         return;
       }
       const picture = (at: string | undefined) => at !== undefined && !!shell.pictures?.is(at);
@@ -409,7 +409,7 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
         s.slot = shell.slot!(box, by, (msg) => {
           if (shown.get(id) === s) post({ ...msg, id });
         });
-        s.slot.placed(seen);
+        s.slot.placed(seen, rect.y);
         s.stop = s.slot.stop;
         return;
       }
