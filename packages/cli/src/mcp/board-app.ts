@@ -197,8 +197,8 @@ export async function messageAt(message: string, board?: string, going?: string)
 
 /** `alto board …`: a tool over MCP, or the Board module's command. */
 export async function boardCommand(line: string[], io: Out): Promise<number> {
-  // A tool's own name is its command too: `attachment.get` is `attachment get`.
-  const argv = line.flatMap((word, i) => (i || word.startsWith("-") ? word : word.split(".")));
+  // A dotted name is the inbox's own tool, but this one: the CLI's command checks a signed file's bytes.
+  const argv = line[0] === "attachment.get" ? ["attachment", "get", ...line.slice(1)] : line;
   const listing = !argv.length || (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h"));
   if (moduleOnly(argv)) return boardModule(argv, io);
   let span = boardSpan();

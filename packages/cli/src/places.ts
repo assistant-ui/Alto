@@ -1,16 +1,19 @@
 /**
  * The places a command that finds one thing by its id asks (`board attachment get`, `board redact`): `--board TRIAGE`
- * the workspace alone, `--board <PREFIX>` that board alone, nothing the workspace first and then every attached board.
+ * the workspace alone, `--board <PREFIX>` that board alone, nothing the workspace first, then the boards attached here,
+ * then those `linked` answers.
  */
 import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
-import { NONE, type Attached } from "./boards.ts";
+import { NONE, attached, sameBoardUrl, type Attached } from "./boards.ts";
+import { identityOf } from "./identity.ts";
 import { isTriage } from "./text.ts";
+import { TRIAGE_LANE } from "./triage.ts";
 
 export const NO_WORKSPACE = `No workspace of yours is attached here. Run: ${cmd("workspace")} attach <url>   (its URL, from the Board page's Your workspace)`;
 
 /** The places to ask, in order, for `--board` (or none): the workspace as `own`, each board as `asBoard` makes it. */
-export function placesFor<P>(wanted: string | undefined, boards: Attached[], own: P | undefined, asBoard: (board: Attached) => P): P[] {
+function placesFor<P>(wanted: string | undefined, boards: Attached[], own: P | undefined, asBoard: (board: Attached) => P): P[] {
   const upper = wanted?.toUpperCase();
   if (upper && isTriage(upper, boards.map((b) => b.prefix))) {
     if (!own) throw new Usage(NO_WORKSPACE);
@@ -30,7 +33,7 @@ export function placesFor<P>(wanted: string | undefined, boards: Attached[], own
  * named in `missing`; one that couldn't be asked goes in `failed`. Named alone (one place), a refusal that isn't
  * `alone`'s "not there" is that place's own and is thrown.
  */
-export async function firstPlace<P, T>(
+async function firstPlace<P, T>(
   places: P[],
   ask: (place: P) => Promise<T>,
   notThere: (error: unknown) => boolean,
@@ -49,3 +52,50 @@ export async function firstPlace<P, T>(
   }
   return { missing, failed };
 }
+
+/** The boards the workspace links, as clients (mcp/board-app.ts linkedInboxes); the one of `prefix` alone, when given. */
+export type Linked = (prefix?: string) => Promise<Attached[]>;
+type Asked<P, T> = Awaited<ReturnType<typeof firstPlace<P, T>>>;
+
+/**
+ * The first place that has it, or where it isn't (`missing`) and who couldn't be asked (`failed`). When none answered,
+ * the first failure is thrown as it is: signed out and update required keep their kind, which the exit code goes by.
+ */
+export async function findPlace<P, T>(
+  wanted: string | undefined,
+  own: P | undefined,
+  asBoard: (board: Attached) => P,
+  linked: Linked,
+  ask: (place: P) => Promise<T>,
+  notThere: (error: unknown) => boolean,
+  alone: (error: unknown) => boolean = notThere,
+): Promise<Asked<P, T>> {
+  const prefix = wanted?.toUpperCase();
+  const boards = prefix === "TRIAGE" ? [] : attached(identityOf());
+  // A prefix attached here already names one destination, even when the workspace is down.
+  if (prefix && own && !isTriage(prefix) && !boards.some((b) => b.prefix === prefix)) boards.push(...(await linked(prefix)));
+  const places = placesFor(prefix, boards, own, asBoard);
+  // Discovery can fail. What is found in the workspace or here does not depend on it.
+  const searchLinks = !prefix && !!own;
+  const r = await firstPlace(places, ask, notThere, searchLinks ? () => true : alone);
+  if (r.found) return r;
+  if (searchLinks) {
+    const links = await linked().catch((error: unknown) => {
+      if (!r.failed.length) throw error;
+      if (!r.missing.length) throw r.failed[0]!.error;
+      if (!r.failed.some((f) => f.place === own)) r.failed.push({ place: own, error: new Error(`it couldn't list its inboxes: ${said(error)}`) });
+      return [];
+    });
+    const more = await firstPlace(links.filter((b) => !boards.some((here) => sameBoardUrl(here.entry.url, b.entry.url))).map(asBoard), ask, notThere, () => true);
+    if (more.found) return more;
+    r.missing.push(...more.missing);
+    r.failed.push(...more.failed);
+  }
+  if (!r.missing.length) throw r.failed[0]!.error;
+  return r;
+}
+
+const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
+export const placeName = ({ prefix }: { prefix: string }) => (prefix === TRIAGE_LANE ? "your workspace" : prefix);
+/** The places that couldn't be asked, each with why. */
+export const failures = (failed: { place: { prefix: string }; error: unknown }[]) => failed.map(({ place, error }) => `${placeName(place)} couldn't be asked (${said(error)})`).join("; ");

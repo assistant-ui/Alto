@@ -34,7 +34,7 @@ import { STAYS_IN_SESSION, citeQuote, sessionName, sessionText, sessionsText, se
 import { viewArgs } from "./view.ts";
 import { findAttachment } from "./attachment.ts";
 import { NO_WORKSPACE } from "./places.ts";
-import { readSecret, redact, redactPlaces, redactedText } from "./redact.ts";
+import { readSecret, redact, redactedText } from "./redact.ts";
 import { COMMAND_KEY, TASK_KEY_PATTERN, type Agent, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
 import { DEFAULT_ROUTING, ROUTING_TEMPLATES } from "./routing.ts";
 import { startOf } from "./prompts.ts";
@@ -1669,9 +1669,9 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const path = flag(args, "text-file") ?? (args.flags["text-file"] === true ? "-" : undefined);
       if (path === undefined) throw new Usage(`Give the secret on stdin or in a file: ${cmd("redact")} <message id> --text-file -   (or --text-file <path>). Nothing was sent.`);
       const secret = readSecret(path);
-      const identity = identityOf();
       const personal = personalTriage();
-      const r = await redact(id, secret, redactPlaces(flag(args, "board"), attached(identity), personal && new WorkspaceClient(personal, identity)));
+      const board = has(args, "board") ? need(flag(args, "board"), "a prefix or TRIAGE after --board") : undefined;
+      const r = await redact(id, secret, board, personal && new WorkspaceClient(personal, identityOf()), async () => []);
       print(io, args, { ok: true, ...r }, () => redactedText(r));
       return 0;
     }

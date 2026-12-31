@@ -5,7 +5,7 @@
  * where, and how many copies went.
  *
  * Where the message is: each place is asked first with no text (`check`), the workspace first (a session's message),
- * then each attached board; the secret goes only to the place that has the message, never to the others.
+ * then the boards attached here; the secret goes only to the place that has the message, never to the others.
  * `--board <PREFIX>` asks that board alone; `--board TRIAGE` the workspace alone.
  */
 import { readFileSync } from "node:fs";
@@ -13,7 +13,7 @@ import { Usage } from "./args.ts";
 import type { Attached } from "./boards.ts";
 import { Refused } from "./client.ts";
 import { TRIAGE_LANE } from "./triage.ts";
-import { firstPlace, placesFor } from "./places.ts";
+import { failures, findPlace, placeName, type Linked } from "./places.ts";
 import type { WorkspaceClient } from "./workspace.ts";
 
 /** The shortest and longest secret a board takes out (board-threads lib/redact.ts MIN_SECRET, MAX_SECRET). */
@@ -44,18 +44,14 @@ export function readSecret(path: string, read: (path: string | 0) => string = (p
   return secret;
 }
 
-/** The places to ask, in order, for `--board` (or none) over what is attached here. */
-export function redactPlaces(wanted: string | undefined, boards: Attached[], workspace: WorkspaceClient | undefined): RedactPlace[] {
-  const own: RedactPlace | undefined = workspace && { kind: "workspace", prefix: TRIAGE_LANE, client: workspace };
-  return placesFor(wanted, boards, own, (b): RedactPlace => ({ kind: "board", prefix: b.prefix, client: b.client }));
-}
-
 /** Not there: no such message (a board's not_found, a workspace's no-message). */
 const notThere = (error: unknown) => error instanceof Refused && (error.code === "not_found" || error.code === "no-message");
 
 /** Where the message is: the first place whose check finds it. */
-async function locate(id: string, places: RedactPlace[]): Promise<{ place: RedactPlace; task?: string; session?: string }> {
-  const r = await firstPlace(places, async (place): Promise<{ task?: string; session?: string }> => {
+async function locate(id: string, wanted: string | undefined, workspace: WorkspaceClient | undefined, linked: Linked): Promise<{ place: RedactPlace; task?: string; session?: string }> {
+  const own: RedactPlace | undefined = workspace && { kind: "workspace", prefix: TRIAGE_LANE, client: workspace };
+  const asBoard = (b: Attached): RedactPlace => ({ kind: "board", prefix: b.prefix, client: b.client });
+  const r = await findPlace(wanted, own, asBoard, linked, async (place): Promise<{ task?: string; session?: string }> => {
     if (place.kind === "workspace") {
       const answer = await place.client.sessionCommand("session.redact", { id, check: true });
       return answer.message?.session ? { session: answer.message.session } : {};
@@ -64,15 +60,14 @@ async function locate(id: string, places: RedactPlace[]): Promise<{ place: Redac
     return { task: value.task };
   }, notThere);
   if (r.found) return { place: r.found.place, ...r.found.value };
-  const failed = r.failed.map((f) => ({ prefix: f.place.prefix, error: f.error }));
-  const where = places.map((p) => (p.kind === "workspace" ? "your workspace" : p.prefix)).join(", ");
-  if (failed.length) throw new Error(`No message ${id} found in ${where}; ${failed.map((f) => `${f.prefix} couldn't be asked (${f.error instanceof Error ? f.error.message : String(f.error)})`).join("; ")}. Nothing was sent.`);
+  const where = r.missing.map(placeName).join(", ");
+  if (r.failed.length) throw new Error(`No message ${id} found in ${where}; ${failures(r.failed)}. Nothing was sent.`);
   throw new Refused({ code: "not_found", status: 404, message: `No message ${id} in ${where}. Nothing was sent.` });
 }
 
 /** Takes the secret out where the message is; the answer names the place and the counts, never the secret. */
-export async function redact(id: string, secret: string, places: RedactPlace[]): Promise<Redacted> {
-  const { place, task, session } = await locate(id, places);
+export async function redact(id: string, secret: string, wanted: string | undefined, workspace: WorkspaceClient | undefined, linked: Linked): Promise<Redacted> {
+  const { place, task, session } = await locate(id, wanted, workspace, linked);
   if (place.kind === "workspace") {
     const r = await place.client.sessionCommand("session.redact", { id, text: secret });
     return { place: TRIAGE_LANE, message: r.message?.id ?? id, ...((r.message?.session ?? session) && { session: r.message?.session ?? session }), messages: r.redacted?.messages ?? 0, copies: r.redacted?.copies ?? 0 };
