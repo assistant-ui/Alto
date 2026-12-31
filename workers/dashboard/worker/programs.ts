@@ -1,4 +1,6 @@
-import { NEW_HOST, OLD_HOST } from "../app-moves";
+import { FROM_MINT, NEW_HOST } from "../app-moves";
+import did from "../from-mint.json";
+import { uploadsFeed } from "../store-uploads";
 import { ASKED_ORIGIN_HEADER, CLIENT_IP_HEADER, isPlatformHeader, isProxyHeader } from "../../../packages/protocol/src/cloud-headers";
 import { FILE_KEY_HEADER } from "../src/files/livefile/protocol";
 import type { Env } from "./env";
@@ -36,17 +38,19 @@ export async function hook(request: Request, env: Env): Promise<Response> {
   return forwardTo(env.CLOUD, request.url, { method: "POST", headers, body: request.body });
 }
 
+const FROM_MINT_FILES: Readonly<Record<string, { body: unknown; type: string }>> = {
+  "/mint/assistant-ui/examples/did.json": { body: did, type: "application/did+json" },
+  "/mint/assistant-ui/examples/updates.json": { body: uploadsFeed([FROM_MINT.last], FROM_MINT.did), type: "application/json" },
+};
+
 /**
- * Mint's public files: its apps' DID documents and feeds, and its stores' catalogs, at
- * /mint/<store>[/<app>]/<file>. What programs fetch (the sandbox resolves the DIDs), so no sign-in and no members-only.
- * Only on the host their DIDs name: nothing of a person's is served under alto-os.com, which leads there.
+ * What is left at the address Alto examples had in a store of Mint's (app-moves.ts FROM_MINT): its old DID's document,
+ * which says where it moved, and its last feed, for the copies that haven't followed yet. On the host the DID names alone.
  */
-export async function mintFile(request: Request, env: Env): Promise<Response> {
-  if (request.method !== "GET" && request.method !== "HEAD") return new Response("Not found\n", { status: 404 });
-  if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
-  const url = new URL(request.url);
-  if (url.hostname === NEW_HOST) return new Response(null, { status: 301, headers: { Location: `https://${OLD_HOST}${url.pathname}`, "Access-Control-Allow-Origin": "*" } });
-  return forwardTo(env.CLOUD, new URL(`/api/cloud${url.pathname}`, url), { method: request.method });
+export function fromMint(request: Request): Response | undefined {
+  const { hostname, pathname } = new URL(request.url);
+  const file = hostname !== NEW_HOST && (request.method === "GET" || request.method === "HEAD") && Object.hasOwn(FROM_MINT_FILES, pathname) ? FROM_MINT_FILES[pathname] : undefined;
+  return file && Response.json(file.body, { headers: { "Content-Type": file.type, "Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*" } });
 }
 
 /**

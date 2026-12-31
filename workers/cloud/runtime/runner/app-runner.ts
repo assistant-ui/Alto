@@ -314,7 +314,7 @@ export class AppRunner extends DurableObject<Env> {
     trustedFeeds: (running, strict) => trustedFeeds(this.env, this.ctx.exports, running, strict),
     readFeeds: (feeds) => readFeeds(this.env, this.ctx.exports, feeds),
     getPublic: (src, max, timeoutMs) => getPublic(this.env, src, max, timeoutMs),
-    didFetcher: () => didFetcher(this.env, this.ctx.exports),
+    didFetcher: () => didFetcher(this.ctx.exports),
   });
   /** The running build's DID last stood behind it (AppStore keysHold), until `until`: no call asks again before then (#keysHold). */
   #keysHeld?: { hash: string; until: number };

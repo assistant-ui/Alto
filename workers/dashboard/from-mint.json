@@ -1,0 +1,38 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/did/v1",
+    "https://w3id.org/security/multikey/v1"
+  ],
+  "id": "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples",
+  "verificationMethod": [
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples",
+      "publicKeyMultibase": "z82Lm4Z4BK51AcsidAyaXfSjQrkhK9iEMsjYyq6PoeD6h2NUZLFiUS8hiujWizVibP7SJ4D"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples#mint-1",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples",
+      "publicKeyMultibase": "z6Mknuc167Vb3gE9wKTnKWvrLxG5U79wVDS2CzU6oUu7Fk4A"
+    }
+  ],
+  "assertionMethod": [
+    "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples#mint",
+    "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples#mint-1"
+  ],
+  "service": [
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples#updates",
+      "type": "AltoUpdates",
+      "serviceEndpoint": "https://appos.assistant-ui.workers.dev/mint/assistant-ui/examples/updates.json"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples#moved-to",
+      "type": "AltoMovedTo",
+      "serviceEndpoint": "did:web:alto-os.com:apps:examples",
+      "proof": "lmMCbEXNtovRzS12t0LEaLDgztHUEbV8R2poMvrVLRZylxJtSfAzxzBrCf-aYF5lsaBa1k4w8w6Q3wmzmWcBnMmXUn_sfz2liXbhDivHqXPHZfIywF1t5Mo2mfQQPmlw"
+    }
+  ]
+}

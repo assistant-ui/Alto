@@ -113,7 +113,7 @@ export async function trustedFeeds(env: Env, exports: CloudExports, record: Depl
       own = true;
       continue;
     }
-    const res = await didFetcher(env, exports)(`/__alto/did?id=${encodeURIComponent(did.id)}`);
+    const res = await didFetcher(exports)(`/__alto/did?id=${encodeURIComponent(did.id)}`);
     if (res.ok) named.push(...updateFeedsFromDidDocument(await res.json(), did.id));
     else if (strict) throw new Error(`the DID document of ${did.id} answered ${res.status}`);
   }

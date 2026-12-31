@@ -274,7 +274,7 @@ export class MintStore extends DurableObject<MintEnv> {
    * on the app's own row for as long as that is there: a dialog opened before the app was published sends it however much
    * later. Where the row goes (a first build refused), nothing is left that could name another app.
    */
-  publish(user: string, town: string, title: string, app: string | { once: string }, bytes: Uint8Array, taken: string[]): Promise<Answer<string>> {
+  publish(user: string, town: string, title: string, app: string | { once: string }, bytes: Uint8Array, taken: string[] = []): Promise<Answer<string>> {
     return answer(async () => {
       const once = typeof app === "string" ? null : app.once;
       const before = once === null ? app : this.ctx.storage.sql.exec(`SELECT slug FROM apps WHERE once = ?`, once).toArray()[0]?.slug;
@@ -981,7 +981,7 @@ export class MintStore extends DurableObject<MintEnv> {
   }
 
   #didFetcher() {
-    return didFetcher(this.env, this.ctx.exports);
+    return didFetcher(this.ctx.exports);
   }
 
   // --- inside

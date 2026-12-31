@@ -1,18 +1,14 @@
-// Reached from a CLI on its device login (/api/cloud/cli/mint/…), the shell's Publish (/publish) and the public files
-// (/mint/<store>/…: DID documents, feeds, the store's catalog), which the dashboard worker passes on to ShellEntry.
+// Reached from a CLI on its device login (/api/cloud/cli/mint/…), and the shell's Publish (/publish).
 // Also reached from alto.town's Worker (TownEntry) and from the Mint app's LiveWorker
 // (env.alto.host.call("mint", …), for that app only) through AppRunner.platformHostCall.
 import type { CloudExports } from "../../platform/rpc";
 import { innerBundle } from "../../../../packages/app-bundle/src/swbn/integrity";
 import { MAX_DEPLOY_BYTES, MintError, type Deployment } from "./mint-core";
-import { readMintDid } from "./mint-did";
 import { readTownDid, TOWN, townPage } from "../../town-did";
 import { personStore } from "../../town";
 import type { Refused } from "../../identity/accounts/directory";
-import { FROM_MINT } from "../../../dashboard/app-moves";
 import type { SealingEnv } from "../../ai-keys";
 import type { R2BucketLike } from "../../platform/config";
-import { mintOrigin, storeName } from "../../identity/did/documents";
 import { readManifest } from "../../../../packages/app-bundle/src/swbn/manifest";
 import { findWbnManifest } from "../../../../packages/app-bundle/src/swbn/boot-manifest";
 import { platformFields } from "../../../../packages/app-bundle/src/swbn/platform-key";
@@ -22,7 +18,7 @@ import { isPlatformHost, parseDid } from "../../../../packages/app-bundle/src/sw
 import { cleanHandle, HandleError, typedHandle } from "../../../../packages/protocol/src/handles";
 
 export interface MintEnv extends SealingEnv {
-  /** Alto's shell origins (platform/config.ts Env): the first is where Mint's public files live, the host its DIDs name, and the page its links open. */
+  /** Alto's shell origins (platform/config.ts Env): the first is the page Mint's links open. */
   ALTO_SHELL_ORIGINS: string;
   /** The bucket the cloud's builds are served from (packages/protocol/src/bundle-url.ts). */
   BUNDLES: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>; head(key: string): Promise<unknown | null> };
@@ -40,7 +36,7 @@ export interface MintApp {
   created: number;
   production: (Deployment & { promoted: number; links: Links }) | null;
   deployments: number;
-  /** When it was unlisted (unlist): off the store's catalog, its feed empty. None while it is listed. */
+  /** When it was unlisted (unlist): off the store's page, its feed empty. None while it is listed. */
   unlisted?: number;
   /** Alto took it down, or the whole store. */
   down?: true;
@@ -91,12 +87,6 @@ async function unwrap<T>(a: Promise<Answer<T>>): Promise<T> {
 
 export const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 
-/** The store from before alto.town that `user` has, if any. */
-async function oldStore(exports: CloudExports, user: string) {
-  const slug: string | null = await exports.MintStore.getByName("dir").storeOf(user);
-  return slug ? { slug, store: exports.MintStore.getByName(storeName(slug)) } : undefined;
-}
-
 /**
  * The name `user` publishes under, their handle: `wanted` when they pick one, which changes their handle (handles.ts
  * says when it may). Refuses one that isn't theirs to publish under (Directory mayPublish), which they may have from before.
@@ -135,34 +125,23 @@ export const mintReads = (op: unknown): boolean => op === "store" || op === "app
 
 /**
  * One call for `user` on their store (create-store makes it, under the name given). What the CLI and the Mint app's
- * host call share. An app in a store they have from before is reached there.
+ * host call share.
  */
 export async function mintCall(exports: CloudExports, user: string, op: unknown, input: unknown): Promise<unknown> {
   const i = (input ?? {}) as Record<string, unknown>;
   if (typeof op === "string" && op.startsWith("key-")) return heldCall(exports, user, op, i);
   if (op === "takedown" || op === "restore") return takedown(exports, user, str(i.what) ?? "", op === "takedown");
-  const old = await oldStore(exports, user);
   const mine = personStore(exports, user);
   if (op === "create-store") {
-    if (old && i.store !== old.slug) throw new MintError("has-store", `You have a store already: ${old.slug}. Your new apps are published at your ${TOWN} name.`, 409);
-    if (!old) {
-      await publicName(exports, user, str(i.store) ?? "");
-      await mine.init(user);
-    }
+    await publicName(exports, user, str(i.store) ?? "");
+    await mine.init(user);
   }
   if (op === "store" || op === "create-store") {
-    if (old) return { store: await unwrap(old.store.call(user, "store", {})) };
     const created: number | null = await mine.madeAt();
     const name: string | null = await exports.Directory.getByName("all").handleOf(user);
     return { store: created && name ? { slug: name, created, catalog: townPage(name) } : null };
   }
-  const made = (await mine.madeAt()) !== null;
-  if (!old && !made) throw new MintError("no-store", "You have no store yet. Make one first: mint store <name>, or open Mint.", 404);
-  if (op === "apps") {
-    const lists = await Promise.all(([old?.store, made && mine].filter(Boolean) as (typeof mine)[]).map((s) => unwrap(s.call(user, "apps", {}))));
-    return { apps: lists.flatMap((l) => l.apps) };
-  }
-  if (old && (!made || (await old.store.has(str(i.app) ?? "")))) return unwrap(old.store.call(user, String(op), input));
+  if ((await mine.madeAt()) === null) throw new MintError("no-store", "You have no store yet. Make one first: mint store <name>, or open Mint.", 404);
   if (op === "promote" || op === "rollback" || op === "relist") {
     // In production is public, under their name now.
     const name = await publicName(exports, user);
@@ -175,10 +154,8 @@ export async function mintCall(exports: CloudExports, user: string, op: unknown,
 
 /** A deploy for `user`, public only once promoted. Their first names their store (`store`, ignored after: it would change their handle). */
 export async function mintDeploy(exports: CloudExports, user: string, input: { app: string; bytes: Uint8Array; note?: string; store?: string }): Promise<unknown> {
-  const old = await oldStore(exports, user);
-  if (old && (await old.store.has(input.app))) return unwrap(old.store.deploy(user, input.app, input.bytes, input.note));
   const mine = personStore(exports, user);
-  const first = !old && (await mine.madeAt()) === null;
+  const first = (await mine.madeAt()) === null;
   if (first && !input.store) {
     throw new MintError("no-store", "You have no store yet. Name it: mint deploy --store <name>, or make it in Mint.", 404);
   }
@@ -246,9 +223,7 @@ export async function publishApp(exports: CloudExports, user: string, input: { b
   await unwrap(mine.mayDeploy(input.app, true));
   const name = await publicName(exports, user, input.name);
   await mine.init(user);
-  // One name means one app to its person, in the store they have from before too (mintCall).
-  const old = await oldStore(exports, user);
-  const slug: string = await unwrap(mine.publish(user, name, title, input.app ?? { once: input.once! }, input.bytes, old ? await old.store.slugs() : []));
+  const slug: string = await unwrap(mine.publish(user, name, title, input.app ?? { once: input.once! }, input.bytes));
   await makePublic(exports, user, name, slug);
   const now = await publishing(exports, user);
   return { ...now, published: now.apps.find((a) => a.slug === slug)!.did };
@@ -262,18 +237,16 @@ export async function unpublishApp(exports: CloudExports, user: string, slug: st
 
 /**
  * Alto's team takes down a name (all its person ever published, under any name they had) or one app, or puts it back.
- * `what`: "simon", "simon/my-canvas", either with .alto.town, or an app's DID, one of a store from before too.
+ * `what`: "simon", "simon/my-canvas", either with .alto.town, or an app's DID.
  */
 async function takedown(exports: CloudExports, user: string, what: string, down: boolean): Promise<unknown> {
   if (!(await exports.Directory.getByName("all").memberNow(user, ""))) throw new MintError("forbidden", "Only Alto's team takes down names and apps.", 403);
-  const old = what.startsWith("did:") ? readMintDid(what, what.split(":")[2] ?? "") : undefined;
   const plain = /^(?:https:\/\/)?([a-z0-9-]+)(?:\.alto\.town)?(?:(?:\/apps)?\/([a-z0-9-]+))?\/?$/.exec(what);
   const at = readTownDid(what) ?? (plain ? { name: plain[1]!, app: plain[2] } : undefined);
-  const holder: { user: string } | null = !old && at ? await exports.Directory.getByName("all").holder(at.name) : null;
-  const store = old ? exports.MintStore.getByName(storeName(old.store)) : holder && personStore(exports, holder.user);
+  const holder: { user: string } | null = at ? await exports.Directory.getByName("all").holder(at.name) : null;
+  const store = holder && personStore(exports, holder.user);
   if (!store) throw new MintError("no-such", `Nothing here is ${JSON.stringify(what)}. Name a person (simon), an app (simon/my-canvas) or a DID.`, 404);
-  const app = old?.app ?? at?.app;
-  await unwrap(store.takedown(app ?? null, down));
+  await unwrap(store.takedown(at?.app ?? null, down));
   console.log(JSON.stringify({ src: "alto-cloud", event: down ? "mint-taken-down" : "mint-put-back", what, by: user }));
   return { what, down };
 }
@@ -331,9 +304,7 @@ async function heldCall(exports: CloudExports, user: string, op: string, i: Reco
       return unwrap(held.heldAdd(user, did, fromBase64(key)));
     }
     case "key-sign-move":
-      // The old DID's proof for its move (identity.ts moveStatement), signed with the key Mint holds for it, or made for
-      // an app in a store from before alto.town.
-      if (did === FROM_MINT.did) return unwrap(exports.MintStore.getByName(storeName("assistant-ui")).signMove(user, FROM_MINT.app, heldDid(i.to)));
+      // The old DID's proof for its move (identity.ts moveStatement), signed with the key Mint holds for it.
       return unwrap(held.heldSignMove(user, did, heldDid(i.to)));
     case "key-rotate":
       return unwrap(held.heldRotate(user, did));
@@ -430,15 +401,12 @@ export async function mintSignSecrets(exports: CloudExports, user: string, paylo
 }
 
 /**
- * The builds of `did` Mint needs the cloud to keep: its app's production, which the feed and the catalog link by hash.
+ * The builds of `did` Mint needs the cloud to keep: its app's production, which the feed links by hash.
  * None for a DID that isn't a Mint app here. The app's AppStore spares them when it prunes (AppBuilds.#makeRoom).
  */
-export async function mintBundlesInUse(exports: CloudExports, env: MintEnv, did: string): Promise<string[]> {
+export async function mintBundlesInUse(exports: CloudExports, did: string): Promise<string[]> {
   const town = readTownDid(did);
-  if (town) {
-    const holder: { user: string } | null = await exports.Directory.getByName("all").holder(town.name);
-    return holder ? personStore(exports, holder.user).bundlesInUse(town.app) : [];
-  }
-  const mint = readMintDid(did, new URL(mintOrigin(env)).host);
-  return mint ? exports.MintStore.getByName(storeName(mint.store)).bundlesInUse(mint.app) : [];
+  if (!town) return [];
+  const holder: { user: string } | null = await exports.Directory.getByName("all").holder(town.name);
+  return holder ? personStore(exports, holder.user).bundlesInUse(town.app) : [];
 }
