@@ -27,7 +27,8 @@ export function useVoice({
   onPhrase: (phrase: string) => void;
   onProblem: (problem: string | undefined) => void;
 }) {
-  const stopVoice = useRef<(() => void) | null>(null);
+  /** Stops the session; with `drop`, what it still has to say is thrown away (drop). */
+  const stopVoice = useRef<((drop?: boolean) => void) | null>(null);
   const [listening, setListening] = useState(false);
   const [partial, setPartial] = useState("");
   const [level, setLevel] = useState(0);
@@ -38,10 +39,12 @@ export function useVoice({
 
   function listenInBrowser() {
     const rec = new BrowserRecognition!();
+    let dropped = false;
     rec.continuous = true;
     rec.interimResults = true;
     rec.lang = navigator.language || "en-US";
     rec.onresult = (e) => {
+      if (dropped) return;
       let interim = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
         if (e.results[i].isFinal) phraseRef.current(e.results[i][0].transcript);
@@ -55,7 +58,10 @@ export function useVoice({
       setListening(false);
       setPartial("");
     };
-    stopVoice.current = () => rec.stop();
+    stopVoice.current = (drop) => {
+      dropped ||= !!drop;
+      rec.stop();
+    };
     setListening(true);
     rec.start();
   }
@@ -66,13 +72,14 @@ export function useVoice({
     if (stopVoice.current) return;
     problemRef.current(undefined);
     let failed: string | undefined;
+    let dropped = false;
     const session = alto.voice.transcribe(
       { language: navigator.language || "en-US" },
       (e) => {
         if (e.event === "listening") setListening(true);
         else if (e.event === "level") setLevel(e.level);
-        else if (e.event === "partial") setPartial(e.text);
-        else if (e.event === "final") {
+        else if (e.event === "partial" && !dropped) setPartial(e.text);
+        else if (e.event === "final" && !dropped) {
           setPartial("");
           phraseRef.current(e.text);
         } else if (e.event === "error") failed = e.message;
@@ -87,7 +94,10 @@ export function useVoice({
         }
       },
     );
-    stopVoice.current = () => session.stop();
+    stopVoice.current = (drop) => {
+      dropped ||= !!drop;
+      session.stop();
+    };
   }
 
   useEffect(() => () => stopVoice.current?.(), []);
@@ -96,9 +106,11 @@ export function useVoice({
     stopVoice.current?.();
   }, []);
 
-  const clearPartial = useCallback(() => {
+  /** Stops, and keeps nothing not yet given: the last words still come after a stop, and would fill a cleared box. */
+  const drop = useCallback(() => {
+    stopVoice.current?.(true);
     setPartial("");
   }, []);
 
-  return { listening, partial, level, listen, stop, clearPartial };
+  return { listening, partial, level, listen, stop, drop };
 }
