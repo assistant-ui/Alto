@@ -11,7 +11,7 @@ import { useHere } from "alto-ui/here";
 import { ShimmerText, Skeleton, SkeletonReveal, Toasts, Waiting, type Toast } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
 import { Sending } from "alto-ui/on-page-away";
-import { Unsaved } from "alto-ui/unsaved";
+import { RefusedWords } from "alto-ui/unsaved";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
@@ -232,10 +232,7 @@ function File({ worker }: { worker: LiveWorker }) {
           {altos ? <AltoEyes /> : <AskAlto assistant={assistant} placeholder={canEdit ? "Work with this design" : "Ask about this design"} mayRestart={mayRestart} />}
         </Editor></main>}
       </SkeletonReveal>}
-    {unsaved && <div className="design-unsaved">
-      <Unsaved why={unsaved.why} text={() => unsaved.text} name="Design text.txt" />
-      <button className="muted-btn" onClick={() => keep(undefined)}>Dismiss</button>
-    </div>}
+    {unsaved && <RefusedWords refused={unsaved} name="Design text.txt" dismiss={() => keep(undefined)} />}
     <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => say((all) => all.filter((t) => t.id !== id))} />
   </>;
 }

@@ -15,7 +15,7 @@ body, .design-workspace { overflow: clip; }
 @keyframes design-late { from { visibility: hidden; } }
 .design-canvas[data-pan], .design-canvas[data-pan] * { cursor: grab; }
 .design-canvas[data-pan]:active, .design-canvas[data-pan]:active * { cursor: grabbing; }
-.design-start, .design-unsaved {
+.design-start {
   position: absolute;
   width: min(404px, calc(100% - 32px));
   top: 48%;
@@ -28,7 +28,6 @@ body, .design-workspace { overflow: clip; }
 .design-start h2 { font-size: 15px; font-weight: 500; line-height: 20px; }
 .design-start .create-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .design-start .create-tile { text-align: center; }
-.design-unsaved { z-index: 40; background: var(--surface); padding: 12px; border-radius: 16px; box-shadow: var(--shadow-float); }
 .design-canvas {
   position: absolute;
   inset: 0;

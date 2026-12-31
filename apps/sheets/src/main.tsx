@@ -34,6 +34,8 @@ import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { cx, Icon, IconButton, Item, Menu, Toasts, useNarrow, Waiting } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
 import { keepScroll } from "alto-ui/places";
+import { RefusedWords } from "alto-ui/unsaved";
+import { useRefusedWords } from "alto-ui/use-refused-words";
 import {
   memo,
   useEffect,
@@ -394,9 +396,10 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   /** The sheet's row moves this page has followed. */
   const followed = useRef(moves.n);
 
+  const { refused: words, add, dismiss } = useRefusedWords();
   /** Whether a restart now would lose something. */
   const unsaved = useRef<() => boolean>(undefined);
-  unsaved.current = () => outbox.entries.length > 0 || trial.changed || (!!editingRef.current && writes(editingRef.current));
+  unsaved.current = () => !!words || outbox.entries.length > 0 || trial.changed || (!!editingRef.current && writes(editingRef.current));
   useEffect(() => alto.onRestart(() => (unsaved.current!() ? false : undefined)), []);
 
   async function run(work: () => Promise<unknown>) {
@@ -590,6 +593,11 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     // The step's addresses are right for the count it was sent at, wherever the file then made it.
     const n = moves.n;
     const sent = commands.write(changes, undefined, n).then((): Step => ({ kind: "cells", before, after, n }));
+    sent.catch((e: unknown) => {
+      const written: Record<string, string> = {};
+      for (const [key, { input }] of Object.entries(changes)) if (input?.trim()) written[key] = `${key}\t${input}`;
+      add(e, written);
+    });
     track(sent);
     return sent;
   }
@@ -1529,6 +1537,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       )}
       {trial.trying && <TryPanel key={trial.trying.id} trial={trial} cells={cells} values={values} active={activeKey} canEdit={canEdit} onKeep={keepTried} onBack={stopTrying} />}
       <Toasts connection={connection} canEdit={canEdit} />
+      {words && <RefusedWords refused={words} name="Sheets text.txt" dismiss={dismiss} />}
     </main>
   );
 }

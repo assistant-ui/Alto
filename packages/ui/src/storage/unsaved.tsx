@@ -11,9 +11,10 @@ import { saveName } from "../text/save-name"
  *
  * `why`: the file's words, a sentence, for a write it refused. Not for one whose answer was lost, which may be saved
  * (carriedOut). `text`: all of it as it is here. `name`: what the download is called. `next`: the next
- * change is another try, for somebody who can make one, while no try is on its way by itself.
+ * change is another try, for somebody who can make one, while no try is on its way by itself. `onClose`: for changes
+ * that can't be saved any more, which stay until the person puts them away.
  */
-export function Unsaved({ why, text, name, next }: { why: string; text: () => string; name: string; next?: boolean }) {
+export function Unsaved({ why, text, name, next, onClose }: { why: string; text: () => string; name: string; next?: boolean; onClose?: () => void }) {
   const [copied, setCopied] = useState<"Copied" | "Couldn't copy">()
   useEffect(() => {
     if (!copied) return
@@ -24,6 +25,7 @@ export function Unsaved({ why, text, name, next }: { why: string; text: () => st
   return (
     <Notice
       tone="problem"
+      onClose={onClose}
       title="Your last changes aren't saved"
       action={[
         { label: copied ?? "Copy text", run: copy },
@@ -33,6 +35,15 @@ export function Unsaved({ why, text, name, next }: { why: string; text: () => st
       {why} Keep a copy before you close this: they are only on this page.
       {next && " Alto tries again after your next change."}
     </Notice>
+  )
+}
+
+/** Words to keep until the person who wrote them dismisses them. */
+export function RefusedWords({ refused, name, dismiss }: { refused: { why: string; text: string }; name: string; dismiss: () => void }) {
+  return (
+    <div className="refused-words">
+      <Unsaved why={refused.why} text={() => refused.text} name={name} onClose={dismiss} />
+    </div>
   )
 }
 
