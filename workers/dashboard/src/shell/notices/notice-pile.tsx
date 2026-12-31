@@ -1,4 +1,5 @@
 import { Notification01Icon } from "@hugeicons/core-free-icons";
+import { firstPress } from "alto-ui/first-press";
 import { Skeleton, Suggestions, type Suggestion } from "alto-ui/kit";
 import { Icon as KitIcon } from "alto-ui/kit/icons";
 import { useEffect, useRef, useState } from "react";
@@ -95,7 +96,7 @@ function useItems(notes: Note[] | undefined, update: Update, close: () => void) 
             ) : (
               <>
                 {n.ask && <Button onClick={() => (close(), void waited(requestPermission(n.ask!, "notifications")).then(loadNotices))}>Allow notifications…</Button>}
-                {n.unseen && <Button outlined onClick={() => dismissNotice(n)}>Got it</Button>}
+                {n.unseen && <Button outlined onClick={firstPress(() => dismissNotice(n))}>Got it</Button>}
               </>
             )}
           </div>
