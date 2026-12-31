@@ -64,8 +64,8 @@ export function Invited({ account, onAccept }: { account: string; onAccept: () =
     };
   }, [account, visit]);
 
-  // With the last one gone, why it didn't open still shows.
-  if (list.length === 0 && asks.length === 0 && !error) return null;
+  // With the last one gone, why it didn't open still shows, and what the dialog of one says.
+  if (list.length === 0 && asks.length === 0 && !error && !taking) return null;
 
   const answer = async (i: Invite, accept: boolean) => {
     const key = keyOf(i);
