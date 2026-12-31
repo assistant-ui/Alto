@@ -47,6 +47,7 @@
   color: var(--ink-3);
 }
 .diff-lines {
+  position: relative;
   overflow: auto;
   max-height: 420px;
   padding-bottom: 10px;
