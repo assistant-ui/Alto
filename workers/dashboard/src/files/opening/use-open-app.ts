@@ -30,11 +30,11 @@ export function useOpenApp(fail: (e: unknown) => void) {
   function openFromStore(c: CatalogApp) {
     if (opening.includes(c.id)) return;
     const started = performance.now();
-    const at = window.location.pathname;
+    const still = stillHere("pathname");
     setOpening((ids) => [...ids, c.id]);
     void openStoreApp(c)
       .then((id) => {
-        if (!id || window.location.pathname !== at) return;
+        if (!id || !still()) return;
         markOpenStart(started);
         navigate(`/apps/${id}`);
       }, fail)
