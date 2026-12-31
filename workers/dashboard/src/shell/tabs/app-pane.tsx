@@ -67,6 +67,7 @@ import { saveTab } from "../../files/drafts/drafts";
 import { useBrought } from "../../apps/records/brought";
 import { appLoading, appMessage, activeLook, appFrame, appPane, frameNotice } from "../../components/looks";
 import { GuestDraft } from "../../files/drafts/guest-draft";
+import { StaysHere } from "../../files/stays-here";
 import { newFile } from "../../files/create";
 import { failed } from "../panels/say";
 import { useCloudSignIn } from "../../account/identity/host-accounts";
@@ -794,6 +795,7 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
         </div>
       )}
       {app && liveFile && (liveFile.guest || liveFile.unmade) && !unread && <GuestDraft id={id} app={app} liveFile={liveFile} shown={active && loaded && !error} />}
+      {app && liveFile?.kind === "local" && !unread && <StaysHere id={id} />}
       {app && !next && sayUnsaved && sayUnsaved !== "closed" && <UnsavedNotice name={app.name} why={sayUnsaved} onClose={() => setSayUnsaved("closed")} />}
       {place.name && loaded && !error && <PlaceGoneNotice name={place.name} onClose={place.back} />}
       {app && next && waits && waits !== "offline" && waits !== "closed" && <UpdateNotice name={app.name} waits={waits} onUpdate={() => update(next)} onClose={close} />}
