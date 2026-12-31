@@ -70,7 +70,7 @@ export class NotesAssistant extends Assistant {
     return {
       system: SYSTEM + (this.desk.commands ? WRITES : READS),
       input: [
-        seen.size ? tagged("notes", [...seen].map(([id, text]) => JSON.stringify({ id, rev: readings.give(id, text), text, ...(pictured.has(id) && { picture: true }) })).join("\n")) : "There are no notes yet.",
+        seen.size ? tagged("notes", [...seen].map(([id, text]) => JSON.stringify({ id, text, rev: readings.give(id, text), ...(pictured.has(id) && { picture: true }) })).join("\n")) : "There are no notes yet.",
         left > 0 && `${left} more notes didn't fit here. Say so if it matters.`,
         words && `What the person says:\n${words}`,
       ]
