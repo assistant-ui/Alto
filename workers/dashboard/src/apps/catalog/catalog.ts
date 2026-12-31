@@ -12,10 +12,10 @@
 // to anyone else, and Home shows the App Store only while the catalog loads (useStoreAccess).
 
 import { useEffect, useState } from "react";
-import { copyOf } from "../../../app-moves";
-import type { BROWSE_ENTRY } from "./public-apps";
+import { copyOf, firstPartyDids } from "../../../app-moves";
+import { type BROWSE_ENTRY, FOR_GUESTS } from "./public-apps";
 import { getApp, listApps } from "../records/store";
-import type { AppSummary } from "../records/model";
+import type { AppSummary, InstalledApp } from "../records/model";
 import type { Opened } from "../install/opened";
 import { accountNow, loadAccount, useAccount } from "../../account/session";
 import { deviceStore } from "../../platform/storage/device-store";
@@ -96,6 +96,15 @@ export const catalogEntry = (raw: object): CatalogApp | undefined => parseCatalo
 
 export async function addRoleApp(entry: typeof BROWSE_ENTRY): Promise<AppSummary> {
   return (await getApp((await storeApp(catalogEntry(entry)!)).id))!;
+}
+
+/** The app `did`, if it works without an account, as the person's own from now on. */
+export async function addForGuest(did: string): Promise<InstalledApp | undefined> {
+  const entry = FOR_GUESTS.find((e) => firstPartyDids(e.id).includes(did));
+  if (!entry) return undefined;
+  const { id } = await storeApp(catalogEntry(entry)!);
+  await addedByPerson(id);
+  return getApp(id);
 }
 
 /**

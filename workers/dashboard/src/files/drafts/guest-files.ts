@@ -1,4 +1,5 @@
 import { signIn } from "../../account/sign-in/sign-in";
+import { starterKey } from "../../apps/catalog/public-apps";
 import { listApps } from "../../apps/records/store";
 import type { InstalledApp } from "../../apps/records/model";
 import { guestDraftsOn, isGuestApp } from "../../lib/guest";
@@ -9,6 +10,7 @@ import { beginAgain } from "../livefile/hosts";
 import { createLiveFile } from "../livefile/create";
 import { keepGuestDrafts } from "./local-drafts";
 import { firstClass } from "../picker/picker";
+import { getHomeLayout } from "../../shell/home/layout";
 import { getTabs } from "../../shell/tabs/tabs";
 import { guestDrafts } from "./cloud-drafts";
 
@@ -62,9 +64,15 @@ export async function readGuestDrafts(): Promise<void> {
   if (account.status !== "signed-out") return;
   const there = account.guest ? await guestDrafts() : [];
   await keepGuestDrafts(new Set(there.map((d) => d.id)), getTabs());
+  // What this browser forgot, as Safari does what pages keep: its cookie stays. With the drafts went the apps they are of.
+  const forgot = !(await listApps()).length;
+  const { hidden = [] } = forgot ? await getHomeLayout() : {};
   for (const { app: did, id } of there) {
-    const app = (await listApps()).find((a) => a.bundleId === did);
-    // One this browser forgot, as Safari does what pages keep: its cookie stays.
+    // One the person removed, which is noted: that stays away.
+    if (hidden.includes(starterKey(did))) continue;
+    // Signed in since: what is here is theirs.
+    if (accountNow().status !== "signed-out") return;
+    const app = forgot ? await (await import("../../apps/catalog/catalog")).addForGuest(did) : (await listApps()).find((a) => a.bundleId === did);
     if (app && !(await findLiveWorkerLiveFile(app.id, id))) await createLiveFile(app, { kind: "cloud", actor: id, from: "home", guest: true });
   }
 }
