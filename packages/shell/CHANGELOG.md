@@ -8,7 +8,8 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 ## Unreleased
 
 - When an app has used its `spendLimit` up, the message of `over-limit` says that limits reset at midnight UTC. It said "for
-  today", which is another time for most people.
+  today", which is another time for most people. It says so too when a request could take the app over the limit and the
+  app has spent something today.
 
 ## 0.0.15
 
