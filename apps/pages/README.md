@@ -206,7 +206,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
 - **Alto's own assistant** stands in its place where Alto says that it works in
   the file (`alto-ui/alto-eyes`), with the same tools (`src/offer.ts`). Alto asks
   before it first works there, and before an edit takes away what somebody wrote.
-  It can put nothing from other sites on a page, pictures neither. What is
+  An edit that plainly shows a picture or anything else from another site is
+  refused. Nothing on a page reaches one by itself before a person presses Run.
+  After that, code it wrote can do what any code there can, other sites too. What is
   selected comes with its reading of the page: Pages doesn't tell Alto of it
   otherwise (`alto.setSelection`), as the pages it shows of other apps would hear
   that too.

@@ -42,9 +42,12 @@ function codeOf({ kind, text }: Block): string[] {
 const shownFrom = ({ blocks, files }: Page): Set<string> =>
   new Set([...Object.values(files), ...Object.values(blocks).flatMap(codeOf)].flatMap(shownIn));
 /**
- * Why an edit may not be made for what it brings in from elsewhere, which hears whatever stands in its address; undefined where it may. An address
- * on another site that something is shown from, and that the page hasn't already. And another app's page, which shows at once, with no press on Run:
- * only one of Alto's own apps', with nothing in its address for the app to read.
+ * Why an edit may not be made for what it plainly brings in from elsewhere, which hears whatever stands in its address; undefined where it may.
+ * An address on another site that something is shown from, and that the page hasn't already. And another app's page, which shows at once, with no
+ * press on Run: only one of Alto's own apps', with nothing in its address for the app to read.
+ *
+ * The first keeps the assistant from doing that, and is no wall: an address written another way goes through. Before Run the frame loads
+ * nothing from elsewhere (still.ts), and after it anything.
  */
 function elsewhereIn(input: unknown, before: Page): string | undefined {
   const edit: Edit = readEdit(input, before);
@@ -90,7 +93,7 @@ export function offerPage(desk: () => Desk, canEdit: boolean): () => void {
     return {
       name: "edit_page",
       ...own,
-      description: `${description} Read what you change with read_page first. The person sees each edit at once, marked, and can undo it; everyone on the page has it too. Nothing from other sites can be put on the page, pictures neither, nor another app's page unless the app is Alto's own: draw a picture as SVG, or leave a place for the person's own file.\n${WRITING}`,
+      description: `${description} Read what you change with read_page first. The person sees each edit at once, marked, and can undo it; everyone on the page has it too. Don't show pictures or anything else from other sites on the page: such an edit is refused, and so is another app's page unless the app is Alto's own. Draw a picture as SVG, or leave a place for the person's own file. Code reaches nothing by itself until a person presses Run, and then what any code can: where it asks another site, say so to the person.\n${WRITING}`,
       // One that brings something in from elsewhere is refused, and not asked about.
       loses: (input, how) => (whyNot(input) ? undefined : own.loses?.(input, how)),
       execute: (input, how) => {
