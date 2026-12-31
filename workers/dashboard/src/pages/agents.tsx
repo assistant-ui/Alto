@@ -336,6 +336,15 @@ function GetMacApp({ mayAdd = false }: { mayAdd?: boolean }) {
   );
 }
 
+/** How a Linux server becomes a host: one line, which asks for the rest there (Alto Agent Host's installer, at /linux). */
+const SetUpServer = () => (
+  <section className="agents-get my-4 mx-0 p-5 rounded-lg bg-subtle text-ui leading-ui [&_h2]:m-0 [&_h2]:text-[length:15px] [&_h2]:font-book [&_p]:m-0" aria-labelledby="set-up-server">
+    <h2 id="set-up-server">A Linux server</h2>
+    <p className="mt-1! text-muted-foreground">Agents run there while your computer is off. In a terminal on it:</p>
+    <p className="my-2! font-mono select-all [overflow-wrap:anywhere]">curl -fsSL https://alto-os.com/linux | sh</p>
+  </section>
+);
+
 /**
  * Agents in Alto Desktop: the person's computers as tabs, this Mac first. What is under its tab the app draws itself
  * (ThisMacPlace), so nothing of it is said here too; the others are as everywhere, and sessions on no host have a tab
@@ -487,6 +496,7 @@ function HostList() {
         </p>
       </AgentsHead>
       {hosts && (hosts.length === 0 || adding) && <GetMacApp mayAdd={now?.mayAdd} />}
+      {hosts && (hosts.length === 0 || adding) && now?.mayAdd && !altoDesktop() && <SetUpServer />}
       {hosts && hosts.length > 0 && (
         <ul className={agentsList}>
           {hosts.map((h) => {
