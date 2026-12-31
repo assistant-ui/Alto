@@ -3,7 +3,7 @@
 // SQLite (store.ts); the state is read from there when the host is built and kept in step as appends change a session
 // and deletes take one away.
 //
-//   State   { sessions: Session[], stored, blobs }   newest activity first; what the blobs take, and how many
+//   State   { sessions: Session[], stored, blobs }   in no order (newestFirst sorts them); what the blobs take, and how many
 //   Tools   sessions { limit? }                      anyone on the file: the sessions, newest activity first
 //           session { machine, agent, session,       anyone on the file: one session as the page reads it, a
 //                     from?, limit? }                trajectory document (read.ts) with its steps from `from`, at most `limit`
@@ -19,7 +19,7 @@ import { StatewireReject, useStatewireCommands, useStatewireState } from "statew
 import { useEffect } from "react";
 import { tool, useMcpServer } from "statewire/mcp";
 import { rolesOf } from "../../../shared/mcp.ts";
-import { rawText, sessionFiles } from "../../shared/read";
+import { newestFirst, rawText, sessionFiles } from "../../shared/read";
 import { redacted } from "./redact";
 import type { Converter } from "@assistant-ui/trajectory/convert";
 import type { Blobs, Part, Session, Store } from "./store";
@@ -35,8 +35,6 @@ interface TracelakeFile {
 }
 
 const same = (a: Session, b: Session) => a.machine === b.machine && a.agent === b.agent && a.session === b.session;
-/** A session's last activity as a time, for ordering: rows written before times were stored in UTC may use offsets. */
-const lastTime = (s: Session) => (s.last === undefined ? -Infinity : Date.parse(s.last) || -Infinity);
 /** A session's trajectory document, as its converter makes it. */
 type TrajectoriesDocument = ReturnType<Converter["convert"]>;
 /** The session tool's window when it names none: a Claude Code step can carry a long tool output. */
@@ -83,13 +81,12 @@ const TracelakeHost = resource((file: TracelakeFile) => {
     () =>
       file.store.listen((s, deleted) => {
         const i = state.sessions.findIndex((x) => same(x, s));
-        if (i >= 0) state.sessions.splice(i, 1);
         const usage = file.store.usage();
         state.stored = usage.stored;
         state.blobs = usage.blobs;
-        if (deleted) return;
-        const at = state.sessions.findIndex((x) => lastTime(x) <= lastTime(s));
-        state.sessions.splice(at === -1 ? state.sessions.length : at, 0, s);
+        // In its own place or at the end: moving it to its place by time would send every session after it again.
+        if (!deleted) state.sessions[i >= 0 ? i : state.sessions.length] = s;
+        else if (i >= 0) state.sessions.splice(i, 1);
       }),
     [file, state],
   );
@@ -106,7 +103,7 @@ const TracelakeHost = resource((file: TracelakeFile) => {
         annotations: { readOnlyHint: true },
         execute: ({ from = 0, limit = 100 }) => {
           const more = state.sessions.length > from + limit;
-          return { sessions: state.sessions.slice(from, from + limit), more, ...(more && { next: from + limit }), total: state.sessions.length, stored: state.stored, blobs: state.blobs };
+          return { sessions: newestFirst(state.sessions).slice(from, from + limit), more, ...(more && { next: from + limit }), total: state.sessions.length, stored: state.stored, blobs: state.blobs };
         },
       }),
       session: tool({
