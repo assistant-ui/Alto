@@ -1521,7 +1521,7 @@ function SignedComposer({ on, host, session }: { on: { id: string; host: string 
     look();
     return ok;
   };
-  const say = async (words: string) => run(async () => sendCommand(id, on.host, { event: "message", text: words, ...(await sawOf(id)) }));
+  const say = async (words: string) => run(async () => sendCommand(id, on.host, { event: "message", text: words, ...(session.ofConversations && session.conversation && { conversation: session.conversation }), ...(await sawOf(id)) }));
   const send = (e?: FormEvent) => {
     e?.preventDefault();
     if (text.trim() && canSend) void say(text.trim()).then((ok) => ok && wordsSent(text));

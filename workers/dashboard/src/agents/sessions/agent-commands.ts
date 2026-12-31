@@ -27,7 +27,9 @@ export interface CommandFile {
   name: string;
   role: string;
 }
-export type Own = { event: "message"; text: string; saw?: string; /** What wrote it calls it, which the message keeps: only to a computer whose hello says `ids`. */ id?: string } | { event: "interrupt" } | { event: "open"; file: CommandFile } | { event: "close"; file: string } | { event: "go on"; missing: number[] } | { event: "begin again"; value: string };
+/** The conversation it is for, as the computer names it: only of an agent whose host says `ofConversations`, which refuses it once the agent is in another. */
+type Of = { conversation?: string };
+export type Own = ({ event: "message"; text: string; saw?: string; /** What wrote it calls it, which the message keeps: only to a computer whose hello says `ids`. */ id?: string } & Of) | ({ event: "interrupt" } & Of) | { event: "open"; file: CommandFile } | { event: "close"; file: string } | { event: "go on"; missing: number[] } | { event: "begin again"; value: string };
 
 /** A command of this browser's: as it was signed, and what became of it. */
 export interface Sent {
@@ -159,7 +161,7 @@ const noted = async (at: string, now: readonly Sent[]) => {
 };
 
 /** Refusals by which the computer took a command's number, or has its own way out (beginAgain). By any other the number is still missing there. */
-const NUMBER_TAKEN = ["late", "unheard", "number-used", "begin-again"];
+const NUMBER_TAKEN = ["late", "unheard", "another-conversation", "number-used", "begin-again"];
 /** The computer takes no more in one. */
 const PASS_MAX = 50;
 const isGap = ({ answer, passed }: Sent) => answer?.state === "refused" && !passed && !NUMBER_TAKEN.includes(answer.why.code);

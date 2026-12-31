@@ -205,7 +205,7 @@ async function answered(session: string, host: string, sent: Sent, over: AbortSi
 }
 
 /** Signs `what` for the agent of conversation `thread`, and waits until the computer has it. `went`: Alto has it, so the next may go. */
-async function command(host: string, thread: unknown, what: Own, over: AbortSignal, went: () => void): Promise<void> {
+async function command(host: string, thread: unknown, what: Extract<Own, { event: "message" | "interrupt" }>, over: AbortSignal, went: () => void): Promise<void> {
   const { kid, key } = await deviceCode();
   const sessionOf = (h: AgentbaseHostView): HostSessionView | undefined => h.sessions.find((x) => typeof thread === "string" && x.conversation === thread && x.state !== "ended" && x.state !== "error");
   const mayWrite = (h: AgentbaseHostView, s: HostSessionView) => !!h.hello?.devices?.includes(kid) || s.writer === key;
@@ -219,12 +219,15 @@ async function command(host: string, thread: unknown, what: Own, over: AbortSign
   if (!s) throw new CallError("ended", "This conversation has ended.");
   if (!mayWrite(h, s)) throw NOT_PAIRED(h);
   if (over.aborted) throw NO_ACCESS();
-  const sent = await sendCommand(s.id, host, what);
+  const sent = await sendCommand(s.id, host, s.ofConversations ? { ...what, conversation: s.conversation } : what);
   went();
   const now = await answered(s.id, host, sent, over);
   if (now.answer?.state !== "refused") return;
   const { code, text } = now.answer.why;
   if (code === "begin-again") throw new CallError(code, `${h.name} lost its record of what you sent, so it takes nothing more until you start over with it: in Alto's Settings, open Agents, then this conversation, and press "Start over with it".`);
+  // One that names no conversation always ends the agent: Alto's own, on its page in Settings.
+  const other = what.event === "interrupt" ? `so it wasn't stopped. To end the agent whatever it is in, open Agents in Alto's Settings, pick ${h.name}, then this agent, and end its session.` : "so it didn't get this.";
+  if (code === "another-conversation") throw new CallError("ended", `The agent went on in another conversation on ${h.name}, ${other}`);
   throw new CallError(fromTable(REFUSED, code) ?? code, `${h.name} didn't take it: ${text}.`);
 }
 
