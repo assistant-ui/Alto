@@ -901,6 +901,24 @@ export function rangeAfter(g: Range, since: RowMove[]): Range | undefined {
   return { ...g, r1, r2: r1 + g.r2 - g.r1 };
 }
 
+/**
+ * The rows `r1` to `r2` a person has picked, after `since`: those of them that are left, with what was put in between them.
+ * With none left, the row that is in the first one's place. A sort leaves them where they are, and so are whole columns.
+ */
+export function pickedAfter(r1: number, r2: number, since: RowMove[]): [number, number] {
+  if (r1 === 0 && r2 === MAX_ROWS - 1) return [r1, r2];
+  for (const m of since) {
+    if ("to" in m) continue;
+    const end = m.at - Math.min(m.count, 0);
+    if (r1 >= m.at && r2 < end) r2 = r1;
+    else {
+      r1 = r1 >= end ? r1 + m.count : Math.min(r1, m.at);
+      r2 = r2 >= end ? r2 + m.count : Math.min(r2, m.at - 1);
+    }
+  }
+  return [Math.min(r1, MAX_ROWS - 1), Math.min(r2, MAX_ROWS - 1)];
+}
+
 /** The cells of a change or a snapshot, by their addresses after `since`; undefined when one can't be followed. */
 export function keysAfter<T>(byKey: Record<string, T>, since: RowMove[]): Record<string, T> | undefined {
   if (!since.length) return byKey;
