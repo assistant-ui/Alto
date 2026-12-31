@@ -2068,3 +2068,10 @@ code.blk {
     height: 34px;
   }
 }
+
+/* On paper there is no grip beside the column; keeping its side padding narrows the text below its screen width and pushes lines past the measured height. */
+@media print {
+  .sheet {
+    padding-inline: 0;
+  }
+}

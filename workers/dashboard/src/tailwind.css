@@ -417,6 +417,26 @@ body {
   background: var(--bg);
   color: var(--fg);
 }
+
+/* On paper, an app's tab whose page is higher than its frame (--page-height, sandbox.ts) is that frame alone, that high. Any other prints as on the screen. */
+@media print {
+  /* contents, not a block without a margin: <main>'s margin moves over 0.3s, and what is printed next would be beside the paper. */
+  /* Not where the app shows pages of others over its own (.app-embeds): they are the window's size. */
+  :has(:is(.app-pane.active:not(.side) .app-frame[style*="--page-height"])):not(:has(:is(.app-pane.active:not(.side) .app-embeds > *))) {
+    display: contents !important;
+    height: auto !important;
+    overflow: visible !important;
+    > :not(&, .app-frame) {
+      display: none !important;
+    }
+    /* relative: without it WebKit leaves the frame empty on some prints. */
+    > .app-frame {
+      position: relative;
+      display: block;
+      height: var(--page-height);
+    }
+  }
+}
 @keyframes chat-float-in {
   from {
     opacity: 0;
