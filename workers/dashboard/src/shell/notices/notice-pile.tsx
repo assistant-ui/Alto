@@ -61,7 +61,6 @@ function useItems(notes: Note[] | undefined, update: Update, close: () => void) 
       if (still()) go(`/a/${encodeURIComponent(n.app)}/${encodeURIComponent(invite.id)}`);
     } catch (e) {
       failed(e);
-      void loadNotices();
     } finally {
       setBusy(false);
     }
