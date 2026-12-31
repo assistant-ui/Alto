@@ -50,6 +50,7 @@ export function Present({ slides, start, onExit }: { slides: string[]; start: nu
   // Someone changed the deck: the slide shown stays, whatever its number is now.
   if (slides !== before) go(slideAfter(before, slides, at));
 
+  // A dialog with the focus: Alto takes it for a place somebody has, and waits with an update that would start the page again.
   useEffect(() => stage.current?.focus(), []);
   // The screen stays on while presenting. The browser may say no (a low battery); presenting goes on without it. It
   // lets go of the lock while the page is hidden, so coming back takes it again.
@@ -114,7 +115,7 @@ export function Present({ slides, start, onExit }: { slides: string[]; start: nu
 
   const title = titleOf(text);
   return (
-    <div ref={stage} tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center bg-black outline-none" role="region" aria-label="Presenting">
+    <div ref={stage} tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center bg-black outline-none" role="dialog" aria-label="Presenting">
       <div className="present-box" onClick={onClick}>
         <Slide key={now} text={text} />
       </div>
