@@ -435,10 +435,10 @@ function phonesAndAmounts(text: string) {
 const groupedAfterTime = String.raw`(?:\d{1,3}[${spaceChars}.'’]|\d{1,2},)\d{3}(?!\d)`;
 // With one or three digits after the colon, “1:2,500,000” and “1:250,000” can't be times.
 const groupedScale = String.raw`1:(?:\d|[1-9]\d\d)(?:,\d{3})+`;
-// Skip each “,000” inside “1:10,000,000,5 €” before looking back over the whole scale.
+// Don't split before a whole “,000”: it stays with the scale in “1:10,000,000,5 €” and “1:2,500,000 200 €”.
 // In “1:50,000 12345”, the zeros belong to the scale even though “000 12345” fits the local phone pattern.
 const amountAfterTime = new RegExp(
-  String.raw`(?!,000,${digit})(?<=(?<!\d[.:/]?)(?:${bareTime}(?:,000)*|${groupedScale})),` +
+  String.raw`(?!,000(?!\d))(?<=(?<!\d[.:/]?)(?:${bareTime}(?:,000)*|${groupedScale})),` +
     String.raw`(?=(?!000)${phones[2]}|${phones[3]}(?!\d)|\d+(?:[.,]\d+)?${exponent}|` +
     String.raw`${groupedAfterTime}|${digit}+${numberEnd}${space}?[%‰\p{Sc}](?!\d))`,
   "u",
