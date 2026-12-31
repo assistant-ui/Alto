@@ -34,7 +34,7 @@ type Detail = { slot: number; doc: Design };
 function optimistic(state: Wire, command: Statewire.Command<Commands>, current?: Detail) {
   if (command.method !== "edit") return;
   const [revision, changes, request, generated, page] = command.params;
-  if (!page || !Array.isArray(changes) || revision !== state.revision) return;
+  if (!page || !Array.isArray(changes) || (revision !== null && revision !== state.revision)) return;
   const doc = state.preview?.page === page ? state.preview.doc
     : current?.slot === state.pages.find((p) => p.id === page)?.slot ? current?.doc : undefined;
   if (!doc) return;
@@ -105,6 +105,8 @@ function File({ worker }: { worker: LiveWorker }) {
   const [sending] = useState(() => new Sending());
   /** How many Undos, Redos and changes to the pages aren't answered. They show here only once they are. */
   const [waiting, wait] = useState(0);
+  /** This page's last write, and how many of those that count the revision up here at once aren't answered: until then it is a guess. */
+  const [sent] = useState({ last: undefined as string | undefined, counted: 0 });
   useEffect(() => onRestart(() => sending.size || unsaved ? false : undefined, () => sending.settled()), [unsaved]);
   const shown = selected && shownText(state.doc, selected);
   useEffect(() => {
@@ -134,10 +136,15 @@ function File({ worker }: { worker: LiveWorker }) {
   }
   async function send(revision: number, changes: Change, request: string, generated = false, target = page) {
     if (Array.isArray(changes)) checkSize(changes);
-    const sent = sending.add(commands.edit(revision, changes, request, generated, target));
-    if (Array.isArray(changes)) return sent;
+    const now = revision === getState()!.revision;
+    const answer = sending.add(commands.edit(now && sent.counted ? null : revision, changes, request, generated, target, now ? sent.last : undefined));
+    sent.last = request;
+    if (Array.isArray(changes)) {
+      sent.counted++;
+      return answer.finally(() => sent.counted--);
+    }
     wait((n) => n + 1);
-    return sent.finally(() => wait((n) => n - 1));
+    return answer.finally(() => wait((n) => n - 1));
   }
   const edit = (changes: Op[] | "undo" | "redo", revision = getState()!.revision) => run(async () => {
     try {
