@@ -90,14 +90,15 @@ export function useDumpSync({
    * Puts `next` in the box: all that isn't typed there goes in through this. `move` takes an offset in the box to the new
    * text, for the selection. At once, not when React draws: a key pressed before that would send the box as it was, and
    * take out what just came, or bring back what just went.
+   * `whose` tells Undo whose change it is, somebody else's or the file's (`heard`), this person's (`typed`), or one that can't be taken back (`forget`).
    */
-  const fill = useCallback((next: string, move = (offset: number) => Math.min(offset, next.length)) => {
+  const fill = useCallback((whose: "heard" | "typed" | "forget", next: string, move = (offset: number) => Math.min(offset, next.length)) => {
     const el = box.current;
     if (el && el.value !== next) {
       const { selectionStart: start, selectionEnd: end, value } = el;
       const [from, to] = [move(start), move(end)];
       el.value = next;
-      undo.current?.heard();
+      undo.current?.[whose]();
       // Words picked that changed are picked no more: typing would take out what isn't seen yet.
       if (document.activeElement === el) el.setSelectionRange(next.slice(from, to) === value.slice(start, end) ? from : to, to);
     }
@@ -114,7 +115,7 @@ export function useDumpSync({
     base.current = { text: theirs, rev };
     if (both.text !== latest.current) {
       heard.current++;
-      fill(both.text, both.move);
+      fill("heard", both.text, both.move);
     }
     if (both.text !== theirs) soon.current();
   }, [fill]);
@@ -135,14 +136,14 @@ export function useDumpSync({
       if (!was || latest.current !== base.current.text) return;
       keeps.current = true;
       base.current = { text: was.from, rev: was.rev };
-      fill(was.text);
+      fill("heard", was.text);
       hearNewest();
     };
     // Signed out: it goes with its person.
     left = () => {
       if (!keeps.current) return;
       keeps.current = false;
-      fill(base.current.text);
+      fill("forget", base.current.text);
     };
     if (state) known();
     return () => void (known = left = () => {});
@@ -241,7 +242,7 @@ export function useDumpSync({
         const before = latest.current;
         const next = withPhrase(before, said);
         // Who writes at the end goes on after it.
-        fill(next, (offset) => (offset < before.length ? offset : next.length));
+        fill("typed", next, (offset) => (offset < before.length ? offset : next.length));
       }
       changed();
     },
@@ -252,7 +253,7 @@ export function useDumpSync({
   const rest = useCallback(() => {
     composing.current = ended.current = false;
     // The caret stays before the phrases: a Korean word is composed a syllable at a time, and its next one belongs to it.
-    if (waits.current) fill(latest.current);
+    if (waits.current) fill("typed", latest.current);
     const now = held.current;
     held.current = undefined;
     if (now && !saving.current && !unsure.current) hear(now.text, now.rev);

@@ -105,7 +105,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
   function demo(text: string) {
     setDemos(false);
     voice.stop();
-    sync.fill(text);
+    sync.fill("typed", text);
     sync.changed();
     void run();
   }
@@ -149,7 +149,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
     }
     setCleared((before) => [...before, ...saw]);
     voice.stop();
-    sync.fill("");
+    sync.fill("forget", "");
     voice.clearPartial();
     setNote(undefined);
     // Its place among the presses is this one, also when the text's save takes long: a Format pressed since comes after it.

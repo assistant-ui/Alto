@@ -144,8 +144,6 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
     onCompositionStart: () => void (at.composing = true),
     onCompositionEnd: (e: CompositionEvent<Field>) => {
       at.composing = false;
-      // Firefox tells of the last of it only after this.
-      at.undo?.typed("insertCompositionText");
       if (e.currentTarget.value !== at.text) put(e.currentTarget.value);
       latest.current.hear();
     },
