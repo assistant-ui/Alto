@@ -2,6 +2,7 @@
 // typed over a message, a new post. All of it is here, by the channel or thread it is in, so that nothing is left out where
 // that is deleted (useSend), or the person removed (Out).
 import { KEPT, OWN } from "alto-ui/kept-names";
+import { beside } from "alto-ui/lay";
 import { ownKept } from "alto-ui/own-kept";
 import { sameWords, type Message, type PostWords } from "../shared/community";
 
@@ -55,15 +56,6 @@ function read() {
 }
 export const draftOf = (stream: string) => drafts[stream] ?? "";
 export const replyOf = (stream: string): Answered | undefined => (replies[stream]?.text === draftOf(stream) ? replies[stream] : undefined);
-/**
- * The draft `was` in a stream, once `said` in this window became `now`: the lines this window didn't have, another
- * window's not sent yet, stay under it.
- */
-function beside(was: string, said: string, now: string): string {
-  const mine = new Set(`${said}\n${now}`.split("\n"));
-  const theirs = was.split("\n").filter((line) => !line || !mine.has(line)).join("\n").replace(/^\n+|\n+$/g, "");
-  return now && theirs ? `${now}\n${theirs}` : now || theirs;
-}
 export function setDraft(stream: string, text: string, to: Answered | undefined) {
   const said = draftOf(stream);
   drafts = put(key(), drafts, stream, text, (was = "") => beside(was, said, text));
