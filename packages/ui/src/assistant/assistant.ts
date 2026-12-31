@@ -139,11 +139,20 @@ export abstract class Assistant {
   #before: Promise<unknown> = Promise.resolve();
   /** The answer whose changes the person approved all at once. */
   #approved?: AbortSignal;
-  /** The messages this window loaded, or ended and stored, and didn't change since: another one may be answering them again, so what is kept of them goes before what this one has. */
+  /** The messages this window loaded or stored, and didn't change since: another one may be answering them again, so what is kept of them goes before what this one has. */
   #asKept = new WeakSet<Turn>();
   // Its messages, its draft and how it is open, each put with what the others keep there (Own.change), as this window has it by then.
   readonly #byNow = (kept: Turn[]) => this.#state.turns.map((t) => (this.#asKept.has(t) && kept.find((one) => one.id === t.id)) || t);
-  readonly #among = (kept: Turn[]) => together(kept, this.#byNow(kept));
+  readonly #among = (kept: Turn[]) => {
+    this.#writes = this.#state.turns;
+    return together(kept, this.#byNow(kept));
+  };
+  /** The messages that went into what is written last. */
+  #writes: Turn[] = [];
+  /** Storage has them: one changed since is another object here. */
+  readonly #stored = () => {
+    for (const turn of this.#writes) this.#asKept.add(turn);
+  };
   readonly #keepTurns = chatWith(({ turns }) => ({ turns: this.#among(turns) }));
   /** The same where messages left this window: in one change with what comes in their place and how it is open, so what is kept is never empty in between. */
   readonly #keepWithout = (gone: ReadonlySet<string>) => chatWith(({ turns }) => ({ turns: this.#among(turns.filter((turn) => !gone.has(turn.id))), open: this.#state.open, slim: this.#state.slim }));
@@ -170,6 +179,8 @@ export abstract class Assistant {
       if (talks.length) this.set({ past: newestTalks([...past, ...talks]) }, new Set(talks.map((talk) => talk.id)));
       this.cameBack = !open && was?.open === true;
       if (was) this.set({ turns: [...this.#back(was.turns), ...turns], words: [was.words, words].filter(Boolean).join("\n\n"), files: [...(was.files ?? []), ...files], open: open || was.open === true, slim: open ? slim : was.slim === true });
+      // Said before it was known who they are, it was only in the page.
+      else if (turns.length) this.#own.change(this.#key, this.#keepTurns, undefined, this.#alone, this.#stored);
     };
     this.#own = ownKept({ left, known });
     const was = this.#own.kept<Partial<State>>(this.#key);
@@ -212,7 +223,7 @@ export abstract class Assistant {
     const { turns, words, files, open, slim } = this.#state;
     if (turns !== had.turns) {
       const gone = new Set(had.turns.filter((turn) => !turns.some((one) => one.id === turn.id)).map((turn) => turn.id));
-      this.#own.change(this.#key, gone.size ? this.#keepWithout(gone) : this.#keepTurns, undefined, this.#alone);
+      this.#own.change(this.#key, gone.size ? this.#keepWithout(gone) : this.#keepTurns, undefined, this.#alone, this.#stored);
     }
     if (words !== had.words || files !== had.files) this.#own.change(this.#key, this.#keepWritten, undefined, this.#alone);
     if (open !== had.open || slim !== had.slim) this.#own.change(this.#key, this.#keepLook);
@@ -335,8 +346,6 @@ export abstract class Assistant {
     // The conversation was started over meanwhile: nothing of this answer is left to end.
     if (!this.#find(id)) return;
     this.#change(id, end);
-    const ended = this.#find(id)!;
-    if (this.#own.change(this.#key, this.#keepTurns, "now", this.#alone)) this.#asKept.add(ended);
     if (end.state !== "stopped") this.set({ news: true });
   }
 }
