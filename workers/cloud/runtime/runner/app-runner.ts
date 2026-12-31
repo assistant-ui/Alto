@@ -2580,8 +2580,8 @@ export class AppRunner extends DurableObject<Env> {
     if (!this.#guestLoads(build)) throw new CallUnrun();
     this.#facetBuild = build;
     const facet = this.ctx.facets.get("app", async () => {
-      // The runtime starts the facet: on its own too, under a supervisor that attached the one before. This one has
-      // nothing attached yet. (It can also start again without asking here: runtime.ts FACET_UNATTACHED.)
+      // Cloudflare can ask for a new facet or ask again for one still running (#spoke). Attach on the next call either way.
+      // It can also restart a facet without asking here (runtime.ts FACET_UNATTACHED).
       this.#attached = false;
       const ended = this.#ended;
       this.#loadOpen = true;
@@ -3005,7 +3005,7 @@ export class AppRunner extends DurableObject<Env> {
    */
   #noteChange() {
     // Only the facet running now, never one this would start or restart (#facet): the answer may still be streaming.
-    if (!this.#attached || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
+    if (!this.#spoke() || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
     void (async () => {
       const guest = isGuest(this.#meta()?.owner ?? "");
       const n: unknown = guest ? await this.#guestCounted() : await this.#withFacet((facet) => facet.__altoWrites());
