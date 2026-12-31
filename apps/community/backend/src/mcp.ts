@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { tool, toolResult, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { sessionOf, type McpCommands } from "../../../shared/mcp";
-import { AGENT_RULES, happened, LIMITS, STREAM_SIZE, type Message, type Thread } from "../../shared/community";
+import { AGENT_RULES, happened, inOrder, LIMITS, STREAM_SIZE, type Message, type Thread } from "../../shared/community";
 import { copyOf } from "./copy";
 import type { Commands, CommunityDeps } from "./host";
 import { reject } from "./validate";
@@ -90,7 +90,7 @@ export function useCommunityMcp({ file, state, reaches, agentOf, within, sibling
           return {
             community: state.community.name,
             ...(a ? { you: { name: a.name, hears: a.mode, unanswered: asked.slice(0, UNANSWERED), more: asked.length > UNANSWERED, rules: AGENT_RULES } } : {}),
-            channels: [null, ...[...state.categories].sort((a, b) => a.pos - b.pos).map((c) => c.id)].flatMap((cat) =>
+            channels: [null, ...inOrder(state.categories).map((c) => c.id)].flatMap((cat) =>
               siblings(cat).filter((c) => !a || a.channels.includes(c.id) || named.some((n) => n.channel === c.id)).map((c) => ({ id: c.id, name: c.name, kind: c.forum ? "forum" : "text", ...(c.forum ? { tags: [...c.tags] } : {}), topic: c.topic, category: cat === null ? null : (state.categories.find((x) => x.id === cat)?.name ?? null), adminsOnly: c.adminsOnly, slowMode: c.slow, ...(a && !a.channels.includes(c.id) ? { mentionedIn: named.filter((n) => n.channel === c.id).map((n) => n.thread ?? c.id) } : {}) })),
             ),
           };

@@ -1,6 +1,6 @@
 import type { Statewire } from "statewire";
 import type { Commands } from "../backend/src/host";
-import { channelName, moveChannel, place, type State } from "../shared/community";
+import { channelName, inOrder, moveChannel, place, type State } from "../shared/community";
 
 /** The person this page is (the host's me), for optimistic: their own read marker moves at once. */
 let self: string | undefined;
@@ -40,7 +40,7 @@ export function optimistic(draft: State, command: Statewire.Command<Commands>) {
   if (command.method === "categoryMove") {
     const [id, index] = command.params;
     const c = draft.categories.find((x) => x.id === id);
-    if (c) place([...draft.categories].sort((a, b) => a.pos - b.pos), c, index);
+    if (c) place(inOrder(draft.categories), c, index);
   }
   if (command.method === "threadEdit") {
     const [id, changes] = command.params;
