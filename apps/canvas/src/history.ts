@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { settle } from "../shared/board";
 import type { ById } from "../shared/geometry";
 import type { Send } from "./board";
-import { batches, inverse, removals, sawIn, type Op } from "./ops";
+import { batches, inverse, removals, sawIn, unlessChanged, type Op } from "./ops";
 
 /** One step of undo: what was done, and what takes it back. */
 export type Step = { undo: Op; redo: Op };
@@ -92,10 +92,13 @@ export function useBoardHistory({
     const step = (back ? steps : undone).current.pop();
     if (!step) return undefined;
     onStep?.(step);
-    (back ? undone : steps).current.push(step);
     setTick((n) => n + 1);
-    const op = back ? step.undo : step.redo;
-    void carryOut(op);
+    const [op, left] = back ? unlessChanged(step.undo, step.redo, real) : unlessChanged(step.redo, step.undo, real);
+    if (op.add?.length || op.change?.length || op.remove?.length) {
+      // Only what is done now is there to take back.
+      (back ? undone : steps).current.push(Object.assign(step, back ? { undo: op, redo: left } : { undo: left, redo: op }));
+      void carryOut(op);
+    } else flash("Someone has changed that since, so it stays.");
     // What it brought back or changed is picked, each once: a line that moved with what it is joined to is in the step twice.
     return [...new Set([...(op.add ?? []), ...(op.change ?? [])].map((i) => i.id))];
   }

@@ -27,6 +27,30 @@ export function inverse(op: Op, byId: ById): Op {
 }
 
 /**
+ * `op`, an undo or a redo, without what somebody else has changed since: each field that isn't as the step left it (`left`)
+ * stays. With it, `left` without those fields, for the way back. Words keep both (`was`). A height, which words also change
+ * by themselves, goes with its width. A line's box is one, apart from what its ends are joined to.
+ */
+export function unlessChanged(op: Op, left: Op, byId: ById): [op: Op, left: Op] {
+  const made = new Map<string, Record<string, unknown>>();
+  for (const patch of left.change ?? []) made.set(patch.id, { ...made.get(patch.id), ...patch });
+  const mine = (all: Op): Op => ({
+    ...all,
+    change: all.change?.flatMap((patch) => {
+      const item = byId.get(patch.id) as Record<string, unknown> | undefined;
+      const was = made.get(patch.id);
+      if (!item || !was) return [patch];
+      const differs = (key: string) => key in was && (item[key] ?? null) !== (was[key] ?? null);
+      const box = ["x", "y", "w", "h"];
+      const theirs = (key: string) => (item.kind === "line" && box.includes(key) ? box.some(differs) : key !== "text" && differs(key === "h" ? "w" : key));
+      const kept = Object.entries(patch).filter(([key]) => key !== "id" && !theirs(key));
+      return kept.length ? [{ id: patch.id, ...Object.fromEntries(kept) }] : [];
+    }),
+  });
+  return [mine(op), mine(left)];
+}
+
+/**
  * Copies `items` with remapped ids, groups, and line anchors, offset by (dx, dy).
  * A line joined to another copied item re-anchors to its copy; one joined to anything else detaches where its ends were.
  */
