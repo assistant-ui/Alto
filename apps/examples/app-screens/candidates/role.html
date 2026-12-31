@@ -5,7 +5,7 @@
   <button class="solid-btn">Pause role</button>
 </main>
 <script type="module">
-  import { onRecord } from "../view.js";
+  import { onRecord } from "../screen.js";
 
   onRecord("role", (record, role) => {
     record.textContent = role.title + " · " + role.state;

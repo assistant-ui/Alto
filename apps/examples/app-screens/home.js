@@ -1,4 +1,4 @@
-import { openPeople } from "./view.js";
+import { openPeople } from "./screen.js";
 
 const list = document.querySelector("ul");
 try {

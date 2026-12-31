@@ -57,7 +57,7 @@ export const getHello = () =>
       if (h.removed?.length) void deliverRemoved(removedListeners, h.removed);
       removedSeen = h.removed ?? [];
       if (h.embedded) {
-        // Let a data view's content size the slot. With the kit's 100% height the body just reports the frame's height, initially zero.
+        // Let an app screen's content size the slot. With the kit's 100% height the body just reports the frame's height, initially zero.
         if ("data" in h) document.documentElement.style.height = "auto";
         shownBy(h.selection ?? null);
       }

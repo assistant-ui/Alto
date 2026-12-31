@@ -53,10 +53,10 @@ export async function keepOnBuild(
     const mine = revision;
     const grants = await grantsOf(next.bundleId);
     if (ended) return;
-    if (import.meta.env.VITE_DATA_VIEWS === "1" && on.current) {
+    if (import.meta.env.VITE_APP_SCREENS === "1" && on.current) {
       const here = await getApp(next.id);
       if (ended) return;
-      if (!here || !on.current(here) || !on.current(next)) throw new Error("The view changed.");
+      if (!here || !on.current(here) || !on.current(next)) throw new Error("The screen changed.");
     }
     target = next;
     running = start(next, grants, counted);

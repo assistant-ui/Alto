@@ -37,8 +37,8 @@
 // which passes in what differs (EmbedShell): how it finds an app, how it starts a page's frame, how it cleans words that
 // are shown to people, and where a page that didn't show is reported.
 
-declare const __ALTO_DATA_VIEWS__: boolean;
-const slots = typeof __ALTO_DATA_VIEWS__ === "undefined" || __ALTO_DATA_VIEWS__;
+declare const __ALTO_APP_SCREENS__: boolean;
+const slots = typeof __ALTO_APP_SCREENS__ === "undefined" || __ALTO_APP_SCREENS__;
 
 /** A path in an app: one leading "/" (isPath). */
 type Path = `/${string}`;
@@ -64,11 +64,11 @@ export type EmbedOf = {
   /** This file needs its first open in its own tab. */
   onNeedsStart?(why: string): void;
   /**
-   * "viewer": a file or a locked view, which runs as a viewer at most, whatever the person's role: the shell
+   * "viewer": a file or a locked screen, which runs as a viewer at most, whatever the person's role: the shell
    * caps its calls (x-alto-role-cap), tells it so in its hello, and changes nothing for it.
    */
   role?: "viewer";
-  view?: {
+  screen?: {
     hello(): unknown;
     message(data: Record<string, unknown>, post: (msg: unknown) => void, pressed: boolean): void;
     kind: string;
@@ -169,7 +169,7 @@ export type EmbedShell<App extends { embeddable?: string[] }> = {
     embed: EmbedOf,
     on: { loaded(on: boolean, tab?: FileTab): void; fail(why: string): void; refuse(why: string): void; needsStart(why: string, tab: FileTab): void; none(): void },
   ): Promise<() => void> | (() => void);
-  /** A data view whose content comes by a separate message. A shell without this ignores both. */
+  /** An app screen whose content comes by a separate message. A shell without this ignores both. */
   slot?(box: HTMLDivElement, by: EmbedOf["by"], post: (msg: Record<string, unknown>) => void): {
     receive(message: Record<string, unknown>): void;
     placed(seen: Rect | null): void;

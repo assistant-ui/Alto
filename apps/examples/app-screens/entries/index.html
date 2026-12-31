@@ -25,12 +25,12 @@
   const columns = Array.from(document.querySelectorAll("section"), section => {
     const slot = section.querySelector("div");
     const answer = section.querySelector("output");
-    let view, current;
+    let screen, current;
     return entry => {
       const own = entry?.author === myAgent;
       if (!own || entry.kind !== current?.kind) {
-        view?.remove();
-        view = undefined;
+        screen?.remove();
+        screen = undefined;
       }
       current = entry;
       section.hidden = !entry;
@@ -40,8 +40,8 @@
       section.querySelector("p").textContent = "Review " + kind + " " + data.id + ".";
       slot.hidden = !own;
       if (!own) return;
-      if (view) return view.update(data);
-      view = alto.embedData(slot, { kind: "alto-os.com/" + kind, data }, {
+      if (screen) return screen.update(data);
+      screen = alto.embedData(slot, { kind: "alto-os.com/" + kind, data }, {
         onAnswer(result, { app, kind: reply, says }) {
           if (!current || result?.id !== current.data.id) return;
           const valid = kind === "candidate"

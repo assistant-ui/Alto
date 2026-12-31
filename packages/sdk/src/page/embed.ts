@@ -74,7 +74,7 @@ type SlotReply = { id: string } & (
  * The slot follows the panel or page height, which may reveal the chosen app. Cap it with CSS max-height
  * on the slot or its wrapper. A page that reports no height keeps the size you gave the slot.
  * Quote the answer's says with the app's name, never as the person's words.
- * The app is a suggestion. Each update replaces the JSON (at most 64 KB) and locks the view.
+ * The app is a suggestion. Each update replaces the JSON (at most 64 KB) and locks the screen.
  * Only offer entries from the person's own agent, checked against the author your app recorded.
  */
 export function embedData(
@@ -100,7 +100,7 @@ export function embedData(
       if (msg.height === null) return restore();
       if (typeof msg.height !== "number") return;
       original ??= { height: slot.style.height, maxHeight: slot.style.maxHeight };
-      // Keep scrolling inside the view even when the limit is on its wrapper.
+      // Keep scrolling inside the screen even when the limit is on its wrapper.
       if (slot.parentElement && getComputedStyle(slot).maxHeight === "none" && getComputedStyle(slot.parentElement).maxHeight !== "none") slot.style.maxHeight = "inherit";
       slot.style.height = `${msg.height}px`;
     }
@@ -287,9 +287,9 @@ export function listenForData(hello: { data?: unknown }) {
     if (!fromShell(e)) return;
     const d = e.data as { type?: unknown; data?: unknown; x: number; y: number } | null;
     if (d?.type === "alto:data" && "data" in d) receive(d.data);
-    if (shown && d?.type === "alto:view-press") {
+    if (shown && d?.type === "alto:screen-press") {
       const hit = document.elementFromPoint(d.x, d.y);
-      tell("alto:view-press", { control: !!hit?.closest("button, a[href], input, textarea, select, [contenteditable], [role=button], [role=link], [role=textbox]") });
+      tell("alto:screen-press", { control: !!hit?.closest("button, a[href], input, textarea, select, [contenteditable], [role=button], [role=link], [role=textbox]") });
     }
   });
   tell("alto:data", {});

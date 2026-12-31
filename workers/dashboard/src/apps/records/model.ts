@@ -87,7 +87,7 @@ export interface InstalledApp {
   network?: "public" | string[];
   /** The signed manifest's alto.embeddable: its pages other apps may show inside theirs. */
   embeddable?: string[];
-  views?: ManifestInfo["views"];
+  screens?: ManifestInfo["screens"];
   /** The signed manifest's alto.embeddableFiles: other apps may show its files inside theirs, read-only. */
   embeddableFiles?: true;
   /** The signed manifest's alto.movesIn: this build moves in what its frame kept for a device file (moveToHost). */
@@ -335,7 +335,7 @@ export const replaced = (name: string) => Object.assign(new Error(`${name} was i
 /** What an app record keeps of its build's manifest: every install and update writes these together. */
 export function manifestFields(m: ManifestInfo): Pick<
   InstalledApp,
-  "version" | "build" | "updateUrl" | "channels" | "heritage" | "home" | "multiple" | "extension" | "startPage" | "placement" | "permissions" | "apis" | "network" | "embeddable" | "views" | "embeddableFiles" | "movesIn" | "connections" | "roles"
+  "version" | "build" | "updateUrl" | "channels" | "heritage" | "home" | "multiple" | "extension" | "startPage" | "placement" | "permissions" | "apis" | "network" | "embeddable" | "screens" | "embeddableFiles" | "movesIn" | "connections" | "roles"
 > {
   return {
     version: m.version,
@@ -352,7 +352,7 @@ export function manifestFields(m: ManifestInfo): Pick<
     apis: m.apis,
     network: m.network,
     embeddable: m.embeddable,
-    ...(import.meta.env?.VITE_DATA_VIEWS === "1" && { views: m.views }),
+    ...(import.meta.env?.VITE_APP_SCREENS === "1" && { screens: m.screens }),
     embeddableFiles: m.embeddableFiles,
     movesIn: m.movesIn,
     connections: m.connections,

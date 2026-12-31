@@ -4,7 +4,7 @@
   "alto": {
     "home": true,
     "actors": { "People": { "main": "../people.js" } },
-    "views": [{
+    "screens": [{
       "path": "/candidate",
       "title": "Candidate",
       "opens": { "kind": "alto-os.com/candidate", "schema": "candidate.json" }

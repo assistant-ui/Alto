@@ -136,15 +136,15 @@ An app needs the appropriate declaration and access to the file. Use [`alto.agen
 
 `alto:embed` identifies a target, a rectangle and an embed ID. `alto:embed-size` reports content height. `alto:embed-end` removes the frame. `alto:selection` lets the shell pass the current selection to an embedded page. A selection is a hint about what to show. It doesn’t authorize a write. [Embed a page or file](#/app-sdk/embed-a-page-or-file).
 
-<!-- data-views -->
+<!-- app-screens -->
 
-Experimental, not available yet. For an installed data view, `alto:embed` carries just the slot ID and geometry. The showing app sends `alto:embed-data` with `{ id, kind, app?, data, revision }` once and on updates. For now Alto takes it only from Inbox. The view gets data in its hello and over `alto:data`. On the unlocking press the shell sends `alto:view-press` with `{ x, y }` to the viewer frame, which replies with the same type and `{ control: boolean }`. The shell relays excess vertical scroll distance as `alto:embed-scroll` with `{ id, dy }`.
+Experimental, not available yet. For an installed app screen, `alto:embed` carries just the slot ID and geometry. The showing app sends `alto:embed-data` with `{ id, kind, app?, data, revision }` once and on updates. For now Alto takes it only from Inbox. The screen gets data in its hello and over `alto:data`. On the unlocking press the shell sends `alto:screen-press` with `{ x, y }` to the viewer frame, which replies with the same type and `{ control: boolean }`. The shell relays excess vertical scroll distance as `alto:embed-scroll` with `{ id, dy }`.
 
 `alto:embed-size` carries the panel height or the reported page height plus Alto’s line. The showing app may recognize the chosen app by its height. A null height restores the original slot size when the page reports none.
 
-Only an unlocked view with a declared output and a recent press can send an answer. The shell forwards it as `alto:embed-answer` with `{ id, revision, data, kind, app: { did, name }, says }`. The revision ties it to the current data. The field named by `gives.says` must be a string of 1 to 120 characters after cleaning. The shell sends the cleaned words as `says` alongside the unchanged data. Quote them with the app’s name, never as the person’s words.
+Only an unlocked screen with a declared output and a recent press can send an answer. The shell forwards it as `alto:embed-answer` with `{ id, revision, data, kind, app: { did, name }, says }`. The revision ties it to the current data. The field named by `gives.says` must be a string of 1 to 120 characters after cleaning. The shell sends the cleaned words as `says` alongside the unchanged data. Quote them with the app’s name, never as the person’s words.
 
-<!-- /data-views -->
+<!-- /app-screens -->
 
 A page given `data` also sends `{ type: "alto:embed-size", height }` to its parent, without an ID. The parent passes the height in CSS pixels to `onHeight`.
 

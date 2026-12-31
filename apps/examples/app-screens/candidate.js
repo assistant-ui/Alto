@@ -1,4 +1,4 @@
-import { onRecord } from "./view.js";
+import { onRecord } from "./screen.js";
 
 onRecord("candidate", (record, person) => {
   record.textContent = [person.name, person.role, person.step].join(" · ");
