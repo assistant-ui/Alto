@@ -29,17 +29,17 @@ import { Icon } from "../components/icon";
 import { findOpen, openApp } from "../files/opening/open-app";
 import { StorageBlocked } from "../platform/storage/db";
 import { getTabInfo, openTab, relaunchTab, useTabInfoVersion, useTabs } from "../shell/tabs/tabs";
-import { PIN, getHomeLayout, getHomePins, homeIcons, placed, renamed, type HomePin, type SavedHome } from "../shell/home/layout";
+import { PIN, homeIcons, placed, renamed, type HomePin, type SavedHome } from "../shell/home/layout";
 import { addHomePin, hideFromHome, removeFromHome, removeHomePins, setHomeLayout, setHomePinView, showOnHome, unwelcomeHome } from "../shell/home/actions";
-import { getApp, listApps, onAppsChanged } from "../apps/records/store";
+import { getApp, onAppsChanged } from "../apps/records/store";
 import type { AppSummary } from "../apps/records/model";
 import { forkRefusal } from "../apps/fork/fork";
-import { personHere } from "../account/person-here";
+import { personHere, personStore } from "../account/person-here";
 import { canPublish } from "../apps/catalog/publisher";
 import { awayEntry, catalogEntry, loadCatalog, openStoreApp, storeApp, storeAsked, useStoreAccess, type CatalogApp } from "../apps/catalog/catalog";
-import { BROWSE_ENTRY, CHAT_ENTRY, SLOTS, STARTERS, TUCKED, isExploreApp, isOurPlace, mayListFiles, standInKeys } from "../apps/catalog/public-apps";
+import { BROWSE_ENTRY, CHAT_ENTRY, SLOTS, STARTERS, TUCKED, isExploreApp, isOurPlace, mayListFiles, slotOf, standInKeys } from "../apps/catalog/public-apps";
 import { mine } from "../apps/records/brought";
-import { earlierHome, homeHere, shownPins, tellFull, toldEarlier } from "../shell/home/home-sync";
+import { earlierHome, homeHere, tellFull, toldEarlier } from "../shell/home/home-sync";
 import { browseAt, openBrowse } from "../files/browser/open-browse";
 import { pressedInAlto } from "../runtime/permissions/first-open";
 import { alreadyOffered } from "../apps/install/offered";
@@ -47,17 +47,19 @@ import { useFiles } from "../files/listing/use-files";
 import { useOpenApp } from "../files/opening/use-open-app";
 import { copiesOf, firstPartyDids } from "../../app-moves";
 import { CloudError } from "../platform/cloud/request";
-import { accountNow, isUnread, useAccount } from "../account/session";
+import { accountNow, isUnread, personNow, useAccount } from "../account/session";
 import { signIn, signingIn } from "../account/sign-in/sign-in";
 import type { Toast } from "alto-ui/kit/toasts";
 import { onHostsChanged } from "../runtime/live-workers/saved-hosts";
 import { cloudSignIn, cloudWord, type HostFile, type LiveWorkerEntry } from "../runtime/live-workers/hosts";
 import { CLOUD } from "../../../../packages/protocol/src/live-workers";
 import type { TrashEntry } from "../runtime/live-workers/listing";
-import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, type LiveFile } from "../files/livefile/records";
+import type { LiveFile } from "../files/livefile/records";
 import { removeAppsConfirm } from "../files/livefile/remove";
 import { removeApps, takeRemoveFailure, useRemovals } from "../apps/records/remove-app";
 import { showHome } from "../shell/home/first-picture";
+import { homeNow, readHome, watchHome } from "../shell/home/home-here";
+import { filesNow } from "../files/listing/kept-files";
 import { useHomeView } from "../shell/home/home-view";
 import { useStorePlace } from "../apps/catalog/store-role";
 import { STORE_ID, STORE_PATH } from "../shell/tabs/tab-ids";
@@ -73,7 +75,7 @@ import { homeFiles, keepingNames, type HomeFile, type HostFolder, type HostName 
 import { fileShown, openHomeFile } from "../files/opening/open-file";
 import { newFile } from "../files/create";
 import { trashFiles } from "../files/trash/entries";
-import { listedSoFar, findFile, type ListingState } from "../files/listing/tree";
+import { keepingFiles, listedSoFar, findFile, type ListingState } from "../files/listing/tree";
 import type { CloudTrashed } from "../files/listing/cloud-tree";
 import type { Invite } from "../files/sharing/invitations";
 
@@ -109,6 +111,10 @@ const SHELL_KEYS = new Set([STORE_ID, ...Object.keys(SLOTS)]);
 const [WHOSE_MS, THEIRS_MS] = [1_500, 3_000];
 /** The build draws Home into the page for a first visit, as it is while nobody knows yet whose it is. */
 const FIRST_PICTURE = !!import.meta.env.ALTO_FIRST_HOME;
+/** Whose Home was known whole in this page: it is there at once when it opens again. */
+let settledFor: string | null | undefined;
+/** The store's entries for SLOTS, as last read, so that their icons are among the first too. */
+const slotEntries = personStore<CatalogApp[]>("alto:home-slots", (was) => (Array.isArray(was) ? (was as CatalogApp[]) : undefined));
 
 /** Whether the person is on touch now: which gesture a toast names. */
 const touched = () => document.documentElement.dataset.input === "touch";
@@ -137,33 +143,34 @@ function withHidden(next: string[], saved: SavedHome, keep: (key: string) => boo
  * Add's menu; on an icon, the icon's, or with several picked and it one of them, theirs.
  */
 export function Dashboard() {
-  const [apps, setApps] = useState<Map<string, AppSummary> | null>(FIRST_PICTURE ? new Map() : null);
+  /** Home as this device had it when it opened: it shows as it was, with nothing coming in. */
+  const [here] = useState(homeNow);
+  const [apps, setApps] = useState<Map<string, AppSummary> | null>(() => (FIRST_PICTURE ? new Map() : here ? new Map(here.apps.map((a) => [a.id, a])) : null));
   /** Home's layout as last saved (`saved`, below, names its icons as they are now), and, while an icon is dragged, as the drag has it. */
-  const [kept, setSaved] = useState<SavedHome>({ order: [] });
+  const [kept, setSaved] = useState<SavedHome>(here?.layout ?? { order: [] });
   const view = useHomeView();
   const [dragged, setDragged] = useState<string[] | null>(null);
   /** The store's catalog, for the icons of its apps that aren't here (SLOTS). */
-  const [catalog, setCatalog] = useState<CatalogApp[]>();
-  const [liveFiles, setLiveFiles] = useState<LiveFile[]>([]);
+  const [catalog, setCatalog] = useState<CatalogApp[] | undefined>(slotEntries.read);
+  const [liveFiles, setLiveFiles] = useState<LiveFile[]>(here?.liveFiles ?? []);
   const [liveWorkers, setLiveWorkers] = useState<Map<string, LiveWorkerEntry[]>>(new Map());
   const [trash, setTrash] = useState<Map<string, TrashEntry[]>>(new Map());
   const [trashElsewhere, setTrashElsewhere] = useState<CloudTrashed[]>([]);
   const [others, setOthers] = useState<HostFile[]>([]);
   const [{ named, filesFor }, setNamed] = useState<{ named: Map<string, HostName>; filesFor?: string }>({ named: new Map() });
   /** The files and folders on Home (HomePin), and the hosts' folders, for a folder's name and what it holds. */
-  const [pins, setPins] = useState<HomePin[]>([]);
-  const [folders, setFolders] = useState<HostFolder[]>([]);
+  const [pins, setPins] = useState<HomePin[]>(here?.pins ?? []);
+  const [before] = useState(filesNow);
+  const [folders, setFolders] = useState<HostFolder[]>(before?.folders ?? []);
   /** What each file shown as a widget has to say under its frame: shown, or can't be. */
   const [widgetStates, setWidgetStates] = useState<Record<string, WidgetState | undefined>>({});
   const onWidgetState = useCallback((key: string, state: WidgetState | undefined) => setWidgetStates((was) => (was[key] === state ? was : { ...was, [key]: state })), []);
-  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [hidden, setHidden] = useState<Set<string>>(here?.hidden ?? new Set());
   /** Apps being removed: gone from Home at the tap, back with the error if their removal fails. */
   const { removing, failure: removeFailure } = useRemovals();
   const [relist, setRelist] = useState(0);
   /** A pull down from the top, on a phone, is loading Home again: its skeleton stands for it meanwhile. */
   const [reloading, setReloading] = useState(false);
-  /** Reads this device's apps and files again (the effect below has it). */
-  const readHome = useRef<() => Promise<void>>(async () => {});
   /**
    * What went wrong, as the kit's card toast (alto-ui/kit/toasts): what happened over what it is about, and the way
    * on, under the header. It has no picture: none says anything here. It goes by itself after a while, with a swipe
@@ -222,7 +229,7 @@ export function Dashboard() {
   const unknown = signing || (account === "loading" && person === undefined);
   const guest = account !== "signed-in" && !unknown && !person;
   /** What Home starts with is there: no icon shows before, so that none moves when it comes. */
-  const [settled, setSettled] = useState(false);
+  const [settled, setSettled] = useState(() => !!here && !unknown && (account === "loading" || settledFor === personHere()));
   const [waited, setWaited] = useState(FIRST_PICTURE ? WHOSE_MS : 0);
   useEffect(() => {
     const timers = [WHOSE_MS, THEIRS_MS].map((ms) => setTimeout(() => setWaited(ms), ms));
@@ -237,17 +244,17 @@ export function Dashboard() {
     void (async () => {
       const now = accountNow();
       if (guest) {
-        if (await unwelcomeHome()) await readHome.current();
+        if (await unwelcomeHome()) await readHome();
       } else if (now.status === "signed-in") {
         // Their first time in this browser: their Home and the store come from the account.
         if (!(await homeHere(now.user.id))) {
           await storeAsked();
-          await readHome.current();
+          await readHome();
         }
       }
     })()
       .catch(() => {})
-      .then(() => setSettled(true));
+      .then(() => ((settledFor = personHere()), setSettled(true)));
   }, [unknown, guest]);
   const homeRef = useRef<HTMLDivElement>(null);
   // The apps with a tab open, by their keys: a screen reader hears that they are open.
@@ -257,33 +264,22 @@ export function Dashboard() {
 
   // This device's apps and files.
   useEffect(() => {
-    let stale = false;
-    const refresh = () =>
-      Promise.all([listApps(), listLiveFiles(), hiddenLiveWorkers(), getHomeLayout(), getHomePins().then(shownPins)]).then(
-        ([list, all, hide, home, pinned]) => {
-          if (stale) return;
-          setSaved(home);
-          setPins(pinned);
-          setApps(new Map(list.map((a) => [a.id, a])));
-          setLiveFiles(all);
-          setHidden(hide);
-        },
-        (e: Error) => {
-          if (stale) return;
-          if (!(e instanceof StorageBlocked)) return setError({ title: e.message });
-          // Nothing is kept here (the page says so as it starts): Home as it is with nothing on it yet.
-          setApps((had) => had ?? new Map());
-        },
-      );
-    readHome.current = refresh;
-    void refresh();
-    const offApps = onAppsChanged(() => void refresh());
-    const offLiveFiles = onLiveFilesChanged(() => void refresh());
-    return () => {
-      stale = true;
-      offApps();
-      offLiveFiles();
-    };
+    const off = watchHome({
+      got: ({ apps, liveFiles, hidden, layout, pins }) => {
+        setSaved(layout);
+        setPins(pins);
+        setApps(new Map(apps.map((a) => [a.id, a])));
+        setLiveFiles(liveFiles);
+        setHidden(hidden);
+      },
+      failed: (e) => {
+        if (!(e instanceof StorageBlocked)) return setError({ title: e.message });
+        // Nothing is kept here (the page says so as it starts): Home as it is with nothing on it yet.
+        setApps((had) => had ?? new Map());
+      },
+    });
+    void readHome();
+    return off;
   }, []);
 
   const infoFiles = useFiles(sheet?.kind === "info");
@@ -328,7 +324,8 @@ export function Dashboard() {
       setTrashElsewhere(m.trashElsewhere);
       setOthers(m.others);
       setNamed({ named: m.named, filesFor: user });
-      setFolders(m.folders);
+      // None yet, while the cloud is still asked: those from before stay.
+      setFolders((had) => (states.get(CLOUD) === "loading" && !m.folders.length ? had : m.folders));
       setUnlistedHosts(states);
     });
     const offApps = onAppsChanged(refresh);
@@ -343,9 +340,11 @@ export function Dashboard() {
   const trashed = useMemo(() => trashFiles([...(apps?.values() ?? [])], trash, trashElsewhere), [apps, trash, trashElsewhere]);
   const previous = useRef<{ user: string; files: HomeFile[] }>(undefined);
   const files = useMemo(() => {
-    const next = homeFiles([...(apps?.values() ?? [])], liveFiles, liveWorkers, { hidden, trashed: new Set(trashed.map((t) => t.key)) }, others, named);
-    return keepingNames(next, filesFor === user && previous.current?.user === user ? previous.current?.files : undefined);
-  }, [apps, liveFiles, liveWorkers, hidden, trashed, others, named, filesFor, user]);
+    const next = homeFiles([...(apps?.values() ?? [])], liveFiles, liveWorkers, { hidden, trashed: new Set(trashed.map((t) => t.key)), unread: unlistedHosts }, others, named);
+    const files = keepingNames(next, filesFor === user && previous.current?.user === user ? previous.current?.files : undefined);
+    // Until a host has said, its files are as they were here last: a folder's widget has its rows, and an icon its file's name.
+    return before && !guest ? keepingFiles({ files, folders: [], trash: [], states: unlistedHosts ?? before.states }, before).files : files;
+  }, [apps, liveFiles, liveWorkers, hidden, trashed, others, named, filesFor, user, before, guest, unlistedHosts]);
   useEffect(() => {
     previous.current = user && user === filesFor ? { user, files } : undefined;
   }, [user, filesFor, files]);
@@ -516,7 +515,12 @@ export function Dashboard() {
   useEffect(() => {
     if (!store) return;
     let stale = false;
-    void loadCatalog().then((list) => !stale && setCatalog(list), () => {});
+    void loadCatalog().then((list) => {
+      if (stale) return;
+      setCatalog(list);
+      const who = personNow();
+      if (who) slotEntries.keep(who, list.filter((c) => slotOf(c.id)));
+    }, () => {});
     return () => {
       stale = true;
     };
@@ -684,6 +688,9 @@ export function Dashboard() {
     });
   /** What the tips' top tip has Home put up (a tip's `shows`): its drop prompt, for Drop an app file. */
   const [tipShows, setTipShows] = useState<TipShows>();
+  /** Whether what Home shows comes in with a motion: on a first visit, and once the person has it shown another way, never as it was already. */
+  const comesIn = useRef({ show: view.show, on: !here });
+  if (comesIn.current.show !== view.show) comesIn.current = { show: view.show, on: true };
   /** The apps here are still being read. The page's skeleton stands for it (SkeletonReveal), and nothing says the page is empty meanwhile. */
   const waiting = (!apps || !begun || reloading) && !error;
   useEffect(() => {
@@ -696,7 +703,7 @@ export function Dashboard() {
     if (reloading) return;
     setReloading(true);
     setRelist((n) => n + 1);
-    void Promise.all([readHome.current(), new Promise((r) => setTimeout(r, 700))]).finally(() => setReloading(false));
+    void Promise.all([readHome(), new Promise((r) => setTimeout(r, 700))]).finally(() => setReloading(false));
   });
   /** How many icons the page shows: with none, it says how apps get here (.home-empty). */
   const onPage = layout.length;
@@ -829,7 +836,7 @@ export function Dashboard() {
             </div>
           ) : (
             // Home's icons, which come up into place as the list gives way to them.
-            <AppGrid items={iconsAt(layout)} className={`${homeGrid} ${homeSwap}`} drag={asGuest ? undefined : drag} listRef={drag.grid} />
+            <AppGrid items={iconsAt(layout)} className={comesIn.current.on ? `${homeGrid} ${homeSwap}` : homeGrid} drag={asGuest ? undefined : drag} listRef={drag.grid} />
           )}
         </SkeletonReveal>
         {/* The files shown as widgets, themselves: each frame over its widget's card. */}
@@ -842,7 +849,7 @@ export function Dashboard() {
         // Home with no apps: a line, and the store, Create and Browse under it, in the middle of the
         // whole pane, over it, whatever the grid above takes. Only the row of buttons takes a press, so the ground
         // under the rest is still Home's (a drop, a right-click, the band).
-        <div className="home-empty absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-muted-foreground text-ui leading-ui text-center pointer-events-none [animation:home-empty-in_400ms_cubic-bezier(0.215,0.61,0.355,1)_both] [&_p]:m-0 [&>div]:flex [&>div]:flex-wrap [&>div]:justify-center [&>div]:gap-2 [&>div]:pointer-events-auto motion-reduce:[animation:none]!">
+        <div className={`home-empty absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-muted-foreground text-ui leading-ui text-center pointer-events-none [&_p]:m-0 [&>div]:flex [&>div]:flex-wrap [&>div]:justify-center [&>div]:gap-2 [&>div]:pointer-events-auto ${comesIn.current.on || tipShows === "drop" ? "[animation:home-empty-in_400ms_cubic-bezier(0.215,0.61,0.355,1)_both] motion-reduce:[animation:none]!" : ""}`}>
           <p>
             Add an app<span className="pointer-coarse:hidden">, or drop an app file here</span>
           </p>

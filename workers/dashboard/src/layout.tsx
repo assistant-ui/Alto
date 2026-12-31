@@ -35,7 +35,7 @@ import { useFileAgents, useTabFile } from "./agents/sessions/file-agents";
 import { AssistantButton, ChatPanel, useSidebar } from "./shell/sidebar/sidebar";
 import { HistoryButtons, useHistoryKeys } from "./shell/header/history-buttons";
 import { NavOpen, NavPanel, NavToggle, useNavSidebar } from "./shell/sidebar/nav-sidebar";
-import { askName, assistantNow, isAssistantKey, pickedApp, toggleChat, useAssistant } from "./agents/assistant/assistant";
+import { askName, assistantNow, isAssistantKey, pickedApp, toggleChat, useAssistant, useAssistantShown } from "./agents/assistant/assistant";
 import { Wallpaper } from "./shell/home/wallpaper";
 import { AccountButton } from "./shell/header/header-menus";
 import { TipsBar } from "./shell/header/help";
@@ -147,8 +147,10 @@ export function Layout() {
   const active = activeAppId(location.pathname);
   // The sidebar is the person's assistant, which Alto's eyes open, in the corner of the shell's pages.
   const assistant = useAssistant();
+  /** Who its button shows. */
+  const asked = useAssistantShown();
   const sidebar = useSidebar();
-  const picked = pickedApp(assistant);
+  const picked = pickedApp(asked);
   const phoneNow = useRef(sidebar.phone);
   phoneNow.current = sidebar.phone;
   const dockNow = useRef(sidebar.dock);
@@ -671,18 +673,18 @@ export function Layout() {
           {/* Beside it: over it is the panel. */}
           <Tooltip
             side="left"
-            shortcut={assistant ? "mod+." : undefined}
+            shortcut={asked ? "mod+." : undefined}
             trigger={
               picked ? (
-                <button type="button" {...face} className={`${face.className} size-8 rounded-full bg-transparent shadow-kit-pill [--icon:32px] [&_.icon-tile]:rounded-full`} aria-label={askName(assistant)}>
+                <button type="button" {...face} className={`${face.className} size-8 rounded-full bg-transparent shadow-kit-pill [--icon:32px] [&_.icon-tile]:rounded-full`} aria-label={askName(asked)}>
                   <AppIcon name={picked.name} icon={picked.icon} appKey={picked.key} />
                 </button>
               ) : (
-                <AgentDots pill glass={clear.ask} label={askName(assistant)} {...face} />
+                <AgentDots pill glass={clear.ask} label={askName(asked)} {...face} />
               )
             }
           >
-            {askName(assistant)}
+            {askName(asked)}
           </Tooltip>
         </div>
       )}

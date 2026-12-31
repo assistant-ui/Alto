@@ -42,6 +42,8 @@ export const assistantNow = assistantRole.now;
 export const isAssistant = assistantRole.is;
 /** The person's assistant; undefined until that is read. */
 export const useAssistant = assistantRole.use;
+/** The same for its name and picture alone: until it is read, who it was here last. */
+export const useAssistantShown = assistantRole.useShown;
 /** Reads the role from the account again, as the panel opens: one taken away on another device is out. */
 export const recheckAssistant = assistantRole.recheck;
 

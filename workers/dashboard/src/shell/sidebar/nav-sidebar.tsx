@@ -14,7 +14,7 @@ import { Sidebar, SidebarAccount, SidebarFold, SidebarFolder, SidebarGroup, Side
 import { Icon as KitIcon } from "alto-ui/kit/icons";
 import { usePeek } from "alto-ui/kit/peek";
 import { useAccounts, useCloudSignIn } from "../../account/identity/host-accounts";
-import { useAssistant } from "../../agents/assistant/assistant";
+import { useAssistantShown } from "../../agents/assistant/assistant";
 import { CHAT_ENTRY, isBrowseApp, isExploreApp } from "../../apps/catalog/public-apps";
 import { mine } from "../../apps/records/brought";
 import { useAddMenu } from "../../apps/new-app";
@@ -558,7 +558,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
   const opened = useOpenedApps();
   const added = useAddedApps();
   // The apps the rows above are: the assistant's and the store's, and Library.
-  const holder = useAssistant();
+  const holder = useAssistantShown();
   // Until it is read who that is, it is Chat, which it is for most: its row doesn't come and go.
   const assistant = holder === undefined ? CHAT_ENTRY.id : holder?.did;
   const store = useStorePlace().did;

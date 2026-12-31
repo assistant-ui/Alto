@@ -59,11 +59,6 @@ export async function keptFiles(): Promise<FileTree | undefined> {
   return tree;
 }
 
-/** How long the first picture waits for this device's own word at most. */
-const FIRST_MS = 150;
-/** Until the files kept here are in memory, for the first picture to have them. */
-export const keptReady = (): Promise<unknown> => Promise.race([keptFiles().catch(() => {}), new Promise((r) => setTimeout(r, FIRST_MS))]);
-
 /** Notes `tree` as the files there are, of `user`, who was here as they were asked for; on this device once no host is still being asked. One that is out of reach has the files it had (keepingFiles). */
 export function keepFiles(tree: FileTree, user: string | null | undefined): void {
   if (user !== personHere()) return;
@@ -72,8 +67,9 @@ export function keepFiles(tree: FileTree, user: string | null | undefined): void
   const files: KeptFile[] = [];
   for (const file of tree.files) {
     if (!file.liveWorker) continue;
-    const { liveFile: _, at: __, app, ...f } = file;
-    files.push({ ...f, app: f.install ? app : app.id });
+    const { liveFile: _, at: __, app, unplaced, ...f } = file;
+    // Of another host it only says that this listing had no name for it: it has no other place to wait for.
+    files.push({ ...f, ...(unplaced && f.host === CLOUD && { unplaced }), app: f.install ? app : app.id });
     if (files.length === MOST) break;
   }
   device.keep(user, { files, folders: tree.folders });

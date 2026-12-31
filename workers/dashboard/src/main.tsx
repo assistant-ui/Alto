@@ -10,12 +10,12 @@ import { Dashboard } from "./pages/dashboard";
 import { startUpdateChecks } from "./apps/updates/schedule";
 import { startOverForNextPerson } from "./account/identity/next-person";
 import { startPwa } from "./shell/pwa";
+import { firstReady, wasHere } from "./shell/start";
 import { pinViewport } from "./platform/browser/viewport";
 import { watchInputMode } from "./platform/browser/input-mode";
 import { watchTranslation } from "./platform/browser/translated";
 import { startHosts } from "./runtime/live-workers/saved-hosts";
 import { warmSandbox } from "./runtime/sandbox/origin";
-import { hasKept, keptReady } from "./files/listing/kept-files";
 import { warmLast } from "./files/opening/last-opened";
 import { splitAddress } from "./shell/tabs/navigation/addresses";
 import { tryFiles } from "./files/trying/try-list";
@@ -401,8 +401,7 @@ function start() {
         </Whole>
       </StrictMode>,
     );
-  // The files kept here are in the first picture: read from this device, they'd come in a moment after it.
-  if (hasKept()) void keptReady().then(draw);
+  if (wasHere()) void firstReady().then(draw);
   else draw();
 
   // The entry and its imports ran. The inline startup check can leave this page alone.

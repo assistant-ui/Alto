@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 import { useLocation } from "react-router";
 import { AgentDots } from "../../agents/sessions/agent-dots";
-import { pickedApp, useAssistant } from "../../agents/assistant/assistant";
+import { pickedApp, useAssistantShown } from "../../agents/assistant/assistant";
 import { useStorePlace } from "../../apps/catalog/store-role";
 import { isBrowseApp } from "../../apps/catalog/public-apps";
 import { DOCS, DOCS_NAME } from "../../name";
@@ -22,7 +22,7 @@ type Page = { href: string; name: string; picked?: boolean; media: ReactNode; se
 /** The shell's pages, in their order. */
 export function usePages(): { first: Page[]; last: Page[] } {
   const { pathname } = useLocation();
-  const assistant = useAssistant();
+  const assistant = useAssistantShown();
   const store = useStorePlace();
   const front = useTabInfo(activeAppId(pathname) ?? "");
   /** Whether the tab in front is this app itself, not a file of it. */
