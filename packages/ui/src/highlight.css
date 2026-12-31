@@ -66,3 +66,7 @@
 .hljs-strong {
   font-weight: 600;
 }
+/* Moves nothing, but gives each its own box: without one, Chromium takes seconds to find what the pointer is over in a long line. */
+[class^="hljs-"] {
+  padding-top: 1px;
+}

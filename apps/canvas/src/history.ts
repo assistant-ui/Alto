@@ -2,10 +2,10 @@
 // touched for text fitting, and which items moved locally so they snap instead of gliding).
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { useRef, useState } from "react";
-import { settle } from "../shared/board";
+import { settle, type Item } from "../shared/board";
 import type { ById } from "../shared/geometry";
 import type { Send } from "./board";
-import { batches, inverse, removals, sawIn, type Op } from "./ops";
+import { batches, inverse, removals, sawIn, unlessChanged, type Op } from "./ops";
 
 /** One step of undo: what was done, and what takes it back. */
 export type Step = { undo: Op; redo: Op };
@@ -33,6 +33,14 @@ export function useBoardHistory({
   /** When this page last changed each item itself: what it changed is there at once, where another's change glides. */
   const moved = useRef(new Map<string, number>());
 
+  /** Items on their way to the board, or that it refused: nobody deleted those. */
+  const adding = useRef(new Set<string>());
+  const add = async (items: Item[]) => {
+    for (const { id } of items) adding.current.add(id);
+    await send.add(items);
+    for (const { id } of items) adding.current.delete(id);
+  };
+
   const push = (step: Step) => {
     steps.current.push(step);
     if (steps.current.length > 200) steps.current.shift();
@@ -43,7 +51,8 @@ export function useBoardHistory({
   const sendOp = async (op: Op, onChanged?: Changed) => {
     // One that can't be added keeps nothing else of the step away, and is said at the end.
     const refused: unknown[] = [];
-    for (const batch of batches(op.add ?? [])) await send.add(batch).catch((e: unknown) => refused.push(e));
+    for (const { id } of op.add ?? []) adding.current.add(id);
+    for (const batch of batches(op.add ?? [])) await add(batch).catch((e: unknown) => refused.push(e));
     if (op.change?.length) {
       const made = (await send.change(op.change, op.was)) as { ids?: string[]; below?: string[] } | undefined;
       onChanged?.(made?.ids, made?.below);
@@ -59,19 +68,19 @@ export function useBoardHistory({
     if (refused.length) throw refused[0];
   };
 
-  /** Does `op`, as one step of undo unless `record` is off, back to the items as they are in `before`. `onChanged`: the items the file says it changed. Answers whether the board took it. */
-  async function run(op: Op, record = true, before: ById = real, onChanged?: Changed): Promise<boolean> {
+  /** Does `op`, as one step of undo unless `record` is off, back to the items as they are in `before`. `onChanged`: the items the file says it changed. `say`: gets the error it ended with, in place of the notice. Answers whether the board took it. */
+  async function run(op: Op, record = true, before: ById = real, onChanged?: Changed, say?: (e: unknown) => void): Promise<boolean> {
     if (!op.add?.length && !op.change?.length && !op.remove?.length) return true;
     if (op.remove?.length) op = settle(op, [...real.values()], real);
     const seen = (by: ById) => (op.remove?.length && !op.saw ? { ...op, saw: sawIn(op.remove.flatMap((id) => by.get(id) ?? [])) } : op);
     // Done again it takes away what its undo brought back: the items as they were in `before`.
     if (record) push({ undo: inverse(op, before), redo: seen(before) });
     // What a remove takes away is what its person sees now, unless it says what they saw.
-    return carryOut(seen(real), onChanged);
+    return carryOut(seen(real), onChanged, say);
   }
 
   /** What an undo does too, as it is: it doesn't settle, as what it takes away can come back, and a line somebody joined to it is then joined again. */
-  async function carryOut(op: Op, onChanged?: Changed): Promise<boolean> {
+  async function carryOut(op: Op, onChanged?: Changed, say = (e: unknown) => flash(errorText(e))): Promise<boolean> {
     for (const { id } of [...(op.add ?? []), ...(op.change ?? [])]) {
       touched.current.add(id);
       moved.current.set(id, performance.now());
@@ -82,7 +91,7 @@ export function useBoardHistory({
     } catch (e) {
       // Refused: what the gesture left over the board goes, so nothing that isn't on it stays drawn.
       onRefused();
-      flash(errorText(e));
+      say(e);
       // One still on its way as the connection ended is sent once it is back: it isn't given again.
       return carriedOut(e) === "no";
     }
@@ -92,10 +101,13 @@ export function useBoardHistory({
     const step = (back ? steps : undone).current.pop();
     if (!step) return undefined;
     onStep?.(step);
-    (back ? undone : steps).current.push(step);
     setTick((n) => n + 1);
-    const op = back ? step.undo : step.redo;
-    void carryOut(op);
+    const [op, left] = back ? unlessChanged(step.undo, step.redo, real, adding.current) : unlessChanged(step.redo, step.undo, real, adding.current);
+    if (op.add?.length || op.change?.length || op.remove?.length) {
+      // Only what is done now is there to take back.
+      (back ? undone : steps).current.push(Object.assign(step, back ? { undo: op, redo: left } : { undo: left, redo: op }));
+      void carryOut(op);
+    } else flash("Someone has changed or deleted that since, so it stays as it is.");
     // What it brought back or changed is picked, each once: a line that moved with what it is joined to is in the step twice.
     return [...new Set([...(op.add ?? []), ...(op.change ?? [])].map((i) => i.id))];
   }
@@ -106,6 +118,7 @@ export function useBoardHistory({
     canUndo: steps.current.length > 0,
     canRedo: undone.current.length > 0,
     push,
+    add,
     touch: (id: string) => void touched.current.add(id),
     wasTouched: (id: string) => touched.current.has(id),
     markMoved: (id: string) => void moved.current.set(id, performance.now()),
@@ -114,6 +127,10 @@ export function useBoardHistory({
     lastStep: () => steps.current.at(-1),
     dropStep: (step: Step) => {
       steps.current = steps.current.filter((s) => s !== step);
+    },
+    /** Drops the steps that are about this item alone, one that came to nothing. */
+    dropItem: (id: string) => {
+      steps.current = steps.current.filter(({ redo }) => ![...[...(redo.add ?? []), ...(redo.change ?? [])].map((of) => of.id), ...(redo.remove ?? [])].every((of) => of === id));
     },
   };
 }

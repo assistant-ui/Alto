@@ -1,7 +1,8 @@
-import { otherYear } from "alto-ui/by-day";
+import { shortDay, shortDayTime } from "alto-ui/by-day";
 import { escapes } from "alto-ui/keys";
 import { tooLong } from "alto-ui/too-long";
 import { Button, cn, Input } from "alto-ui";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { Facts, Item, Mark, State, Step } from "../backend/src/model";
 import { LINK_CHARS, NOTE_CHARS, noteLength } from "../shared/limits";
@@ -47,10 +48,8 @@ function when(at: number): string {
   if (s < 60) return "just now";
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", ...otherYear(at) });
+  return shortDay(at);
 }
-
-const dateTime = (at: number) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", ...otherYear(at), hour: "numeric", minute: "2-digit" });
 
 /** Where it came from, small: card, repo, commit, run, folder. */
 function fromLine(item: Item): string {
@@ -89,7 +88,7 @@ function MarkLink({ link }: { link: string }) {
 
 /** The last reason under an item; a snoozed or parked one with an end (`until`, given only then) says until when. */
 function MarkLine({ mark, state, until }: { mark: Mark; state: State; until?: number }) {
-  const label = until ? `${state === "park" ? "Parked" : "Snoozed"} until ${dateTime(until)}` : MARKED[mark.state];
+  const label = until ? `${state === "park" ? "Parked" : "Snoozed"} until ${shortDayTime(until)}` : MARKED[mark.state];
   return (
     <p className="mt-1 ml-5.5 text-meta text-muted-foreground [overflow-wrap:anywhere]" title={`Marked ${new Date(mark.at).toLocaleString()}`}>
       <span className="font-medium text-foreground">{`${label}:`}</span>
@@ -111,7 +110,7 @@ function History({ steps }: { steps: Step[] }) {
       {steps.map((s, i) => (
         <li key={i} className="[overflow-wrap:anywhere]">
           <time dateTime={new Date(s.at).toISOString()} className="tabular-nums">
-            {dateTime(s.at)}
+            {shortDayTime(s.at)}
           </time>
           <span className="text-foreground">{` ${s.what === "marked" && s.state ? MARKED[s.state] : STEP[s.what]}`}</span>
           {s.by && s.what !== "back" ? ` ${BY[s.by]}` : ""}
@@ -201,7 +200,7 @@ export function ItemRow({
         {severity && <span className={cn("shrink-0 rounded px-1.5 text-caption font-medium", SEVERITY[severity])}>{severity}</span>}
         <span className={cn("min-w-0 flex-1 font-medium", isOpen ? "[overflow-wrap:anywhere]" : "truncate")}>{title}</span>
         {item.cameBack && item.source !== "review" && (
-          <span className="shrink-0 text-caption text-muted-foreground" title={`Came back ${dateTime(item.cameBack.at)}`}>
+          <span className="shrink-0 text-caption text-muted-foreground" title={`Came back ${shortDayTime(item.cameBack.at)}`}>
             {item.cameBack.times > 1 ? `back ×${item.cameBack.times}` : "back"}
           </span>
         )}
@@ -231,7 +230,7 @@ export function ItemRow({
               Back to New
             </Button>
           )}
-          {error !== undefined && <span role="alert" className="ml-2 text-meta text-destructive">{error}</span>}
+          {error !== undefined && <ErrorLine className="ml-2 text-meta">{error}</ErrorLine>}
         </div>
       )}
       {asking && (canEdit || asking.note.trim()) && (

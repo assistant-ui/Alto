@@ -9,6 +9,7 @@ import { stillHere } from "../shell/tabs/navigation/still-here";
 import { ALTO_INSTALL } from "../../../../packages/cli/src/connect.ts";
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { shortDayTime } from "alto-ui/by-day";
 import { Checkbox } from "alto-ui/kit";
 import { firstLetter } from "alto-ui/first-letter";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
@@ -144,7 +145,6 @@ const agentsPageEmpty = "agents-page-empty flex-1 flex flex-col items-center jus
 /** A press inside a line of text, looking like a link. */
 const linkButton = "inline p-0 border-0 [background:none] text-inherit [font:inherit] underline underline-offset-2 cursor-pointer hover:text-foreground";
 
-const when = (t: number) => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const ROLE: Record<string, string> = { owner: "Can edit", editor: "Can edit", viewer: "Can view" };
 
 const AgentTranscript = lazy(() => import("../agents/sessions/agent-transcript"));
@@ -152,7 +152,7 @@ const AgentTranscript = lazy(() => import("../agents/sessions/agent-transcript")
 /** What the Agents page calls a session's agent state on a host. */
 const AGENT_STATE: Record<HostSessionView["state"], string> = { starting: "Starting", working: "Working", idle: "Idle", stopped: "Stopped", ended: "Ended", error: "Couldn't start" };
 /** "3:40 PM", with its day when that isn't today. */
-const timeOf = (at: number) => new Date(at).toLocaleString(undefined, { hour: "numeric", minute: "2-digit", ...(new Date(at).toDateString() !== new Date().toDateString() ? { month: "short", day: "numeric" } : {}) });
+const timeOf = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : shortDayTime(at));
 /** A session's agent's state, as its host says it: a start nobody there has said yes to yet says so, and so does one at its usage limit. */
 const stateOn = (h: AgentbaseHostView, s: HostSessionView) =>
   s.waits && h.online ? (h.hello?.asks === "terminal" ? `Waiting for your yes, ${h.hello.approvers?.length ? "in Alto on your Mac or " : ""}in a terminal on ${h.name}` : `Waiting for your yes in ${appOn(h.hello)} on ${h.name}`) : s.waitsUntil && s.waitsUntil > Date.now() && s.state !== "error" ? `Usage limit reached, waits until ${timeOf(s.waitsUntil)}` : AGENT_STATE[s.state];
@@ -493,7 +493,7 @@ function HostList() {
                   <span className={h.online ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : agentsDot} aria-label={h.online ? "Online" : "Offline"} />
                   <span className={agentsRowName}><Name>{h.name}</Name></span>
                   <span className={agentsRowMeta}>
-                    {h.online ? "Online" : h.lastSeen ? `Offline since ${when(h.lastSeen)}` : "Offline"}
+                    {h.online ? "Online" : h.lastSeen ? `Offline since ${shortDayTime(h.lastSeen)}` : "Offline"}
                     {running ? ` · ${running} running` : ""}
                   </span>
                 </Link>
@@ -522,7 +522,7 @@ function LooseSessions({ loose, unread: looseUnread }: { loose: Awaited<ReturnTy
               <Link className={agentsRow} to={`/agents/${v.id}`}>
                 <span className={agentsRowName}><Name>{v.name}</Name></span>
                 <span className={agentsRowMeta}>
-                  {v.unread ? UNREAD : connected === 0 ? "No agents connected" : `${connected} ${connected === 1 ? "agent" : "agents"} connected`} · started {when(v.at)}
+                  {v.unread ? UNREAD : connected === 0 ? "No agents connected" : `${connected} ${connected === 1 ? "agent" : "agents"} connected`} · started {shortDayTime(v.at)}
                   {v.pair && ` · goes with one on ${v.pair.host}`}
                 </span>
               </Link>
@@ -581,7 +581,7 @@ function HostPage({ id }: { id: string }) {
         </div>
         <p className={agentsStatus}>
           <span className={h.online ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : agentsDot} aria-hidden />
-          {h.online ? "Online" : h.lastSeen ? `Offline since ${when(h.lastSeen)}` : "Offline"}
+          {h.online ? "Online" : h.lastSeen ? `Offline since ${shortDayTime(h.lastSeen)}` : "Offline"}
           {agents.map((p) => ` · ${PROVIDER_NAMES[p.kind] ?? p.kind} ${p.installed ? (p.version ?? "") : "not installed"}`).join("")}
         </p>
       </AgentsHead>
@@ -596,7 +596,7 @@ function HostPage({ id }: { id: string }) {
               <Link className={agentsRow} to={`/agents/${hs.id}`}>
                 <span className={agentsRowName}>{v ? <Name>{v.name}</Name> : UNNAMED}</span>
                 <span className={agentsRowMeta}>
-                  {`${PROVIDER_NAMES[hs.provider] ?? hs.provider}: ${stateOn(h, hs)}`} · started {when(v?.at ?? hs.at)}
+                  {`${PROVIDER_NAMES[hs.provider] ?? hs.provider}: ${stateOn(h, hs)}`} · started {shortDayTime(v?.at ?? hs.at)}
                   {unread ? ` · ${UNREAD}` : ""}
                   {hs.error ? ` · ${hs.error}` : ""}
                 </span>
@@ -942,10 +942,10 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
   /** Its agent ran on a host, or does: its transcript is here. */
   const traced = !!onHost || (!where && s.trace === true);
   const status = inTrash
-    ? `Ended ${when(s.ended!)}${s.why ? `: ${endedWhy(s.why)}` : ""}. In Trash until ${when(purgeAt(s.trashed ?? Date.now()))}, then deleted for good.`
+    ? `Ended ${shortDayTime(s.ended!)}${s.why ? `: ${endedWhy(s.why)}` : ""}. In Trash until ${shortDayTime(purgeAt(s.trashed ?? Date.now()))}, then deleted for good.`
     : ended
-      ? `Ended ${when(s.ended!)}. Start a new session to connect again.`
-      : `${connected === 0 ? "No agents connected" : `${connected} ${connected === 1 ? "agent" : "agents"} connected`} · started ${when(s.at)}${where ? ` · on ${where}` : ""}`;
+      ? `Ended ${shortDayTime(s.ended!)}. Start a new session to connect again.`
+      : `${connected === 0 ? "No agents connected" : `${connected} ${connected === 1 ? "agent" : "agents"} connected`} · started ${shortDayTime(s.at)}${where ? ` · on ${where}` : ""}`;
   /** Its agent, which its computer couldn't be told to stop: it has none of the session's files any more. */
   const unstopped =
     s.stop === "trying"
@@ -1060,7 +1060,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
                         {c.file}.{c.tool}
                       </code>
                       <span className={agentsItemMeta}>
-                        {when(c.at)} · {c.by.name} · {c.ms} ms
+                        {shortDayTime(c.at)} · {c.by.name} · {c.ms} ms
                       </span>
                     </div>
                     <pre translate="no" className="agents-log-detail mt-0 mr-0 mb-2 ml-4 py-1 px-2 rounded-sm bg-muted text-caption whitespace-pre-wrap wrap-anywhere">{c.detail}</pre>
@@ -1136,7 +1136,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
               <Link className="agents-host-link text-inherit" to={`/agents/hosts/${onHost.host.id}`}>
                 <Name>{onHost.host.name}</Name>
               </Link>
-              {`${onHost.host.online ? "" : " (offline)"}${[onHost.session.model, onHost.session.effort && `${onHost.session.effort} effort`].filter(Boolean).map((x) => `, ${x}`).join("")}: ${stateOn(onHost.host, onHost.session)} · started ${when(s.at)}`}
+              {`${onHost.host.online ? "" : " (offline)"}${[onHost.session.model, onHost.session.effort && `${onHost.session.effort} effort`].filter(Boolean).map((x) => `, ${x}`).join("")}: ${stateOn(onHost.host, onHost.session)} · started ${shortDayTime(s.at)}`}
             </span>
           </p>
         ) : (
@@ -1146,7 +1146,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
           </p>
         )}
         {unstopped && (
-          <p className={`${agentsError} mt-1 mb-0`}>
+          <p className={`${agentsError} mt-1 mb-0`} role="alert">
             {unstopped}{" "}
             {s.stop === "failed" && (
               // Ending an ended session tells its computer to stop its agent again.
@@ -1225,7 +1225,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
                     <span className={agentsItemName}><Name>{a.login?.agent ?? a.name}</Name></span>
                     <span className={agentsItemMeta}>
                       {a.login ? `${loginOf(a.login)} · ` : a.device ? `${a.device} · ` : ""}
-                      {a.connected ? "Connected now" : a.used ? `Last seen ${when(a.used)}` : `Allowed ${when(a.at)}`}
+                      {a.connected ? "Connected now" : a.used ? `Last seen ${shortDayTime(a.used)}` : `Allowed ${shortDayTime(a.at)}`}
                     </span>
                     <button className={`${ghostButton} ${agentsItemAction}`} onClick={() => act(() => disconnectAgent(where, id, a.id))}>
                       Disconnect
@@ -1243,7 +1243,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
 }
 
 /** Which sign-in it is, beside its name: its computer, and since when. */
-const loginOf = (l: SessionLogin) => [l.device, l.at && `signed in ${when(l.at)}`].filter(Boolean).join(" · ");
+const loginOf = (l: SessionLogin) => [l.device, l.at && `signed in ${shortDayTime(l.at)}`].filter(Boolean).join(" · ");
 
 /** The CLI sign-ins that may use a session on a personal host, by the names the person gave them, and who else may. */
 function SessionLogins({ where, s, logins, act }: { where: string; s: AgentSessionView; logins: SessionLogin[]; act: (f: () => Promise<AgentSessionView>) => Promise<void> }) {

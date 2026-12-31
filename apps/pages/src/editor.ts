@@ -47,6 +47,9 @@ import {
   COMMAND_PRIORITY_HIGH,
   createEditor,
   DecoratorNode,
+  DELETE_CHARACTER_COMMAND,
+  DELETE_LINE_COMMAND,
+  DELETE_WORD_COMMAND,
   DROP_COMMAND,
   ElementNode,
   FORMAT_TEXT_COMMAND,
@@ -455,15 +458,17 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
       continue;
     }
     const type = b.kind === "number" ? "number" : b.kind === "todo" ? "check" : "bullet";
-    // A row is at most one step further in than the list before it reaches.
-    const depth = Math.min(b.indent ?? 0, lists.length);
+    const depth = b.indent ?? 0;
     lists.length = Math.min(lists.length, depth + 1);
     if (lists[depth]?.getListType() !== type) {
-      lists.length = depth;
-      const fresh = $createListNode(type);
-      if (depth) lists[depth - 1]!.append($createListItemNode().append(fresh));
-      else out.push(fresh);
-      lists[depth] = fresh;
+      lists.length = Math.min(lists.length, depth);
+      // A row can be more than one step further in than the one before it: a list for each, as Tab makes them.
+      while (lists.length <= depth) {
+        const fresh = $createListNode(type);
+        if (lists.length) lists.at(-1)!.append($createListItemNode().append(fresh));
+        else out.push(fresh);
+        lists.push(fresh);
+      }
     }
     const item = $createListItemNode(type === "check" ? !!b.checked : undefined).append(...$inline(runsOf(b)));
     lists[depth]!.append(item);
@@ -561,7 +566,7 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
   return out;
 }
 
-/** A picture whose bytes are in its address, of a type every browser shows. It is read as a media block that has its address for text, until it goes in (#kept). */
+/** A picture whose bytes are in its address, of a type every browser shows. It is read as a media block that has its address for text, until it goes in (#pasted). */
 const isInline = (img: HTMLImageElement) => /^data:image\/(png|jpeg|gif|webp);base64,./.test(img.src) && !isIcon(img);
 const isIcon = (img: HTMLImageElement) => img.getAttribute("role") === "presentation" || parseFloat(img.getAttribute("width") ?? "") <= 32;
 /** How many pictures the HTML of a paste or a drop shows that don't go in: a web address, or bytes of another type. An icon is none: a checkbox of Google Docs, an emoji. */
@@ -696,9 +701,8 @@ export class Editor {
   #ids = new Map<NodeKey, string>();
   #keys = new Map<string, NodeKey>();
   /**
-   * The file's block each of the editor's was drawn from, while this person hasn't changed it. Lexical writes a block
-   * its own way (a row set in two steps under one that isn't, some other spelling of a mark): the file's is still the
-   * same block.
+   * The file's block each of the editor's was drawn from, while this person hasn't changed it. Lexical may write a
+   * block its own way (some other spelling of a mark): the file's is still the same block.
    */
   #from = new Map<string, Block>();
   /** The one block shown is START, which the file doesn't have yet. */
@@ -749,10 +753,11 @@ export class Editor {
       // Lexical runs the root's after every other, once for all an update did, before it draws any of it.
       editor.registerNodeTransform(RootNode, () => this.#check()),
       registerList(editor),
-      editor.registerCommand(PASTE_COMMAND, (e) => this.#paste(e), COMMAND_PRIORITY_HIGH),
-      editor.registerCommand(DROP_COMMAND, (e) => (this.#sayLost(e.dataTransfer), false), COMMAND_PRIORITY_HIGH),
+      editor.registerCommand(PASTE_COMMAND, (e) => this.#paste(e) || this.#sayLost(e instanceof ClipboardEvent ? e.clipboardData : null), COMMAND_PRIORITY_HIGH),
+      editor.registerCommand(DROP_COMMAND, (e) => this.#sayLost(e.dataTransfer), COMMAND_PRIORITY_HIGH),
       // What Lexical read from a paste or a drop, before it places it, with the place it would put it.
       editor.registerCommand(SELECTION_INSERT_CLIPBOARD_NODES_COMMAND, ({ nodes, selection }) => this.#pasted(nodes, selection), COMMAND_PRIORITY_HIGH),
+      ...[DELETE_CHARACTER_COMMAND, DELETE_WORD_COMMAND, DELETE_LINE_COMMAND].map((command) => editor.registerCommand(command, (back) => this.#picksBeside(back), COMMAND_PRIORITY_HIGH)),
       // Undo asked for some other way than its keys (a menu, a shake): the page's own, as the keys'.
       editor.registerCommand(UNDO_COMMAND, () => (this.undo(), true), COMMAND_PRIORITY_HIGH),
       editor.registerCommand(REDO_COMMAND, () => (this.undo(true), true), COMMAND_PRIORITY_HIGH),
@@ -875,13 +880,17 @@ export class Editor {
     const rows = $rows();
     const kept = new Set(rows.flatMap((row) => this.#ids.get(row.key) ?? []));
     const ids = new Map<NodeKey, string>();
+    const last = new Map(this.blocks.map((b) => [b.id, b]));
     const blocks = rows.map((row, i) => {
       // A row Lexical made in another's place (a paragraph turned heading) is the same block: it keeps its id.
       const was = this.blocks[i]?.id;
       const id = this.#ids.get(row.key) ?? (was && !kept.has(was) ? was : this.#opts.id());
       kept.add(id);
       ids.set(row.key, id);
-      return { id, ...row.block };
+      // One that says what it did is the one there was: Undo keeps the page's blocks at every step.
+      const now = { id, ...row.block };
+      const had = last.get(id);
+      return had && same(had, now) ? had : now;
     });
     return { blocks, ids };
   }
@@ -912,8 +921,8 @@ export class Editor {
     // With nothing in it but that line, nothing came of the paste.
     const none = line && ready.blocks.length === this.blocks.length + 1 && ready.blocks.some((b) => b.id === line && b.kind === "text" && !b.text);
     const drawn = $drawn();
-    const read = $rows();
-    if (drawn.length !== read.length || drawn.some((key, i) => key !== read[i]!.key)) this.#opts.onProblem(new Error("That can't be put there, so the page is as it was. Put it on a line of its own."));
+    const read = [...ready.ids.keys()];
+    if (drawn.length !== read.length || drawn.some((key, i) => key !== read[i])) this.#opts.onProblem(new Error("That can't be put there, so the page is as it was. Put it on a line of its own."));
     else if (!none && this.#keeps(ready.blocks)) return void (line && this.choose([]), (this.#ready = ready));
     $addUpdateTag(REMOTE);
     this.#build(this.blocks);
@@ -1505,10 +1514,22 @@ export class Editor {
     if (key !== "Escape") this.#editor.focus();
   }
 
-  /** A key while blocks are picked. True: it was about them. */
+  /** Backspace at a row's start, or Delete at its end, beside a table, a picture or an app: picks it, where Lexical would delete it unasked. An empty row goes first. A rule has nothing to lose, and goes at once. */
+  #picksBeside(back: boolean): boolean {
+    const s = $getSelection();
+    const at = $isRangeSelection(s) && s.isCollapsed() ? this.#pos(s.anchor) : undefined;
+    const i = at ? this.#index(at.id) : -1;
+    const [b, beside] = [this.blocks[i], this.blocks[back ? i - 1 : i + 1]];
+    if (!b || !beside || SOLIDS.includes(b.kind) || !SOLIDS.includes(beside.kind) || beside.kind === "divider" || at!.at !== (back ? 0 : len(b))) return false;
+    if (!len(b)) this.remove([b.id]);
+    this.choose([beside.id]);
+    return true;
+  }
+
+  /** A key while blocks are picked. True: it was about them. A key held down since before they were picked deletes nothing: that takes a new press. */
   #pickedKey(e: KeyboardEvent): boolean {
     const ids = this.picks;
-    if (e.key === "Backspace" || e.key === "Delete") return this.remove(ids), true;
+    if (e.key === "Backspace" || e.key === "Delete") return e.repeat || this.remove(ids), true;
     if (e.key === "Escape" || e.key === "Enter" || e.key === "ArrowUp" || e.key === "ArrowDown") return this.#letGo(e.key), true;
     if ((e.metaKey || e.ctrlKey) && shortcutKey(e) === "a") return this.choose(this.blocks.map((b) => b.id)), true;
     // Nothing is typed over them; the keys that copy and cut go on to their own events.
@@ -1830,10 +1851,7 @@ export class Editor {
     }
     // A picture copied from a page is a line of Markdown, whatever comes with it.
     if (!MEDIA_LINE.test(text)) {
-      if (data.types.some((type) => type !== "text/plain")) {
-        this.#sayLost(data);
-        return false;
-      }
+      if (data.types.some((type) => type !== "text/plain")) return false;
       if (!isMarkdownPaste(text)) {
         // Lexical would keep the byte order mark and start a new paragraph after a comparison's final line break.
         const line = text.replace(/\n$/, "");
@@ -1869,7 +1887,20 @@ export class Editor {
     let blocks = $pasted(nodes);
     if (blocks.some((b) => b.kind === "table" && !b.text)) return this.#opts.onProblem(new Error(`This table is too big for a page: ${TABLE.rows} rows and ${TABLE.columns} columns at most.`)), true;
     const code = CODES.includes(spot.blocks[spot.i]!.kind);
-    blocks = blocks.flatMap((b) => this.#kept(b, code));
+    let [lost, why] = [this.#lost, undefined as unknown];
+    // A picture's address becomes a file of the page.
+    blocks = blocks.flatMap((b) => {
+      if (b.kind !== "media" || !b.text.startsWith("data:")) return [b];
+      try {
+        if (!code) return [{ ...b, text: this.#opts.onPicture(b.text) }];
+      } catch (e) {
+        if (!(e instanceof DOMException)) why = e;
+      }
+      lost++;
+      return [];
+    });
+    // Instead of what #sayLost said. Why one can't be kept is said where it is the only one.
+    if (lost > this.#lost) this.#opts.onProblem((lost === 1 && why) || leftOut(lost));
     // Nothing to put in: nothing goes, what is selected neither.
     if (nothing(blocks)) return true;
     if (code) selection.insertRawText(blocks.map((b) => (b.kind === "table" ? toPlain([b]) : plain(runsOf(b)))).join("\n"));
@@ -1884,34 +1915,19 @@ export class Editor {
     const picked = this.blocks.filter((b) => chosen.has(b.id));
     e.preventDefault();
     e.stopImmediatePropagation();
-    // Lexical closes gaps in list depth when it draws a page. Keep the file's indent for untouched rows.
-    const { blocks } = this.#opts.page();
-    const rows = picked.map((b) => {
-      const indent = blocks[b.id]?.indent;
-      return indent && indent !== b.indent && this.#from.has(b.id) ? { ...b, indent } : b;
-    });
-    e.clipboardData.setData("text/plain", toText(rows));
-    e.clipboardData.setData("text/html", toHtml(rows));
-    e.clipboardData.setData(COPIED, JSON.stringify(rows));
+    e.clipboardData.setData("text/plain", toText(picked));
+    e.clipboardData.setData("text/html", toHtml(picked));
+    e.clipboardData.setData(COPIED, JSON.stringify(picked));
     if (cutting) this.remove(this.picks, true);
   }
 
-  /** A block that goes in now: a picture's address becomes a file of the page. None for a picture that can't be read or kept, or in code. */
-  #kept(b: Loose, code: boolean): Loose[] {
-    if (b.kind !== "media" || !b.text.startsWith("data:")) return [b];
-    try {
-      if (!code) return [{ ...b, text: this.#opts.onPicture(b.text) }];
-      this.#opts.onProblem(leftOut(1));
-    } catch (e) {
-      this.#opts.onProblem(e instanceof DOMException ? leftOut(1) : e);
-    }
-    return [];
-  }
-
-  /** Says how many pictures of rich text Lexical leaves out, pasted or dropped. */
-  #sayLost(data: DataTransfer | null) {
-    const lost = picturesIn(data?.getData("text/html") ?? "");
-    if (lost) this.#opts.onProblem(leftOut(lost));
+  /** How many pictures of the rich text pasted or dropped last Lexical leaves out. */
+  #lost = 0;
+  /** Counts and says them. Answers false: the rest is Lexical's to read. */
+  #sayLost(data: DataTransfer | null): false {
+    this.#lost = picturesIn(data?.getData("text/html") ?? "");
+    if (this.#lost) this.#opts.onProblem(leftOut(this.#lost));
+    return false;
   }
 
   /** Blocks picked whole leave no caret, and Chromium would paste at the page's start: a paste goes in a new line under them. */

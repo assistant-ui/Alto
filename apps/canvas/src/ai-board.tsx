@@ -6,7 +6,6 @@ import { Dialog, Notice, type Toast } from "alto-ui/kit";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Item } from "../shared/board";
 import { boundsOf, touches, union, type Box, type ById, type Pt } from "../shared/geometry";
-import type { Send } from "./board";
 import type { BoardHistory, Step } from "./history";
 import type { View } from "./viewport";
 import { drawn, Drawer, madeIds, NOTHING, still, type Drawing } from "./draw";
@@ -27,7 +26,6 @@ export function useAiBoard({
   items,
   real,
   canEdit,
-  send,
   history,
   moves,
   setSel,
@@ -43,7 +41,6 @@ export function useAiBoard({
   items: readonly Item[];
   real: ById;
   canEdit: boolean;
-  send: Send;
   history: BoardHistory;
   moves: RefObject<number>;
   setSel: (ids: string[]) => void;
@@ -112,7 +109,7 @@ export function useAiBoard({
     Object.assign((now.step.undo.saw ??= {}), sawIn([item]));
     now.step.redo.add!.push(item);
     history.touch(item.id);
-    send.add([item]).catch((e: unknown) => {
+    history.add([item]).catch((e: unknown) => {
       if (making.current === now) stopMaking();
       flash(errorText(e));
     });

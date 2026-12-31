@@ -4,7 +4,7 @@
 //   State      { runs: Run[], agents: Agent[] }      newest first: each run's row (store.ts); the agents the runners
 //                                                    heard from lately run (each says its own at every claim)
 //   Documents  ["<run id>"] (keyed, protocol "default")   a run's Detail: its output, files, commits and trace. The page asks
-//              for one with open(id); it follows that run's changes from then on, for as long as it stays attached.
+//              for one with open(id); it follows that run's changes from then on, until it has opened KEPT others.
 //   Tools      list {}                               anyone on the file: the runs
 //              get { id, include?, path? }           anyone: one run with the parts include names (log, files, commits,
 //                                                    trace, craft; all but trace if none), path: files holds only it
@@ -78,7 +78,8 @@ export type State = { runs: Run[]; agents: Agent[] };
 export type Commands = {
   /** `once`, here, in craft and in answer: the page's id for this run or card, the same when it is sent again (alto-ui/once). */
   start(prompt: string | undefined, agent?: Agent, model?: string, effort?: string, base?: RunBase | null, test?: Test | null, once?: string): { id: number };
-  open(id: number): Record<string, never>;
+  /** `beside`: the other runs the page shows now, which stay. A page from before it omits it, and keeps every run it opened. */
+  open(id: number, beside?: number[]): Record<string, never>;
   play(id: number): { id: number };
   cancel(id: number): Run;
   remove(id: number): Record<string, never>;
@@ -122,10 +123,15 @@ export interface BakeoffFile {
 const writer = (ctx: StatewireHost.Ctx, what: string) => canWrite(ctx) || reject(`Only the file's owner and editors ${what}.`, "forbidden");
 const owner = (ctx: StatewireHost.Ctx, what: string) => (ctx.caller.claims as AltoClaims).roles.includes("owner") || reject(`Only the file's owner ${what}.`, "forbidden");
 
+/** The runs a page keeps: going back and forth between a few sends none of them again. */
+const KEPT = 4;
+
 const BakeoffHost = resource((file: BakeoffFile) => {
   const [state] = useStatewireState<State>(() => ({ runs: file.runs.all(), agents: file.runs.agents() }));
   /** The runs whose Detail is mounted (someone opened them), kept in step with the file as the runner reports. */
   const [mounted] = useState(() => new Map<number, Detail>());
+  /** The runs each page follows, the latest it opened or shows first. */
+  const [follows] = useState(() => new Map<StatewireHost.Attach, number[]>());
   const queued = useMcpEvent({ description: "A new run, queued for a runner.", payload: RUN });
   const { emit } = queued;
   useEffect(() => file.events.attach({ queued: emit }), [file, emit]);
@@ -172,6 +178,12 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     getStateHost(state)!.mount(DETAIL_PROTOCOL, detail, { key: [String(id)] });
   };
 
+  /** Lets go of the runs no page follows: a Detail can take tens of MB, and all of them share the LiveWorker's 128. */
+  const sweep = () => {
+    const followed = new Set([...follows.values()].flat());
+    for (const id of mounted.keys()) if (!followed.has(id) && mounted.delete(id)) getStateHost(state)!.unmount(DETAIL_PROTOCOL, [String(id)]);
+  };
+
   const commands = useStatewireCommands({
     start(prompt: string | undefined, agent: Agent = "claude-code", model?: string, effort?: string, base?: RunBase | null, test?: Test | null, once?: string) {
       writer(this, "start runs");
@@ -191,8 +203,13 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       const asked = { prompt, agent, model: model ?? defaultModel(agent), effort: effort ?? EFFORTS[agent].default, base: from, test: test ?? undefined };
       return queue(this, once, asked, () => file.runs.add(asked.prompt, agent, asked.model, asked.effort, author(this), undefined, from, asked.test));
     },
-    open(id: number) {
+    open(id: number, beside?: number[]) {
       const run = runOf(id);
+      const had = follows.get(this.attach) ?? [];
+      const mine = [...new Set([run.id, ...had.filter((other) => beside?.includes(other)), ...had])];
+      for (const other of beside ? mine.splice(KEPT) : []) this.attach.exclude(DETAIL_PROTOCOL, [String(other)]);
+      follows.set(this.attach, mine);
+      sweep();
       if (!mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
       this.attach.include(DETAIL_PROTOCOL, [String(run.id)]);
       return {};
@@ -451,7 +468,13 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     events: { queued },
     eventStore: file.events.store,
   });
-  return { state, commands, mcp };
+  return {
+    state, commands, mcp,
+    detached: (attach: StatewireHost.Attach) => {
+      follows.delete(attach);
+      sweep();
+    },
+  };
 });
 
 /** The file's Statewire host as one fetch handler: its state for the page at /sw, and its MCP server at /mcp. */

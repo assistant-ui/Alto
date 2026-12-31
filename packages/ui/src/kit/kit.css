@@ -9,6 +9,7 @@
 @import "./shared.css";
 @import "./toasts.css";
 @import "./notice.css";
+@import "./waiting.css";
 @import "./motion.css";
 @import "./shimmer-text.css";
 @import "./like-button.css";
@@ -82,7 +83,7 @@
   --hover: var(--kit-hover);
   --press: var(--kit-press);
   --line: var(--kit-line);
-  --line-2: #00000012;
+  --line-2: var(--kit-line-2);
   --track: var(--kit-track);
   --solid: var(--kit-solid);
   --on-solid: var(--kit-on-solid);
@@ -123,7 +124,6 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --ground: #181818;
-    --line-2: #ffffff21;
 
     --navy: #7aa7f7;
     --pick: #2f3b52;
@@ -213,14 +213,6 @@ svg,
 canvas {
   display: block;
 }
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
 /* A button with words, in a pill or on its own: `tb` is 28px tall, as the icon buttons beside it. */
 .tb {
   display: flex;
@@ -249,23 +241,6 @@ canvas {
 }
 /* The keyboard goes to a disabled one too, for its tooltip. */
 .tb[aria-disabled="true"]:focus-visible {
-  background: var(--hover);
-}
-/* An outlined pill: "Add comment" in an empty panel. */
-.outline-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 1px var(--line-2);
-  /* It may be a link. */
-  text-decoration: none;
-  white-space: nowrap;
-}
-.outline-btn:is(:hover, :focus-visible) {
   background: var(--hover);
 }
 /* The solid and the muted button are drawn with the shared button styles, which Alto's shell draws with too. */
@@ -530,18 +505,7 @@ canvas {
   box-shadow: var(--shadow-card);
 }
 
-/* Alone on the page: before what it shows is there, and where there is none. */
-.alone {
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 12px;
-  height: 100%;
-  padding: 24px;
-  color: var(--ink-2);
-  text-align: center;
-}
-/* Its buttons: the main one, and an outlined one beside it. */
+/* The buttons of what is alone on the page (waiting.css): the main one, and an outlined one beside it. */
 .alone-do {
   display: flex;
   flex-wrap: wrap;

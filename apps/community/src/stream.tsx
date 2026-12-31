@@ -184,14 +184,17 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   };
   /** Whether they are at the foot, where new messages come. */
   const footIn = (box: HTMLElement) => box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+  /** The last read of older messages, till it is drawn. */
+  const reading = useRef<Promise<unknown>>(undefined);
   /** Reads older messages into the run. What the person is at as they are drawn stays where it is; they may have scrolled since it was asked. */
   async function readMore(): Promise<boolean> {
     let at: HTMLElement | undefined;
     let was = 0;
-    const came = await readOlder(() => {
+    const read = (reading.current = readOlder(() => {
       at = placeAt();
       was = at?.getBoundingClientRect().top ?? 0;
-    });
+    }));
+    const came = await read;
     const box = scroller.current;
     if (box) scrollTo(box, box.scrollTop + (at?.isConnected ? at.getBoundingClientRect().top - was : 0));
     return came;
@@ -284,14 +287,21 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
 
   /** Shows a message (one a reply answers, or a pinned one), reading older history until it is here. */
   async function jump(id: string) {
-    // An earlier jump's scroll stops here. Its last frame is still to come, and would count as the person's; the press
-    // that asked for this one says stayHere too, once it is through.
+    // An earlier jump ends here, and its scroll stops. The scroll's last frame is still to come, and would count as the
+    // person's; the press that asked for this one says stayHere too, once it is through.
+    stayHere();
     if (scroller.current) scrollTo(scroller.current, scroller.current.scrollTop);
     await new Promise(requestAnimationFrame);
     stayHere();
     const mine = (jumping.current = {});
     if (scroller.current) put.current = scroller.current.scrollTop;
-    const el = await reach((rows) => rows.find((row) => row.dataset.id === id), () => jumping.current !== mine);
+    let el: HTMLElement | undefined;
+    do {
+      el = await reach((rows) => rows.find((row) => row.dataset.id === id), () => jumping.current !== mine);
+      // Drawn while the list scrolls there, what is still being read (for an earlier jump, or as they scrolled up) would stop it halfway.
+      await reading.current;
+      // What was here may have been dropped meanwhile (a break): then it is looked for again.
+    } while (el && !el.isConnected);
     if (!el || jumping.current !== mine) return;
     jumping.current = undefined;
     // The connection may have broken again while it was read.

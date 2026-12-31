@@ -68,7 +68,8 @@ export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
           {!clean && <NotUtf8 />}
           {!reading && (
             <>
-              <span className="fact">{size > MOST && "First "}{(text.split("\n").length - (text.endsWith("\n") ? 1 : 0)).toLocaleString()} lines</span>
+              {/* On a phone there is no room for both this and what is said above. */}
+              {clean && <span className="fact">{size > MOST && "First "}{(text.split("\n").length - (text.endsWith("\n") ? 1 : 0)).toLocaleString()} lines</span>}
               <span className="pill-line" />
               <IconButton icon={TextWrapIcon} label="Wrap lines" side="top" on={wrap} onClick={() => setWraps(!wrap)} />
             </>

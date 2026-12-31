@@ -22,9 +22,16 @@ type Change = (was: unknown, there: unknown) => unknown;
  * is there by then, so nothing another window wrote meanwhile goes. `base`: what they were last made of, for where
  * storage has nothing: cleared from outside, the page's own comes back with them. What another window dropped doesn't.
  * `alone`: as `change`'s. `stale`: `value` is from before the last change, and is made as somebody asks for it (made).
+ * `full`: at the last try there was no room for it.
  */
-type Here = { value: unknown; timer?: ReturnType<typeof setTimeout>; refused?: true; changes?: Change[]; base?: unknown; alone?: () => unknown; stale?: true };
+type Here = { value: unknown; timer?: ReturnType<typeof setTimeout>; refused?: true; full?: boolean; changes?: Change[]; base?: unknown; alone?: () => unknown; stale?: true };
 const here = new Map<string, Here>();
+const hears = new Set<() => void>();
+const tell = () => hears.forEach((fn) => fn());
+/** `fn` hears when what noRoom answers may have changed. */
+export const onNoRoom = (fn: () => void) => (hears.add(fn), () => void hears.delete(fn));
+/** The first key that `is` says, whose value is only in this page, as storage had no room for it. Not where storage is blocked. */
+export const noRoom = (is: (key: string) => boolean): string | undefined => [...here].find(([key, own]) => own.full && is(key))?.[0];
 const waits = (own: { timer?: unknown; refused?: true }) => own.timer !== undefined || !!own.refused;
 
 /** What storage has under `key` now; undefined where it has nothing, or can't be read. */
@@ -56,17 +63,22 @@ function write(key: string) {
   const base = changes && (read(key) ?? own.base);
   const value = changes ? changes.reduce((was, to) => to(was, base), base) : own.value;
   if (value === undefined) return keep(key, undefined);
+  let stored: Here | undefined;
+  let full = false;
   for (const make of [() => value, alone]) {
     try {
       const one = make?.();
       if (one === undefined) continue;
       localStorage.setItem(KEPT + key, JSON.stringify({ value: one, at: Date.now() }));
-      return void here.set(key, { value: one });
-    } catch {
-      /* no room, or storage blocked */
+      stored = { value: one };
+      break;
+    } catch (e) {
+      // No room, or storage blocked.
+      full = (e as Error).name === "QuotaExceededError";
     }
   }
-  here.set(key, { value, refused: true, changes, base, alone });
+  here.set(key, stored ?? { value, refused: true, full, changes, base, alone });
+  if (own.full || full) tell();
 }
 
 /** What is kept under `key`, or undefined. */
@@ -85,7 +97,8 @@ export function kept<T>(key: string): T | undefined {
  * once. It is written whole, over what is there: a list that several windows add to is kept with `change`.
  */
 export function keep(key: string, value: unknown, now?: "now") {
-  clearTimeout(here.get(key)?.timer);
+  const { timer, full } = here.get(key) ?? {};
+  clearTimeout(timer);
   here.delete(key);
   if (value === undefined) {
     try {
@@ -93,9 +106,10 @@ export function keep(key: string, value: unknown, now?: "now") {
     } catch {
       /* nothing kept */
     }
+    if (full) tell();
     return;
   }
-  here.set(key, { value, timer: setTimeout(() => write(key), WAIT_MS) });
+  here.set(key, { value, full, timer: setTimeout(() => write(key), WAIT_MS) });
   if (now) write(key);
 }
 
@@ -119,7 +133,7 @@ export function change<T>(key: string, to: (was: T | undefined, there: T | undef
   const changes = [...(waiting ? (waiting.changes ?? [() => waiting.value]) : []).filter((one) => one !== to), to as Change];
   const value = again ? waiting!.value : changes.reduce((was, next) => next(was, base), base);
   if (!again && value === undefined) return keep(key, undefined);
-  here.set(key, { value, changes, base, alone: alone ?? waiting?.alone, ...(again && { stale: true }), timer: setTimeout(() => write(key), WAIT_MS) });
+  here.set(key, { value, changes, base, full: own?.full, alone: alone ?? waiting?.alone, ...(again && { stale: true }), timer: setTimeout(() => write(key), WAIT_MS) });
   if (now) write(key);
 }
 

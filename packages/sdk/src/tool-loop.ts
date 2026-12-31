@@ -81,7 +81,7 @@ export function interrupted(finish: LoopPart | undefined): boolean {
 }
 
 /** Whether a model call's answer ended at its limit, the output's or the context window's: the AI SDK's "length". */
-function atLimit(finish: LoopPart | undefined): boolean {
+export function atLimit(finish: LoopPart | undefined): boolean {
   const r = finish?.finishReason as { unified?: unknown } | string | undefined;
   return (typeof r === "string" ? r : r?.unified) === "length";
 }

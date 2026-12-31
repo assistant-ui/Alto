@@ -19,7 +19,7 @@ import { DurableObject } from "cloudflare:workers";
 import { GoogleAccount, type OAuthHost } from "../../../shared/google/account";
 import { Vault } from "../../../shared/google/vault";
 import { GMAIL, GoogleSource } from "./google";
-import { MailError, type MailFolder, type MailList, type MailMessage, type MailSource } from "./types";
+import { MailError, type MailFolder, type MailList, type MailMessage, type MailSource, type MailSummary } from "./types";
 import { ownerInApp, type Caller } from "../../../shared/owner-in-app";
 
 export type { InnerMessage, MailBody, MailFolder, MailList, MailMessage, MailPart, MailSummary } from "./types";
@@ -32,6 +32,10 @@ export interface Status {
 
 /** An answer with when it was read; `stale` (why the source couldn't answer) when it is this file's kept copy. */
 export type Kept<T> = T & { at: number; stale?: string };
+/** A message's thread that couldn't be read just now: why, and when what is shown of it was read, if any of it was. */
+export type Late = { why: string; at?: number };
+
+const whyOf = (e: unknown) => (e instanceof Error ? e.message : "The mail couldn't be read.");
 
 type AltoHost = OAuthHost & { caller(): Caller | undefined; instance?: { className?: string; name?: string; owner?: string }; sealKey?(): Promise<string | undefined> };
 
@@ -88,7 +92,7 @@ export class Mail extends DurableObject {
   /** How often what was kept was dropped (forgetKept): what was asked for before that isn't kept after it. */
   #forgotten = 0;
 
-  async #keep(kind: "list" | "message", key: string, value: unknown, forgotten: number) {
+  async #keep(kind: "list" | "message" | "thread", key: string, value: unknown, forgotten: number) {
     let body = JSON.stringify(value);
     if (body.length > MAX_KEPT_CHARS) return;
     const vault = await this.#openVault();
@@ -111,7 +115,7 @@ export class Mail extends DurableObject {
   }
 
   /** Live from the source, kept; or, when the source can't answer, what was kept, with why. */
-  async #read<T extends object>(kind: "list" | "message", key: string, live: () => Promise<T>, opts: { keptFirst?: boolean } = {}): Promise<Kept<T>> {
+  async #read<T extends object>(kind: "list" | "message" | "thread", key: string, live: () => Promise<T>, opts: { keptFirst?: boolean } = {}): Promise<Kept<T>> {
     if (opts.keptFirst) {
       const kept = await this.#kept<T>(key);
       if (kept) return { ...kept.value, at: kept.at };
@@ -124,7 +128,7 @@ export class Mail extends DurableObject {
     } catch (e) {
       const kept = await this.#kept<T>(key);
       if (!kept) throw e;
-      return { ...kept.value, at: kept.at, stale: e instanceof Error ? e.message : "The mail couldn't be read." };
+      return { ...kept.value, at: kept.at, stale: whyOf(e) };
     }
   }
 
@@ -158,14 +162,21 @@ export class Mail extends DurableObject {
     return this.#read("list", `list:${source.kind}:${limit}:${after}:${q}`, () => source.list(q, limit, after));
   }
 
-  /** One message. A message doesn't change once read, so the kept copy answers first; `refresh` reads it again. */
-  async message(id: unknown, opts?: { refresh?: unknown }): Promise<Kept<{ message: MailMessage & { text: string } }>> {
+  /**
+   * One message. A message doesn't change once read, so the kept copy answers first; `refresh` reads it again. Its thread
+   * does, by each reply, so it is asked for every time. (Messages kept before Dec 31, 2026 have it in them.)
+   */
+  async message(id: unknown, opts?: { refresh?: unknown }): Promise<Kept<{ message: MailMessage & { text: string }; late?: Late }>> {
     this.#person();
     if (typeof id !== "string" || id.length > 500) throw new MailError("invalid", "Name a message.");
     const source = await this.#needSource();
-    const read = await this.#read("message", `${MESSAGES}:${source.kind}:${id}`, async () => ({ message: await source.message(id) }), { keptFirst: opts?.refresh !== true });
+    const read = await this.#read<{ message: Omit<MailMessage, "thread"> & Partial<MailMessage> }>("message", `${MESSAGES}:${source.kind}:${id}`, async () => ({ message: await source.message(id) }), { keptFirst: opts?.refresh !== true });
+    const { threadId, thread: before = [] } = read.message;
+    const got: { messages: MailSummary[]; at?: number; stale?: string } = threadId
+      ? await this.#read("thread", `thread:${source.kind}:${threadId}`, async () => ({ messages: await source.thread(threadId) })).catch((e: unknown) => ({ messages: before, at: before.length ? read.at : undefined, stale: whyOf(e) }))
+      : { messages: before };
     // A page opened before Dec 30, 2026 knows no parts, and shows this.
-    return { ...read, message: { ...read.message, text: "Reload Mail to read this email." } };
+    return { ...read, ...(got.stale && { late: { why: got.stale, at: got.at } }), message: { ...read.message, thread: got.messages, text: "Reload Mail to read this email." } };
   }
 
   /** Drops every list and message kept from Gmail: the page calls it when the person signs out. */

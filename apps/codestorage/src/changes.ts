@@ -1,16 +1,17 @@
 import { CloudError } from "@alto-os/sdk";
 import { confirm } from "alto-ui";
 import { onPageAway } from "alto-ui/on-page-away";
-import { type Author, type Entry } from "../shared/git";
+import { type Author, type Entry, plainIdent } from "../shared/git";
 import { ownKept, type Own } from "alto-ui/own-kept";
 import { channel } from "./store";
 import { together } from "./there";
 import { blobId, claim, DOUBT, isNothing, movedOut, nothing, notTheirs, pageLock, part, since, unclaimed, write, type Kept, type Staged } from "./staged";
 import { same } from "../shared/versions";
+import { withEnds } from "alto-ui/line-hunks";
 import { named } from "alto-ui/named";
 import { plural } from "./ui";
 import { baseName, committed, going, head, isCommitted, oidAt, parentDir, show, showAt, treeAt } from "./committed";
-import { changeEdits, editKey, isOf, type KeptEdits, listOf, reopen } from "./kept-edits";
+import { type Began, changeEdits, editKey, isOf, type KeptEdits, listOf, reopen } from "./kept-edits";
 import { openPath } from "./navigation";
 import { render } from "./render";
 import { id, local, repo, server } from "./repository";
@@ -37,7 +38,7 @@ const AUTHOR_KEY = "codestorage:author";
 
 export const enc = (s: string) => new TextEncoder().encode(s);
 export let changes: Staged = new Map();
-/** What each changed path was (its blob id, or null: none) on the head it was first changed on: put() notes it. */
+/** What each changed path was (its blob id, or null: none) on the commit its first edit began on: put() notes it. */
 let bases = new Map<string, string | null>();
 export let message = "";
 export const setMessage = (next: typeof message) => void (message = next);
@@ -253,7 +254,10 @@ export async function answerWhose(mine: boolean | "undo") {
   await render();
 }
 
-/** Changes `p` to `data`; `was`, what the commit the page was drawn from has there (oidAt), is its base if this is its first change. */
+/** What `p`, as the page has it, was on the commit it is of or was changed on. */
+export const baseOf = async (at: string | undefined, p: string) => (changes.has(p) ? bases.get(p) : oidAt(at, p));
+
+/** Changes `p` to `data`; `was` is its base (bases) if this is its first change. */
 export function put(p: string, data: Uint8Array | null, was: string | null) {
   if (!changes.has(p)) bases.set(p, was);
   changes.set(p, data);
@@ -293,21 +297,23 @@ export async function stage(at: string | undefined, p: string, data: Uint8Array 
 
 /**
  * Stages `text`, typed over `from` (the bytes edited), written as `from` was: a text box gives back LF line endings
- * and no byte order mark, so a file whose lines all end in CRLF keeps them, and one with a mark keeps it.
+ * and no byte order mark, so the lines that weren't changed keep their CRLF, and a file with a mark keeps it.
+ * `began`: what the text box began from. Where that isn't `from`'s text, the file was undone or somebody committed it
+ * meanwhile: a commit asks if it isn't at `began.base` now (movedUnder).
  */
-export async function stageText(at: string | undefined, p: string, text: string, from: Uint8Array): Promise<boolean> {
+export async function stageText(at: string | undefined, p: string, text: string, from: Uint8Array, began: Began): Promise<boolean> {
   const mine = ++edits;
   const was = new TextDecoder().decode(from);
-  const crlf = was.includes("\r\n") && !/(^|[^\r])\n/.test(was);
   const bom = from[0] === 0xef && from[1] === 0xbb && from[2] === 0xbf;
-  const bytes = enc((bom ? "\uFEFF" : "") + (crlf ? text.replace(/\r?\n/g, "\r\n") : text));
+  const bytes = enc((bom ? "\uFEFF" : "") + withEnds(was, text));
   const on = head;
   const baseOid = await oidAt(at, p);
+  const typedOn = began.was === was.replace(/\r\n?/g, "\n") ? baseOid : (began.base ?? null);
   // The file as it was is no change only where the head has it so, too, and is still the head once that is read.
   const base = at && (await isCommitted(p)) && (await oidAt(on, p)) === baseOid ? await repo.read(at, p) : undefined;
   if (mine !== edits) return false;
   if (on === head && base && same(base, bytes)) changes.delete(p);
-  else put(p, bytes, baseOid);
+  else put(p, bytes, typedOn);
   draftSoon();
   return true;
 }
@@ -355,7 +361,7 @@ export let committing = false;
 export async function commit(at: string, typed?: { name: HTMLInputElement; email: HTMLInputElement }) {
   if (committing) return;
   if (going !== at) return say(`Not committed: you went to ${going} meanwhile.`);
-  const author = typed ? { name: typed.name.value.trim(), email: typed.email.value.trim() } : readAuthor();
+  const author = typed ? { name: plainIdent(typed.name.value.trim()), email: plainIdent(typed.email.value.trim()) } : readAuthor();
   if (!author?.name || !author.email) {
     (author?.name ? typed?.email : typed?.name)?.focus();
     return say("Add your name and email: git records them with each commit.");

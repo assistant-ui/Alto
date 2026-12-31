@@ -11,6 +11,7 @@ import { loadCatalog, loadUnpublished, storeApp } from "../../apps/catalog/catal
 import { CloudError } from "../../platform/cloud/request";
 import { addedByPerson } from "../permissions/first-open";
 import { classesOf } from "../../files/picker/picker";
+import { newOnce } from "../../files/move-to-host";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
 import { driveChange, dropCloudTreeCache } from "../../files/listing/cloud-cache";
 import { notifyLiveFilesChanged } from "../../files/livefile/records";
@@ -95,10 +96,10 @@ async function sendParts(to: Filling, name: string, file: File, onShare: (share:
 /** The file's own no, not a host that is off for a moment. */
 const isFinal = (status: unknown) => typeof status === "number" && (status < 500 || status === 507);
 /** Once more, a few times, after a failure that may pass. */
-async function again(work: () => Promise<unknown>, signal?: AbortSignal): Promise<void> {
+async function again<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   for (let tries = 0; ; tries++) {
     try {
-      return void (await work());
+      return await work();
     } catch (e) {
       if (signal?.aborted || tries === 3 || (e instanceof CloudError && isFinal(e.details.status))) throw e;
       await new Promise((done) => setTimeout(done, 500 * 2 ** tries));
@@ -135,7 +136,14 @@ export async function uploadFile({ upload, file, host, folder }: UploadAsk): Pro
     const backend = backendApp(app);
     // Only the cloud has drafts and folders.
     const inCloud = host === CLOUD;
-    const { id } = await newLiveWorker(backend, classesOf(app)[0]!, { host, title: name, ...(inCloud && { draft: true }) });
+    /** What `e` is told as: it isn't uploaded, whatever became of the call whose answer was lost. */
+    const notUp = (e: unknown) => (stop.signal.aborted ? new CloudError("cancelled", "Stopped.") : e instanceof CloudError && e.lost ? new CloudError("unreachable", `${name} wasn't uploaded. Try again.`) : e);
+    // Asked again under the same id, the cloud answers with the draft it made. Another host would make a second file.
+    const once = inCloud ? await newOnce() : undefined;
+    const make = () => newLiveWorker(backend, classesOf(app)[0]!, { host, title: name, ...(inCloud && { draft: true, once }) });
+    const { id } = await (inCloud ? again(make) : make()).catch((e: unknown) => {
+      throw notUp(e);
+    });
     try {
       const to: Filling = {
         call: (method, ...args) => liveWorkerRequest(backend, id, "_rpc", { json: { method, args } }, stop.signal).then((out) => (out as { result?: unknown }).result),
@@ -147,14 +155,12 @@ export async function uploadFile({ upload, file, host, folder }: UploadAsk): Pro
     } catch (e) {
       // Half a file is nobody's: it goes for good, where it can.
       try {
-        await again(() => (inCloud ? discardByDid(app.bundleId, id) : liveWorkerCall(backend, id, "_delete", { title: name })));
+        await again<unknown>(() => (inCloud ? discardByDid(app.bundleId, id) : liveWorkerCall(backend, id, "_delete", { title: name })));
       } catch (left) {
         // Gone already, by a try whose answer was lost.
         if (!(left instanceof CloudError && left.code === "no-actor")) throw new CloudError("left-behind", `${name} wasn't uploaded, but the part that was sent couldn't be deleted. Look for it in Library or in Trash, and delete it there.`);
       }
-      if (stop.signal.aborted) throw new CloudError("cancelled", "Stopped.");
-      // It is gone, whatever became of the call whose answer was lost.
-      throw e instanceof CloudError && e.lost ? new CloudError("unreachable", `${name} wasn't uploaded. Try again.`) : e;
+      throw notUp(e);
     }
     // In the cloud, its save said so (driveChange).
     if (!inCloud) notifyLiveFilesChanged();

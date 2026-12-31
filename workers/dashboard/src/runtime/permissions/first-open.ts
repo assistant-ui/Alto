@@ -29,8 +29,8 @@ export async function addedByPerson(appId: string): Promise<void> {
   noteAppAdded(appId);
 }
 
-/** The person pressed in Alto for the app: opened it from Alto's own pages, joined one of its files or accepted an invite to one. As good as a press in it. */
-export const pressedInAlto = (appId: string, notify = false): Promise<void> => updateApp(appId, { fromLink: "pressed" }, { when: unpressed, notify });
+/** The person pressed in Alto for the app: opened it from Alto's own pages, joined one of its files or accepted an invite to one. As good as a press in it, and told to a file of it that waits (firstPress). */
+export const pressedInAlto = (appId: string): Promise<void> => updateApp(appId, { fromLink: "pressed" }, { when: unpressed, notify: true });
 
 /** When the person last clicked or typed in the shell's own page: that press is the shell's, though the browser counts it for every frame. */
 let shellInput = -Infinity;
@@ -341,7 +341,7 @@ export function firstPress(presses: FramePresses | undefined, app: Pick<Installe
   });
   if (!presses) return elsewhere;
   // Kept first: what waited reads the record.
-  const here = presses.next(signal).then(() => pressedInAlto(app.id, true).catch(() => {}));
+  const here = presses.next(signal).then(() => pressedInAlto(app.id).catch(() => {}));
   return Promise.race([here, elsewhere]);
 }
 

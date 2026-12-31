@@ -8,8 +8,9 @@
 import KIT from "virtual:app-kit";
 import { aiCall, alto, CloudError } from "@alto-os/sdk";
 import { todayIs } from "alto-ui/by-day";
+import { misfit } from "alto-ui/tool-input";
 import type { AssistantTool } from "../../../packages/sdk/src/experimental-assistant.ts";
-import { NOT_RUN, runToolLoop, type LoopMessage, type LoopTool } from "../../../packages/sdk/src/tool-loop.ts";
+import { atLimit, NOT_RUN, runToolLoop, type LoopMessage, type LoopTool } from "../../../packages/sdk/src/tool-loop.ts";
 import { SKILLS } from "../../../workers/dashboard/src/lib/dev-skills.ts";
 import { MAX_KEPT, type Made, type Message, type Part } from "../shared/chat";
 
@@ -54,8 +55,8 @@ const START = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta 
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) => ({ type: "object", properties, required, additionalProperties: false });
 const PATH = { type: "string", description: 'File path inside the app, e.g. "/index.html" or "src/main.js".' };
 
-/** The paths of files as a bundle has them, whichever way the model wrote one. */
-const same = (a: string, b: string) => a.replace(/^\/+/, "") === b.replace(/^\/+/, "");
+/** A file's path as a bundle has it, whichever way the model wrote it: "/my%20list.js" for "my list.js". */
+const pathOf = (path: string) => new URL(path.replace(/^\/+/, "").replace(/[?#]/g, encodeURIComponent), "https://app.invalid/").pathname;
 
 /** The draft the conversation is about, as the tools read and change it. */
 export interface Work {
@@ -122,7 +123,15 @@ const movedFrom = (was: Known | undefined, file: InFile) => (was && !isSame(was,
 /** `file`'s tools, and Chat's own, each of which asks Alto before it makes or changes an app: Alto knows what the conversation, or one linked in it, has read. `was`: a file was worked in before this answer. */
 function allTools(work: Work, file: InFile | undefined, chat: string, turn: string, was: boolean, signal: AbortSignal): LoopTool[] {
   let worked = was;
-  const own = toolsOf(work).map((t) => (CHANGES.has(t.name) ? { ...t, execute: async (input: never) => (await alto.experimental.assistant.making(chat, { signal, worked, message: turn }), t.execute(input)) } : t));
+  const own = toolsOf(work).map((t) => ({
+    ...t,
+    execute: async (input: never) => {
+      const wrong = misfit(t.inputSchema, input);
+      if (wrong) throw new Error(wrong);
+      if (CHANGES.has(t.name)) await alto.experimental.assistant.making(chat, { signal, worked, message: turn });
+      return t.execute(input);
+    },
+  }));
   const theirs = (file?.tools ?? []).map(({ name, description, inputSchema }) => ({
     name: IN_FILE + name,
     description,
@@ -147,6 +156,12 @@ function toolsOf(work: Work): LoopTool[] {
       if (!(e instanceof CloudError) || e.code !== "no-draft") throw e;
       throw new Error(`The draft "${work.made!.name}" isn't in this browser: it was deleted, or made in another one. Tell the person, and offer to make it again here.`);
     }
+  };
+  /** The file at `path`, as the app has it. */
+  const fileAt = async (path: string) => {
+    const file = Object.entries(await on((id) => alto.drafts.read(id))).find(([p]) => pathOf(p) === pathOf(path));
+    if (!file) throw new Error(`There is no file ${path}.`);
+    return file;
   };
   return [
     {
@@ -173,8 +188,6 @@ function toolsOf(work: Work): LoopTool[] {
       description: "Creates or replaces a text file of the app.",
       inputSchema: object({ path: PATH, content: { type: "string", description: "Full file text." } }),
       execute: async ({ path, content }: { path: string; content: string }) => {
-        // "" is an empty file. Left out, or under another name, it isn't the file's text: the file would be emptied, and answered as written.
-        if (typeof path !== "string" || typeof content !== "string") throw new Error("write_file takes path and content, the full file text. Nothing was written.");
         await on((id) => alto.drafts.write(id, { [path]: content }));
         return { ok: true, size: content.length };
       },
@@ -183,11 +196,7 @@ function toolsOf(work: Work): LoopTool[] {
       name: "read_file",
       description: "Reads a text file of the app.",
       inputSchema: object({ path: PATH }),
-      execute: async ({ path }: { path: string }) => {
-        const file = Object.entries(await on((id) => alto.drafts.read(id))).find(([p]) => same(p, path));
-        if (!file) throw new Error(`There is no file ${path}.`);
-        return file[1];
-      },
+      execute: async ({ path }: { path: string }) => (await fileAt(path))[1],
     },
     {
       name: "list_files",
@@ -199,7 +208,11 @@ function toolsOf(work: Work): LoopTool[] {
       name: "delete_file",
       description: "Deletes a file of the app.",
       inputSchema: object({ path: PATH }),
-      execute: async ({ path }: { path: string }) => (await on((id) => alto.drafts.write(id, { [path]: null })), { ok: true }),
+      execute: async ({ path }: { path: string }) => {
+        const [at] = await fileAt(path);
+        await on((id) => alto.drafts.write(id, { [at]: null }));
+        return { ok: true };
+      },
     },
     {
       name: "get_app_logs",
@@ -315,6 +328,7 @@ export async function answer({ chat, turn, messages, model, work, front, file, s
   const now: Part[] = [];
   let doing: string | undefined;
   let answered: string | undefined;
+  let full = false;
   const say = (stepped?: true) => tell({ parts: [...now], ...(doing && { doing }), ...(answered && { model: answered }), ...(stepped && { stepped }) });
   const about = work.made ? `The app this conversation is about is "${work.made.name}".` : "There is no app in this conversation yet.";
   await runToolLoop({
@@ -326,6 +340,7 @@ export async function answer({ chat, turn, messages, model, work, front, file, s
     maxSteps: MAX_STEPS,
     failed: (code, message) => new CloudError(code, message),
     tooMany: () => new CloudError("too-many-steps", "That took more steps than one question gets. Ask again to carry on."),
+    onCall: (finish) => void (full = atLimit(finish)),
     onText: (delta) => {
       doing = undefined;
       const last = now[now.length - 1];
@@ -349,4 +364,5 @@ export async function answer({ chat, turn, messages, model, work, front, file, s
     // The answer is over, however it ended: the draft starts at once with what is saved, also while another one goes on.
     if (work.made) void alto.drafts.logs(work.made.id).catch(() => {});
   });
+  if (full) throw new CloudError("cut", "The answer ran out of room before it was done.");
 }

@@ -8,7 +8,7 @@
 // changes (history.ts: a cell someone changed since is left as they left it). One text field holds the grid's focus: it
 // sits unseen on the active cell and becomes its editor as soon as text comes, so text that no key press brings
 // (dictation, the emoji picker, an input method, a dead key's accent) goes into the cell too. Copy and paste are tab-separated text, what Google
-// Sheets and Excel put on the clipboard; a copy from this page pastes its formulas, their references moved.
+// Sheets and Excel put on the clipboard, and a copy is an HTML table too; a copy from this page pastes its formulas, their references moved.
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
@@ -181,6 +181,12 @@ function inUse(g: Range, cells: Cells): Range {
   const allCols = g.c1 === 0 && g.c2 === MAX_COLS - 1;
   return { r1: g.r1, c1: g.c1, r2: allRows ? Math.max(g.r1, Math.min(g.r2, u.r2)) : g.r2, c2: allCols ? Math.max(g.c1, Math.min(g.c2, u.c2)) : g.c2 };
 }
+
+/** Cells as the HTML table that an editor of words, as Pages is, pastes as a table. Excel would start a row at a plain <br>. */
+const asTable = (rows: string[][]) => {
+  const words = (cell: string) => cell.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\r\n?|\n/g, '<br style="mso-data-placement:same-cell">');
+  return `<table>${rows.map((row) => `<tr>${row.map((cell) => `<td>${words(cell)}</td>`).join("")}</tr>`).join("")}</table>`;
+};
 
 /** The page's copy of a command's change, made the moment it's sent, by the host's own rules (sheet.ts). */
 function optimistic(draft: State, command: Statewire.Command<Commands>) {
@@ -360,6 +366,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const tabFrom = useRef<number>(undefined);
   /** What the person points with. Under a finger or a pen the grid itself takes the focus, since a text field would bring up the keyboard. */
   const pointer = useRef(matchMedia("(pointer: coarse)").matches ? "touch" : "mouse");
+  /** The last press was on a column's edge: the click it ends in, which can land beside the edge, picks nothing. */
+  const onEdge = useRef(false);
   /** A composition under way in the grid's field, and whether it opened the edit it is in. */
   const composition = useRef<{ opened: boolean }>(undefined);
   /** Whether one is under way in the bar. */
@@ -792,11 +800,13 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       for (let c = g.c1; c <= g.c2; c++) row.push(cells[addr(r, c)]);
       block.push(row);
     }
-    const text = formatRows(block.map((row, i) => row.map((_, j) => exportCellText(g.r1 + i, g.c1 + j))), "\t");
+    const rows = block.map((row, i) => row.map((_, j) => exportCellText(g.r1 + i, g.c1 + j)));
     if (!e.clipboardData) return;
     // A later plain-text copy can have the same displayed value as a formula.
     const id = crypto.randomUUID();
-    e.clipboardData.setData("text/plain", text);
+    e.clipboardData.setData("text/plain", formatRows(rows, "\t"));
+    // One cell goes into a line of words as words, and more than 200 rows or 20 columns as lines: Pages takes no larger table.
+    if (rows.length * rows[0]!.length > 1 && rows.length <= 200 && rows[0]!.length <= 20) e.clipboardData.setData("text/html", asTable(rows));
     e.clipboardData.setData(COPY_ID, id);
     e.preventDefault();
     copied.current = { id, seen: moves.n, g, cells: block, cut: cut && canEdit };
@@ -930,7 +940,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   useEffect(() => {
     const kinds = ["pointerdown", "keydown", "input", "copy", "cut", "paste"];
     const next = (e: Event) => {
-      if (e instanceof PointerEvent) pointer.current = e.pointerType;
+      if (e instanceof PointerEvent) (pointer.current = e.pointerType), (onEdge.current = false);
       if (e instanceof window.KeyboardEvent && (["Shift", "Alt", "Meta", "Control"].includes(e.key) || (editingRef.current && (e.metaKey || e.ctrlKey)))) return;
       if (e.type === "copy" && editingRef.current) return;
       if (!(e.target instanceof Element && e.target.closest(".sheet-status"))) (setProblem(undefined), setRead(undefined));
@@ -1163,7 +1173,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   }
 
   function onClick(e: ReactMouseEvent) {
-    if (pointer.current === "mouse") return;
+    if (pointer.current === "mouse" || onEdge.current) return;
     const at = headerAt(e.target);
     if (at) return selectHeader(e, at);
     const p = cellAt(e.target);
@@ -1202,6 +1212,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   function startResize(e: ReactPointerEvent<HTMLSpanElement>, c: number) {
     e.stopPropagation();
     e.preventDefault();
+    onEdge.current = true;
     const handle = e.currentTarget;
     const x = e.clientX;
     const from = widthOf(c);

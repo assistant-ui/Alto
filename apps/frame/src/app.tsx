@@ -152,7 +152,7 @@ function useAutosave(editor: Editor, storage: Storage, kept: Kept, onGone: () =>
   return saveError;
 }
 
-function EditorShell({ storage, kept, isPhone, layer, notices }: { storage: Storage; kept: Kept; isPhone: boolean; layer?: ReactNode; notices?: ReactNode }) {
+function EditorShell({ storage, kept, isPhone, layer }: { storage: Storage; kept: Kept; isPhone: boolean; layer?: ReactNode }) {
   const editor = useEditor();
   const [sheet, setSheet] = useState<Sheet>(null);
   const canDelete = useEditorState((s) => !s.readOnly && s.selection.length > 0);
@@ -178,7 +178,7 @@ function EditorShell({ storage, kept, isPhone, layer, notices }: { storage: Stor
     >
       <Canvas>
         {layer}
-        <Notice>{notices}</Notice>
+        <Notice />
       </Canvas>
       {note && <Toasts toasts={[note]} onClose={close} />}
       {isPhone && !sheet && (
@@ -191,12 +191,12 @@ function EditorShell({ storage, kept, isPhone, layer, notices }: { storage: Stor
   );
 }
 
-/** The editor at work on a file: `kept` is what `storage` keeps of it on this device, `layer` draws over the canvas, `notices` stand over its top with the editor's own. */
-export function Workspace({ editor, storage, kept, layer, notices }: { editor: Editor; storage: Storage; kept: Kept; layer?: ReactNode; notices?: ReactNode }) {
+/** The editor at work on a file: `kept` is what `storage` keeps of it on this device, `layer` draws over the canvas. */
+export function Workspace({ editor, storage, kept, layer }: { editor: Editor; storage: Storage; kept: Kept; layer?: ReactNode }) {
   const isPhone = useMediaQuery("(max-width: 767px)");
   return (
     <EditorContext.Provider value={editor}>
-      <EditorShell storage={storage} kept={kept} isPhone={isPhone} layer={layer} notices={notices} />
+      <EditorShell storage={storage} kept={kept} isPhone={isPhone} layer={layer} />
     </EditorContext.Provider>
   );
 }

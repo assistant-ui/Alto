@@ -14,6 +14,9 @@ import type { InboxLaneEvent } from "./inbox.ts";
 import type { HookTexts, Part, Served } from "./prompts.ts";
 import { BOARD_PROTOCOL, CLI_CONTRACT, type BoardDevice, type BoardEvent, type Conversation, type Topic, type DocumentResponse, type CommandResult, type LogEntry, type Message, type Refusal, type Task } from "./protocol.ts";
 
+/** A task by its key, with its log. `category`: the name of the one it shows in, as the board works it out (none: it has no categories). */
+export type TaskRead = { task: Task; log: LogEntry[]; category?: string };
+
 export class Refused extends Error {
   code: string;
   status: number;
@@ -570,7 +573,7 @@ export class BoardClient {
   info = () => this.request<{ maxAttachmentBytes?: number }>("GET", "info");
   /** The board CLI this board serves (self-update.ts): a signed URL of its package, good for an hour, and which CLI it is. */
   cliInstall = () => this.request<{ url?: unknown; cli?: unknown }>("GET", "cli-install");
-  task = (key: string) => this.request<{ task: Task; log: LogEntry[] }>("GET", `tasks/${encodeURIComponent(key)}`);
+  task = (key: string) => this.request<TaskRead>("GET", `tasks/${encodeURIComponent(key)}`);
   conversation = (key: string) => this.request<Conversation>("GET", `conversations/${encodeURIComponent(key)}`);
   /**
    * These messages of a task were printed whole for this agent: the board counts them as given to it (contract.md), so its

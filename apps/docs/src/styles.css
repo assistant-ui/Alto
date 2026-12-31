@@ -4,6 +4,7 @@
 @import "./base/base.css";
 @import "alto-ui/kit/shared.css";
 @import "alto-ui/kit/toasts.css";
+@import "alto-ui/kit/waiting.css";
 @import "alto-ui/print.css";
 
 html, body, #root, .docs { height: 100%; }

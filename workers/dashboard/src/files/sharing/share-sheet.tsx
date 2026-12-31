@@ -9,6 +9,7 @@
 // dialog, so they sit above it and the keyboard reaches them. A file still on this device (nobody signed in, or no
 // host has it yet) has nobody to share it with: its sheet is the same one, with the person alone on it, nothing in it
 // to press, and what to do first, which signed out is Sign in.
+import { shortDay, shortDayTime } from "alto-ui/by-day";
 import { initials } from "alto-ui/first-letter";
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Skeleton, SkeletonWait } from "../../components/skeleton-reveal";
@@ -33,7 +34,7 @@ import { accessChange, linkAccess, linkToCopy, type LinkAccess, type ShareLinkRo
 import { AGENT_VIA, type AgentVia } from "../../../../../packages/protocol/src/agent-scopes";
 import { Avatar } from "../../components/avatar";
 import { Dialog, dialogActions } from "../../components/dialog";
-import { HandOverDialog, dueAt } from "./hand-over-dialogs";
+import { HandOverDialog } from "./hand-over-dialogs";
 import { ConfirmDialog } from "../../components/home-sheets";
 import { Icon } from "../../components/icon";
 import { Menu, MenuItem, MenuSeparator } from "../../components/menu";
@@ -112,14 +113,13 @@ const ACCESS: Record<LinkAccess, string> = {
   viewer: "Anyone with the link can view",
   editor: "Anyone with the link can edit",
 };
-const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 /** "since 5:40" today, "since Nov 26" before. */
 const since = (t: number) =>
-  `since ${new Date(t).toDateString() === new Date().toDateString() ? new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : day(t)}`;
+  `since ${new Date(t).toDateString() === new Date().toDateString() ? new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : shortDay(t)}`;
 
 function accessHint(access: LinkAccess, link: ShareLinkRow | undefined): string {
   if (access === "none") return "No link. Only the people above can open it.";
-  const until = link?.expiresAt ? ` Expires ${day(link.expiresAt)}.` : "";
+  const until = link?.expiresAt ? ` Expires ${shortDay(link.expiresAt)}.` : "";
   return `People who open the link join as ${access === "editor" ? "editors" : "viewers"}.${until}`;
 }
 
@@ -509,7 +509,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
                   <span className={sharingWho}>
                     <span className={sharingName} translate="no">{name}</span>
                     {p?.name && p.handle && p.name !== p.handle && <small translate="no">@{p.handle}</small>}
-                    {asked && <small>{asked.due === undefined ? `Asked to take the file over, until ${day(asked.expiresAt)}` : `Accepted. Theirs on ${dueAt(asked.due)}`}</small>}
+                    {asked && <small>{asked.due === undefined ? `Asked to take the file over, until ${shortDay(asked.expiresAt)}` : `Accepted. Theirs on ${shortDayTime(asked.due)}`}</small>}
                   </span>
                   {asked && state.isOwner && (
                     <button type="button" className={sharingSecondary} disabled={busy} onClick={() => takeBack(asked.id, name)}>
@@ -554,7 +554,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
                     <span className={sharingWho}>
                       <span className={sharingName} translate="no">{name}</span>
                       <small>
-                        {i.typed ? "" : "Alto ID · "}Invited (pending) as {ROLE[i.role]} · until {day(i.expiresAt)}
+                        {i.typed ? "" : "Alto ID · "}Invited (pending) as {ROLE[i.role]} · until {shortDay(i.expiresAt)}
                       </small>
                     </span>
                     {state.isOwner && (

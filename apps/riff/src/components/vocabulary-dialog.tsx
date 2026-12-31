@@ -66,6 +66,7 @@ export function VocabularyDialog({
         </DialogHeader>
         <Textarea
           value={text}
+          readOnly={state.saving}
           onChange={(event) => setText(event.target.value)}
           rows={10}
           spellCheck={false}
@@ -81,7 +82,7 @@ export function VocabularyDialog({
             Cancel
           </Button>
           <Button onClick={save} disabled={!!problem || state.saving}>
-            Save
+            {state.saving ? "Saving" : "Save"}
           </Button>
         </DialogFooter>
       </DialogContent>

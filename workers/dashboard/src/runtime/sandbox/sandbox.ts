@@ -298,7 +298,7 @@ export function launch(
   void pressed.then(() => ((settled = true), clearInterval(unsure)), () => {});
   /** The person said in Alto that the app may start: over its page (AppView) or to Alto's question. It starts also where that can't be kept. */
   const startNow = async () => {
-    await pressedInAlto(app.id, true).catch(() => say(`${app.name} started, but Alto couldn't keep that on this device. It asks again the next time you open it.`, true));
+    await pressedInAlto(app.id).catch(() => say(`${app.name} started, but Alto couldn't keep that on this device. It asks again the next time you open it.`, true));
     saidYes();
   };
   const askStarted = () => {

@@ -463,7 +463,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     return undefined;
   }
   /** Sends a message, with what is `quoted` in it. One that can't be sent is back in its box, but for the quote, and this says false. */
-  async function ask(text: string, own: Attached[] = [], quoted: Attached[] = [], early?: Early): Promise<boolean> {
+  async function ask(text: string, own: Attached[] = [], quoted: Attached[] = [], early: Early | undefined): Promise<boolean> {
     const box = fresh ? "new" : open!;
     const again = sentFrom(box);
     const { id, chat } = again ?? { id: newId(), chat: early?.chat ?? (fresh ? newId() : open!) };
@@ -494,7 +494,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       if (refusedAs(e) === "went-on") {
         // What is there under this name stays, and this is a message of its own.
         note(id);
-        return ask(text, own, quoted);
+        return ask(text, own, quoted, undefined);
       }
       if (refusedAs(e) === "gone") {
         // Deleted somewhere else since: the words are kept for a new conversation.
@@ -544,10 +544,17 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     void run(chat, messages, newId(), turn, made);
     return true;
   }
+  const askingKey = useRef(false);
+  /** Asks for an answer by a button, with what `beforehand` gives while no AI key is there. Where the person says no, nothing is asked, and a second press meanwhile does nothing. */
+  const withKey = async (then: (early: Early | undefined) => unknown) => {
+    if (!needsKey) return then(undefined);
+    if (askingKey.current) return;
+    askingKey.current = true;
+    const early = await beforehand().finally(() => (askingKey.current = false));
+    if (early) return then(early);
+  };
   /** The last answer again, in its place; or one where a page closed before there was any. */
-  const retry = async () => {
-    const early = needsKey ? await beforehand() : undefined;
-    if (needsKey && !early) return;
+  const retry = async (early: Early | undefined) => {
     const turn = early?.turn ?? asking(open!);
     const was = JSON.stringify(shown!.messages.at(-1));
     const all = (await read(open!, head?.rev ?? 0).catch(problem))?.messages;
@@ -1000,7 +1007,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
               onLink={(link) => (link.kind !== "chat" ? void alto.openExternal(link.to).catch(problem) : loading || state.chats.some((c) => c.id === link.to) ? go(link.to) : setToasts([{ id: Date.now(), text: "That conversation was deleted." }]))}
               at={head?.at ?? Date.now()}
               canEdit={canEdit}
-              onRetry={() => void retry()}
+              onRetry={() => void withKey(retry)}
+              onGoOn={() => void withKey((early) => ask("Go on", [], [], early))}
               onReload={() => (setHeld((all) => ({ ...all, [open!]: { ...all[open!]!, rev: -1, failed: undefined } })), setAgain((n) => n + 1))}
             />
           )}
@@ -1312,7 +1320,7 @@ const ThreadWait = () => (
   </div>
 );
 
-function Thread({ chat, held, original, running, made, onProblem, onLink, at, past, canEdit, onRetry, onReload }: { /** It moved here, and what was cut can be had whole. */ original?: Original; /** It is only read: nothing is being answered in it. */ past?: boolean; chat: string; held?: Held; running?: Run; /** The app it is about. */ made?: Made; onProblem?: (e: unknown) => void; onLink?: (link: Linked) => void; at: number; canEdit: boolean; onRetry: () => void; onReload: () => void }) {
+function Thread({ chat, held, original, running, made, onProblem, onLink, at, past, canEdit, onRetry, onGoOn, onReload }: { /** It moved here, and what was cut can be had whole. */ original?: Original; /** It is only read: nothing is being answered in it. */ past?: boolean; chat: string; held?: Held; running?: Run; /** The app it is about. */ made?: Made; onProblem?: (e: unknown) => void; onLink?: (link: Linked) => void; at: number; canEdit: boolean; onRetry: () => void; onGoOn?: () => void; onReload: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   // The newest words stay in view until the person scrolls away from them.
   const foot = useFoot(box, 60);
@@ -1354,7 +1362,7 @@ function Thread({ chat, held, original, running, made, onProblem, onLink, at, pa
           {messages.map((m) => (m.from === "person" ? <Asked key={m.id} message={m} original={original?.has.has(m.id) ? original : undefined} onLink={onLink} /> : running && m.id === last?.id && m.going ? null : <Answered key={m.id} parts={m.parts} whole={original?.has.has(m.id) && !m.again ? () => original.of(m.id) : undefined} model={m.model} onAgain={canEdit && !running && m.id === last?.id && !m.going && !m.stop ? onRetry : undefined}>{m.id === changed && <App made={made!} rev={held.rev} onProblem={onProblem!} />}</Answered>))}
           {running && <Answered parts={running.now.parts} doing={running.now.doing} live />}
           {going && !quiet && <li><ShimmerText>{going === DEVICE ? "Answering in another window" : "Answering on another device"}</ShimmerText></li>}
-          {!running && last?.from === "assistant" && last.stop && <li><Why stop={last.stop} onRetry={canEdit ? onRetry : undefined} /></li>}
+          {!running && last?.from === "assistant" && last.stop && <li><Why stop={last.stop} onRetry={canEdit ? onRetry : undefined} onGoOn={canEdit ? onGoOn : undefined} /></li>}
           {quiet && <li><Why stop={{ code: "closed", message: "Chat closed before this was answered." }} onRetry={canEdit ? onRetry : undefined} /></li>}
         </ol>}
       </SkeletonReveal>
@@ -1541,9 +1549,10 @@ function Answered({ parts, whole, doing, model, live, onAgain, children }: { /**
 }
 
 /** Why there is no answer, or not the whole of one, and what to do about it. */
-function Why({ stop, onRetry }: { stop: Stop; onRetry?: () => void }) {
+function Why({ stop, onRetry, onGoOn }: { stop: Stop; onRetry?: () => void; onGoOn?: () => void }) {
   const again = onRetry && { label: "Try again", run: onRetry };
   if (stop.code === "stopped") return <Notice title="Stopped" action={again} />;
+  if (stop.code === "cut") return <Notice title={stop.message} action={[...(onGoOn ? [{ label: "Go on", run: onGoOn }] : []), ...(again ? [again] : [])]} />;
   const has = /refused|gateway/i.test(stop.message);
   if (stop.code === "not-configured")
     return (

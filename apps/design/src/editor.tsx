@@ -130,6 +130,16 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     if (id && inspectSelection) inspect(true);
     else if (!id || narrow) showRight(false);
   }
+  /** Picks what is pressed on the canvas. Answers with how to put the selection and the panels back. */
+  function press(id?: string, multi?: boolean) {
+    pick(id, !narrow, multi);
+    return () => {
+      picked.current = ids[0];
+      select(ids);
+      showRight(right);
+      showLayers(layersOpen);
+    };
+  }
   function reveal(id: string, multi = false) {
     const owner = !multi && doc.boards.find((b) => b.id === id || layers(b.children).some((c) => c.id === id));
     if (owner && owner.id !== current?.board.id) center({ id: owner.id });
@@ -141,29 +151,29 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     const ordered = siblings.filter((n) => ids.includes(n.id));
     const box = make("box", "Group", { style: { display: "flex", flexDirection: parent.style.flexDirection ?? "row", gap: parent.style.gap ?? 0 } });
     const start: Op = { type: "insert", node: box, parent: parent.id, index: siblings.indexOf(ordered[0]!) };
-    if (await edit([start, ...ordered.map((n) => ({ type: "move" as const, id: n.id, parent: box.id }))])) pick(box.id, true);
+    await editTo([start, ...ordered.map((n) => ({ type: "move" as const, id: n.id, parent: box.id }))], [box.id]);
   }
   async function ungroup() {
     if (!current?.parent || current.node.kind !== "box" || !current.node.children.length || lock) return;
     const { parent, index, node } = current;
     const ops: Op[] = node.children.map((n, i) => ({ type: "move", id: n.id, parent: parent.id, index: index + i }));
-    await editTo([...ops, { type: "remove", id: node.id }], node.children[0]!.id);
+    await editTo([...ops, { type: "remove", id: node.id }], [node.children[0]!.id]);
   }
-  /** Selects `id`, which `ops` leaves, while the edit is pending. If the edit can't be done here, the selection stays. */
-  async function editTo(ops: Op[], id: string) {
+  /** Selects `to`, which `ops` leaves, while the edit is pending. If the edit can't be done here, the selection stays. */
+  async function editTo(ops: Op[], to: string[], look = true) {
     const saved = edit(ops);
     try {
       apply(doc, ops);
     } catch {
       return;
     }
-    picked.current = id;
-    select([id]);
+    picked.current = to[0];
+    select(to);
     const done = await saved;
-    if (picked.current !== id) return;
+    if (picked.current !== to[0]) return;
     if (!done) select(ids);
     // Open already, it may have been closed since.
-    else if (!right) pick(id, true);
+    else if (!right && look) inspect(true);
   }
   async function png() {
     const node = selected ?? board;
@@ -194,18 +204,14 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     return true;
   }
   const create = (s: typeof sizes[number]) => void add([artboard(doc, s.name, s.width, s.height)], null);
-  async function copy() {
+  function copy() {
     if (!selected || lock || !current) return;
     const ops = duplicate(doc, current.siblings.map((n) => n.id).filter((id) => ids.includes(id)));
-    if (await edit(ops)) {
-      const duplicated = ops.map((op) => op.node.id);
-      if (!selected.frame) duplicated.reverse();
-      if (ops[0]!.node.frame) center({ id: duplicated[0]! });
-      picked.current = duplicated[0];
-      select(duplicated);
-      if (!narrow) inspect(true);
-      else showRight(false);
-    }
+    const duplicated = ops.map((op) => op.node.id);
+    if (!selected.frame) duplicated.reverse();
+    void editTo(ops, duplicated, !narrow);
+    if (selected.frame) center({ id: duplicated[0]! });
+    if (narrow) showRight(false);
   }
   const askRemove = () => selected && !lock && remove({ ids, revision: state.revision });
   const chooseImage = (target?: Layer) => open({ kind: "image", target });
@@ -293,7 +299,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
         void (event.shiftKey ? ungroup() : group());
       } else if (mod && k === "d" && selected) {
         event.preventDefault();
-        void copy();
+        copy();
       } else if (selected && (k === "delete" || k === "backspace")) {
         event.preventDefault();
         askRemove();
@@ -326,7 +332,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
         <CreateTiles label="New artboard" tiles={sizes.map((s) => ({ label: s.name, icon: s.icon, color: s.color, sketch: s.sketch, onClick: () => create(s) }))} />
         <button type="button" className="muted-btn" onClick={() => open({ kind: "jsx" })}>Insert JSX</button>
       </>}
-    </div> : <Canvas {...{ state, views, people, selected, edit, focus }} canEdit={canEdit} extra={ids.slice(1)} hand={hand || space} left={leftRoom} right={rightRoom} select={(id, multi) => pick(id, !narrow, multi)} inspect={() => inspect(true)} />}
+    </div> : <Canvas {...{ state, views, people, selected, edit, focus }} canEdit={canEdit} extra={ids.slice(1)} hand={hand || space} left={leftRoom} right={rightRoom} select={press} inspect={() => inspect(true)} />}
     <FileBar open={{ file: worker.id, people, canEdit, run, items: () => <Item icon={Download01Icon} onSelect={backup}>Download design</Item> }}
       left={<>
         {canEdit && (board || undo || redo) && <div className="pill design-history">
@@ -360,7 +366,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     {properties && selected && <Inspector node={selected} doc={doc} edit={edit} editTo={editTo} select={reveal}
       selected={chosen} canEdit={canEdit} lock={lock} width={rightRoom ? rightRoom - 16 : 296} size={setRight}
       group={() => void group()} ungroup={() => void ungroup()} picture={() => chooseImage(selected)}
-      savePng={() => void run(png)} code={() => open({ kind: "code" })} close={() => inspect(false)} duplicate={() => void copy()} remove={askRemove} library={library} />}
+      savePng={() => void run(png)} code={() => open({ kind: "code" })} close={() => inspect(false)} duplicate={copy} remove={askRemove} library={library} />}
     {canEdit && modal?.kind === "library" && <Library start={modal.section} doc={doc} node={selected} edit={edit} close={close} />}
     {canEdit && modal?.kind === "import-pages" && <Dialog open onOpenChange={(v) => !v && close()} title="Import pages" about="Add a downloaded Design JSON file. Each page is added separately. Existing pages stay in place.">
       <FileInput label="Design JSON" accept={["application/json"]} value={[]} onChange={([file]) => {

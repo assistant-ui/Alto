@@ -2,7 +2,7 @@ import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo,
 import { TabName } from "./components/file-name";
 import { TabSelection, useTabSlide } from "./components/tabs";
 import { useReorder } from "./shell/use-reorder";
-import { NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router";
+import { createPath, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router";
 import { AppIcon } from "./components/app-icon";
 import { Icon } from "./components/icon";
 import { IconButton } from "./components/button";
@@ -196,11 +196,12 @@ export function Layout() {
   useEffect(() => {
     const beside = side ?? draftBeside;
     if ((new URLSearchParams(location.search).get("side") ?? undefined) === beside) return;
-    // Already on the way elsewhere (Close all): this would lead back.
-    if (activeAppId(window.location.pathname) !== active) return;
+    // Already on the way elsewhere (Close all, the app's next page): this would lead back. It runs again there.
+    const now = window.location;
+    if (now.pathname + now.search + now.hash !== location.pathname + location.search + location.hash) return;
     // The app's own params stay as they were.
     navigate({ pathname: location.pathname, search: withParam(location.search, "side", beside), hash: location.hash }, { replace: true });
-  }, [side, draftBeside, active, location.pathname, location.search, location.hash, navigate]);
+  }, [side, draftBeside, location, navigate]);
   // An app opened another file (alto.newLiveFile(), alto.files.openInApp(), a
   // page's new window): beside it on a wide screen, else in its place, where
   // back returns to the app that asked.
@@ -381,9 +382,12 @@ export function Layout() {
   const main = useRef<HTMLElement>(null);
   useLeftHome(main);
   const front = active ?? page ?? location.pathname;
-  // Going to what is in front already counts too (a pick in Search); the URL put right in its place doesn't.
-  const went = useRef(location.key);
-  if (navigationType !== "REPLACE") went.current = location.key;
+  // Going to what is in front already counts too (a pick in Search), which puts the same address in its own place (openAt);
+  // the URL put right in its place doesn't.
+  const went = useRef(location);
+  const was = useRef(location);
+  if (navigationType !== "REPLACE" || (was.current !== location && createPath(was.current) === createPath(location))) went.current = location;
+  was.current = location;
   useLayoutEffect(() => {
     if (staying.current) staying.current = false;
     else setAllTabs(false);

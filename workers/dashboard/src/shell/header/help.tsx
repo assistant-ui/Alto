@@ -7,6 +7,7 @@ import { DOCS } from "../../name";
 import { IconButton } from "../../components/button";
 import { LazyPart } from "../../components/error-boundary";
 import { useTipsLeft } from "../home/tips";
+import { goAsLink } from "../tabs/navigation/history";
 import { headerBar } from "../../components/looks";
 
 /** Its code and the kit's, which come as the menu that has it opens: Safari lets it play only right after the press. */
@@ -31,8 +32,8 @@ export function useHelp({ tips = true }: { tips?: boolean } = {}) {
   const [video, setVideo] = useState(false);
   const close = () => setVideo(false);
   const actions: HelpRow[] = [
-    { icon: SmartPhone01Icon, label: "Set up your phone", onClick: () => void navigate(`${DOCS}/devices`) },
-    { icon: BookOpen01Icon, label: "Docs", onClick: () => void navigate(DOCS) },
+    { icon: SmartPhone01Icon, label: "Set up your phone", onClick: () => goAsLink(`${DOCS}/devices`, navigate) },
+    { icon: BookOpen01Icon, label: "Docs", onClick: () => goAsLink(DOCS, navigate) },
     { icon: PlayCircleIcon, label: "Video", onClick: () => setVideo(true) },
     ...(view.tips || !tips ? [] : [{ icon: BulbIcon, label: "Tips", onClick: () => setHomeView({ tips: true }) }]),
   ];

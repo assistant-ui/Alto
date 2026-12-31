@@ -296,6 +296,11 @@ export function Start() {
     return (
       <div className="alone" role={failed && "alert"}>
         <p>{failed}</p>
+        {failed && (
+          <button type="button" className="outline-btn" onClick={() => void reload()}>
+            Try again
+          </button>
+        )}
       </div>
     );
 

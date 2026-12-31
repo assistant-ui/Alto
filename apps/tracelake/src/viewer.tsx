@@ -12,6 +12,7 @@ import { Boundary } from "alto-ui/boundary";
 import { type LiveWorker } from "@alto-os/sdk";
 import { Button, confirm } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { useEffect, useState } from "react";
 import { rawText, sessionFiles } from "../shared/read";
 import type { Part, Session } from "../backend/src/store";
@@ -118,7 +119,7 @@ export function SessionPage({ worker, session, onDeleted }: { worker: LiveWorker
         {session.cwd && <p className="truncate font-mono text-meta text-muted-foreground">{session.cwd}</p>}
         {redacted && <p className="text-meta text-muted-foreground">You're a viewer of this file: secrets and personal details it finds are hidden, shown as [secret:…].</p>}
       </div>
-      {problem && <p role="alert" className="py-5 text-center text-destructive">{problem}</p>}
+      {problem && <ErrorLine className="py-5 text-center">{problem}</ErrorLine>}
       {!shown ? (
         !problem && <p className="py-10 text-center text-muted-foreground">Reading the session…</p>
       ) : (

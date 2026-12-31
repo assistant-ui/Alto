@@ -7,7 +7,7 @@ import { BOOLEANS, Usage, flag, has, parseArgs, refuseUnknownFlags, usageIn, typ
 import { textFromStdin } from "./stdin-text.ts";
 import { SignedOut, auth, bearer, hostOf, isLoopback, loginCommand, saveToken, signIn, signIns, signInAt, userName } from "./auth.ts";
 import { NONE, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, severalAttached, type Attached } from "./boards.ts";
-import { BoardClient, Refused, agentAt, agentSays, refusedByCaller } from "./client.ts";
+import { BoardClient, Refused, agentAt, agentSays, refusedByCaller, type TaskRead } from "./client.ts";
 import { boards, configDir, dropSessionState, forgetPositions, position, readJson, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
 import { register, registerWith, runHook } from "./hooks.ts";
 import { stepForRun } from "./runs.ts";
@@ -1925,7 +1925,7 @@ const PART_BYTES = 400_000;
  * adds what was added since, and makes nothing twice. `moved`: told the task's key there once it is there.
  */
 async function moveTask(io: Out, args: Args, from: Attached, key: string, to: Attached, moved?: (there: string) => void): Promise<number> {
-  let read: { task: Task; log: LogEntry[] };
+  let read: TaskRead;
   try {
     read = await from.client.task(key);
   } catch (e) {
@@ -1938,7 +1938,7 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
     }
     throw e;
   }
-  const { task, log } = read;
+  const { task } = read;
   const [doc, toDoc] = await Promise.all([from.client.document(), to.client.document()]);
   const name = toDoc.board?.name ?? to.prefix;
   const team = shared(toDoc);
@@ -1971,7 +1971,7 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
   const { messages, reads } = await from.client.conversation(key);
   const open = task.steps.filter((s) => s.state !== "closed");
   const settled = await settledSteps(open);
-  const path = task.project && doc.projects.some((p) => p.id === task.project) ? projectPath(doc, task.project).split("/") : [];
+  const pathOf = (doc: DocumentResponse, task: Task) => (task.project && doc.projects.some((p) => p.id === task.project) ? projectPath(doc, task.project).split("/") : []);
   const keep: string[] = [];
   let copied = 0;
   // What the other board has taken: the messages by id, the log up to its last seq (`task.depart` `accepted`).
@@ -1980,7 +1980,9 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
    * Carries the task there: log entries and messages in order, in parts within PART_BYTES and PART_FILES (a message's
    * files are copied just before its part goes; each part's files are taken with it), the last part with the task.
    */
-  const carry = async (task: Task, log: LogEntry[], messages: Message[], reads: Record<string, string>) => {
+  const carry = async (doc: DocumentResponse, { task, log, category }: TaskRead, messages: Message[], reads: Record<string, string>) => {
+    // Where it is here, by name (`category` too): each board has its own ids for projects and categories.
+    const path = pathOf(doc, task);
     type Part = { log: LogEntry[]; messages: Message[] };
     const parts: Part[] = [{ log: [], messages: [] }];
     const sizes = [0];
@@ -2019,19 +2021,21 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
       task,
       ...(Object.keys(reads).length && { reads }),
       ...(path.length && { project: path }),
+      ...(category && { category }),
       ...(settled.size && { settled: [...settled].map(([step, why]) => ({ step, why: why.slice(0, 1000) })) }),
     });
     for (const m of messages) sent.messages.add(m.id);
     for (const e of log) sent.log = Math.max(sent.log, e.seq);
     return value;
   };
-  let arrived = await carry(task, log, messages, reads);
+  let arrived = await carry(doc, read, messages, reads);
   // The board answers a move it took before (a retry) with that task: one from another board that had this key once
   // (a prefix detached and taken again) is not this one, and departing would lose this one.
   if (arrived.createdAt !== task.createdAt) throw new Usage(`${to.prefix} took a task moved from another ${key} before (${arrived.key}, "${arrived.title.slice(0, 80)}"), and answers that one for this key: ${key} isn't moved, and is still here, whole.`);
   // It departs on what the other board took. What was added here meanwhile (a message posted during the move) keeps it
   // here (`changed`): that goes there too (task.arrive again adds what's new), and it departs again.
   let latest = task;
+  let latestDoc = doc;
   let gone: { kept?: number };
   for (let tries = 0; ; tries++) {
     try {
@@ -2042,15 +2046,17 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
       const again = await from.client.task(key);
       const talk = await from.client.conversation(key);
       latest = again.task;
+      latestDoc = await from.client.document();
       arrived = await carry(
-        again.task,
-        again.log.filter((x) => x.seq > sent.log),
+        latestDoc,
+        { ...again, log: again.log.filter((x) => x.seq > sent.log) },
         talk.messages.filter((m) => !sent.messages.has(m.id)),
         talk.reads,
       );
     }
   }
   const left = open.filter((s) => settled.has(s.id)).map((s) => `step ${task.steps.indexOf(s) + 1} arrived closed: ${settled.get(s.id)!}`);
+  const path = pathOf(latestDoc, latest);
   moved?.(arrived.key);
   print(io, args, { ok: true, from: key, to: arrived.key, board: to.prefix, steps: latest.steps.length, messages: sent.messages.size, files: copied, ...(gone.kept && { kept: gone.kept }), ...(path.length && { project: path.join("/") }), ...(left.length && { settled: left }) }, () =>
     [

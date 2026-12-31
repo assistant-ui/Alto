@@ -1,4 +1,4 @@
-import { decimalSignOf } from "../../shared/decimal-sign";
+import { decimalSignsOf } from "../../shared/decimal-sign";
 import { separatorOf } from "../../shared/separator";
 import { parseNumber } from "../shared/sheet";
 
@@ -118,11 +118,10 @@ export function inputsOf(csv: string): { rows: string[][]; commas?: string } {
   if (!semicolons || !(semicolons.like === 1 || (semicolons.like > 0.5 && separatorOf(csv.trimStart()) === ";"))) return { rows: parseRows(csv, ",").map((row) => row.map(asInput)) };
   const { rows } = semicolons;
   const point = (field: string) => isNumber(asInput(field)) || undefined;
-  const signs = Array.from({ length: rows.reduce((most, row) => Math.max(most, row.length), 0) }, (_, i) => decimalSignOf(rows.map((row) => row[i] ?? ""), point, fromCommas));
-  const settled = ([",", "both", "."] as const).find((sign) => signs.includes(sign));
+  const signs = decimalSignsOf(rows, point, fromCommas);
   let commas: string | undefined;
   const inputOf = (field: string, column: number) => {
-    const sign = signs[column] ?? settled;
+    const sign = signs[column];
     const turned = fromCommas(field);
     if (sign === "," && turned !== undefined) {
       if (field.includes(",") && !point(field)) commas ??= field;

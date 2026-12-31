@@ -148,6 +148,7 @@ written under it.
 | let people try an app, and read its code | `Sandbox` from `alto-ui/kit/sandbox`, with the app's `icon` and its `files`. Code that isn't trusted runs in an iframe with a `sandbox` of its own |
 | show how long each step of a run took | `TraceWaterfall` with a span for each step |
 | say something that stays true, in the page | `Notice`, its `tone` `info`, `good`, `warning` or `problem`. One at a time where you can. For text a file refused, `Unsaved` (`alto-ui/unsaved`) |
+| say that what somebody just did failed, in one line beside it | `ErrorLine` (`alto-ui/kit/error-line`), which screen readers say. Never a red `p` of your own |
 | show a list whose newest is at its foot (a chat, a log, words that stream in) | `useFoot` (`alto-ui/use-foot`): it goes along with what comes until the person goes up, and again once they are back down |
 | draw what other people wrote (a file, a README, a row of theirs) | `Boundary` (`alto-ui/boundary`) round each, with what converts it inside, too: one that can't be drawn says so in its place, and the page stays. Without one, React takes the whole page away. It catches only what is thrown while drawing: things read together each need a catch of their own. Code and names from others go through `showMarks` (`alto-ui/hidden-marks`) |
 | take a title, a name, a tag or a search: what is one line | `oneLine` (`alto-ui/one-line`) over what is typed, pasted or read from a file, and `isOneLine` where a value is checked; a paste brings U+2028 and U+2029, which end a line too |

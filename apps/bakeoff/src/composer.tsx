@@ -2,6 +2,7 @@
 // setup commands, tests and examples, plus the per-file draft kept across tab sleep (alto-ui/own-kept).
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, SEGMENT, SEGMENT_ON, SEGMENTS, cn } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { commitFirst } from "alto-ui/keys";
 import { keys } from "alto-ui/kit/tip";
 import { ownKept, type Own } from "alto-ui/own-kept";
@@ -253,7 +254,7 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
           </button>
         </div>
       </div>
-      {problem && <p role="alert" className="px-1 text-meta text-destructive">{problem}</p>}
+      {problem && <ErrorLine className="px-1 text-meta">{problem}</ErrorLine>}
       {gone && <p className="px-1 text-meta text-muted-foreground">{`No runner runs ${AGENTS[agent] ?? agent} now: pick an agent.`}</p>}
       {!prompt && job === "build" && (
         <ul aria-label="Tests" className="flex flex-wrap gap-2">

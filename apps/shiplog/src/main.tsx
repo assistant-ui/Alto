@@ -8,6 +8,7 @@ import { AppName } from "alto-ui/app-name";
 import { Button, Select } from "alto-ui";
 import { ago } from "alto-ui/ago";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { byDay, fromGithub, people, shown, type Commit, type GithubCommit, type Order } from "../shared/commits";
@@ -110,7 +111,7 @@ function App() {
       <main className="mx-auto max-w-3xl px-gutter">
         {problem && (
           <div className="flex items-center gap-2 py-3">
-            <p role="alert" className="flex-1 text-meta text-destructive">{problem}</p>
+            <ErrorLine className="flex-1 text-meta">{problem}</ErrorLine>
             <Button variant="ghost" size="sm" onClick={run}>
               Try again
             </Button>

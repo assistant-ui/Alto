@@ -1,5 +1,6 @@
 // Imported by an app where people write down a long page: the line they write in stays in sight when the page gets lower.
 // On a phone the shell ends the page above the keyboard, and the browser doesn't scroll what is in it after that.
+import { caretBox } from "./caret-box";
 import { atCaret } from "./own-undo";
 
 /** How far down the page the caret's line ends, or the one-line field it is in. */
@@ -13,24 +14,7 @@ function caretFoot(el: Element | null): number | undefined {
     });
     return foot;
   }
-  const { focusNode: node, focusOffset: at } = getSelection()!;
-  if (!node || !(el as HTMLElement | null)?.isContentEditable) return;
-  const caret = document.createRange();
-  caret.setStart(node, at);
-  const drawn = caret.getBoundingClientRect();
-  if (drawn.height) return drawn.bottom;
-  const lineOf = (on: Element) => parseFloat(getComputedStyle(on).lineHeight) || 24;
-  // A blank line within a text, which not every browser has a box for: it is the one under the line break before it.
-  if (node instanceof Text && at) {
-    caret.setStart(node, at - 1);
-    const before = caret.getBoundingClientRect();
-    if (before.height) return before.bottom + lineOf(node.parentElement!);
-  }
-  // On an empty line the caret has no box of its own: the line has, and Docs' last one goes on to the page's foot.
-  for (const on of [node.childNodes[at], node, node.parentElement]) {
-    if (!(on instanceof Element) || !on.getBoundingClientRect().height) continue;
-    return on.getBoundingClientRect().top + parseFloat(getComputedStyle(on).paddingTop) + lineOf(on);
-  }
+  if (el instanceof HTMLElement && el.isContentEditable) return caretBox(el)?.bottom;
 }
 
 let high = innerHeight;

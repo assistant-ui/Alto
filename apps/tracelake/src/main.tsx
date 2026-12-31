@@ -23,6 +23,7 @@ import type { Session } from "../backend/src/store";
 import { SessionPage } from "./viewer";
 import { ago } from "alto-ui/ago";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { Waiting } from "alto-ui/live";
 import { agentName, count, projectOf, size, tokens } from "../shared/words";
 
@@ -88,7 +89,7 @@ function MakeRoom({ room, used, onMost, onGrant }: { room: Room; used: number; o
       <button type="button" className="rounded-control border px-2 py-0.5 text-meta hover:bg-foreground/[0.05]" onClick={ask}>
         {`Make room: ${size(want)}`}
       </button>
-      {problem && <span role="alert" className="text-destructive">{problem}</span>}
+      {problem && <ErrorLine>{problem}</ErrorLine>}
     </>
   );
 }
@@ -110,7 +111,7 @@ function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
   const full = room ? Math.max(state.stored / room.bytes, state.blobs / room.blobs) : 0;
   return (
     <div className="mx-auto max-w-5xl">
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 py-4 text-meta text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-4 text-meta text-muted-foreground">
         <span>{count(sessions.length, "session")}</span>
         {room ? (
           <>
@@ -123,7 +124,7 @@ function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
         ) : (
           <span>{`${size(state.stored)} stored, ${count(state.blobs, "file")}`}</span>
         )}
-      </p>
+      </div>
       <table className="w-full table-fixed border-t text-left">
         <thead className="text-meta text-muted-foreground">
           <tr className="border-b">

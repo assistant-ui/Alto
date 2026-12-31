@@ -5,13 +5,13 @@ import "./table.css";
 import { ArrowDown01Icon, ArrowUp01Icon } from "@hugeicons/core-free-icons";
 import { Icon, IconButton } from "alto-ui/kit";
 import { CopyButton } from "alto-ui/kit/copy-button";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { extensionOf } from "alto-ui/file-kinds";
 import { encodingOf, wordsOf } from "alto-ui/file-text";
-import { decimalSignOf } from "../../../shared/decimal-sign";
+import { decimalSignOf, decimalSignsOf } from "../../../shared/decimal-sign";
 import { separatorOf } from "../../../shared/separator";
-import { NotUtf8, Tools, useWhole, type ViewerProps } from "../viewer";
+import { NotUtf8, Tools, useKeys, useWhole, type ViewerProps } from "../viewer";
 
 const ROW = 32;
 const MOST = 100 * 1024 * 1024;
@@ -59,8 +59,13 @@ export function parse(text: string, by: string): string[][] {
 const numberOf = (cell: string) => (/^\s*[-+]?[$€£]?[\d,]*\.?\d+(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£,%\s]/g, "")) : undefined);
 /** The same where the comma is the decimal point, as in 1.234,56. */
 const commaNumberOf = (cell: string) => (/^\s*[-+]?[$€£]?(\d*|[1-9]\d{0,2}(\.\d{3})+)(,\d+)?(?<=\d)(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£.%\s]/g, "").replace(",", ".")) : undefined);
-/** How a column's numbers read. Where they could be either, as 1,500, its commas are decimal points only if `settled` says so. */
-const readerOf = (cells: string[], settled = false) => ((decimalSignOf(cells, numberOf, commaNumberOf) ?? (settled && ",")) === "," ? commaNumberOf : numberOf);
+/** In a column with both signs, 4,50 and 1.500 are words: neither sign is the one. */
+const eitherNumberOf = (cell: string) => {
+  const comma = commaNumberOf(cell);
+  return comma === undefined || comma === numberOf(cell) ? numberOf(cell) : undefined;
+};
+/** How a column's numbers read, by its decimal sign. Without one, only a column of decimal commas has them. */
+const readerOf = (cells: string[], sign = decimalSignOf(cells, numberOf, commaNumberOf) === "," ? "," : ".") => (sign === "," ? commaNumberOf : sign === "both" ? eitherNumberOf : numberOf);
 /** Every cell under a name, in the rows' order. */
 const columnOf = (rows: string[][], i: number) => rows.map((r) => r[i] ?? "");
 const words = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -82,8 +87,8 @@ export default function Table(props: ViewerProps) {
   const tsv = extensionOf(name) === "tsv";
   const [rows, setRows] = useState<string[][]>();
   const [clean, setClean] = useState(true);
-  /** One column of a file parted by semicolons settles for all of them that its commas are decimal points. */
-  const [settled, setSettled] = useState(false);
+  /** The columns' decimal signs in a file parted by semicolons. */
+  const [signs, setSigns] = useState<ReturnType<typeof decimalSignsOf>>([]);
   const [sort, setSort] = useState<{ column: number; down: boolean }>();
   const [picked, setPicked] = useState<{ row: string[]; column: number }>();
   const scroller = useRef<HTMLDivElement>(null);
@@ -101,7 +106,7 @@ export default function Table(props: ViewerProps) {
       const by = tsv ? "\t" : separatorOf(text);
       const all = parse(text, by);
       if (!all.length) return tell.current.onFail("This table is empty.");
-      setSettled(by === ";" && all[0]!.some((_, i) => readerOf(columnOf(all.slice(1), i)) === commaNumberOf));
+      setSigns(by === ";" ? decimalSignsOf(all, numberOf, commaNumberOf) : []);
       setRows(all);
       setClean(clean);
       tell.current.onReady();
@@ -135,40 +140,53 @@ export default function Table(props: ViewerProps) {
       }
     return Array.from({ length: wide + late.length }, (_, i) => {
       const cells = late[i - wide] ?? columnOf(sample, i);
-      const read = readerOf(cells, settled);
+      const read = readerOf(cells, signs[i]);
       const letters = Math.max(lettersOf(rows[0]![i] ?? "") + 3, ...cells.map(lettersOf));
       return { name: rows[0]![i] ?? "", width: Math.min(320, Math.max(72, Math.round(letters * 7.2) + 24)), number: cells.some(Boolean) && cells.every((c) => !c || read(c) !== undefined) };
     });
-  }, [rows, settled]);
+  }, [rows, signs]);
   const body = useMemo(() => {
     const all = rows?.slice(1) ?? [];
     if (!sort) return all;
-    const read = readerOf(columnOf(all, sort.column), settled);
+    const read = readerOf(columnOf(all, sort.column), signs[sort.column]);
     return all.sort((a, b) => order(a[sort.column] ?? "", b[sort.column] ?? "", sort.down, read));
-  }, [rows, settled, sort]);
+  }, [rows, signs, sort]);
 
   const from = Math.max(0, Math.floor(view.top / ROW) - 10);
   const to = Math.min(body.length, Math.ceil((view.top + view.height) / ROW) + 10);
   const grid = { gridTemplateColumns: columns.map((c) => `${c.width}px`).join(" ") };
   const value = picked && (picked.row[picked.column] ?? "");
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !body.length) return;
-    if (e.key === "Escape" && picked) return e.preventDefault(), setPicked(undefined);
+  /** Puts the chosen cell away. What was pressed for it may go with it, so the table takes the focus. */
+  const close = () => {
+    setPicked(undefined);
+    scroller.current!.focus({ preventScroll: true });
+  };
+  useKeys((e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !body.length) return;
+    if (e.key === "Escape" && picked) return close(), true;
+    // The chosen cell's text scrolls by them where it is cut short.
+    if ((e.target as Element).matches(".cell > p[tabindex='0']")) return;
     const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
     // With no cell chosen the arrows scroll.
-    if (picked ? !step : e.key !== "Enter") return;
-    e.preventDefault();
+    if (picked ? !step : e.key !== "Enter" || e.target !== scroller.current) return;
     const [down, right] = step ?? [0, 0];
-    const at = picked ? body.indexOf(picked.row, from) : -1;
-    // From the first row in sight, where none is chosen or the table was scrolled away from it.
-    const row = at < 0 || at >= to ? Math.ceil(view.top / ROW) : at + down!;
+    // Asked of the table itself: a key held down comes before the last one's scroll is in `view`.
+    const { scrollTop: top, clientHeight: height } = scroller.current!;
+    const at = picked ? body.indexOf(picked.row, Math.max(0, Math.floor(top / ROW))) : -1;
+    // From the first row in sight, where none is chosen or the table was scrolled away from it. The names cover a row's height.
+    const row = at < 0 || (at + 1) * ROW >= top + height ? Math.ceil(top / ROW) : at + down!;
     const last = (n: number, count: number) => Math.min(count - 1, Math.max(0, n));
-    flushSync(() => setPicked({ row: body[last(row, body.length)]!, column: last((picked?.column ?? 0) + right!, columns.length) }));
+    flushSync(() => {
+      setView({ top, height });
+      setPicked({ row: body[last(row, body.length)]!, column: last((picked?.column ?? 0) + right!, columns.length) });
+    });
     scroller.current!.querySelector("[data-picked]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  };
+    scroller.current!.focus({ preventScroll: true });
+    return true;
+  });
   return (
     <div className="table">
-      <div ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length} aria-keyshortcuts="Enter" onKeyDown={onKeyDown}>
+      <div ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length} aria-keyshortcuts="Enter">
         <div className="table-head" role="row" style={grid}>
           {columns.map((c, i) => {
             const on = sort?.column === i ? sort : undefined;
@@ -195,10 +213,11 @@ export default function Table(props: ViewerProps) {
         </div>
       </div>
       {value ? (
-        <div className="cell card">
-          <p>{value}</p>
+        // The tip of the button in focus keeps the first Escape from useKeys.
+        <div className="cell card" onKeyDown={(e) => e.key === "Escape" && close()}>
+          <p ref={(p) => void (p && (p.tabIndex = p.scrollHeight > p.clientHeight ? 0 : -1))}>{value}</p>
           <CopyButton text={value} />
-          <IconButton icon="close" label="Close" onClick={() => setPicked(undefined)} />
+          <IconButton icon="close" label="Close" onClick={close} />
         </div>
       ) : (
         rows && (

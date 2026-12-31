@@ -11,8 +11,9 @@ import { Button, cn, confirm } from "alto-ui";
 import { leftOf } from "alto-ui/as-seen";
 import { copyText } from "alto-ui/clipboard";
 import { errorText, refusedAs } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { radioKeys } from "alto-ui/keys";
-import { Offline, useCanWrite, Waiting } from "alto-ui/live";
+import { useCanWrite, Waiting } from "alto-ui/live";
 import { useMoveIn, useMoveSend } from "alto-ui/move-in";
 import { MoveNotes } from "alto-ui/move-notes";
 import { useOnce } from "alto-ui/once";
@@ -72,8 +73,7 @@ function LiveDump({ worker, moveIn = [] }: { worker: LiveWorker; moveIn?: string
   if (!state) return <Waiting connection={connection} worker={worker} loading="Loading the dump…" failed="The dump didn't load." />;
   return (
     <>
-      <Offline connection={connection} unsaved={canEdit} className="mx-auto mt-3 max-w-2xl px-gutter" />
-      <MoveNotes moved={{ ...moved, toast }} />
+      <MoveNotes moved={{ ...moved, toast }} connection={connection} canEdit={canEdit} />
       <Dump file={worker.id} state={state} commands={commands} outbox={outbox} canEdit={canEdit} />
     </>
   );
@@ -297,10 +297,10 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
           </footer>
         </section>
         {stays && (
-          <p role="alert" className="px-1 pt-3 text-meta text-destructive">{stays}</p>
+          <ErrorLine className="px-1 pt-3 text-meta">{stays}</ErrorLine>
         )}
         {problem && (
-          <p role="alert" className="px-1 pt-3 text-meta text-destructive">{problem}</p>
+          <ErrorLine className="px-1 pt-3 text-meta">{problem}</ErrorLine>
         )}
       </div>
       <div className="result-side">

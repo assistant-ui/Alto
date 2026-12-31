@@ -4,6 +4,7 @@ import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { Button, confirm, ConfirmButton, PANEL, SEGMENT, SEGMENT_ON, SEGMENTS, cn } from "alto-ui";
 import { ago } from "alto-ui/ago";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { formatSize } from "alto-ui/files";
 import { AppWindow, Bot, CircleStop, Clock, Cloud, Cpu, FileCode, FlaskConical, FolderGit2, Gamepad2, Gauge, Globe, Hammer, Laptop, LoaderCircle, MessageSquare, Play as PlayIcon, Server, SquareTerminal, Trash2 } from "lucide-react";
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
@@ -122,13 +123,16 @@ function Facts({ run }: { run: Run }) {
   );
 }
 
-/** Run `id`'s document, once the page asked for it: its output, files and commits, as the runner reports them. */
-function useDetail(client: Client, id: number | undefined): Detail | undefined {
+/**
+ * Run `id`'s document, once the page asked for it: its output, files and commits, as the runner reports them. `beside`: the
+ * other run on the page, which stays whatever else was opened since.
+ */
+function useDetail(client: Client, id: number | undefined, beside: number | undefined): Detail | undefined {
   const { documents, connection } = client;
   const live = connection.status === "connected";
   useEffect(() => {
-    if (live && id !== undefined) void client.commands.open(id).catch(() => {});
-  }, [client.commands, id, live]);
+    if (live && id !== undefined) void client.commands.open(id, beside === undefined ? [] : [beside]).catch(() => {});
+  }, [client.commands, id, beside, live]);
   return useSyncExternalStore(
     (listen) => documents?.subscribe(listen) ?? (() => {}),
     () => (id === undefined ? undefined : (documents?.get(DETAIL_PROTOCOL, [String(id)]) as Detail | undefined)),
@@ -298,14 +302,14 @@ function Related({ run, runs }: { run: Run; runs: Run[] }) {
 }
 
 export function RunPage({ client, worker, run, runs, output, picked, again, canEdit, problem }: { client: Client; worker: LiveWorker; run: Run; runs: Run[]; output: boolean; picked?: Base; again: boolean; canEdit: boolean; problem?: string }) {
-  const detail = useDetail(client, run.id);
   // The base asked for in the URL, if it's one there is; else the run's default.
   const asked = picked === "empty" || runs.some((r) => r.id === picked && r.id !== run.id) ? picked : undefined;
   const fallback = defaultBase(run, runs);
   const base = asked ?? fallback;
   const baseRun = base === "empty" ? undefined : runs.find((r) => r.id === base);
+  const detail = useDetail(client, run.id, baseRun?.id);
   // The base's files, read only while the files show.
-  const baseDetail = useDetail(client, output ? undefined : baseRun?.id);
+  const baseDetail = useDetail(client, output ? undefined : baseRun?.id, run.id);
   const tabs = [
     { label: "Files", icon: FileCode, on: false, count: detail?.files.length },
     { label: "Output", icon: MessageSquare, on: true, count: undefined },
@@ -337,9 +341,9 @@ export function RunPage({ client, worker, run, runs, output, picked, again, canE
         <Related run={run} runs={runs} />
         {run.error && <p className="text-meta text-destructive">{run.error}</p>}
         {problem && (
-          <p role="alert" className="text-meta text-destructive">
+          <ErrorLine className="text-meta">
             {problem}
-          </p>
+          </ErrorLine>
         )}
       </section>
       {again && <NewRun client={client} from={run} />}

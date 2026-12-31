@@ -16,7 +16,8 @@ import { cloudTransport } from "@alto-os/sdk/statewire";
 import { Button } from "alto-ui";
 import { ago } from "alto-ui/ago";
 import { errorText } from "alto-ui/error-text";
-import { Offline, useCanWrite, Waiting } from "alto-ui/live";
+import { Toasts } from "alto-ui/kit/toasts";
+import { useCanWrite, Waiting } from "alto-ui/live";
 import { useOnce } from "alto-ui/once";
 import { ChevronLeft, RotateCcw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -123,17 +124,17 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
               <span className="max-sm:hidden">Run again</span>
             </Button>
           )}
-          {run && runs && canEdit && <Manage client={client} run={run} runs={runs} onProblem={onProblem} />}
+          {run && runs && canEdit && <Manage key={`manage ${run.id}`} client={client} run={run} runs={runs} onProblem={onProblem} />}
         </Bar>
       )}
       <main className="mx-auto max-w-6xl px-gutter pb-10">
-        {runs && <Offline connection={client.connection} unsaved={canEdit} className="my-3" />}
+        {runs && <Toasts connection={client.connection} canEdit={canEdit} />}
         {!runs ? (
           <Waiting connection={client.connection} worker={worker} loading="Loading the runs…" failed="The runs didn't load." />
         ) : place.run === undefined ? (
           <Runs client={client} runs={runs} canEdit={canEdit} />
         ) : run ? (
-          <RunPage client={client} worker={worker} run={run} runs={runs} output={!!place.output} picked={place.base} again={again && canEdit} canEdit={canEdit} problem={problem?.run === run.id ? problem.text : undefined} />
+          <RunPage key={run.id} client={client} worker={worker} run={run} runs={runs} output={!!place.output} picked={place.base} again={again && canEdit} canEdit={canEdit} problem={problem?.run === run.id ? problem.text : undefined} />
         ) : (
           <Gone key={`${turn} ${place.run}`} client={client} id={place.run} canEdit={canEdit} />
         )}

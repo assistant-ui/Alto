@@ -10,6 +10,7 @@ import { cut } from "../../../packages/protocol/src/cut";
 import { withoutBom } from "../../shared/bom";
 import { cjkReading } from "../../shared/cjk-bold";
 import { tabWidth } from "../../shared/columns";
+import { factsEnd } from "../../shared/front-matter";
 import { headingWords } from "../../shared/heading-words";
 
 interface Slide {
@@ -86,16 +87,10 @@ export function trimTrailingBlanks(text: string): string {
   return text.slice(0, end);
 }
 
-/**
- * Settings at the top, as Marp and Slidev have them: `key: value` lines, and what is under a key, between two `---`. With a
- * blank line above the second it is a slide.
- */
-const FRONT_MATTER = /^---[ \t]*\n(?=[\w-]+:)(?:(?:[\w-]+:(?!\S)|#|- |(?:[ \t]*\n)*[ \t]+\S).*\n)+---[ \t]*(?:\n|$)(?:[ \t]*\n)*/;
-
 /** Where the deck's first slide starts: after a byte order mark, and settings for Marp or the like. */
 export function startOf(deck: string): number {
-  const markdown = withoutBom(deck);
-  return deck.length - markdown.length + (FRONT_MATTER.exec(markdown)?.[0].length ?? 0);
+  const facts = factsEnd(deck);
+  return deck.length - (facts ? trimLeadingBlankLines(deck.slice(facts)) : withoutBom(deck)).length;
 }
 
 const tidy = (text: string) => trimTrailingBlanks(trimLeadingBlankLines(text));
