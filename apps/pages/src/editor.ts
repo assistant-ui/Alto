@@ -1195,6 +1195,12 @@ export class Editor {
     this.#editor.focus();
   }
 
+  /** The page has the focus again, with what was selected before a control took it: a field takes the selection as well. */
+  back() {
+    this.#root.focus({ preventScroll: true });
+    if (!this.picks.length) this.#act(() => {});
+  }
+
   // Changes
 
   get canUndo() {
