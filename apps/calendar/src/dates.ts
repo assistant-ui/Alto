@@ -63,5 +63,7 @@ export function daysOf(event: DayEvent) {
   const { start, end } = interval(event);
   const first = daysAfter(new Date(start), 0).getTime();
   const after = daysAfter(new Date(Math.max(start, end - 1)), 1).getTime();
-  return { first, after: Math.min(after, first + 48 * hour), partial: after - first > 48 * hour };
+  // Two days by the calendar: over a clock change that is more, or less, than 48 hours.
+  const most = daysAfter(new Date(first), 2).getTime();
+  return { first, after: Math.min(after, most), partial: after > most };
 }
