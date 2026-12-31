@@ -86,6 +86,8 @@ function Doc({ worker }: { worker: LiveWorker }) {
   const roomy = useWide();
   /** The list just pasted, until the next edit here, and the paragraph under it that has the caret: Undo there takes the list out. */
   const pasted = useRef<{ list: Block[]; under: EventTarget }>(undefined);
+  /** The blocks just deleted, until another edit here, each with the ones that were above it: Undo puts them back, the last one first. */
+  const deleted = useRef<{ block: Block; above: string[] }[]>([]);
   useLayoutEffect(() => (state ? keepScroll(worker.id, document.querySelector(".os-doc-page")!) : undefined), [!state, refused.times]);
   useLayoutEffect(() => {
     if (refused.block) document.querySelector(`[data-doc-block="${refused.block}"]`)?.scrollIntoView({ block: "nearest" });
@@ -191,12 +193,19 @@ function Doc({ worker }: { worker: LiveWorker }) {
     // Leave the paragraph under the caret. A concurrent edit to it should survive the paste.
     send({ ...diff(blocks, [...visible.slice(0, index), ...list, ...visible.slice(index)]), ...(!blocks.length && { from: START }) });
     pasted.current = { list, under: target };
+    deleted.current = [];
     // A long list moves the caret's paragraph out of sight.
     requestAnimationFrame(() => target.scrollIntoView({ block: "nearest" }));
   }
-  /** Undo in a block (alto-ui/own-undo) doesn't know the paste: it would take back what was typed before it. What someone else changed stays. */
-  function undoPaste(event: React.KeyboardEvent) {
-    if (shortcutKey(event) !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.target !== pasted.current?.under) return;
+  /** Undo in a block (alto-ui/own-undo) doesn't know the paste or the delete: it would take back what was typed before it. What someone else changed stays. */
+  function undo(event: React.KeyboardEvent) {
+    if (shortcutKey(event) !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+    const last = event.target instanceof HTMLInputElement ? undefined : deleted.current.pop();
+    if (last && !state!.blocks[last.block.id]) {
+      event.preventDefault();
+      return send({ put: [last.block], place: [{ id: last.block.id, after: last.above.findLast((id) => state!.blocks[id]) ?? null }] });
+    }
+    if (event.target !== pasted.current?.under) return;
     const from = pasted.current.list.filter((b) => JSON.stringify(state!.blocks[b.id]) === JSON.stringify(b));
     pasted.current = undefined;
     if (!from.length) return;
@@ -226,11 +235,17 @@ function Doc({ worker }: { worker: LiveWorker }) {
       value={visible}
       onChange={(next) => {
         pasted.current = undefined;
+        const edit = diff(blocks, next);
+        const i = blocks.findIndex((b) => b.id === edit.remove?.[0] && b.text !== "");
+        deleted.current = blocks[i] ? [...deleted.current, { block: blocks[i], above: blocks.slice(0, i).map((b) => b.id) }] : [];
         // START has the same id for everyone: two who begin an empty document at once write in one block, each from nothing.
-        send({ ...diff(blocks, next), ...(!blocks.length && { from: START }) });
+        send({ ...edit, ...(!blocks.length && { from: START }) });
       }}
       title={state.title}
-      onTitleChange={(title) => send({ title: oneLine(title), titleFrom: state.title })}
+      onTitleChange={(title) => {
+        deleted.current = [];
+        send({ title: oneLine(title), titleFrom: state.title });
+      }}
       readOnly={!canEdit}
       header={
         <DocTopBar
@@ -252,7 +267,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
     />
   );
   return (
-    <div ref={page} tabIndex={-1} className="os-root docs" onPasteCapture={fillGap} onPaste={paste} onKeyDownCapture={fillGap} onKeyDown={undoPaste}>
+    <div ref={page} tabIndex={-1} className="os-root docs" onPasteCapture={fillGap} onPaste={paste} onKeyDownCapture={fillGap} onKeyDown={undo}>
       <Toasts connection={connection} canEdit={canEdit} toasts={[]} onClose={() => {}} />
       <MovedCaret />
       {editor}
