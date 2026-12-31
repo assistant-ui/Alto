@@ -823,9 +823,7 @@ export class Editor {
     // What the editor has is what the file says, or was drawn from it and not changed since.
     const drawn = (b: Block, mine: Block | undefined) => !!mine && b.id === mine.id && (same(b, mine) || same(b, this.#from.get(mine.id)));
     if (!force && next.length === this.blocks.length && next.every((b, i) => drawn(b, this.blocks[i]))) return;
-    // As the screen has it: the browser tells of a new selection only a moment after it is made.
-    const sel = document.activeElement === this.#root ? this.#now() : undefined;
-    const carried = sel && { anchor: this.#carry(sel.anchor, next), focus: this.#carry(sel.focus, next) };
+    const carried = this.#carried(next);
     // Only words changed, each block where and what it was: those rows alone are drawn again.
     const inPlace = !force && next.length === this.blocks.length && next.every((b, i) => b.id === this.blocks[i]!.id && b.kind === this.blocks[i]!.kind && b.indent === this.blocks[i]!.indent && b.kind !== "divider");
     this.#phantom = phantom;
@@ -865,6 +863,12 @@ export class Editor {
       const [anchor, focus] = s ? [this.#pos(s.anchor), this.#pos(s.focus)] : [];
       return anchor && focus ? { anchor, focus } : this.#at;
     });
+  }
+
+  /** What is selected, in the page's `next` blocks, while the keyboard is in the words. As the screen has it: the browser tells of a new selection only a moment after it is made. */
+  #carried(next: Block[]): Sel | undefined {
+    const sel = document.activeElement === this.#root ? this.#now() : undefined;
+    return sel && { anchor: this.#carry(sel.anchor, next), focus: this.#carry(sel.focus, next) };
   }
 
   /** A place after somebody else changed the page: with the words it is in, whichever block has them now. */
@@ -1424,18 +1428,24 @@ export class Editor {
     return this.#phantom ? [] : this.blocks;
   }
 
+  /** Once no word is being composed: drawing the page breaks it off. Not for long, as its last letter stays open until the next key. */
+  async composed() {
+    for (let i = 0; i < 100 && this.#editor.isComposing(); i++) await new Promise((done) => setTimeout(done, 30));
+  }
+
   /**
    * An edit made for this person, by their assistant: drawn and handed on as a change of their own is, and theirs to
-   * undo in one step, with what it changes beside the blocks (`was`: the page before). What is selected is let go:
-   * the keyboard may be somewhere else. It is marked as the assistant's (flagged) until the person sees to it, unless
-   * they have `seen` it already.
+   * undo in one step, with what it changes beside the blocks (`was`: the page before). While they write in the page,
+   * their caret stays in its words; else what is selected is let go. It is marked as the assistant's (flagged) until the
+   * person sees to it, unless they have `seen` it already.
    */
   edit({ put, place, remove, from, filesFrom: over, ...page }: Edit, was: Page, seen = false) {
     if (!this.#editable) return;
     const [held, last] = [this.held.map((b) => b.id), this.#undo.at(-1)];
     const next = edited(this.held, { ...(put && { put }), ...(place && { place }), ...(remove && { remove }), ...(from && { from }) });
     const drawn = next.length !== this.held.length || next.some((b, i) => !same(b, this.held[i]));
-    this.#both(page, was, drawn ? () => this.#rebuild(next) : undefined, over);
+    const sel = drawn ? this.#carried(next) : undefined;
+    this.#both(page, was, drawn ? () => this.#rebuild(next, sel, SKIP_SCROLL_INTO_VIEW_TAG) : undefined, over);
     const step = this.#undo.at(-1);
     if (!step || step === last) return;
     // What the person types next is a step of theirs.
