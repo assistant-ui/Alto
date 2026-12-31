@@ -8,8 +8,8 @@
 //   Events  changed   a file written, renamed or removed, from the page or an agent
 //
 // A write says which version of the text it changed. When that isn't the file's any more, nothing is replaced unseen: an
-// agent's is merged with what changed since, line by line (alto-ui/given-texts), or refused with the text there is now
-// when both changed the same lines. An edit names the text it replaces, so it needs no version. The page's is refused as `stale` with that text, and the page merges: it has the text
+// agent's is merged with what changed since, line by line (alto-ui/given-texts), or refused when
+// both changed the same lines. An edit names the text it replaces, so it needs no version. The page's is refused as `stale` with the text there is now, and the page merges: it has the text
 // it began from, which would double what it sends.
 //
 // The page names a file by its id, which it makes, so a file added twice is added once and a rename keeps its tab. An
@@ -202,7 +202,7 @@ const IdeHost = resource((project: Project) => {
   const mcp = useMcpServer({
     name: "ide",
     instructions:
-      "A project of text files, each at a path such as src/main.ts. list answers the paths, read one file's text and its version, write makes a file or replaces its whole text, edit changes one piece of it, rename moves one and remove removes one, at the version you know. A folder is only the part of a path before a slash: writing src/main.ts makes src. People and other agents write here too, so a write to a file that is there names the version its text was changed from: changes to other lines are merged in, and one to the same lines is refused with the text there is now. wait_for_events waits for changed, a file written, renamed or removed on the page or by another agent.",
+      "A project of text files, each at a path such as src/main.ts. list answers the paths, read one file's text and its version, write makes a file or replaces its whole text, edit changes one piece of it, rename moves one and remove removes one, at the version you know. A folder is only the part of a path before a slash: writing src/main.ts makes src. People and other agents write here too, so a write to a file that is there names the version its text was changed from: changes to other lines are merged in, and one to the same lines is refused. wait_for_events waits for changed, a file written, renamed or removed on the page or by another agent.",
     tools: {
       list: tool({
         description: "The project's files by path, A to Z, each with its length in characters. read answers the version that write and remove ask for.",
