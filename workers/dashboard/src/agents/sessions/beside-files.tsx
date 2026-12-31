@@ -4,7 +4,7 @@ import { filesBeside, type BesideFile } from "./session-client";
 import { WHOLE } from "../../files/listing/cloud-tree";
 import { withoutTryFiles } from "../../files/trying/try-list";
 import { loadFileTree } from "../../files/listing/tree";
-import { liveWorkerHosts, type HostFile } from "../../runtime/live-workers/hosts";
+import type { HostFile } from "../../runtime/live-workers/hosts";
 import { CLOUD, parseLiveWorkerId, type Role } from "../../../../../packages/protocol/src/live-workers";
 import { filesOnHost } from "../../runtime/live-workers/saved-hosts";
 import { openedInCloud, otherPlaces, inPlace, placeOf } from "./session-pair";
@@ -123,7 +123,7 @@ export function useBeside(where: string | undefined, root: { app: string; lw: st
 
 /** A host's files by the names Alto shows them by here: the host itself keeps none. Nothing of the cloud's is asked for (no keys). */
 export async function namedFilesOn(host: string): Promise<HostFile[]> {
-  const [files, here] = await Promise.all([filesOnHost(host), loadFileTree(liveWorkerHosts().filter((h) => h.id === host), []).catch(() => undefined)]);
+  const [files, here] = await Promise.all([filesOnHost(host), loadFileTree([host], []).catch(() => undefined)]);
   return files.map((f) => {
     const known = here?.files.find((x) => x.liveWorker === f.id);
     return known ? { ...f, title: known.title, app: { ...f.app, name: known.app.name } } : f;

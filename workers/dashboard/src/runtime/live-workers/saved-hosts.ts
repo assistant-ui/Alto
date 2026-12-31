@@ -21,7 +21,7 @@
 // its metadata document (/oauth-client.json, served by the dashboard worker).
 import { limited, takenBack } from "../../platform/cloud/answer-limit";
 import { META, SAVED_HOSTS, committed, req, store } from "../../platform/storage/db";
-import { onLocalNetwork, registerLiveWorkerHost, setDefaultLiveWorkerHost, type HostFile } from "./hosts";
+import { liveWorkerHosts, onLocalNetwork, registerLiveWorkerHost, setDefaultLiveWorkerHost, type HostFile, type LiveWorkerHost } from "./hosts";
 import {
   HostError,
   LiveWorkerHostClient,
@@ -175,8 +175,8 @@ export function startHosts(): Promise<void> {
   })());
 }
 let started: Promise<void> | undefined;
-/** Once the saved hosts are registered, whoever asks first. It never fails. */
-export const savedHostsIn = (): Promise<void> => startHosts().catch(() => {});
+/** The hosts there are to list, once the saved ones are registered: liveWorkerHosts alone may be asked before, and has none of them then. It never fails. */
+export const hostsToList = async (): Promise<LiveWorkerHost[]> => (await startHosts().catch(() => {}), liveWorkerHosts());
 
 /** Whether the person added `id` as a host here themselves (Manage accounts), once the saved hosts are read. */
 export async function hostSaved(id: string | undefined): Promise<boolean> {

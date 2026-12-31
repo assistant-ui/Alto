@@ -1,4 +1,5 @@
-import { liveWorkerHosts, type HostFile, type LiveWorkerEntry } from "../../runtime/live-workers/hosts";
+import type { HostFile, LiveWorkerEntry } from "../../runtime/live-workers/hosts";
+import { hostsToList } from "../../runtime/live-workers/saved-hosts";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
 import { type CloudFolder, type CloudTrashed, type Enough, cloudAppFiles, cloudFile, cloudFolders, cloudTree } from "./cloud-tree";
 import { loadAccount, personChanges } from "../../account/session";
@@ -85,7 +86,7 @@ export interface AppListing {
 
 /** The picker and the app see the same hosts. A missing key is still loading, an undefined answer is unread. */
 export async function appListing(app: BackendApp, got?: (part: AppListing) => void): Promise<AppListing> {
-  const lists = liveWorkersByHost(app, liveWorkerHosts().map((h) => h.id));
+  const lists = liveWorkersByHost(app, (await hostsToList()).map((h) => h.id));
   const hosts = [CLOUD, ...lists.map((l) => l.host)];
   const answered = new Map<string, LiveWorkerEntry[] | undefined>();
   const changes = personChanges();
