@@ -323,16 +323,18 @@ export function setSort(s: SortBy) {
 }
 
 let loading: Promise<void> | undefined;
+/** What the last listing that failed said: the next one that works takes it away. */
+let listFailed = "";
 export async function load() {
   // One listing at a time; a call meanwhile waits for it, then lists again.
   while (loading) await loading;
   loading = (async () => {
     try {
       index = await alto.files.all();
-      if (status === "Loading…") status = "";
+      if (status === "Loading…" || status === listFailed) status = "";
     } catch (e) {
       index = undefined;
-      status = e instanceof CloudError && e.code === "forbidden" ? "Only the Files app from the App Store can list your files." : `Couldn't list your files: ${errorText(e)}`;
+      status = listFailed = e instanceof CloudError && e.code === "forbidden" ? "Only the Files app from the App Store can list your files." : `Couldn't list your files: ${errorText(e)}`;
     }
     redraw();
   })();
