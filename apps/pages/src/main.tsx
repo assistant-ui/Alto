@@ -2058,7 +2058,9 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const read = () => {
     const page = root.current?.closest(".page");
     const line = page && page.scrollTop > 0 && page.scrollTop + page.clientHeight >= page.scrollHeight - 2 ? innerHeight : 120;
-    setReading(heads.filter((h) => (editor?.el(h.id)?.getBoundingClientRect().top ?? Infinity) < line).at(-1)?.id ?? heads[0]?.id);
+    const at = heads.filter((h) => (editor?.el(h.id)?.getBoundingClientRect().top ?? Infinity) < line).at(-1)?.id ?? heads[0]?.id;
+    // The same one set again would still leave React an update after every draw: 50 in a row, as keys wait for a slow page, and it throws.
+    if (at !== reading) setReading(at);
   };
   useEffect(read);
   return (
