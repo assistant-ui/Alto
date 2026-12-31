@@ -5,7 +5,7 @@ import { Skeleton, SkeletonWait } from "../../components/skeleton-reveal";
 import { amount } from "../../../../cloud/files/storage/person-storage";
 import { appWithBundleId } from "../../apps/records/store";
 import { useAccount } from "../../account/session";
-import { acceptHandOver, answerLeft, askHandOver, declineHandOver, filePeople, handOvers, lookHandOver, sharedFilesOwned, takeBackHandOver, whenGoneHandOver, type FilePerson, type HandOverAsk, type HandOverLook, type OwnedFile } from "./hand-over";
+import { acceptHandOver, answerLeft, askHandOver, declineHandOver, filePeople, HAND_OVER_PRESSED, handOvers, lookHandOver, sharedFilesOwned, takeBackHandOver, whenGoneHandOver, type FilePerson, type HandOverAsk, type HandOverLook, type OwnedFile } from "./hand-over";
 import { shortDay, shortDayTime } from "alto-ui/by-day";
 import { initials } from "alto-ui/first-letter";
 import { shownName } from "../../../../../packages/protocol/src/shown-name";
@@ -413,7 +413,7 @@ export function LeftDialog({ ask, onClose, onAnswered }: { ask: HandOverAsk; onC
 }
 
 /**
- * Home's rows of what this person is asked to take over: read again each time the window is back, and on `visit`. The
+ * Home's rows of what this person is asked to take over: read again each time the window is back or one was answered, and on `visit`. The
  * second takes one out that was answered here; the third notes when an accepted one is theirs.
  */
 export function useHandOverAsks(signedIn: boolean, visit: string): [HandOverAsk[], (a: HandOverAsk) => void, (a: HandOverAsk, due: number) => void] {
@@ -426,9 +426,11 @@ export function useHandOverAsks(signedIn: boolean, visit: string): [HandOverAsk[
     const read = () => void handOvers().then((r) => live && setAsks(r.handOvers.filter((a) => !over.current.has(a.id))), () => {});
     read();
     window.addEventListener("focus", read);
+    window.addEventListener(HAND_OVER_PRESSED, read);
     return () => {
       live = false;
       window.removeEventListener("focus", read);
+      window.removeEventListener(HAND_OVER_PRESSED, read);
     };
   }, [signedIn, visit]);
   return [asks, (a) => (over.current.add(a.id), setAsks((all) => all.filter((x) => x.id !== a.id))), (a, due) => setAsks((all) => all.map((x) => (x.id === a.id ? { ...x, due } : x)))];
