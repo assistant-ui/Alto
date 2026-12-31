@@ -278,10 +278,12 @@ const notAdding = String.raw`(?<![\d%‰\p{Sc}]|\(${priceSign}?\p{Sc}?${space}?\
 // Phone numbers: “+44 20 7946 0958”, “(030) 123 4567”, “030 123 4567” and “555-123-4567”.
 const phoneSeparator = `[${spaceChars}()./${hyphenChars}]`;
 const localSeparator = `[${spaceChars}${hyphenChars}]`;
+// In “045 2026-12-29” a date follows the number. “0151 2345-67-89” is a phone number: there is no month 67.
+const yearFirstDate = String.raw`(?:19|20)\d{2}(?:[${hyphenChars}]${monthNumber}[${hyphenChars}]|/${monthNumber}/)${day}(?!\d)`;
 const phones = [
   String.raw`\+\d(?:(?!${space}{1,2}${listDate}(?!\d))${phoneSeparator}{0,2}\d){6,14}`,
   String.raw`\(\d{2,5}\)${space}?\d{2,}(?:${localSeparator}\d{2,})*`,
-  String.raw`0\d{2,4}${space}\d{3,}(?:${localSeparator}\d{2,})*`,
+  String.raw`0\d{2,4}(?!${space}${yearFirstDate})${space}\d{3,}(?:${localSeparator}\d{2,})*`,
   String.raw`(?:1[${hyphenChars}])?\d{3}[${hyphenChars}]\d{3}[${hyphenChars}]\d{4}`,
 ];
 const phone = String.raw`${notAdding}${phones[0]}(?!\d)|${phones[1]}|(?<![\p{L}\p{N}_.]|\d,)(?:${phones[2]}|${phones[3]}(?=,\d))`;
