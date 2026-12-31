@@ -511,7 +511,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const [was, from] = fromTyped ? [typed, fromTyped] : [e, since];
     const input = (e.from === "bar" ? barInput : editorInput).current;
     const p = e.pointing;
-    const next = typingAfter(e.text, inputAfter(was.text, from), [input?.selectionStart ?? 0, input?.selectionEnd ?? 0, p?.at ?? 0, p ? p.at + p.length : 0]);
+    const next = typingAfter(e.text, inputAfter(was.text, from, was.key), [input?.selectionStart ?? 0, input?.selectionEnd ?? 0, p?.at ?? 0, p ? p.at + p.length : 0]);
     const [start, stop, at, end] = next.at as [number, number, number, number];
     if (input && next.text !== e.text) caret.current = [start, stop, input.selectionDirection];
     // Its cells deleted, it reads #REF! and has no range. The next click still replaces it, and an undo gives its cells back.
@@ -519,7 +519,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const first = was.pointing;
     const anchor = g && first?.g ? { r: first.anchor.r === first.g.r1 ? g.r1 : g.r2, c: first.anchor.c } : p?.anchor;
     const pointing = p && anchor && { at, length: end - at, g, anchor };
-    setEditing({ ...e, key, seen: moves.n, initial: inputAfter(was.initial, from), text: next.text, pointing }, !!fromTyped);
+    setEditing({ ...e, key, seen: moves.n, initial: inputAfter(was.initial, from, was.key), text: next.text, pointing }, !!fromTyped);
   }
 
   /** A composition in the open edit has ended with `text` in its field: the edit follows the rows moved meanwhile. */
@@ -534,7 +534,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   function settled(): Editing | undefined {
     const e = editingRef.current;
     const since = e && movesSince(moves, typedEdit.current!.seen);
-    return since ? { ...e, text: inputAfter(typedEdit.current!.text, since), initial: inputAfter(typedEdit.current!.initial, since) } : e;
+    const typed = typedEdit.current!;
+    return since ? { ...e, text: inputAfter(typed.text, since, typed.key), initial: inputAfter(typed.initial, since, typed.key) } : e;
   }
 
   /** What holds the grid's focus: its field, or under a finger the grid itself. */
@@ -755,7 +756,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   /** Inserts `count` empty rows before row `at` (from 0), or with a negative `count`, deletes the rows from it: one step to undo, made of what the file answers. */
   function moveRows(at: number, count: number) {
     if (!canEdit || !commit()) return;
-    const moved = movingRows(cells, at, count);
+    const moved = movingRows(cells, at, count, true);
     if ("problem" in moved) return setProblem(moved.problem);
     if (!Object.keys(moved.changes).length) return;
     track(sendRows(at, count, active.c));
@@ -875,7 +876,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         const from = mine.cells[i]![j];
         const by = p.r - (mine.g.r1 + i);
         const over = p.c - (mine.g.c1 + j);
-        const moved = from && { ...from, input: mine.cut ? inputAfter(from.input, since) : shift(copiedAfter(from.input, since, by, by ? undefined : mine.g, !over), by, over) };
+        const moved = from && { ...from, input: mine.cut ? inputAfter(from.input, since, addr(mine.g.r1 + i, mine.g.c1 + j)) : shift(copiedAfter(from.input, since, by, by ? undefined : mine.g, !over), by, over) };
         changes[addr(p.r, p.c)] = asChange(moved);
       } else {
         const field = rows![i]![j];

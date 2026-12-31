@@ -687,9 +687,10 @@ type Edge = "lo" | "hi";
  * range takes in rows inserted inside it and loses the deleted ones; a reference to a cell deleted, or a range
  * deleted whole, becomes #REF!, and so does a cell pushed off the sheet (a range's end stops at its last row).
  * One whose last text in quotes isn't closed yet, as while it is typed, is followed too.
+ * `grow`: it is in the row right under the inserted ones, and a range of its that ends right above them, as a total's does (addedUp), takes them in.
  * `only`: just these rows follow (fixedRows), each as the end of its range that it was, and the others stay as written.
  */
-function rowsMoved(input: string, at: number, count: number, only?: Map<number, Edge>): string {
+function rowsMoved(input: string, at: number, count: number, grow = false, only?: Map<number, Edge>): string {
   if (!isFormula(input) || !count) return input;
   let toks: Token[];
   try {
@@ -699,6 +700,7 @@ function rowsMoved(input: string, at: number, count: number, only?: Map<number, 
   }
   const src = input.slice(1);
   const last = at - count - 1;
+  const under = grow ? addedUp(input, at).filter((g) => g.r2 === at - 1) : [];
   /** Where row `r` goes, or undefined for a deleted one; `edge` says which end of a range it is, which stays inside. */
   const row = (r: number, edge?: Edge): number | undefined => {
     if (r < at) return r;
@@ -725,7 +727,10 @@ function rowsMoved(input: string, at: number, count: number, only?: Map<number, 
       // A range's ends as written may run either way (B5:B2); the top one is lo, an end with no row (A2:A) the sheet's.
       const [ra, rb] = [t.a.r ?? MAX_ROWS - 1, t.b.r ?? MAX_ROWS - 1];
       const [lo, hi] = [Math.min(ra, rb), Math.max(ra, rb)];
-      const to = (e: End, r: number) => (e.r === undefined || stays(e) ? e.r : row(r, only?.get(place(e)) ?? (r === lo ? "lo" : "hi")));
+      const { g } = refNode(t) as Extract<Node, { k: "range" }>;
+      const grows = under.some((u) => u.r1 === g.r1 && u.r2 === g.r2 && u.c1 === g.c1 && u.c2 === g.c2);
+      const to = (e: End, r: number) =>
+        e.r === undefined || stays(e) ? e.r : grows && r === hi && (lo < hi || e === t.b) ? r + count : row(r, only?.get(place(e)) ?? (r === lo ? "lo" : "hi"));
       const [a, b] = [to(t.a, ra), to(t.b, rb)];
       const off = (e: End, r?: number) => e.r !== undefined && r === undefined;
       const gone = off(t.a, a) || off(t.b, b) || (!stays(t.a) && !stays(t.b) && count < 0 && lo >= at && hi <= last);
@@ -741,9 +746,9 @@ function rowsMoved(input: string, at: number, count: number, only?: Map<number, 
 /**
  * The changes that insert `count` empty rows before row `at` (from 0), or with a negative `count`, delete the -count
  * rows from `at`: the cells under them move, and every formula's references follow (rowsMoved). Or why it can't: an
- * insert that would push cells off the sheet.
+ * insert that would push cells off the sheet. `grow`: a total right under inserted rows takes them in.
  */
-export function movingRows(cells: Cells, at: number, count: number): { changes: Changes } | { problem: string } {
+export function movingRows(cells: Cells, at: number, count: number, grow = false): { changes: Changes } | { problem: string } {
   if (count > 0) {
     let first = MAX_ROWS;
     for (const key of Object.keys(cells)) {
@@ -761,7 +766,7 @@ export function movingRows(cells: Cells, at: number, count: number): { changes: 
   for (const [key, cell] of Object.entries(cells)) {
     const p = parseAddr(key);
     if (!p || (count < 0 && p.r >= at && p.r < at - count)) continue;
-    const input = rowsMoved(cell.input, at, count);
+    const input = rowsMoved(cell.input, at, count, grow && p.r === at);
     // A formula gets longer when its references do (B9 to B10, a deleted cell to #REF!): said here, as what stops the rows.
     const length = characters(input);
     if (length > MAX_INPUT)
@@ -787,9 +792,10 @@ export function movingRows(cells: Cells, at: number, count: number): { changes: 
 
 /**
  * Rows inserted (count over 0) or deleted (under 0) at row `at` (from 0), or the rows `at` to `to` sorted. `back`:
- * the move takes that one back (by its number, the count it made): deleted rows put back, a sort undone.
+ * the move takes that one back (by its number, the count it made): deleted rows put back, a sort undone. `grow`:
+ * rows somebody put in, which a total right under them takes in if there is one (rowsMoved).
  */
-export type RowMove = ({ at: number; count: number } | { at: number; to: number }) & { back?: number };
+export type RowMove = ({ at: number; count: number; grow?: true } | { at: number; to: number }) & { back?: number };
 /** How many row moves the sheet has had, and the last of them, oldest first: the last is move number `n`. */
 export type Moves = { n: number; last: RowMove[] };
 /** Twice the steps a page keeps to undo: taking each of a person's own row moves back counts one more. */
@@ -935,9 +941,13 @@ export function keysAfter<T>(byKey: Record<string, T>, since: RowMove[]): Record
   return out;
 }
 
-/** A formula after `since`: its references follow the rows inserted and deleted, as the sheet's own formulas did. A sort leaves it, as it leaves the formulas outside it. `only`: rowsMoved's. */
-export function inputAfter(input: string, since: RowMove[], only?: Map<number, Edge>): string {
-  for (const m of since) if (!("to" in m)) input = rowsMoved(input, m.at, m.count, only);
+/** A formula after `since`: its references follow the rows inserted and deleted, as the sheet's own formulas did. A sort leaves it, as it leaves the formulas outside it. `key`: the cell it is in, before them. `only`: rowsMoved's. */
+export function inputAfter(input: string, since: RowMove[], key?: string, only?: Map<number, Edge>): string {
+  let r = key && isFormula(input) ? parseAddr(key)?.r : undefined;
+  for (const m of since) {
+    if (!("to" in m)) input = rowsMoved(input, m.at, m.count, m.grow && r === m.at, only);
+    r = r === undefined ? r : rowAfter(r, [m]);
+  }
   return input;
 }
 
@@ -947,7 +957,7 @@ export function inputAfter(input: string, since: RowMove[], only?: Map<number, E
  * and $A$1 too where it is pasted in the columns it had (`over`). `by`: how many rows down it is pasted (shift's).
  */
 export function copiedAfter(input: string, since: RowMove[], by: number, own?: Range, over = false): string {
-  return since.length ? inputAfter(input, since, fixedRows(input, since, by, own, over)) : input;
+  return since.length ? inputAfter(input, since, undefined, fixedRows(input, since, by, own, over)) : input;
 }
 
 /** The rows fixed with $ in a formula but for those of `own`'s cells, each by its token's place there (a move keeps it): twice that, and one more for a range's second end. With each, which end of its range it is: once some rows have moved, that can't be told from the rows. A range in one row grows from its fixed end to where its other one is pasted: above, the fixed one is the bottom. With both fixed, the first is the top. */
@@ -1003,8 +1013,8 @@ export function cellsAfter<T>(byKey: Record<string, T>, since: RowMove[]): Recor
     const to = addrAfter(key, since);
     if (to === undefined) return undefined;
     const cell = value as unknown;
-    if (typeof cell === "string") out[to] = inputAfter(cell, since);
-    else if (typeof cell === "object" && cell !== null && typeof (cell as { input?: unknown }).input === "string") out[to] = { ...cell, input: inputAfter((cell as { input: string }).input, since) };
+    if (typeof cell === "string") out[to] = inputAfter(cell, since, key);
+    else if (typeof cell === "object" && cell !== null && typeof (cell as { input?: unknown }).input === "string") out[to] = { ...cell, input: inputAfter((cell as { input: string }).input, since, key) };
     else out[to] = cell;
   }
   return out as Record<string, T>;
@@ -1032,6 +1042,20 @@ export function reads(input: string): { g: Range; range: boolean }[] {
     out.push({ g: n.k === "ref" ? { r1: n.r, c1: n.c, r2: n.r, c2: n.c } : (n as Extract<Node, { k: "range" }>).g, range: !!t.b });
   }
   return out;
+}
+
+/**
+ * The ranges, written as one, of rows above its own that a formula in row `r` reads as a total does, whatever its function:
+ *   =SUM(B2:B9) in row 10      the rows above added up; =SUM(B2:B2) under one row too
+ *   =SUM(B2:D2) in row 3       the one row above added up across, when the formula reads nothing in its own row
+ * A row that reads its own row as well is data, whatever else it reads:
+ *   =SUM(B3:D3)-SUM(B$2:D$2)   each row against the first
+ *   =SUM(B$2:B3), =C2+B3       a running total
+ */
+function addedUp(input: string, r: number): Range[] {
+  const read = reads(input);
+  const ownRow = read.some(({ g }) => g.r1 <= r && g.r2 >= r);
+  return read.flatMap(({ g, range }) => (range && g.r2 < r && (g.r2 > g.r1 || g.c1 === g.c2 || !ownRow) ? [g] : []));
 }
 
 // --- Formulas: computing -----------------------------------------------------------------------------------------
@@ -2196,19 +2220,8 @@ export function sortArea(cells: Cells, sel: Range, col: number, header = true): 
       const p = isFormula(cell.input) ? parseAddr(key) : undefined;
       if (p && p.c >= c1 && p.c <= c2) formulas.set(p.r, [...(formulas.get(p.r) ?? []), cell.input]);
     }
-    // A total reads a range, written as one, that includes the first data row and ends above the total's own row:
-    //   =SUM(B2:B9) in row 10      the rows above added up; =SUM(B2:B2) under one row too
-    //   =SUM(B2:D2) in row 3       the one row above added up across, when the formula reads nothing in its own row
-    // A row that reads its own row as well is data, whatever else it reads:
-    //   =SUM(B3:D3)-SUM(B$2:D$2)   each row against the first
-    //   =SUM(B$2:B3), =C2+B3       a running total
-    const total = (r: number) =>
-      (formulas.get(r) ?? []).some((input) => {
-        const read = reads(input);
-        const above = (g: Range) => g.r1 <= r1 && g.r2 >= r1 && g.r2 < r;
-        const ownRow = read.some(({ g }) => g.r1 <= r && g.r2 >= r);
-        return read.some(({ g, range }) => range && above(g) && (g.r2 > g.r1 || g.c1 === g.c2 || !ownRow));
-      });
+    // A total adds up rows above it (addedUp), the first data row among them.
+    const total = (r: number) => (formulas.get(r) ?? []).some((input) => addedUp(input, r).some((g) => g.r1 <= r1 && g.r2 >= r1));
     while (r2 > r1 && total(r2)) {
       r2--;
       totals++;
@@ -2346,13 +2359,13 @@ export function unsortingRows(sheet: Sheet, range: unknown, before: unknown, row
   return { changes: checked(sheet, raw), move: { at: g.r1, to: g.r2, ...back }, g };
 }
 
-/** Inserts `count` empty rows before row `row` (from 1). `at` is where they went (from 0). */
+/** Inserts `count` empty rows before row `row` (from 1); a total right under them takes them in. `at` is where they went (from 0). */
 export function insertingRows(sheet: Sheet, row: unknown, count: unknown, seen: unknown): Plan & { move: RowMove; at: number } {
   const [from, n] = rowsOf(row, count, false);
   const at = pointAfter(from, sinceSeen(sheet, seen));
-  const moved = movingRows(sheet.cells, at, n);
+  const moved = movingRows(sheet.cells, at, n, true);
   if ("problem" in moved) return refuse(moved.problem);
-  return { changes: moved.changes, move: { at, count: n }, at };
+  return { changes: moved.changes, move: { at, count: n, grow: true }, at };
 }
 
 export const WRITTEN_IN = "Someone has written in the inserted rows since, so undo would delete that. Delete the rows yourself if they should go.";
@@ -2370,7 +2383,7 @@ export function deletingRows(sheet: Sheet, row: unknown, count: unknown, seen: u
   if (ifEmpty === true && Object.keys(inRows(sheet.cells, g.r1, g.r2)).length) return refuse(WRITTEN_IN, "changed");
   const broken = (input: string) => input.split("#REF!").length;
   const unnamed = (known: Record<string, unknown>) => {
-    const was = new Map(Object.entries(known).map(([key, m]) => [addrAfter(key, since), isRecord(m) && typeof m.was === "string" && inputAfter(m.was, since)]));
+    const was = new Map(Object.entries(known).map(([key, m]) => [addrAfter(key, since), isRecord(m) && typeof m.was === "string" && inputAfter(m.was, since, key)]));
     return Object.entries(deletedRows(sheet.cells, g.r1, n).mend).some(([key, m]) => broken(m.now) > broken(m.was) && was.get(key) !== m.was);
   };
   if (ifEmpty === true && unnamed({})) return refuse(READ_SINCE, "changed");
@@ -2404,6 +2417,14 @@ export function deletedRows(cells: Cells, at: number, count: number): { gone: Ce
   return { gone, mend };
 }
 
+/** `was`, a formula from before rows were deleted, with each range as far down as in `now`, the same formula since: it may have taken in rows put in above it. */
+function reaching(was: string, now: string): string {
+  const [old, since] = [was, now].map((input) => tokenize(input.slice(1), true)) as [Token[], Token[]];
+  const bottom = (t?: Token) => (t?.t === "ref" && t.b ? Math.max(t.a.r ?? 0, t.b.r ?? 0) : 0);
+  // From the last one, so the places of those before it stay.
+  return old.reduceRight((out, t, i) => (bottom(since[i]) > bottom(t) ? out.slice(0, t.s + 1) + now.slice(since[i]!.s + 1, since[i]!.e + 1) + out.slice(t.e + 1) : out), was);
+}
+
 /**
  * Takes a delete back: the `count` rows deleted at row `row` (from 1) go back in with their cells (`gone`), and each
  * formula the delete changed (`mend`) reads them again, if it is still as the delete left it. Rows moved since the
@@ -2427,7 +2448,7 @@ export function restoringRows(sheet: Sheet, row: unknown, count: unknown, gone: 
   for (const [key, cell] of Object.entries(gone)) {
     const p = parseAddr(key);
     if (!p || p.r < from || p.r >= from + n || !isRecord(cell) || typeof cell.input !== "string") return refuse(`${JSON.stringify(key)} isn't a cell of the rows deleted.`);
-    raw[addr(at + p.r - from, p.c)] = whole({ ...cell, input: inputAfter(cell.input, through) });
+    raw[addr(at + p.r - from, p.c)] = whole({ ...cell, input: inputAfter(cell.input, through, key) });
   }
   const mended: Mend = {};
   for (const [key, m] of Object.entries(mend)) {
@@ -2435,8 +2456,10 @@ export function restoringRows(sheet: Sheet, row: unknown, count: unknown, gone: 
     const to = p && (p.r < from || p.r >= from + n) ? rowAfter(p.r, through) : undefined;
     if (!p || to === undefined || !isRecord(m) || typeof m.now !== "string" || typeof m.was !== "string") continue;
     const there = addr(to, p.c);
-    const [now, was] = [inputAfter(m.now, through), inputAfter(m.was, through)];
+    // `now` as the sheet has come to it: without the rows until they went back in, now.
+    const now = rowsMoved(inputAfter(rowsMoved(m.now, from, -n), since, addr(p.r < from ? p.r : p.r - n, p.c)), at, n);
     if (next[there]?.input !== now) continue;
+    const was = reaching(inputAfter(m.was, through, key), now);
     raw[there] = { ...(raw[there] as Change | undefined), input: was };
     mended[there] = { now, was };
   }
