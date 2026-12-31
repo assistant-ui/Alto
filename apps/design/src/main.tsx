@@ -114,6 +114,11 @@ function File({ worker }: { worker: LiveWorker }) {
     sent.choices++;
     setRequested(id);
   }
+  /** Opens the page an answer names, unless the person picks one before it comes, even the same page again. */
+  function follow() {
+    const { choices } = sent;
+    return (id: string | undefined) => { if (choices === sent.choices) setRequested(id); };
+  }
   useEffect(() => onRestart(() => sending.size || words.refused ? false : undefined, () => sending.settled()), [words.refused]);
   const shown = selected && shownText(state.doc, selected);
   useEffect(() => {
@@ -155,10 +160,9 @@ function File({ worker }: { worker: LiveWorker }) {
   }
   const edit = (changes: Op[] | "undo" | "redo", revision = getState()!.revision) => run(async () => {
     try {
-      const choices = sent.choices;
+      const open = follow();
       const receipt = await send(revision, changes, uid());
-      // Follow successive Undos and Redos until the person picks a page, even the same page again.
-      if (!Array.isArray(changes) && choices === sent.choices) setRequested(receipt.page);
+      if (!Array.isArray(changes)) open(receipt.page);
     } catch (e) {
       if (Array.isArray(changes)) {
         const written: Record<string, string> = {};
@@ -169,10 +173,12 @@ function File({ worker }: { worker: LiveWorker }) {
     }
   });
   const manage = (target: string, op: PageEdit) => run(async () => {
+    const open = follow();
     const receipt = await send(state!.revision, op, uid(), false, target);
-    if (op.type === "create" || (op.type === "delete" && target === page)) choose(receipt.page);
+    if (op.type === "create" || (op.type === "delete" && target === page)) open(receipt.page);
   });
   const importPages = (file: File) => run(async () => {
+    const open = follow();
     if (file.size > 64000000) throw new Error("Choose a design file up to 64 MB.");
     const text = await textOf(file);
     const data = JSON.parse(text);
@@ -205,7 +211,7 @@ function File({ worker }: { worker: LiveWorker }) {
         throw new Error("Imported " + (validated.length - left) + " of " + validated.length + " pages. " + errorText(error));
       }
     }
-    choose(target);
+    open(target);
   });
   const backup = () => void run(async () => {
     if (!state) return;
