@@ -18,7 +18,7 @@ export function withAgent(
   headers: Record<string, string>,
   script: { source: string } | { src: string },
   nonce = newNonce(),
-): { html: string; headers: Record<string, string> } {
+): { html: string; headers: Headers } {
   const xml = /^\s*application\/xhtml\+xml/i.test(type);
   // The mark only on the agent: a companion origin's relay checks no parent.
   const attrs = `nonce="${nonce}"${"src" in script ? "" : ` ${AGENT_MARK}=""`}`;
@@ -29,11 +29,14 @@ export function withAgent(
         xml
         ? `<script ${attrs}>//<![CDATA[\n${script.source}\n//]]></script>`
         : `<script ${attrs}>${script.source.replace(/<\/(script)/gi, "<\\/$1")}</script>`;
-  const out: Record<string, string> = {};
+  // WebKit takes the referrer policy on a page's frame for the page's own requests too, where the page names none, and
+  // shells frame apps with no-referrer: a server that asks which site a request is from then refuses (YouTube's player). So
+  // each page names the browsers' default. The last policy a browser knows counts: the app's own header or <meta>, if any.
+  const out = new Headers({ "referrer-policy": "strict-origin-when-cross-origin" });
   for (const [k, v] of Object.entries(headers)) {
     const name = k.toLowerCase();
     if (name === "content-length") continue;
-    out[k] = name === "content-security-policy" || name === "content-security-policy-report-only" ? allowNonce(v, nonce) : v;
+    out.append(k, name === "content-security-policy" || name === "content-security-policy-report-only" ? allowNonce(v, nonce) : v);
   }
   return { html: injectIntoHtml(body, tag, xml), headers: out };
 }

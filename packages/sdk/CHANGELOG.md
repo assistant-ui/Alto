@@ -40,6 +40,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   changes size, all the way through a slide: a drawer, a dialog, a carousel, a box with a new `transform`, margin, `top`
   or `left`. Your app needs a new build for this. An animation without an end isn't followed. `element.animate()` and a
   `:hover` or `:checked` without a transition are noticed only when something else in the page changes.
+- In Safari, and in every browser on an iPhone or iPad, an app's requests to other servers carry the app's origin as their
+  referrer, as in Chrome and Firefox. Before, they carried none: a YouTube video in an app said "Error 153" instead of
+  playing, and a form sent to another server came with `Origin: null`. A `<meta name="referrer">` in the app's page still
+  decides. This holds for every app, whatever version it is built with, and needs no new build.
 
 ## 0.0.19
 
