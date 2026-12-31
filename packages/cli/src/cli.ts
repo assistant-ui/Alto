@@ -1320,9 +1320,9 @@ async function placeEntry(io: Out, args: Args, triage: TriageClient, entry: Tria
   let key = target && fullKey(target, board);
   const placed = entry.placement;
   const title = key ? undefined : need(flag(args, "new") ?? (plainPasted(entry.text).split("\n").find((l) => l.trim()) ?? "").trim().slice(0, 120), "a title");
-  // A task made for it (--new), here or by the workspace's inbox.place: taken back off if the copy is elsewhere.
+  // A task made for it (--new), here or by the workspace's triage.place: taken back off if the copy is elsewhere.
   let made: string | undefined;
-  // Where the workspace reaches the board itself (its inbox.place, AUI-1140), it copies and posts; a board it can't
+  // Where the workspace reaches the board itself (its triage.place, AUI-1140), it copies and posts; a board it can't
   // call (or no such tool), from here as before, on the task it made meanwhile if it made one.
   if (!placed) {
     const done = await triage.placeTool({ id: entry.id, ...(key ? { key } : { new: true as const, board: board.prefix, title }), ...(text !== undefined && { text }), url: board.entry.url });

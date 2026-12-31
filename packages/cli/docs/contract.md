@@ -96,7 +96,7 @@ Where something goes that names no session is one rule, its owner's current sess
 A workspace in the Alto cloud also has MCP tools that call its boards in the cloud themselves (Alto's `env.alto.files.fetch`, as the person whose request it serves). The CLI uses them where they are listed and does the rest itself:
 
 - `dates.set { name, date, why?, until? }`, `dates.remove { name }`: the date written, then `dates.move` sent to each such board (Idempotency-Key `dates:<name>:<setAt>:<prefix>`). The answer is the date's and `done` (`{ board, moved }`), `pending` (`{ board, why }`: no answer yet, sent again on its owner's next request to the workspace) and `unreached` (`{ board, why }`: a board elsewhere, or one that refused the call). The CLI tells the `unreached` ones itself, as before. `workspace.date_set` and `workspace.date_remove` over `POST commands` tell no board: a CLI that sends them tells each board itself, and the workspace's own sends of that date still waiting are dropped.
-- `inbox.place { id, key? | new, board, title?, text?, url }`: the files copied in 1 MB parts, the copy posted, the entry marked placed, as above. Refused `unreached` (`data.made`: a task it made meanwhile) when it can't reach the board: the CLI places it itself, on that task.
+- `triage.place { id, key? | new, board, title?, text?, url }`: the files copied in 1 MB parts, the copy posted, the entry marked placed, as above. Refused `unreached` (`data.made`: a task it made meanwhile) when it can't reach the board: the CLI places it itself, on that task.
 
 ## Events lane (SSE)
 
