@@ -6,7 +6,7 @@ import { Assistant, tagged, tooling, WHOLE, type Change, type Job, type May, typ
 import { missingIn, strayField } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
 import { apart, fileLines, losing } from "alto-ui/gone";
-import { apply, fileRevs, gridRows, metadataOf, readEdit, revOf, revsOf, same, sandboxFiles, SOLIDS, tableRows, unreadIn, type Block, type Comment, type Edit, type Page, type PageLook } from "../shared/doc";
+import { apply, fileRevs, gridRows, mediaOf, metadataOf, readEdit, revOf, revsOf, same, sandboxFiles, SOLIDS, tableRows, unreadIn, type Block, type Comment, type Edit, type Page, type PageLook } from "../shared/doc";
 import { toMarkdown } from "../shared/inline";
 import { EDIT, GUIDE, READ } from "../shared/tools";
 import { cut } from "../../../packages/protocol/src/cut";
@@ -142,17 +142,37 @@ const line = ([was, now]: [string, string], loses: boolean): Asked => ({ lines: 
 const LOOK: { [K in keyof Required<PageLook>]: [name: string, plain: string] } = { font: ["Font", "plain"], spacing: ["Spacing", "plain"], paper: ["Paper", "plain"], numbers: ["Numbered headings", "no"], center: ["Centered title", "no"] };
 const worn = (key: keyof PageLook, value: string | true | undefined) => `${LOOK[key][0]}: ${value === true ? "yes" : (value ?? LOOK[key][1])}`;
 
-/** A block's words for the person: a table's rows, and a grid's boxes with their code, a line each. What can't be read stays as it is kept. */
+const asKept = (text: string) => text;
+const filesIn = (text: string) => sandboxFiles(text).flatMap((file) => [file.path, file.text]).join("\n");
+/** The words of each kind of block as the person reads them, a line each: a table's rows, a grid's boxes and a sandbox's files with their code, a file's name. */
+const WORDS: Record<Block["kind"], (text: string) => string> = {
+  text: asKept,
+  h1: asKept,
+  h2: asKept,
+  h3: asKept,
+  bullet: asKept,
+  number: asKept,
+  todo: asKept,
+  quote: asKept,
+  callout: asKept,
+  code: asKept,
+  math: asKept,
+  app: asKept,
+  example: asKept,
+  divider: asKept,
+  sandbox: filesIn,
+  grid: (text) => gridRows(text).flat().flatMap(({ name, html }) => [name, html.trimStart().startsWith("[") ? filesIn(html) : html]).join("\n"),
+  media: (text) => mediaOf(text).name,
+  table: (text) => tableRows(text).map((row) => row.join(" | ")).join("\n"),
+};
 function wordsIn({ kind, text }: Block): string {
   try {
-    if (kind === "table") return tableRows(text).map((row) => row.join(" | ")).join("\n");
-    if (kind === "grid") return gridRows(text).flat().flatMap(({ name, html }) => [name, ...(html.trimStart().startsWith("[") ? sandboxFiles(html).flatMap((file) => [file.path, file.text]) : [html])]).join("\n");
+    return WORDS[kind](text);
   } catch {
-    // As it is kept, then.
+    // What can't be read is said as it is kept.
+    return text;
   }
-  return text;
 }
-const DRAWN: readonly (Block["kind"] | undefined)[] = ["table", "grid"];
 
 /** What the person is asked about each thing an edit can change, by the page before and `after` it: all of Edit's keys, so that none goes through unsaid. */
 const ASKED: { [K in keyof Required<Edit>]: (to: Required<Edit>[K], before: Page, after: Page) => Asked } = {
@@ -171,8 +191,8 @@ const ASKED: { [K in keyof Required<Edit>]: (to: Required<Edit>[K], before: Page
     const all = to.map(({ id }) => ({ was: blocks[id], now: after.blocks[id] }));
     return {
       lines: all.flatMap(({ was, now }) => {
-        if (DRAWN.includes(was?.kind) || DRAWN.includes(now?.kind)) return apart(was && wordsIn(was), now && wordsIn(now));
-        return [was?.text === now?.text ? { now: now?.text } : { was: was?.text, now: now?.text }];
+        const [had, has] = [was && wordsIn(was), now && wordsIn(now)];
+        return had === has ? [{ was: had, now: has }] : apart(had, has);
       }),
       loses: all.some(({ was, now }) => losing(was?.text, now?.text)),
       // Its words don't say what is drawn, nor that it became another kind or color.

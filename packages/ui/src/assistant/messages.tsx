@@ -34,7 +34,7 @@ const Approval = ({ assistant, change: { title, lines = [] } }: { assistant: Ass
       <div className="chat-ask-lines">
         {lines.map(({ was, now }, i) => (
           <Fragment key={i}>
-            {was && <del>{showMarks(was)}</del>}
+            {was && was !== now && <del>{showMarks(was)}</del>}
             {now && <ins>{showMarks(now)}</ins>}
           </Fragment>
         ))}

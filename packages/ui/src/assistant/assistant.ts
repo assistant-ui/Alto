@@ -30,7 +30,8 @@ export type Turn = {
 };
 /**
  * A change it is about to make, for the person to approve. `title`: what it does, as "Add a note". `lines`: the words that
- * go (`was`) and those that come (`now`). `loses`: something could be gone with it, so only full access lets it through unasked.
+ * go (`was`) and those that come (`now`), and where both are the same, that stay. The person reads them, and the words an
+ * answer takes away are counted from them (gone.ts), so each word that goes or comes is in them. `loses`: something could be gone with it, so only full access lets it through unasked.
  * `partial`: the lines don't say all of it, so a yes to it isn't "seen".
  */
 export type Change = { title: string; lines?: { was?: string; now?: string }[]; loses?: boolean; partial?: boolean };

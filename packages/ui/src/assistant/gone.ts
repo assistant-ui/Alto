@@ -43,13 +43,12 @@ export function fileLines(path: string, was: string | undefined, now: string | u
   return apart(was, now).map((one, i) => (i ? one : { was: headed(one.was, was), now: headed(one.now, now) }));
 }
 
-/** How many words of what is there a change takes away: what its lines have before it, and not after. */
-const goneIn = (lines: Change["lines"] = []): number =>
-  lines.reduce((sum, { was = "", now = "" }) => {
-    const left = new Map<string, number>();
-    for (const word of wordList(now)) left.set(word, (left.get(word) ?? 0) + 1);
-    return sum + wordList(was).filter((word) => !left.get(word) || !left.set(word, left.get(word)! - 1)).length;
-  }, 0);
+/** How many words of what is there a change takes away: what all its lines have before it, and none of them after. A line that moved is still there. */
+function goneIn(lines: Lines = []): number {
+  const left = new Map<string, number>();
+  for (const { now = "" } of lines) for (const word of wordList(now)) left.set(word, (left.get(word) ?? 0) + 1);
+  return lines.flatMap(({ was = "" }) => wordList(was)).filter((word) => !left.get(word) || !left.set(word, left.get(word)! - 1)).length;
+}
 
 /**
  * An app's own tools (tooling) as Alto's assistant is offered them: `offered(tool)` has what a tool takes and does, and `loses` from what it
@@ -68,8 +67,10 @@ export function offering(): (tool: OwnTool) => Pick<OfferedTool, "inputSchema" |
         // What its schema refuses isn't asked about.
         const made = misfit(inputSchema, input) || typeof input !== "object" || !input ? undefined : change(input);
         if (!made) return undefined;
-        const { title, lines, loses } = made;
-        const words = gone.words + goneIn(lines);
+        const { title, loses } = made;
+        const words = gone.words + goneIn(made.lines);
+        // What stays is said once.
+        const lines = made.lines?.map((one) => (one.was === one.now ? { now: one.now } : one));
         const many = words > MOST;
         // Asked, it counts from there again.
         after.set(input, { turn, words: loses || many ? 0 : words });

@@ -127,7 +127,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
   const desk = useRef<Desk>(assistant.desk);
   desk.current = assistant.desk;
   const here = !!state;
-  useEffect(() => (here ? offerNotes(() => desk.current, canEdit) : undefined), [here, canEdit]);
+  useEffect(() => (here ? offerNotes(() => desk.current, canEdit, (...made) => assistant.onChanged?.(...made)) : undefined), [here, canEdit, assistant]);
   /** The note Remove asks about, as it is while it asks: what somebody else changes meanwhile doesn't go with it. */
   const [removing, setRemoving] = useState<{ id: number; text: string; picture: Saw["picture"] | Promise<Saw["picture"]> }>();
   /** What the assistant wrote that the person hasn't seen to: each of its changes, in the order it made them. */

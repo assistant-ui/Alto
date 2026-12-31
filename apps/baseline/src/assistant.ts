@@ -112,7 +112,7 @@ export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) 
       name: "change",
       description: "Changes what a note says, for everyone on the file. Answers its new rev.",
       inputSchema: { type: "object", properties: { id: { type: "integer" }, rev: { type: "string", description: "The note's rev, as you got it with what it says." }, text }, required: ["id", "rev", "text"], additionalProperties: false },
-      // One that takes words out could lose them: the page's Undo is there only until it is closed.
+      // Asked about before most of a note goes. A smaller loss is the page's Undo to bring back, which is there only until the page is closed.
       change: ({ id, rev, text }: { id: number; rev: string; text: string }) => {
         // One that will be refused isn't asked about.
         if (!readings.has(id, rev)) return undefined;
