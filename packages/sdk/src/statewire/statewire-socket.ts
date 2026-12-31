@@ -61,6 +61,8 @@ function firstOff(now?: true): boolean {
     return false;
   }
 }
+/** The most bytes Statewire's host reads as one frame (its MAX_FRAME_BODY_BYTES): it closes a socket that sends more. */
+const FRAME_MOST = 8 * 1024 * 1024;
 const LEASE = "Statewire-Lease";
 const CLIENT_ID = "Statewire-Client-Id";
 /** The attach's headers that are HTTP's own; the rest go in the socket's first frame. */
@@ -132,7 +134,7 @@ function sendFrame(lease: string, init: RequestInit): Response {
   const ws = open.get(lease);
   // As the host answers a frame of a stream that ended: Statewire attaches again and sends it there.
   if (ws?.readyState !== 1) return Response.json({ error: "stale-lease" }, { status: 423 });
-  ws.send(init.body as string);
+  for (const body of inFrames(init.body as string, FRAME_MOST)) ws.send(body);
   return Response.json({});
 }
 
@@ -142,16 +144,26 @@ interface Tries {
   last: number;
 }
 
-/** One frame over HTTP, in halves where a request can't carry it whole: Statewire puts all the commands that wait in one. */
-async function postFrame(liveWorker: LiveWorker, sub: string, init: RequestInit, own: Tries): Promise<Response> {
-  const body = init.body as string;
-  if (new TextEncoder().encode(body).byteLength <= MAX_BODY) return liveWorker.fetch(sub, init);
+/**
+ * A frame's body, cut between its commands where they are more than `most` bytes together: Statewire puts all that wait in
+ * one. A command is made whole or not at all, so one that is longer by itself stays a body of its own.
+ */
+function inFrames(body: string, most: number): string[] {
+  if (new TextEncoder().encode(body).byteLength <= most) return [body];
   const { cmd = [], ...rest } = JSON.parse(body) as { cmd?: unknown[] };
-  // One command is made whole or not at all: its bytes go in parts.
-  if (cmd.length < 2) return inParts(liveWorker, sub, init, own);
+  if (cmd.length < 2) return [body];
   const half = cmd.length >> 1;
-  const res = await postFrame(liveWorker, sub, { ...init, body: JSON.stringify({ ...rest, cmd: cmd.slice(0, half) }) }, own);
-  return res.ok ? postFrame(liveWorker, sub, { ...init, body: JSON.stringify({ cmd: cmd.slice(half) }) }, own) : res;
+  return [{ ...rest, cmd: cmd.slice(0, half) }, { cmd: cmd.slice(half) }].flatMap((part) => inFrames(JSON.stringify(part), most));
+}
+
+/** One frame over HTTP: cut between its commands, sent in order, and a body still too long for a request in parts (inParts). */
+async function postFrame(liveWorker: LiveWorker, sub: string, init: RequestInit, own: Tries): Promise<Response> {
+  let res!: Response;
+  for (const body of inFrames(init.body as string, MAX_BODY)) {
+    res = await inParts(liveWorker, sub, { ...init, body }, own);
+    if (!res.ok) break;
+  }
+  return res;
 }
 
 /**
@@ -161,7 +173,7 @@ async function postFrame(liveWorker: LiveWorker, sub: string, init: RequestInit,
 async function inParts(liveWorker: LiveWorker, sub: string, init: RequestInit, own: Tries): Promise<Response> {
   const bytes = typeof init.body === "string" ? new TextEncoder().encode(init.body) : undefined;
   // Past Statewire's own limit no host takes it, in parts or whole.
-  if (!bytes || bytes.byteLength <= MAX_BODY || bytes.byteLength > 8 * MAX_BODY) return liveWorker.fetch(sub, init);
+  if (!bytes || bytes.byteLength <= MAX_BODY || bytes.byteLength > FRAME_MOST) return liveWorker.fetch(sub, init);
   const as = `page=${own.page}&try=${++own.last}`;
   const last = Math.ceil(bytes.byteLength / MAX_BODY) - 1;
   const part = (n: number) => bytes.slice(n * MAX_BODY, (n + 1) * MAX_BODY);

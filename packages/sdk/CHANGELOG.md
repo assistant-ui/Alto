@@ -12,6 +12,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   lost it, and Back to it reached the app as a `popstate` with `null`: a Next.js app changed its address and went on
   showing the page it came from, and so did an app of several HTML pages. This holds for every app, whatever version it
   is built with, and needs no new build.
+- An app that uses `cloudTransport` sends the changes that waited together over its WebSocket in several messages, cut
+  between changes, where they are more than 8 MB together. Before, they went in one, which the file refused, and those
+  changes were lost.
 
 ## 0.0.19
 
