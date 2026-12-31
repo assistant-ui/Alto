@@ -12,7 +12,7 @@ import { MAX_NOTE } from "../shared/limits";
 import type { Proposal } from "../backend/src/schema";
 import { Constraints } from "./constraints";
 import { render } from "./markdown";
-import { call, Colophon, go, Header, isOwner, Link, post, Quiet, Screen, Time } from "./page";
+import { call, Colophon, decider, go, Header, isOwner, Link, post, Quiet, Screen, Time } from "./page";
 import { blueprintShown, pageOf, type Asking, type BlueprintShown, type Summary, type View } from "./routes";
 import { clearAsk, currentShown, thisVisit, patch, setShown, show } from "./state";
 import { TooLong } from "./too-long";
@@ -27,13 +27,14 @@ function whatOf(p: Proposal): string {
   }
   if (p.status === "returned") return `Proposal: sent back to ${p.by} with your comment`;
   if (p.status !== "pending") return `Proposal, ${p.status}`;
-  if (p.kind === "constraint") return p.target === undefined ? "New constraint: waits for you" : p.text ? "Constraint change: waits for you" : "Constraint removal: waits for you";
-  if (!p.text) return "Removal: waits for you";
-  if (p.base === 0) return "New philosophy: waits for you";
-  return "Philosophy change: waits for you";
+  if (p.kind === "constraint") return p.target === undefined ? `New constraint: waits for ${decider()}` : p.text ? `Constraint change: waits for ${decider()}` : `Constraint removal: waits for ${decider()}`;
+  if (!p.text) return `Removal: waits for ${decider()}`;
+  if (p.base === 0) return `New philosophy: waits for ${decider()}`;
+  return `Philosophy change: waits for ${decider()}`;
 }
 
-const kindLine = (kind: "philosophy" | "spec" | undefined) => (kind === "philosophy" ? "A philosophy: only you change it." : "A spec: agents edit it, and you look at each change.");
+const kindLine = (kind: "philosophy" | "spec" | undefined) =>
+  kind === "philosophy" ? `A philosophy: only ${isOwner() ? "you change" : "the owner changes"} it.` : `A spec: agents edit it, and ${isOwner() ? "you look" : "the owner looks"} at each change.`;
 
 /** The change that waits after `id` in the order you go through them (`was`), as `now` has them; else the first. */
 function nextOf(was: Summary[], now: Summary[], id: number): Summary | undefined {
@@ -152,7 +153,7 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
       return (
         <div className={sheet}>
           <div>
-            <p className={kicker}>{here.length === 1 ? "A change waits for you" : `${here.length}${data.waitingMore ? "+" : ""} changes wait for you`}</p>
+            <p className={kicker}>{here.length === 1 ? `A change waits for ${decider()}` : `${here.length}${data.waitingMore ? "+" : ""} changes wait for ${decider()}`}</p>
             <p>{first.reason}</p>
           </div>
           <div>
@@ -245,7 +246,7 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
         {conflict && <p className="mt-1.5 text-sm text-destructive">{`Written against version ${p.base}, and a newer version changed the same lines. Send it back for a rewrite.`}</p>}
         {said.slice(-3).map((n, i) => (
           <p key={i} className="mt-1.5 text-muted-foreground">
-            <span className="font-medium text-foreground">{n.who === "owner" ? "You" : n.by}</span>
+            <span className="font-medium text-foreground">{n.who === "owner" && isOwner() ? "You" : n.by}</span>
             {`: ${n.kind === "revised" ? `revised: ${n.text ?? ""}` : (n.text ?? "")}`}
           </p>
         ))}

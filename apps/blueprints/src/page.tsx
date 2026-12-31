@@ -14,6 +14,8 @@ export const setWorker = (w: LiveWorker) => void (worker = w);
 export const liveWorker = () => worker!;
 /** Only the owner decides: an editor or a viewer gets no decision or constraint controls. */
 export const isOwner = () => worker!.roles.includes("owner");
+/** Whom a decision waits for, as whoever reads it says so. */
+export const decider = () => (isOwner() ? "you" : "the owner");
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 

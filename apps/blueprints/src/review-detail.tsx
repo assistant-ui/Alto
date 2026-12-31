@@ -10,7 +10,7 @@ import { useRef, useState } from "react";
 import { MAX_ANSWER_NOTE } from "../shared/limits";
 import type { Answer, Evidence, Hunch, Miss, Review } from "../backend/src/reviews-schema";
 import { inline } from "./markdown";
-import { call, Colophon, Header, isOwner, Lede, Link, plural, post, Row, Screen, Section, Tag, Time } from "./page";
+import { call, Colophon, decider, Header, isOwner, Lede, Link, plural, post, Row, Screen, Section, Tag, Time } from "./page";
 import { shortRef } from "./review-list";
 import { keepMiss, keepNote, keptMiss, keptNote, thisVisit, refresh, setShown, signedOut } from "./state";
 import { TooLong } from "./too-long";
@@ -349,7 +349,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
       </header>
       {r.needsSimon.length > 0 && (
         <section className="mb-4 border-l-2 border-brand/60 pl-3.5">
-          <h3 className="mb-1 text-meta font-semibold text-brand">Needs you</h3>
+          <h3 className="mb-1 text-meta font-semibold text-brand">Needs {decider()}</h3>
           <ul className="list-disc space-y-1 pl-5">
             {r.needsSimon.map((n, i) => (
               <li key={i}>{inline(n)}</li>

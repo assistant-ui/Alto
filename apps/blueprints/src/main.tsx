@@ -24,7 +24,7 @@ import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import { BlueprintScreen } from "./blueprint-screen";
 import { HistoryScreen, VersionScreen } from "./history-screen";
-import { Header, liveWorker, Page, plural, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
+import { decider, Header, liveWorker, Page, plural, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
 import { ReviewScreen } from "./review-detail";
 import { ReviewRow, ReviewsScreen } from "./review-list";
 import type { Listed, Shown, Summary } from "./routes";
@@ -94,7 +94,7 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
   return (
     <Screen header={<Header title={<AppName />} />}>
       {waiting.length > 0 && (
-        <Section title="Waiting for you">
+        <Section title={`Waiting for ${decider()}`}>
           {waiting.map((p) => change(p, `${p.edit ? ` · version ${p.version}` : ""}${p.revision > 1 ? " · revised" : ""}`))}
           {waitingMore && <Quiet className="my-2">{`Only the oldest ${waiting.length} are here.`}</Quiet>}
         </Section>
