@@ -4,7 +4,7 @@
 // it takes the place of the last.
 
 import type { NavigateFunction } from "react-router";
-import { appUrl, pageAt, pageStep, withParam, type AppPlace, type PageStep } from "./location";
+import { appUrl, pageAt, pageStep, sameState, withParam, type AppPlace, type PageStep } from "./location";
 import { activeAppId } from "./addresses";
 import { sideNow } from "../../windows/windows";
 
@@ -56,7 +56,7 @@ function waitingHere(): Waiting | undefined {
 }
 
 /** What the step that shows will say once a gathered write is in; undefined with none waiting for it. */
-export function waiting(): PageWrite | undefined {
+function waiting(): PageWrite | undefined {
   return waitingHere()?.write;
 }
 
@@ -111,8 +111,9 @@ window.addEventListener("pagehide", writeNow);
 
 /**
  * Puts the app's page in the URL while the URL names file `id`: a step of its own for the app's pushState
- * (`push`, once the shell owns the page's history), else in place of what's there. Before the app has said where it is, the
- * step keeps the page it names, under the file's address as it is now. The step records the page and
+ * (`push`, once the shell owns the page's history), else in place of what's there. Without `at` (the app hasn't said where
+ * it is, or is there already) the step keeps the entry it names, on its newest page and under the file's address as it is
+ * now. The step records the page and
  * its history state (pageStep), so Back and Forward take the app there, or open it there once its frame is
  * gone. Read from the address bar itself, not a render: a page that reports as the person leaves (its first load, as
  * they go Home) must not take the URL back. The app in the side window (`side`) has its steps there too, under the
@@ -122,19 +123,18 @@ export function showInUrl(id: string, at: AppPlace, navigate: NavigateFunction, 
   if (!shows(id, side)) return false;
   const { pathname, search, hash, state: kept } = stepNow();
   const here = pathname + search + hash;
-  const recorded = pageStep(kept, id);
   const path = at === undefined ? pageAt(id, { pathname, search, hash, state: kept })?.path : at?.path;
   const url = side ? here : appUrl(id, path ?? "/", new URLSearchParams(search).get("side") ?? undefined);
-  // A frame that opens again on a step's page (a hibernated tab woken) has no state of its own yet: the step keeps its.
-  const page: PageStep | undefined = at === undefined ? recorded : at ? { id, path: at.path, state: at.state ?? (recorded?.path === at.path ? recorded.state : null), doc: at.doc } : undefined;
-  const pages = { appPage: kept?.appPage, sidePage: kept?.sidePage, [side ? "sidePage" : "appPage"]: page };
+  const page: PageStep | undefined = at === undefined ? pageStep(kept, id) : at ? { id, ...at } : undefined;
+  const as = side ? "sidePage" : "appPage";
+  const pages = { appPage: kept?.appPage, sidePage: kept?.sidePage, [as]: page };
   if (push && page && canPush()) {
     writeNow();
     countWrite();
     void navigate(url, { state: pages });
     return true;
   }
-  if (url === here && (!page || JSON.stringify(recorded) === JSON.stringify(page))) return false;
+  if (url === here && (!page || sameState(kept?.[as], page))) return false;
   writeSoon({ url, usr: { ...kept, ...pages } }, (write) => {
     const { pathname, search, hash } = window.location;
     const to = new URL(write.url, window.location.origin);

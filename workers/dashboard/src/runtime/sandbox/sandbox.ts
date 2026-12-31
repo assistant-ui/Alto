@@ -136,7 +136,7 @@ export interface OpenTiming {
 
 /** The step the app asked for, or no step when the shell refuses it. */
 export type StepReply = (move?: object) => void;
-export type LocationHandler = (path: string, step: { push: boolean; state: unknown; owned?: unknown; loaded?: unknown; returned?: number; leaving: boolean; from?: [number, number]; by?: number; reply?: StepReply }) => boolean | void;
+export type LocationHandler = (path: string, step: { push: boolean; replaced: boolean; state?: unknown; owned?: unknown; loaded?: unknown; returned?: number; leaving: boolean; from?: [number, number]; by?: number; reply?: StepReply }) => boolean | void;
 
 export interface LaunchHandlers {
   onError: (message: string, code?: string) => void;
@@ -146,8 +146,10 @@ export interface LaunchHandlers {
   /** The frame must be hidden again (a direct open fell back to booting). */
   onHide: () => void;
   /**
-   * The app's page moved (load, pushState, hash change). `step`: a step the shell takes into its own history, with the
-   * page's history state, once the shell owns the page's history (alto:own-history). `owned`: whether the page says
+   * The app's page moved (load, pushState, hash change). `push`: a step the shell takes into its own history, with the
+   * page's history state, once the shell owns the page's history (alto:own-history). Until then the page doesn't tell its
+   * state. `replaced`: the page is in place of the last one, on the same entry of the app's (an older sandbox doesn't say so).
+   * `owned`: whether the page says
    * the shell owns it now, and `loaded`: whether this is the page's first report (both undefined from an older sandbox,
    * and as the page sent them). `returned`: when it began to load, for a Back or Forward of the browser's. `leaving`: it goes to `path`, another page of the app's, which reports next. `from`: how
    * far the page it left was scrolled. `by`: the app's own history.go(by). True when a step was added or a `by` started.
@@ -781,7 +783,8 @@ export function launch(
           typeof data.path === "string" &&
           onLocation?.(data.path, {
             push: data.push === true,
-            state: data.state ?? null,
+            replaced: data.replaced === true,
+            state: data.state,
             owned: data.owned,
             loaded: data.loaded,
             returned: Number.isFinite(data.returned) ? (data.returned as number) : undefined,

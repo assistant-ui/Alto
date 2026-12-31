@@ -74,6 +74,12 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   saved. Before, a page that went on showing that text looked unsaved, and each update waited for the person. With
   either, text sent as `FormData`, `URLSearchParams`, form-encoded or in a `Blob` now counts as saved too; in a `Request`
   object it isn't seen. This holds for every app, whatever version it is built with, and needs no new build.
+- An app that replaces its page while the person is elsewhere (`history.replaceState()`, a router's `replace`,
+  `location.replace()`), such as a new document that gets its address once it is saved, is on that page after Back and
+  Forward, and hears no `popstate` when it is there already. Before, Back put it on the page it had replaced: from Home
+  or another app, also when its tab had gone to sleep, and over a step of the app beside it. A state taken away with
+  `history.replaceState(null, "")` no longer comes back either. This holds for every app, whatever version it is built
+  with, and needs no new build.
 
 ## 0.0.19
 

@@ -440,7 +440,8 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // removes the frame (a hibernated tab, a reload, another site): the shell opens it again on the step's page. An entry
   // of the frame's own would be lost with it: Back then does nothing, or in WebKit empties the new frame. `owned` in
   // each report lets the shell say so to a page that just loaded (`loaded`: its first report). `from`: how far the page
-  // left was scrolled.
+  // left was scrolled. `replaced`: the app put this page or state in place of the last (replaceState, location.replace()).
+  // Behind another tab the history is the frame's again, and only this tells it from an entry the app adds there.
   let shellHistory = false;
   let shellPages = false;
   /** Where the page goes for a step of the shell's: its first report from there is that step. */
@@ -486,7 +487,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   };
   /** Off to another page of the app's, which says where it is as it loads. */
   const off = (to: URL) => post({ type: "alto:location", path: to.pathname + to.search + to.hash, owned: true, leaving: true, from });
-  const where = (push = false, loaded = false) => {
+  const where = (push = false, loaded = false, replaced = false) => {
     push ||= location.href === stepping;
     if (push) stepping = undefined;
     const left = from;
@@ -499,11 +500,11 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       ...(loaded && loadType === "back_forward" ? { returned: Date.now() - performance.now() } : {}),
       // Also once it is told to stop, as its tab goes behind another: the step it comes back to is compared with it.
       ...(shellHistory || shellPages ? { state: stateNow() } : {}),
-      ...(push ? { push: true } : {}),
+      ...(push ? { push: true } : replaced ? { replaced: true } : {}),
       ...(left ? { from: left } : {}),
     });
   };
-  where(false, true);
+  where(false, true, nav?.activation?.navigationType === "replace");
   const pushState = history.pushState;
   const replaceState = history.replaceState;
   /** What moves the page now tells the shell itself, or is no step. `push`: it adds a step of the app's. */
@@ -525,7 +526,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       const at: [number, number] = [scrollX, scrollY];
       const result = quietly(() => (push ? replaceState : original).apply(this, args), push);
       if (push || location.href !== was) from = at;
-      where(push);
+      where(push, false, name === "replaceState");
       return result;
     } as History["pushState"];
   }
@@ -618,7 +619,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       if (type === null) {
         // The step has a new state. The one the shell gives back with a step (below) is no word of the app's, and what the
         // app says of a page as the shell takes it to another step comes too late: the shell is past that page's.
-        if (!moving) where();
+        if (!moving) where(false, false, true);
         else if (moving.there) e.stopImmediatePropagation();
         return;
       }
@@ -647,7 +648,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       } else if (!quiet && type !== "traverse") {
         // A step is there: a #, a page the app shows itself (intercept()), or one in place of its page's. The frame's own
         // Back comes with a popstate, which tells it.
-        where();
+        where(false, false, type === "replace");
       }
     });
     const inOrder = () => {
