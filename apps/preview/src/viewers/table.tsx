@@ -124,11 +124,14 @@ export default function Table(props: ViewerProps) {
   const columns = useMemo(() => {
     if (!rows) return [];
     const sample = rows.slice(1, 201);
-    return Array.from({ length: sample.reduce((most, r) => Math.max(most, r.length), rows[0]!.length) }, (_, i) => {
+    // A row further down may have more cells than those before it, and each has a column.
+    const longest = rows.reduce((most, r) => (r.length > most.length ? r : most));
+    if (longest !== rows[0] && !sample.includes(longest)) sample.push(longest);
+    return Array.from({ length: longest.length }, (_, i) => {
       const cells = columnOf(sample, i);
       const read = readerOf(cells, settled);
-      const longest = Math.max(lettersOf(rows[0]![i] ?? "") + 3, ...cells.map(lettersOf));
-      return { name: rows[0]![i] ?? "", width: Math.min(320, Math.max(72, Math.round(longest * 7.2) + 24)), number: cells.some(Boolean) && cells.every((c) => !c || read(c) !== undefined) };
+      const letters = Math.max(lettersOf(rows[0]![i] ?? "") + 3, ...cells.map(lettersOf));
+      return { name: rows[0]![i] ?? "", width: Math.min(320, Math.max(72, Math.round(letters * 7.2) + 24)), number: cells.some(Boolean) && cells.every((c) => !c || read(c) !== undefined) };
     });
   }, [rows, settled]);
   const body = useMemo(() => {
