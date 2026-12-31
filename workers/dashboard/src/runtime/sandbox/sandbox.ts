@@ -35,7 +35,7 @@ import { linkedPage } from "../../shell/shell-paths";
 import { firstPress, framePresses, type Press, pressedIn, pressedInAlto, TELLS_PRESS, unpressed, waitsForPress } from "../permissions/first-open";
 import { askDropChats, askLink, askMineChats, askReadChats, askStart } from "../permissions/press-question";
 import { say } from "../../shell/panels/say";
-import { appVisible } from "../../shell/pwa";
+import { appVisible, forgetPage } from "../../shell/pwa";
 import { askToRaiseLimit, askToSetUpAi, refreshAccountGrants, requestPermission } from "../permissions/permissions";
 import { declares, notDeclared } from "../../../../../packages/app-bundle/src/swbn/manifest";
 import { mayAct, RATE_LIMITED, isShellAction, type SheetGate } from "../../shell/shell-actions";
@@ -1005,6 +1005,7 @@ export function launch(
       embeds = undefined;
       capabilities.newPage();
       offers?.newPage();
+      forgetPage(iframe);
     },
     ...(picture && { flags: PICTURE_FLAGS }),
     refuseOpen: () => {

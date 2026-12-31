@@ -214,8 +214,11 @@ let decided = -1;
 /** How long an app's page in a hidden window has for an answer: the browser runs those last, so on a busy computer one that is well may need most of it. */
 const HIDDEN_ANSWER_MS = 60_000;
 
-/** How often in a row each app's page gave no answer. One that last said it holds something is at -Infinity: its silence is no reason to reload over that. */
-const missed = new WeakMap<HTMLIFrameElement, number>();
+/** The page in each app's frame: how often in a row it gave no answer. One that last said it holds something is at -Infinity: its silence is no reason to reload over that. */
+const pages = new WeakMap<HTMLIFrameElement, { missed: number }>();
+/** The frame's page is gone (onPageLeft), and what it said with it. */
+export const forgetPage = (f: HTMLIFrameElement) => void pages.set(f, { missed: 0 });
+const pageIn = (f: HTMLIFrameElement) => pages.get(f) ?? (forgetPage(f), pages.get(f)!);
 
 /**
  * Agrees once no work runs and the open apps' pages hold nothing a reload would lose, by the rules of an app's own update
@@ -230,12 +233,14 @@ async function whenIdle(again = false) {
   if (!waiting) return;
   const hidden = document.visibilityState === "hidden";
   // It was in front since: one that went wrong before may be well.
-  if (!again) for (const f of appPages()) if (missed.get(f)! > 0) missed.delete(f);
-  const frames = () => appPages().filter((f) => (missed.get(f) ?? 0) < 2);
+  if (!again) for (const f of appPages()) pageIn(f).missed = Math.min(pageIn(f).missed, 0);
+  const asked = new Map(appPages().map((f) => [f, pageIn(f)] as const).filter(([, page]) => page.missed < 2));
+  const frames = () => [...asked.keys()];
   const held = await blockedBy({ frames, working, answerMs: hidden ? HIDDEN_ANSWER_MS : undefined }, hidden ? AWAY_MS : INPUT_QUIET_MS);
   for (const [f, holds] of held.said) {
-    if (holds !== undefined) missed.set(f, holds ? -Infinity : 0);
-    else if (look === looks) missed.set(f, (missed.get(f) ?? 0) + 1);
+    const page = asked.get(f)!;
+    if (holds !== undefined) page.missed = holds ? -Infinity : 0;
+    else if (look === looks) page.missed++;
   }
   if (look !== looks) return;
   if (!held.why) return agree();
