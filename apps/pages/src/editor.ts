@@ -2279,8 +2279,8 @@ export class Editor {
 
   /** A link opens for a viewer's press, and with ⌘ for who can write, whose press puts the caret. It never takes the page away. */
   #click(e: MouseEvent) {
-    // A third click takes the one block: with the start of the next one, Delete, Cut and typing would join that to it. After the browser said what it selected.
-    if (e.detail === 3 && this.#editable) setTimeout(() => {
+    // A third click, and each quick one after it, takes the one block: with the start of the next one, Delete, Cut and typing would join that to it. After the browser said what it selected.
+    if (e.detail >= 3 && this.#editable) setTimeout(() => {
       const sel = this.#at && this.#tight(this.#at);
       if (sel && sel !== this.#at) this.#editor.update(() => void this.#select(sel), { discrete: true });
     });
