@@ -139,7 +139,8 @@ export class Doc extends DurableObject<Env> {
                 execute: (pieces, { caller }) => {
                   if (!canWrite(rolesOf(caller))) throw new StatewireReject("Only the document's owner and editors change it.", { code: "forbidden" });
                   const { text, rev } = this.read();
-                  return this.#edits.edit({ name: this.title() ?? "the document", text, version: String(rev) }, pieces, caller, async (next) => String(this.write(next, rev).rev));
+                  // Not its title: an edit of that would then look like another one when it is sent again.
+                  return this.#edits.edit({ name: "the document", text, version: String(rev) }, pieces, caller, async (next) => String(this.write(next, rev).rev));
                 },
               }),
             },
