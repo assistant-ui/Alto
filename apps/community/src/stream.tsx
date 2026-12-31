@@ -90,10 +90,12 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
     setReadAt(returned);
     setReplying((now) => replyOf(place.id) ?? now);
   }
-  const [editing, setEditing] = useState<{ id: string; at?: number }>();
+  /** What was being typed over a message as this stream was left. */
+  const [left] = useState(() => unsent.typing(place.id));
+  const [editing, setEditing] = useState<{ id: string; at?: number } | undefined>(left?.over && { id: left.over.message.id, at: left.over.at });
   /** What is typed over that message now: an object of its own each time one is opened. */
-  const typed = useRef<Words>({});
-  const { stream, older, readOlder, broke, held, gone } = useStream(place.id, documents, send, touched, problem, editing?.id);
+  const typed = useRef<Words>(left ?? {});
+  const { stream, older, readOlder, broke, held, gone } = useStream(place.id, documents, send, touched, problem, editing?.id, left?.over?.message);
   const [flash, setFlash] = useState<string>();
   const scroller = useRef<HTMLDivElement>(null);
   /** Where the person had read to as the stream opened, or the newest message shown before the last break: the "New" line stays above the first message after it. */
@@ -393,21 +395,24 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                       pinned={pinned.has(m.id)}
                       flash={flash === m.id}
                       editing={editing?.id === m.id && !m.deleted}
+                      typed={typed.current.text}
                       onTyped={(text) => ((typed.current.text = text), unsent.type(place.id, typed.current))}
                       reveal={firstRun && m.id === "welcome" && !revealed && (revealed = true)}
                       quoteName={m.reply ? nameOf(m.reply.author) : ""}
                       onReply={() => setReplying(m)}
-                      onEdit={() => ((typed.current = {}), setEditing({ id: m.id, at: version() }))}
+                      onEdit={() => ((typed.current = { over: { message: m, at: version() } }), setEditing({ id: m.id, at: version() }))}
                       onEdited={async (text) => {
                         const [mine, was] = [typed.current, typed.current.text];
+                        mine.sent = true;
                         const saved = await onEdit(m, text, editing?.at);
+                        delete mine.sent;
                         // Its field closed since, or the stream was left: another one open by now stays as it is, and what was sent and refused has no other place.
                         if (!scroller.current || typed.current !== mine) {
                           if (mine.text === was) unsent.edited(place.id, mine);
                           return void (!saved && was?.trim() && mine.told !== text && onLost("That edit wasn't saved.", text));
                         }
                         // Changed somewhere else since: the next save is over what it says now.
-                        if (!saved) setEditing((e) => e && { ...e, at: version() });
+                        if (!saved) (setEditing((e) => e && { ...e, at: version() }), mine.over && (mine.over.at = version()));
                         // What was typed since stays.
                         else if (mine.text === was) doneEditing(m.id);
                       }}

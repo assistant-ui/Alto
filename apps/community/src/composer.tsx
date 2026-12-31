@@ -14,8 +14,8 @@ export type Place = { id: string; label: string; hint: string; slow: { channel: 
 export type Pending = { id: string; channel: string; thread?: string; text: string; replyTo?: Answered; files?: Upload[]; at: number; status: "sending" | "sent" | "failed" };
 
 /** A message's words being changed: Enter saves, Escape leaves them. `blank`: they may all go, as its files stay. */
-export function EditField({ text, blank, onTyped, onSave, onCancel }: { text: string; blank: boolean; /** What is in the box, once it isn't the message's own words; undefined as it is saved or cancelled. */ onTyped: (text: string | undefined) => void; onSave: (text: string) => Promise<void>; onCancel: () => void }) {
-  const [draft, setDraft] = useState(text);
+export function EditField({ text, typed, blank, onTyped, onSave, onCancel }: { text: string; /** What was typed over it before the stream was left. */ typed?: string; blank: boolean; /** What is in the box, once it isn't the message's own words; undefined as it is saved or cancelled. */ onTyped: (text: string | undefined) => void; onSave: (text: string) => Promise<void>; onCancel: () => void }) {
+  const [draft, setDraft] = useState(typed ?? text);
   const { length } = [...draft];
   const ready = length <= LIMITS.chars && (blank || !!draft.trim());
   const box = useRef<HTMLTextAreaElement>(null);
