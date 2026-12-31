@@ -154,9 +154,11 @@ const IdeHost = resource((project: Project) => {
       if (file.text === text) return { id, path: file.path, version: file.version };
       if (file.version !== version) throw new StatewireReject(`${file.path} has changed since.`, { code: "stale", payload: { text: file.text, version: file.version } satisfies Stale });
       fits(text, file.text.length);
-      file.version = crypto.randomUUID();
+      const next = crypto.randomUUID();
+      // Kept, then shown: one refused for want of room would else answer as done when it is sent again.
+      project.files.write(id, text, next);
+      file.version = next;
       file.text = text;
-      project.files.write(id, text, file.version);
       project.events.emit("changed", { path: file.path, change: "written" }, this.caller);
       return { id, path: file.path, version: file.version };
     },
