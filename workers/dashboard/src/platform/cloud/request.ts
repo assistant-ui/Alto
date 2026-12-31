@@ -49,9 +49,6 @@ export class CloudError extends ShellError {
   }
 }
 
-/** Whether a change that failed with `e` may be in all the same: the connection was lost, or its server broke off under it. */
-export const lostAnswer = (e: unknown): boolean => e instanceof TypeError || (e instanceof ShellError && "lost" in e && e.lost === true);
-
 const unanswered = (changes: boolean) => (e: unknown): never => {
   if ((e as { name?: unknown } | null)?.name === "AbortError") throw e;
   throw new CloudError("unreachable", noAnswer(changes ? "once" : "repeatable"), {}, false, changes);

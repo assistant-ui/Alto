@@ -1,9 +1,9 @@
 import type { Invite } from "../../../../cloud/files/sharing/inbox";
-import { noAnswer } from "../../platform/cloud/refusal";
+import { lostAnswer, noAnswer } from "../../platform/cloud/refusal";
 import { fileName } from "../../../../../packages/protocol/src/shown-name";
 import { tellAnswered } from "./answered";
 import { limited } from "../../platform/cloud/answer-limit";
-import { CloudError, cloudJson, lostAnswer } from "../../platform/cloud/request";
+import { CloudError, cloudJson } from "../../platform/cloud/request";
 import { dropLiveWorkersCache } from "../../runtime/live-workers/cache";
 import { notifyLiveFilesChanged } from "../livefile/records";
 

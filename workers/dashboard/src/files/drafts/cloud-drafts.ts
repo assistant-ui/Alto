@@ -1,6 +1,7 @@
 import type { GuestClaim, GuestClaimed, GuestDelete, GuestDrafts } from "../../../../../packages/protocol/src/guest-calls";
 import { takenBack } from "../../platform/cloud/answer-limit";
-import { CloudError, cloudJson, lostAnswer, readSoon } from "../../platform/cloud/request";
+import { lostAnswer } from "../../platform/cloud/refusal";
+import { CloudError, cloudJson, readSoon } from "../../platform/cloud/request";
 import type { AccountUser } from "../../account/session";
 
 /** How long a sign-in waits for the drafts open as it was made. */

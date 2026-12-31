@@ -23,6 +23,9 @@ export const noneHere = (status: number, error?: unknown): boolean =>
 export const brokeOff = (status: number, body: { error?: unknown } | null | undefined): boolean =>
   status >= 500 && (!body?.error || body.error === "restarting" || body.error === "cloud-error");
 
+/** Whether a change that failed with `e` may be in all the same: the connection was lost, or its server broke off under it. */
+export const lostAnswer = (e: unknown): boolean => e instanceof TypeError || (e instanceof ShellError && "lost" in e && e.lost === true);
+
 export interface Refusal {
   code: string;
   message: string;
