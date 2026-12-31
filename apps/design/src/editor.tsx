@@ -42,6 +42,8 @@ const items = [
 
 type Props = {
   children: ReactNode;
+  /** What stands in the bar before the app's own buttons. */
+  earlier?: ReactNode;
   choose: (id: string) => void; manage: (target: string, op: PageEdit) => Promise<boolean>; backup: () => void;
   importPages: (file: File) => Promise<boolean>;
   views: Map<string, Viewport>;
@@ -65,7 +67,7 @@ const shapes = [
   { name: "Line", icon: MinusSignIcon, width: "100%", height: 1, borderRadius: 0 },
 ];
 
-export function Editor({ importPages, views, pageScroll, layersOpen, showLayers, choose, manage, backup, worker, state, selectedIds, select, canEdit, me, people, edit, run, children }: Props) {
+export function Editor({ importPages, views, pageScroll, layersOpen, showLayers, choose, manage, backup, worker, state, selectedIds, select, canEdit, me, people, edit, run, children, earlier }: Props) {
   useDrawing(state);
   const { doc } = state;
   const narrow = useNarrow();
@@ -353,11 +355,11 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
           {canEdit && insert}
         </div>
       </>}
-      right={board && <div className="pill">
+      right={<>{earlier}{board && <div className="pill">
         {selected && <IconButton icon={SidebarRightIcon} label="Properties" shortcut="mod+i" on={properties} onClick={() => inspect(!properties)} />}
         <IconButton icon={PlayIcon} label="Preview" onClick={() => open({ kind: "preview" })} />
         <IconButton icon={SourceCodeIcon} label="Export code" onClick={() => open({ kind: "code" })} />
-      </div>} />
+      </div>}</>} />
     {board && <div className="pill design-tools" role="toolbar" aria-label="Canvas tools">
       <IconButton label="Select layers" icon={Cursor01Icon} on={!hand && !space} shortcut="V" onClick={() => pan(false)} />
       <IconButton label="Pan canvas" icon={HandIcon} on={hand || space} shortcut="H" onClick={() => pan(!hand)} />
