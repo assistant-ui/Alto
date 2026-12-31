@@ -79,7 +79,7 @@ export async function liveWorkerCall(app: FileApp, id: string, call: "_delete" |
   return limited("change", () => mayBeDone(id), async () => {
     const res = await actorCall(app, id, call, "POST", body ?? {});
     const said = await res.json().catch(() => null);
-    if (!res.ok) throw refusal(res, said);
+    if (!res.ok) throw refusal(res, said, true);
     dropLiveWorkersCache(app.did);
     // Put back, but the name it has by now was lost on the way.
     if (!said && call === "_restore") throw mayBeDone(id);
@@ -95,7 +95,7 @@ export async function liveWorkerRequest(app: BackendApp, id: string, path: strin
   const res = await ("bytes" in body ? actorCall(app, id, path, "PUT", body.bytes, signal) : actorCall(app, id, path, "POST", body.json, signal));
   const out = await res.json().catch(() => null);
   if (res.ok) return out;
-  throw refusal(res, out);
+  throw refusal(res, out, true);
 }
 
 /**
@@ -108,7 +108,7 @@ export async function forkStep(app: FileApp, id: string, body: { app?: string; h
   try {
     const res = await actorCall(app, id, "_fork", "POST", body);
     const out = (await res.json().catch(() => null)) as { fork?: string; id?: string; title?: string; error?: string; message?: string } | null;
-    if (!res.ok) throw refusal(res, out);
+    if (!res.ok) throw refusal(res, out, true);
     if (res.status === 202 && out?.fork) return { more: out.fork };
     // Made, but which file it is was lost on the way.
     if (!out?.id) throw mayBeDone(id);
@@ -128,7 +128,7 @@ export async function newLiveWorker(
 ): Promise<LiveWorkerEntry & { host: string }> {
   const res = await createLiveWorker(app, name, cloudSide(app), { home, host, title, folder, draft, exact, named, once, sending });
   const body = (await res.json().catch(() => null)) as (LiveWorkerEntry & { host: string; error?: string; message?: string }) | null;
-  if (!res.ok || !body) throw refusal(res, body);
+  if (!res.ok || !body) throw refusal(res, body, true);
   dropLiveWorkersCache(app.did);
   return body;
 }

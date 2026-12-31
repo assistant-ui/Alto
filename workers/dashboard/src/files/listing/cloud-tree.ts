@@ -78,7 +78,7 @@ async function readTree(byApp: TreeRead["byApp"], got: (tree: CloudTreeSoFar) =>
   const res = await signedInFetch("/api/cloud/actors?parts", { cache: "no-store" });
   if (!res.ok || !res.body || !res.headers.get("content-type")?.includes("ndjson")) {
     // A refusal, or a cloud from before the parts, for the minutes a deploy takes.
-    const { files, folders, trash, trashedSessions } = await cloudAnswer<{ files: HostFile[]; folders?: CloudFolder[]; trash?: CloudTrashed[]; trashedSessions?: TrashedSession[] | null }>(res);
+    const { files, folders, trash, trashedSessions } = await cloudAnswer<{ files: HostFile[]; folders?: CloudFolder[]; trash?: CloudTrashed[]; trashedSessions?: TrashedSession[] | null }>(res, false);
     return got({ files: files.map(abs), folders: folders ?? [], trash: (trash ?? []).map(abs), sessions: trashedSessions ?? null, apps: new Set(files.map((f) => f.app.did)), waiting: new Set(), silent: new Set() });
   }
   let tree: CloudTreeSoFar | undefined;
@@ -255,7 +255,7 @@ export function cloudPeople(user: string): PeopleRead {
   const read: PeopleRead = { user, drops, listedAt: skip ? tree?.at : undefined, began: Date.now(), files: had?.files ?? {} };
   void (async () => {
     const headers = skip ? { [UNSHARED_APPS]: skip } : undefined;
-    read.files = (await cloudAnswer<{ files: PeopleRead["files"] }>(await signedInFetch("/api/cloud/actors/people", { cache: "no-store", headers }))).files;
+    read.files = (await cloudAnswer<{ files: PeopleRead["files"] }>(await signedInFetch("/api/cloud/actors/people", { cache: "no-store", headers }), false)).files;
   })()
     .catch(() => {})
     .finally(() => (read.ended = Date.now()));

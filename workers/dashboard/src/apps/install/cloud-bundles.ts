@@ -142,6 +142,6 @@ export async function latestCloudBundle(did: string): Promise<{ version: string;
 export async function latestCloudBundleOrThrow(did: string): Promise<{ version: string; build?: number; hash: string; did?: string } | undefined> {
   const res = await fetch(`/api/cloud/bundles/${encodeURIComponent(did)}/latest`, { credentials: "same-origin", cache: "no-store" });
   if (res.status === 404) return undefined;
-  const latest = await cloudAnswer<{ version: string; build?: number; hash?: string; did?: string }>(res);
+  const latest = await cloudAnswer<{ version: string; build?: number; hash?: string; did?: string }>(res, false);
   return latest.hash ? { ...latest, hash: latest.hash } : undefined;
 }

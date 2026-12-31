@@ -34,10 +34,10 @@ export async function actorCall(app: FileApp, id: string, call: string, method: 
 /**
  * A host's refusal, as a CloudError: its JSON error, else its status, which is in its details either way. `unsent` there:
  * it was said here before the call went out (sendToCloud), so nothing was done. "cloud-unavailable" without it:
- * sendToCloud can't say whether the call got there.
+ * sendToCloud can't say whether the call got there. `changes`: whether the call changes anything (cloudAnswer).
  */
-export function refusal(res: Response, out: { error?: string; message?: string; unsent?: boolean } | null): CloudError {
-  const lost = !out?.unsent && (out?.error === "cloud-unavailable" || brokeOff(res.status, out));
+export function refusal(res: Response, out: { error?: string; message?: string; unsent?: boolean } | null, changes: boolean): CloudError {
+  const lost = changes && !out?.unsent && (out?.error === "cloud-unavailable" || brokeOff(res.status, out));
   return new CloudError(out?.error ?? "error", out?.message ?? `Something went wrong (${res.status}). Try again.`, { status: res.status, ...(out?.unsent === true && { unsent: true }) }, false, lost);
 }
 
@@ -67,7 +67,7 @@ export async function discardByDid(did: string, id: string): Promise<void> {
 /** A copy of a file as a .zip, for its owner (GET /actor/<id>/_export), as it starts to come. */
 export async function fileCopy(did: string, id: string, signal?: AbortSignal): Promise<Response> {
   const res = await sendByDid(did, id, "_export", "GET", undefined, signal);
-  if (!res.ok) throw refusal(res, await res.json().catch(() => null));
+  if (!res.ok) throw refusal(res, await res.json().catch(() => null), false);
   return res;
 }
 
@@ -107,6 +107,6 @@ export async function limitedCall<T>(did: string, id: string, kind: "read" | "ch
     if (res.ok && out) return out;
     // Taking away, a failure on the way is no answer either, unless it was never asked.
     if (still && !out?.unsent && out?.error !== "no-host" && (res.ok || (res.status >= 500 && !readRefusal(res.status, out).answered))) throw late();
-    throw refusal(res, out);
+    throw refusal(res, out, kind === "change");
   });
 }
