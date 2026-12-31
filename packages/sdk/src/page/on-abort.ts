@@ -10,10 +10,7 @@ let left = false;
 /** Runs `then` once as `signal` aborts. Returns the undo, for the call's own end. */
 export function onAbort(signal: AbortSignal | null | undefined, then: () => void): () => void {
   if (!signal || left) return () => {};
-  const off = () => {
-    listening.delete(off);
-    signal.removeEventListener("abort", aborted);
-  };
+  const off = () => void (listening.delete(off) && signal.removeEventListener("abort", aborted));
   const aborted = () => (off(), then());
   listening.add(off);
   signal.addEventListener("abort", aborted);

@@ -32,10 +32,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   scrolled in it. A page only as tall as its frame, as with `min-height: 100vh` on the body, reports a height only once
   its contents are taller. Before, one with margins made a frame that follows it grow for as long as it was open. This
   takes a new build of the app.
-- In Safari, a page whose backend calls go through the shell that shows it no longer stays in memory once its frame is
-  gone. Before, one that gave a call some kinds of `AbortSignal` (`AbortSignal.any`, a `Request`'s) stayed there whole
-  after it was closed, reloaded or replaced by a newer build. For this, build your app again. Safari still keeps a page
-  that gives such a signal to a call that goes to Alto's cloud directly, or to `fetch` itself.
+- In Safari, a page no longer stays in memory after its frame is gone because of a call it made through the SDK. Before,
+  one that gave a backend call some kinds of `AbortSignal` (`AbortSignal.any`, a `Request`'s), or used
+  `LanguageModel`, could stay there whole after it was closed, reloaded or replaced by a newer build. For this,
+  build your app again. Safari still keeps a page that gives such a signal to `fetch` itself.
 - `alto.delayShow()`, called as the app's script starts, also holds back an app with words in its HTML. In Chrome and
   Firefox such an app was often shown while it still said "Loading…". There, an app is now shown once all its module and
   `defer` scripts have run, or a second after its first paint if they take longer, whether it calls this or not. A call

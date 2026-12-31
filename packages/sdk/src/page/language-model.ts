@@ -27,6 +27,7 @@
 
 import type { LanguageModelV4FilePart, LanguageModelV4Message, LanguageModelV4TextPart } from "@ai-sdk/provider";
 // index.ts and this file import each other: each uses the other's exports only when called, never as it loads.
+import { onAbort } from "./on-abort.ts";
 import { aiCall, alto, CloudError, type StreamPart } from "../index.ts";
 import { runToolLoop } from "../tool-loop.ts";
 
@@ -451,12 +452,16 @@ export class LanguageModel extends EventTarget {
   #enqueue<T>(signal: AbortSignal | undefined, stop: AbortController, job: (signal: AbortSignal) => Promise<T>): Promise<T> {
     if (this.#destroyed) return Promise.reject(abortError());
     if (signal?.aborted) return Promise.reject(abortError(signal.reason));
-    const combined = AbortSignal.any([stop.signal, this.#all.signal, ...(signal ? [signal] : [])]);
+    // A signal of its own, not AbortSignal.any's: that one Safari keeps for as long as anything listens to it (on-abort.ts).
+    const own = new AbortController();
+    const combined = own.signal;
+    const overs = [stop.signal, this.#all.signal, signal].map((s) => (s?.aborted ? own.abort(s.reason) : onAbort(s, () => own.abort(s!.reason))));
+    const ended = () => overs.forEach((over) => over?.());
     const run = this.#queue.then(() => {
       if (combined.aborted) throw abortError(combined.reason);
       return job(combined);
     });
-    this.#queue = run.catch(() => {});
+    this.#queue = run.then(ended, ended);
     return run.catch((e) => {
       throw combined.aborted ? abortError(combined.reason) : e;
     });
