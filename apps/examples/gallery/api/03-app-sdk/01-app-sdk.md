@@ -128,9 +128,9 @@ Apps without the plugin can write `alto.screens` by hand as an array of `{ path,
 
 **Experimental, not available yet.** An entry in Inbox can open in one of your app’s [screens](#list-your-apps-screens).
 
-A `view` screen keeps the viewer role in Alto. It takes presses and scrolls and can’t answer. While viewing or locked, the screen can read its file’s info and call only the methods in its `calls` list. Other routes, including streams, WebSockets and the app’s server, become available on unlock.
+A `view` screen keeps the viewer role in Alto. It takes presses and scrolls and can’t answer. While viewing or locked, the screen can read its file’s info and call only the methods in its `calls` list. Other routes, including streams, WebSockets and the app’s server, become available on unlock. So do a file on the person’s own host and `alto.files.list()`.
 
-An `edit` screen returns the changed data as a JSON object of at most 64 KB. The host must validate an edit against the type’s data schema before using it. A `respond` screen returns the type’s answer. For either, the first press on the cover restarts the page with the person’s rights. New data locks it again. The SDK sends `alto.answer` only right after a press in the unlocked page. Alto checks the press again for an edit, not for a response, which the person sees in the showing app and sends there.
+An `edit` screen returns the changed data as a JSON object of at most 64 KB. The host must validate an edit against the type’s data schema before using it. A `respond` screen returns the type’s answer. For either, the first press on the cover restarts the page with the person’s rights. New data locks it again. The SDK sends `alto.answer` only right after a press in the unlocked page. For an edit Alto checks the press again. For a response it tells the showing app whether there was one.
 
 For example, call `alto.answer({ step: "interview" })`. Alto forwards only the fields listed above and ignores others, such as an `id`. Alto drops an invite’s answer for another time than the entry’s. Inbox uses `readAnswer` to get the ID and the sentence “Interview: Iris Bell” from the original entry and the response. The name comes from the entry even when the screen knows the candidate by a different name.
 
@@ -158,6 +158,48 @@ screen.update(candidate); // replaces the whole value, up to 64 KB of JSON
 ```
 
 `app` is an optional suggestion. Alto asks even for a single match. If no installed app offers the requested action, Alto offers viewers. It remembers the choice on this device for this account, showing app, type and action actually opened. A viewer choice leaves the person free to choose an editor later. The chosen app gets the data and may keep it. Only an answer reveals its `{ did, name }` to the showing app.
+
+### Show a card
+
+**Experimental, not available yet.** `alto.card` makes a screen a card: open, it follows what it’s about. Once the person answered, it stays as it was at that moment. Write two functions.
+
+```ts
+alto.card({
+  live(entry, show) {
+    const read = async () => show(await worker.call("candidate", entry.id));
+    const timer = setInterval(read, 3000);
+    void read();
+    return () => clearInterval(timer);
+  },
+  draw({ shown, answer, frozen, card }) {
+    title.textContent = shown.name + " · " + (answer?.step ?? shown.step);
+    button.hidden = frozen;
+    button.onclick = async () => alto.card.answer(await worker.call("interview", shown.id, card?.id));
+  },
+});
+```
+
+`live` runs only while the card is open. Call `show` with JSON at each change and return a function that stops. `draw` draws from `shown` alone. `alto.card.answer(value)` works like [`alto.answer`](#send-an-answer) and sends what was shown at the press along with it. Above 64 KB of JSON that part is dropped and the answer still goes.
+
+For an answered card `draw` runs once with `frozen: true`, the `shown` from then and the `answer`. If no `shown` was kept, it gets the entry’s data in its place. Frozen: draw what was decided, no controls. The screen has no file then, and every backend call is refused.
+
+`card.id` is the card’s own on every device. Pass it to your backend with the change and return the first result when it comes again. If an answer got lost, the person can press once more: nothing changes twice and the answer goes out again.
+
+The showing app gives the ID as `card` and gets what was shown as the third argument of `onAnswer`. It keeps both the answer and `shown`, then passes them back:
+
+```ts
+const entry = { type: "candidate", action: "respond", data: candidate, card: "entry-7" } as const;
+const open = alto.embedData(slot, entry, {
+  onAnswer(answer, from, shown) {
+    open.remove();
+    alto.embedData(slot, { ...entry, app: from.app.did, handled: { answer, shown } });
+  }
+});
+```
+
+`card` has up to 128 letters, digits and `.` `_` `:` `-`. An answered card opens only in the app named in `app`. Alto doesn’t ask which app to use. If that app isn’t installed or can’t open it, `onUnavailable` beside `onAnswer` runs: draw your own view. A screen that draws with `alto.onData` alone doesn’t know it was answered.
+
+An answer is what the app says, not the person’s word. `from.pressed` is Alto’s: `true` for a press in the screen that no earlier answer used, `false` for none and `"unknown"` where the browser can’t tell (Safari, Firefox). It doesn’t say what was pressed. For an app you didn’t build, or without `true`, show the answer in your own words and take a press of your own before you act on it.
 
 <!-- /app-screens -->
 

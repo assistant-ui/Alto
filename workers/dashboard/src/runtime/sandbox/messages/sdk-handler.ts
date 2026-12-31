@@ -40,6 +40,7 @@ import type { FrameOf } from "../../../../../../packages/shell/src/dbat";
 import { connectHost, hostOffline } from "../../dbat/connect";
 import { loadHosts } from "../../live-workers/saved-hosts";
 import { wholeCharacters } from "../../../../../../packages/protocol/src/file-names";
+import { SCREEN_ONLY } from "../../../../../../packages/protocol/src/screen-calls";
 import { onShellHost } from "../../../../../../packages/protocol/src/file-host";
 import { eraseAppData } from "../erase";
 import { launchLinks, openShare } from "../../../files/sharing/open-share";
@@ -117,6 +118,14 @@ export async function cloudRequest(
     if (quiet) return quiet;
     throw new CloudError("read-only", READ_ONLY);
   }
+  // A view or locked screen has its own file at most, and an answered card none: neither hears of the app's others. A token
+  // of another host can't say which screen it is for, and would read all the app has there.
+  if (embed?.screen && embed.role === "viewer") {
+    const elsewhere = () => !onShellHost(typeof msg.to === "string" ? msg.to : liveFile?.actor);
+    if (msg.type === "alto:files-list" || msg.type === "alto:files-recent" ||
+        ((msg.type === "alto:dbat-broker" || msg.type === "alto:dbat-build") && (embed.screen.handled || elsewhere())))
+      throw new CloudError("screen-call", SCREEN_ONLY);
+  }
   const readCurrent = () => (loadCurrent ? loadCurrent() : getApp(app.id).then((a) => a ?? app));
   if (msg.type === "alto:hello") {
     const preflight = msg.preflight === true;
@@ -171,7 +180,7 @@ export async function cloudRequest(
       // A file's (alto.embedFile) runs as a viewer at most (`role`): @alto-os/sdk caps its own calls with it too.
       ...(embed ? { embedded: { app: embed.by, ...(embed.role ? { role: embed.role } : {}) }, selection: embed.selection.get() } : {}),
       ...(import.meta.env.VITE_APP_SCREENS === "1" && !embed && !picture && opensScreens(app) && { canEmbedData: true }),
-      ...(import.meta.env.VITE_APP_SCREENS === "1" && embed?.screen && { data: embed.screen.hello() }),
+      ...(import.meta.env.VITE_APP_SCREENS === "1" && embed?.screen && { data: embed.screen.hello(), card: embed.screen.card, handled: embed.screen.handled }),
       // DBAT: where this host's broker is (src/runtime/dbat/shell.ts), for the app's own token (backend.token()). A file on
       // another host gets its host's broker only when the app first needs it (alto:dbat-broker): looking it up costs
       // that host a request, and most apps never make a direct call.

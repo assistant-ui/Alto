@@ -82,7 +82,12 @@ export type EmbedOf = {
   role?: "viewer";
   screen?: {
     hello(): unknown;
-    message(data: Record<string, unknown>, post: (msg: unknown) => void): void;
+    /** The entry's own id, for its page's hello. */
+    card?: string;
+    /** Answered already: for its page's hello too. The frame gets no file and may call nothing, not even what the screen lists. */
+    handled?: { shown?: unknown; answer: unknown };
+    /** `pressed`, of an answer: whether the shell knows of a press in this frame that no earlier answer used. "unknown" where the browser can't tell. Never the frame's own word. */
+    message(data: Record<string, unknown>, post: (msg: unknown) => void, pressed?: boolean | "unknown"): void;
     type: string;
     action: string;
     changed(): void;

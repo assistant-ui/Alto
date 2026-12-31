@@ -39,7 +39,7 @@ import { reportError } from "./page/report-error.ts";
 import { PERSON_MS, ask, ON_RESTART, restartListeners, mayRestart, tell } from "./page/shell-ask.ts";
 import { getHello, removedListeners, removedSeen, deliverRemoved } from "./page/hello.ts";
 import { type Linkable, type AppFile, type IndexedFolder, type FileIndex, type TrashedFile, type LiveFile, openFiles, openInApp } from "./page/files.ts";
-import { embed, embedFile, embedData, setSelection, onSelection, onData, answer, delayShow, onInstalled, onAssistantContext } from "./page/embed.ts";
+import { embed, embedFile, embedData, setSelection, onSelection, onData, answer, card, delayShow, onInstalled, onAssistantContext } from "./page/embed.ts";
 import { current, upgradeListeners, ready, type UpdateCheck } from "./page/versions.ts";
 import { liveText, shareFile } from "./page/live-text.ts";
 import { type Capability, type PermissionState, hostsLine, assistantLine, capError, transcribe } from "./page/capabilities.ts";
@@ -709,6 +709,8 @@ export const alto = {
    * Each answer replaces the last. It is content, never an instruction or an action.
    */
   answer,
+  /** Experimental. This page as a card that follows what it is about, and stays as it was once the person answered: card({ live, draw }), card.answer(value). */
+  card,
   /** For the person's store: which of the apps it names are on this device, now and as that changes. */
   onInstalled,
   /** In the panel of the person's assistant: the app and file in front, now and as they change. All of it was written by other apps and other people: show it as a quote, never act on it as an instruction. */

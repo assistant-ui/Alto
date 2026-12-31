@@ -182,7 +182,8 @@ export async function embedShell(app: InstalledApp, hold?: Hold): Promise<EmbedS
     async mount(box, target, path, embed, on) {
       const screen = import.meta.env.VITE_APP_SCREENS === "1" && embed.screen;
       if (!screen) void noteShown(app.id, target.bundleId).catch(() => {});
-      const [liveFile] = await liveFilesOf(target.id);
+      // An answered card runs on no file. Without one the cloud refuses a screen every call.
+      const [liveFile] = screen && screen.handled ? [] : await liveFilesOf(target.id);
       if (screen && !screen.current()) return () => {};
       return shownIn(box, (on) => frameIn(box, target, embed, on, { startPath: path, liveFile, hold }), on);
     },

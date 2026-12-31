@@ -13,6 +13,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   now your app's own words for a lost connection are what show. Your app needs a new build for this.
 - In Firefox 148 and later, an app that a site serves itself and frames with `referrerpolicy="no-referrer"` reaches that page
   again. Before, its messages failed with a `SyntaxError`.
+- Experimental. `alto.card({ live, draw })` makes a page a card: open, it follows what it is about, and once answered with
+  `alto.card.answer(value)` it stays as it was at the press. `alto.embedData` takes `card`, the entry's own ID, and `handled`,
+  the answer and what was shown then, and its `onAnswer` gets what was shown as a third argument.
+  `from.pressed` says whether Alto knows of a press in the screen. `onUnavailable` runs when the app that answered can't show it.
 - Experimental. `alto.canEmbedData()` resolves to `true` if the shell opens screens for this page and `false` otherwise,
   including on older shells.
 - Experimental. `liveWorker.oauth(client)` signed out can have the `error` `"refused"`: the provider doesn't accept the

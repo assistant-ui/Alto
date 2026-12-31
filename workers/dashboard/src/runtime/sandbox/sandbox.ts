@@ -301,6 +301,8 @@ export function launch(
   const waiting = unpressed(app);
   /** The person's presses in this app. */
   const presses = framePresses(iframe);
+  /** The press the last answer of a screen used. */
+  let answeredOn: Press | undefined;
   /** Ends the wait on the person's yes to Alto, also where it can't be kept. */
   let saidYes = () => {};
   const pressed = waiting ? Promise.race([firstPress(onlyShows ? undefined : presses, app, abort.signal), new Promise<void>((done) => (saidYes = done))]) : Promise.resolve();
@@ -683,10 +685,15 @@ export function launch(
       if (type === "alto:data" || type === "alto:screen-press" || type === "alto:answer") {
         if (type === "alto:answer" && (onlyShows || embed.screen.action === "view")) return;
         presses.hear(event);
-        // The person sees a response in the app beside it and sends it there. An edit first needs a press known to be in this
-        // frame, which Safari and Firefox don't always tell: there it can be dropped.
+        // An edit needs a press known to be in this frame, which Safari and Firefox don't always tell: there it can be dropped.
+        // A response goes on without one, and says so.
         if (type === "alto:answer" && embed.screen.action !== "respond" && !(TELLS_PRESS ? presses.now() : pressedIn(iframe))) return;
-        return embed.screen.message(data, post);
+        // A press in the frame, not a press for this answer: the app can have the person press anything. Whoever shows apps it
+        // didn't build takes a press of its own before it acts. One press goes with one answer. Safari and Firefox can't tell.
+        const press = type === "alto:answer" ? presses.now() : undefined;
+        const pressed = TELLS_PRESS ? !!press && press !== answeredOn : "unknown";
+        if (press) answeredOn = press;
+        return embed.screen.message(data, post, pressed);
       }
     }
     if (onlyShows && !drawsWith(type, data, event.ports, post, picture)) return;

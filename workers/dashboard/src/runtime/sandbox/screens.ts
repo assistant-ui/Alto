@@ -1,6 +1,6 @@
 import { readAnswer, screenType, screenTypes, type ScreenAction, type ScreenType } from "../../../../../packages/protocol/src/screen-types";
 import { namedScreen, manifestScreens } from "../../../../../packages/app-bundle/src/swbn/manifest";
-import { dataText } from "../../../../../packages/protocol/src/embed-data";
+import { dataText, isCardId, type Handled } from "../../../../../packages/protocol/src/embed-data";
 import { cleanText } from "../../../../../packages/protocol/src/shown-name";
 import type { EmbedOf, EmbedShell, ScreenApp } from "./embeds";
 
@@ -31,7 +31,9 @@ export type ScreenHost<App extends ScreenApp = ScreenApp, Loaded extends App = A
   offer?(did: string): { name: string; get(): void } | undefined;
   warn(id: string, message: string): void;
   count?(event: "screen-press/control" | "screen-press/other"): void;
-  /** Pin this build. Cap every viewer call in the host. Drop an edit's alto:answer without a press known to be in its frame. */
+  /** Pin this build. Cap every viewer call in the host. Drop an edit's alto:answer without a press known to be in its frame.
+   * With embed.screen.handled, refuse every call and give the frame no file. Say `pressed` of an alto:answer only for a press
+   * the host itself knows was in its frame, once for each press, and "unknown" where it can't tell. */
   mount: EmbedShell<Loaded>["mount"];
 };
 
@@ -248,6 +250,8 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
     let opened: ScreenAction | undefined;
     let wish: string | undefined;
     let data: unknown;
+    let card: string | undefined;
+    let handled: Handled | undefined;
     let revision: number | undefined;
     let generation = 0;
     let key = "";
@@ -279,7 +283,16 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
       stops.add(() => sizes.disconnect());
       return panel;
     };
+    /** Whether the person's choice lets this app open here. An answered card opens in the app that answered it, and in no other. */
+    const mayOpen = (app: ScreenApp) => handled ? app.bundleId === wish : chosen(key) === installKey(app);
+    /** An answered card can't be shown: the page around it shows its own view of it. */
+    const unavailable = () => {
+      reset();
+      box.style.visibility = "hidden";
+      post({ type: "alto:embed-unavailable", revision });
+    };
     const failed = () => {
+      if (handled) return unavailable();
       reset();
       panelInBox().textContent = "Can't open this screen.";
     };
@@ -302,14 +315,16 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
       const screen = app && sameScreen(app);
       if (!app || !screen || (opened !== requested && screenFor(app, type, requested))) {
         host.invalidateApps?.();
-        return refresh(true);
+        return handled ? unavailable() : refresh(true);
       }
       if (choose) chooseScreen(key, installKey(app));
-      if (chosen(key) !== installKey(app)) return refresh(true);
+      if (!mayOpen(app)) return refresh(true);
       reset({ app, path: screen.path });
       asking = false;
       const session = generation;
-      const current = () => session === generation && key === accountKey() && !signOutUnderWay() && chosen(key) === installKey(app);
+      const current = () => session === generation && key === accountKey() && !signOutUnderWay() && mayOpen(app);
+      // A view or an answered card has no cover and stays a viewer for the whole frame.
+      const views = screen.action === "view" || !!handled;
       const line = part("div", "as-line");
       const icon = part("span", "as-tile");
       const name = nameOf(app);
@@ -327,9 +342,9 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
       launch.append(icon, part("bdi", "as-name", name));
       const locked = "Locked";
       // Moving off the cover mustn't resize the button and restart its steady check.
-      const status = part("span", "as-status", screen.action === "view" ? "View" : locked);
-      line.append(launch, part("span", "as-maker", maker(app)), status,
-        button("Open with…", () => refresh(true)));
+      const status = part("span", "as-status", views ? "View" : locked);
+      line.append(launch, part("span", "as-maker", maker(app)), status);
+      if (!handled) line.append(button("Open with…", () => refresh(true)));
       const body = part("div", "as-body");
       box.append(line, body);
 
@@ -337,7 +352,7 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
       const pages = part("div", "as-pages");
       pages.onscroll = guard.reset;
       body.append(pages);
-      const cover = screen.action === "view" ? undefined : coverIn(body, (dy) => {
+      const cover = views ? undefined : coverIn(body, (dy) => {
         const before = pages.scrollTop;
         pages.scrollTop += dy;
         const rest = dy - (pages.scrollTop - before);
@@ -364,8 +379,7 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
         uncover();
       };
       const start = async (replace?: () => void) => {
-        // View has no cover and stays a viewer for the whole frame.
-        const viewer = screen.action === "view" || !replace;
+        const viewer = views || !replace;
         const frame = part("div", "as-frame");
         frame.style.visibility = "hidden";
         frame.inert = !!cover;
@@ -410,7 +424,7 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
           },
           role: viewer ? "viewer" : undefined,
           screen: {
-            type: screen.type, action: screen.action,
+            type: screen.type, action: screen.action, card, handled,
             current(now) {
               return live() && (!now || (now.hash === app.hash && !!sameScreen(now)));
             },
@@ -424,7 +438,7 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
               sent = data;
               return data;
             },
-            message(msg, postToFrame) {
+            message(msg, postToFrame, pressed) {
               if (!live()) return;
               if (msg.type === "alto:data") {
                 send = postToFrame;
@@ -434,14 +448,16 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
                 askedHit = false;
                 host.count?.(msg.control ? "screen-press/control" : "screen-press/other");
               }
-              if (msg.type !== "alto:answer" || viewer || frame.inert || !loaded || screen.action === "view") return;
+              if (msg.type !== "alto:answer" || viewer || frame.inert || !loaded || views) return;
               const value = json(msg.data);
               const answer = screen.action === "respond" ? readAnswer(screen.type, data, value)?.answer : value;
               if (!answer || typeof answer !== "object" || Array.isArray(answer)) {
                 host.warn(app.id, `Alto dropped an invalid ${screen.type}/${screen.action} answer.`);
                 return;
               }
-              post({ type: "alto:embed-answer", revision, data: answer, screenType: screen.type, action: screen.action, app: { did: app.bundleId, name } });
+              const shown = json(msg.shown);
+              if (msg.shown !== undefined && shown === undefined) host.warn(app.id, "Alto dropped what the card showed at the press: more than 64 KB, or not JSON.");
+              post({ type: "alto:embed-answer", revision, data: answer, shown, pressed, screenType: screen.type, action: screen.action, app: { did: app.bundleId, name } });
             },
           },
         };
@@ -512,7 +528,7 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
 
     // refresh(true) asks for a press here. refresh() follows the choice for this key unless already asking or the screen changed.
     const refresh = (menu = asking) => {
-      asking = menu;
+      asking = menu && !handled;
       reset(asking ? undefined : viewing);
       if (!type) {
         box.style.visibility = "visible";
@@ -525,6 +541,14 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
       const turn = generation;
       void host.listApps().then((all) => {
         if (turn !== generation || key !== accountKey() || signOutUnderWay()) return;
+        if (handled) {
+          opened = requested;
+          key = accountKey();
+          const app = all.find(a => mayOpen(a) && screenFor(a, name, requested));
+          if (!app) return unavailable();
+          box.style.visibility = "visible";
+          return open(app, false);
+        }
         let action = requested;
         let apps = all.filter(a => screenFor(a, name, action));
         if (!apps.length && action !== "view") {
@@ -575,9 +599,9 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
       }, () => { if (viewing === was) failed(); });
     });
     const offChoice = host.onChoiceChanged(() => {
-      if (!opened || key !== accountKey() || signOutUnderWay()) return;
+      if (handled || !opened || key !== accountKey() || signOutUnderWay()) return;
       if (viewing) {
-        if (chosen(key) !== installKey(viewing.app)) refresh(true);
+        if (!mayOpen(viewing.app)) refresh(true);
       } else if (!asking && chosen(key)) refresh();
     });
     const offAccount = host.onAccount(() => {
@@ -594,7 +618,10 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
         if (msg.type !== "alto:embed-data") return;
         const value = json(msg.data);
         const request = namedScreen(screenType(msg.screenType), msg.action);
-        const same = type === request?.type && requested === request?.action && wish === msg.app;
+        const kept = msg.handled as Partial<Handled> | undefined;
+        const id = isCardId(msg.card) ? msg.card : undefined;
+        // A page hears of its card and its answer only as it starts.
+        const same = type === request?.type && requested === request?.action && wish === msg.app && card === id && !handled && !kept;
         if (!same) {
           opened = undefined;
           viewing = undefined;
@@ -603,6 +630,8 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
         requested = request?.action ?? "view";
         wish = typeof msg.app === "string" ? msg.app : undefined;
         data = value;
+        card = id;
+        handled = kept ? { shown: json(kept.shown), answer: json(kept.answer) } : undefined;
         revision = typeof msg.revision === "number" ? msg.revision : undefined;
         // Only a running viewer may take an update in place. Drop an unlocked or still starting frame.
         if (type && same && update && key === accountKey()) {
