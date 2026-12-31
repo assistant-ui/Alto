@@ -47,6 +47,9 @@ import {
   COMMAND_PRIORITY_HIGH,
   createEditor,
   DecoratorNode,
+  DELETE_CHARACTER_COMMAND,
+  DELETE_LINE_COMMAND,
+  DELETE_WORD_COMMAND,
   DROP_COMMAND,
   ElementNode,
   FORMAT_TEXT_COMMAND,
@@ -755,6 +758,7 @@ export class Editor {
       editor.registerCommand(DROP_COMMAND, (e) => this.#sayLost(e.dataTransfer), COMMAND_PRIORITY_HIGH),
       // What Lexical read from a paste or a drop, before it places it, with the place it would put it.
       editor.registerCommand(SELECTION_INSERT_CLIPBOARD_NODES_COMMAND, ({ nodes, selection }) => this.#pasted(nodes, selection), COMMAND_PRIORITY_HIGH),
+      ...[DELETE_CHARACTER_COMMAND, DELETE_WORD_COMMAND, DELETE_LINE_COMMAND].map((command) => editor.registerCommand(command, (back) => this.#picksBeside(back), COMMAND_PRIORITY_HIGH)),
       // Undo asked for some other way than its keys (a menu, a shake): the page's own, as the keys'.
       editor.registerCommand(UNDO_COMMAND, () => (this.undo(), true), COMMAND_PRIORITY_HIGH),
       editor.registerCommand(REDO_COMMAND, () => (this.undo(true), true), COMMAND_PRIORITY_HIGH),
@@ -1509,6 +1513,18 @@ export class Editor {
     this.choose([]);
     this.#editor.update(() => void (sel && this.#select(sel)), { discrete: true, tag: key === "Escape" ? SKIP_SCROLL_INTO_VIEW_TAG : undefined });
     if (key !== "Escape") this.#editor.focus();
+  }
+
+  /** Backspace at a row's start, or Delete at its end, beside a table, a picture or an app: picks it, where Lexical would delete it unasked. An empty row goes first. A rule has nothing to lose, and goes at once. */
+  #picksBeside(back: boolean): boolean {
+    const s = $getSelection();
+    const at = $isRangeSelection(s) && s.isCollapsed() ? this.#pos(s.anchor) : undefined;
+    const i = at ? this.#index(at.id) : -1;
+    const [b, beside] = [this.blocks[i], this.blocks[back ? i - 1 : i + 1]];
+    if (!b || !beside || SOLIDS.includes(b.kind) || !SOLIDS.includes(beside.kind) || beside.kind === "divider" || at!.at !== (back ? 0 : len(b))) return false;
+    if (!len(b)) this.remove([b.id]);
+    this.choose([beside.id]);
+    return true;
   }
 
   /** A key while blocks are picked. True: it was about them. */
