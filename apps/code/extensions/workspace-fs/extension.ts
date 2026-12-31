@@ -13,6 +13,18 @@ import { terminalsOverPort } from "../../src/terminal";
 const TERMINAL_PROFILE = "appos.linux";
 const NEW_TERMINAL_COMMAND = "workspaceFs.newLinuxTerminal";
 
+const OTHER_ENCODING =
+  "This file isn't in UTF-8, and saving it would replace the letters shown as \uFFFD for good. Copy what you changed and revert the file. Then click UTF-8 in the status bar and choose Reopen with Encoding.";
+
+/** The text of `data`; undefined where it isn't UTF-8. */
+function inUtf8(data: Uint8Array): string | undefined {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(data);
+  } catch {
+    return undefined;
+  }
+}
+
 export function activate(context: vscode.ExtensionContext) {
   const changed = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
   const fire = (type: vscode.FileChangeType, ...uris: vscode.Uri[]) => changed.fire(uris.map((uri) => ({ type, uri })));
@@ -49,6 +61,11 @@ export function activate(context: vscode.ExtensionContext) {
       fire(vscode.FileChangeType.Created, uri);
     },
     writeFile: async (uri, content, options) => {
+      // An editor shows what it can't read as U+FFFD: saved as UTF-8, that takes the letters' place for good.
+      if (inUtf8(content)?.includes("\uFFFD")) {
+        const stored = await store.call("readFile", uri.path).catch(() => undefined);
+        if (stored && inUtf8(stored) === undefined) throw new vscode.FileSystemError(OTHER_ENCODING);
+      }
       const created = await run(uri, (s) => s.call("writeFile", uri.path, content, options));
       fire(created ? vscode.FileChangeType.Created : vscode.FileChangeType.Changed, uri);
     },
