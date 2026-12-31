@@ -165,8 +165,7 @@ export function AppGrid({ items, className = "", label = "Apps", drag: listDrag,
               if (a.choose && chooses(e)) {
                 e.preventDefault();
                 a.choose();
-              } else if (drag?.consumeClick(e.detail)) e.preventDefault();
-              else handlers.onClick(e);
+              } else handlers.onClick(e);
             }}
             onPointerDown={(e) => {
               // A press that picks neither warms the app up nor starts a drag.

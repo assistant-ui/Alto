@@ -35,24 +35,39 @@ interface Steps<P extends Press> {
  * The press-hold-drag rule the tab strip (useReorder), the cards of all tabs (AllTabs) and Home's icons (useHomeDrag) share: a mouse drag starts after a
  * few pixels; a touch has to hold still for LIFT_MS first, so a swipe still scrolls and a tap still opens; once an item
  * is up, a moving finger drags it instead of scrolling; and the click that ends a lift, a drag or a press for a menu
- * doesn't open it. Each caller keeps its own placing and moving (`steps`), and its own fields on the press (`make`).
+ * opens nothing: it reaches no caller. Each caller keeps its own placing and moving (`steps`), and its own fields on the press (`make`).
  */
 export function pressDrag<P extends Press>(steps: Steps<P>, make: (press: Press) => P) {
   let press: P | null = null;
-  let suppressClick = false;
+
+  /** The click that ends this press opens nothing, whatever it is on. A keyboard's (`detail` 0) never ends one, and the next press has its own. */
+  function dropClick(e: MouseEvent) {
+    if (!e.detail) return;
+    keepClicks();
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  function dropsClick() {
+    window.addEventListener("click", dropClick, true);
+    window.addEventListener("pointerdown", keepClicks, true);
+  }
+  function keepClicks() {
+    window.removeEventListener("click", dropClick, true);
+    window.removeEventListener("pointerdown", keepClicks, true);
+  }
 
   function lift() {
     const p = press;
     if (!p || p.phase !== "pending") return;
     p.phase = "lifted";
-    suppressClick = true;
+    dropsClick();
     steps.lift(p);
   }
 
   function start(p: P) {
     if (!steps.begin(p)) return finish(false);
     p.phase = "dragging";
-    suppressClick = true;
+    dropsClick();
   }
 
   function onMove(e: PointerEvent) {
@@ -83,7 +98,7 @@ export function pressDrag<P extends Press>(steps: Steps<P>, make: (press: Press)
    * nothing either: Safari ends it with a click, which can come before the menu is up.
    */
   function onMenu() {
-    suppressClick = true;
+    dropsClick();
     finish(false);
   }
 
@@ -115,7 +130,6 @@ export function pressDrag<P extends Press>(steps: Steps<P>, make: (press: Press)
     current: () => press,
     /** Attach to each item's pointerdown. */
     onPointerDown(id: string, e: ReactPointerEvent) {
-      suppressClick = false;
       if (press) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
       const touch = e.pointerType !== "mouse";
@@ -123,12 +137,6 @@ export function pressDrag<P extends Press>(steps: Steps<P>, make: (press: Press)
       press = p;
       if (touch) p.timer = window.setTimeout(lift, LIFT_MS);
       listen(true, p);
-    },
-    /** True once for a click that ends a lift, a drag or a press for a menu; skip opening. A keyboard click (`detail` 0) never ends one. */
-    consumeClick(detail = 1) {
-      const v = suppressClick && detail !== 0;
-      suppressClick = false;
-      return v;
     },
     onTouchMove,
     /** Ends the press now: `drop` as if let go, else called off. */

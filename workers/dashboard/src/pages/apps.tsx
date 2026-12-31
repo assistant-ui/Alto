@@ -77,7 +77,7 @@ export function Apps() {
               return app
                 ? [
                     <li key={id} data-id={id} className="min-w-0">
-                      <Tile thing={appThing(app)} onPick={(e) => !drag.consumeClick(e.detail) && openMine(app)} onPointerDown={(e) => drag.onPointerDown(id, e)} onContextMenu={at(id)} />
+                      <Tile thing={appThing(app)} onPick={() => openMine(app)} onPointerDown={(e) => drag.onPointerDown(id, e)} onContextMenu={at(id)} />
                     </li>,
                   ]
                 : [];

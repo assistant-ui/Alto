@@ -1,5 +1,5 @@
 // The person's apps as tiles: a picture over its name, as a new tab's page and Apps have them.
-import { useEffect, useMemo, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { useAssistant } from "../agents/assistant/assistant";
 import type { AppSummary } from "../apps/records/model";
 import { listApps, onAppsChanged } from "../apps/records/store";
@@ -43,7 +43,7 @@ export function useApps(): AppSummary[] | undefined {
 // A thing's tile: its picture, as large as the list around it says (--icon), over its name.
 const tile = `w-full h-auto flex flex-col items-center gap-2 pt-3 pb-2 px-1 border-0 rounded-[14px] bg-transparent text-ink text-ui leading-ui [font-family:inherit] font-normal outline-none active:bg-kit-press ${iconLift}`;
 
-export function Tile({ thing, onPick, ...button }: { thing: Pick<Thing, "name" | "ours" | "ext" | "picture">; onPick: (e: MouseEvent) => void } & Pick<ComponentProps<"button">, "onContextMenu" | "onPointerDown">) {
+export function Tile({ thing, onPick, ...button }: { thing: Pick<Thing, "name" | "ours" | "ext" | "picture">; onPick: () => void } & Pick<ComponentProps<"button">, "onContextMenu" | "onPointerDown">) {
   return (
     <button type="button" className={tile} onClick={onPick} {...button}>
       {thing.picture}

@@ -959,11 +959,6 @@ function AppTab({ id, active, reorder, onPick, peeked, onPeek, onMenu }: { id: s
         draggable={false}
         onDragStart={(e) => e.preventDefault()}
         onClick={(e) => {
-          // The click that ends a drag doesn't select the tab.
-          if (reorder.consumeClick(e.detail)) {
-            e.preventDefault();
-            return;
-          }
           if (onPick && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
             e.preventDefault();
             onPick(id);
