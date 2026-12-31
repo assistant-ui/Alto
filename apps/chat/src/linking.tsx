@@ -156,7 +156,7 @@ export const LinkMenu = ({ links, ...rest }: { links: ReturnType<typeof useLinks
 
 /** A link as it goes with a message. `read`: what was said in a conversation. */
 export async function linked({ name, link }: Named, read: (chat: string) => Promise<Message[]>): Promise<Attached> {
-  if (link.kind !== "chat") return { name, type: "text", link, data: `${JSON.stringify({ [link.kind]: name, app: link.app?.name, address: link.to })}\nThe person links to this. You have its name and address and can't look inside; an app you make can link to the address.` };
+  if (link.kind !== "chat") return { name, type: "text", link, data: `${JSON.stringify({ [link.kind]: name, app: link.app?.name, address: link.to })}\nThe person links to this. You have its name and address and can't look inside: where they ask about what is in it, say in one plain sentence that you can't read it, and never guess from its name. An app you make can link to the address.` };
   const talk = (await read(link.to)).map((m) => (m.from === "person" ? `Person: ${[m.text, ...(m.files ?? []).map((f) => `[Attached: ${f.name}]`)].filter(Boolean).join("\n")}` : `Assistant: ${m.parts.map((p) => (p.type === "text" ? p.text : `[${p.name}]`)).join("\n")}`)).join("\n\n");
   return { name, type: "text", link, data: `Another conversation of the person's with you, as it was when they linked it${talk.length > MAX_TALK ? ", its end" : ""}:\n\n${talk.slice(-MAX_TALK)}` };
 }
