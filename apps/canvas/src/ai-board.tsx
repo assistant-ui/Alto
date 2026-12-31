@@ -109,7 +109,7 @@ export function useAiBoard({
     Object.assign((now.step.undo.saw ??= {}), sawIn([item]));
     now.step.redo.add!.push(item);
     history.touch(item.id);
-    history.add([item], true).catch((e: unknown) => {
+    history.add([item]).catch((e: unknown) => {
       if (making.current === now) stopMaking();
       flash(errorText(e));
     });

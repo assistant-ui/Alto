@@ -121,7 +121,7 @@ function LiveBoard(board: LiveBoardFile) {
   });
   /** The data of the pictures this page has: for the page after it too, where the file is lost (whole). */
   const images = useRef<Record<string, string>>(Object.fromEntries(left.flatMap(({ method, params }) => (method === "image" ? [params as [string, string]] : []))));
-  const { state, getState, send: sent, connection, note, kept, unkept, onCloseNote, canEdit, sendMove, line, setContext } = useLiveBoard<State, Commands>(board, {
+  const { state, getState, send: sent, connection, note, kept, onCloseNote, canEdit, sendMove, line, setContext } = useLiveBoard<State, Commands>(board, {
     transport: cloudTransport<State, Commands>,
     initialState: first,
     optimistic: fold,
@@ -157,7 +157,7 @@ function LiveBoard(board: LiveBoardFile) {
   const sown = useRef(!first);
   const mended = useMemo(() => withPictures(sent, (id) => images.current[id]), [sent]);
   const send = useRef<Send>(mended);
-  send.current = first ? sowing(mended, first, sown) : { ...mended, draw: unkept?.add };
+  send.current = first ? sowing(mended, first, sown) : mended;
   const keepPicture = useCallback((id: string, data: string) => {
     known.current.set(id, Promise.resolve(data));
     images.current = { ...images.current, [id]: data };

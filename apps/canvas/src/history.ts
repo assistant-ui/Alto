@@ -35,10 +35,9 @@ export function useBoardHistory({
 
   /** Items on their way to the board, or that it refused: nobody deleted those. */
   const adding = useRef(new Set<string>());
-  /** `drawn`: the generator drew them. */
-  const add = async (items: Item[], drawn = false) => {
+  const add = async (items: Item[]) => {
     for (const { id } of items) adding.current.add(id);
-    await ((drawn && send.draw) || send.add)(items);
+    await send.add(items);
     for (const { id } of items) adding.current.delete(id);
   };
 

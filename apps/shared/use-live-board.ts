@@ -5,7 +5,7 @@ import { useMoveSend } from "alto-ui/move-in";
 import { useState } from "react";
 import { useStatewire, type Statewire, type StatewireClient } from "statewire";
 import type { LiveBoardFile } from "./board-file";
-import { notKept, useKeepUnsent } from "./use-keep-unsent";
+import { useKeepUnsent } from "./use-keep-unsent";
 
 export function useLiveBoard<S, C extends Statewire.Commands>(
   { worker, begun, file, left }: LiveBoardFile,
@@ -49,8 +49,6 @@ export function useLiveBoard<S, C extends Statewire.Commands>(
   return {
     ...live,
     kept: kept.toasts,
-    /** For what no page after this one sends (notKept). A draft has none. */
-    unkept: file ? undefined : notKept<typeof commands>(invoke),
     onCloseNote: (id: number) => (live.onCloseNote(id), kept.close(id)),
     state,
     getState,
