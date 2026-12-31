@@ -666,7 +666,11 @@ export function launch(
     if (type === "alto:embed" || type === "alto:embed-end" || type === "alto:selection" || (import.meta.env.VITE_APP_SCREENS === "1" && type === "alto:embed-data" && SCREEN_HOSTS.includes(app.bundleId))) {
       // One level only. All slot messages wait on the same imports, in order, and belong to one document.
       if (embed || app.remote) return;
-      const pages = embeds ?? await (preparing ??= prepare(post, doc));
+      // Its code can fail to load. The next message then tries again.
+      const pages = embeds ?? await (preparing ??= prepare(post, doc).catch((error: unknown) => {
+        if (doc === documentId) preparing = undefined;
+        throw error;
+      }));
       if (!disposed && pages === embeds) pages?.handle(data);
       return;
     }
