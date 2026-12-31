@@ -14,8 +14,17 @@ export interface ConnectionInit {
   method?: string;
   /** Alto sets authorization itself; an app's own, and its cookies, are dropped. */
   headers?: Record<string, string> | Headers;
-  /** A string, or an object sent as JSON. */
-  body?: string | Record<string, unknown> | null;
+  /** A string, an object sent as JSON, or bytes (an Atmosphere account's uploadBlob: its content-type is the Blob's type unless headers name one). */
+  body?: string | Record<string, unknown> | Blob | ArrayBuffer | ArrayBufferView | null;
+}
+
+/** The person's Atmosphere account, as connect("atproto") answers it. */
+export interface AtmosphereAccount {
+  did: string;
+  /** Their handle now, when it checks out both ways. */
+  handle?: string;
+  /** The server their account is on (their PDS): where the connection's fetches go. */
+  url: string;
 }
 
 /** A connection the app may use: never a credential. */
@@ -34,16 +43,25 @@ export interface Connection {
 
 /**
  * One request through a connection, to a full https URL on its own server: connections.fetch("github",
- * "https://api.github.com/user") answers a Response. Send up to 1 MiB of text or JSON. The text
- * response can be up to 8 MiB. Redirects come back as they are.
+ * "https://api.github.com/user") answers a Response. Send up to 1 MiB of text or JSON, or a blob of up to 20 MiB to an
+ * Atmosphere account's uploadBlob. The text response can be up to 8 MiB. Redirects come back as they are.
  * Throws a CloudError when Alto won't make the call: "not-found" (no such connection for this app: never added, or
  * the person removed it), "host" (a URL that isn't the connection's server), "not-declared", "not-connected",
- * "reconnect", "bad-request", and for GitHub and atproto "denied" and "scope".
+ * "reconnect", "bad-request", and for GitHub and atproto "denied" and "scope"; for atproto "approve" (Alto asks the
+ * person's server to approve what the app may do: try again after).
  */
 export async function connectionFetch(id: string, url: string, init: ConnectionInit = {}): Promise<Response> {
   const headers: Record<string, string> = {};
   if (init.headers) new Headers(init.headers).forEach((v, k) => (headers[k] = v));
-  const body = init.body === undefined || init.body === null ? null : typeof init.body === "string" ? init.body : JSON.stringify(init.body);
+  const b = init.body;
+  if (b instanceof Blob && b.type && !headers["content-type"]) headers["content-type"] = b.type;
+  const body =
+    b === undefined || b === null ? null
+    : typeof b === "string" ? b
+    : b instanceof Blob ? await b.arrayBuffer()
+    : b instanceof ArrayBuffer ? b
+    : ArrayBuffer.isView(b) ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength).slice().buffer
+    : JSON.stringify(b);
   const { answer } = await ask(
     "alto:connections",
     { op: "fetch", connection: id, request: { method: init.method ?? "GET", url, headers, body } },
@@ -51,6 +69,15 @@ export async function connectionFetch(id: string, url: string, init: ConnectionI
   );
   const empty = bodiless(answer.status) || (init.method ?? "GET").toUpperCase() === "HEAD";
   return new Response(empty ? null : answer.body, { status: answer.status, headers: answer.headers });
+}
+
+/**
+ * Asks for the person's Atmosphere account without a request: the same prompts the app's first call would get (connect
+ * it in Settings, allow this app, approve on their server), and the account once all are done. Throws a CloudError
+ * like fetch: "not-connected", "denied", "approve" (each means the person is being asked; call again after).
+ */
+export async function connect(provider: "atproto"): Promise<AtmosphereAccount> {
+  return (await ask("alto:connections", { op: "connect", connection: provider }, 10 * 60_000)).account;
 }
 
 // --- GitHub: the "github" connection (apps/examples/gallery/api/frame-protocol.md, "Connections, sign-in & DBAT")

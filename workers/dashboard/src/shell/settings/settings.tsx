@@ -27,6 +27,8 @@ import {
 import { VOICE_PROVIDERS } from "../../runtime/capabilities/voice";
 import { CAPABILITIES, PROVIDERS, refreshAccountGrants, type Capability, type ProviderCapability } from "../../runtime/permissions/permissions";
 import { PERMISSIONS } from "../../../../../packages/app-bundle/src/swbn/permissions";
+import { atprotoApproves } from "../../../../../packages/app-bundle/src/swbn/manifest";
+import { HandleField } from "./handle-field";
 import {
   disconnect,
   finishConnect,
@@ -253,7 +255,7 @@ function ConnectionsPane() {
           <ProviderSection
             id="atproto"
             title="Atmosphere"
-            hint="For Bluesky and other AT Protocol apps. Apps publish only the records you allow and can't read the account. Reconnect every two weeks."
+            hint="For Bluesky and other AT Protocol apps. Apps do only what you allow them. Reconnect every two weeks."
             handle
           />
           <ConnectionsSection />
@@ -552,6 +554,12 @@ function roleQuestion({ role, app }: { role: Asked; app: AppSummary }): { title:
   return { title: `Make ${shownName(app.name, app.bundleId)} your ${word}?`, text: QUESTIONS[role], action: `Make ${word}` };
 }
 
+/** What the apps the person allowed may do that their Atmosphere account hasn't approved for Alto yet. */
+const unapproved = (p: CloudProvider) => {
+  const asked = p.connected?.scopes ?? ["repo:*"];
+  return Object.values(p.apps).flatMap((a) => (a.allowed ? a.scopes : [])).filter((s) => !atprotoApproves(asked, s));
+};
+
 /**
  * A provider's connection: connected once, in the Alto account. Apps that declare it then
  * ask to use it; Alto makes their calls and they never see the sign-in. The provider sends the browser back to
@@ -621,7 +629,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
             act(() => startConnect(id, as));
           }}
         >
-          <input value={as} onChange={(e) => setAs(e.target.value)} placeholder="alice.bsky.social" aria-label="Your handle" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+          <HandleField value={as} disabled={busy} onChange={setAs} />
           <button type="submit" disabled={busy || !as.trim()}>
             Connect
           </button>
@@ -631,6 +639,14 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
           <span>Not connected</span>
           <button type="button" disabled={busy} onClick={() => act(() => startConnect(id))}>
             Connect {name}
+          </button>
+        </div>
+      )}
+      {id === "atproto" && p?.connected && unapproved(p).length > 0 && (
+        <div className={settingsRow}>
+          <span>Apps you allowed need its approval</span>
+          <button type="button" className="shrink-0" disabled={busy} onClick={() => act(() => startConnect(id, p.connected!.login))}>
+            Approve
           </button>
         </div>
       )}

@@ -1280,7 +1280,7 @@ export declare class SessionUpstreamError extends Error {
 }
 
 // Custom connections
-export type RefusalCode = "bad-request" | "not-configured" | "not-connected" | "not-declared" | "ask" | "denied" | "scope" | "reconnect" | "too-large" | "unavailable" | "no-caller" | "not-found" | "host";
+export type RefusalCode = "bad-request" | "not-configured" | "not-connected" | "not-declared" | "ask" | "denied" | "scope" | "reconnect" | "approve" | "too-large" | "unavailable" | "no-caller" | "not-found" | "host";
 /** A call Alto won't make; a CustomPlace's egress throws one ("host") for an address it won't reach. */
 export declare class ConnectionRefusal extends Error {
   readonly code: RefusalCode;

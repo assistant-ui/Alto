@@ -47,7 +47,8 @@ import {
 import { CUSTOM_ROW, CustomConnections, type CustomInput } from "./custom";
 import { checkEgress } from "../../runtime/network/egress";
 import { PROVIDERS, providerOf } from "./providers";
-import type { ConnectionsInfo } from "../../../../packages/app-bundle/src/swbn/manifest";
+import { atprotoScope, type ConnectionsInfo } from "../../../../packages/app-bundle/src/swbn/manifest";
+import { expandSet, type ExpandedSet } from "./atproto-sets";
 
 /** How long a provider gets to end a sign-in the person disconnects. */
 const END_MS = 10_000;
@@ -139,13 +140,16 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
   #session(p: Provider): ProviderSession | undefined {
     let s = this.#sessions.get(p.id);
     if (s || !aiKeysSecret(this.env)) return s;
-    s = p.session(this.#store(p), this.env, async (input, init) => {
-      const req = new Request(input, init);
-      return this.#egress(new URL(req.url), { method: req.method, headers: req.headers, body: req.body ? await req.arrayBuffer() : undefined, signal: req.signal });
-    });
+    s = p.session(this.#store(p), this.env, this.#providerFetch);
     if (s) this.#sessions.set(p.id, s);
     return s;
   }
+
+  /** A provider's fetch: to servers of the person's choice, under #egress's rules. */
+  #providerFetch: typeof fetch = async (input, init) => {
+    const req = new Request(input, init);
+    return this.#egress(new URL(req.url), { method: req.method, headers: req.headers, body: req.body ? await req.arrayBuffer() : undefined, signal: req.signal });
+  };
 
   /** Where one of its two rows is. GitHub's states from before they were sealed are none. */
   #place(p: Provider, name: "token" | "states"): SealedPlace {
@@ -257,7 +261,9 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     if (!p) return { refused: "not-found", message: "No such provider." };
     const session = this.#session(p);
     if (!session) return { refused: "not-configured", message: p.refusals["not-configured"] };
-    return session.start(redirectUri, account ?? "").then((url) => ({ url }), asRefused);
+    // What the apps the person allowed may use: a provider that asks for no more (atproto) asks for that.
+    const scopes = Object.values(this.#policies(p)).flatMap((policy) => (policy.allowed ? policy.scopes : []));
+    return session.start(redirectUri, account ?? "", scopes).then((url) => ({ url }), asRefused);
   }
 
   /** Finishes a sign-in with the code and state (and iss, when it names itself) the provider sent the browser back with. */
@@ -352,7 +358,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     if (!who || !this.#kv.get(this.#key(p.id, "token"))) throw refuse("not-connected");
     if (!policy) throw refuse("ask");
     if (!policy.allowed) throw refuse("denied");
-    const req = p.check(request, grantedScopes(declared, policy.scopes), who);
+    const req = await p.check(request, grantedScopes(declared, policy.scopes), who, this.#providerFetch);
     const { row } = this.#store(p);
     const was = row("token");
     const res = await session.send(req).catch((e) => {
@@ -361,6 +367,16 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
       throw e;
     });
     return { ok: await answerOf(req.method, res, p.answerHeader, () => refuse("too-large")) };
+  }
+
+  /** Each permission set among atproto `scopes`, taken apart for people (atproto-sets.ts), by scope; refused when one can't be read. */
+  async atprotoSets(scopes: unknown): Promise<{ sets: Record<string, ExpandedSet> } | Refused> {
+    const includes = (Array.isArray(scopes) ? scopes : []).filter((s): s is string => typeof s === "string" && atprotoScope(s)?.kind === "include").slice(0, 32);
+    try {
+      return { sets: Object.fromEntries(await Promise.all(includes.map(async (s) => [s, await expandSet(s, this.#providerFetch)] as const))) };
+    } catch (e) {
+      return asRefused(e);
+    }
   }
 
   // --- Custom connections (connections/custom.ts)

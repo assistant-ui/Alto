@@ -107,7 +107,7 @@ The role can change while an app is open. Enforce permissions where the data is 
 
 ### Connections and sign-in
 
-`alto:connections` handles listing, adding, removing and using [service connections](#/connections). `alto:sign-in` requests Alto sign-in. `alto:sign-in-redirect` and `alto:sign-in-redirect:reply` support a host-managed sign-in that can navigate the top-level page.
+`alto:connections` handles listing, adding, removing, connecting and using [service connections](#/connections). `alto:sign-in` requests Alto sign-in. `alto:sign-in-redirect` and `alto:sign-in-redirect:reply` support a host-managed sign-in that can navigate the top-level page.
 
 For a compatible host, `alto:dbat-broker` locates the file host’s broker, `alto:dbat-build` asks about the deployed build and `alto:dbat-connect` requests a connection. With no broker on the shell’s own host, `alto:dbat-broker` answers `{ signedOut }`, true when that’s because nobody is signed in. A shell that tells the host which of its frames only show a file adds a `secret` for this frame to the broker it names (`dbat.secret`, here and in `alto:hello`’s answer); the sandbox’s own script in the app’s page passes it to that broker as `{ type: "dbat:frame", secret }`, and the app does nothing with it. The shell sends it only to a page whose preliminary `alto:hello` said `secrets`, and loads a frame whose page didn’t once more. A host that takes no secrets gets none, and no frame is loaded again for it. This part of the [Shell API](#/shell-loader/experimental-sign-in) is experimental.
 

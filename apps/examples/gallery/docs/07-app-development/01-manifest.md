@@ -88,7 +88,7 @@ Here’s the `alto` object for a shared file app. It needs an actual module expo
 ## Browser access and integrations
 
 - `permissions` can include `"clipboard-read"` and `"local-network"`. The corresponding SDK permission names are `"clipboard"` and `"local-network"`. The browser has its own checks.
-- `connections` describes [access to connected services](09-connections.md). For example, `{ "github": { "scopes": ["read"] } }` lets the app request GitHub reads through Alto.
+- `connections` describes [access to connected services](09-connections.md). For example, `{ "github": { "scopes": ["read"] } }` lets the app request GitHub reads through Alto, and `{ "atproto": { "scopes": ["include:app.beaconbits.authCore", "blob:image/*"] } }` lets it use a permission set and upload images on the person’s Atmosphere account.
 - `roles` lists [system roles](08-agent-integration.md#system-roles) an eligible app can fill, such as `"assistant"`. The person chooses a holder in Settings.
 - `embeddable` lists paths other **Alto apps** may display, such as `["/widget"]`. `embeddableFiles: true` lets another app display a file read-only. [Embedding in a website](../03-embed-an-app.md) is a separate feature.
 

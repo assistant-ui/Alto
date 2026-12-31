@@ -34,7 +34,7 @@ import { parseResourcePath } from "../cloud/identity/oauth/oauth";
 import { sessionOfPath } from "../cloud/agents/sessions/protocol";
 import { GUEST_REPORTS } from "../../packages/protocol/src/error-reports";
 import { GUEST_TIMINGS } from "./src/platform/telemetry/timings";
-import { atprotoClientMetadata } from "../cloud/integrations/connections/atproto-client";
+import { atprotoClientMetadata, clientScopeOf } from "../cloud/integrations/connections/atproto-client";
 import { clientMetadata } from "./client-metadata";
 import { dbatRoute, isDbatPath } from "./worker/dbat/dbat";
 import { appPreflight, directAppOrigin, withAppCors } from "./app-direct";
@@ -228,8 +228,10 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     // Which iPhone apps are ours: iOS gives a sign-in's last address to no other (NATIVE_APPS).
     res = Response.json(APP_SITE_ASSOCIATION, { headers: { "Cache-Control": "public, max-age=300" } });
   } else if (pathname === "/atproto-client.json") {
-    // This shell as an atproto OAuth client: a person's server reads it when they connect their Atmosphere account.
-    res = Response.json(atprotoClientMetadata(new URL(request.url).origin), { headers: { "Cache-Control": "public, max-age=300" } });
+    // This shell as an atproto OAuth client, one per scope it asks for: a person's server reads it when they connect their Atmosphere account.
+    const url = new URL(request.url);
+    const scope = clientScopeOf(url);
+    res = scope === null ? new Response("Not found", { status: 404 }) : Response.json(atprotoClientMetadata(url.origin, scope), { headers: { "Cache-Control": "public, max-age=300" } });
   } else if (pathname === "/oauth-client.json") {
     res = Response.json(clientMetadata(new URL(request.url).origin), { headers: { "Cache-Control": "public, max-age=300" } });
   } else if (isStorePath(pathname)) {

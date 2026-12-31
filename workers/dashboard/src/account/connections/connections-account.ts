@@ -16,6 +16,7 @@ import { answeredJson, noAnswer, RefusalError as ConnectionError, type Again } f
 import { type ProviderCapability } from "../../runtime/permissions/permissions";
 import { parseCustomUrl, readAnswer, type ConnectionAnswer, type ConnectionInfo } from "../../../../cloud/integrations/connections/connections";
 import { type ConnectionsInfo } from "../../../../../packages/app-bundle/src/swbn/manifest";
+import type { ExpandedSet } from "../../../../cloud/integrations/connections/atproto-sets";
 
 
 // The account's answer, as the cloud types it.
@@ -80,6 +81,12 @@ export async function startConnect(provider: ProviderCapability, account?: strin
   location.assign((await post<{ url: string }>(`/${provider}/connect`, "repeatable", account ? { account } : {})).url);
 }
 
+/** Each permission set among an app's atproto scopes, taken apart by the cloud (its atproto-sets.ts), by scope. */
+export async function atprotoSets(scopes: string[]): Promise<Record<string, ExpandedSet>> {
+  if (!scopes.some((s) => s.startsWith("include:"))) return {};
+  return (await post<{ sets: Record<string, ExpandedSet> }>("/atproto/sets", "repeatable", { scopes })).sets;
+}
+
 /** Finishes it with what the provider sent back. */
 export async function finishConnect(provider: ProviderCapability, code: string, state: string, iss?: string): Promise<string> {
   const { login } = await post<{ login: string }>(`/${provider}/connect`, "once", { code, state, ...(iss ? { iss } : {}) });
@@ -124,7 +131,16 @@ export async function connectionCall(did: string, declared: ConnectionsInfo | un
   // The call's own method gives the words, not our POST's.
   const method = (request as { method?: unknown } | null | undefined)?.method;
   const again = typeof method === "string" && /^(get|head)$/i.test(method) ? "repeatable" : "once";
-  const r = await readAnswer(await connections.open(again, "/call", { method: "POST", body: JSON.stringify({ app: did, declared: declared ?? {}, id, request }) }), method);
+  const call = { app: did, declared: declared ?? {}, id, request };
+  // A blob's bytes go beside the call, as they are (the cloud's callBody).
+  const bytes = (request as { body?: unknown } | null | undefined)?.body;
+  let body: string | FormData = JSON.stringify(call);
+  if (bytes instanceof ArrayBuffer) {
+    body = new FormData();
+    body.set("call", JSON.stringify({ ...call, request: { ...(request as object), body: null } }));
+    body.set("body", new Blob([bytes]));
+  }
+  const r = await readAnswer(await connections.open(again, "/call", { method: "POST", body }), method);
   if ("refused" in r) throw new ConnectionError(r.refused, r.message);
   return r.ok;
 }

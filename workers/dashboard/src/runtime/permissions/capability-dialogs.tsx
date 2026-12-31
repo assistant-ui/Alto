@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Dialog, dialogActions } from "../../components/dialog";
 import { AppIcon } from "../../components/app-icon";
-import { AI_GATEWAY_DETAIL, CAPABILITIES, GITHUB_WRITE_DETAIL, atprotoDetail, answerPrompt, dismissSetupNotice, PROVIDERS, type Prompt, type SetupNotice } from "./permissions";
+import { AtprotoScopeList } from "./atproto-scopes";
+import { loadCloudProvider, startConnect } from "../../account/connections/connections-account";
+import { AI_GATEWAY_DETAIL, CAPABILITIES, GITHUB_WRITE_DETAIL, answerPrompt, dismissSetupNotice, PROVIDERS, type Prompt, type SetupNotice } from "./permissions";
 import { openSettings } from "../../shell/settings/open";
 import { answerInsteadPrompt, type InsteadPrompt } from "../capabilities/ai-instead";
 import { AI_BILLING_DOCS } from "../../name";
@@ -20,9 +22,16 @@ function SetupDialog({ notice }: { notice: SetupNotice }) {
   const cloud = named ? CLOUD_NAME : "Alto";
   // A provider to connect: its name, where a sentence starts and inside one.
   const provider = notice.kind && PROVIDERS[notice.kind];
+  const [error, setError] = useState<string>();
   const open = () => {
-    dismissSetupNotice();
-    openSettings(provider ? "connections" : "ai");
+    if (!notice.approve) {
+      dismissSetupNotice();
+      return openSettings(provider ? "connections" : "ai");
+    }
+    // To the person's server, as the account they connected: it shows what Alto asks for, and sends them back to Settings.
+    void loadCloudProvider("atproto")
+      .then((p) => startConnect("atproto", p?.connected?.login))
+      .then(dismissSetupNotice, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   };
   return (
     <Dialog
@@ -35,14 +44,21 @@ function SetupDialog({ notice }: { notice: SetupNotice }) {
           ? "No AI key yet. Add your AI key in Settings → AI & voice, then try again."
           : notice.signedOut
             ? `${provider.title} works through your ${cloud} account. Sign in to ${cloud}, connect ${provider.name} in Settings, then try again.`
-            : `${provider.title} isn't connected yet. Connect it in Settings, then try again.`}
+            : notice.approve
+              ? `${provider.title} needs to approve what ${notice.appName} may do. You'll go to its sign-in page, then back to Alto.`
+              : `${provider.title} isn't connected yet. Connect it in Settings, then try again.`}
       </p>
+      {error && (
+        <p className={noticeLine} role="alert">
+          {error}
+        </p>
+      )}
       <div className={dialogActions}>
         <button type="button" className="ghost" onClick={dismissSetupNotice}>
           Not now
         </button>
         <button type="button" autoFocus onClick={open}>
-          {provider ? provider.connect : "Set up AI"}
+          {notice.approve ? "Approve" : provider ? provider.connect : "Set up AI"}
         </button>
       </div>
     </Dialog>
@@ -142,10 +158,9 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
           ? AI_GATEWAY_DETAIL
           : prompt.cap === "github" && prompt.scopes?.includes("write")
             ? GITHUB_WRITE_DETAIL
-            : prompt.cap === "atproto" && prompt.scopes
-              ? atprotoDetail(prompt.scopes)
-              : cap.detail}
+            : cap.detail}
       </p>
+      {prompt.cap === "atproto" && prompt.scopes && <AtprotoScopeList scopes={prompt.scopes} className={noticeLine} />}
       {ai && !gateway && <LimitPicker value={DEFAULT_LIMIT} onChange={setLimit} />}
       {push && device && device !== "on" && (
         <p className={noticeLine}>{device === "off" ? "Allow also turns notifications on for this device; your browser asks next." : push.DEVICE_PUSH_TEXT[device]}</p>
