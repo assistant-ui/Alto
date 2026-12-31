@@ -5,5 +5,9 @@
   "author": {
     "name": "Alto"
   },
-  "repository": "https://github.com/assistant-ui/alto"
+  "repository": "https://github.com/assistant-ui/alto",
+  "mcpServers": {
+    "inbox": { "command": "alto", "args": ["channel"] }
+  },
+  "channels": [{ "server": "inbox", "displayName": "Inbox" }]
 }

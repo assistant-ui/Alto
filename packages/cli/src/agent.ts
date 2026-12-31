@@ -55,29 +55,23 @@ export const PLUGIN_DIR = join(CLI_DIR, "plugin");
 
 /**
  * `board agent --channels` (AUI-455, a trial): the board's events through a Claude Code channel (channel.ts) instead of
- * the plugin's monitor. Its plugin (board-channel, beside the board plugin) declares the `board channel` server. Two
- * ways to load it (channelRoute):
+ * the plugin's monitor. The alto plugin declares its server (`alto channel`), which serves nothing without
+ * INBOX_CHANNEL=on. Two ways to load it (channelRoute):
  *
- * - "allowlist" (AUI-491): this machine's managed settings put board-channel@agentbase on Claude Code's channel allowlist
- *   (channel-check.ts channelAllowlisted) and Claude Code has that plugin installed (channelInstalled, e.g. turned off
- *   for the user: `claude plugin install board-channel@agentbase && claude plugin disable board-channel@agentbase`).
- *   It is turned on for this run only (`--settings` with enabledPlugins) and named to Claude Code's own `--channels`:
- *   no dialog at the start, and -p works too.
- *   The Board CLI's alone: board-channel@agentbase is in the Board's marketplace and runs `board channel`; the Alto CLI
- *   has no such plugin to install, and always loads its own copy.
- * - "development", otherwise: the CLI's own copy, loaded by `--plugin-dir` (so `board-channel@inline`, which no
- *   allowlist entry lets in), named to the development flag (Claude Code confirms it at each start, and ignores it
- *   with -p).
+ * - "allowlist" (AUI-491): this machine's managed settings put alto@alto on Claude Code's channel allowlist
+ *   (channel-check.ts channelAllowlisted) and Claude Code has that plugin installed (channelInstalled). It is named to
+ *   Claude Code's own `--channels`: no dialog at the start, and -p works too.
+ * - "development", otherwise: this CLI's own copy, loaded by `--plugin-dir` (so `alto@inline`, which no allowlist entry
+ *   lets in), named to the development flag (Claude Code confirms it at each start, and ignores it with -p).
  *
- * BOARD_CHANNEL=on lets the server follow the board and keeps the plugin's monitor from following it too, so each event
+ * INBOX_CHANNEL=on lets the server follow the board and keeps the plugin's monitor from following it too, so each event
  * comes once: the monitor sleeps (an ended monitor is news Claude Code hands the model, a turn at each start);
  * BOARD_MONITOR=off as well. Each list flag (`--channels`, the development flag) takes every value up to the next
  * option, so an option follows it: a prompt after it stays a prompt.
  */
-export const CHANNEL_PLUGIN_DIR = join(CLI_DIR, "channel-plugin");
-export const CHANNEL_ENTRY = "plugin:board-channel@inline";
+export const CHANNEL_ENTRY = "plugin:alto@inline";
 export const ALLOWED_CHANNEL_ENTRY = `plugin:${CHANNEL_PLUGIN_ID}`;
-const CHANNEL_ENV = { BOARD_CHANNEL: "on", BOARD_MONITOR: "off" } as const;
+const CHANNEL_ENV = { INBOX_CHANNEL: "on", BOARD_MONITOR: "off" } as const;
 /** The installed plugin on for this run only (Claude Code's `--settings`). */
 export const CHANNEL_SETTINGS = JSON.stringify({ enabledPlugins: { [CHANNEL_PLUGIN_ID]: true } });
 
@@ -85,7 +79,7 @@ type ChannelRoute = "allowlist" | "development";
 
 /** How `board agent --channels` loads the channel here: "allowlist" when this machine allowlists the installed plugin, else "development". */
 export function channelRoute(env: NodeJS.ProcessEnv = process.env, managedDir?: string): ChannelRoute {
-  return !alto() && channelInstalled(env) && channelAllowlisted(managedDir) ? "allowlist" : "development";
+  return channelInstalled(env) && channelAllowlisted(managedDir) ? "allowlist" : "development";
 }
 
 /**
@@ -148,7 +142,7 @@ export function agentArgs(rest: string[]): AgentArgs {
  * events of the board's monitor (stream.ts `open`, AUI-451). With --channels that monitor waits quietly while the
  * channel brings the events, and watches that the channel is heard (cli.ts `board stream`).
  */
-export function claudeCommand(rest: string[], options: { pluginDir?: string; monitorDir?: string; channelDir?: string; env?: NodeJS.ProcessEnv; route?: ChannelRoute } = {}): Launch {
+export function claudeCommand(rest: string[], options: { pluginDir?: string; monitorDir?: string; env?: NodeJS.ProcessEnv; route?: ChannelRoute } = {}): Launch {
   const env = options.env ?? process.env;
   const pluginDir = options.pluginDir ?? PLUGIN_DIR;
   const { print, channels, pass } = agentArgs(rest);
@@ -158,13 +152,13 @@ export function claudeCommand(rest: string[], options: { pluginDir?: string; mon
     ? []
     : route === "allowlist"
       ? ["--channels", ALLOWED_CHANNEL_ENTRY, "--settings", CHANNEL_SETTINGS]
-      : ["--dangerously-load-development-channels", CHANNEL_ENTRY, "--plugin-dir", options.channelDir ?? CHANNEL_PLUGIN_DIR];
+      : ["--dangerously-load-development-channels", CHANNEL_ENTRY, "--plugin-dir", pluginDir];
   return {
     bin: env.BOARD_CLAUDE || "claude",
-    args: ["--plugin-dir", pluginDir, ...(alto() ? [] : ["--plugin-dir", options.monitorDir ?? MONITOR_PLUGIN_DIR]), ...channelArgs, ...pass],
+    args: [...(channels ? [] : ["--plugin-dir", pluginDir]), ...(alto() ? [] : ["--plugin-dir", options.monitorDir ?? MONITOR_PLUGIN_DIR]), ...channelArgs, ...pass],
     print,
     ...(channels && { channels, route }),
-    env: channels ? { ...CHANNEL_ENV, ...(route === "allowlist" && { BOARD_CHANNEL_ROUTE: "allowlist" }) } : { ...MONITOR_ENV },
+    env: channels ? { ...CHANNEL_ENV, ...(route === "allowlist" && { INBOX_CHANNEL_ROUTE: "allowlist" }) } : { ...MONITOR_ENV },
   };
 }
 
@@ -383,7 +377,7 @@ export type AgentOptions = {
   usage: string;
   pluginDir?: string;
   monitorDir?: string;
-  channelDir?: string;
+  
   env?: NodeJS.ProcessEnv;
   spawn?: Spawn;
   setup?: Setup;
@@ -443,10 +437,9 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
     return code;
   };
 
-  const channelDir = options.channelDir ?? CHANNEL_PLUGIN_DIR;
   const monitorDir = options.monitorDir ?? MONITOR_PLUGIN_DIR;
   const route = own.channels && agent === "claude" ? channelRoute(env, options.managedDir) : undefined;
-  const launch = claudeCommand(rest, { pluginDir, monitorDir, channelDir, env, ...(route && { route }) });
+  const launch = claudeCommand(rest, { pluginDir, monitorDir, env, ...(route && { route }) });
   if (agent === "claude") {
     if (!existsSync(join(pluginDir, ".claude-plugin", "plugin.json"))) return fail(1, `${cmd("agent")}: the board plugin isn't in ${pluginDir}. Install the CLI again: ${reinstallCommand()}`);
     if (!alto() && !existsSync(join(monitorDir, ".claude-plugin", "plugin.json"))) return fail(1, `${cmd("agent")}: the board-monitor plugin isn't in ${monitorDir}. Install the CLI again: ${reinstallCommand()}`);
@@ -454,12 +447,6 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
       // Claude Code ignores the development channel flag with -p: the session would hear nothing, monitor off.
       if (launch.args.some((a) => a === "-p" || a === "--print"))
         return fail(2, `${cmd("agent")} --channels needs an interactive session: Claude Code ignores development channels with -p. Leave out --channels (the plugin's monitor) or -p.`);
-      if (!existsSync(join(channelDir, ".claude-plugin", "plugin.json"))) return fail(1, `${cmd("agent")}: the board-channel plugin isn't in ${channelDir}. Install the CLI again: ${reinstallCommand()}`);
-      // The Board CLI, allowlisted here but the plugin not installed: the development channel, and what would take the dialog away. (The Alto CLI has no allowlist route to advise.)
-      if (!alto() && channelAllowlisted(options.managedDir))
-        io.err(
-          `${cmd("agent")} --channels: this machine's managed settings allowlist ${CHANNEL_PLUGIN_ID}, but Claude Code doesn't have it installed, so it's the development channel (a confirmation at the start). To use the allowlist: claude plugin marketplace add assistant-ui/inbox; claude plugin install ${CHANNEL_PLUGIN_ID} && claude plugin disable ${CHANNEL_PLUGIN_ID} (${cmd("agent")} turns it on for its own runs only).`,
-        );
     }
   }
   // Not installed: offered (AUI-488), never an error the person has to look up.
@@ -514,7 +501,7 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
   const began = Date.now();
   return new Promise((resolve) => {
     let settled = false;
-    const child = spawn(launch.bin, launch.args, { stdio: "inherit", env: { ...env, ...launch.env, BOARD_LAUNCH: id, ...(alto() && { ALTO_LAUNCH: "1" }), ...(status && { BOARD_CHANNEL_STATUS: status }) } });
+    const child = spawn(launch.bin, launch.args, { stdio: "inherit", env: { ...env, ...launch.env, BOARD_LAUNCH: id, ...(alto() && { ALTO_LAUNCH: "1" }), ...(status && { INBOX_CHANNEL_STATUS: status }) } });
     const keep = () => {};
     const pass = (signal: NodeJS.Signals) => child.kill(signal);
     process.on("SIGINT", keep).on("SIGTERM", pass).on("SIGHUP", pass);

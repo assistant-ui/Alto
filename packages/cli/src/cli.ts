@@ -280,7 +280,7 @@ Events
                                    answers, the others followed meanwhile; after 5 minutes a line says so ({"kind":
                                    "down"}, with why), and another when it is back ({"kind": "back"}). Not with --json.
                                    As the plugin's monitor (no --board, --from or --json): with BOARD_MONITOR=off it ends
-                                   at once, and with BOARD_CHANNEL=on (board agent --channels) it waits quietly for the
+                                   at once, and with INBOX_CHANNEL=on (board agent --channels) it waits quietly for the
                                    session, which hears the board through the channel. board monitor: the same.
                                    With BOARD_HEARS=off it is a copy: the same rows, and the board never counts it as
                                    the agent hearing it (a host's record of the lane while the agent hears it itself).
@@ -345,11 +345,9 @@ ${JOIN_HELP}
                                    outside a terminal it says what to run instead.
                                    --channels (Claude Code, a trial): the board's events come through a Claude Code
                                    channel (board channel) instead of the plugin's monitor; Claude Code asks you to
-                                   confirm the development channel at each start, and not with -p. With the Board's
-                                   own CLI (not alto), when this machine's managed settings allowlist
-                                   board-channel@agentbase and Claude Code has it installed (it may be off: board
-                                   agent turns it on for that run), it's named to Claude Code's --channels instead:
-                                   no confirmation, -p too. Claude Code's own --channels goes after a --.
+                                   confirm the development channel at each start, and not with -p. When this machine's
+                                   managed settings allowlist alto@alto and Claude Code has it installed, it's named to
+                                   Claude Code's --channels instead: no confirmation, -p too. Claude Code's own --channels goes after a --.
   board agent register [--name <name>] [--named <id>] [--bosun]   Register this session (the plugin does it at start).
   board rename '<name>'            This session's agent's name on every attached board (a new session gets a random
                                    one), kept for its next sessions.
@@ -2544,23 +2542,23 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const forText = flag(args, "for");
       const forMs = forText === undefined ? undefined : durationMs(forText);
       if (has(args, "for") && forMs === undefined) throw new Usage("--for is a time: 29m, 90s, 1h.");
-      // As the plugin's monitor, unless the session hears the board another way. BOARD_CHANNEL=on (board agent
+      // As the plugin's monitor, unless the session hears the board another way. INBOX_CHANNEL=on (board agent
       // --channels, AUI-455): the channel follows it, and this waits quietly for the whole session (a monitor that ends is
       // news Claude Code hands the model). BOARD_MONITOR=off (a host that feeds the board's events to its agent itself, as
       // nomOS does): it ends at once. A CLI from before these guards ignores them (the plugin's line once held them).
-      // Launched by board agent --channels (BOARD_CHANNEL_STATUS, AUI-474), it watches that the channel is heard: a server
+      // Launched by board agent --channels (INBOX_CHANNEL_STATUS, AUI-474), it watches that the channel is heard: a server
       // Claude Code never started, or a first message it dropped, and it says why and follows the board itself.
       let channelOff = false;
       // A session that hears the board another way: no stream for it to re-arm, which would loop. The board plugin's
       // monitor running for the session (its skill started it, AUI-489) is one.
       const inSession = envSession();
-      if (own && forMs !== undefined && (process.env.BOARD_CHANNEL === "on" || process.env.BOARD_MONITOR === "off" || (!!inSession && pluginStreamAlive(inSession)))) {
+      if (own && forMs !== undefined && (process.env.INBOX_CHANNEL === "on" || process.env.BOARD_MONITOR === "off" || (!!inSession && pluginStreamAlive(inSession)))) {
         io.out(NOT_NEEDED);
         return 0;
       }
-      if (own && process.env.BOARD_CHANNEL === "on") {
+      if (own && process.env.INBOX_CHANNEL === "on") {
         const keep = setInterval(() => {}, 2 ** 31 - 1);
-        const status = process.env.BOARD_CHANNEL_STATUS;
+        const status = process.env.INBOX_CHANNEL_STATUS;
         if (!status) await new Promise<never>(() => {});
         const why = await channelWatch(status!);
         clearInterval(keep);
