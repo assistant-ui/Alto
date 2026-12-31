@@ -48,7 +48,7 @@ import { NEW_TAB_ID } from "./tab-ids";
 import { closeTab, setTabInfo, useTabs } from "./tabs";
 import { Loads } from "../../components/skeleton-reveal";
 import { useFiles } from "../../files/listing/use-files";
-import { useKept } from "../../platform/storage/use-kept";
+import { deviceChoices } from "../../platform/storage/device-store";
 import { become } from "../../apps/start/become";
 import type { HomeFile, HostFolder } from "../../files/listing/entries";
 
@@ -59,6 +59,7 @@ const IDEAS = 6;
 
 /** Which parts of the page are there. */
 const PARTS = { face: true, pinned: true, recents: true };
+const partsShown = deviceChoices("alto:new-tab-parts", PARTS);
 
 /** What the field does with what is written, picked behind the plus. `about`: beside its name there. `hint`: in the empty field. `go`: its button's name. `chat`: it is said to Chat. */
 type Use = { name: string; icon: Exclude<AnyIcon, string>; color: string; about: string; hint: string; go: string; chat?: true };
@@ -163,8 +164,8 @@ export function NewTabPane({ active, side }: { active: boolean; side?: boolean }
   }, [tell, active, side]);
 
   // The page's parts the person has on it. One with nothing to show has no switch: it would change nothing.
-  const [shows, setShows] = useKept("alto:new-tab-parts", PARTS);
-  const part = (key: keyof typeof PARTS, label: string): Part => ({ label, on: shows[key], onChange: (on) => setShows((was) => ({ ...was, [key]: on })) });
+  const shows = partsShown.use();
+  const part = (key: keyof typeof PARTS, label: string): Part => ({ label, on: shows[key], onChange: (on) => partsShown.change((was) => ({ ...was, [key]: on })) });
   const parts = [
     part("face", "Alto’s eyes"),
     ...(pinned.length ? [part("pinned", "Pinned")] : []),

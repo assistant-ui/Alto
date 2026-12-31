@@ -41,7 +41,7 @@ import { hasKept } from "../../files/listing/kept-files";
 import { useFiles } from "../../files/listing/use-files";
 import { browseAt, openBrowse } from "../../files/browser/open-browse";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
-import { deviceStore } from "../../platform/storage/device-store";
+import { deviceChoices, deviceStore } from "../../platform/storage/device-store";
 import { useKept } from "../../platform/storage/use-kept";
 import { useOpenApp } from "../../files/opening/use-open-app";
 import { useStorePlace } from "../../apps/catalog/store-role";
@@ -507,11 +507,9 @@ const FILE_SORTS: { value: FilesView["sort"]; label: string }[] = [
   { value: "name", label: "Name" },
   { value: "changed", label: "Last changed" },
 ];
-/** What has more than one choice under one key is the same in every window: a choice made in one stays when another is made in the next. */
-const choice = <T extends object>(key: string, initial: T) => deviceStore<T>(key, (kept) => (kept && typeof kept === "object" && !Array.isArray(kept) ? { ...initial, ...kept } : initial));
-const recentsView = choice<RecentsView>("alto:recents", { hide: [], since: "any", group: "none", sort: "recent" });
+const recentsView = deviceChoices<RecentsView>("alto:recents", { hide: [], since: "any", group: "none", sort: "recent" });
 const setView = (next: Partial<RecentsView>) => recentsView.change((was) => ({ ...was, ...next }));
-const appsShown = choice<AppsView>("alto:sidebar-apps", { which: "all", sort: "home", all: false });
+const appsShown = deviceChoices<AppsView>("alto:sidebar-apps", { which: "all", sort: "home", all: false });
 const setAppsView = (next: Partial<AppsView>) => appsShown.change((was) => ({ ...was, ...next }));
 const listOf = <T,>(key: string, initial: T[]) => deviceStore<T[]>(key, (kept) => (Array.isArray(kept) ? kept : initial));
 const sectionsOff = listOf<SectionId>("alto:sidebar-off", ["recents"]);
