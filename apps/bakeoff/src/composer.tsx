@@ -120,18 +120,20 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
   const fromSetup = was?.setup?.join(" && ") ?? "";
   const [setupWords, setSetupWords] = useState(left?.setup ?? fromSetup);
   const [test, setTest] = useState<Test | undefined>(left ? left.test : from?.test);
-  /** Nothing typed or picked: the prompt of the run to run again isn't kept. */
-  const untouched: KeptRun = { prompt: "", job: from?.craft ? "craft" : "build", target: from?.craft?.target ?? "", base: fromBase, was, setup: fromBase.trim() ? fromSetup : undefined, test: from?.test, ...usual };
+  /** Nothing typed or picked. */
+  const untouched: KeptRun = { prompt: from?.prompt ?? "", job: from?.craft ? "craft" : "build", target: from?.craft?.target ?? "", base: fromBase, was, setup: fromBase.trim() ? fromSetup : undefined, test: from?.test, ...usual };
   const said = useRef(left ?? untouched);
+  /** A prompt somebody wrote: the one of the run to run again is nobody's. */
+  const written = (text = "") => (text === untouched.prompt ? "" : text);
   /** Keeps what was typed and picked here, or nothing. What this window didn't change stays as another one has it, and that one's prompt under this one's. */
   function keep(typed?: KeptRun) {
     const had = said.current;
     const now = (said.current = typed ?? untouched);
     own.change<KeptRun>(key, (kept) => {
       const mine = Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== had[k as keyof KeptRun]));
-      const all: KeptRun = { ...now, ...kept, ...mine, prompt: beside(kept?.prompt ?? "", had.prompt, now.prompt) };
-      const words = all.prompt.trim() || (typed ? all.target.trim() || all.base?.trim() : all.target !== untouched.target || all.base !== untouched.base);
-      return words ? all : undefined;
+      const all: KeptRun = { ...now, ...kept, ...mine, prompt: beside(written(kept?.prompt), written(had.prompt), written(now.prompt)) || now.prompt };
+      const words = all.prompt.trim() || all.target.trim() || all.base?.trim();
+      return words && (typed || JSON.stringify(all) !== JSON.stringify(untouched)) ? all : undefined;
     });
   }
   const on: RunsOn = "local";
