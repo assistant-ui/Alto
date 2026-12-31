@@ -238,27 +238,20 @@ const ArtifactsHost = resource((file: File) => {
         },
       }),
       write: tool({
-        description: `Replaces the artifact's whole HTML. \`version\`: the one read, make or write answered for the HTML you changed. Lines changed since then by someone else are kept, and the answer is then \`merged\`, with the \`html\` the artifact has now. Refused, with its HTML and version, when they changed the same lines as you: make your change in that HTML and write again. Up to ${MAX_CHARS} characters. Answers the new version.`,
+        description: `Replaces the artifact's whole HTML. \`version\`: the one read, make or write answered for the HTML you changed. Lines changed since then by someone else are kept, and the answer is then \`merged\`, with the \`html\` the artifact has now. Refused when they changed the same lines as you, with its HTML and version, or told to read it where it is long: make your change in that HTML and write again. Up to ${MAX_CHARS} characters. Answers the new version.`,
         parameters: { type: "object", properties: { html: { type: "string" }, version: { type: "string" } }, required: ["html"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ html, version }, { caller }) => {
           writer({ caller } as StatewireHost.Ctx);
           const { artifact, page } = found();
           htmlOf(html);
-          const made = file.store.given.merge(html, version, { version: page.version, text: page.html });
-          if ("refused" in made) {
-            const why = {
-              "no-version": `This write doesn't say which version of ${artifact.title} was changed.`,
-              unknown: `${artifact.title} has changed, and version ${version} isn't one kept here.`,
-              "same-lines": `Someone else changed the same lines of ${artifact.title} since version ${version}.`,
-            }[made.refused];
-            // With the HTML to make it in: in the words, as not every agent sees more of an error.
-            throw new StatewireReject(`${why} Nothing was written. Make your change in the HTML below and write it with version ${page.version}.\n\n${page.html}`, { code: "stale", payload: { version: page.version } });
-          }
+          const made = file.store.given.merge(artifact.title, html, version, { version: page.version, text: page.html });
+          if ("refused" in made) throw new StatewireReject(made.refused, { code: "stale" });
           const next = made.text;
           const written = await commands.as(caller).write(next, page.version);
           file.store.given.give({ version: written.version, text: next });
-          return { ...written, ...(next !== html && { merged: true, html: next }) };
+          const { version: now, ...answer } = written;
+          return { ...answer, ...(next !== html && { merged: true, html: next }), version: now };
         },
       }),
       edit: tool({

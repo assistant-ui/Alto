@@ -222,7 +222,7 @@ const IdeHost = resource((project: Project) => {
         },
       }),
       write: tool({
-        description: `Makes the file at a path, or replaces the whole text of the one there. \`version\`: the one read or write answered for the text you changed; a new file has none. Lines changed since then by someone else are kept, and the answer is then \`merged\`, with the \`text\` the file has now. Refused, with the file's text and version, when they changed the same lines as you: make your change in that text and write again. Up to ${MAX_CHARS} characters, ${MAX_FILES} files. Answers its path and new version.`,
+        description: `Makes the file at a path, or replaces the whole text of the one there. \`version\`: the one read or write answered for the text you changed; a new file has none. Lines changed since then by someone else are kept, and the answer is then \`merged\`, with the \`text\` the file has now. Refused when they changed the same lines as you, with the file's text and version, or told to read it where it is long: make your change in that text and write again. Up to ${MAX_CHARS} characters, ${MAX_FILES} files. Answers its path and new version.`,
         parameters: { type: "object", properties: { path: { type: "string" }, text: { type: "string" }, version: { type: "string" } }, required: ["path", "text"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ path, text, version }, { caller }) => {
@@ -235,20 +235,12 @@ const IdeHost = resource((project: Project) => {
             return { path: made.path, version: made.version };
           }
           // What isn't text is the command's to refuse.
-          const made = typeof text === "string" ? project.files.given.merge(text, version, file) : { text };
-          if ("refused" in made) {
-            const why = {
-              "no-version": `${file.path} is here already, and this write doesn't say which version of it was changed.`,
-              unknown: `${file.path} has changed, and version ${version} isn't one kept here.`,
-              "same-lines": `Someone else changed the same lines of ${file.path} since version ${version}.`,
-            }[made.refused];
-            // With the text to make it in: in the words, as not every agent sees more of an error.
-            throw new StatewireReject(`${why} Nothing was written. Make your change in the text below and write it with version ${file.version}.\n\n${file.text}`, { code: "stale", payload: { version: file.version } });
-          }
+          const made = typeof text === "string" ? project.files.given.merge(file.path, text, version, file) : { text };
+          if ("refused" in made) throw new StatewireReject(made.refused, { code: "stale" });
           const next = made.text;
           const written = await commands.as(caller).write(file.id, next, file.version);
           project.files.given.give({ version: written.version, text: next });
-          return { path: written.path, version: written.version, ...(next !== text && { merged: true, text: next }) };
+          return { path: written.path, ...(next !== text && { merged: true, text: next }), version: written.version };
         },
       }),
       edit: tool({
