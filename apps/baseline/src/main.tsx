@@ -126,7 +126,8 @@ function Notes({ worker }: { worker: LiveWorker }) {
   desk.current = assistant.desk;
   const here = !!state;
   useEffect(() => (here ? offerNotes(() => desk.current, canEdit) : undefined), [here, canEdit]);
-  const [removing, setRemoving] = useState<Note>();
+  /** The note Remove asks about, as it is while it asks: what somebody else changes meanwhile doesn't go with it. */
+  const [removing, setRemoving] = useState<{ id: number; text: string; picture: Saw["picture"] | Promise<Saw["picture"]> }>();
   /** What the assistant wrote that the person hasn't seen to: each of its changes to a note, in the order it made them. */
   const [flags, setFlags] = useState<ReadonlyMap<number, Wrote[]>>(new Map());
   assistant.onChanged = (id, wrote, read) =>
@@ -164,16 +165,23 @@ function Notes({ worker }: { worker: LiveWorker }) {
       putting.set(note.id, after);
       await sent.finally(() => putting.get(note.id) === after && putting.delete(note.id));
     });
-  const remove = (note: Note) =>
+  const askRemove = (note: Note) => {
+    const { id, text, picture = null } = now(note);
+    setRemoving({ id, text, picture: putting.get(id) ?? picture });
+  };
+  const remove = ({ id, text, picture }: NonNullable<typeof removing>) =>
     run(async () => {
-      const [before, { text, picture = null }] = [putting.get(note.id), now(note)];
-      const saw = { text, picture: before ? await before : picture };
-      await removed.take(note.id, () => commands.remove(note.id, saw));
+      const saw = { text, picture: await picture };
+      await removed.take(id, () => commands.remove(id, saw));
     });
   /** Writes in a note. */
   const write = async (note: Note, text: string, from: string): Promise<Kept> => {
+    // Written here, it is still as it was seen. A field may be left only as the question opens.
+    const seen = (text: string) => setRemoving((asked) => asked && (asked.id === note.id ? { ...asked, text } : asked));
+    seen(text);
     let kept: Kept = false;
     await run(async () => (kept = await removed.write(note, text, from)));
+    if (!kept) seen(from);
     return kept;
   };
 
@@ -279,7 +287,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
                       if (more) setToasts([{ id: Date.now(), text: "A note holds one picture, so the others were left out" }]);
                     }}
                     onLook={async () => (await commands.look(note.id)).data}
-                    onRemove={() => setRemoving(note)}
+                    onRemove={() => askRemove(note)}
                     moves={moves}
                   />
                 ))}
