@@ -12,7 +12,7 @@
 //     and folder), that finished: what this attempt did differently;
 //   - a craft run starts from an empty repository too, and Run again's base is the last craft run of the same request
 //     and target, never a build run of the same words.
-import { lineCounts } from "alto-ui/diff-counts";
+import { lineCounter } from "alto-ui/diff-counts";
 import { LIMITS, type File, type Run } from "../shared/runs";
 
 /** The snapshot a run is compared with: another run's files, or the empty repository every build run starts from. */
@@ -56,9 +56,9 @@ export interface Compared {
   /** The file in the base, when it had one. */
   before?: File;
   /**
-   * Lines only the run's version has, and only the base's: a count, not a diff, so lines that moved count as kept. None
-   * for a changed text file kept without its text, past what the runner keeps (collect.mjs): uncounted. A binary file
-   * (binary on either side, as git counts it) has a count, of no lines, so a missing one always means uncounted.
+   * Lines added and removed (lineCounter). None for a changed text file kept without its text, past what the runner keeps
+   * (collect.mjs): uncounted. A binary file (binary on either side, as git counts it) has a count, of no lines, so a
+   * missing one always means uncounted.
    */
   add?: number;
   del?: number;
@@ -77,13 +77,14 @@ export const isBinary = (file: File, was?: File) => file.skipped === "binary" ||
 export function compare(files: readonly File[], base: readonly File[], seeded = false): Compared[] {
   const before = new Map(base.map((f) => [f.path, f]));
   const cut = files.length >= LIMITS.files;
+  const lines = lineCounter();
   const out: Compared[] = files.map((file) => {
     const was = before.get(file.path);
     before.delete(file.path);
     if (!was) return { path: file.path, change: "added", file, add: file.lines, del: 0 };
     if (file.text !== undefined && was.text !== undefined) {
       if (file.text === was.text && file.mode === was.mode) return { path: file.path, change: "same", file, before: was, add: 0, del: 0 };
-      return { path: file.path, change: "changed", file, before: was, ...lineCounts(was.text, file.text) };
+      return { path: file.path, change: "changed", file, before: was, ...lines(was.text, file.text) };
     }
     // A file kept without its text (binary, too large) on either side: the same when both have one blob id, else
     // changed if anything known of it did (files sent before blob ids were kept have none). With a binary side it's
