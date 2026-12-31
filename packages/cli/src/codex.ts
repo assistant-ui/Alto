@@ -7,7 +7,8 @@
  *    copied into Codex's cache and turned on. Again on a later run, so the cache takes a new version's hooks. Trust
  *    only follows a marketplace this call added from `root`: one of the same name Codex has from another source (another
  *    checkout, GitHub, anything) is refused, with the command that removes it, and nothing is trusted. Its hooks are
- *    code nobody here looked at, and Codex's own per-hook trust is what would catch them.
+ *    code nobody here looked at, and Codex's own per-hook trust is what would catch them. An earlier release of this
+ *    same install is no other source: it is replaced (Codex keeps a release's own folder, not the link to it).
  * 2. `codex app-server` (JSON-RPC over stdio: initialize, initialized, hooks/list) lists the plugin's hooks with their
  *    hashes, and `config.toml` in Codex's home gets `[hooks.state."<key>"] trusted_hash` for each (./codex-toml.ts).
  * 3. A second app-server lists them again: every one must say `trusted`. One that Codex can't read the file for puts
@@ -121,6 +122,22 @@ const hookName = (h: CodexHook) => h.key.split(":")[2] ?? h.key;
 
 export type CodexInstall = { codexHome: string; config: string; marketplace: string; hooks: CodexHook[]; trusted: string[]; changed: boolean };
 
+/** The folder of releases an installed CLI's folder is in (install.ts releasesDir), its links followed; undefined for any other. */
+const releasesOf = (dir: string) => (existsSync(dir) ? /^(.+\/alto-cli-releases)\/[^/]+\/lib\/node_modules\/alto-cli$/.exec(realpathSync(dir))?.[1] : undefined);
+
+/** Whether Codex has `market` from another release of the install `root` is in. */
+async function earlierRelease(bin: string, env: NodeJS.ProcessEnv, market: string, root: string): Promise<boolean> {
+  const listed = await run(bin, ["plugin", "marketplace", "list", "--json"], env);
+  try {
+    const { marketplaces } = JSON.parse(listed.out) as { marketplaces: { name: string; marketplaceSource?: { sourceType?: string; source?: string } }[] };
+    const from = marketplaces.find((m) => m.name === market)?.marketplaceSource;
+    const mine = releasesOf(root);
+    return from?.sourceType === "local" && typeof from.source === "string" && mine !== undefined && releasesOf(from.source) === mine;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * `root`: the marketplace's folder (the checkout's; the Alto CLI's package); `plugin`: the plugin's id there
  * (board@agentbase; the Alto CLI's alto@alto), whose hooks are the ones trusted.
@@ -132,11 +149,17 @@ export async function installCodex(options: { home?: string; cwd?: string; env?:
   const root = options.root ?? checkoutRoot();
   const cwd = options.cwd ?? process.cwd();
 
-  const added = await run(bin, ["plugin", "marketplace", "add", root], env);
+  const market = id.split("@")[1] ?? id;
+  const add = () => run(bin, ["plugin", "marketplace", "add", root], env);
+  const elsewhere = (r: { out: string; err: string }) => /already added from a different source/i.test(r.err + r.out);
+  let added = await add();
+  if (added.code !== 0 && elsewhere(added) && (await earlierRelease(bin, env, market, root))) {
+    await run(bin, ["plugin", "marketplace", "remove", market], env);
+    added = await add();
+  }
   if (added.code !== 0) {
     // Added before from somewhere else: its hooks aren't root's, and none of them is trusted for it (see above).
-    const market = id.split("@")[1] ?? id;
-    if (/already added from a different source/i.test(added.err + added.out))
+    if (elsewhere(added))
       throw new CodexError(`Codex already has a marketplace named ${market} from another source, so its ${id} isn't this one's and none of its hooks is trusted. To use this one: codex plugin marketplace remove ${market}, then run this again. Or trust that one's hooks yourself in Codex's /hooks.`);
     throw new CodexError(`codex plugin marketplace add ${root} failed: ${(added.err || added.out).trim()}`);
   }
