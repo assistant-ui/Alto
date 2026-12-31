@@ -1,5 +1,5 @@
 import { CloudError } from "../../platform/cloud/request";
-import { noAnswer, readRefusal } from "../../platform/cloud/refusal";
+import { brokeOff, noAnswer, readRefusal } from "../../platform/cloud/refusal";
 import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { liveWorkerHost, routeLiveWorker } from "./hosts";
 import { limited, maybeStill } from "../../platform/cloud/answer-limit";
@@ -33,10 +33,12 @@ export async function actorCall(app: FileApp, id: string, call: string, method: 
 
 /**
  * A host's refusal, as a CloudError: its JSON error, else its status, which is in its details either way. `unsent` there:
- * it was said here before the call went out (sendToCloud), so nothing was done.
+ * it was said here before the call went out (sendToCloud), so nothing was done. "cloud-unavailable" without it:
+ * sendToCloud can't say whether the call got there.
  */
 export function refusal(res: Response, out: { error?: string; message?: string; unsent?: boolean } | null): CloudError {
-  return new CloudError(out?.error ?? "error", out?.message ?? `Something went wrong (${res.status}). Try again.`, { status: res.status, ...(out?.unsent === true && { unsent: true }) });
+  const lost = !out?.unsent && (out?.error === "cloud-unavailable" || brokeOff(res.status, out));
+  return new CloudError(out?.error ?? "error", out?.message ?? `Something went wrong (${res.status}). Try again.`, { status: res.status, ...(out?.unsent === true && { unsent: true }) }, false, lost);
 }
 
 /**
@@ -69,13 +71,18 @@ export async function fileCopy(did: string, id: string, signal?: AbortSignal): P
   return res;
 }
 
-const hostOf = (id: string): string => {
-  const host = parseLiveWorkerId(id)?.host ?? CLOUD;
-  return host === CLOUD ? "The Alto cloud" : host;
-};
+const inCloud = (id: string): boolean => (parseLiveWorkerId(id)?.host ?? CLOUD) === CLOUD;
+const hostOf = (id: string): string => (inCloud(id) ? "The Alto cloud" : parseLiveWorkerId(id)!.host);
 /** What is said when a file's host didn't answer in time. */
 export const noWord = (id: string, kind: "read" | "change"): CloudError =>
-  new CloudError("unreachable", `${hostOf(id)} didn't answer. ${kind === "read" ? "Try again." : "It may be done all the same: look before you try again."}`);
+  new CloudError("unreachable", `${hostOf(id)} didn't answer. ${kind === "read" ? "Try again." : "It may be done all the same: look before you try again."}`, {}, false, kind === "change");
+/** A change whose answer was lost, in these words. "unsure": a code of its own, so an app that asked for it (Library, Files) hears them (`told`). */
+const unsure = (words: string): CloudError => new CloudError("unsure", words, {}, false, true);
+/** noWord for a Delete or a Put back. On another host it stays "unreachable": the words name the host, which an app isn't told (`told`). */
+export const mayBeDone = (id: string): CloudError => {
+  const said = noWord(id, "change");
+  return inCloud(id) ? unsure(said.message) : said;
+};
 
 /**
  * The answer of one of the shell's own calls on a file, sent by `send`: limited in how long it is waited for, and the host's refusal
@@ -87,8 +94,7 @@ export async function limitedCall<T>(did: string, id: string, kind: "read" | "ch
   if (kind === "change") dropWarmedInfo(id);
   const from = hostOf(id);
   const asked = still ? "closing" : kind;
-  // "unsure": a code of its own, so an app that asked for it (Library, Files) hears these words (`told`).
-  const late = () => (still ? new CloudError("unsure", maybeStill(from, still)) : noWord(id, kind));
+  const late = () => (still ? unsure(maybeStill(from, still)) : noWord(id, kind));
   return limited(asked, late, async (signal, heard) => {
     const res = await send(signal).catch((e: unknown) => {
       // Out of reach: fetch's own words differ by browser.

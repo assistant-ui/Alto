@@ -9,7 +9,7 @@ import { driveChange, dropCloudTreeCache } from "../listing/cloud-cache";
 import { loadFileTree } from "../listing/tree";
 import { filesUnread } from "../listing/unread";
 import { notifyLiveFilesChanged } from "../livefile/records";
-import { deleteFile } from "./actions";
+import { type deleteFile, deleteFiles, notDeleted } from "./actions";
 import { folderAsk, type DeletePrompt } from "./delete-question";
 
 export type AskFolder = (question: Pick<DeletePrompt, "title" | "text" | "action" | "files">) => Promise<string[] | undefined>;
@@ -70,13 +70,9 @@ export async function deleteFolder(id: string, ask: AskFolder, erase: Parameters
       stopped();
       await driveChange({ op: "move", app: f.app.bundleId, id: f.liveWorker, folder: folder.parent });
     }
-    const still: string[] = [];
-    for (const f of left) {
-      if (!ticked.includes(f.key)) continue;
-      stopped();
-      await deleteFile(f, erase).catch(() => still.push(f.title));
-    }
-    if (still.length) throw new CloudError("failed", `Still there: ${still.join(", ")}. ${folder.name} stays with ${still.length === 1 ? "it" : "them"}.`);
+    const kept = await deleteFiles(left.filter((f) => ticked.includes(f.key)), erase, stopped);
+    const said = notDeleted(kept);
+    if (said) throw new CloudError("failed", `${said} ${folder.name} stays${kept.unsure.length ? "" : ` with ${kept.still.length === 1 ? "it" : "them"}`}.`);
     stopped();
     await gone();
   } finally {

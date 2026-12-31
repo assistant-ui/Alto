@@ -245,19 +245,25 @@ export function useBrowseActions({
       const gone = async () => {
         // Alto asks once for them all; folders after what may be in them, as for one that isn't empty then Alto asks again.
         let still: unknown[] = [];
+        // Those of them whose answer was lost: they may be gone.
+        let unsure: unknown[] = [];
         if (keys.length)
           await alto.files.openInApp(`drop:${JSON.stringify(keys)}`).catch((e: unknown) => {
             // Some couldn't be: the others went all the same, and the folders are still to go.
             const left = e instanceof CloudError ? e.details.still : undefined;
             if (!Array.isArray(left)) throw e;
             still = left;
+            if (e instanceof CloudError && Array.isArray(e.details.unsure)) unsure = e.details.unsure;
           });
         went(keys.filter((key) => !still.includes(key)));
         dropTabs((t) => entries.some((e) => e.kind === "app" && e.app.did === t.file.app.did));
         if (!still.length) return each(folders, (d) => d.name, (d) => alto.files.folders.delete(d.host, d.id));
-        const stay = entries.flatMap((e) => (e.kind === "file" && still.includes(e.file.key) ? [e.name] : []));
-        for (const d of folders) await alto.files.folders.delete(d.host, d.id).catch(() => stay.push(d.name));
-        throw new Error(`Still there: ${named(stay)}.`);
+        const stay = entries.flatMap((e) => (e.kind === "file" && still.includes(e.file.key) && !unsure.includes(e.file.key) ? [e.name] : []));
+        const maybe = entries.flatMap((e) => (e.kind === "file" && unsure.includes(e.file.key) ? [e.name] : []));
+        // Why a folder didn't go, in Alto's words: they say what is known of it.
+        const whys: string[] = [];
+        for (const d of folders) await alto.files.folders.delete(d.host, d.id).catch((e: unknown) => (cancelled(e) ? stay.push(d.name) : whys.push(`${d.name}: ${errorText(e)}`)));
+        throw new Error([stay.length && `Still there: ${named(stay)}.`, maybe.length && `No answer came for ${named(maybe)}: ${maybe.length === 1 ? "it" : "they"} may be deleted all the same.`, ...whys].filter(Boolean).join(" "));
       };
       void run(gone, failing);
     },
