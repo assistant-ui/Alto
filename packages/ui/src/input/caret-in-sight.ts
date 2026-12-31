@@ -17,10 +17,13 @@ function caretFoot(el: Element | null): number | undefined {
   if (!node || !(el as HTMLElement | null)?.isContentEditable) return;
   const caret = document.createRange();
   caret.setStart(node, at);
+  const drawn = caret.getBoundingClientRect();
+  if (drawn.height) return drawn.bottom;
   // On an empty line the caret has no box of its own: the line has, and Docs' last one goes on to the page's foot.
-  for (const on of [caret, node.childNodes[at], node, node.parentElement] as (Partial<Element> | undefined)[]) {
-    const box = on?.getBoundingClientRect?.();
-    if (box?.height) return Math.min(box.bottom, box.top + 24);
+  for (const on of [node.childNodes[at], node, node.parentElement]) {
+    if (!(on instanceof Element) || !on.getBoundingClientRect().height) continue;
+    const { paddingTop, lineHeight } = getComputedStyle(on);
+    return on.getBoundingClientRect().top + parseFloat(paddingTop) + (parseFloat(lineHeight) || 24);
   }
 }
 
