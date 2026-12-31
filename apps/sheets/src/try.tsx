@@ -537,7 +537,7 @@ function Entry({ label, cell, n, minus, check, onTake }: { label: string; cell: 
   const text = typed(n, percent ? "%" : cell.input);
   const take = () => {
     if (draft === undefined || draft === text) return setDraft(undefined);
-    const input = draft.trim();
+    const input = narrow(draft);
     const to = parseNumber(percent && !input.endsWith("%") ? `${input}%` : input);
     const wrong = to === undefined ? "Not a number" : check?.(to);
     setError(wrong);
