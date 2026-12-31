@@ -64,6 +64,26 @@ export function parseRows(text: string, separator: "," | ";" | "\t"): string[][]
   return rows;
 }
 
+/** A line of a Markdown table as its cells, or undefined without a bar. A bar in a cell is written \|. */
+const barred = (line: string) =>
+  /(?<!\\)\|/.test(line) && !/[\r\n]/.test(line)
+    ? line.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/).map((cell) => cell.trim().replaceAll("\\|", "|"))
+    : undefined;
+
+/** The rows of pasted text: tab-separated, and each Markdown table in it (a line of headings, then one of dashes for as many columns) as its cells. A lone dash is a value. */
+export function pastedRows(text: string): string[][] {
+  const rows = parseRows(text, "\t");
+  const cellsAt = (i: number) => (rows[i]?.length === 1 ? barred(rows[i][0]!) : undefined);
+  for (let i = 0; i + 1 < rows.length; i++) {
+    const head = cellsAt(i);
+    const rule = head && cellsAt(i + 1);
+    if (!rule || rule.length !== head.length || !rule.every((cell) => /^(:?--+:?|:-:?|-:)$/.test(cell))) continue;
+    rows.splice(i, 2, head);
+    for (let cells; (cells = cellsAt(i + 1)); ) rows[++i] = cells;
+  }
+  return rows;
+}
+
 /** OWASP's list (community.owasp.org/attacks/CSV_Injection). The last four are the full-width = + - and @. */
 const FORMULA_LIKE = /^'*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
 
