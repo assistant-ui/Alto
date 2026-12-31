@@ -2,7 +2,7 @@
 // reads your Google Calendar through its publisher's Google OAuth client or your own; this page never sees a token.
 // Sign in with Google is the host's (liveWorker.oauth(googleCalendar)), as Mail's is. Read-only.
 // Mount the kit only on the calendar. The shared Google sign-in form still needs its own styles.
-import kit from "alto-ui/kit.css?url";
+import kit from "alto-ui/kit.css?inline";
 import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { AppName } from "alto-ui/app-name";
@@ -224,7 +224,7 @@ void openGoogleApp<Status>({
   account: (status) => status.account || undefined,
   content: (worker, { account }, onSettings) => account ? (
     <>
-      <link rel="stylesheet" href={kit} />
+      <style>{kit}</style>
       <div className="calendar-scroll">
         <main className="calendar-list">
           <Events worker={worker} />
