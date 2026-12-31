@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { Group, Panel, Separator } from "react-resizable-panels";
+import { otherYear } from "alto-ui/by-day";
 import { findByName } from "alto-ui/find";
 import { composing, escapes } from "alto-ui/keys";
 import { Dialog } from "../../components/dialog";
@@ -738,7 +739,7 @@ function ConnectionsSection() {
  * "Ana, 40 calls, last Dec 9 · you, 1 call, last Dec 11 · former members: 7 calls".
  */
 function usesLine(c: CustomConnection, me: string): string {
-  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", ...otherYear(t) });
   const calls = (n: number) => `${n} call${n === 1 ? "" : "s"}`;
   return [
     ...Object.entries(c.uses ?? {})

@@ -9,6 +9,7 @@ import { stillHere } from "../shell/tabs/navigation/still-here";
 import { ALTO_INSTALL } from "../../../../packages/cli/src/connect.ts";
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { otherYear } from "alto-ui/by-day";
 import { Checkbox } from "alto-ui/kit";
 import { firstLetter } from "alto-ui/first-letter";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
@@ -144,7 +145,7 @@ const agentsPageEmpty = "agents-page-empty flex-1 flex flex-col items-center jus
 /** A press inside a line of text, looking like a link. */
 const linkButton = "inline p-0 border-0 [background:none] text-inherit [font:inherit] underline underline-offset-2 cursor-pointer hover:text-foreground";
 
-const when = (t: number) => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const when = (t: number) => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", ...otherYear(t), hour: "numeric", minute: "2-digit" });
 const ROLE: Record<string, string> = { owner: "Can edit", editor: "Can edit", viewer: "Can view" };
 
 const AgentTranscript = lazy(() => import("../agents/sessions/agent-transcript"));
@@ -152,7 +153,7 @@ const AgentTranscript = lazy(() => import("../agents/sessions/agent-transcript")
 /** What the Agents page calls a session's agent state on a host. */
 const AGENT_STATE: Record<HostSessionView["state"], string> = { starting: "Starting", working: "Working", idle: "Idle", stopped: "Stopped", ended: "Ended", error: "Couldn't start" };
 /** "3:40 PM", with its day when that isn't today. */
-const timeOf = (at: number) => new Date(at).toLocaleString(undefined, { hour: "numeric", minute: "2-digit", ...(new Date(at).toDateString() !== new Date().toDateString() ? { month: "short", day: "numeric" } : {}) });
+const timeOf = (at: number) => new Date(at).toLocaleString(undefined, { hour: "numeric", minute: "2-digit", ...(new Date(at).toDateString() !== new Date().toDateString() ? { month: "short", day: "numeric", ...otherYear(at) } : {}) });
 /** A session's agent's state, as its host says it: a start nobody there has said yes to yet says so, and so does one at its usage limit. */
 const stateOn = (h: AgentbaseHostView, s: HostSessionView) =>
   s.waits && h.online ? (h.hello?.asks === "terminal" ? `Waiting for your yes, ${h.hello.approvers?.length ? "in Alto on your Mac or " : ""}in a terminal on ${h.name}` : `Waiting for your yes in ${appOn(h.hello)} on ${h.name}`) : s.waitsUntil && s.waitsUntil > Date.now() && s.state !== "error" ? `Usage limit reached, waits until ${timeOf(s.waitsUntil)}` : AGENT_STATE[s.state];

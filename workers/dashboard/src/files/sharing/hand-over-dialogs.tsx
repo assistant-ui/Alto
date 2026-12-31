@@ -6,6 +6,7 @@ import { amount } from "../../../../cloud/files/storage/person-storage";
 import { appWithBundleId } from "../../apps/records/store";
 import { useAccount } from "../../account/session";
 import { acceptHandOver, answerLeft, askHandOver, declineHandOver, filePeople, handOvers, lookHandOver, sharedFilesOwned, takeBackHandOver, whenGoneHandOver, type FilePerson, type HandOverAsk, type HandOverLook, type OwnedFile } from "./hand-over";
+import { otherYear } from "alto-ui/by-day";
 import { initials } from "alto-ui/first-letter";
 import { shownName } from "../../../../../packages/protocol/src/shown-name";
 import { Avatar } from "../../components/avatar";
@@ -18,9 +19,9 @@ import { errorLine } from "../../components/looks";
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** What a file takes of somebody's storage. */
 const size = (bytes: number) => (bytes < 1024 ** 2 ? "less than 1 MB" : amount(bytes));
-const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", ...otherYear(t) });
 /** When an accepted hand-over takes effect: "Dec 30, 10:40 AM". */
-export const dueAt = (t: number) => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+export const dueAt = (t: number) => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", ...otherYear(t), hour: "numeric", minute: "2-digit" });
 /** Their handle, which they can't make up, else their name. */
 const called = (p: FilePerson | undefined) => (p?.handle ? `@${p.handle}` : (p?.name ?? "Someone"));
 
