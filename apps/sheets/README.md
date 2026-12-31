@@ -68,7 +68,7 @@ The page and the worker use the same formula engine in `shared/sheet.ts`. Agents
 | `clear` | Empties inputs and formatting in a range such as `{"range":"A2:D5"}`. |
 | `insert_rows` | Inserts `count` empty rows (default 1) before `row`, for example `{"row":3,"count":2}`. The cells below move down, and formula references follow them. |
 | `delete_rows` | Deletes `count` rows (default 1) from `row`, along with their cells. The cells below move up. A reference to a deleted cell becomes `#REF!`. |
-| `moves` (optional, on `write`, `clear`, `insert_rows` and `delete_rows`) | Pass the `moves` your last `read` answered, for example `{"cells":{"B7":12},"moves":3}`. If people moved rows since, the change is made where your cells are now, or refused with a sentence if they can't be followed. Then read again. Without it, the change is made at the addresses as they are when it arrives. Each of the four answers the new `moves`. |
+| `moves` (optional, on `write`, `clear`, `insert_rows` and `delete_rows`) | Pass the `moves` of the `read` that the addresses are from, for example `{"cells":{"B7":12},"moves":3}`. If people moved rows since, the change is made where your cells are now, or refused with a sentence if they can't be followed. Then read again. Without it, the change is made at the addresses as they are when it arrives. Keep passing it with those addresses until you read again. `write` and `clear` answer it back. `insert_rows` and `delete_rows` answer the count after them, which goes with the rows as they are then, such as the new ones. |
 | `wait_for_events` | Waits for `changed`, which reports the bounds and count of changed cells. |
 
 ## Formulas
