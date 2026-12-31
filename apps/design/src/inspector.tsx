@@ -141,7 +141,10 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
       children: children.filter((run) => run.text) };
     await editTo([{ type: "remove", id }, { type: "insert", parent: parent.id, index, node: box }], [children[1]!.id]);
   }
-  const multi = (key: string) => selected.some((n) => n.style[key] !== style[key]);
+  /** Where a layer has its fill: imported ones may have a backgroundColor, and the later of two is drawn. */
+  const fillOf = (n: Layer) => Object.keys(n.style).findLast((key) => key === "background" || key === "backgroundColor") ?? "background";
+  const at = (n: Layer, key: string) => (key === "fill" ? fillOf(n) : key);
+  const multi = (key: string) => selected.some((n) => n.style[at(n, key)] !== style[at(node, key)]);
   const effective = resolve(doc, node).style;
   function effect(key: "filter" | "backdropFilter", part: "blur" | "saturation", label: string) {
     const values = selected.map((n) => {
@@ -161,8 +164,8 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
   }
   const firstChild = node.children[0];
   function property(key: string, label: string, color = false) {
-    const save = (s: string) => paint(key, s === "" ? null : /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : s);
-    const raw = multi(key) ? "" : String(style[key] ?? "");
+    const save = (s: string) => edit(selected.map((n) => ({ type: "style", id: n.id, style: { [at(n, key)]: s === "" ? null : /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : s } })));
+    const raw = multi(key) ? "" : String(style[at(node, key)] ?? "");
     return <SettingsRow key={key} label={label}>
       {color && /^#[\da-f]{6}([\da-f]{2})?$/i.test(raw)
         ? <Paint name={label} value={raw} save={save} />
@@ -187,7 +190,6 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
   }
   const position = style.position === "absolute";
   const place = (key: "x" | "y", label: string) => <SettingsRow label={label}><NumberField label={label} min={-1000000} max={1000000} value={frame![key]} onChange={(value) => void set({ frame: { ...frame!, [key]: Math.round(value) } })} /></SettingsRow>;
-  const fillKey = style.backgroundColor !== undefined ? "backgroundColor" : "background";
   const typography = kind !== "image" && kind !== "vector" && !frame;
   const interaction = !many && canLink(node);
   const choices = ["Design", ...(interaction ? ["Prototype"] : []), "Inspect"];
@@ -287,7 +289,7 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
         {option("textTransform","Case",["uppercase","lowercase","capitalize"])}
       </SettingsSection>}
       <SettingsSection name="Appearance">
-        {property(fillKey, "Fill", true)}
+        {property("fill", "Fill", true)}
         {kind !== "image" && property("color","Text color",true)}
         {property("borderRadius","Radius")}{property("border","Border")}{property("opacity","Opacity (0 to 1)")}
         {!frame && <SettingsRow label="Rotation"><NumberField label="Rotation" value={parseFloat(String(style.rotate ?? 0))} min={-360} max={360} unit="°" onChange={(v) => void paint("rotate", v + "deg")} /></SettingsRow>}
