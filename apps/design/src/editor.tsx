@@ -137,7 +137,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
       // Its text is shared data, or somebody locked it.
       document.querySelector<HTMLElement>(".panel:not(.is-left)")?.focus({ preventScroll: true });
     }
-    typed.current = { layer: "pressed twice", at: words ? Infinity : performance.now() };
+    typed.current = { layer: "pressed twice", at: performance.now() };
   }
   function toggleLayers() {
     if (!split) showRight(false);

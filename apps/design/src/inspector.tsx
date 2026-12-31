@@ -231,8 +231,8 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
           </Field>}
           {kind === "text" && !node.bind && range && range.value === node.text && text.value === node.text &&
             <button type="button" className="outline-btn" onClick={() => void splitText()}>Style selection</button>}
-          <SettingsRow label="Data"><ChoiceField label="Data" value={node.bind ?? ""} options={[{ value: "", label: "Manual" }, ...Object.keys(doc.data).map((value) => ({ label: value, value })), { label: "Import data…", value: "@data" }]} onChange={(bind) => bind === "@data" ? library("Data") : void set({ bind: bind || null })} /></SettingsRow>
         </>}
+        {!many && (hasText(doc, node) || node.bind) && <SettingsRow label="Data"><ChoiceField label="Data" value={node.bind ?? ""} options={[{ value: "", label: "Manual" }, ...Object.keys(doc.data).map((value) => ({ label: value, value })), { label: "Import data…", value: "@data" }]} onChange={(bind) => bind === "@data" ? library("Data") : void set({ bind: bind || null })} /></SettingsRow>}
         {!many && kind === "input" && <SettingsRow label="Type"><ChoiceField label="Type" value={node.input ?? "text"} options={["text","email","password"].map((value) => ({ label: value, value }))} onChange={(input) => void set({ input: input as Layer["input"] })} /></SettingsRow>}
         {!frame && !many && (node.source ? <button className="muted-btn" onClick={() => select(node.source!)}>Edit component</button> :
           <SettingsRow label="Component"><Switch label="Component" on={!!node.component} onChange={(component) => void set({ component })} /></SettingsRow>)}
