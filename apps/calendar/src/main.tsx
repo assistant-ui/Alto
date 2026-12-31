@@ -5,6 +5,7 @@
 import kit from "alto-ui/kit.css?url";
 import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
+import { AppName } from "alto-ui/app-name";
 import { showMarks } from "alto-ui/hidden-marks";
 import { Bar, ErrorLine, Fold } from "alto-ui/kit";
 import { errorText } from "alto-ui/error-text";
@@ -231,7 +232,7 @@ void openGoogleApp<Status>({
         </main>
       </div>
       <Bar
-        left={<div className="pill is-words"><img src="/icon.svg" alt="" /><span>Calendar</span></div>}
+        left={<h1 className="pill is-words"><img src="/icon.svg" alt="" /><span><AppName /></span></h1>}
         right={<button className="pill is-words" onClick={onSettings}><span>Account</span></button>}
       />
     </>
