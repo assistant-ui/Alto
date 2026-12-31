@@ -2,8 +2,9 @@
 // On a phone the shell ends the page above the keyboard, and the browser doesn't scroll what is in it after that.
 import { atCaret } from "./own-undo";
 
-/** How far down the page the caret's line ends. */
+/** How far down the page the caret's line ends, or the one-line field it is in. */
 function caretFoot(el: Element | null): number | undefined {
+  if (el instanceof HTMLInputElement) return el.getBoundingClientRect().bottom;
   if (el instanceof HTMLTextAreaElement) {
     let foot: number | undefined;
     atCaret(el, el.selectionDirection === "backward" ? el.selectionStart : el.selectionEnd, (end, copy) => {
