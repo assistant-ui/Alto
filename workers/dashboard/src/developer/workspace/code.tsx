@@ -10,10 +10,10 @@ import { ConfirmDialog } from "../../components/home-sheets";
 import { Icon, type IconName } from "../../components/icon";
 import { Menu, MenuItem, MenuSeparator } from "../../components/menu";
 import { NARROW, Split } from "../../components/panels";
-import { createFile, deleteFile, draftToZip, getDevApp, renameFile } from "../dev-apps";
+import { createFile, deleteFile, draftToZip, FileChanged, getDevApp, readFile, renameFile } from "../dev-apps";
 import { codeKey, type DevApp } from "../dev-store";
 import { canSaveKey } from "../../apps/install/signing";
-import { say } from "../../shell/panels/say";
+import { failed, say } from "../../shell/panels/say";
 import { useKept } from "../../platform/storage/use-kept";
 import { shown, nameOf } from "./file-paths";
 import { Tool } from "./tool";
@@ -152,7 +152,7 @@ const FILES = ["220px", "140px", "50%"] as const;
 /** `readOnly`: the files are there to read (an installed app's build), with nothing to make, rename, delete or type. */
 export function DevCode({ app, flush, onApp, readOnly = false }: {
   app: Pick<DevApp, "id" | "name" | "files" | "assets">;
-  flush: { current: () => Promise<void> };
+  flush: { current: (mine?: boolean) => Promise<void> };
   onApp: (app: DevApp) => void;
   readOnly?: boolean;
 }) {
@@ -197,7 +197,13 @@ export function DevCode({ app, flush, onApp, readOnly = false }: {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [menu, setMenu] = useState<{ path: string; anchor: HTMLElement } | null>(null);
-  const [deleting, setDeleting] = useState<string | null>(null);
+  /** The file asked about, with its text as the person was asked. */
+  const [deleting, setDeleting] = useState<{ path: string; text: string } | null>(null);
+  const askDelete = async (path: string) => {
+    // What is typed here is in the file first: saved later, it would read as somebody else's change.
+    if (path === showing) await flush.current(false).catch(() => {});
+    setDeleting({ path, text: await readFile(id, path) });
+  };
   /** Drops the editor's unsaved text (set by the Editor): a file being deleted isn't written back. */
   const discard = useRef(() => {});
 
@@ -421,21 +427,23 @@ export function DevCode({ app, flush, onApp, readOnly = false }: {
         <Menu label={shown(menu.path)} anchor={menu.anchor} align="end" onClose={() => setMenu(null)}>
           <MenuItem icon="pencil-edit-02" onClick={() => setRenaming(menu.path)}>Rename</MenuItem>
           <MenuSeparator />
-          <MenuItem icon="delete-02" danger onClick={() => setDeleting(menu.path)}>Delete</MenuItem>
+          <MenuItem icon="delete-02" danger onClick={() => void askDelete(menu.path).catch(failed)}>Delete</MenuItem>
         </Menu>
       )}
       {deleting && (
         <ConfirmDialog
-          key={deleting}
-          title={`Delete ${nameOf(deleting)}?`}
+          key={deleting.path}
+          title={`Delete ${nameOf(deleting.path)}?`}
           text="This permanently deletes the file."
           action="Delete"
           onClose={() => setDeleting(null)}
           onConfirm={() => {
-            const path = deleting;
+            const { path, text } = deleting;
             setDeleting(null);
-            if (path === showing) discard.current();
-            void deleteFile(id, path);
+            void deleteFile(id, path, text).then(
+              () => path === showing && discard.current(),
+              (e) => failed(e instanceof FileChanged ? `${nameOf(path)} was changed elsewhere meanwhile, so it stays.` : e),
+            );
           }}
         />
       )}
