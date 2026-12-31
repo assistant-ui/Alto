@@ -62,10 +62,10 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
   const draft = !!liveFile.guest;
   const gone = draft && !!missing && missing === liveFile.actor;
   useLayoutEffect(() => {
-    if (!gone || refused) return;
+    if (!gone) return;
     deletedDrafts.set(id, missing);
     return () => void deletedDrafts.delete(id);
-  }, [id, gone, missing, refused]);
+  }, [id, gone, missing]);
   useEffect(() => {
     if (!draft || !shown) return;
     let asked = Date.now();
@@ -106,7 +106,7 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
       // For this visit only.
     }
   };
-  const words = refused ? (draft ? refused.message : `Not saved yet. ${refused.message}`) : gone ? "This draft was deleted. What you see is only in this page." : (liveFile.guest && guest && !closed) ? `Draft. ${DRAFT_LASTS}` : undefined;
+  const words = gone ? "This draft was deleted. What you see is only in this page." : refused ? (draft ? refused.message : `Not saved yet. ${refused.message}`) : (liveFile.guest && guest && !closed) ? `Draft. ${DRAFT_LASTS}` : undefined;
   return (
     <>
       {/* Before the page, which stands before this in the pane. In the layout whichever tab is in front, or the page would change its size with each switch. */}
@@ -117,12 +117,12 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
       )}
       {/* In the layout whichever tab is in front, as the line above. */}
       {words && (
-        <div className={noticeLook} role="status" data-guest-draft={refused ? "refused" : gone ? "gone" : "lasts"}>
+        <div className={noticeLook} role="status" data-guest-draft={gone ? "gone" : refused ? "refused" : "lasts"}>
           <span>{words}</span>
           {/* Nor would a sign-in stay without cookies. */}
           {refused?.code !== "guest-cookies" && (
             <button type="button" className={`${ghostButton} max-sm:row-start-2 max-sm:justify-self-start max-sm:-ml-2.5`} onClick={keep}>
-              {refused ? "Sign in" : "Sign in to keep it"}
+              {refused && !gone ? "Sign in" : "Sign in to keep it"}
             </button>
           )}
           {!refused && !gone && (
