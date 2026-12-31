@@ -239,7 +239,9 @@ function listen() {
   /** What was written in, the last one last: also what has an Undo of its own, such as the page in Pages. */
   let written: HTMLElement[] = [];
   const write = ({ target }: Event) => {
-    if (target !== written.at(-1)) written = [...written.filter((el) => el !== target && el.isConnected), target as HTMLElement];
+    const el = target as HTMLElement;
+    // Only what holds text: a checkbox, a slider and a select send input events too.
+    if (el !== written.at(-1) && el.matches(":read-write")) written = [...written.filter((one) => one !== el && one.isConnected), el];
   };
   for (const type of ["beforeinput", "input"]) window.addEventListener(type, write, true);
   const key = (e: KeyboardEvent) => {
