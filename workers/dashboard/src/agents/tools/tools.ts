@@ -80,12 +80,8 @@ function implsOf(host: ToolHost): Record<string, ToolImpl> {
     },
 
     async create_dev_app(args) {
-      const template = (args.template ?? "html") as Template;
-      if (!["html", "react", "empty"].includes(template)) {
-        throw new ToolError('template must be "html", "react" or "empty"');
-      }
       const { createDevApp } = await devApps();
-      const app = await createDevApp(str(args, "name"), template);
+      const app = await createDevApp(str(args, "name"), (args.template ?? "html") as Template);
       return {
         id: app.id,
         name: app.name,
