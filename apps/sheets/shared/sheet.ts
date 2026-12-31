@@ -1707,14 +1707,13 @@ function pmt(rate: number, periods: number, pv: number, fv: number, early: boole
   const adjusted = rate / (early ? 1 + rate : 1);
   if (pv === -fv) return -pv * adjusted;
   const n = Math.abs(periods);
-  const scale = Number.isFinite(pv + fv) ? 1 : 2;
   const log = Math.log1p(rate);
   const power = n * log;
-  if (power === 0) return (-(pv / scale + fv / scale) / n) * scale;
+  if (power === 0) return -(pv + fv) / n;
   const growth = -Math.expm1(-Math.abs(power));
   // Combine the amounts before dividing, at whichever end keeps the balances from growing.
-  const near = (rate > 0 ? pv : fv) / scale;
-  const far = (rate > 0 ? fv : pv) / scale;
+  const near = rate > 0 ? pv : fv;
+  const far = rate > 0 ? fv : pv;
   const multiplier = Math.abs(adjusted);
   // Subtract in whole decimal units when the balances can cancel. Otherwise 1 - 92% falls short of 0.08.
   const units = rate * 1e15;
@@ -1724,7 +1723,7 @@ function pmt(rate: number, periods: number, pv: number, fv: number, early: boole
   const discount = 1 + rate - 1 === rate ? base ** (rate > 0 ? -n : n) : Math.exp(-Math.abs(power));
   const balance = difference(-far * discount, near);
   // Divide the smaller factor first, so the quotient fits even at a tiny rate or payment count.
-  return (Math.abs(balance) < multiplier ? (balance / growth) * multiplier : balance * (multiplier / growth)) * scale;
+  return Math.abs(balance) < multiplier ? (balance / growth) * multiplier : balance * (multiplier / growth);
 }
 
 /** The branch an IF takes, worked out once a run: walk() asks for it, and so does each IF whose condition this one is in. */
