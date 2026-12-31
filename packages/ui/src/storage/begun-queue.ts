@@ -74,9 +74,9 @@ export const leftOf = (file: string, anew = false): LeftSent[] => {
   // Nothing is done on a page only shown inside another, so it neither sends nor takes what another left.
   if (shownInside()) return [];
   const timed = ({ at, from = at, sent }: Left): LeftSent[] => sent.map((one) => ({ ...one, at: from }));
-  const unsent = unsentOf(file).flatMap(timed);
-  const all = unsent.length || !anew ? undefined : leftIn(tab, allKey(file));
-  return (all ? timed(all) : unsent).filter((one) => one.at > signedOutAt(file));
+  // All that was on it, where a page left that, has what it hadn't sent in it.
+  const all = anew ? leftIn(tab, allKey(file)) : undefined;
+  return (all ? [all] : unsentOf(file)).flatMap(timed).filter((one) => one.at > signedOutAt(file));
 };
 
 /** The most parts of one command that go at once: a draft made without an account takes only so many changes a second. */
