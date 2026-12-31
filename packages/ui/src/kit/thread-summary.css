@@ -1,5 +1,6 @@
 /* What a conversation came to: rows as a menu's, under a line for each section. */
 .summary {
+  position: relative;
   font-size: 13px;
   line-height: 18px;
 }

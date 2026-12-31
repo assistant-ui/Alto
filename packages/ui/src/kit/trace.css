@@ -1,5 +1,6 @@
 /* Trace: steps of work as they happen, and what each opened or printed. */
 .trace {
+  position: relative;
   display: grid;
   gap: 6px;
   width: 100%;
