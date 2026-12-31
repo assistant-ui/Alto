@@ -74,6 +74,7 @@ backend.fetch = async (path: string | Request, init: RequestInit = {}) => {
 backend.connect = async (path: string, protocols: string | string[] = []) => {
   const list = typeof protocols === "string" ? [protocols] : protocols;
   const u = new URL(`/__alto${path}`, location.href);
+  u.searchParams.set("stub_page", location.pathname + location.search);
   u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
   if (shared) {
     u.searchParams.set("stub_user", sharedWith);

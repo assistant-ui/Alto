@@ -52,6 +52,7 @@ import { SIG_PARAM, canonicalPath, signPath, signedUrlLifetime } from "../../ide
 import { drop, endable, isLongLived } from "../../platform/streams";
 import { cleanImage, cleanName } from "../../identity/auth/token";
 import { draftFail, fail, json } from "../../answers";
+import { SCREEN_ONLY } from "../../../../packages/protocol/src/screen-calls";
 import { shellOnlyCall } from "../../../../packages/protocol/src/shell-calls";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
 import { FileGone, Unreached, type AppFailed } from "./runner-errors";
@@ -76,6 +77,7 @@ import {
   isMcpPath,
   jsonBody,
   readsOnly,
+  screenAllows,
   signedOut,
   storageFull,
   withRole,
@@ -828,7 +830,9 @@ export class AppRunner extends DurableObject<Env> {
     await this.#upgrades.followFeeds(call.app);
     const refused = await this.#upgrades.gate(call, isOwner);
     if (refused) return refused;
-    if (!this.#running()!.backend?.classes.includes(meta.className)) {
+    const running = this.#running()!;
+    if (call.screen && !screenAllows(running, call.screen)) return fail("screen-call", SCREEN_ONLY, 403);
+    if (!running.backend?.classes.includes(meta.className)) {
       return fail("no-class", `This app's backend has no class ${meta.className}.`, 404);
     }
     // The file's MCP server (alto.mcp): /mcp is the platform's. The runtime hands it to the
@@ -836,7 +840,7 @@ export class AppRunner extends DurableObject<Env> {
     // Every spelling of that first segment, and what is under it, is the platform's too: only /mcp itself, in a
     // build that declares it, goes on; nothing reaches fetch() there.
     if (target.call === undefined && (isMcpPath(target.path) || target.path === "/agent")) {
-      const mcp = this.#running()!.mcp === true;
+      const mcp = running.mcp === true;
       if (isMcpPath(target.path) && !(mcp && target.path === "/mcp")) return fail("no-mcp", "This app serves no MCP here (alto.mcp, at /mcp).", 404);
       if (target.path === "/agent" && mcp) {
         if (request.method !== "GET") return fail("method", "GET.", 405);

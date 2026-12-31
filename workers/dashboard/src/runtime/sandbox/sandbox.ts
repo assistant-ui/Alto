@@ -6,6 +6,7 @@ import { openSettings } from "../../shell/settings/open";
 import { getApp, onAppsChanged, updateApp } from "../../apps/records/store";
 import type { InstalledApp, VerifiedSummary } from "../../apps/records/model";
 import { authorLine } from "../../apps/catalog/publisher";
+import { appHash } from "../../apps/bundles/bytes";
 import { backendApp } from "../backend/app";
 import { serveBackend } from "../backend/port";
 import { CloudError } from "../../platform/cloud/request";
@@ -270,6 +271,8 @@ export function launch(
   const abort = new AbortController();
   const viewer = !picture && embed?.role === "viewer";
   const onlyShows = picture || viewer;
+  const locked = viewer && embed.screen;
+  const screen = locked ? appHash(app).then(hash => ({ hash, type: locked.type, action: locked.action, file: liveFile?.actor })) : undefined;
   // An app a link brought waits for the person's first press in it for whatever needs one.
   const waiting = unpressed(app);
   /** The person's presses in this app. */
@@ -625,6 +628,7 @@ export function launch(
           );
         },
         cap: embed?.role,
+        screen,
         started: (making) => {
           if (making) void wantsFile(true);
           return started();
@@ -1008,7 +1012,7 @@ export function launch(
   const unmark = markRunning(app.id);
   const offKeyboard = untouched || viewer ? leavesKeyboard(iframe) : undefined;
   const untrack = trackFrame(app.id, iframe);
-  const unshown = frameShows(iframe, onlyShows);
+  const unshown = frameShows(iframe, onlyShows, screen);
   const quiet = () => {
     ports.stopCalls();
     frame.dispose();

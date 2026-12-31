@@ -64,6 +64,8 @@ export function viteScreens(config: ResolvedConfig, entries?: readonly ViteScree
 
 /** Serve the files by their bundle paths. Read the app's own manifest afresh on each request. */
 export function serveScreens(server: ViteDevServer, screens: ReturnType<typeof viteScreens>, manifest: (path: string) => string | undefined) {
+  // The local LiveWorker stub reads the same declarations as the page.
+  if (screens) Object.assign(server, { altoScreens: screens.merge });
   const base = server.config.base;
   server.middlewares.use((req, res, next) => {
     const url = new URL(req.url ?? "/", "http://localhost");

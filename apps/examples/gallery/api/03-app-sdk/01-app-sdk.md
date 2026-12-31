@@ -106,9 +106,9 @@ Check incoming values before using them. Alto leaves validation to the receiver.
 
 The file’s URL identifies the screen. For example, `list/index.html` opens at `/list/` with title “List” and `compose.html` at `/compose.html` with title “Compose”. Set `title` to choose another name. Give the file relative to the Vite root. The plugin builds it alongside `index.html` and your other entries, or uses the copy in `public/`. Only the root `index.html` needs a manifest link. An app can have up to 16 screens and one per type and action. Listing a screen grants no `alto.embed` access.
 
-List the LiveWorker methods the screen needs while viewing or locked in `calls`. For example, `calls: ["candidate"]` lets the screen read a candidate with `worker.call("candidate", id)`. Opening the current file with `alto.liveWorkers.open` reads its info automatically. Omit `calls` or use `[]` if the screen needs no methods. Alto will hold a viewing or locked screen to this list.
+List the LiveWorker methods the screen needs while viewing or locked in `calls`. For example, `calls: ["candidate"]` lets the screen read a candidate with `worker.call("candidate", id)`. Opening the current file with `alto.liveWorkers.open` reads its info automatically. Omit `calls` or use `[]` if the screen needs no methods.
 
-Use up to 16 method names, each starting with a letter and containing up to 64 ASCII letters, digits or underscores. Lifecycle and platform methods are reserved. The plugin checks names against the LiveWorker when it can read the class.
+Use up to 16 method names, each starting with a letter and containing up to 64 ASCII letters, digits or underscores. Lifecycle and platform methods are reserved. The plugin checks names against the LiveWorker when it can read the class. In the local app stub, open a respond or edit page with `?role=viewer` to try it locked.
 
 For your own data shape, use `{ html: "compose.html", input: message, output: draft }`. The optional `output` describes the answer. Use any Standard Schema that provides JSON Schema for draft 2020-12, such as Zod 4. The plugin reads the schemas from the config and bundles the JSON under `_alto/screens/`. It never runs your page. In the page, import just the type.
 
@@ -128,7 +128,9 @@ Apps without the plugin can write `alto.screens` by hand as an array of `{ path,
 
 **Experimental, not available yet.** An entry in Inbox can open in one of your app’s [screens](#list-your-apps-screens).
 
-A `view` screen keeps the viewer role in Alto. An app can still contact its own server. It takes presses and scrolls and can’t answer. An `edit` screen returns the changed data as a JSON object of at most 64 KB. The host must validate an edit against the type’s data schema before using it. A `respond` screen returns the type’s answer. For either, the first press on the cover restarts the page with the person’s rights. New data locks it again. The SDK sends `alto.answer` only right after a press in the unlocked page. Alto checks the press again for an edit, not for a response, which the person sees in the showing app and sends there.
+A `view` screen keeps the viewer role in Alto. It takes presses and scrolls and can’t answer. While viewing or locked, the screen can read its file’s info and call only the methods in its `calls` list. Other routes, including streams, WebSockets and the app’s server, become available on unlock.
+
+An `edit` screen returns the changed data as a JSON object of at most 64 KB. The host must validate an edit against the type’s data schema before using it. A `respond` screen returns the type’s answer. For either, the first press on the cover restarts the page with the person’s rights. New data locks it again. The SDK sends `alto.answer` only right after a press in the unlocked page. Alto checks the press again for an edit, not for a response, which the person sees in the showing app and sends there.
 
 For example, call `alto.answer({ step: "interview" })`. Alto forwards only the fields listed above and ignores others, such as an `id`. Alto drops an invite’s answer for another time than the entry’s. Inbox uses `readAnswer` to get the ID and the sentence “Interview: Iris Bell” from the original entry and the response. The name comes from the entry even when the screen knows the candidate by a different name.
 

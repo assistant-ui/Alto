@@ -2,17 +2,20 @@
 // each frame it runs. This host's broker asks before it hands a frame its app's token (the dashboard Worker's DBAT broker,
 // capOf), and the token of one that only shows says so itself, so the cloud holds every call made with it to reading,
 // whatever the frame's page sends.
-const running = new Map<HTMLIFrameElement, boolean>();
+import type { ScreenFrame } from "../../../../../packages/protocol/src/screen-calls";
+
+const running = new Map<HTMLIFrameElement, { shows: boolean; screen?: Promise<ScreenFrame> }>();
 
 declare global {
   interface Window {
     dbatCapOf?: typeof capOfWindow;
+    dbatScreenOf?: (source: Window) => Promise<ScreenFrame> | undefined;
   }
 }
 
 /** `iframe` runs an app from now on, until what this answers is called: `shows`, only to show a file. */
-export function frameShows(iframe: HTMLIFrameElement, shows: boolean): () => void {
-  running.set(iframe, shows);
+export function frameShows(iframe: HTMLIFrameElement, shows: boolean, screen?: Promise<ScreenFrame>): () => void {
+  running.set(iframe, { shows, screen });
   return () => void running.delete(iframe);
 }
 
@@ -21,8 +24,13 @@ export function frameShows(iframe: HTMLIFrameElement, shows: boolean): () => voi
  * for any other window, which launch() doesn't run (a frame inside one of them, say).
  */
 export function capOfWindow(asks: unknown): "viewer" | null {
-  for (const [iframe, shows] of running) if (iframe.contentWindow === asks) return shows ? "viewer" : null;
+  for (const [iframe, { shows }] of running) if (iframe.contentWindow === asks) return shows ? "viewer" : null;
   return "viewer";
 }
 // The broker, a page of this origin in a frame here, calls it with each window it is about to hand a token.
 window.dbatCapOf = capOfWindow;
+window.dbatScreenOf = (source) => {
+  // A child of a screen belongs to the same launch.
+  while (source.parent && source.parent !== window && source.parent !== source) source = source.parent;
+  for (const [iframe, frame] of running) if (iframe.contentWindow === source) return frame.screen;
+};

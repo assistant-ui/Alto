@@ -364,7 +364,7 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
         uncover();
       };
       const start = async (replace?: () => void) => {
-        // View has no cover. The viewer role is its only guard and lasts for the whole frame.
+        // View has no cover and stays a viewer for the whole frame.
         const viewer = screen.action === "view" || !replace;
         const frame = part("div", "as-frame");
         frame.style.visibility = "hidden";

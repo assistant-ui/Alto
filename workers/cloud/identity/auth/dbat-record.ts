@@ -22,6 +22,7 @@
 // An app presents its token to this host's app backends itself (verifyDbatToken; workers/cloud/app-entry.ts), from the
 // origin it was handed to, so its calls never pass through the shell.
 import { toBase64Url, fromBase64 } from "../../../../packages/app-bundle/src/swbn/keys.ts";
+import type { ScreenFrame } from "../../../../packages/protocol/src/screen-calls.ts";
 import { parseDid } from "../../../../packages/app-bundle/src/swbn/identity.ts";
 import { TokenError, signPlatformJwt, verifyPlatformJwt, type SigningKey, type VerifyingKey } from "./token.ts";
 
@@ -42,7 +43,7 @@ export const REFRESH_MS = 24 * 3600_000;
  * so (@alto-os/shell's `shows`, Alto's own shell); in a shell that doesn't, no token carries it.
  */
 export type Requester =
-  | { did: string; chain: string; origin: string; shell: string; cap?: "viewer" }
+  | { did: string; chain: string; origin: string; shell: string; cap?: "viewer"; screen?: ScreenFrame }
   | { client_id: string; origin: string };
 
 export type MintError = "no_refresh" | "login_required" | "consent_required" | "wrong_origin" | "invalid_request";
@@ -104,10 +105,10 @@ export function parseRefreshCookie(v: string | undefined): RefreshCookie | undef
 /** A DBAT token for `aud`, to the window on `origin`. */
 export async function mintDbatToken(
   key: SigningKey,
-  c: { iss: string; aud: string; sub: string; origin: string; scope: string; own?: true; cap?: "viewer" },
+  c: { iss: string; aud: string; sub: string; origin: string; scope: string; own?: true; cap?: "viewer"; screen?: ScreenFrame },
   now = Date.now(),
 ): Promise<string> {
-  const claims = { iss: c.iss, aud: c.aud, sub: c.sub, origin: c.origin, scope: c.scope, ...(c.own ? { own: true } : {}), ...(c.cap ? { cap: c.cap } : {}) };
+  const claims = { iss: c.iss, aud: c.aud, sub: c.sub, origin: c.origin, scope: c.scope, ...(c.own ? { own: true } : {}), ...(c.cap ? { cap: c.cap, screen: c.screen } : {}) };
   const { token } = await signPlatformJwt(key, DBAT_TOKEN_TYPE, claims, DBAT_TOKEN_S, now);
   return token;
 }
@@ -124,6 +125,7 @@ export interface DbatClaims {
   origin: string;
   /** It went to a page that only shows a file (Requester.cap): a host runs its calls as a viewer's at most, and the app's code gets that role. Only Alto's cloud also holds what it does for the caller to reading. */
   cap?: "viewer";
+  screen?: ScreenFrame;
   scope: "app";
   iat: number;
   exp: number;
@@ -359,7 +361,7 @@ export async function mintFor(
     sub = c.sub;
   }
   const own = "client_id" in r ? undefined : await subFor?.(sub, r.did);
-  const cap = "client_id" in r ? undefined : r.cap;
-  const token = await mintDbatToken(key, { iss: input.issuer, aud, sub: own ?? sub, origin: r.origin, scope: "client_id" in r ? "shell" : "app", ...(own !== undefined ? { own: true as const } : {}), ...(cap ? { cap } : {}) }, now);
+  const { cap, screen } = "client_id" in r ? {} : r;
+  const token = await mintDbatToken(key, { iss: input.issuer, aud, sub: own ?? sub, origin: r.origin, scope: "client_id" in r ? "shell" : "app", ...(own !== undefined ? { own: true as const } : {}), ...(cap ? { cap, screen } : {}) }, now);
   return { ok: true, token, expires_in: DBAT_TOKEN_S, refresh: ["r1", subOut(sub), family, next].join(".") };
 }
