@@ -455,15 +455,17 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
       continue;
     }
     const type = b.kind === "number" ? "number" : b.kind === "todo" ? "check" : "bullet";
-    // A row is at most one step further in than the list before it reaches.
-    const depth = Math.min(b.indent ?? 0, lists.length);
+    const depth = b.indent ?? 0;
     lists.length = Math.min(lists.length, depth + 1);
     if (lists[depth]?.getListType() !== type) {
-      lists.length = depth;
-      const fresh = $createListNode(type);
-      if (depth) lists[depth - 1]!.append($createListItemNode().append(fresh));
-      else out.push(fresh);
-      lists[depth] = fresh;
+      lists.length = Math.min(lists.length, depth);
+      // A row can be more than one step further in than the one before it: a list for each, as Tab makes them.
+      while (lists.length <= depth) {
+        const fresh = $createListNode(type);
+        if (lists.length) lists.at(-1)!.append($createListItemNode().append(fresh));
+        else out.push(fresh);
+        lists.push(fresh);
+      }
     }
     const item = $createListItemNode(type === "check" ? !!b.checked : undefined).append(...$inline(runsOf(b)));
     lists[depth]!.append(item);
@@ -1898,15 +1900,9 @@ export class Editor {
     const picked = this.blocks.filter((b) => chosen.has(b.id));
     e.preventDefault();
     e.stopImmediatePropagation();
-    // Lexical closes gaps in list depth when it draws a page. Keep the file's indent for untouched rows.
-    const { blocks } = this.#opts.page();
-    const rows = picked.map((b) => {
-      const indent = blocks[b.id]?.indent;
-      return indent && indent !== b.indent && this.#from.has(b.id) ? { ...b, indent } : b;
-    });
-    e.clipboardData.setData("text/plain", toText(rows));
-    e.clipboardData.setData("text/html", toHtml(rows));
-    e.clipboardData.setData(COPIED, JSON.stringify(rows));
+    e.clipboardData.setData("text/plain", toText(picked));
+    e.clipboardData.setData("text/html", toHtml(picked));
+    e.clipboardData.setData(COPIED, JSON.stringify(picked));
     if (cutting) this.remove(this.picks, true);
   }
 
