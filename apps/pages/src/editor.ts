@@ -1302,13 +1302,13 @@ export class Editor {
 
   /** Makes the blocks (those selected, unless named) a kind. `toggle`: back to text if they all are that already. */
   turn(kind: Kind, ids = this.chosen()?.ids ?? [], toggle = false) {
-    if (!this.#editable || !ids.length || SOLIDS.includes(kind)) return;
-    const chosen = new Set(ids);
+    // A table, a picture or a rule has no words to become another kind: it stays as it is among those that do.
+    const chosen = new Set(this.blocks.flatMap((b) => (ids.includes(b.id) && !SOLIDS.includes(b.kind) ? [b.id] : [])));
+    if (!this.#editable || !chosen.size || SOLIDS.includes(kind)) return;
     const to = toggle && this.blocks.filter((b) => chosen.has(b.id) && b.kind === kind).length === chosen.size ? "text" : kind;
     // Blocks picked whole stay picked, with no caret.
     const whole = this.picks.length > 0;
-    // A picture, or another file, has no words to become another kind.
-    this.#rebuild(this.blocks.map((b) => (chosen.has(b.id) && b.kind !== "media" ? retype(b, to) : b)), whole ? undefined : (this.#sel() ?? caret(ids[0]!, 0)));
+    this.#rebuild(this.blocks.map((b) => (chosen.has(b.id) ? retype(b, to) : b)), whole ? undefined : (this.#sel() ?? caret(ids[0]!, 0)));
     if (whole) this.#root.focus({ preventScroll: true });
   }
 
