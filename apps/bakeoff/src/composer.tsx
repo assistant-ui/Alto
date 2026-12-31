@@ -132,8 +132,9 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
     own.change<KeptRun>(key, (kept) => {
       const mine = Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== had[k as keyof KeptRun]));
       const all: KeptRun = { ...now, ...kept, ...mine, prompt: beside(written(kept?.prompt), written(had.prompt), written(now.prompt)) || now.prompt };
-      const words = all.prompt.trim() || all.target.trim() || all.base?.trim();
-      return words && (typed || JSON.stringify(all) !== JSON.stringify(untouched)) ? all : undefined;
+      // To run again, picks alone are worth keeping, and so is a prompt emptied to write another.
+      const worth = from || all.prompt.trim() || all.target.trim() || all.base?.trim();
+      return worth && (typed || JSON.stringify(all) !== JSON.stringify(untouched)) ? all : undefined;
     });
   }
   const on: RunsOn = "local";
