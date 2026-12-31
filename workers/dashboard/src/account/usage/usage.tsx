@@ -3,7 +3,7 @@ import { lazy, useRef, useState } from "react";
 import { useAccountShown } from "../person-here";
 import { LazyPart } from "../../components/error-boundary";
 import { Tooltip } from "../../components/tooltip";
-import { useUsage } from "./use-usage";
+import { useLeft, useUsage } from "./use-usage";
 
 const loadPanel = () => import("./usage-panel");
 const UsagePanel = lazy(() => loadPanel().then((m) => ({ default: m.UsagePanel })));
@@ -16,10 +16,11 @@ const UsagePanel = lazy(() => loadPanel().then((m) => ({ default: m.UsagePanel }
 export function Usage() {
   const signedIn = useAccountShown().status === "signed-in";
   const usage = useUsage();
+  const ring = useLeft(usage);
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   if (!signedIn) return null;
-  const label = !usage ? "Usage" : usage.left === undefined ? "Usage, no limit" : `Usage, ${Math.round(usage.left * 100)}% left`;
+  const label = !ring ? "Usage" : ring.left === undefined ? "Usage, no limit" : `Usage, ${Math.round(ring.left * 100)}% left`;
   return (
     <>
       <Tooltip
@@ -28,7 +29,7 @@ export function Usage() {
         trigger={
           <UsageRingButton
             ref={button}
-            left={usage && (usage.left ?? 1)}
+            left={ring && (ring.left ?? 1)}
             className="border-0 p-0 outline-none bg-transparent text-kit-ink"
             aria-label={label}
             aria-haspopup="dialog"

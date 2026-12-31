@@ -1,6 +1,6 @@
 import { silentAppNames } from "alto-ui/files";
 import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
-import { signedOutOf } from "../../runtime/live-workers/saved-hosts";
+import { savedHostsIn, signedOutOf } from "../../runtime/live-workers/saved-hosts";
 import { liveWorkerHosts, type LiveWorkerHost } from "../../runtime/live-workers/hosts";
 import { listApps } from "../../apps/records/store";
 import type { AppSummary } from "../../apps/records/model";
@@ -68,7 +68,8 @@ export async function loadFileTree(hosts = liveWorkerHosts(), keys?: readonly st
 
 /** What the hosts have said within a moment, `wait`. `parts`: with the files of the cloud's apps that are in, while others are asked. */
 export async function listedSoFar(parts = true, wait = SO_FAR_MS): Promise<{ listed: ReturnType<typeof together> } & Missing> {
-  const apps = await listApps();
+  // With the saved hosts in: a listing without one would take its files for gone.
+  const [apps] = await Promise.all([listApps(), savedHostsIn()]);
   const { cloud, hosts, ended, first, whole } = currentRound(apps);
   const all = [cloud, ...hosts];
   if (ended === undefined && wait > 0) {

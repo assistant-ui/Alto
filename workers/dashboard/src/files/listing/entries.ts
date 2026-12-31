@@ -118,7 +118,8 @@ export function homeFiles(
         // Its host keeps the mark of an app that has no home file any more.
         ...(e.home && app.home ? { home: true as const } : {}),
         ...hostFacts(e),
-        ...(n ? placed(n) : { unplaced: true as const }),
+        // Only the cloud says it later (its tree), and has folders: another host has said all it will with its list.
+        ...(n ? placed(n) : ref.host === CLOUD ? { unplaced: true as const } : {}),
       });
     }
   }

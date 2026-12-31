@@ -45,7 +45,8 @@ function follow() {
       if (turn === generation) first = false;
       if (!kept) return filesSoFar();
       if (turn === generation && who === personHere()) show(kept);
-      return filesSoFar(true, 0);
+      // What changed since comes in at once, not host by host.
+      return filesSoFar(false);
     },
     (t) => {
       reading = false;

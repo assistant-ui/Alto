@@ -2,6 +2,7 @@
 // that Apple has notarized. Until then it is coming soon, and nothing else is offered in its place.
 import { useEffect, useSyncExternalStore } from "react";
 import { HOSTS_CLOSED } from "../../../../cloud/agents/sessions/protocol";
+import { deviceStore } from "../storage/device-store";
 import { altoDesktop } from "./alto-desktop";
 
 export interface MacApp {
@@ -26,6 +27,8 @@ const read = async (): Promise<MacApp | null> => {
 
 /** The last answer; undefined before the first. A read that failed changes nothing. */
 let known: MacApp | null | undefined;
+/** Whether a build was out, as last answered on this device: no more of it, as the download is always the newest answer's. */
+const out = deviceStore<boolean>("alto:mac-out", (kept) => kept === true);
 let reading: Promise<void> | undefined;
 const listeners = new Set<() => void>();
 /**
@@ -36,6 +39,7 @@ export const askMacApp = async (): Promise<MacApp | null | undefined> => {
   if (document.visibilityState === "visible")
     await (reading ??= read()
       .then((app) => {
+        out.change(() => !!app);
         if (known && app && known.file === app.file && known.size === app.size) return;
         known = app;
         listeners.forEach((fn) => fn());
@@ -63,6 +67,12 @@ export function useMacApp(): MacApp | null | undefined {
     return () => document.removeEventListener("visibilitychange", again);
   }, []);
   return useSyncExternalStore(subscribe, () => known);
+}
+
+/** Whether there is one, for a button that leads to its page: as last answered, so that it is there as Alto starts. */
+export function useMacAppOut(): boolean {
+  useMacApp();
+  return out.use();
 }
 
 /** On a Mac, where it runs. (An iPad says it is one, and has touch.) */

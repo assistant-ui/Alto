@@ -168,14 +168,15 @@ export async function fileOnLocalNetwork(actor: string | undefined): Promise<boo
  * listing may have run before IndexedDB answered, with the cloud alone.
  */
 export function startHosts(): Promise<void> {
-  started = (async () => {
+  return (started ??= (async () => {
     const saved = await loadHosts();
     register(saved);
     if (saved.hosts.length) for (const fn of listeners) fn();
-  })();
-  return started;
+  })());
 }
 let started: Promise<void> | undefined;
+/** Once the saved hosts are registered, whoever asks first. It never fails. */
+export const savedHostsIn = (): Promise<void> => startHosts().catch(() => {});
 
 /** Whether the person added `id` as a host here themselves (Manage accounts), once the saved hosts are read. */
 export async function hostSaved(id: string | undefined): Promise<boolean> {

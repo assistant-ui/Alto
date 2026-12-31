@@ -15,6 +15,7 @@ import { watchInputMode } from "./platform/browser/input-mode";
 import { watchTranslation } from "./platform/browser/translated";
 import { startHosts } from "./runtime/live-workers/saved-hosts";
 import { warmSandbox } from "./runtime/sandbox/origin";
+import { hasKept, keptReady } from "./files/listing/kept-files";
 import { warmLast } from "./files/opening/last-opened";
 import { splitAddress } from "./shell/tabs/navigation/addresses";
 import { tryFiles } from "./files/trying/try-list";
@@ -374,30 +375,34 @@ function start() {
     void Promise.race([loadAccount(), new Promise((r) => setTimeout(r, 5_000))]).then(() => setTimeout(() => (root.style.visibility = ""), signOutNoted() && accountNow().status === "signed-in" ? 5_000 : 0));
   }
   root = createRoot(document.getElementById("root")!);
-  root.render(
-    <StrictMode>
-      <Whole>
-        <BrowserRouter>
-          <Suspense fallback={null}>
-            <Routes>
-              {routesOf("bare")}
-              {/* An app by itself has a page of its own: a way back that leads there from here loads it. */}
-              <Route path="app/*" element={<OwnPage />} />
-              <Route element={<Layout />}>
-                {/* Home. */}
-                <Route index element={<Dashboard />} />
-                {routesOf("layout")}
-                {/* A person's page, /<handle>, and a file's address: /<owner's handle>/<folders>/<name>. Handles never name a route above. */}
-                <Route path=":handle/*" element={<PathOpen />} />
-                {/* Only a path that :handle/* doesn't take (one starting //) lands here; PathOpen says of any other non-address that nothing is there. */}
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Route>
-            </Routes>
-          </Suspense>
-        </BrowserRouter>
-      </Whole>
-    </StrictMode>,
-  );
+  const draw = () =>
+    root.render(
+      <StrictMode>
+        <Whole>
+          <BrowserRouter>
+            <Suspense fallback={null}>
+              <Routes>
+                {routesOf("bare")}
+                {/* An app by itself has a page of its own: a way back that leads there from here loads it. */}
+                <Route path="app/*" element={<OwnPage />} />
+                <Route element={<Layout />}>
+                  {/* Home. */}
+                  <Route index element={<Dashboard />} />
+                  {routesOf("layout")}
+                  {/* A person's page, /<handle>, and a file's address: /<owner's handle>/<folders>/<name>. Handles never name a route above. */}
+                  <Route path=":handle/*" element={<PathOpen />} />
+                  {/* Only a path that :handle/* doesn't take (one starting //) lands here; PathOpen says of any other non-address that nothing is there. */}
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Route>
+              </Routes>
+            </Suspense>
+          </BrowserRouter>
+        </Whole>
+      </StrictMode>,
+    );
+  // The files kept here are in the first picture: read from this device, they'd come in a moment after it.
+  if (hasKept()) void keptReady().then(draw);
+  else draw();
 
   // The entry and its imports ran. The inline startup check can leave this page alone.
   window.altoStarted = true;
