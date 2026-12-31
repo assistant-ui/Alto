@@ -15,7 +15,7 @@ export const localDate = (key: string) => {
   return new Date(y, m - 1, d);
 };
 export const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-const date = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+export const date = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 /** A row on a single day only needs times unless it crosses midnight. An all-day end is exclusive. */
 export function when(e: DayEvent, withDate = true) {
