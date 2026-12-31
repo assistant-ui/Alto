@@ -102,10 +102,12 @@ export function activate(context: vscode.ExtensionContext) {
     },
     writeFile: async (uri, content, options) => {
       const document = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
-      const stored = await store.call("readFile", uri.path).catch((e: unknown) => {
-        if (e instanceof StoreError && e.code === "FileNotFound") return undefined;
-        throw e;
-      });
+      const stored = await run(uri, (s) =>
+        s.call("readFile", uri.path).catch((e: unknown) => {
+          if (e instanceof StoreError && e.code === "FileNotFound") return undefined;
+          throw e;
+        }),
+      );
       if (stored && losesLetters(stored, content, document, document && opened.get(document))) throw new vscode.FileSystemError(UNREAD);
       const created = await run(uri, (s) => s.call("writeFile", uri.path, content, options));
       if (document) opened.set(document, marksKept(content));
