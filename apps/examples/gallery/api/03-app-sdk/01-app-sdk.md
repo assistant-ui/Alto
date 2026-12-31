@@ -124,7 +124,7 @@ Apps without the plugin can write `alto.screens` by hand as an array of `{ path,
 
 **Experimental, not available yet.** An entry in Inbox can open in one of your app’s [screens](#list-your-apps-screens).
 
-A `view` screen keeps the viewer role in Alto. An app can still contact its own server. It takes presses and scrolls and can’t answer. An `edit` screen returns the changed data as a JSON object of at most 64 KB. The host must validate an edit against the type’s data schema before using it. A `respond` screen returns the type’s answer. For either, the first press on the cover restarts the page with the person’s rights. New data locks it again. Call `alto.answer` right after a press in the unlocked page.
+A `view` screen keeps the viewer role in Alto. An app can still contact its own server. It takes presses and scrolls and can’t answer. An `edit` screen returns the changed data as a JSON object of at most 64 KB. The host must validate an edit against the type’s data schema before using it. A `respond` screen returns the type’s answer. For either, the first press on the cover restarts the page with the person’s rights. New data locks it again. The SDK sends `alto.answer` only right after a press in the unlocked page. Alto checks the press again for an edit, not for a response, which the person sees in the showing app and sends there.
 
 For example, call `alto.answer({ step: "interview" })`. Alto forwards only the fields listed above and ignores others, such as an `id`. Alto drops an invite’s answer for another time than the entry’s. Inbox uses `readAnswer` to get the ID and the sentence “Interview: Iris Bell” from the original entry and the response. The name comes from the entry even when the screen knows the candidate by a different name.
 
