@@ -67,31 +67,40 @@ export const workHere = async (): Promise<Work> => workOf([await workIn([...open
 /** How long the other windows have to answer: as long as their apps may take, and a moment to load the part that asks them. */
 const OTHERS_MS = WORK_MS + 1_000;
 /**
- * And in the other windows of this browser: each is asked (sign-out.ts answerUnsaved). The browser says how many there are, by
- * the locks they hold: one that was closed or crashed holds none, and one that is asleep still does.
+ * The other windows of this browser. The browser says which there are, by the locks they hold: one that was closed or
+ * crashed holds none, and one that is asleep still does.
  */
-async function workElsewhere(): Promise<Work> {
+async function otherWindows(): Promise<Set<string | undefined>> {
   const ask = crypto.randomUUID();
   // Asked from under a lock of its own, by which this window knows itself among them. One from before windows held
   // WINDOW_LOCK holds SHELL_LOCK while a newer version waits, till it is hidden and quiet and agrees to it (pwa.ts agree).
   const held = await navigator.locks.request(ask, async () => (await navigator.locks.query()).held ?? []);
   const here = held.find((lock) => lock.name === ask)?.clientId;
-  const others = new Set(held.flatMap((lock) => ((lock.name === WINDOW_LOCK || lock.name === SHELL_LOCK) && lock.clientId !== here ? [lock.clientId] : []))).size;
-  if (!others) return "saved";
+  return new Set(held.flatMap((lock) => ((lock.name === WINDOW_LOCK || lock.name === SHELL_LOCK) && lock.clientId !== here ? [lock.clientId] : [])));
+}
+/** And in the other windows: each is asked (sign-out.ts answerUnsaved). */
+async function workElsewhere(): Promise<Work> {
+  const ask = crypto.randomUUID();
+  const others = await otherWindows();
+  if (!others.size) return "saved";
   const channel = new BroadcastChannel(UNSAVED_ASK);
+  let look: ReturnType<typeof setInterval> | undefined;
   try {
     return await new Promise<Work>((done) => {
       const said: Work[] = [];
       const timer = setTimeout(() => done(workOf([...said, "unknown"])), OTHERS_MS);
+      // One that closes before it answers isn't waited for: whoever asked asks again (sure), those that are left.
+      look = setInterval(() => void otherWindows().then((now) => [...others].some((id) => !now.has(id)) && (clearTimeout(timer), done("unknown")), () => {}), 250);
       channel.onmessage = ({ data }: MessageEvent<{ answer?: unknown; work?: unknown; unsaved?: unknown }>) => {
         if (data?.answer !== ask) return;
         // One of the version before says only `unsaved`, and false also for an app that didn't answer it: not known.
         said.push(data.unsaved === true && data.work !== "unknown" ? "unsaved" : data.work === "saved" ? "saved" : "unknown");
-        if (said.length >= others) (clearTimeout(timer), done(workOf(said)));
+        if (said.length >= others.size) (clearTimeout(timer), done(workOf(said)));
       };
       channel.postMessage({ ask, from: THIS_WINDOW });
     });
   } finally {
+    clearInterval(look);
     channel.close();
   }
 }
