@@ -314,7 +314,7 @@ export function changeItems(state: State, patches: Patch[], was: Record<string, 
     const from = next as Record<string, unknown>;
     for (const key of keys) {
       if (key === "id" || key === "kind") continue;
-      if (key in from) to[key] = from[key];
+      if (Object.hasOwn(from, key)) to[key] = from[key];
       else delete to[key];
     }
   }
