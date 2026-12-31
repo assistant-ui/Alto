@@ -70,7 +70,7 @@ const startAgain = () => (turn++, turns.forEach((fn) => fn()));
 export const useTurn = () => useSyncExternalStore((fn) => (turns.add(fn), () => turns.delete(fn)), () => turn);
 const composerKey = (from?: number) => `bakeoff:new-run:${fileId}:${from ?? "new"}`;
 type Picks = { agent: Agent; model: string; effort: string; mode: Mode };
-type KeptRun = { prompt: string; job: Job; target: string; base?: string; setup?: string; test?: Test } & Partial<Picks>;
+type KeptRun = { prompt: string; job: Job; target: string; base?: string; /** The run's own base, which `base` and `setup` started as. */ was?: RunBase; setup?: string; test?: Test } & Partial<Picks>;
 
 export function initDrafts(id: string) {
   fileId = id;
@@ -108,13 +108,14 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
   const [target, setTarget] = useState(left?.target ?? from?.craft?.target ?? "");
   // Start from: Run again starts from the same base, a repository at the very commit the run fetched. It keeps the base
   // itself while the box's words stay the same, so a ref or folder the box can't write (outside GitHub) carries over.
-  const sameBase: RunBase | undefined = from?.base && ("run" in from.base ? { run: from.base.run } : { url: from.base.url, ...((from.base.commit ?? from.base.ref) && { ref: from.base.commit ?? from.base.ref }), ...(from.base.path && { path: from.base.path }) });
+  const was = from?.base ?? left?.was;
+  const sameBase: RunBase | undefined = was && ("run" in was ? { run: was.run } : { url: was.url, ...((was.commit ?? was.ref) && { ref: was.commit ?? was.ref }), ...(was.path && { path: was.path }) });
   const fromBase = sameBase ? baseText(sameBase) : "";
   const [baseWords, setBaseWords] = useState(left?.base ?? fromBase);
   // The base's setup: one shell command line, run before the agent starts; empty, the base's own (its bakeoff.json), or
   // none at all where the run to run again, on the same base, asked for none, as an agent can.
-  const noSetup = baseWords === fromBase && from?.base?.setup?.length === 0;
-  const fromSetup = from?.base?.setup?.join(" && ") ?? "";
+  const noSetup = baseWords === fromBase && was?.setup?.length === 0;
+  const fromSetup = was?.setup?.join(" && ") ?? "";
   const [setupWords, setSetupWords] = useState(left?.setup ?? fromSetup);
   const [test, setTest] = useState<Test | undefined>(left ? left.test : from?.test);
   const on: RunsOn = "local";
@@ -132,8 +133,8 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
     if (sent.current) return;
     // Without a base its box isn't shown, and it goes with no run.
     const setup = baseWords.trim() && setupWords !== fromSetup ? { setup: setupWords } : undefined;
-    const typed = prompt !== (from?.prompt ?? "") || target !== (from?.craft?.target ?? "") || baseWords !== fromBase || !!setup || (Object.keys(usual) as (keyof Picks)[]).some((k) => picks[k] !== usual[k]);
-    own.keep(key, typed && (prompt.trim() || target.trim() || baseWords.trim()) ? { prompt, job, target, base: baseWords, ...(baseWords.trim() && { setup: setupWords }), ...(test && { test }), ...picks } : undefined);
+    const typed = !!removed || prompt !== (from?.prompt ?? "") || target !== (from?.craft?.target ?? "") || baseWords !== fromBase || !!setup || (Object.keys(usual) as (keyof Picks)[]).some((k) => picks[k] !== usual[k]);
+    own.keep(key, typed && (prompt.trim() || target.trim() || baseWords.trim()) ? { prompt, job, target, base: baseWords, was, ...(baseWords.trim() && { setup: setupWords }), ...(test && { test }), ...picks } : undefined);
   }, [key, prompt, job, target, baseWords, setupWords, test, picks]);
   // An agent no runner runs any more (its runner came back without it) waits for another pick, never a stuck run.
   const gone = job === "build" && !(agent in offered);
