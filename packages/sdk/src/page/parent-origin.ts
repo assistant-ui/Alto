@@ -13,8 +13,8 @@ export const NO_CHECKED_PARENT = "alto:unchecked";
  * frames this one now. On a page Alto served (its agent's script element is in it) and the agent named none, a parent
  * on this page's own origin (the app's own frame, where the agent stands aside), else NO_CHECKED_PARENT: the page
  * framing it is never taken for the shell. Elsewhere (a dev server, a site serving the app itself), what the browser
- * says framed it (ancestorOrigins; Firefox has it since 148, and says "null" for a frame with no-referrer), else the
- * referrer. Undefined at the top.
+ * says framed it (ancestorOrigins, which Firefox has since 148), else the referrer. Undefined at the top, and where
+ * Firefox hides the parent: it says "null" for a frame with no-referrer.
  */
 export function parentOrigin(): string | undefined {
   if (window.parent === window) return undefined;
@@ -30,7 +30,9 @@ export function parentOrigin(): string | undefined {
   }
   try {
     const a = location.ancestorOrigins?.[0];
-    if (a && a !== "null") return a;
+    // Hidden: the referrer is no parent either. After a link inside the app it is the app's own page.
+    if (a === "null") return undefined;
+    if (a) return a;
   } catch {
     /* not supported */
   }
