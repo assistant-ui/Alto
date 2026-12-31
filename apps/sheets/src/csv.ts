@@ -1,3 +1,5 @@
+import { parseNumber } from "../shared/sheet";
+
 // A leading quote on the clipboard is literal unless the first unescaped quote after it ends the field.
 function isQuotedTsvField(text: string, start: number): boolean {
   let end = text.indexOf('"', start + 1);
@@ -66,6 +68,12 @@ const FORMULA_LIKE = /^'*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
 /** Protect formula-like text on copy and export. Numbers such as -5 bypass this helper. */
 export const asText = (text: string) => (FORMULA_LIKE.test(text) ? `'${text}` : text);
 
-/** A cell consumes one leading apostrophe, so double a literal one on paste and import. */
+/** A number in an accounting format as Sheets spells it: " $ (1,234.50) " is -$1,234.50, " $ 5.00 " is $5.00. Undefined for other text. */
+function accounting(field: string): string | undefined {
+  const plain = field.trim().replace(/^(\$?)\s*\((.*)\)$/, "-$1$2").replace(/^(-?\$)\s+/, "$1");
+  return plain !== field.trim() && parseNumber(plain) !== undefined ? plain : undefined;
+}
+
+/** What a field that is pasted or imported puts in its cell. A cell consumes one leading apostrophe, so a literal one is doubled. */
 export const asInput = (field: string) =>
-  field.startsWith("'") && !FORMULA_LIKE.test(field) ? `'${field}` : field;
+  field.startsWith("'") && !FORMULA_LIKE.test(field) ? `'${field}` : (accounting(field) ?? field);
