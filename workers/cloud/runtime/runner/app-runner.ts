@@ -3060,7 +3060,9 @@ export class AppRunner extends DurableObject<Env> {
     if (this.#anewTimer !== undefined || this.#anewWaits) return;
     this.#anewTimer = setTimeout(() => {
       this.#anewTimer = undefined;
-      if (!this.#attached || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
+      // Cloudflare may have made this object anew under a facet that runs on, as its word shows: the call attaches it. One
+      // this object ended itself may have had a word on its way, and isn't started for that.
+      if ((!this.#attached && this.#ended) || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
       this.#anewWaits = true;
       const done = () => void (this.#anewWaits = false);
       this.#withFacetNow((facet) => facet.__altoWrites()).then(done, done);
