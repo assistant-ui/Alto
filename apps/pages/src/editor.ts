@@ -335,6 +335,8 @@ const samePos = (a: Pos, b: Pos) => a.id === b.id && a.at === b.at;
 
 /** Blocks picked whole, as a copy or a cut carries them beside their Markdown and HTML, which can't say all of what a block is. */
 const COPIED = "application/x-alto-pages";
+/** Beside it, the id of what this device noted of the files copied (PageFiles.note). Not which they are: any site can write a clipboard. */
+const COPIED_FILES = "application/x-alto-pages-files";
 /** The blocks such a copy holds. None in any other, and in one the file wouldn't keep. */
 function copied(data: DataTransfer): Loose[] | undefined {
   try {
@@ -670,6 +672,10 @@ export interface EditorOptions {
   onChange(edit: Edit, undone?: Page): void;
   /** Puts a picture in the page's files, from its data: address: the text of its media block. Throws where it can't be read (atob's DOMException) or kept. */
   onPicture(src: string): string;
+  /** Files are copied, by their media blocks' texts: the id of what is noted of them, for the clipboard. */
+  onCopyFiles(texts: string[]): string;
+  /** Files come with a paste, and `note`, the id it has for them, if any: the texts of their media blocks here, in the same order. */
+  onPasteFiles(texts: string[], note: string): string[];
   /** What the person put in the page, or a picture of it, can't be kept: that wasn't drawn. */
   onProblem(error: unknown): void;
   /** What is selected, or the "/" or "@" being typed after, changed. */
@@ -1780,6 +1786,11 @@ export class Editor {
    * its rules. It places whatever it is given, at any place #spot answers but one in code.
    */
   #putIn(pasted: Loose[], { blocks, i, j, from, to }: Spot) {
+    const files = pasted.filter((b) => b.kind === "media");
+    if (files.length) {
+      const texts = this.#opts.onPasteFiles(files.map((b) => b.text), this.#data?.getData(COPIED_FILES) ?? "");
+      pasted = pasted.map((b) => (b.kind === "media" ? { ...b, text: texts.shift()! } : b));
+    }
     const [b, end] = [blocks[i]!, blocks[j]!];
     // What stays around the place. A block with no words stays whole on the side it is on; code after the place keeps its rest.
     const before = [...blocks.slice(0, i), ...(!worded(b) && from ? [b] : [])];
@@ -1936,11 +1947,16 @@ export class Editor {
     return true;
   }
 
-  /** Blocks picked whole are what is copied, whole. What is selected in the text is Lexical's to copy. */
+  /** Blocks picked whole are what is copied, whole. What is selected in the text is Lexical's to copy, but for the note of its files. */
   #copy(e: ClipboardEvent, cutting: boolean) {
-    if (!this.picks.length || !e.clipboardData) return;
+    if (!e.clipboardData) return;
     const chosen = new Set(this.picks);
     const picked = this.blocks.filter((b) => chosen.has(b.id));
+    const texts = picked.length
+      ? picked.filter((b) => b.kind === "media").map((b) => b.text)
+      : this.#editor.read(() => ($getSelection()?.getNodes() ?? []).filter($isTableNode).filter((node) => node.getKind() === "media").map((node) => node.getText()));
+    if (texts.length) e.clipboardData.setData(COPIED_FILES, this.#opts.onCopyFiles(texts));
+    if (!picked.length) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     e.clipboardData.setData("text/plain", toText(picked));

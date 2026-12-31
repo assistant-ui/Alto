@@ -1731,6 +1731,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
         void pageFiles.send(media.id);
         return mediaText({ ...media, ...sidesIn(bytes) });
       },
+      onCopyFiles: (texts) => pageFiles.note(texts),
+      onPasteFiles: (texts, note) => pageFiles.bring(texts, note, (e) => latest.current.problem(e)),
       onProblem: (e) => latest.current.problem(e),
       onSelect: redraw,
       onKey(e) {
@@ -2855,10 +2857,13 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   /** Everyone else's place in the page: each other page it is open in, this person's own other windows too. */
   const cursors: Cursor[] = peers.filter((p) => p.id !== tab && p.where).map((p) => ({ id: p.id, name: byId.get(p.user)?.name, image: byId.get(p.user)?.image, color: p.color, where: p.where }));
   const canEdit = useCanWrite(worker);
+  useLayoutEffect(() => void (files.canEdit = canEdit), [files, canEdit]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const editor = useRef<Editor>(undefined);
   const page = useRef(state);
   page.current = state;
+  files.shows = (id) => Object.values(page.current?.blocks ?? {}).some((b) => b.kind === "media" && b.text.includes(id));
+  useLayoutEffect(() => files.next(), [files, state?.blocks]);
   // Every edit goes to the file as it is made: the page restarts once none is on its way.
   const [sending] = useState(() => new Sending());
   /** Its files that this person took away last, not brought back since. */
