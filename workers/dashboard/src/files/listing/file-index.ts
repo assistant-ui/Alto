@@ -40,7 +40,7 @@ export function fileIndex(
     folders: folders.map(({ id, host, name, parent, color, icon }) => ({ id, host, name, parent, ...(color ? { color } : {}), ...(icon ? { icon } : {}) })),
     files: files.map((f) => {
       const url = fileUrl(f, location.origin);
-      const forks = mayFork(f) ? forksOf(f.app, apps) : [];
+      const forks = mayFork(f) && !f.liveFile?.guest ? forksOf(f.app, apps) : [];
       return {
         key: f.key,
         title: f.title,
@@ -52,6 +52,8 @@ export function fileIndex(
         ...(f.updated !== undefined ? { updated: f.updated } : {}),
         // Read by alto-ui/files (isDraft), in no SDK type yet.
         ...(f.draft ? { draft: true } : {}),
+        // A draft made without an account. Read by alto-ui/files (ownsFile), in no SDK type yet.
+        ...(f.liveFile?.guest ? { guest: true } : {}),
         ...(f.size !== undefined ? { size: f.size } : {}),
         ...(f.at !== undefined ? { at: f.at } : {}),
         ...(isShared(f) ? { shared: true as const } : {}),

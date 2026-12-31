@@ -21,10 +21,10 @@ const library: Place[] = [
 
 const route: Place[] = [
   { label: "New file", picture: "new-file", description: "Right-click Canvas on Home or touch and hold on a phone. Choose New file for a blank board." },
+  { label: "Rename", picture: "rename", description: "In the sidebar, open … beside the board. Choose Rename and enter Saturday route. Signed out, do it before the first note." },
   { label: "Sticky note", description: "Choose Sticky note or press N, then tap the board where you want a note." },
   { label: "Arrow", description: "Choose Arrow or press A, then drag from inside Station to inside Lake." },
   { label: "Select", description: "Choose Select or press V, then drag Lake. Look for the arrow to move with it." },
-  { label: "Rename", picture: "rename", description: "In the sidebar, open … beside the board. Choose Rename and enter Saturday route." },
   { label: "Reopen", picture: "library", description: "In Library, double-click Saturday route.canvas under Files, or tap it on a phone. Check for both stops." },
   { label: "Share", description: "To invite someone, choose Share and enter their handle. Signed out, sign in there first." },
 ];
@@ -63,7 +63,7 @@ export const tours = {
   chat: { places: chat, label: "Find in Chat", start: 0 },
   home: { places: home, label: "Find on Home", start: 0 },
   library: { places: library, label: "Find in Library", start: 0 },
-  route: { places: route, label: "Find a step", start: 1 },
+  route: { places: route, label: "Find a step", start: 2 },
 };
 
 export type TourName = keyof typeof tours;
