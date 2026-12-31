@@ -73,6 +73,8 @@ const headlessSettings = () => {
   const commands = [
     `${board} (?:${TASK_COMMANDS})${WORDS}`,
     `${board} (?:--help|(?:inbox|session)${LISTING})`,
+    // The categories, read alone: its other words (set, rename, assign, clear) change the board's settings.
+    `${board} lanes(?: show)?(?: --json| --board[ =]\\w+)*`,
     `${board} session doc(?: s_\\w+)?(?: --json| --(?:session|base|rev)[ =]\\w+| --set[ =]${TEXT})*`,
     `${board} session end --session \\w+ --digest ${TEXT}`,
     `${board} attachment get \\w+ --temp(?: --board \\w+)?`,

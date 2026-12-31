@@ -156,10 +156,10 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    follow; --clear takes the mark off. Every id, position and the lane's seqs stay.
   board project link <BOARD>:<project> <BOARD>:<project>… | unlink <BOARD>:<project>… | links [--json]
                                    Projects on different boards of your workspace as one (LIFE:Alto AUI:Alto; a
-                                   project by its name or path, Customers/Athena): the Board page over those boards
-                                   shows one project with both boards' tasks, each task still on its own board. The link
-                                   is your workspace's: each board keeps its projects, and nobody else sees it. unlink:
-                                   each on its own again. links: every link.
+                                   project by its name or path, Customers/Athena). Kept in your workspace, and only
+                                   listed here: the Board page goes by category now and shows no projects. Each board
+                                   keeps its own, and nobody else sees the link. unlink: each on its own again. links:
+                                   every link.
   board project rename <BOARD>:<project> <new name>
                                    A project's new name on its board (AUI:Docs Handbook). It keeps its place, its
                                    sub-projects, its lane, its links and every task in it: tasks name it by its id.
@@ -954,7 +954,7 @@ async function projectCommand(io: Out, args: Args): Promise<number> {
   print(io, args, { ok: true, changed, projectLinks }, () =>
     sub === "link"
       ? changed
-        ? `Linked ${said}: one project on the Board page over these boards (only you see the link).`
+        ? `Linked ${said} in your workspace (only you see the link; the Board page shows no projects).`
         : `${said} are linked already.`
       : changed
         ? `${said}: on ${refs.length === 1 ? "its" : "their"} own again.`
