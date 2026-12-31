@@ -1,4 +1,5 @@
 // The board's camera: panning, zooming, fitting boxes, gliding smoothly to an area, and wheel / trackpad pinch listeners.
+import { caretBox } from "alto-ui/caret-box";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { clamp, union, type Box, type Pt } from "../shared/geometry";
 import { still } from "./draw";
@@ -114,16 +115,9 @@ export function useCaretInSight(root: RefObject<HTMLDivElement | null>, writing:
     const el = root.current;
     if (!el) return;
     el.scrollTo(0, 0);
-    const { focusNode, focusOffset } = getSelection()!;
     const words = el.querySelector("[data-editing] .cv-words");
-    if (!focusNode || !words?.contains(focusNode)) return;
-    const at = document.createRange();
-    at.selectNodeContents(words);
-    at.setStart(focusNode, focusOffset);
-    const next = at.getClientRects()[0];
-    at.collapse(true);
-    // On an empty line a caret may have no box: the line's end, which comes next, has. With no words yet, only their element.
-    const caret = at.getClientRects()[0] ?? next ?? words.getBoundingClientRect();
+    const caret = words && caretBox(words);
+    if (!caret) return;
     // The bar over the tools on a phone comes first, where there is one.
     const foot = document.querySelector(".cv-style.is-narrow, .cv-tools")?.getBoundingClientRect().top ?? innerHeight;
     const by = (from: number, to: number, low: number, high: number) => (from < low ? low - from : Math.max(low - from, Math.min(0, high - to)));
