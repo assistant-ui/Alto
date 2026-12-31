@@ -47,6 +47,7 @@ import { elsewhere } from "../../../shared/mcp";
 import { NOTE_CHARS } from "../../shared/limits.ts";
 import type { Items } from "./items";
 import { IN_PROGRESS_MS, MAX_BYTES, MAX_TEXT_BYTES, PREVIEW_CHARS, SEVERITIES, SOURCES, STATES, isKey, isSource, cutShort, originOf, parseFacts, parseMark, type Facts, type From, type Mark, type Source } from "./model";
+import { notSaved } from "../../../shared/whole-commands";
 
 /** The file as the MCP server reads and writes it. Harvest gives it. */
 export interface HarvestFile {
@@ -135,6 +136,15 @@ const ITEM = {
 } as const;
 const ITS_MARK = "A new item's status goes inside mark: { status, note, links, until }.";
 
+/** `work`, a change, with a refusal for want of room in words. */
+function said<T>(work: () => T): T {
+  try {
+    return work();
+  } catch (e) {
+    throw notSaved(e) ?? e;
+  }
+}
+
 /** The file's Statewire host: the page's state, its commands, and its MCP server. */
 const HarvestHost = resource((file: HarvestFile) => {
   const [state] = useStatewireState(() => ({ head: file.items.lastChange() }));
@@ -178,7 +188,7 @@ const HarvestHost = resource((file: HarvestFile) => {
         start = parsed;
       }
       const note = cutShort(kind?.facts, origin ?? {});
-      const added = file.add({ text, from: { ...originOf(origin ?? {}), ...(key && { card: key }) }, source, ...(caseKey && { key: caseKey }), ...(Object.keys(facts).length && { facts }), ...(start && { mark: start }) }, this.caller);
+      const added = said(() => file.add({ text, from: { ...originOf(origin ?? {}), ...(key && { card: key }) }, source, ...(caseKey && { key: caseKey }), ...(Object.keys(facts).length && { facts }), ...(start && { mark: start }) }, this.caller));
       return { ...added, ...(note && { note }) };
     },
     /** An agent's triage: the status, why, where it happened, and for snoozed when it comes back (ms; parseMark). */
@@ -186,7 +196,7 @@ const HarvestHost = resource((file: HarvestFile) => {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors triage.", { code: "forbidden" });
       const mark = parseMark({ status, note, ...(links !== undefined && { links }), ...(until !== undefined && { until }) });
       if ("error" in mark) throw new StatewireReject(mark.error, { code: "bad-mark" });
-      if (typeof id !== "string" || !file.mark(id, mark, this.caller)) throw new StatewireReject("No such item.", { code: "not-found" });
+      if (typeof id !== "string" || !said(() => file.mark(id, mark, this.caller))) throw new StatewireReject("No such item.", { code: "not-found" });
       return { id, status: mark.state };
     },
   });

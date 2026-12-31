@@ -46,6 +46,7 @@ import {
   type VersionMeta,
 } from "./schema";
 import { codeOf, refuse, ruleText, summaryOf, titleOf, type Source } from "./validate";
+import { notSaved } from "../../../shared/whole-commands";
 
 const MAX_GARDEN = 16_000;
 /** The most rows of what writers add without the owner (changes, notes, reviews) a file keeps, far past real use: a writer in a loop would otherwise grow it to its quota, and then every member's writes fail. */
@@ -121,7 +122,12 @@ export class Store {
   read(id: string) {
     const now = Date.now();
     const day = Math.floor(now / DAY);
-    this.#sql(`INSERT INTO reads (blueprint, day, n) VALUES (?, ?, 1) ON CONFLICT (blueprint, day) DO UPDATE SET n = n + 1`, id, day);
+    try {
+      this.#sql(`INSERT INTO reads (blueprint, day, n) VALUES (?, ?, 1) ON CONFLICT (blueprint, day) DO UPDATE SET n = n + 1`, id, day);
+    } catch (e) {
+      // No room to count it: it is read all the same.
+      if (!notSaved(e)) throw e;
+    }
     this.#sql(`DELETE FROM reads WHERE blueprint = ? AND day <= ?`, id, day - READS_DAYS);
   }
 

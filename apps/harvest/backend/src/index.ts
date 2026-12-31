@@ -32,6 +32,7 @@ import { PREVIEW_CHARS, RETURNS, SOURCES, STATES, isSource, isState, parseMark, 
 import { canWrite, fileEvents, type FileEvents } from "@alto-os/sdk/statewire";
 import type { StatewireHost } from "statewire/host";
 import { harvestHost } from "./mcp";
+import { notSaved } from "../../../shared/whole-commands";
 
 /** Who ran the MCP command that made a change: its session doesn't hear the change back. */
 type Caller = StatewireHost.Caller;
@@ -209,7 +210,13 @@ export class Harvest extends DurableObject<Env> {
         if ("error" in mark) return error(400, "bad-mark", mark.error);
         // The page's requests carry no via; a CLI's or an agent's token does.
         const by: By = caller.via ? "agent" : "page";
-        return this.#mark(id, mark, by) ? json({ id, state: mark.state }) : error(404, "not-found", "No such item.");
+        try {
+          return this.#mark(id, mark, by) ? json({ id, state: mark.state }) : error(404, "not-found", "No such item.");
+        } catch (e) {
+          const full = notSaved(e);
+          if (full) return error(507, "storage-full", full.message);
+          throw e;
+        }
       }
     }
     return error(404, "not-found", "Not found.");
