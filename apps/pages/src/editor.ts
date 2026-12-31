@@ -572,8 +572,15 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
     const kind = listKind(node);
     let n = node.getStart();
     for (const item of node.getChildren()) {
-      if ($isListItemNode(item)) apart(item, (runs) => $row(item, kind, depth, runs, n++), depth, depth + 1);
-      else stand(item, depth);
+      if ($isListItemNode(item)) {
+        // All rows from one item share its number.
+        let gaveRow = false;
+        apart(item, (runs) => {
+          gaveRow = true;
+          return $row(item, kind, depth, runs, n);
+        }, depth, depth + 1);
+        if (gaveRow) n++;
+      } else stand(item, depth);
     }
   };
   for (const node of $outOfLinks(nodes)) {
