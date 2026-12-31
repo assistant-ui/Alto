@@ -16,7 +16,7 @@ import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import { useCliLogin } from "../../shared/cli-login";
 import { openAppFile } from "../../shared/open-file";
-import { goTo, usePlace as usePlaceAt } from "../../shared/place";
+import { openPage, usePlace as usePlaceAt } from "../../shared/place";
 import manifest from "../manifest.json";
 import type { Commands, State } from "../backend/src/host";
 import type { Session } from "../backend/src/store";
@@ -231,7 +231,7 @@ function Tracelake({ worker }: { worker: LiveWorker }) {
         </div>
       )}
       <main className="px-gutter pb-10">
-        {!state ? <Waiting connection={client.connection} worker={worker} loading="Loading the sessions…" failed="The sessions didn't load." /> : !place ? <Sessions state={state} worker={worker} /> : session ? <SessionPage key={pathOf(session)} worker={worker} session={session} onDeleted={() => goTo("/")} /> : <p className="py-10 text-center text-muted-foreground">No such session.</p>}
+        {!state ? <Waiting connection={client.connection} worker={worker} loading="Loading the sessions…" failed="The sessions didn't load." /> : !place ? <Sessions state={state} worker={worker} /> : session ? <SessionPage key={pathOf(session)} worker={worker} session={session} onDeleted={() => openPage("/")} /> : <p className="py-10 text-center text-muted-foreground">No such session.</p>}
       </main>
     </>
   );

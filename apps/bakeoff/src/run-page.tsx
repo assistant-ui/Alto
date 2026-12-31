@@ -15,7 +15,7 @@ import { defaultBase, type Base } from "./compare";
 import { MODE_ICONS, NewRun } from "./composer";
 import { CraftPanel } from "./craft";
 import { EMPTY, Files } from "./files";
-import { go, isOn, type Client } from "./place";
+import { go, isOn, openPlace, type Client } from "./place";
 import { baseLink, baseName, makerOf, took } from "./words";
 
 /** A run's output (the transcript of its trace or log), loaded when a run's output is first shown. */
@@ -198,7 +198,7 @@ export function Play({ client, worker, run, runs, canEdit, onProblem }: { client
         act(async () => {
           if (made?.app) return install(worker, made);
           const { id } = await client.commands.play(run.id);
-          if (isOn(run.id)) go({ run: id, output: true });
+          if (isOn(run.id)) openPlace({ run: id, output: true });
         })
       }
     >
@@ -229,7 +229,7 @@ export function Manage({ client, run, runs, onProblem }: { client: Client; run: 
   const made = run.from === undefined && !run.craft ? runs.filter((r) => r.from === run.id).map((r) => r.id) : [];
   const remove = async () => {
     const text = made.length ? `Its output, files and the app made from it (${made.length === 1 ? "run" : "runs"} ${made.join(", ")}) go for everyone on the file.` : "Its output and files go for everyone on the file.";
-    if (await confirm({ title: `Remove run ${run.id}?`, text, action: "Remove" })) act(() => client.commands.remove(run.id).then(() => isOn(run.id) && go({})));
+    if (await confirm({ title: `Remove run ${run.id}?`, text, action: "Remove" })) act(() => client.commands.remove(run.id).then(() => isOn(run.id) && openPlace({})));
   };
   return (
     <Button variant="outline" size="sm" aria-label="Remove" title="Remove" onClick={() => void remove()}>
