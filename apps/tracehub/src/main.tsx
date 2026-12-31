@@ -8,7 +8,7 @@ import { alto, type LiveWorker } from "@alto-os/sdk";
 import { fromTracehub } from "@assistant-ui/trajectory/convert";
 import { TrajectoryTranscript } from "@assistant-ui/trajectory/react";
 import { Boundary } from "alto-ui/boundary";
-import { otherYear } from "alto-ui/by-day";
+import { shortDayTime } from "alto-ui/by-day";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { Notice } from "alto-ui/kit/notice";
@@ -69,7 +69,7 @@ async function hostOf(worker: LiveWorker): Promise<HostSummary> {
   return read<HostSummary>(worker, "/host");
 }
 
-const when = (at: string) => new Intl.DateTimeFormat([], { month: "short", day: "numeric", ...otherYear(Date.parse(at)), hour: "numeric", minute: "2-digit" }).format(new Date(at));
+const when = (at: string) => shortDayTime(Date.parse(at));
 const nameOf = (people: Person[], id: string) => people.find((p) => p.id === id)?.name ?? "Someone";
 const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
@@ -282,6 +282,7 @@ function Trace({ worker, host, owner, repo, trace }: { worker: LiveWorker; host:
         <div className="pb-8">
           <Notice tone="problem" title={found.unread.length > 1 ? `${found.unread.length} sessions couldn't be read` : "A session couldn't be read"} action={{ label: "Try again", run: () => setTries(tries + 1) }}>
             {found.unread.join(", ")}
+            {problem && <p>{problem}</p>}
           </Notice>
         </div>
       )}
