@@ -151,21 +151,20 @@ export async function ownCall(path: string, init: { method: string; headers: Hea
   if (await shellIsHome(h, path)) return portCall(path, init.method, init.headers, init.body, init.signal);
   const res = await directBackend(h, path).then((b) => directFetch(b, path, init)).catch((e: unknown) => signInFirst(h, path, e));
   const err = res.ok ? undefined : await errorOf(res.clone());
-  if (!h.site) {
-    void bridge()
-      .then((pt) =>
-        pt.postMessage({
-          op: "seen",
-          path,
-          status: res.status,
-          ...(err ? { error: err.code } : {}),
-          ...Object.fromEntries(PLATFORM_HEADERS.flatMap((k) => (res.headers.has(k) ? [[k, res.headers.get(k)]] : []))),
-        }),
-      )
-      .catch(() => {});
-  }
+  tellSeen(h, path, res.status, {
+    ...(err ? { error: err.code } : {}),
+    ...Object.fromEntries(PLATFORM_HEADERS.flatMap((k) => (res.headers.has(k) ? [[k, res.headers.get(k)]] : []))),
+  });
   if (err) explain(err, liveWorkerPathOf(path));
   return appAnswer(res);
+}
+
+/** Tells the shell that the host answered one of the app's own calls, and how. A site's page isn't told. */
+export function tellSeen(h: Hello, path: string, status: number, said: Record<string, string | null> = {}): void {
+  if (h.site) return;
+  void bridge()
+    .then((pt) => pt.postMessage({ op: "seen", path, status, ...said }))
+    .catch(() => {});
 }
 
 /** An own call that got no token, thrown on; signed out of the shell's own host, with the shell's sheet and its Sign in. */
