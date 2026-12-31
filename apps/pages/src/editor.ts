@@ -973,13 +973,15 @@ export class Editor {
     if (this.#at) this.#last = this.#at;
     if (changed) this.mine = !tags.has(REMOTE);
     if (changed) this.#dress();
-    if (changed && !tags.has(REMOTE)) this.#mine(prev, was, tags.has(UNDOING));
+    // What was typed over a block (write) says nothing of where the caret in the words is.
+    const sels = tags.has(SKIP_DOM_SELECTION_TAG) ? {} : { was, now: this.#at };
+    if (changed && !tags.has(REMOTE)) this.#mine(prev, sels, tags.has(UNDOING));
     this.#slashed(prev);
     this.#opts.onSelect();
   }
 
-  /** This person's change, from `prev` to what the blocks are now: remembered for Undo, and handed on as an Edit. */
-  #mine(prev: Block[], was: Sel | undefined, undoing: boolean) {
+  /** This person's change, from `prev` to what the blocks are now: remembered for Undo with what was selected before it and after, and handed on as an Edit. */
+  #mine(prev: Block[], sels: { was?: Sel; now?: Sel }, undoing: boolean) {
     const next = this.blocks;
     const edit = diff(this.#phantom ? [] : prev, next);
     if (!Object.keys(edit).length) return;
@@ -994,9 +996,9 @@ export class Editor {
       const now = Date.now();
       // What somebody else wrote between two of its keys is before it too, or Undo would take their words as well.
       const before = one && last?.group === one && now - last.at < 1000 ? (last.after.blocks === prev ? last.before : had(last.before, diff(last.after.blocks, prev))) : undefined;
-      const after = { blocks: next, sel: this.#at };
+      const after = { blocks: next, sel: sels.now };
       if (last && before?.blocks.every((b) => prev.some((p) => p.id === b.id))) Object.assign(last, { before, after, at: now });
-      else this.#undo.push({ before: { blocks: prev, sel: was }, after, group: one, at: now });
+      else this.#undo.push({ before: { blocks: prev, sel: sels.was }, after, group: one, at: now });
       if (this.#undo.length > 200) this.#undo.shift();
       this.#redo = [];
     }
@@ -1202,23 +1204,12 @@ export class Editor {
     return this.#redo.length > 0;
   }
 
-  /**
-   * Takes back this person's last change, or with `again` makes it once more: only the blocks it touched, as they were.
-   * `id`: the table whose cell asked. Answers whether that changed its text; a change that would leave a second table, for
-   * what somebody else did in it since, isn't taken back from there.
-   */
+  /** Takes back this person's last change, or with `again` makes it once more: only the blocks it touched, as they were. Answers whether that changed the text of block `id`, such as the table whose cell asked. */
   undo(again = false, id = ""): boolean {
-    const steps = again ? this.#redo : this.#undo;
-    const step = steps.at(-1);
-    if (!step || !this.#editable) return false;
-    if (id) {
-      const { change, next } = this.#turned(step, again);
-      if (next.some((b) => !this.#block(b.id) && !change.put?.some((put) => put.id === b.id))) return this.#opts.onProblem(new Error("Somebody else has changed that since, so it stays as it is.")), false;
-    }
+    const step = this.#editable && (again ? this.#redo : this.#undo).pop();
+    if (!step) return false;
     const was = this.#block(id)?.text;
-    steps.pop();
-    (again ? this.#undo : this.#redo).push(step);
-    this.#turn(step, again, undefined, id);
+    this.#turn(step, again);
     this.#opts.onSelect();
     const now = this.#block(id)?.text;
     return now !== undefined && now !== was;
@@ -1254,10 +1245,7 @@ export class Editor {
     this.#undo = this.#undo.filter((step) => !step.flag);
     // Each is taken back from what the one before it left, which the page's file doesn't have yet.
     let page = this.#opts.page();
-    for (const step of steps) {
-      this.#redo.push(step);
-      page = this.#turn(step, false, page);
-    }
+    for (const step of steps) page = this.#turn(step, false, page);
     this.#opts.onSelect();
   }
 
@@ -1272,13 +1260,21 @@ export class Editor {
     return { to, change, next: edited(this.blocks, change) };
   }
 
-  /** Takes a step back, or makes it `again`. `now`: the page as it is, and its answer the page with that done beside the blocks. `id`: the table the keyboard is in, which keeps it where the step changed nothing else in the blocks. */
-  #turn(step: Step, again: boolean, now = this.#opts.page(), id?: string): Page {
-    const { to, change, next } = this.#turned(step, again);
-    if (Object.keys(change).length) {
-      const inside = !change.place && !change.remove && change.put?.every((b) => b.id === id);
-      this.#rebuild(next, inside ? undefined : carrySel(to, next), UNDOING);
+  /**
+   * Takes a step back, or makes it `again`, and puts it on the other list. `now`: the page as it is, and its answer the page
+   * with that done beside the blocks. A table somebody else has changed in the same place since would be there twice: it
+   * stays as it is, a line says so, and the step is without it from then on.
+   */
+  #turn(step: Step, again: boolean, now = this.#opts.page()): Page {
+    const { put, from } = this.#turned(step, again).change;
+    const twice = put?.filter((b) => SOLIDS.includes(b.kind) && this.#block(b.id) && edited(this.blocks, { put: [b], from }).length > this.blocks.length);
+    if (twice?.length) {
+      step = unread(step, { put: twice });
+      this.#opts.onProblem(new Error("Somebody else has changed that since, so it stays as it is."));
     }
+    const { to, change, next } = this.#turned(step, again);
+    if (Object.keys(change).length || step.page) (again ? this.#undo : this.#redo).push(step);
+    if (Object.keys(change).length) this.#rebuild(next, carrySel(to, next) ?? this.#carried(next), UNDOING);
     if (step.page) {
       const back = again ? turned(step.page.before, step.page.after, now) : turned(step.page.after, step.page.before, now, step.page.over);
       if (Object.keys(back).length) {
