@@ -15,7 +15,7 @@ export const notKept = <C>(invoke: (protocol: string, method: string, params: un
  * the file's, not done for that thing. Undefined for one that changes nothing. A later one of the same thing takes the place of the one before.
  * `onFlush` is for cloudTransport, `keeps` for useStatewire, and the page shows `toasts`, each until it is closed.
  */
-export function useKeepUnsent<C extends Statewire.Commands>(worker: LiveWorker, lost: (command: Statewire.CommandUpdate<C>, answer: unknown) => Record<string, string | undefined> | undefined) {
+export function useKeepUnsent<C extends Statewire.Commands>(worker: LiveWorker, lost: (command: Statewire.CommandUpdate<C>, answer: Awaited<ReturnType<C[keyof C]>> | undefined) => Record<string, string | undefined> | undefined) {
   // A command is first sent by the page that made it, as "enqueue". Any other that ends here was kept by a page before it.
   const [made] = useState(() => new Set<string>());
   const [notes] = useState(() => new Map<string, number>());
@@ -29,7 +29,7 @@ export function useKeepUnsent<C extends Statewire.Commands>(worker: LiveWorker, 
       onCommandChange: (command: Statewire.CommandUpdate<C>) => {
         const { id, status, result, failure, localMeta } = command;
         if (status !== "settled" || localMeta !== undefined || (id && made.has(id)) || (failure && failure.fate !== "rejected")) return;
-        const not = lost(command, failure ? undefined : (result ?? {}));
+        const not = lost(command, failure ? undefined : ((result ?? {}) as Awaited<ReturnType<C[keyof C]>>));
         if (!not) return;
         const words = Object.entries(not).filter(([, text]) => text?.trim());
         // Refused with no words in it, it is said all the same, once for all of those.

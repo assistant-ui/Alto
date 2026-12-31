@@ -24,7 +24,7 @@ export function useLiveBoard<S, C extends Statewire.Commands>(
   const { state, getState, commands, invoke, outbox, connection: line, setContext } = useStatewire<S | undefined, C>({
     transport,
     optimistic: options.optimistic,
-    // A draft made without an account keeps its own (alto-ui/begun).
+    // A board that starts here, a draft made without an account and a page that takes over what one of those left keep their own (alto-ui/begun).
     ...(!file && kept.keeps),
     ...(options.initialState !== undefined && { initialState: options.initialState }),
     ...(queue.queue && { materialize: queue.queue.materialize, materializeKey: queue.queue.turn }),

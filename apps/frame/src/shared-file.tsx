@@ -11,7 +11,6 @@ import { useMoveIn, useMoveSend } from "alto-ui/move-in";
 import { MoveNotes } from "alto-ui/move-notes";
 import { Sending } from "alto-ui/on-page-away";
 import { RefusedWords } from "alto-ui/unsaved";
-import { Toasts } from "alto-ui/kit/toasts";
 import { useRefusedWords } from "alto-ui/use-refused-words";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useStatewire } from "statewire";
@@ -85,7 +84,12 @@ const writtenIn = (ops: readonly Op[]): Record<string, string> =>
   Object.fromEntries(ops.flatMap((op) => (op.type === "create" && op.node.type === "text" ? [[op.node.id, op.node.content]] : op.type === "set" && op.props.content !== undefined ? [[op.id, op.props.content]] : [])));
 
 export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; viewport: Storage; kept?: KeptDesign }) {
-  const unsent = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => (answer || method !== "apply" ? undefined : writtenIn(params[0])));
+  const unsent = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => {
+    if (method !== "apply") return undefined;
+    const written = Object.entries(writtenIn(params[0]));
+    // Those of a layer that somebody deleted are not refused: the answer names it.
+    return Object.fromEntries(answer ? written.filter(([id]) => "gone" in answer && answer.gone?.includes(id)) : written);
+  });
   const [transport] = useState(() => cloudTransport<State, Commands>(worker, { onFlush: unsent.onFlush }));
   const { state, getState, commands, invoke, outbox, connection, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic, ...unsent.keeps });
   const saved = useSavedViewport(viewport);
@@ -205,9 +209,8 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
   return (
     <>
       <PresenceContext.Provider value={presence}>{workspace}</PresenceContext.Provider>
-      <MoveNotes moved={moved} connection={connection} canEdit={writer} />
+      <MoveNotes moved={moved} more={unsent} connection={connection} canEdit={writer} />
       <RefusedWords words={words} name="Frame text.txt" />
-      {unsent.toasts.length > 0 && <Toasts toasts={unsent.toasts} onClose={unsent.close} />}
     </>
   );
 }

@@ -107,7 +107,7 @@ interface QueueOf<S> extends Things<S> {
  * What the page did to a draft made without an account that the file hasn't said yes to, in order: it is on the page all the
  * while (useStatewire's `materialize`), and goes to the file one after the other, each once the one before it is there. One
  * that the file can't take yet, or not while the draft is read-only for the day or full, or whose answer was lost, stays
- * first, and goes again; what makes room goes past it. So nothing that was done is dropped without a word, or done out of turn. Any other file's page sends as it always did.
+ * first, and goes again; what makes room goes past it. So nothing that was done is dropped without a word, or done out of turn. A page that starts a file or takes over what such a page left has one too; any other sends as it always did.
  */
 class Queue<S> {
   sent: Sent[];
@@ -382,7 +382,7 @@ class Queue<S> {
     this.next();
   }
 }
-/** The queue of a draft made without an account, for useStatewire's `materialize` and `materializeKey`; undefined for any other file. `file`: draftOf. */
+/** The queue of a page that starts a file, opens a draft made without an account, or takes over what such a page left, for useStatewire's `materialize` and `materializeKey`; undefined for any other. `file`: its id here, or draftOf. */
 export function useQueue<S>(file: string | undefined, of: QueueOf<S>): { queue?: Queue<S>; refused?: unknown } {
   const [, draw] = useState(0);
   const [refused, setRefused] = useState<unknown>();
