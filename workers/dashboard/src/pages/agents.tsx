@@ -18,8 +18,10 @@ import { goesForGood } from "alto-ui/files";
 import { AppIcon } from "../components/app-icon";
 import { BesideTicks, nameOf, namedFilesOn, rememberBeside, useBeside, type Beside } from "../agents/sessions/beside-files";
 import { SignInAgain } from "../account/sign-in/sign-in-again";
+import { useSignIn } from "../account/connections/use-sign-in";
 import { Button, IconButton, ghostButton, pillButton } from "../components/button";
 import { AddKey } from "../components/add-key";
+import { useHeld } from "../components/dialog";
 import { Icon } from "../components/icon";
 import { Menu, MenuItem, MenuWords } from "../components/menu";
 import { PinItem } from "../components/pin-button";
@@ -39,7 +41,7 @@ import { type HostFile } from "../runtime/live-workers/hosts";
 import type { HostLogin } from "../runtime/live-workers/host-client";
 import { hostLogins, signInAgain } from "../runtime/live-workers/saved-hosts";
 import { HOSTS_CLOSED, MAX_FILES, PROVIDER_NAMES, appOn, appsOn, cantStart, tooOld, sessionIdIn, toolFilter, type ToolAccess } from "../../../cloud/agents/sessions/protocol";
-import { type SessionConnection, addWithKey, addWithSignIn, hostConnections, loadCloudConnections, probeConnection } from "../account/connections/connections-account";
+import { type SessionConnection, addWithKey, hostConnections, loadCloudConnections, probeConnection } from "../account/connections/connections-account";
 import {
   SESSION_APP,
   aliasFrom,
@@ -2021,8 +2023,19 @@ function OpenConnection({ where, toolAccess, onOpen, onCancel }: { where: Where;
     if (where) void hostConnections(where).then((c) => setMine(c), (e: Error) => (setMine([]), setError(e.message)));
     else void loadCloudConnections(true).then((c) => (c || setError("Alto can't read your connections right now. Open this again to retry."), setMine((c?.custom ?? []).filter((x) => x.app === SESSION_APP))));
   }, [where]);
+  const signIn = useSignIn();
+  const signing = signIn.phase === "open" || signIn.phase === "closed";
+  /** Cancel couldn't end the sign-in, and the person knows: the next press leaves all the same. */
+  const [unsure, setUnsure] = useState(false);
+  /** The person pressed Cancel, or the form is gone: nothing opens to the session any more. */
+  const left = useRef<false | "pressed" | "gone">(false);
+  useEffect(() => ((left.current = false), () => void (left.current = "gone")), []);
+  const held = useHeld(busy && !signing);
+  const cancel = () => ((left.current = "pressed"), signing && !unsure ? void signIn.cancel().then(() => left.current === "gone" || onCancel(), (e: Error) => (setUnsure(true), setError(e.message))) : onCancel());
   const target = () => ({ app: SESSION_APP, url: url.trim(), ...(label.trim() ? { label: label.trim() } : {}) });
   const run = async (f: () => Promise<void>) => {
+    left.current = false;
+    setUnsure(false);
     setBusy(true);
     setError(undefined);
     try {
@@ -2033,7 +2046,7 @@ function OpenConnection({ where, toolAccess, onOpen, onCancel }: { where: Where;
       setBusy(false);
     }
   };
-  const added = (id: string) => onOpen(id, alias || undefined, label.trim() || hostOf(url), access);
+  const added = (id: string) => left.current || onOpen(id, alias || undefined, label.trim() || hostOf(url), access);
   if (adding) {
     return (
       <form
@@ -2056,11 +2069,7 @@ function OpenConnection({ where, toolAccess, onOpen, onCancel }: { where: Where;
         {probe?.oauth ? (
           <Button
             disabled={busy}
-            onClick={() => {
-              const popup = window.open("about:blank", "_blank", "popup,width=520,height=720");
-              if (!popup) return setError("Your browser blocked the sign-in window.");
-              void run(async () => added((await addWithSignIn(target(), popup, probe.signIn, where)).id));
-            }}
+            onClick={() => void run(async () => added((await signIn.add(target(), probe.signIn, where)).id))}
           >
             Sign in at {probe.signIn ?? hostOf(url)}
           </Button>
@@ -2069,14 +2078,15 @@ function OpenConnection({ where, toolAccess, onOpen, onCancel }: { where: Where;
             {probe ? "Connect" : "Next"}
           </Button>
         )}
-        <button type="button" className={ghostButton} onClick={onCancel}>
-          Cancel
+        <button type="button" className={ghostButton} disabled={held} onClick={cancel}>
+          {unsure ? "Close" : "Cancel"}
         </button>
         {probe && (
           <span className={agentsHint}>
             Its {probe.oauth ? "sign-in" : "key"} stays {where ? `on ${where}` : "in Alto"}: agents only call its tools through this session.
           </span>
         )}
+        {signIn.phase === "closed" && !error && <span className={agentsHint} role="status">The sign-in window seems closed. If it is still open, finish there. If not, cancel and try again.</span>}
         {error && <span className={agentsError} role="alert">{error}</span>}
       </form>
     );

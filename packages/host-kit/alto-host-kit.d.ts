@@ -1358,6 +1358,8 @@ export declare class CustomConnections {
   /** Kit 50: a new sign-in for connection `id` of `app`, where it was signed in before; finish puts it in the old one's place, and the connection keeps its id. */
   renew(id: string, app: string, redirectUri: string): Promise<{ url: string } | CustomRefused>;
   finish(code: string, state: string, iss?: string): Promise<CustomSummary | CustomRefused>;
+  /** Kit 82: ends a sign-in that was started, unfinished: what comes back for its state finds nothing. False: there was none. */
+  cancel(state: string): boolean;
   remove(id: string, app?: string, liveWorker?: string): Promise<{ removed: boolean; app?: string; liveWorker?: string; ended?: boolean }>;
   memberLeft(id: string, user: string): void;
   call(caller: CustomCaller, id: unknown, request: unknown): Promise<ConnectionResult>;

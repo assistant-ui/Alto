@@ -293,9 +293,11 @@ export class CustomConnections {
     if (authorizationUrl.protocol !== "https:") throw customRefusal("bad-request", `${url.hostname}'s sign-in page isn't https.`);
     // The person agreed to sign in where the dialog said (probe), or did before (renew): a server that now names another is refused.
     if (expect.signIn !== undefined && authorizationUrl.hostname !== expect.signIn) throw customRefusal("bad-request", `${url.hostname} now signs people in at ${authorizationUrl.hostname}, not ${expect.signIn}. Add the connection again.`);
+    const pending = { issuer: info.authorizationServerUrl, metadata, client, resource, codeVerifier };
+    const secret = await this.#place.seal(`custom-state:${state}`, JSON.stringify(pending));
+    // Read with nothing awaited before it is written: one that was finished or cancelled meanwhile stays gone.
     const now = Date.now();
     const states = Object.fromEntries(Object.entries(this.#kv.get<Record<string, CustomState>>("custom-states") ?? {}).filter(([, s]) => now - s.at < CONNECT_TTL_MS));
-    const pending = { issuer: info.authorizationServerUrl, metadata, client, resource, codeVerifier };
     states[state] = {
       app: input.app,
       ...(input.liveWorker ? { liveWorker: input.liveWorker } : {}),
@@ -304,10 +306,19 @@ export class CustomConnections {
       ...(expect.renew ? { renew: expect.renew } : {}),
       at: now,
       redirectUri,
-      secret: await this.#place.seal(`custom-state:${state}`, JSON.stringify(pending)),
+      secret,
     };
     this.#kv.put("custom-states", states);
     return { url: authorizationUrl.href };
+  }
+
+  /** Ends that sign-in before it is finished: what comes back for `state` finds nothing. False: there was none, as it is being finished already, ran out, or is another account's. */
+  cancel(state: string): boolean {
+    const states = this.#kv.get<Record<string, CustomState>>("custom-states") ?? {};
+    if (!Object.hasOwn(states, state)) return false;
+    delete states[state];
+    this.#kv.put("custom-states", states);
+    return true;
   }
 
   /** Finishes that sign-in with the code and state the server sent the browser back with: the connection, added or renewed. */
@@ -317,7 +328,7 @@ export class CustomConnections {
       const s = Object.hasOwn(states, state) ? states[state] : undefined;
       delete states[state];
       this.#kv.put("custom-states", states);
-      if (!s || Date.now() - s.at > CONNECT_TTL_MS) throw customRefusal("bad-request", "That sign-in ran out or isn't this account's. Start it again.");
+      if (!s || Date.now() - s.at > CONNECT_TTL_MS) throw customRefusal("bad-request", "That sign-in was cancelled, ran out, or isn't this account's. Start it again.");
       const url = s.renew ? new URL(s.url) : this.#checkInput(s).url;
       const { codeVerifier, ...kept } = JSON.parse(await this.#place.open(`custom-state:${state}`, s.secret)) as Omit<OAuthSecret, "tokens"> & { codeVerifier: string };
       const sdk = await import("@modelcontextprotocol/client");

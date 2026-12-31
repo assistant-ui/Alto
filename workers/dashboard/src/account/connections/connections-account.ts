@@ -144,7 +144,7 @@ export async function removeConnection(id: string, app?: string): Promise<boolea
 // --- Adding a custom connection: Alto's own dialog (ConnectionDialog).
 
 /** What a custom connection is added for: the app, and the file whose LiveWorker is to use it, if one. */
-interface AddTarget {
+export interface AddTarget {
   app: string;
   liveWorker?: string;
   url: string;
@@ -248,7 +248,7 @@ export async function addedSince(app: string, ask: Omit<AddTarget, "app">, decla
 /** Whether the server at `target.url` signs people in itself (MCP's OAuth), before a key is asked for: the Agents page's own add form. */
 export const probeConnection = (target: AddTarget, host?: string) => post<{ oauth: boolean; signIn?: string }>("/custom/probe", "repeatable", target, host);
 
-/** The channel a sign-in's own window tells the dialog's on: { state, adding } as it is back from the server, then { state, id } or { state, error }. */
+/** The channel a sign-in's own window tells the dialog's on: { state, finishing } as it is back from the server, then { state, id } or { state, error }. */
 const SIGN_IN_CHANNEL = "alto-connection-sign-in";
 const SIGN_IN_MS = 10 * 60_000;
 /**
@@ -256,76 +256,80 @@ const SIGN_IN_MS = 10 * 60_000;
  * finishes there. Absent: Alto's own.
  */
 const SIGN_IN_HOST = "alto-connection-sign-in-host:";
-/** That the person cancelled a sign-in in Alto, by its state: its window, which nobody here can close once it is at the server's, adds nothing as it comes back. */
-const SIGN_IN_OVER = "alto-connection-sign-in-over:";
+
+/** What a sign-in says while it is open: its window seems closed (one at a server that keeps other pages off it seems so too), or the person signed in and it is being finished, which nothing stops. */
+export type SignInSays = "closed" | "finishing";
+/** A sign-in under way. `cancel` ends it where it was started, so what its window still brings back adds nothing; it throws where that isn't sure. */
+export type SignIn = { done: Promise<{ id: string }>; cancel: () => Promise<void> };
 
 /**
- * The dialog's Sign in: `popup` (opened by the click itself, still blank) goes to the server's sign-in page, which
- * sends it back to /settings/connections, where finishSignIn() adds the connection and tells this window. Answers
- * the connection, or throws: the window was closed, the server refused, ten minutes passed. `how`: `gone` ends it;
- * `adding` hears that the person signed in and the connection is being added, which nothing stops.
+ * A press on Sign in: a window goes to the server's sign-in page, which sends it back to /settings/connections, where
+ * finishSignIn() finishes it and tells this window. `ask`: what to add (addTarget), or { renew: <id> }: a new sign-in in the old
+ * one's place, for a connection of the person's agent sessions. `done` answers the connection, or throws: cancelled, refused, ten minutes passed.
  */
-export const addWithSignIn = (target: AddTarget, popup: Window, signIn?: string, host?: string, how?: SignInHow) =>
-  // The sign-in host the dialog named: the cloud refuses a server that now sends the person elsewhere.
-  throughSignIn({ ...target, ...(signIn ? { signIn } : {}) }, popup, host, how);
-
-/** Sign in again, for a connection of the person's agent sessions: the new sign-in takes the old one's place, and it goes on where it was. */
-export const renewSignIn = (id: string, popup: Window, host?: string) => throughSignIn({ renew: id }, popup, host);
-
-type SignInHow = { gone: AbortSignal; adding: () => void };
-async function throughSignIn(ask: Record<string, unknown>, popup: Window, host?: string, how?: SignInHow): Promise<{ id: string }> {
-  // While it is blank still.
-  how?.gone.addEventListener("abort", () => popup.close());
-  let url: URL;
-  try {
-    url = new URL((await post<{ url: string }>("/custom/oauth", "repeatable", ask, host)).url);
-  } catch (e) {
-    popup.close();
-    throw e;
-  }
-  const state = url.searchParams.get("state");
-  const channel = new BroadcastChannel(SIGN_IN_CHANNEL);
-  const hostKey = `${SIGN_IN_HOST}${state}`;
-  if (host && state) {
+export function openSignIn(ask: (AddTarget & { signIn?: string }) | { renew: string }, host: string | undefined, says: (what: SignInSays) => void): SignIn {
+  // Opened by the click itself, so the browser lets it; it is blank until the cloud names the server's page.
+  const popup = window.open("about:blank", "_blank", "popup,width=560,height=720");
+  if (!popup) throw new ConnectionError("denied", "Your browser blocked the sign-in window. Allow pop-ups for Alto, then try again.");
+  // The server's pages get no handle on this tab (they could send it anywhere): the answer comes on a BroadcastChannel.
+  popup.opener = null;
+  const started = post<{ url: string }>("/custom/oauth", "repeatable", ask, host).then(({ url }) => ({ url, state: new URL(url).searchParams.get("state") ?? "" }));
+  const over = new AbortController();
+  const wait = async () => {
+    const { url, state } = await started.catch((e: unknown) => {
+      popup.close();
+      throw e;
+    });
+    const channel = new BroadcastChannel(SIGN_IN_CHANNEL);
+    const hostKey = `${SIGN_IN_HOST}${state}`;
+    let closed: ReturnType<typeof setInterval> | undefined;
+    let late: ReturnType<typeof setTimeout> | undefined;
     try {
-      localStorage.setItem(hostKey, JSON.stringify({ host, until: Date.now() + SIGN_IN_MS }));
+      if (host) localStorage.setItem(hostKey, JSON.stringify({ host, until: Date.now() + SIGN_IN_MS }));
     } catch {
       /* no storage: the return finishes at Alto's, which doesn't know the state */
     }
-  }
-  try {
-    return await new Promise<{ id: string }>((resolve, reject) => {
-      const done = (fn: () => void) => {
-        clearInterval(closed);
-        clearTimeout(late);
-        fn();
-      };
-      channel.onmessage = (e: MessageEvent<{ state?: string; adding?: true; id?: string; error?: string }>) => {
-        if (e.data?.state !== state) return;
-        if (e.data.adding) return how?.adding();
-        done(() => (e.data.id ? resolve({ id: e.data.id }) : reject(new ConnectionError("denied", e.data.error ?? "The sign-in didn't finish."))));
-      };
-      // Closed without an answer: a moment for an answer already on its way, then it is a no.
-      how?.gone.addEventListener("abort", () => {
-        try {
-          localStorage.setItem(`${SIGN_IN_OVER}${state}`, "1");
-        } catch {
-          /* no storage: it is added as it comes back */
-        }
-        done(() => reject(new ConnectionError("denied", "Cancelled.")));
-      });
-      const closed = setInterval(() => popup.closed && setTimeout(() => done(() => reject(new ConnectionError("denied", "The sign-in window was closed."))), 1500), 500);
-      const late = setTimeout(() => done(() => reject(new ConnectionError("denied", "The sign-in took too long."))), SIGN_IN_MS);
-      popup.location.replace(url.href);
-    });
-  } finally {
-    channel.close();
     try {
-      localStorage.removeItem(hostKey);
-    } catch {
-      /* none kept */
+      return await new Promise<{ id: string }>((resolve, reject) => {
+        const no = (why: string) => reject(new ConnectionError("denied", why));
+        channel.onmessage = (e: MessageEvent<{ state?: string; finishing?: true; id?: string; error?: string }>) => {
+          if (e.data?.state !== state) return;
+          clearInterval(closed);
+          if (e.data.finishing) says("finishing");
+          else if (e.data.id) resolve({ id: e.data.id });
+          else no(e.data.error ?? "The sign-in didn't finish.");
+        };
+        over.signal.addEventListener("abort", () => no("Cancelled."));
+        closed = setInterval(() => popup.closed && (clearInterval(closed), says("closed")), 500);
+        late = setTimeout(() => no("The sign-in took too long."), SIGN_IN_MS);
+        popup.location.replace(url);
+      });
+    } finally {
+      clearInterval(closed);
+      clearTimeout(late);
+      channel.close();
+      try {
+        localStorage.removeItem(hostKey);
+      } catch {
+        /* none kept */
+      }
     }
-  }
+  };
+  return {
+    done: wait(),
+    async cancel() {
+      // While it is blank still: at the server's page nobody here can.
+      popup.close();
+      const state = (await started.catch(() => undefined))?.state;
+      if (state !== undefined) {
+        const { cancelled } = await post<{ cancelled: boolean }>("/custom/oauth", "repeatable", { cancel: state }, host).catch(() => {
+          throw new ConnectionError("unavailable", "Alto couldn't cancel this sign-in. If you finish it in its window, the connection is still added.");
+        });
+        if (!cancelled) throw new ConnectionError("unavailable", "It was too late to cancel this sign-in, so the connection may be added.");
+      }
+      over.abort();
+    },
+  };
 }
 
 /** The host that started the sign-in with this state, if one did and it's still current. */
@@ -338,17 +342,6 @@ function signInHost(state: string): string | undefined {
   }
 }
 
-/** Whether the person cancelled it in Alto meanwhile: told once. */
-function cancelled(state: string): boolean {
-  try {
-    const over = localStorage.getItem(`${SIGN_IN_OVER}${state}`) !== null;
-    localStorage.removeItem(`${SIGN_IN_OVER}${state}`);
-    return over;
-  } catch {
-    return false;
-  }
-}
-
 /** /settings/connections, in the sign-in's own window: adds the connection with what the server sent back, and tells the dialog's window. */
 export async function finishSignIn(query: URLSearchParams): Promise<{ ok: boolean; message: string }> {
   const state = query.get("state") ?? "";
@@ -356,8 +349,7 @@ export async function finishSignIn(query: URLSearchParams): Promise<{ ok: boolea
   try {
     const code = query.get("code");
     if (!code) throw new ConnectionError("denied", query.get("error_description") ?? query.get("error") ?? "The server didn't sign you in.");
-    if (cancelled(state)) throw new ConnectionError("denied", "You cancelled this in Alto, so nothing was added. You can close this window.");
-    channel.postMessage({ state, adding: true });
+    channel.postMessage({ state, finishing: true });
     const { id } = await post<{ id: string }>("/custom/oauth", "once", { code, state, ...(query.get("iss") ? { iss: query.get("iss") } : {}) }, signInHost(state));
     channel.postMessage({ state, id });
     return { ok: true, message: "Connected. You can close this window." };

@@ -406,6 +406,11 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     return this.#customs.finish(code, state, iss);
   }
 
+  /** Ends that sign-in unfinished. Whether there was one. */
+  cancelCustom(state: string): boolean {
+    return this.#customs.cancel(state);
+  }
+
   /** Removes a custom connection, its credential with it (a sign-in's tokens are ended where they were issued). */
   removeCustom(id: string, app?: string, liveWorker?: string): Promise<{ removed: boolean; app?: string; liveWorker?: string; ended?: boolean }> {
     return this.#customs.remove(id, app, liveWorker);
