@@ -154,7 +154,8 @@ export class PageFiles {
     // Others on the page wait for it, as they do for an upload.
     const tell = () => void this.#worker.fetch(`/media/${media.id}?coming`, { method: "PUT" }).catch(() => {});
     if (coming) tell();
-    const telling = coming && setInterval(tell, 30_000);
+    // Not while no block shows it, as after Undo: its turn then waits until one does.
+    const telling = coming && setInterval(() => this.shows(media.id) && tell(), 30_000);
     let done: (() => void) | undefined;
     try {
       for (let tries = 0; ; tries++) {
