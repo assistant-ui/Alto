@@ -81,7 +81,6 @@ const inView = () => document.visibilityState === "visible" && load();
 /** Told once the cloud has what was done here: a window in view reads again, a hidden one as it is looked at. */
 const windows = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel("alto-notices");
 const tellWindows = () => windows?.postMessage(null);
-const answered = () => (load(), tellWindows());
 let timer: ReturnType<typeof setInterval> | undefined;
 let offAccount: (() => void) | undefined;
 function subscribe(fn: () => void) {
@@ -90,7 +89,7 @@ function subscribe(fn: () => void) {
     load();
     timer = setInterval(inView, EVERY_MS);
     document.addEventListener("visibilitychange", inView);
-    window.addEventListener(INVITE_ANSWERED, answered);
+    window.addEventListener(INVITE_ANSWERED, load);
     windows?.addEventListener("message", inView);
   }
   listeners.add(fn);
@@ -100,7 +99,7 @@ function subscribe(fn: () => void) {
     offAccount?.();
     clearInterval(timer);
     document.removeEventListener("visibilitychange", inView);
-    window.removeEventListener(INVITE_ANSWERED, answered);
+    window.removeEventListener(INVITE_ANSWERED, load);
     windows?.removeEventListener("message", inView);
   };
 }

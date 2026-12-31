@@ -35,7 +35,8 @@ export async function answerInvite(i: Pick<Invite, "app" | "id">, accept: boolea
   const told = () => {
     dropLiveWorkersCache(i.app);
     notifyLiveFilesChanged();
-    window.dispatchEvent(new Event(INVITE_ANSWERED));
+    fire();
+    windows?.postMessage(null);
   };
   const late = () => {
     over = true;
@@ -51,5 +52,8 @@ export async function answerInvite(i: Pick<Invite, "app" | "id">, accept: boolea
       .finally(told),
   );
 }
-/** An invite was answered here, on Home or from its notice: the other goes too. */
+/** An invite was answered, on Home or from its notice, in any window of this browser: it goes from both in each. */
 export const INVITE_ANSWERED = "alto:invite-answered";
+const fire = () => window.dispatchEvent(new Event(INVITE_ANSWERED));
+const windows = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel("alto-invites");
+windows?.addEventListener("message", fire);
