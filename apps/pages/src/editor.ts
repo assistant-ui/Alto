@@ -77,8 +77,8 @@ import {
   type TextFormatType,
 } from "lexical";
 import { withoutBom } from "../../shared/bom";
-import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, readEdit, same, sameLook, SOLIDS, tableApart, tableText, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
-import { fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
+import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, numbered, readEdit, same, sameLook, SOLIDS, startOf, tableApart, tableText, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
+import { firstNumbers, fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
 import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "../shared/inline";
 
 /** A place in the page: how far into a block's text. */
@@ -322,16 +322,17 @@ const worded = (b: { kind: Kind }) => !CODES.includes(b.kind) && !SOLIDS.include
 const nothing = (blocks: Loose[]) => blocks.every((b) => worded(b) && !b.text);
 /** The language Lexical's code node has when it is math: how the two kinds of code are told apart in its tree. */
 const MATH = "math";
-const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number } & Look = {}): Loose => ({
+const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number; start?: number } & Look = {}): Loose => ({
   kind,
   text: kind === "divider" ? "" : CODES.includes(kind) || SOLIDS.includes(kind) ? plain(runs) : toMarkdown(runs),
   ...(kind === "todo" && more.checked && { checked: true as const }),
   ...(LISTS.includes(kind) && more.indent ? { indent: Math.min(more.indent, MAX.indent) } : {}),
+  ...(kind === "number" && startOf(more.start) !== undefined && { start: more.start }),
   ...(kind === "callout" && more.color && { color: more.color }),
   ...(kind === "callout" && more.ink && { ink: more.ink }),
   ...(kind === "callout" && more.icon && { icon: more.icon }),
 });
-const made = (id: string, kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number } & Look = {}): Block => ({ id, ...loose(kind, runs, more) });
+const made = (id: string, kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number; start?: number } & Look = {}): Block => ({ id, ...loose(kind, runs, more) });
 const withRuns = (b: Block, runs: Run[]): Block => made(b.id, b.kind, runs, b);
 const retype = (b: Block, kind: Kind): Block => (b.kind === kind ? b : made(b.id, kind, runsOf(b), b));
 const caret = (id: string, at: number): Sel => ({ anchor: { id, at }, focus: { id, at } });
@@ -422,8 +423,8 @@ const size = (leaf: LexicalNode) => ($isTextNode(leaf) ? leaf.getTextContentSize
 
 /** The kind a list's rows are. */
 const listKind = (list: ListNode): Kind => (list.getListType() === "number" ? "number" : list.getListType() === "check" ? "todo" : "bullet");
-/** A list's row as a block: its words (`runs`, where they are not all it holds), ticked or not, `depth` steps in. */
-const $row = (item: ListItemNode, kind: Kind, depth: number, runs = $runs(item)): Loose => loose(kind, runs, { checked: !!item.getChecked(), indent: depth });
+/** A list's row as a block: its words (`runs`, where they are not all it holds), ticked or not, `depth` steps in, with the number it has (`start`). */
+const $row = (item: ListItemNode, kind: Kind, depth: number, runs = $runs(item), start?: number): Loose => loose(kind, runs, { checked: !!item.getChecked(), indent: depth, start });
 /** The block a node is that stands by itself. None for a list, which is its rows, and for what is no block. */
 function $blockOf(node: LexicalNode): Loose | undefined {
   if ($isListNode(node)) return undefined;
@@ -569,8 +570,9 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
   };
   const list = (node: ListNode, depth: number) => {
     const kind = listKind(node);
+    let n = node.getStart();
     for (const item of node.getChildren()) {
-      if ($isListItemNode(item)) apart(item, (runs) => $row(item, kind, depth, runs), depth, depth + 1);
+      if ($isListItemNode(item)) apart(item, (runs) => $row(item, kind, depth, runs, n++), depth, depth + 1);
       else stand(item, depth);
     }
   };
@@ -579,7 +581,7 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
     else words.push(node);
   }
   line();
-  return out;
+  return firstNumbers(out);
 }
 
 /** A picture whose bytes are in its address, of a type every browser shows. It is read as a media block that has its address for text, until it goes in (#pasted). */
@@ -731,6 +733,8 @@ export class Editor {
   /** The block each row is, by the row's key, and each block's row. */
   #ids = new Map<NodeKey, string>();
   #keys = new Map<string, NodeKey>();
+  /** The number of each block that keeps one (Block.start). Lexical gives a list one for reasons of its own: "5. " typed starts at 1 here. */
+  #starts = new Map<string, number>();
   /**
    * The file's block each of the editor's was drawn from, while this person hasn't changed it. Lexical may write a
    * block its own way (some other spelling of a mark): the file's is still the same block.
@@ -789,6 +793,12 @@ export class Editor {
       // Lexical runs the root's after every other, once for all an update did, before it draws any of it.
       editor.registerNodeTransform(RootNode, () => this.#check()),
       registerList(editor),
+      // Words copied from a list's first row on have its number.
+      editor.registerNodeTransform(ListNode, (list) => {
+        const first = list.getChildren().find((item) => !$isListNode($isElementNode(item) ? item.getFirstChild() : null));
+        const start = this.#starts.get(this.#ids.get(first?.getKey() ?? "") ?? "") ?? 1;
+        if (list.getStart() !== start) list.setStart(start);
+      }),
       editor.registerCommand(PASTE_COMMAND, (e) => (this.#hold(e instanceof ClipboardEvent ? e.clipboardData : null), this.#paste(e) || this.#sayLost()), COMMAND_PRIORITY_HIGH),
       editor.registerCommand(DROP_COMMAND, (e) => (this.#hold(e.dataTransfer), this.#sayLost()), COMMAND_PRIORITY_HIGH),
       // What Lexical read from a paste or a drop, before it places it, with the place it would put it.
@@ -842,12 +852,17 @@ export class Editor {
   /** The whole tree made of these blocks. `given`: they are the file's own, to compare what it says next with. */
   #build(blocks: Block[], given = false) {
     this.#ids = new Map();
+    this.#keepStarts(blocks);
     if (given) this.#from = new Map(blocks.map((b) => [b.id, b]));
     $getRoot()
       .clear()
       .append(...$nodes(blocks, (node, b) => this.#ids.set(node.getKey(), b.id)));
     // The rows are new: a selection put in them right after finds them by these.
     this.#keys = new Map([...this.#ids].map(([key, id]) => [id, key]));
+  }
+
+  #keepStarts(blocks: Block[]) {
+    this.#starts = new Map(blocks.flatMap((b) => (b.start === undefined ? [] : [[b.id, b.start]])));
   }
 
   /** The file's blocks as they are now. What this person has selected stays where it is in the words. */
@@ -862,7 +877,7 @@ export class Editor {
     if (!force && next.length === this.blocks.length && next.every((b, i) => drawn(b, this.blocks[i]))) return;
     const stays = phantom ? this.#carried(next) : this.#stays(next);
     // Only words changed, each block where and what it was: those rows alone are drawn again.
-    const inPlace = !force && next.length === this.blocks.length && next.every((b, i) => b.id === this.blocks[i]!.id && b.kind === this.blocks[i]!.kind && b.indent === this.blocks[i]!.indent && b.kind !== "divider");
+    const inPlace = !force && next.length === this.blocks.length && next.every((b, i) => b.id === this.blocks[i]!.id && b.kind === this.blocks[i]!.kind && b.indent === this.blocks[i]!.indent && b.start === this.blocks[i]!.start && b.kind !== "divider");
     this.#phantom = phantom;
     this.#editor.update(
       () => {
@@ -957,7 +972,8 @@ export class Editor {
       kept.add(id);
       ids.set(row.key, id);
       // One that says what it did is the one there was: Undo keeps the page's blocks at every step.
-      const now = { id, ...row.block };
+      const start = row.block.kind === "number" ? this.#starts.get(id) : undefined;
+      const now = { id, ...row.block, ...(start !== undefined && { start }) };
       const had = last.get(id);
       return had && same(had, now) ? had : now;
     });
@@ -1043,6 +1059,7 @@ export class Editor {
         this.blocks = blocks;
         this.#ids = ids;
         this.#keys = new Map([...ids].map(([key, id]) => [id, key]));
+        this.#keepStarts(blocks);
       }
       const s = $getSelection();
       const anchor = $isRangeSelection(s) ? this.#pos(s.anchor) : undefined;
@@ -1090,23 +1107,17 @@ export class Editor {
 
   /** Each row's element says which block it is and what kind, for the styles and for what finds blocks on the screen. */
   #dress() {
-    /** The number the next numbered row gets, for each depth. */
-    const counts: number[] = [];
+    const rows = numbered(this.blocks);
     const chosen = new Set(this.picks);
     if (chosen.size) this.picks = this.blocks.filter((b) => chosen.has(b.id)).map((b) => b.id);
     const flagged = new Set(this.flagged?.runs.flat());
-    for (const b of this.blocks) {
-      const depth = b.indent ?? 0;
-      if (b.kind === "number") {
-        counts[depth] = (counts[depth] ?? 0) + 1;
-        counts.length = depth + 1;
-      } else counts.length = LISTS.includes(b.kind) ? Math.min(counts.length, depth) : 0;
+    for (const [i, b] of this.blocks.entries()) {
       const el = this.el(b.id);
       if (!el) continue;
       el.classList.add("blk");
       el.classList.toggle("is-chosen", chosen.has(b.id));
       el.classList.toggle("is-flagged", flagged.has(b.id));
-      const data = { id: b.id, kind: b.kind, color: b.color, ink: b.ink, indent: depth || undefined, checked: b.checked ? "" : undefined, empty: b.kind !== "divider" && !b.text ? "" : undefined, n: b.kind === "number" ? String(counts[depth]) : undefined };
+      const data = { id: b.id, kind: b.kind, color: b.color, ink: b.ink, indent: b.indent || undefined, checked: b.checked ? "" : undefined, empty: b.kind !== "divider" && !b.text ? "" : undefined, n: rows[i]?.n };
       for (const [name, value] of Object.entries(data)) {
         if (value === undefined) delete el.dataset[name];
         else if (el.dataset[name] !== String(value)) el.dataset[name] = String(value);
@@ -1777,7 +1788,7 @@ export class Editor {
       return void this.#rebuild(blocks, caret(b.id, 0));
     }
     blocks[i] = withRuns(b, rest);
-    blocks.splice(i + 1, 0, made(id, kind, first, LISTS.includes(b.kind) ? b : {}));
+    blocks.splice(i + 1, 0, made(id, kind, first, { indent: b.indent }));
     this.#rebuild(blocks, caret(id, 0));
   }
 
@@ -1938,7 +1949,7 @@ export class Editor {
     let put = pasted.map((p): Block => {
       const id = this.#opts.id();
       if (rows && p.kind === "text") return made(id, host!.kind, runsOf(p), { indent: host!.indent });
-      if (rows) return made(id, p.kind, runsOf(p), { checked: p.checked, indent: (host!.indent ?? 0) + (p.indent ?? 0) - least });
+      if (rows) return made(id, p.kind, runsOf(p), { checked: p.checked, indent: (host!.indent ?? 0) + (p.indent ?? 0) - least, start: p.start });
       return { ...p, id };
     });
     let sel: Sel | undefined;
@@ -1968,7 +1979,7 @@ export class Editor {
     }
     const first = host && stays ? [made(led ? host.id : (free ?? this.#opts.id()), host.kind, head, host)] : [];
     if (free && !first.length && put.length) put[0] = { ...put[0]!, id: free };
-    const rest = host && ending && length(tail) ? [made(ending, host.kind, tail, host)] : [];
+    const rest = host && ending && length(tail) ? [made(ending, host.kind, tail, first.length ? { ...host, start: undefined } : host)] : [];
     const last = put.at(-1) ?? first[0];
     const on = last && !SOLIDS.includes(last.kind) ? undefined : this.#onward(rest[0] ?? after[0]);
     sel ??= on ? caret(on.line.id, 0) : caret(last!.id, len(last!));
