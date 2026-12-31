@@ -657,14 +657,17 @@ export function shift(input: string, dr: number, dc: number): string {
   return `=${out}${src.slice(at)}`;
 }
 
+/** The top or the bottom end of a range. */
+type Edge = "lo" | "hi";
+
 /**
  * The formula `input` after `count` rows are inserted before row `at` (from 0), or with a negative `count`, the
  * -count rows from `at` deleted: each reference follows the cells it names, $ or not, as in other spreadsheets. A
  * range takes in rows inserted inside it and loses the deleted ones; a reference to a cell deleted, or a range
  * deleted whole, becomes #REF!, and so does a cell pushed off the sheet (a range's end stops at its last row).
- * `only`: just these rows follow (fixedRows), and the others stay as written.
+ * `only`: just these rows follow (fixedRows), each as the end of its range that it was, and the others stay as written.
  */
-function rowsMoved(input: string, at: number, count: number, only?: Set<number>): string {
+function rowsMoved(input: string, at: number, count: number, only?: Map<number, Edge>): string {
   if (!isFormula(input) || !count) return input;
   let toks: Token[];
   try {
@@ -675,7 +678,7 @@ function rowsMoved(input: string, at: number, count: number, only?: Set<number>)
   const src = input.slice(1);
   const last = at - count - 1;
   /** Where row `r` goes, or undefined for a deleted one; `edge` says which end of a range it is, which stays inside. */
-  const row = (r: number, edge?: "lo" | "hi"): number | undefined => {
+  const row = (r: number, edge?: Edge): number | undefined => {
     if (r < at) return r;
     if (count > 0) return r + count < MAX_ROWS ? r + count : edge === "hi" ? MAX_ROWS - 1 : undefined;
     if (r > last) return r + count;
@@ -686,7 +689,8 @@ function rowsMoved(input: string, at: number, count: number, only?: Set<number>)
   let from = 0;
   for (const [i, t] of toks.entries()) {
     if (t.t !== "ref" || !onSheet(t)) continue;
-    const stays = (e: End) => !!only && e.r !== undefined && !only.has(2 * i + (e === t.b ? 1 : 0));
+    const place = (e: End) => 2 * i + (e === t.b ? 1 : 0);
+    const stays = (e: End) => !!only && e.r !== undefined && !only.has(place(e));
     let moved: string;
     if (!t.b) {
       const r = stays(t.a) ? t.a.r : row(t.a.r!);
@@ -699,10 +703,10 @@ function rowsMoved(input: string, at: number, count: number, only?: Set<number>)
       // A range's ends as written may run either way (B5:B2); the top one is lo, an end with no row (A2:A) the sheet's.
       const [ra, rb] = [t.a.r ?? MAX_ROWS - 1, t.b.r ?? MAX_ROWS - 1];
       const [lo, hi] = [Math.min(ra, rb), Math.max(ra, rb)];
-      const [nlo, nhi] = [row(lo, "lo"), row(hi, "hi")];
-      const gone = !stays(t.a) && !stays(t.b) && (nlo === undefined || (count < 0 && lo >= at && hi <= last));
-      const top = (e: End, r: number) => (e.r === undefined || stays(e) ? e.r : r === lo ? nlo : nhi);
-      const [a, b] = [top(t.a, ra), top(t.b, rb)];
+      const to = (e: End, r: number) => (e.r === undefined || stays(e) ? e.r : row(r, only?.get(place(e)) ?? (r === lo ? "lo" : "hi")));
+      const [a, b] = [to(t.a, ra), to(t.b, rb)];
+      const off = (e: End, r?: number) => e.r !== undefined && r === undefined;
+      const gone = off(t.a, a) || off(t.b, b) || (!stays(t.a) && !stays(t.b) && count < 0 && lo >= at && hi <= last);
       if (!gone && a === t.a.r && b === t.b.r) continue;
       moved = gone ? "#REF!" : `${text(t.a, a)}:${text(t.b, b)}`;
     }
@@ -892,26 +896,29 @@ export function keysAfter<T>(byKey: Record<string, T>, since: RowMove[]): Record
 }
 
 /** A formula after `since`: its references follow the rows inserted and deleted, as the sheet's own formulas did. A sort leaves it, as it leaves the formulas outside it. `only`: rowsMoved's. */
-export function inputAfter(input: string, since: RowMove[], only?: Set<number>): string {
+export function inputAfter(input: string, since: RowMove[], only?: Map<number, Edge>): string {
   for (const m of since) if (!("to" in m)) input = rowsMoved(input, m.at, m.count, only);
   return input;
 }
 
 /**
  * The same for a copied formula, before shift: only its rows fixed with $ follow. `own`: what was copied with it, where
- * that is pasted in the rows it had. The copy of one of its cells is in the same row there, so A$1 reads that and stays.
+ * that is pasted in the rows it had. The copy of one of its cells is in the same row there, so A$1 reads that and stays,
+ * and $A$1 too where it is pasted in the columns it had (`over`).
  */
-export function copiedAfter(input: string, since: RowMove[], own?: Range): string {
-  return since.length ? inputAfter(input, since, fixedRows(input, own)) : input;
+export function copiedAfter(input: string, since: RowMove[], own?: Range, over = false): string {
+  return since.length ? inputAfter(input, since, fixedRows(input, own, over)) : input;
 }
 
-/** The rows fixed with $ in a formula but for those of `own`'s cells, each by its token's place there (a move keeps it): twice that, and one more for a range's second end. */
-function fixedRows(input: string, own?: Range): Set<number> {
-  const out = new Set<number>();
+/** The rows fixed with $ in a formula but for those of `own`'s cells, each by its token's place there (a move keeps it): twice that, and one more for a range's second end. With each, which end of its range it is: once some rows have moved, that can't be told from the rows. */
+function fixedRows(input: string, own?: Range, over = false): Map<number, Edge> {
+  const out = new Map<number, Edge>();
   if (!isFormula(input)) return out;
   try {
     tokenize(input.slice(1)).forEach((t, i) => {
-      if (t.t === "ref") [t.a, t.b].forEach((e, j) => e?.ar && !(own && !e.ac && e.c !== undefined && inRange(own, e.r!, e.c)) && out.add(2 * i + j));
+      if (t.t !== "ref") return;
+      const top = Math.min(t.a.r ?? MAX_ROWS, t.b?.r ?? MAX_ROWS);
+      [t.a, t.b].forEach((e, j) => e?.ar && !(own && (over || !e.ac) && e.c !== undefined && inRange(own, e.r!, e.c)) && out.set(2 * i + j, e.r === top ? "lo" : "hi"));
     });
   } catch {
     // It can't be read, so it stays as it is (rowsMoved).
