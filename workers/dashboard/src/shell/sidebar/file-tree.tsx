@@ -12,7 +12,6 @@ import { MenuItem, MenuSeparator, MenuSub } from "../../components/menu";
 import { PinItem } from "../../components/pin-button";
 import { canMove, changeFile, changeFolder, dropFolder } from "../../files/change-file";
 import type { HomeFile, HostFolder } from "../../files/listing/entries";
-import { notifyLiveFilesChanged } from "../../files/livefile/records";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
 import { folderPin, setPinned, usePinned } from "./pinned";
 import { failed } from "../panels/say";
@@ -45,7 +44,7 @@ const FolderPicture = ({ look, open }: { look: FolderLook; open: boolean }) => (
 );
 
 /** Puts the file in a folder of the cloud ("" its top). */
-export const moveFile = (file: HomeFile, folder: string) => void changeFile(file, "move", { folder }).then(notifyLiveFilesChanged, failed);
+export const moveFile = (file: HomeFile, folder: string) => void changeFile(file, "move", { folder }).catch(failed);
 
 /** Move to, in a file's menu or a folder's (`except`: itself, which can't go in itself): the top, and every folder by its path. `at`: where it is. */
 export function MoveTo({ folders, at = TOP, except, onPick }: { folders: readonly HostFolder[]; at?: string; except?: string; onPick: (folder: string) => void }) {

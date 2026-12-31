@@ -869,6 +869,8 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
         ? { op, name: msg.name, parent: str(msg.parent) ?? "", ...look }
         : { op, id: folderId, ...(msg.name !== undefined ? { name: msg.name } : {}), ...(str(msg.parent) !== undefined ? { parent: msg.parent } : {}), ...look },
     );
+    // The sidebar and every other list read it again.
+    notifyLiveFilesChanged();
     return { folder: { ...r.folder, host: CLOUD } } satisfies Did<"mkdir">;
   }
   if (op === "home") {
@@ -932,6 +934,7 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
       const r = await driveChange({ op, app: f.app.bundleId, id, folder: str(msg.folder) ?? "", ...(typeof msg.from === "string" ? { from: savedName(f) } : {}) });
       // A draft is saved there, maybe under the next free name.
       if (f.draft && f.liveFile) await updateLiveFile(f.liveFile.id, { title: r.file.name });
+      else notifyLiveFilesChanged();
       return {} satisfies Did<"move">;
     }
     case "delete": {
