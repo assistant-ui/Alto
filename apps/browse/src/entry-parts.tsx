@@ -8,7 +8,7 @@ import { startsOn, toolCount, toolName, toolsKnown, eventsKnown, canSay, saidOf,
 import { eventIcon, toolIcon } from "alto-ui/app-info/tool-icons";
 import { AvatarGroup, cx, Icon, IconButton, LikeButton, Menu, Skeleton, SkeletonReveal, Tip, type Face } from "alto-ui/kit";
 import { drivePicture, folderPicture } from "alto-ui/folder";
-import { type HTMLAttributes, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useMemo, useRef, type HTMLAttributes, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { nameParts, shownExtension } from "alto-ui/file-kinds";
 import { daysLeft, fileKind, formatSize, isDraft } from "alto-ui/files";
 import { authorIn, ROLES } from "./facets";
@@ -216,23 +216,29 @@ export const APART: HTMLAttributes<HTMLElement> = {
 /** What a right press on it has, at the end of its row, for who doesn't know of that press. */
 export function MoreButton({ entry, lead, option }: { entry: Entry; lead: boolean; option: RefObject<HTMLElement | null> }) {
   const b = useBrowse();
+  const now = useRef(b);
+  now.current = b;
   // On one of several, it is for them all.
   const name = b.several.includes(entry) ? items(b.several.length) : entry.name;
-  return (
-    <span {...APART}>
-      <Menu
-        label={name}
-        align="end"
-        width={220}
-        // A row that has the focus is selected (useOption): one let go of here, by Deselect, doesn't get it back.
-        refocus={() => (option.current?.getAttribute("aria-selected") === "true" ? option.current : null)}
-        onOpenChange={(open) => void (open && !b.markedIds.has(entry.id) && b.select(entry.id))}
-        // The one in the tab order is the selected thing's, or the first one's: as the things' own.
-        trigger={<IconButton icon={MoreHorizontalIcon} label={`More for ${name}`} tabIndex={lead ? 0 : -1} />}
-      >
-        <MenuItems />
-      </Menu>
-    </span>
+  // Most of what a thing takes to draw is its buttons: every one of them again at each selection is slow with many files.
+  return useMemo(
+    () => (
+      <span {...APART}>
+        <Menu
+          label={name}
+          align="end"
+          width={220}
+          // A row that has the focus is selected (useOption): one let go of here, by Deselect, doesn't get it back.
+          refocus={() => (option.current?.getAttribute("aria-selected") === "true" ? option.current : null)}
+          onOpenChange={(open) => void (open && !now.current.markedIds.has(entry.id) && now.current.select(entry.id))}
+          // The one in the tab order is the selected thing's, or the first one's: as the things' own.
+          trigger={<IconButton icon={MoreHorizontalIcon} label={`More for ${name}`} tabIndex={lead ? 0 : -1} />}
+        >
+          <MenuItems />
+        </Menu>
+      </span>
+    ),
+    [entry.id, name, lead],
   );
 }
 
@@ -249,10 +255,15 @@ export function MainButton({ entry, className }: { entry: Entry; className: stri
 /** Whether it is in the Pinned of Alto's sidebar, and a press away from it. */
 export function PinToggle({ entry, disc, tabIndex }: { entry: Entry; disc?: boolean; tabIndex?: number }) {
   const b = useBrowse();
+  const now = useRef(b);
+  now.current = b;
   const on = pinsIn(b.index!)!.includes(entry.id);
-  return (
-    <Tip label={on ? "Unpin" : "Pin"} side="top">
-      <LikeButton icon={PinIcon} disc={disc} tabIndex={tabIndex} liked={on} label={`${on ? "Unpin" : "Pin"} ${entry.name}`} onChange={(next) => b.pin(entry, next)} />
-    </Tip>
+  return useMemo(
+    () => (
+      <Tip label={on ? "Unpin" : "Pin"} side="top">
+        <LikeButton icon={PinIcon} disc={disc} tabIndex={tabIndex} liked={on} label={`${on ? "Unpin" : "Pin"} ${entry.name}`} onChange={(next) => now.current.pin(entry, next)} />
+      </Tip>
+    ),
+    [entry, on, disc, tabIndex],
   );
 }
