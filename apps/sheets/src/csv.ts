@@ -1,4 +1,5 @@
-import { literal, parseNumber } from "../shared/sheet";
+import { separatorOf } from "../../shared/separator";
+import { parseNumber } from "../shared/sheet";
 
 // A leading quote on the clipboard is literal unless the first unescaped quote after it ends the field.
 function isQuotedTsvField(text: string, start: number): boolean {
@@ -78,23 +79,52 @@ function accounting(field: string): string | undefined {
 export const asInput = (field: string) =>
   field.startsWith("'") && !FORMULA_LIKE.test(field) ? `'${field}` : (accounting(field) ?? field);
 
+/** Whether Sheets reads it as a number. One such as 0,500 it reads as 500, but a 0 doesn't start thousands. */
+const isNumber = (input: string) => parseNumber(input) !== undefined && !/^\D*0\d*,/.test(input);
+
 /**
- * What each field of a CSV file puts in its cell. Where the comma is the decimal sign, Excel separates fields with ";":
- * a file is read so only when that gives every row the same columns and "," doesn't. Its fields with a comma stay text:
- * 1,500 there is one and a half.
+ * A number written with a decimal comma as Sheets writes it: 1.234,56 is 1,234.56. Undefined for other text, for four
+ * numbers up to 255, which could be an IP address, and for more digits than a number keeps.
  */
-export function inputsOf(csv: string): string[][] {
-  const even = (separator: "," | ";") => {
+export function fromCommas(field: string): string | undefined {
+  const turned = field.replace(/[.,]/g, (mark) => (mark === "." ? "," : "."));
+  const input = accounting(turned) ?? turned;
+  const parts = field.split(".");
+  if (parts.length === 4 && parts.every((part) => String(Number(part) & 255) === part)) return undefined;
+  if (turned !== field && field.replace(/e.*/i, "").replace(/\D/g, "").replace(/^0+|0+$/g, "").length > 15) return undefined;
+  return isNumber(input) ? input : undefined;
+}
+
+/**
+ * What each field of a CSV file puts in its cell. Where the comma is the decimal sign, Excel separates fields with ";". A
+ * file whose rows "," doesn't give the same columns is read so when ";" does, or when its first line has more of them and
+ * most rows then have the first one's columns. `commas`: a field there that can only be a number with a decimal comma, such
+ * as 4,50, when none can only have a decimal point. Every field that can be is read that way then. Else one that could be
+ * either, such as 1,500, stays text. Where some have a decimal point and none a decimal comma, 1.500 is a number still.
+ */
+export function inputsOf(csv: string): { rows: string[][]; commas?: string } {
+  /** Its rows, and how many of them have the first one's columns, up to 1. */
+  const by = (separator: "," | ";") => {
     try {
       const rows = parseRows(csv, separator);
-      const [first = 0, ...rest] = rows.map((row) => row.length).filter((n, i) => n > 1 || rows[i]![0]);
-      return first > 1 && rest.every((n) => n === first) ? rows : undefined;
+      const lengths = rows.map((row) => row.length).filter((n, i) => n > 1 || rows[i]![0]);
+      return { rows, like: lengths[0]! > 1 ? lengths.filter((n) => n === lengths[0]).length / lengths.length : 0 };
     } catch {
       return undefined;
     }
   };
-  const semicolons = even(",") ? undefined : even(";");
-  return semicolons
-    ? semicolons.map((row) => row.map((field) => (field.includes(",") && typeof literal(asInput(field)) === "number" ? `'${field}` : asInput(field))))
-    : parseRows(csv, ",").map((row) => row.map(asInput));
+  const semicolons = by(",")?.like === 1 ? undefined : by(";");
+  if (!semicolons || !(semicolons.like === 1 || (semicolons.like > 0.5 && separatorOf(csv.trimStart()) === ";"))) return { rows: parseRows(csv, ",").map((row) => row.map(asInput)) };
+  const fields = semicolons.rows.flat();
+  const comma = fields.find((field) => field.includes(",") && fromCommas(field) !== undefined && !isNumber(asInput(field)));
+  const points = fields.some((field) => fromCommas(field) === undefined && isNumber(asInput(field)));
+  const commas = points ? undefined : comma;
+  const inputOf = (field: string) => {
+    const turned = fromCommas(field);
+    if (commas !== undefined && turned !== undefined) return turned;
+    const input = asInput(field);
+    const either = field.includes(",") || (turned !== undefined && field.includes(".") && (comma !== undefined || !points));
+    return either && parseNumber(input) !== undefined ? `'${field}` : input;
+  };
+  return { rows: semicolons.rows.map((row) => row.map(inputOf)), commas };
 }

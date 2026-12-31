@@ -101,7 +101,7 @@ import {
   type Snapshot,
   type Values,
 } from "../shared/sheet";
-import { asInput, asText, inputsOf, parseRows } from "./csv";
+import { asInput, asText, fromCommas, inputsOf, parseRows } from "./csv";
 import { createHistory, type Step } from "./history";
 import { GONE, useRowMoves } from "./rows";
 import { TryPanel, useTrying } from "./try";
@@ -343,6 +343,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   };
   const [name, setName] = useState<string>();
   const [problem, setProblem] = useState<string>();
+  /** How the numbers of the CSV just imported were read. */
+  const [read, setRead] = useState<string>();
   /** Whether row 1 names the columns, so a sort of the whole table leaves it there. */
   const [header, setHeader] = useState(true);
   const [resizing, setResizing] = useState<{ c: number; w: number }>();
@@ -852,7 +854,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (waits()) return setProblem("Your rows are still on their way to the file, so the CSV wasn't imported. Import it again in a moment.");
     if (!commit()) return;
     if (file.size > MAX_FILE_BYTES) return setProblem(`That file is ${(file.size / 1e6).toFixed(1)} MB; a sheet takes a CSV of up to ${MAX_FILE_BYTES / 1e6} MB.`);
-    const rows = inputsOf(await textOf(file));
+    const { rows, commas } = inputsOf(await textOf(file));
     const h = rows.length;
     const w = rows.reduce((max, row) => Math.max(max, row.length), 0);
     if (!h || !w) return setProblem("That file has no rows.");
@@ -871,6 +873,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (problem) return setProblem(problem);
     perform(changes);
     selectRange({ r1: at.r, c1: at.c, r2: at.r + h - 1, c2: at.c + w - 1 });
+    if (commas) setRead(`The numbers in this file were read with a comma as the decimal sign: ${commas.trim()} is ${fromCommas(commas)?.trim()}.`);
   }
 
   /** The used cells as they show, as a CSV file. */
@@ -929,7 +932,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       if (e instanceof PointerEvent) pointer.current = e.pointerType;
       if (e instanceof window.KeyboardEvent && (["Shift", "Alt", "Meta", "Control"].includes(e.key) || (editingRef.current && (e.metaKey || e.ctrlKey)))) return;
       if (e.type === "copy" && editingRef.current) return;
-      if (!(e.target instanceof Element && e.target.closest(".sheet-status"))) setProblem(undefined);
+      if (!(e.target instanceof Element && e.target.closest(".sheet-status"))) (setProblem(undefined), setRead(undefined));
     };
     for (const kind of kinds) addEventListener(kind, next, true);
     return () => {
@@ -1473,6 +1476,10 @@ function Sheet({ worker }: { worker: LiveWorker }) {
           <p role="alert" className="sheet-error">
             {problem}
           </p>
+        </footer>
+      ) : read && !activeError ? (
+        <footer className="sheet-status">
+          <p role="status">{read}</p>
         </footer>
       ) : (
         activeError && (
