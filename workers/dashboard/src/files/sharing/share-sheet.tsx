@@ -9,6 +9,7 @@
 // dialog, so they sit above it and the keyboard reaches them. A file still on this device (nobody signed in, or no
 // host has it yet) has nobody to share it with: its sheet is the same one, with the person alone on it, nothing in it
 // to press, and what to do first, which signed out is Sign in.
+import { otherYear } from "alto-ui/by-day";
 import { initials } from "alto-ui/first-letter";
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Skeleton, SkeletonWait } from "../../components/skeleton-reveal";
@@ -112,7 +113,7 @@ const ACCESS: Record<LinkAccess, string> = {
   viewer: "Anyone with the link can view",
   editor: "Anyone with the link can edit",
 };
-const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", ...otherYear(t) });
 /** "since 5:40" today, "since Nov 26" before. */
 const since = (t: number) =>
   `since ${new Date(t).toDateString() === new Date().toDateString() ? new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : day(t)}`;
