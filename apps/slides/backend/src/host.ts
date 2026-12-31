@@ -28,7 +28,7 @@
 import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type AltoClaims, type FileEvents, type Sql as FileSql } from "@alto-os/sdk/statewire";
 import { readFilter, StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { mayGo, notDone } from "alto-ui/as-seen";
 import { withoutBom } from "../../../shared/bom";
@@ -61,9 +61,10 @@ export type Commands = {
   /**
    * `replacing`: the page's typing overrode others' lines (rebase), so the deck's version is kept (Replacing).
    * From pages before that: a number, changes made since that revision; `true`, the last revision's change only.
-   * `page` and `n`: the page's name and the number of this save (State's `saves`).
+   * `page` and `n`: the page's name and the number of this save (State's `saves`). `after`: the number of its save that has
+   * no answer yet, which `text` was typed on, sent as the page leaves: it goes over that one, if the deck is as that left it.
    */
-  write(text: string, rev?: number, replacing?: Replacing | number | boolean, page?: string, n?: number): { rev: number };
+  write(text: string, rev?: number, replacing?: Replacing | number | boolean, page?: string, n?: number, after?: number): { rev: number };
   /**
    * The version the last replacing save replaced, whole, and that version with the replacing save's text on just the
    * lines it replaced (`won`; on one kept before, the whole deck that save wrote, or none).
@@ -211,13 +212,18 @@ const SlidesHost = resource((file: SlidesFile) => {
     return { rev: saved.rev };
   }
 
+  /** The page's save the deck is as it left it, in this process: enough for one sent right behind it (`after`). */
+  const [newest] = useState((): { page?: string; n?: number; rev?: number } => ({}));
+
   const commands = useStatewireCommands(wholeCommands(file, ctl, {
-    write(text: string, rev?: number, replacing?: Replacing | number | boolean, page?: string, n?: number) {
+    write(text: string, rev?: number, replacing?: Replacing | number | boolean, page?: string, n?: number, after?: number) {
+      if (after !== undefined && newest.page === page && newest.n === after && newest.rev === state.rev) rev = state.rev;
       const saved = save(this, text, rev, typeof replacing === "number" || replacing === true || (typeof replacing === "object" && replacing) ? replacing : undefined);
       if (file.deck.saves.took(page, n)) {
         const saves = file.deck.saves.all();
         for (const gone of Object.keys(state.saves!)) if (!(gone in saves)) delete state.saves![gone];
         state.saves![page!] = saves[page!]!;
+        Object.assign(newest, { page, n, rev: saved.rev });
       }
       return saved;
     },
