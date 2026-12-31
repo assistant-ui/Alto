@@ -805,8 +805,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     // A later plain-text copy can have the same displayed value as a formula.
     const id = crypto.randomUUID();
     e.clipboardData.setData("text/plain", formatRows(rows, "\t"));
-    // One cell goes into a line of words as words, and more than 200 rows or 20 columns as lines: Pages takes no larger table.
-    if (rows.length * rows[0]!.length > 1 && rows.length <= 200 && rows[0]!.length <= 20) e.clipboardData.setData("text/html", asTable(rows));
+    // One cell goes into a line of words as words.
+    if (rows.length * rows[0]!.length > 1) e.clipboardData.setData("text/html", asTable(rows));
     e.clipboardData.setData(COPY_ID, id);
     e.preventDefault();
     copied.current = { id, seen: moves.n, g, cells: block, cut: cut && canEdit };

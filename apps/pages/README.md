@@ -247,7 +247,8 @@ marked. Undo brings the mark back.
 A table pasted from a spreadsheet or web page as HTML is one table block. Empty cells stay empty, and a merged
 cell's words go in its top left cell. A caption is a line above the table. Line breaks and paragraphs in a cell
 start new lines. Pages reads a one-column table or one with a heading, list, picture or another table in a cell as
-page layout. If a table exceeds 200 rows or 20 columns, the whole paste is refused. A cell holds plain words: bold
+page layout. If a table exceeds 200 rows, 20 columns or 20,000 characters (with the JSON it is kept as), all that is
+pasted goes in as its plain text, or is refused where it has none. A cell holds plain words: bold
 and links in it are lost.
 
 After a block that holds no caret (a table, a rule, a picture), the caret is at the start of the words that follow,
