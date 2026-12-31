@@ -8,7 +8,6 @@ import { alto } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
 import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { Icon, IconButton, Pop } from "alto-ui/kit";
-import { keepScroll } from "alto-ui/places";
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { EventBus, PDFFindController, PDFLinkService, PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
@@ -27,6 +26,25 @@ class BundledData {
     const url = BY_NAME.get(filename);
     if (!url) throw new Error(`No ${filename} in the bundle.`);
     return new Uint8Array(await (await fetch(await url())).arrayBuffer());
+  }
+}
+
+/** Where a PDF is read, for its next page in this tab: the page, and the point on it that is at the top left. No pixels, which are another place at another size. */
+type Place = { page: number; left: number; top: number };
+const PLACE = "pdf-place:";
+function placeIn(id: string): Place | undefined {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(PLACE + id) ?? "null") as Partial<Place> | null;
+    return Number.isInteger(kept?.page) && Number.isFinite(kept?.left) && Number.isFinite(kept?.top) ? (kept as Place) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function keepPlace(id: string, place: Place) {
+  try {
+    sessionStorage.setItem(PLACE + id, JSON.stringify(place));
+  } catch {
+    // Storage blocked: it opens at its top.
   }
 }
 
@@ -49,7 +67,6 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
 
   useEffect(() => {
     let here = true;
-    let stopKeeping: (() => void) | undefined;
     const container = scroller.current!;
     const bus = new EventBus();
     const links = new PDFLinkService({ eventBus: bus });
@@ -58,11 +75,13 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
     links.setViewer(viewer);
     shown.current = { viewer, bus, links };
     bus.on("pagesinit", () => {
+      const was = placeIn(reader.original.id);
       viewer.currentScaleValue = "auto";
-      stopKeeping = keepScroll(reader.original.id, container);
+      if (was) viewer.scrollPageIntoView({ pageNumber: was.page, destArray: [null, { name: "XYZ" }, was.left, was.top, null] });
       tell.current.onReady();
     });
     bus.on("pagechanging", (e: { pageNumber: number }) => setPage(e.pageNumber));
+    bus.on("updateviewarea", ({ location }: { location: { pageNumber: number; left: number; top: number } }) => keepPlace(reader.original.id, { page: location.pageNumber, left: location.left, top: location.top }));
     bus.on("scalechanging", (e: { scale: number }) => setScale(e.scale));
     const count = (e: { matchesCount: Found }) => setFound(e.matchesCount);
     bus.on("updatefindmatchescount", count);
@@ -99,7 +118,6 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
     return () => {
       here = false;
       sizes.disconnect();
-      stopKeeping?.();
       viewer.cleanup();
       void task.destroy();
     };
