@@ -369,13 +369,18 @@ export function fromText(text: string, inLines = false): Loose[] {
       continue;
     }
     const row = ROW.exec(line);
-    // On a list item's own line ("1. ```bash") it is read as one of its own set in as far, without the marker.
-    const depth = row && !row[4] && FENCE.test(row[5]!) ? columns(line.slice(0, -row[5]!.length)) : 0;
-    if (depth || FENCE.test(line)) {
-      const fence = fenceAt(depth ? lines.with(i, " ".repeat(depth) + row![5]!) : lines, i);
-      // The item ends at a line less far in that starts a block or comes after a blank one: a fence that closes only there or later isn't its own.
-      const ends = (l: string, k: number) => l.trim() && columns(/^\s*/.exec(l)![0]) < depth && (!lines[i + k]!.trim() || (i + 1 + k < fence!.end && startsBlock(l)));
-      if (fence && !(depth && lines.slice(i + 1, fence.end + 1).some(ends))) {
+    const inItem = !!row && !row[4] && FENCE.test(row[5]!);
+    if (inItem || FENCE.test(line)) {
+      // On a list item's own line ("1. ```bash") it is read as one of its own, set in as far as the item's text, or its first line of code where that is less.
+      const far = (l: string) => columns(/^\s*/.exec(l)![0]);
+      const text = inItem ? columns(line.slice(0, -row[5]!.length)) : 0;
+      const least = lines[i + 1]?.trim() ? Math.min(text, far(lines[i + 1]!)) : text;
+      const fence = fenceAt(inItem ? lines.with(i, " ".repeat(least) + row[5]!) : lines, i);
+      // The item ends at its list's next number, or at a line less far in that starts a block or comes after a blank one. A fence that closes only then isn't its own.
+      const ends = (l: string, k: number) =>
+        (l.trim() && far(l) < least && (!lines[i + k]!.trim() || (i + 1 + k < fence!.end && startsBlock(l)))) ||
+        (row![3] && far(l) < text && Number(ROW.exec(l)?.[3]) === Number(row![3]) + 1);
+      if (fence && !(inItem && lines.slice(i + 1, fence.end + 1).some(ends))) {
         add(fence.block, i);
         i = fence.end;
         continue;
