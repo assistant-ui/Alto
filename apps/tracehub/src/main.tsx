@@ -209,7 +209,7 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
 }
 
 /** A trace's document, built here from its sessions (each read on its own: a request through Alto carries 1 MB). */
-async function traceOf(worker: LiveWorker, owner: string, repo: string, traceId: string): Promise<{ doc: TraceDocument; unread: string[] }> {
+async function traceOf(worker: LiveWorker, owner: string, repo: string, traceId: string): Promise<{ doc: TraceDocument; unread: string[]; why?: string }> {
   const { names } = await read<{ names: string[] }>(worker, `/repos/${owner}/${repo}/traces/${traceId}`);
   // No rows at all: never uploaded, or its owner deleted it. A retraction keeps tombstones, so it has names.
   if (!names.length) throw new Error("This trace isn't here. It may have been deleted.");
@@ -225,7 +225,7 @@ async function traceOf(worker: LiveWorker, owner: string, repo: string, traceId:
   const failed = reads.find((r) => r.status === "rejected");
   if (failed && !sessions.length) throw failed.reason;
   const latest = sessions.map((s) => ("retractedAt" in s ? (s.retractedAt as string) : s.uploadedAt)).sort().at(-1) ?? new Date().toISOString();
-  return { doc: traceDocument({ owner, repo }, traceId, sessions, new Date(latest)), unread: names.filter((_, i) => reads[i]!.status === "rejected") };
+  return { doc: traceDocument({ owner, repo }, traceId, sessions, new Date(latest)), unread: names.filter((_, i) => reads[i]!.status === "rejected"), why: failed && errorText(failed.reason) };
 }
 
 /** A session's transcript, made and drawn here so that a Boundary round it has both. */
@@ -253,7 +253,7 @@ function SessionView({ session, people }: { session: TraceSession; people: Perso
 }
 
 function Trace({ worker, host, owner, repo, trace }: { worker: LiveWorker; host: HostSummary; owner: string; repo: string; trace: string }) {
-  const [found, setFound] = useState<{ doc: TraceDocument; unread: string[] }>();
+  const [found, setFound] = useState<{ doc: TraceDocument; unread: string[]; why?: string }>();
   const [problem, setProblem] = useState<string>();
   const [tries, setTries] = useState(0);
   useEffect(() => {
@@ -282,7 +282,7 @@ function Trace({ worker, host, owner, repo, trace }: { worker: LiveWorker; host:
         <div className="pb-8">
           <Notice tone="problem" title={found.unread.length > 1 ? `${found.unread.length} sessions couldn't be read` : "A session couldn't be read"} action={{ label: "Try again", run: () => setTries(tries + 1) }}>
             {found.unread.join(", ")}
-            {problem && <p>{problem}</p>}
+            <p>{problem ?? found.why}</p>
           </Notice>
         </div>
       )}
