@@ -7,7 +7,6 @@ import { CLAUDE, GPT, modelNow } from "./models";
 import { change, kept } from "../storage/kept";
 import { KEPT } from "../storage/kept-names";
 import { ownKept } from "../storage/own-kept";
-import { signIn } from "../storage/sign-in";
 import { markOf } from "../storage/as-seen";
 
 /**
@@ -63,61 +62,41 @@ const KEY = "ask-alto";
 /** What is kept. `approvals`: each person's `permission`, by their mark (chooser). The one without a name, and `asks` from before it, count only where they ask, for everybody, until somebody chooses. */
 type Look = Partial<AssistantLook> & { approvals?: Record<string, AssistantLook["permission"]>; asks?: boolean };
 // Whose page it is may change while it is open, or be known only later: what is approved goes with it.
-const own = ownKept({
-  left: () => over(),
-  known() {
-    const chosen = early;
-    over();
-    if (chosen) setAssistantLook({ permission: chosen });
-  },
-});
-/** A choice made while waiting belongs to whoever signs in, or just this page if nobody does. */
-let early: AssistantLook["permission"] | undefined;
+const own = ownKept({ left: () => again(), known: () => again(), asked: () => again() });
 /** Who is signed in, as a mark; null for nobody, undefined until it is known. */
-function chooser(): string | null | undefined {
-  const who = own.who();
-  if (signIn.pending || who === undefined) return undefined;
-  return who === "nobody" ? null : markOf(who);
-}
-function lookKept(guest?: AssistantLook["permission"]): AssistantLook {
+const chooser = (who = own.who()): string | null | undefined => (who === undefined ? undefined : who === "nobody" ? null : markOf(who));
+/** Whether it can be chosen how changes are approved: it is known whose choice that would be. */
+export const mayApprove = (): boolean => chooser() !== undefined;
+function lookKept(): AssistantLook {
   const { asks, approvals, permission = asks ? "ask" : "safe", ...was } = kept<Look>(KEY) ?? {};
   const mark = chooser();
   // A word this build doesn't know asks.
   const known = (word: unknown) => PERMISSIONS.find((p) => p.value === word)?.value ?? "ask";
   // Not known yet, they may be anybody who chose here.
   const strict = known(permission) === "ask" || (mark === undefined && Object.values(approvals ?? {}).some((word) => known(word) === "ask"));
-  const chosen = mark === null ? guest : mark && approvals?.[mark];
   return {
     ...was,
     model: MODELS.find((m) => m.id === modelNow(was.model ?? ""))?.id ?? "claude-sonnet-5-6",
     // A word this build doesn't know: it thinks as long as it does by itself.
     thinking: THINKING.find((t) => t.value === was.thinking)?.value,
-    permission: strict ? "ask" : known(chosen ?? "safe"),
+    permission: strict ? "ask" : known((mark && approvals?.[mark]) ?? "safe"),
   };
 }
 let look = lookKept();
 const hear = new Set<() => void>();
 // Set in another window, it holds here too, for the next change of an answer that is under way. Where the card is stays each window's.
-function again(guest?: AssistantLook["permission"]) {
-  const { model, thinking, permission } = lookKept(guest);
+function again() {
+  const { model, thinking, permission } = lookKept();
   look = { ...look, model, thinking, permission };
   for (const fn of [...hear]) fn();
 }
-const over = () => ((early = undefined), again());
 addEventListener("storage", (e: StorageEvent) => void (e.key === KEPT + KEY && e.newValue !== null && again()));
-signIn.started = over;
-signIn.stillNobody = () => {
-  // The choice was already written. Writing it again could replace a later choice from another window.
-  const chosen = early;
-  early = undefined;
-  again(chosen);
-};
 
 export const assistantLook = (): AssistantLook => look;
 export function setAssistantLook(to: Partial<AssistantLook>) {
+  if (to.permission && !mayApprove()) return;
   look = { ...look, ...to };
   // Only what was set here: another window may have set the rest since.
-  if (to.permission && chooser() === undefined) early = to.permission;
   const mark = to.permission && chooser();
   change<Look>(KEY, (was) => ({ ...was, ...to, ...(mark && { permission: undefined, asks: undefined, approvals: { ...was?.approvals, [mark]: to.permission! } }) }));
   for (const fn of [...hear]) fn();
