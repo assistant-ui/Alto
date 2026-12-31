@@ -21,8 +21,14 @@ const allOf = (page: string, layer: Layer) => markOf([page, stable(layer)]);
 /** Whether a layer was read as it is now, with its place and all that is in it, which go with it. */
 const mayRemove = (page: string, layer: Layer, named: string[] | undefined, now: string[], all: unknown) =>
   named?.join(".") === now.join(".") && (!layer.children.length || all === allOf(page, layer));
-/** Refuses removals beside anything else: what the same call puts into a layer would go with it, and nobody was asked about that. */
-const removals = (actions: Action[]) => {
+/** Refuses what no design can take: too many actions, a name an action doesn't have, and removals beside anything else: what the same call puts into a layer would go with it, and nobody was asked about that. */
+const check = (actions: Action[]) => {
+  if (!Array.isArray(actions) || !actions.length || actions.length > 100) throw new Error("Send 1 to 100 actions.");
+  for (const [i, action] of actions.entries()) {
+    const takes = TAKES[action?.type];
+    const unknown = takes && Object.keys(action).find((name) => !takes.includes(name));
+    if (unknown) throw new Error(`unknown argument "actions[${i}].${unknown}" (${action.type} takes ${takes.join(", ")}); nothing was done`);
+  }
   const count = actions.filter((action) => action?.type === "remove").length;
   if (count && count < actions.length) throw new Error("Nothing was done. Send what you remove in a call of its own.");
 };
@@ -102,14 +108,17 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (u
       }
       // As act does it. What fails here (locked, a component in use, one inside another) fails there, on the same design.
       try {
-        removals(actions);
-        apply(doc, gone.map(({ id }) => ({ type: "remove", id })));
+        check(actions);
+        gone.reduce((next, { id }) => apply(next, [{ type: "remove", id }]), doc);
       } catch {
         return undefined;
       }
-      const inside = layers(gone).length - gone.length;
+      const all = layers(gone);
+      const inside = all.length - gone.length;
+      // What goes without a word of it below.
+      const seen = [[all.filter((n) => n.src || n.fill).length, "picture"], [all.filter((n) => n.vector).length, "drawing"]].flatMap(([n, what]) => (n ? n + " " + what + (n === 1 ? "" : "s") : []));
       return {
-        title: "Delete " + gone.length + (gone.length === 1 ? " layer" : " layers") + (inside ? " and the " + inside + " inside" : ""),
+        title: "Delete " + gone.length + (gone.length === 1 ? " layer" : " layers") + (inside ? " and the " + inside + " inside" : "") + (seen.length ? ", with " + seen.join(" and ") : ""),
         lines: gone.flatMap((node) => [node.name, ...layers([node]).flatMap((n) => hasText(doc, n) && shownText(doc, n) || [])].map((was) => ({ was }))),
         loses: true,
       };
@@ -133,11 +142,10 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (u
       act: async ({ page: of, actions, revs: sent }: { page: string; actions: Action[]; revs?: unknown }) => {
         const write = desk().write;
         if (!write) throw new Error("Only editors can change the design.");
-        if (!Array.isArray(actions) || !actions.length || actions.length > 100) throw new Error("Send 1 to 100 actions.");
         const { page, doc, revision } = latest();
         // What only adds has no rev to tell by, and a copied page has the same ids.
         if (of !== page) throw new Error("Nothing was done: another page is open now than the one you read. Ask the person to go back to that one, or read this one with read_design if they mean it.");
-        removals(actions);
+        check(actions);
         const named = revsOf(sent);
         const there = new Map(revsIn(page, doc.boards));
         /** The halves of revs it has as they are now: those it named rightly, and those its actions make. */
@@ -166,10 +174,7 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (u
         if (unread.size) throw new Error(notDone(...unread.values()));
         let next = doc;
         const ops: Op[] = [];
-        for (const [i, action] of actions.entries()) {
-          const takes = TAKES[action.type];
-          const unknown = takes && Object.keys(action).find((name) => !takes.includes(name));
-          if (unknown) throw new Error(`unknown argument "actions[${i}].${unknown}" (${action.type} takes ${takes.join(", ")}); nothing was done`);
+        for (const action of actions) {
           if (action.type === "set" && action.fields?.locked === false) throw new Error("Only the person unlocks a layer. Nothing was done.");
           let edits: Op[];
           const { nodes, fonts, tokens } = (action.type === "artboard" || action.type === "append") && action.jsx ? parseSource(action.jsx, next) : { nodes: [], tokens: {}, fonts: [] };
