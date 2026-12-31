@@ -124,9 +124,12 @@ function allFailed(failed: Failure[], discovery?: unknown) {
   const refusal = failed.find(({ error }) => needsAction(error));
   if (refusal) return refusal.error;
   if (needsAction(discovery)) return discovery;
-  const first = failed[0]!.error;
-  if (failed.length === 1) return first;
-  const message = failures(failed);
+  return failed.length === 1 ? failed[0]!.error : combinedFailure(failed);
+}
+
+/** Missing places add context to the message. Only the places that failed decide which refusal to show. */
+export function combinedFailure(failed: Failure[], message = failures(failed)) {
+  const first = failed[0]?.error;
   const allRefused = failed.every(
     ({ error }) => error instanceof Refused && refusedByCaller(error),
   );

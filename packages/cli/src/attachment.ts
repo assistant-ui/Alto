@@ -4,9 +4,9 @@
  * fetches them). `--board <PREFIX>` asks that board alone, `--board TRIAGE` the workspace alone; without it, the
  * workspace first (a session file is found in one request), then the boards attached here, then the others it links.
  */
-import { Refused, type BoardClient } from "./client.ts";
+import { Refused, refusedByCaller, type BoardClient } from "./client.ts";
 import { identityOf } from "./identity.ts";
-import { failures, findPlace, placeName, type Linked } from "./places.ts";
+import { combinedFailure, failures, findPlace, placeName, type Linked } from "./places.ts";
 import { TRIAGE_LANE, triageClient } from "./triage.ts";
 
 export type AttachmentFile = Awaited<ReturnType<BoardClient["attachment"]>>;
@@ -15,8 +15,11 @@ export type FilePlace = { prefix: string; client: Pick<BoardClient, "attachment"
 
 /** No such file there. */
 const notFound = (error: unknown) => error instanceof Refused && error.status === 404 && error.code === "not_found";
-/** It can't be there: no such file, or a board that keeps no files. */
-const absent = (error: unknown) => notFound(error) || (error instanceof Refused && error.code === "capability_off");
+/** Only a final, coded reply confirms that the file is missing or the board keeps no files. */
+const absent = (error: unknown) =>
+  error instanceof Refused &&
+  refusedByCaller(error) &&
+  (notFound(error) || error.code === "capability_off");
 
 /**
  * The file from the first place that has it. Named alone (--board), it says that place has none, and any other refusal
@@ -32,5 +35,6 @@ export async function findAttachment(id: string, wanted: string | undefined, lin
     const head = looked.length === 1 ? `${where.charAt(0).toUpperCase()}${where.slice(1)} has no file with the id ${id}.` : `No file with the id ${id} in ${where}.`;
     throw new Refused({ code: "no_file", status: 404, message: head });
   }
-  throw new Error(`No file with the id ${id} in ${where}; ${failures(r.failed)}. Try again, or name the place with --board <PREFIX> (TRIAGE: your workspace).`);
+  const message = `No file with the id ${id} in ${where}; ${failures(r.failed)}. Try again, or name the place with --board <PREFIX> (TRIAGE: your workspace).`;
+  throw combinedFailure(r.failed, message);
 }
