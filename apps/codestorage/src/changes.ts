@@ -330,24 +330,22 @@ export async function undo(p: string) {
   await render();
 }
 
-/** What Discard drops: the changes, and what is typed in those files and not done. An edit in any other file stays. */
-const dropped = () => ({ files: [...changes.keys()], typed: listOf(own.kept<KeptEdits>(editKey())).filter((k) => k.branch === branch && changes.has(k.path)) });
-
-function discard() {
-  edits++;
-  const { typed } = dropped();
-  changeEdits((all) => all.filter((k) => !typed.some((d) => isOf(d.branch, d.path)(k))));
-  changes = new Map();
-  message = "";
-  setEditing(false);
-  draftSoon();
-  void render();
-}
-
 export function askDiscard() {
-  const { files, typed } = dropped();
+  // As the question says it: what another window or device stages or types while it is open stays.
+  const files = new Map(changes);
+  const said = message;
+  const typed = listOf(own.kept<KeptEdits>(editKey())).filter((k) => k.branch === branch && files.has(k.path));
+  const discard = () => {
+    edits++;
+    changeEdits((all) => all.filter((k) => !typed.some((d) => isOf(d.branch, d.path)(k) && d.text === k.text)));
+    changes = new Map([...changes].filter(([p, data]) => !files.has(p) || !same(files.get(p), data)));
+    if (message === said) message = "";
+    setEditing(false);
+    draftSoon();
+    void render();
+  };
   const also = typed.length ? `, and what you typed in ${named([...new Set(typed.map((k) => k.path))])} and didn't finish` : "";
-  void confirm({ title: `Discard ${plural(files.length, "change")}?`, text: `Your changes and commit message are dropped${also}. This can't be undone.`, action: "Discard" }).then((yes) => yes && discard());
+  void confirm({ title: `Discard ${plural(files.size, "change")}?`, text: `Your changes and commit message are dropped${also}. This can't be undone.`, action: "Discard" }).then((yes) => yes && discard());
 }
 
 /** Who commits: the person's alone, as the next one would commit in their name. */
