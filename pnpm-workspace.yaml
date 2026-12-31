@@ -21,9 +21,9 @@ allowBuilds:
 # minimumReleaseAgeExclude as name@version.
 minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
-  # statewire 0.38.8 (Dec 30 UTC), assistant-ui's own: a page far behind keeps saving what it does, which statewireFile
-  # leaves to it. Can go after Jan 2.
-  - "statewire@0.38.8"
+  # statewire 0.38.11 (Dec 31 UTC), assistant-ui's own: an agent's first wait_for_events misses nothing, and its own
+  # changes are left out or marked. Can go after Jan 3.
+  - "statewire@0.38.11"
   # @statewire/query 0.0.4 (Dec 29 UTC), assistant-ui's own: Chat reads an agent's conversation with it. Can go after Jan 1.
   - "@statewire/query@0.0.4"
   # toolport 0.4.7 (Dec 30 UTC), assistant-ui's own: refuses arguments a tool's schema rules out. Statewire needs it.

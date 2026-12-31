@@ -123,6 +123,7 @@ function App() {
     failed,
     place,
     query: query.trim(),
+    typed: query,
     entries,
     namesakes: nav.sameNames,
     total: nav.all.length,

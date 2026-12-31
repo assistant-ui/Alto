@@ -150,7 +150,18 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   its file is; the bytes are the page's own (`backend/src/media.ts`), at most
   100 MB each, uploaded and kept in parts of 1 MB. One no block shows any more is
   deleted after a week, so Undo brings it back until then. Duplicate copies them,
-  and says which it couldn't; a block pasted into another page has no bytes there, and says so.
+  and says which it couldn't. A block copied or cut and pasted into another page
+  brings its file along: it is read from the first page as the person, uploaded to
+  this one under an id of its own, and the block says how that goes, or why it
+  didn't. Any site can write a clipboard, so the page a file is read from is only
+  ever taken from a note on this device, the person's own (`alto-ui/own-kept`), of
+  which page and which files were copied; the copy has that note's id. Only a
+  paste, and Try again on its block, read the first page: the files in that note,
+  for an hour, while the person may edit this page. They come three at a time,
+  each once per paste however many blocks show it, and none while no block does.
+  Duplicate takes a file that was brought so once it is in this page's own.
+  Without a note the block comes alone, and Pages says that the file stays in the
+  other page.
 - **Comments** are beside the page, not in it (`src/comments.tsx`): about some
   words, which stay marked, or a whole block, in threads with replies and
   reactions. A comment's words may run over a line break and over several blocks.
@@ -214,7 +225,7 @@ Agents reach a file through its MCP server, at the file's address + `/mcp`
 (`backend/src/host.ts`, `shared/tools.ts`): `read` answers the page and
 its comments, `edit` changes it by block id, `comment` adds a comment or an
 answer, and `resolve_comment` settles a thread. `changed` is raised when the
-page or its comments change, once a second at most.
+page or its comments change, once a second at most while people type.
 
 Run it with `pnpm app:stub pages`. Release: `pnpm app publish pages` has Mint
 sign the next build and uploads it to the App Store.

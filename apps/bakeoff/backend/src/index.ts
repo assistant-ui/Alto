@@ -29,8 +29,12 @@ export class Bakeoff extends DurableObject<Env> {
     const { kv } = this.ctx.storage;
     const [was, file] = [kv.get<string>("file"), this.env.alto?.instance.name];
     if (!file || was === file) return;
-    if (was) this.#runs.leave();
-    kv.put("file", file);
+    try {
+      if (was) this.#runs.leave();
+      kv.put("file", file);
+    } catch {
+      // The storage is full. The file opens all the same, for runs to be removed; a later start does this.
+    }
   }
 
   #serve(request: Request): Promise<Response> {

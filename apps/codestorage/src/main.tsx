@@ -34,12 +34,12 @@ import { head } from "./committed";
 import { Header, Notice, Someones } from "./header";
 import { UploadAsk } from "./import-export";
 import { forgetEdits, onlyHere } from "./kept-edits";
-import { go, openPath, setScroller, showAgain, switchBranch } from "./navigation";
+import { go, inCode, openPath, setScroller, showAgain, switchBranch } from "./navigation";
 import { Broken, render } from "./render";
 import { nameFile } from "./repo-name";
 import { id, local, openRepository, repo, server } from "./repository";
 import { fail, say } from "./say";
-import { branch, creating, editing, isFile, meta, path, setCreating, setEditing, setIsFile, setMeta, setPath, setView, shown, started, subscribe, view } from "./state";
+import { branch, creating, editing, isFile, meta, path, setCreating, setMeta, shown, started, subscribe, view } from "./state";
 import { LINK, NOTE } from "./ui";
 
 function Forge() {
@@ -85,7 +85,7 @@ function NoRoom({ on, path: p, dir }: NonNullable<ReturnType<typeof onlyHere>>) 
   const open = async () => {
     if (branch !== on) await switchBranch(on);
     if (dir === undefined) openPath(p, true);
-    else await go(() => (setView("code"), setPath(dir), setIsFile(false), setCreating(dir), setEditing(false)));
+    else await go(() => (inCode(dir), setCreating(dir)));
   };
   return (
     <p className="border-t px-gutter py-2.5 text-center">

@@ -14,7 +14,7 @@ import { filterOn, NewItems, ShowItems } from "./view-menus";
 
 /** The field, always open: `/` goes to it (App). */
 function Search({ box }: { box: RefObject<HTMLInputElement | null> }) {
-  const { query, find, focusSoon } = useBrowse();
+  const { typed: query, find, focusSoon } = useBrowse();
   return (
     <div className="pill search">
       <Icon name={Search01Icon} />

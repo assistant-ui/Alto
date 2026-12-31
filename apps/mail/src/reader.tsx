@@ -204,12 +204,12 @@ function useMessage(worker: LiveWorker, id: string | undefined) {
     if (!id) return;
     let live = true;
     setProblem(undefined);
-    void keptGet<{ message: MailMessage; at: number }>(worker.id, `message:${id}`).then((k) => live && k && setShown((s) => (s?.id === id ? s : { id, ...k })));
+    void keptGet<{ message: MailMessage }>(worker.id, `message:${id}`).then((k) => live && k && setShown((s) => (s?.id === id ? s : { id, ...k })));
     callDirect<Kept<{ message: MailMessage; late?: Late }>>(worker, "message", id)
       .then((r) => {
         if (!live) return;
         setShown({ id, message: r.message, ...(r.late && { late: r.late }) });
-        void keptPut(worker.id, `message:${id}`, { message: r.message, at: r.at });
+        void keptPut(worker.id, `message:${id}`, { message: r.message });
       })
       .catch((e) => live && setProblem(errorText(e)));
     return () => {

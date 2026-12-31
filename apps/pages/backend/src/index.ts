@@ -19,7 +19,7 @@ import { Media, type Blobs } from "./media";
 
 type Env = { alto?: { blobs?: Blobs; caller(): { roles: string[] } | undefined } };
 
-/** The least time between two `changed` events: the browser edits as a person types. */
+/** The least time between two `changed` events of the page's: the browser edits as a person types. */
 const CHANGED_MS = 1000;
 
 export class Pages extends DurableObject<Env> {
@@ -32,7 +32,7 @@ export class Pages extends DurableObject<Env> {
   #told = 0;
   #later: ReturnType<typeof setTimeout> | undefined;
 
-  /** `changed`, at once after a quiet second (the session that made the edit doesn't hear it), else once the second is up. */
+  /** `changed`: an agent's edit at once, told apart as its own; the page's at once after a quiet second, else once the second is up. */
   #changed(page: Page, by: StatewireHost.Caller): void {
     this.#media.back();
     const tell = (from?: StatewireHost.Caller) => {
@@ -40,7 +40,7 @@ export class Pages extends DurableObject<Env> {
       this.#events.emit("changed", { title: page.title, blocks: page.order.length }, from);
     };
     const wait = this.#told + CHANGED_MS - Date.now();
-    if (wait <= 0) tell(by);
+    if (by.connection?.endpoint === "mcp" || wait <= 0) tell(by);
     else
       this.#later ??= setTimeout(() => {
         this.#later = undefined;

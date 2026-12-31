@@ -27,6 +27,7 @@ import { canWrite, statewireFile, type AltoClaims, type FileEvents, type Sql as 
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { Here, type OpenIn } from "alto-ui/here-host";
 import { useEffect, useState } from "react";
+import type { Atomic } from "../../../shared/statewire-app";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import {
   applyChanges,
@@ -207,6 +208,7 @@ interface SheetsFile {
   sheet: Store;
   /** The file's events (@alto-os/sdk/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
+  atomic: Atomic;
 }
 
 const reject = (message: string, code: string): never => {
@@ -307,9 +309,9 @@ const SheetsHost = resource((file: SheetsFile) => {
 
   /**
    * Every change to the sheet goes through here, as `ctx`'s caller: the plan sheet.ts made of a command (refused
-   * there, or whole), its cells kept a cell at a time, shown and announced, and its row move, if it has one, counted
-   * with them. Nothing is awaited between the plan and here, so the cells and the count change together, and rows
-   * never move any other way.
+   * there, or whole), its cells and its row move, if it has one, kept in one write, and only then shown and announced:
+   * one refused for want of room leaves the sheet as it was, never with half its rows moved. Nothing is awaited
+   * between the plan and here, so the cells and the count change together, and rows never move any other way.
    */
   function commit(ctx: StatewireHost.Ctx, plan: Plan): number {
     const { changes, move } = plan;
@@ -319,20 +321,22 @@ const SheetsHost = resource((file: SheetsFile) => {
       const cell = state.cells[key];
       return cell?.input !== merged(cell, changes[key]!)?.input;
     }))) kept.reading = undefined;
+    const was: Cells = {};
+    for (const key of keysChanged) if (state.cells[key]) was[key] = state.cells[key];
+    const done = applyChanges(was, changes);
+    file.atomic(() => {
+      for (const [key, cell] of Object.entries(done)) file.sheet.put(key, cell);
+      if (move) file.sheet.noteMove(state.moves.n + 1, move);
+    });
     // A change of many cells goes to the pages as one new sheet, not cell by cell: a page applies each cell's change
     // with a pass over all the cells it has, so thousands of them at once held every open page for seconds.
-    let done: Record<string, Cell | null>;
     const count = keysChanged.length;
     if (count * (Object.keys(state.cells).length + count) > WHOLE_SHEET) {
       const next = { ...state.cells };
-      done = applyChanges(next, changes);
+      applyChanges(next, changes);
       state.cells = next;
-    } else done = applyChanges(state.cells, changes);
-    for (const [key, cell] of Object.entries(done)) file.sheet.put(key, cell);
-    if (move) {
-      noteMove(state.moves, move);
-      file.sheet.noteMove(state.moves.n, move);
-    }
+    } else applyChanges(state.cells, changes);
+    if (move) noteMove(state.moves, move);
     const keys = Object.keys(done);
     if (keys.length) file.events.emit("changed", { range: rangeText(bounds(keys)!), count: keys.length }, ctx.caller);
     return keys.length;

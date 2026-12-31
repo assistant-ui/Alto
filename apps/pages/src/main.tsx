@@ -1731,6 +1731,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
         void pageFiles.send(media.id);
         return mediaText({ ...media, ...sidesIn(bytes) });
       },
+      onCopyFiles: (texts) => pageFiles.note(texts),
+      onPasteFiles: (texts, note) => pageFiles.bring(texts, note, (e) => latest.current.problem(e)),
       onProblem: (e) => latest.current.problem(e),
       onSelect: redraw,
       onKey(e) {
@@ -1879,7 +1881,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     if (grip?.id !== el.dataset.id || grip.top !== top) setGrip({ id: el.dataset.id, top, left: page.left - 30 });
   }
 
-  /** The grip dragged: the block follows as a line where it would land, and lands there when it is let go. */
+  /** The grip dragged: the block follows as a line where it would land, and lands there when it is let go. A drag the browser takes away moves nothing. */
   function drag(e: ReactPointerEvent<HTMLElement>, id: string) {
     if (e.button) return;
     const from = e.clientY;
@@ -1898,12 +1900,14 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       to = { id, after: (next < 0 ? all.at(-1) : all[next - 1])?.id ?? null, top: before ? before.top - 1 : page.bottom + 1, left: page.left, width: page.width };
       setDrop(to);
     };
-    const end = () => {
+    const end = (up: PointerEvent) => {
       handle.removeEventListener("pointermove", move);
       if (!to) return;
-      // The press that ends a drag isn't one on the grip's menu.
-      handle.addEventListener("click", (c) => (c.preventDefault(), c.stopPropagation()), { capture: true, once: true });
-      held.current!.move(to.id, to.after);
+      if (up.type === "pointerup") {
+        // The press that ends a drag isn't one on the grip's menu.
+        handle.addEventListener("click", (c) => (c.preventDefault(), c.stopPropagation()), { capture: true, once: true });
+        held.current!.move(to.id, to.after);
+      }
       setDrop(undefined);
       setGrip(undefined);
     };
@@ -2855,10 +2859,13 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   /** Everyone else's place in the page: each other page it is open in, this person's own other windows too. */
   const cursors: Cursor[] = peers.filter((p) => p.id !== tab && p.where).map((p) => ({ id: p.id, name: byId.get(p.user)?.name, image: byId.get(p.user)?.image, color: p.color, where: p.where }));
   const canEdit = useCanWrite(worker);
+  useLayoutEffect(() => void (files.canEdit = canEdit), [files, canEdit]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const editor = useRef<Editor>(undefined);
   const page = useRef(state);
   page.current = state;
+  files.shows = (id) => Object.values(page.current?.blocks ?? {}).some((b) => b.kind === "media" && b.text.includes(id));
+  useLayoutEffect(() => files.next(), [files, state?.blocks]);
   // Every edit goes to the file as it is made: the page restarts once none is on its way.
   const [sending] = useState(() => new Sending());
   /** Its files that this person took away last, not brought back since. */

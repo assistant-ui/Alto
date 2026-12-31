@@ -6,7 +6,7 @@
 //   Tools   below: each says itself what it does and takes
 //   Events  changed   the document changed, on the page or by an agent
 //
-// The page sends an edit per keystroke, so `changed` is raised once a second at most. Its events live in the
+// The page sends an edit per keystroke, so `changed` is raised for those once a second at most. Its events live in the
 // file's SQLite too (@alto-os/sdk/statewire's fileEvents), so a cursor resumes after the LiveWorker restarts or upgrades. Hooks
 // come from "react", which this package's build and `pnpm app:stub` read as tap's
 // react-shim, so a hook inside the resource below runs as tap's.
@@ -99,7 +99,7 @@ const FIELDS = {
 const DocsHost = resource((file: DocsFile) => {
   const [state] = useStatewireState<State>(() => file.doc.read());
   const changed = useMcpEvent({
-    description: "The document changed, on the page or by an agent. Once a second at most: read it again.",
+    description: "The document changed, on the page or by an agent. Read it again.",
     payload: { type: "object", properties: { title: { type: "string" }, blocks: { type: "integer", description: "How many blocks it has now." } }, required: ["title", "blocks"] },
   });
   const { emit } = changed;

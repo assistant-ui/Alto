@@ -14,7 +14,7 @@ import type { StatewireHost } from "statewire/host";
 import type { Doc } from "../../shared/doc";
 import { docsHost, Store } from "./host";
 
-/** The least time between two `changed` events: the page edits as a person types. */
+/** The least time between two `changed` events of the page's: the page edits as a person types. */
 const CHANGED_MS = 1000;
 
 export class Docs extends DurableObject {
@@ -25,14 +25,14 @@ export class Docs extends DurableObject {
   #told = 0;
   #later: ReturnType<typeof setTimeout> | undefined;
 
-  /** `changed`, at once after a quiet second (the session that made the edit doesn't hear it), else once the second is up. */
+  /** `changed`: an agent's edit at once, told apart as its own; the page's at once after a quiet second, else once the second is up. */
   #changed(doc: Doc, by: StatewireHost.Caller): void {
     const tell = (from?: StatewireHost.Caller) => {
       this.#told = Date.now();
       this.#events.emit("changed", { title: doc.title, blocks: doc.order.length }, from);
     };
     const wait = this.#told + CHANGED_MS - Date.now();
-    if (wait <= 0) tell(by);
+    if (by.connection?.endpoint === "mcp" || wait <= 0) tell(by);
     else
       this.#later ??= setTimeout(() => {
         this.#later = undefined;

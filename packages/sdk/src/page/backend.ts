@@ -7,6 +7,7 @@ import { ask } from "./shell-ask.ts";
 import { type Hello, getHello } from "./hello.ts";
 import { directBackend, shellIsHome } from "./backend-direct.ts";
 import { liveWorkerPathOf, explain } from "./sheets.ts";
+import { onAbort } from "./on-abort.ts";
 
 /** Request bodies through the handle, like the cloud's own cap. */
 export const MAX_BODY = 1024 * 1024;
@@ -23,11 +24,19 @@ interface Pending {
   head?: (res: Response) => void;
   fail?: (e: Error) => void;
   stream?: ReadableStreamDefaultController<Uint8Array>;
+  /** Stops listening for the caller's abort. */
+  over?: () => void;
 }
 
 let port: Promise<MessagePort> | undefined;
 let nextId = 0;
 const pending = new Map<number, Pending>();
+
+/** The call has ended: nothing waits for it any more. */
+function end(id: number) {
+  pending.get(id)?.over?.();
+  pending.delete(id);
+}
 
 function onWire(e: MessageEvent) {
   const m = e.data as Wire;
@@ -38,7 +47,7 @@ function onWire(e: MessageEvent) {
       const stream = new ReadableStream<Uint8Array>({
         start: (c) => void (p.stream = c),
         cancel: () => {
-          pending.delete(m.id);
+          end(m.id);
           void port?.then((pt) => pt.postMessage({ op: "abort", id: m.id }));
         },
       });
@@ -50,7 +59,7 @@ function onWire(e: MessageEvent) {
       p.stream?.enqueue(m.data);
       break;
     case "end":
-      pending.delete(m.id);
+      end(m.id);
       try {
         p.stream?.close();
       } catch {
@@ -58,7 +67,7 @@ function onWire(e: MessageEvent) {
       }
       break;
     case "error": {
-      pending.delete(m.id);
+      end(m.id);
       const err = new CloudError(m.code, m.message);
       if (p.fail) p.fail(err);
       else p.stream?.error(err);
@@ -80,7 +89,7 @@ function bridge(): Promise<MessagePort> {
       channel.port1.close();
       const err = e instanceof CloudError ? e : new CloudError("unavailable", e instanceof Error ? e.message : String(e));
       for (const [id, p] of [...pending]) {
-        pending.delete(id);
+        end(id);
         if (p.fail) p.fail(err);
         else p.stream?.error(err);
       }
@@ -116,15 +125,16 @@ export async function bodyBytes(
   if (body === null || body === undefined) return {};
   const encoded = new Response(body);
   const read = encoded.arrayBuffer();
+  let over = () => {};
   const bytes = signal
     ? await Promise.race([
         read,
         new Promise<never>((_, reject) => {
           const stop = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
           if (signal.aborted) stop();
-          else signal.addEventListener("abort", stop, { once: true });
+          else over = onAbort(signal, stop);
         }),
-      ])
+      ]).finally(() => over())
     : await read;
   if (bytes.byteLength > MAX_BODY) throw new CloudError("too-big", "Request bodies are capped at 1 MB.", 413);
   return { bytes, type: encoded.headers.get("content-type") };
@@ -171,25 +181,21 @@ export async function portCall(path: string, method: string, headers: Headers, b
   signal?.throwIfAborted();
   const id = ++nextId;
   return new Promise<Response>((resolve, reject) => {
-    pending.set(id, { head: resolve, fail: reject });
-    signal?.addEventListener(
-      "abort",
-      () => {
-        const p = pending.get(id);
-        pending.delete(id);
-        pt.postMessage({ op: "abort", id });
-        const reason = signal.reason ?? new DOMException("Aborted", "AbortError");
-        if (p?.fail) p.fail(reason);
-        else {
-          try {
-            p?.stream?.error(reason);
-          } catch {
-            /* already closed */
-          }
+    const over = onAbort(signal, () => {
+      const p = pending.get(id);
+      pending.delete(id);
+      pt.postMessage({ op: "abort", id });
+      const reason = signal!.reason ?? new DOMException("Aborted", "AbortError");
+      if (p?.fail) p.fail(reason);
+      else {
+        try {
+          p?.stream?.error(reason);
+        } catch {
+          /* already closed */
         }
-      },
-      { once: true },
-    );
+      }
+    });
+    pending.set(id, { head: resolve, fail: reject, over });
     pt.postMessage({ op: "fetch", id, method, path, headers: [...headers], body }, body ? [body] : []);
   });
 }

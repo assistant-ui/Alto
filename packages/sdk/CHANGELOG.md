@@ -11,8 +11,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - Experimental. `alto.onData(fn)` gives the app the JSON the page embedding it supplies, now and each time it changes.
 - `fileEvents` clears out old events once in a hundred, not at every event: a command that raises many takes about half as
   many SQLite statements. A file now keeps up to about 1,100 of each event instead of 1,000.
-- `statewireFile` leaves it to Statewire to let a page go that is far behind: update `statewire` to 0.38.8 together with
+- `statewireFile` leaves it to Statewire to let a page go that is far behind: update `statewire` to 0.38.11 together with
   the SDK. Such a page now hears what became of up to 4,096 changes it made meanwhile, not only of the newest 256.
+- With that Statewire, an agent's first `wait_for_events` returns at once with a cursor to wait from, so nothing between its
+  read and its first wait is missed. Its own changes are left out, or marked `maybeYours` where its client keeps no session.
 - `alto.github.permission` and `env.alto.github.permission` throw when GitHub's rate limit was reached. Before, a limit
   that GitHub answered with a 403 came back as `null`, as if the person had no access to the repository.
 - In Firefox, a page listed in `alto.companion` opens every time. Before, it opened only the first time: from then on
@@ -32,6 +34,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   takes a new build of the app.
 - Experimental. On a page a site opens by path, the second argument to `alto.onData`
   lists the app actions and site tools. A change to either repeats the current data.
+- In Safari, a page whose backend calls go through the shell that shows it no longer stays in memory once its frame is
+  gone. Before, one that gave a call some kinds of `AbortSignal` (`AbortSignal.any`, a `Request`'s) stayed there whole
+  after it was closed, reloaded or replaced by a newer build. For this, build your app again. Safari still keeps a page
+  that gives such a signal to a call that goes to Alto's cloud directly, or to `fetch` itself.
 
 ## 0.0.17
 

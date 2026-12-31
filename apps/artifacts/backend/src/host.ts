@@ -76,17 +76,12 @@ export class Store {
     return row && { html: String(row.html), version: String(row.version) };
   }
 
-  /** Makes the file's artifact, once: a second one changes nothing. */
+  /** Makes the file's artifact, in place of the one it holds. */
   make({ title, kind, at, version }: Artifact, html: string) {
-    this.#sql(`INSERT OR IGNORE INTO artifact (one, title, kind, html, version, at) VALUES (1, ?, ?, ?, ?, ?)`, title, kind, html, version, at);
+    this.#sql(`INSERT OR REPLACE INTO artifact (one, title, kind, html, version, at) VALUES (1, ?, ?, ?, ?, ?)`, title, kind, html, version, at);
   }
 
-  /** Takes the file's artifact away, to be made again. */
-  unmake() {
-    this.#sql(`DELETE FROM artifact`);
-  }
-
-  write({ at, version }: Artifact, html: string) {
+  write({ at, version }: Pick<Artifact, "at" | "version">, html: string) {
     this.#sql(`UPDATE artifact SET html = ?, version = ?, at = ?`, html, version, at);
   }
 
@@ -163,7 +158,6 @@ const ArtifactsHost = resource((file: File) => {
         const now = state.artifact?.title;
         const artifact: Artifact = { title: now !== undefined && now !== was ? now : sent, kind: kindOf(kind), at: Date.now(), version: crypto.randomUUID() };
         htmlOf(html);
-        file.store.unmake();
         file.store.make(artifact, html);
         state.artifact = artifact;
         file.events.emit("changed", told(artifact, "made"), this.caller);
@@ -185,9 +179,9 @@ const ArtifactsHost = resource((file: File) => {
       // Before the version is looked at: a write sent again after its answer was lost is done already.
       if (file.store.page()!.html === html) return { version: artifact.version };
       if (artifact.version !== version) throw new StatewireReject(`${artifact.title} has changed since.`, { code: "stale" });
-      artifact.version = crypto.randomUUID();
-      artifact.at = Date.now();
-      file.store.write(artifact, html);
+      const next = { version: crypto.randomUUID(), at: Date.now() };
+      file.store.write(next, html);
+      Object.assign(artifact, next);
       file.events.emit("changed", told(artifact, "written"), this.caller);
       return { version: artifact.version };
     },
