@@ -25,7 +25,7 @@ A website embed provides fewer services than Alto. For example, `@alto-os/shell`
 | Message | Purpose |
 | --- | --- |
 | `alto:hello` | Request startup context. The sandbox can make a preliminary request, which says with `secrets` that its page passes a frame’s `dbat.secret` on to the broker. An SDK can flag that it acknowledges deleted files. |
-| `alto:hello:reply` | Return the checked identity and available context. This can include version, build, the active file (`grain`), removed file IDs, space reserved for the shell and embed details. A site can include `data` (experimental, at most 64 KB of JSON). |
+| `alto:hello:reply` | Return the checked identity and available context. This can include version, build, the active file (`grain`), removed file IDs, space reserved for the shell and embed details. A site can include `data` and a fixed `screen` with `{ request: { screen, input }, allow }` (experimental, at most 64 KB of JSON each). |
 | `alto:data` | Experimental. The frame sends just the type, without an ID, once it’s listening. If the JSON text has changed since the hello, the parent sends `{ type: "alto:data", data }`. It sends the whole value again on each change. |
 | `alto:removed-done` | Acknowledge IDs after the app has cleaned up removed local files. |
 | `alto:painted` | The frame reports its initial paint. A shell can have a fallback if the signal never arrives. |
@@ -80,7 +80,7 @@ The page can paint before a hosted file connects. Use [`alto.ready()`](#/app-sdk
 | `alto:ai` | A port for a streaming language model call. A nested website embed can pass the request to its own parent. |
 | `alto:voice` | A port for transcription events. A normal website embed reports that transcription is unavailable. |
 | `alto:open-settings` and `alto:open-settings:reply` | Open Alto settings when supported. A website can acknowledge without showing settings. |
-| `alto:experimental-site` and `alto:experimental-site:reply` | Experimental. List or call [what a website offers](#/embed-an-app/offer-the-app-your-own-data) the app it embeds. Alto itself offers nothing here. |
+| `alto:experimental-site` and `alto:experimental-site:reply` | Experimental. List or call [what a website offers](#/embed-an-app/offer-the-app-your-own-data) the app it embeds. When a site sets a screen, both operations are limited to the names in its allow list. Alto itself offers nothing here. |
 
 For the available options and refusal codes, see [Permissions, AI and voice](#/sdk-ai).
 

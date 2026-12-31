@@ -8,6 +8,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- Experimental. Declare a view with `alto.experimental.screen`. `alto.experimental.openScreen` checks
+  a site's request, binds the allowed actions to its input and opens the ordinary app when there is no request.
 - Experimental. `alto.onData(fn)` gives the app the JSON the page embedding it supplies, now and each time it changes.
 - `fileEvents` clears out old events once in a hundred, not at every event: a command that raises many takes about half as
   many SQLite statements. A file now keeps up to about 1,100 of each event instead of 1,000.

@@ -54,7 +54,7 @@ const HIGHLIGHTS: Record<string, string[]> = {
   pack: ["app/package.json"],
   "without-react": ["host/src/host.ts", "app/main.ts"],
   "error-reports": ["host/api/reports.ts"],
-  screens: ["host/src/host.tsx", "app/main.tsx"],
+  screens: ["host/src/host.tsx", "app/open.tsx"],
   ai: ["host/src/host.tsx", "app/main.tsx"],
   "ai-gateway": ["host/src/host.tsx", "host/api/ai.ts"],
   assistant: ["app/public/manifest.webmanifest", "app/main.tsx"],

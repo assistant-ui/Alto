@@ -27,6 +27,7 @@
       "Capability",
       "ColorSchemePreference",
       "EmbedError",
+      "EmbedOptions",
       "EmbeddedApp",
       "LiveOptions",
       "PermissionRequest",

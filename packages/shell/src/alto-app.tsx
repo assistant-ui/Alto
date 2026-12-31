@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   embedApp,
+  screenText,
   type Capability,
   type Embed,
   type EmbedError,
@@ -44,9 +45,10 @@ const srcKey = (src: EmbedOptions["src"]) =>
  * "system") is the app's light or dark; pass the site's theme to have the
  * app follow it. Changing `data`, `services`, `colorScheme` or callbacks
  * such as `onHeight` doesn't reload the app. Taking away a clipboard grant can.
- * Changing `src`, `did`, `sandbox`, `salt` or `unstable_network` does.
+ * Changing `src`, `did`, `sandbox`, `salt`, `unstable_network` or the contents of `unstable_screen` does.
  */
-export function AltoApp({ src, did, sandbox, salt, unstable_network, className, style, title, ...live }: AltoAppProps) {
+export function AltoApp({ src, did, sandbox, salt, unstable_network, unstable_screen, className, style, title, ...live }: AltoAppProps) {
+  const screen = screenText(unstable_screen);
   const frame = useRef<HTMLIFrameElement>(null);
   const embed = useRef<Embed | null>(null);
   const [app, setApp] = useState<EmbeddedApp>();
@@ -109,7 +111,7 @@ export function AltoApp({ src, did, sandbox, salt, unstable_network, className, 
     setApp(undefined);
     setLoaded(false);
     setError(undefined);
-    const e = embedApp(iframe, { ...latest.current, src, did, sandbox, salt, unstable_network });
+    const e = embedApp(iframe, { ...latest.current, src, did, sandbox, salt, unstable_network, unstable_screen });
     embed.current = e;
     return () => {
       e.destroy();
@@ -120,7 +122,7 @@ export function AltoApp({ src, did, sandbox, salt, unstable_network, className, 
       });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a URL or an app from a URL by what it names, not the object
-  }, [srcKey(src), did, sandbox, salt, unstable_network, tries]);
+  }, [srcKey(src), did, sandbox, salt, unstable_network, screen, tries]);
 
   const answer = (yes: boolean) => {
     prompt?.answer(yes);
@@ -135,6 +137,7 @@ export function AltoApp({ src, did, sandbox, salt, unstable_network, className, 
       data-alto-app={app?.id}
     >
       <iframe
+        key={screen}
         ref={frame}
         title={title ?? app?.name ?? "Alto app"}
         // Until the app is shown its frame can't be seen or reached, but it is painted: the app is shown at its first

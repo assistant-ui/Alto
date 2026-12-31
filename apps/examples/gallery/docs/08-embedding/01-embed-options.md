@@ -56,7 +56,7 @@ The app reports its content height to `onHeight` in CSS pixels. Let the body fit
 
 ## Reuse one screen
 
-[Try Mail’s screens](#/screens). The same bundle opens as Mail on its own or as one draft editor in Inbox. The site gives each frame a `readScreen` [tool](../03-embed-an-app.md#offer-the-app-your-own-data) with a request like this one.
+[Try Mail’s screens](#/screens). The same bundle opens as Mail on its own or as one draft editor in Inbox. The downloaded project uses the published packages. The site gives each frame a `readScreen` [tool](../03-embed-an-app.md#offer-the-app-your-own-data) with a request like this one.
 
 ```json
 {
@@ -66,6 +66,8 @@ The app reports its content height to `onHeight` in CSS pixels. Let the body fit
 ```
 
 Mail defines these names and checks the input. To let an agent choose a screen, give it the schema printed by `npm --prefix app run --silent screens` in the downloaded project. Keep the bundle and the tools under your site’s control. Here the editor can return only the text through `saveDraft`. The site already knows which draft to update.
+
+In the unreleased [screen API](#/shell-api/choose-a-screen), the site passes `unstable_screen={{ request, allow: ["saveDraft"] }}` to the editor. The list gets `{ request }` alone. Mail [declares its actions](#/app-sdk/open-a-screen) once and keeps using the same components on its own.
 
 ## Handle permissions
 

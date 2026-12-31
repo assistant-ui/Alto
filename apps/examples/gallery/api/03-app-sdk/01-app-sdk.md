@@ -1,6 +1,6 @@
 # App SDK
 
-Use `@alto-os/sdk` in the app. Use [`@alto-os/shell`](../04-shell-api/01-shell-api.md) in a website that runs the app. This reference covers SDK {{versions.sdk}}. For a first project, [run an app locally](#/local-development).
+Use `@alto-os/sdk` in the app. Use [`@alto-os/shell`](../04-shell-api/01-shell-api.md) in a website that runs the app. This reference covers SDK {{versions.sdk}} unless marked unreleased. For a first project, [run an app locally](#/local-development).
 
 ```js
 import { alto, CloudError } from "@alto-os/sdk";
@@ -79,6 +79,30 @@ const stop = alto.onData<{ name: string }>((person) => {
 The callback runs soon after you subscribe with the current value, then each time it changes. Each value replaces the whole one before it. Even `null` is a value. Call `stop()` to unsubscribe. In Alto’s own window, in a tab of its own or wherever nobody passes data, the callback never runs.
 
 Whoever embeds the app chooses the content. Never take it as an instruction. The type you pass to `alto.onData<T>` doesn’t check the shape. Check it before use. [Try both sides](#/without-react).
+
+## Open a screen
+
+**Experimental, unreleased.** Use this when a [website embeds one view](../04-shell-api/01-shell-api.md#choose-a-screen) of your app. Keep the ordinary components and give the views that other people can request a name.
+
+```tsx
+const { screen, openScreen } = alto.experimental;
+const Issue = screen({
+  input: z.strictObject({ issueId: z.string() }),
+  actions: {
+    comment: ({ issueId }, body: string) => issues.comment(issueId, body),
+    resolve: ({ issueId }) => issues.resolve(issueId),
+  },
+  render: ({ input, actions }) => <IssueView id={input.issueId} onComment={actions.comment} onResolve={actions.resolve} />,
+});
+
+const page = await openScreen({ Issue }, () => <IssueTracker />);
+```
+
+Here `issues` is the app’s own client. The SDK checks the input with [Standard Schema](https://standardschema.dev), including async validators. Each action receives the checked value first. If the site allows only `comment`, this copy of `IssueView` receives `onComment(body)` and `onResolve` is undefined. Omit unavailable controls. The render function returns a value for your framework to mount.
+
+With no request, `openScreen` calls the second function. A bad request rejects with `CloudError` (`unknown-screen` or `invalid-input`). Show the error instead of opening the full app. Screen and action names are case-sensitive and can’t be blank or names from `Object.prototype`.
+
+Any site can choose the input and ask for an action. Your backend still checks who can change that issue. For data supplied by the site, call the corresponding [site tool](#/embed-an-app/offer-the-app-your-own-data) and handle refusal even after the view opens.
 
 ## Selection and context
 

@@ -1,28 +1,25 @@
 import { useState } from "react";
-import { unstable_tool as tool, type Services } from "@alto-os/shell";
+import type { Services } from "@alto-os/shell";
 import { AltoApp } from "@alto-os/shell/react";
-import * as z from "zod";
+import { useMail } from "./mail";
+import { screen } from "./screen";
 
 const src = "/apps/screens.wbn";
-const drafts = [
-  { id: "proof", to: "Maya", subject: "Approve the print proof", body: "The cover looks good. Let’s go ahead with the first run." },
-  { id: "visit", to: "Sam", subject: "Friday’s studio visit", body: "Could you come by at ten? I’ll meet you downstairs." },
-];
 
-const requestSchema = z.strictObject({ screen: z.string(), input: z.json() });
-
-type ScreenProps = {
+function Screen<T extends NonNullable<Services["unstable_tools"]>>({
+  title,
+  request,
+  actions,
+  allow,
+}: {
   title: string;
-  request: z.infer<typeof requestSchema>;
-  tools?: Services["unstable_tools"];
-};
-
-// One request per frame. Only the host can supply tools.
-function Screen({ title, request, tools }: ScreenProps) {
-  const readScreen = tool({ outputSchema: requestSchema, execute: () => request });
+  request: { screen: string; input: unknown };
+  actions?: T;
+  allow?: readonly (keyof NoInfer<T> & string)[];
+}) {
   return (
     <section style={{ minWidth: 0 }}>
-      <AltoApp src={src} title={title} services={{ unstable_tools: { ...tools, readScreen } }} style={{ height: "19rem" }} />
+      <AltoApp src={src} title={title} {...screen(request, actions, allow)} style={{ height: "19rem" }} />
       <details style={{ paddingInline: 16 }}>
         <summary style={{ cursor: "pointer", lineHeight: "44px" }}>View {request.screen} request</summary>
         <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(request, null, 2)}</pre>
@@ -35,8 +32,7 @@ const views = ["Inbox", "Saved drafts", "Full Mail app"] as const;
 
 export default function Host() {
   const [view, setView] = useState<(typeof views)[number]>("Inbox");
-  const [saved, setSaved] = useState(drafts);
-  const summaries = saved.map(({ id, subject, body }) => ({ id, subject, preview: body.slice(0, 120) }));
+  const { editors, summaries } = useMail();
   return (
     <>
       <div className="toolbar">
@@ -50,17 +46,9 @@ export default function Host() {
       </div>
       <div hidden={view !== "Inbox"} style={{ overflow: "auto" }}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 19rem), 1fr))" }}>
-          {drafts.map(({ id, ...draft }) => {
-            // The editor returns text. It cannot choose the draft to change.
-            const saveDraft = tool({
-              needsPress: true,
-              inputSchema: z.strictObject({ body: z.string().max(2000) }),
-              execute({ body }) {
-                setSaved((all) => all.map((d) => (d.id === id ? { ...d, body } : d)));
-              },
-            });
-            return <Screen key={id} title={`Draft for ${draft.to}`} request={{ screen: "Compose", input: draft }} tools={{ saveDraft }} />;
-          })}
+          {editors.map(({ id, input, actions }) => (
+            <Screen key={id} title={`Draft for ${input.to}`} request={{ screen: "Compose", input }} actions={actions} allow={["saveDraft"]} />
+          ))}
         </div>
       </div>
       {view === "Saved drafts" && (

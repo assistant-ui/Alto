@@ -1,6 +1,6 @@
 # Shell API
 
-The **shell** is what shows and runs apps. Alto’s own window is one, and your website can be one with `@alto-os/shell`. This reference describes {{versions.shell}}. For a complete project, [embed a counter](#/embed-an-app). For code inside the counter, see the [App SDK](../03-app-sdk/01-app-sdk.md).
+The **shell** is what shows and runs apps. Alto’s own window is one, and your website can be one with `@alto-os/shell`. This reference describes {{versions.shell}} unless marked unreleased. For a complete project, [embed a counter](#/embed-an-app). For code inside the counter, see the [App SDK](../03-app-sdk/01-app-sdk.md).
 
 | Entry point | Use it for |
 | --- | --- |
@@ -28,7 +28,7 @@ export function Counter() {
 }
 ```
 
-Use a client component. Changes to `src`, `did`, `salt`, `sandbox` or `unstable_network` start a new embed. The component compares a URL by its text, a remote by its URL and start path, and bytes by object identity. Keep byte arrays stable across renders. To change either store, remount the component with a different React `key`.
+Use a client component. Changes to `src`, `did`, `salt`, `sandbox`, `unstable_network` or the JSON in `unstable_screen` start a new embed. The component compares a URL by its text, a remote by its URL and start path, and bytes by object identity. Keep byte arrays stable across renders. To change either store, remount the component with a different React `key`.
 
 ## embedApp
 
@@ -62,7 +62,7 @@ export function mountCounter(iframe, status) {
 
 ## Fixed options
 
-These seven settings belong to one embed. To change them, destroy it and create another.
+These settings belong to one embed. To change them, destroy it and create another.
 
 | Option | Value |
 | --- | --- |
@@ -71,10 +71,24 @@ These seven settings belong to one embed. To change them, destroy it and create 
 | `sandbox` | Sandbox origin template containing `{key}`. Most sites can omit it. |
 | `salt` | A stable private value for a signed copy. See [copy origins](02-shell-loader.md#copyorigin). |
 | `unstable_network` | Experimental. `"none"` [keeps the app from other servers](#/embed-an-app/keep-the-app-from-other-servers), or doesn’t open it. |
+| `unstable_screen` | Experimental, unreleased. A [screen request and allowed actions](#choose-a-screen) for this instance, up to 64 KB of JSON. |
 | `trustStore` | Where the site remembers app identity and update history. See [trust](02-shell-loader.md#trust). |
 | `spendStore` | Where the page keeps AI usage estimates. See [spending](03-shell-services.md#spending). |
 
 `RemoteSrc` is `{ remote, start? }`. Give `remote` the app’s web URL as a string or `URL` and `start` a path starting with `/`. Use public HTTPS on port 443. The site must link a web app manifest and serve the page, manifest, icons and assets with `Access-Control-Allow-Origin: *`. The sandbox fetches them without cookies. [Compare sources](#/embed-options/pick-a-source).
+
+## Choose a screen
+
+**Experimental, unreleased.** Choose a bundle that implements the [requested view](../03-app-sdk/01-app-sdk.md#open-a-screen). A person or agent can suggest `request`. Choose `allow` in trusted site code and keep it separate.
+
+```tsx
+const request = { screen: "Issue", input: { issueId: "AUI-123" } };
+<AltoApp src="/issues.wbn" unstable_screen={{ request, allow: ["comment"] }} />
+```
+
+Only requested actions declared by the app reach the view. Omitting `allow` or passing `[]` gives it none. If you also supply `services.unstable_tools`, the shell lists and accepts only tools with allowed names. An app calling a hidden tool directly gets `not-offered`. Use a dedicated set of tools for each task. Capture the authorized record in each handler and validate what the app sends. Other services and the app’s own network access are independent.
+
+`embedApp` snapshots the request and names at startup. Use a new embed for another task or person. In React, key each task separately and keep its tools stable across renders. Removing or replacing a screen tool with `update` aborts its signal and drops its pending result. A handler that already started must observe `signal` before writing. A completed write stays done.
 
 ## Live options
 

@@ -49,14 +49,11 @@ export const ESSENTIALS: Record<string, Record<string, readonly Essential[]>> = 
     "host/src/host.tsx": [["const ai: AiService = (request) => {", "return echoModel(request);"], "services={{ ai }}"],
   },
   "02-embedding/04-screens": {
-    "host/src/host.tsx": [
-      "const readScreen = tool(",
-      ["const saveDraft = tool(", "});"],
-      'request={{ screen: "Compose"',
-      'request={{ screen: "EmailList"',
-    ],
+    "host/src/host.tsx": ['request={{ screen: "Compose"', 'request={{ screen: "EmailList"', 'allow={["saveDraft"]}'],
+    "host/src/mail.ts": [["saveDraft: tool(", "setSaved((all)"]],
+    "host/src/screen.ts": ["const readScreen = tool(", "const offered ="],
     "app/screens.ts": [["export const screens =", "]);"]],
-    "app/main.tsx": ["screens.safeParse(", 'site.call("saveDraft"'],
+    "app/open.tsx": ["screens.parse(", 'site.call("saveDraft"'],
     "app/mail.tsx": ["<EmailList input=", "<Compose"],
   },
   "02-embedding/03-error-reports": {
