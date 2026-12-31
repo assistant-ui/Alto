@@ -5,6 +5,9 @@
 import { markOf, type Unread } from "alto-ui/as-seen";
 import { addr, bounds, cellsAfter, inRange, movesSince, parseAddr, rangeAfter, rangeOf, rangeText, type Cells, type Changes, type Range, type Sheet } from "../../shared/sheet";
 
+/** When a rev no longer counts, for the tools' words and the refusal's. */
+export const STALE = "A rev no longer counts once a cell changed, or rows were added, removed or moved, in what that read showed: read those cells again.";
+
 /** What an agent's call says it saw. The page's commands, which know what they show, carry none. */
 export type Saw = { was?: unknown; rev?: unknown };
 
@@ -69,6 +72,6 @@ export function unreadBlock(sheet: Sheet, what: string, keys: string[], revs: un
     return !!p && shown.some((g) => inRange(g, p.r, p.c));
   };
   if (filled.every(isShown)) return [];
-  const why = revs === undefined ? undefined : `No \`rev\` you named stands for all of ${what} as it is: it didn't show all of it, or since then a cell changed, or rows were added, removed or moved, in what you read.`;
+  const why = revs === undefined ? undefined : `The revs you named don't stand for all of ${what}. ${STALE}`;
   return [{ what, named: revs, now: revOf(sheet, bounds(filled)!), ...(why && { why }), text: filled.map((key) => `${key}: ${sheet.cells[key]!.input}`).join("\n") }];
 }
