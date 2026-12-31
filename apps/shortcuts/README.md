@@ -58,7 +58,8 @@ gives `https://a.test/Warner_Bros.` twice. **Save links** keeps one copy.
 If the destination matches only without the final punctuation, **Clean links** drops it.
 If it points elsewhere, the whole URL keeps its punctuation.
 For `[https://a.test/go!][1]`, the definition `[1]: https://a.test/go` gives `https://a.test/go`
-twice. Without a definition, **Clean links** reads the URL as plain text.
+twice. In the short forms `[https://a.test/go!][]` and `[https://a.test/go!]`, the text is the name
+of the definition. Without a definition, **Clean links** reads the URL as plain text.
 In `[https://a.test/a\_b](https://a.test/a_b)`, both links give the same address.
 **Clean links** reads character references once in Markdown link text and destinations before removing
 tracking keys. For example, `[https://a.test/?utm_source=m&amp;b=2](https://a.test/?utm_source=m&amp;b=2)`

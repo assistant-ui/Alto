@@ -78,12 +78,16 @@ export function links(text: string): string[] {
   const found: string[] = [];
   const start = /https?:\/\//gi;
   const labelChar = String.raw`(?:\\.|[^\n\\[\]])`;
+  // Only a title can follow the destination. In “[a]: nice site” the second group stays undefined.
+  const title = String.raw`(?:[ \t]+["'(].*["')])?[ \t]*$`;
   const definition = new RegExp(
-    String.raw`^ {0,3}\[(${labelChar}+)\]:[ \t]*(?:\n[ \t]*)?<?(?=\S)`,
+    String.raw`^ {0,3}\[(${labelChar}+)\]:[ \t]*(?:\n[ \t]*)?<?(?=\S+(?:(${title})|))`,
     "gm",
   );
   const addressAt = (index: number) => decodeLink(readLink(source.slice(index), true));
   const references = new Map<string, string>();
+  // For [text][] and [text]. Any brackets look like these, so a note like “[a]: nice site” must not define them.
+  const shortReferences = new Map<string, string>();
   const destinations = new Set<number>();
   // A definition can follow its uses. The first definition of a name wins.
   for (const match of source.matchAll(definition)) {
@@ -91,10 +95,11 @@ export function links(text: string): string[] {
     const index = match.index + match[0].length;
     destinations.add(index);
     if (!references.has(key)) references.set(key, addressAt(index));
+    if (match[2] !== undefined && !shortReferences.has(key)) shortReferences.set(key, addressAt(index));
   }
   // Pairs of backslashes leave the opening bracket unescaped.
   const textStart = new RegExp(String.raw`(?<!\\)(?:\\\\)*(\[${labelChar}*)$`);
-  const textEnd = new RegExp(String.raw`^(${labelChar}*)\](?:\(\s*<?|\[(${labelChar}+)\])`);
+  const textEnd = new RegExp(String.raw`^(${labelChar}*)\](?:(\()\s*<?|\[(${labelChar}*)\])?`);
   for (let at = start.exec(source); at; at = start.exec(source)) {
     const before = source.slice(0, at.index);
     const prefix = before.endsWith("<") ? before.slice(0, -1) : before;
@@ -104,9 +109,12 @@ export function links(text: string): string[] {
     // Use the original boundaries before escapes and character references shorten the URL.
     const after = at.index + link.length;
     const end = label ? textEnd.exec(source.slice(after)) : null;
+    // In [text][] and [text] the text is the name. This also reads the name in the definition itself.
     const target = end?.[2]
-      ? references.get(referenceKey(end[2]))
-      : end && addressAt(after + end[0].length);
+      ? addressAt(after + end[0].length)
+      : end?.[3]
+        ? references.get(referenceKey(end[3]))
+        : end && shortReferences.get(referenceKey(label!.slice(1) + link + end[1]!));
     const markdown = destination || target != null;
     if (label && !markdown) link = link.split("\\", 1)[0]!;
     if (before.endsWith("‘")) {
