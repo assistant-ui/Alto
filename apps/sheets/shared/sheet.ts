@@ -297,8 +297,8 @@ export const CURRENCIES = "$₩€£¥";
 /** How a number is spelled, typed or shown: its sign, currency, digits, power of ten and %. */
 export const NUMBER = new RegExp(String.raw`^([+-]?)([${CURRENCIES}]?)(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?(%?)$`);
 
-/** What was typed as a number is spelled: no spaces around it, and the wide digits and signs of a Japanese or Chinese keyboard (１２％, ￥800) as 12% and ¥800. */
-export const narrow = (input: string) => input.trim().replace(/[０-９．，％＋－＄￡￥￦]/g, (wide) => wide.normalize("NFKC"));
+/** Trim spaces and turn wide digits, signs and brackets from Japanese or Chinese keyboards plain (１２％ as 12% and ￥（800） as ¥(800)). */
+export const narrow = (input: string) => input.trim().replace(/[０-９．，％＋－＄￡￥￦（）]/g, (wide) => wide.normalize("NFKC"));
 
 /** The currency sign a number is typed with, or "". */
 export const currencyOf = (input: string) => NUMBER.exec(narrow(input))?.[2] ?? "";
