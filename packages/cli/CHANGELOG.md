@@ -5,6 +5,10 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 
 ## 0.1.6, built from Dec 27, 2026
 
+- The alto plugin has the inbox channel in it: `alto agent --channels` needs no second plugin, and a Mac whose managed
+  settings allow `alto@alto` as a channel starts it without a confirmation. `INBOX_CHANNEL=on` turns it on for a run
+  (it was `BOARD_CHANNEL`).
+- A named agent whose environment has its name in `ALTO_AGENT` and `BOARD_AGENT` follows the boards through this CLI.
 - `alto inbox session start`, `say`, `rename`, `doc`, `attach`, `detach`, `wrap`, `reopen` and `end` are tools of your
   workspace, as the board's commands are: `--help` on each says what it takes. The notes are written with
   `--text-file <path|->` or `--text` (they were `--set-file` and `--set`), and `rename` names a session with

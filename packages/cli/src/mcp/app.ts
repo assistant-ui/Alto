@@ -99,7 +99,9 @@ async function connecting(file: McpFile, caller: McpCaller, headers: Record<stri
   try {
     return await connectOnce(file, caller, headers, send);
   } catch (error) {
-    if (error instanceof SignedOut || (send && refusalIn(error))) throw error;
+    // The MCP client wraps what `send` threw: a refusal or a sign-in says itself.
+    const own = [error, (error as { cause?: unknown } | undefined)?.cause].find((e) => e instanceof SignedOut || (send && refusalIn(e)));
+    if (own) throw own;
     if (send) throw new Error(`${file.command}'s MCP server didn't answer (${error instanceof Error ? error.message : String(error)}).`);
     if (!tokenRefused(error)) throw new Error(`${file.command}'s MCP server didn't answer (${error instanceof Error ? error.message : String(error)}).`);
     forgetToken(entryOf(file));
@@ -386,7 +388,7 @@ async function rootsOwn(root: McpFile, given: readonly string[], o: SpanOptions)
 }
 
 /** The tool a command line's first words name, the longest name first (`step done …`: step.done). */
-function toolNamed(argv: readonly string[], tools: readonly Tool[]): Tool | undefined {
+export function toolNamed<T extends { name: string }>(argv: readonly string[], tools: readonly T[]): T | undefined {
   const end = argv.findIndex((a) => a.startsWith("-"));
   const words = end < 0 ? argv : argv.slice(0, end);
   for (let n = words.length; n > 0; n--) {
@@ -412,8 +414,27 @@ export async function spanToolNames(span: Span, o: SpanOptions): Promise<Set<str
   }
 }
 
+/** A refusal as the CLI says one (--json: as JSON), and its exit code: the caller's to act on (2), or a failure (1). */
+function sayRefusal({ said, status, code, message, data, next: given }: Refusal, argv: readonly string[], io: Out, o: SpanOptions): number {
+  const next = given ?? o.hint?.(code);
+  if (argv.includes("--json")) io.out(JSON.stringify({ ok: false, code, message, ...(data !== undefined && { data }), ...(next && { next }) }));
+  else io.err(`refused (${code.replace(/\s+/g, " ").slice(0, 60)}): ${said ?? message}${next ? `\n${next}` : ""}`);
+  return callersMistake(status!, true) ? 2 : 1;
+}
+
 /** Runs `alto <command> …` over a span of files; its exit code. `footer`: printed after the tools when it lists them. */
 export async function runSpan(command: string, span: Span, given: readonly string[], io: Out, o: SpanOptions & { footer?: string }): Promise<number> {
+  try {
+    return await runTools(command, span, given, io, o);
+  } catch (error) {
+    // The file refused before it listed its tools.
+    const refused = refusalIn(error);
+    if (!refused) throw error;
+    return sayRefusal(refused, given, io, o);
+  }
+}
+
+async function runTools(command: string, span: Span, given: readonly string[], io: Out, o: SpanOptions & { footer?: string }): Promise<number> {
   // The root's files listed fresh when listing, else as kept; one a call names that isn't there: listed again, once.
   const listing = !given.some((a) => !a.startsWith("-"));
   const own = span.root && !listing ? await rootsOwn(span.root, given, o) : undefined;
@@ -483,8 +504,13 @@ export async function runSpan(command: string, span: Span, given: readonly strin
             const save = { ...(typed("out") && { out: given.out }), ...(typed("force") && { force: given.force }) };
             const to = await route(t, args);
             if ("one" in to) {
-              const result = await once(to.one, t, args, meta);
-              if (result.isError) refused = refusalIn(objectOf(textOf(result)));
+              const result = await once(to.one, t, args, meta).catch((error: unknown): Result => {
+                // Refused before its server's tools were reached (not a member, an agent not its caller's).
+                if (!refusalIn(error)) throw error;
+                refused = refusalIn(error);
+                return { content: [], isError: true };
+              });
+              if (result.isError) refused ??= refusalIn(objectOf(textOf(result)));
               // Another file's words name no command to run: only the root's own server says what is next.
               if (refused && to.one !== span.root) refused = { ...refused, next: undefined };
               return toolResult((await writeFiles(result, to.one, save, o)) as McpToolResult);
@@ -525,13 +551,7 @@ export async function runSpan(command: string, span: Span, given: readonly strin
     }),
   };
   const code = await runCli(kit as never, cli);
-  if (refused) {
-    const { said, status, ...r } = refused;
-    const next = r.next ?? o.hint?.(r.code);
-    if (argv.includes("--json")) io.out(JSON.stringify({ ok: false, ...r, ...(next && { next }) }));
-    else io.err(`refused (${r.code.replace(/\s+/g, " ").slice(0, 60)}): ${said ?? r.message}${next ? `\n${next}` : ""}`);
-    return callersMistake(status!, true) ? 2 : 1;
-  }
+  if (refused) return sayRefusal(refused, argv, io, o);
   // A command line the tool doesn't take, refused before it was sent: what it does take.
   const wrong = code === 2 && !called ? toolNamed(argv, tools) : undefined;
   if (wrong) await runCli(kit as never, { ...cli, argv: [...wrong.name.split("."), "--help"], stdout: (line) => io.err(`\n${line}`) });

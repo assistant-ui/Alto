@@ -20,7 +20,7 @@ import { main as boardModule, LOCAL } from "../cli.ts";
 import { withNamedDates } from "../dates.ts";
 import { identityOf } from "../identity.ts";
 import { personalTriage } from "../triage.ts";
-import { runSpan, spanToolNames, type McpFile, type Span, type SpanOptions } from "./app.ts";
+import { runSpan, spanToolNames, toolNamed, type McpFile, type Span, type SpanOptions } from "./app.ts";
 import { movedEndingRefusal } from "../moved-ending.ts";
 import { sessionName } from "../session.ts";
 import { textFromStdin } from "../stdin-text.ts";
@@ -50,13 +50,17 @@ function entryOf(file: McpFile): BoardEntry {
   return { url: file.url, name: file.command, ...(dev !== undefined && { dev }) };
 }
 
+/** Each file's client, one for the whole command: what one request learned (the workspace moved, this agent's name there) holds for the next. */
+const clients = new Map<string, BoardClient>();
+
 /**
  * How a file's MCP requests go out: as every other request of this CLI to it (BoardClient.mcp): its sign-in, a refused
  * token renewed once, this session's agent under the name the host's sign-in gives it, a workspace that moved followed.
  */
 function sendTo(file: McpFile): typeof fetch {
   const workspace = personalTriage();
-  const client = workspace && file.url === workspace.url ? new WorkspaceClient(workspace, identityOf()) : new BoardClient(entryOf(file), identityOf());
+  const client = clients.get(file.url) ?? (workspace && file.url === workspace.url ? new WorkspaceClient(workspace, identityOf()) : new BoardClient(entryOf(file), identityOf()));
+  clients.set(file.url, client);
   return async (_url, init) => {
     // Only calls: the server streams nothing to this command outside their answers.
     if (init?.method !== "POST" || typeof init.body !== "string") return new Response(null, { status: 405 });
@@ -120,15 +124,6 @@ function moduleOnly(argv: readonly string[]): boolean {
   return first === "add" && argv.some((a) => a === "--message" || a.startsWith("--message="));
 }
 
-/** The tool a command line names (`step done …`: step.done), of a command that isn't the module's (moduleOnly). */
-function toolNamed(argv: readonly string[], tools: Set<string>): string | undefined {
-  const [first, second] = argv;
-  if (!first || first.startsWith("-")) return undefined;
-  const two = second && !second.startsWith("-") ? `${first}.${second}` : undefined;
-  if (two && tools.has(two)) return two;
-  return tools.has(first) ? first : undefined;
-}
-
 const FOOTER = "\nOn this machine too: alto board help lists every command, the ones that aren't tools yet (stream, hook, session, thread, reply, triage, agent, routing, …) with them.";
 
 /** `alto board …`: a tool over MCP, or the Board module's command. */
@@ -148,7 +143,7 @@ export async function boardCommand(argv: string[], io: Out): Promise<number> {
   // No MCP here yet (a Board build from before alto.mcp), or not reachable: the module, as before.
   if (!tools) return boardModule(argv, io);
   if (listing) return runSpan(COMMAND, span, [], io, { ...OPTIONS, footer: FOOTER });
-  const name = toolNamed(argv, tools);
+  const name = toolNamed(argv, [...tools].map((name) => ({ name })));
   if (!name) return boardModule(argv, io);
   let given = argv;
   if (!argv.includes("--help") && !argv.includes("-h")) {

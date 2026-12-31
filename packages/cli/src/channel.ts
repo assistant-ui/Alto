@@ -19,7 +19,7 @@
  *
  * Where the rows come from: the board, or the Alto session of the agent (BOARD_SESSION_LANES, session-lane.ts).
  *
- * Opt-in. The alto plugin declares it for every session, where it serves nothing; `alto agent --channels` names it to
+ * Opt-in. The alto plugin declares it (plugin/hooks/channel.sh, which starts this only with INBOX_CHANNEL=on); `alto agent --channels` names it to
  * Claude Code as a channel (agent.ts) and sets INBOX_CHANNEL=on and BOARD_MONITOR=off, so the session hears the
  * board only through it. Without INBOX_CHANNEL=on it follows nothing: Claude Code drops channel messages of a server it
  * didn't register as a channel without a word, and the position would move past events nobody heard.
@@ -397,7 +397,7 @@ export function channelServer(options: { version: string; send: (message: Out) =
 const START_MS = 1500;
 
 export async function serveChannel(version: string): Promise<void> {
-  if (process.env.INBOX_CHANNEL !== "on") process.stderr.write(`${cmd("channel")}: INBOX_CHANNEL isn't on, so it follows nothing (${cmd("agent")} --channels sets it).\n`);
+  if (process.env.INBOX_CHANNEL !== "on") return void process.stderr.write(`${cmd("channel")}: INBOX_CHANNEL isn't on, so it follows nothing (${cmd("agent")} --channels sets it).\n`);
   const server = channelServer({ version, send: (message) => void process.stdout.write(`${JSON.stringify(message)}\n`) });
   const end = () => void server.stop().finally(() => process.exit(0));
   process.once("SIGTERM", end);

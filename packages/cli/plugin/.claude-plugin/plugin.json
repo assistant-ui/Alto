@@ -7,7 +7,7 @@
   },
   "repository": "https://github.com/assistant-ui/alto",
   "mcpServers": {
-    "inbox": { "command": "alto", "args": ["channel"] }
+    "inbox": { "command": "${CLAUDE_PLUGIN_ROOT}/hooks/channel.sh" }
   },
   "channels": [{ "server": "inbox", "displayName": "Inbox" }]
 }

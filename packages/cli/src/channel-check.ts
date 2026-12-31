@@ -30,7 +30,7 @@ export const DELIVERY_WAIT_MS = 10_000;
 const PROBE_MS = 15_000;
 
 /**
- * The CLI the channel plugin's `<cli> channel` runs (plugin/.claude-plugin/plugin.json): the first on the PATH claude gets.
+ * The CLI the channel plugin's `<cli> channel` runs (plugin/hooks/channel.sh): the first on the PATH claude gets.
  */
 export function cliOnPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
   return onPath(edition.cli, env);
