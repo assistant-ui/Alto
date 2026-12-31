@@ -402,17 +402,17 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                       onReply={() => setReplying(m)}
                       onEdit={() => {
                         const { text, over, sent } = typed.current;
-                        // One is changed at a time: what was typed over another is for the person to copy.
-                        if (text?.trim() && text !== over?.message.text && !sent) onLost("Your other edit was closed.", text);
+                        // One is changed at a time: what was typed over another is for the person to copy, what isn't in its save on the way.
+                        if (text?.trim() && text !== over?.message.text && text !== sent) onLost("Your other edit was closed.", text);
                         typed.current = { over: { message: m, at: version() } };
                         unsent.type(place.id, typed.current);
                         setEditing({ id: m.id, at: version() });
                       }}
                       onEdited={async (text) => {
                         const [mine, was] = [typed.current, typed.current.text];
-                        mine.sent = true;
+                        mine.sent = text;
                         const saved = await onEdit(m, text, editing?.at);
-                        delete mine.sent;
+                        if (mine.sent === text) delete mine.sent;
                         // Its field closed since, or the stream was left: another one open by now stays as it is, and what was sent and refused has no other place.
                         if (!scroller.current || typed.current !== mine) {
                           if (mine.text === was) unsent.edited(place.id, mine);

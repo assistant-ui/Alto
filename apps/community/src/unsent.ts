@@ -131,8 +131,8 @@ const postWords = (forum: string, posted: Posted) => {
 type Posted = (id: string) => boolean;
 /** Words typed over a message until they are saved, by the stream it is in. */
 const typed: Record<string, Words> = {};
-/** `over`: the message, with State's count as they were begun. `told`: what of them the notice of a deletion had, so a save of just that has nothing to add when it is refused. `sent`: they are being saved. */
-export type Words = { text?: string; over?: { message: Message; at?: number }; told?: string; sent?: true };
+/** `over`: the message, with State's count as they were begun. `told`: what of them the notice of a deletion had, so a save of just that has nothing to add when it is refused. `sent`: the words of them that are being saved. */
+export type Words = { text?: string; over?: { message: Message; at?: number }; told?: string; sent?: string };
 /** Everything the person wrote on this page that the file doesn't have, by the channel or thread it is in. */
 export const unsent = {
   /** The messages on their way. */
@@ -144,8 +144,8 @@ export const unsent = {
     if (words?.text) typed[stream] = words;
     else delete typed[stream];
   },
-  /** What is typed over a message in a stream, for its view as it opens again. Being saved, they are told of there. */
-  typing: (stream: string) => (typed[stream]?.sent ? undefined : typed[stream]),
+  /** What is typed over a message in a stream, for its view as it opens again. While just those are being saved, they are told of there. */
+  typing: (stream: string) => (typed[stream] && typed[stream].sent === typed[stream].text ? undefined : typed[stream]),
   /** Words typed over a message that were saved, or said. Those over another one there since stay. */
   edited(stream: string, words: Words) {
     if (typed[stream] === words) delete typed[stream];
