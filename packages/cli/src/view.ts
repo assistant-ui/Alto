@@ -1,22 +1,8 @@
 import { readFileSync } from "node:fs";
 import { Usage, has, type Args } from "./args.ts";
-import { cmd } from "./edition.ts";
 
-export const VIEW_HELP = `A .view.json file describes a view in an entry from your owner's agent.
-                                       Run ${cmd("views")} to see how to make one.`;
-
-export const isView = (name: string) => /\.view\.json$/i.test(name.trim());
-
-export function viewRefusal(text: string, names: string[]) {
-  if (!text.trim() && names.some(isView)) return "The entry's text has to say by itself what the view shows.";
-}
-
-export function checkViewSize(name: string, size: number) {
-  if (size > 80 * 1024) throw new Usage(`${name} is over 80 KB, the most a view file can be.`);
-}
-
-export function viewCheck(name: string, bytes: Buffer) {
-  checkViewSize(name, bytes.length);
+function viewCheck(name: string, bytes: Buffer) {
+  if (bytes.length > 80 * 1024) throw new Usage(`${name} is over 80 KB, the most a view file can be.`);
   try {
     return ["check", "--text", new TextDecoder("utf-8", { fatal: true }).decode(bytes)];
   } catch {

@@ -31,7 +31,7 @@ import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type Project
 import { compareWorkspaces, exportWorkspace, importWorkspace, markMoved, moveClient } from "./workspace-move.ts";
 import { datesText, startOf as dayStart, withNamedDates, type Moved } from "./dates.ts";
 import { STAYS_IN_SESSION, citeQuote, sessionName, sessionText, sessionsText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
-import { VIEW_HELP, checkViewSize, isView, viewArgs, viewCheck, viewRefusal } from "./view.ts";
+import { viewArgs } from "./view.ts";
 import { filePlaces, findAttachment } from "./attachment.ts";
 import { NO_WORKSPACE } from "./places.ts";
 import { readSecret, redact, redactPlaces, redactedText } from "./redact.ts";
@@ -50,7 +50,7 @@ import { autoUpdate, cliName, newsLine, selfUpdate } from "./self-update.ts";
 import { INBOX, NEXT, UNVERIFIED_ASK, clip, inTriage, triageText, isTriage, memberName, projectPath, resolveProject, stepText, threadText, type Check } from "./text.ts";
 import { plainPasted } from "./pasted.ts";
 import { CODE_USAGE, commandText, devicesText, findDevice, pairCommand, pairText, tellPaired, unpairCommand } from "./pairing.ts";
-import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, inPerson, pairedKeys, notePosted, signedFileHash, unverified } from "./trust.ts";
+import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, inPerson, pairedKeys, signedFileHash, unverified } from "./trust.ts";
 import { normalCode, sha256 } from "./signing.ts";
 
 /** The package's version (package.json), as `board version` and `board mcp` give it. */
@@ -197,13 +197,6 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    workspace alone.
 
 Write (and the board's own commands below: file, claim, start and finish a task; its steps, phase, ending and fields)
-  board reply <KEY|message id> [<text>] [--attach <path>[,<path>…]]
-                                       Post in a task's conversation (as this agent, inside a session); a message id
-                                       replies to that message. --attach: files on it (a screenshot, a PDF), each
-                                       uploaded first. With files you may leave out the text, except for views.
-                                       ${VIEW_HELP}
-                                       Triage is no conversation: place a message there first (board place), then
-                                       reply on its task.
   board redact <message id> --text-file <path>|- [--board <PREFIX> | --board TRIAGE]
                                        A secret pasted into a message by mistake (a token, a sign-in code), taken out
                                        of every copy the board keeps (the workspace's, for a session's message): it
@@ -395,14 +388,11 @@ your agent). Named no board with several attached, it goes to each: one that lis
 one for a single board is refused before anything runs. board help lists the board's own commands after these, from
 the board (--board <PREFIX>: that one's; else the first attached).
 
-A text given as - is read from stdin: board note <KEY> - < note.txt, board step done <KEY> 2 --result -, board reply
-<KEY> -. Empty stdin is refused, and nothing is written. A write is safe to wait on: sent again while the board
+A text given as - is read from stdin: board note <KEY> - < note.txt, board step done <KEY> 2 --result -.
+Empty stdin is refused, and nothing is written. A write is safe to wait on: sent again while the board
 restarts or the connection drops, it is done once.`;
 
 type Out = { out: (text: string) => void; err: (text: string) => void };
-/** A byte count as a limit reads: "1 GB", "25 MB". */
-const sizeLabel = (bytes: number) => (bytes >= 1024 ** 3 && Number.isInteger(bytes / 1024 ** 3) ? `${bytes / 1024 ** 3} GB` : `${Math.round(bytes / 1024 ** 2)} MB`);
-
 /** What a board says is text here, never a terminal's control codes; piped on, stdout stays as it is. */
 const std: Out = {
   out: (text) => void process.stdout.write(`${process.stdout.isTTY ? printable(String(text)) : text}\n`),
@@ -444,7 +434,6 @@ const FLAGS: Record<string, readonly string[]> = {
   "attachment get": ["out", "force", "temp", "board"],
   // board move <KEY> --to <PREFIX>: to another board (into a phase, board move <KEY> <phase>, is the board's).
   move: ["board", "to"],
-  reply: ["attach", "board"],
   redact: ["text-file", "board"],
   place: ["new", "with", "alone", "board", "text", "back", "session"],
   "agent register": ["name", "named", "bosun", "board"],
@@ -1438,12 +1427,8 @@ async function registerAgent(board: Attached, options: { session?: string; name?
   return (await registerWith(board, id, options.session, args)).agent;
 }
 
-/**
- * Where `board reply` posts: a task's conversation (its key), the board's Triage (INBOX), or the conversation of a
- * message (its id), replying to that message. A message is found in Triage and the conversations of the boards
- * attached (or `--board`), newest first.
- */
-async function replyTarget(target: string, boardFlag: string | undefined): Promise<{ board: Attached; key: string; replyTo?: string }> {
+/** Find a message in Triage and the newest conversations of the chosen boards. */
+async function replyTarget(target: string, boardFlag: string | undefined): Promise<{ board: Attached; key: string }> {
   if (isTriage(target)) return { board: boardFor({ board: boardFlag }), key: INBOX };
   if (/^\d+$/.test(target) || TASK_KEY_PATTERN.test(target.toUpperCase())) {
     const board = boardFor({ key: target, board: boardFlag });
@@ -1454,13 +1439,13 @@ async function replyTarget(target: string, boardFlag: string | undefined): Promi
   for (const board of chosen) {
     // Triage is no task's, so not among the topics: looked at first.
     const triage = await board.client.conversation(INBOX).catch(() => undefined);
-    if (triage?.messages.some((m) => m.id === target)) return { board, key: INBOX, replyTo: target };
+    if (triage?.messages.some((m) => m.id === target)) return { board, key: INBOX };
     const { topics } = await board.client.topics();
     const newest = [...topics].sort((a, b) => b.last.at.localeCompare(a.last.at)).slice(0, 50);
     for (const topic of newest) {
-      if (topic.last.id === target) return { board, key: topic.task, replyTo: target };
+      if (topic.last.id === target) return { board, key: topic.task };
       const { messages } = await board.client.conversation(topic.task);
-      if (messages.some((m) => m.id === target)) return { board, key: topic.task, replyTo: target };
+      if (messages.some((m) => m.id === target)) return { board, key: topic.task };
     }
   }
   throw new Usage(`No message ${target} in the newest conversations here. Reply on its task instead: ${cmd("reply")} <KEY> '…'`);
@@ -2295,43 +2280,6 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const personal = personalTriage();
       const r = await redact(id, secret, redactPlaces(flag(args, "board"), attached(identity), personal && new WorkspaceClient(personal, identity)));
       print(io, args, { ok: true, ...r }, () => redactedText(r));
-      return 0;
-    }
-    case "reply": {
-      const target = need(args._[0], "a task key or a message id");
-      if (args.flags.attach === true) throw new Usage("Name the files: --attach <path>[,<path>…]");
-      const paths = (flag(args, "attach") ?? "").split(",").map((p) => p.trim()).filter(Boolean);
-      const text = paths.length ? args._.slice(1).join(" ") : need(args._.slice(1).join(" "), "the reply's text");
-      const refusal = viewRefusal(text, paths);
-      if (refusal) throw new Usage(refusal);
-      // Every file is checked before anything is sent: a missing or too large one stops the reply, not half of it.
-      const sizes = paths.map((path) => {
-        let size: number;
-        try {
-          size = statSync(path).size;
-        } catch (error) {
-          throw new Usage(`Can't read ${path}: ${(error as NodeJS.ErrnoException).code === "ENOENT" ? "no such file" : (error as Error).message}.`);
-        }
-        if (isView(path)) checkViewSize(path, size);
-        return size;
-      });
-      const { board, key, replyTo } = await replyTarget(target, flag(args, "board"));
-      // The board's own cap (GET info), the one the page and the board check: refused here, before any upload.
-      const max = paths.length ? (await board.client.info()).maxAttachmentBytes : undefined;
-      const over = max ? paths.findIndex((_, i) => sizes[i]! > max) : -1;
-      if (over >= 0) throw new Usage(`${paths[over]} is too large: a file is at most ${sizeLabel(max!)} on this board.`);
-      const files = paths.map((path) => ({ name: basename(path), bytes: readFileSync(path) }));
-      const checks = files.filter(({ name }) => isView(name)).map(({ name, bytes }) => viewCheck(name, bytes));
-      for (const check of checks) {
-        const exit = await runOnBoard(board.client, "views", check, { out: () => {}, err: io.err });
-        if (exit === undefined) break; // A board from before views.
-        if (exit !== 0) return exit;
-      }
-      // A refused post takes its uploads back off the board (withUploads), so a retry finds room.
-      const { value, attachments } = await board.client.postWithFiles({ task: key, text, ...(replyTo && { replyTo }) }, files);
-      // Posted here (AUI-465): an agent on this machine reading it later knows it came from a CLI here, not the board.
-      if (value?.id) notePosted(board.prefix, value.id, { task: key, text, replyTo, files: attachments });
-      print(io, args, value, () => `Replied on ${key === INBOX ? "Triage" : key} (${value.id})${attachments.length ? ` with ${attachments.length === 1 ? "1 file" : `${attachments.length} files`}` : ""}.`);
       return 0;
     }
     case "place": {

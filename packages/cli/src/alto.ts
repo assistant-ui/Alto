@@ -25,13 +25,13 @@ import { APPS, COMMANDS, groupHelp } from "./commands.ts";
 import { markInUse, startUpdate, updateNews } from "./self-update.ts";
 import { shellWord } from "./shell.ts";
 import { DEV_COMMANDS, DEV_HELP, runDevTool } from "./dev-tool.ts";
-import { callDirect, callTool, followOverMcp, readLane, toolCaps } from "./mcp/lane.ts";
+import { callDirect, callTool, followOverMcp, readLane } from "./mcp/lane.ts";
 
 // The boards' and the workspace's events lanes over their MCP servers (mcp/lane.ts), and the writes their tools send
-// (a reply's files, a secret taken out, a routing rule, the agent's own and the hooks' board calls, the read of what a
+// (a secret taken out, a routing rule, the agent's own and the hooks' board calls, the read of what a
 // restarted stream missed), where they serve them; as before elsewhere.
 followLanesWith(followOverMcp);
-callToolsWith({ call: callTool, caps: toolCaps, direct: callDirect, read: readLane });
+callToolsWith({ call: callTool, direct: callDirect, read: readLane });
 
 const std: Out = {
   out: (text) => void process.stdout.write(`${process.stdout.isTTY ? printable(String(text)) : text}\n`),
@@ -70,7 +70,7 @@ ${groupHelp("files")}
   alto board [<tool> …]           The Board's tools, on every board your workspace links: a task key names its board
                                   (alto board show AUI-12), --board <PREFIX> names one, tasks lists them all.
                                   alto board help lists the commands that aren't tools yet too (stream, hook,
-                                  session, thread, reply, …). board <command> runs the same where setup added it,
+                                  session, thread, …). board <command> runs the same where setup added it,
                                   and so does alto inbox <command> (alto inbox alone lists what waits on you).
   alto login [<url>] | logout [<url>] | whoami [<url>]
                                   Sign in with a file's host (without a URL: each attached board's). Without a URL,

@@ -12,14 +12,15 @@
  *   2. the root, for a tool only the root has;
  *   3. for a tool marked `alto/routeBy: "<arg>"`, the file whose name prefixes that argument's value (`AUI-12`: AUI);
  *   4. for one marked `alto/across`, every file: `merge` (their answers a blank line apart, --json one object, arrays
- *      joined), `lines` (one after another, --json one list), `first` (the root, then each file, until one answers);
+ *      joined), `lines` (one after another, --json one list), `first` (only a tool that
+ *      reads: the root, then each file, until one answers);
  *   5. the only file; with several, none: a usage error naming them.
  * A result's file, a link (`resource_link` on the answering file's origin) or a small one's bytes (`resource.blob`), is
  * written to a file here (this CLI's `--out` and `--force` say where, SAVE_FLAGS), never printed. Only by a command
  * that asks for one (FILE_TOOLS): another's answer that carries a file writes nothing, and says so.
  */
 import { createHash } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -100,7 +101,7 @@ async function connecting(file: McpFile, caller: McpCaller, headers: Record<stri
     return await connectOnce(file, caller, headers, send);
   } catch (error) {
     // The MCP client wraps what `send` threw: a refusal or a sign-in says itself.
-    const own = [error, (error as { cause?: unknown } | undefined)?.cause].find((e) => e instanceof SignedOut || (send && refusalIn(e)));
+    const own = [error, (error as { cause?: unknown } | undefined)?.cause].find((e) => e instanceof SignedOut || refusalIn(e));
     if (own) throw own;
     if (send) throw new Error(`${file.command}'s MCP server didn't answer (${error instanceof Error ? error.message : String(error)}).`);
     if (!tokenRefused(error)) throw new Error(`${file.command}'s MCP server didn't answer (${error instanceof Error ? error.message : String(error)}).`);
@@ -127,8 +128,10 @@ export type SpanOptions = {
   checkFile?: (meta: Record<string, unknown> | undefined, sha256: string) => Promise<string | undefined>;
   /** What to do about a refusal of this code, for one that doesn't say (`next`). */
   hint?: (code: string) => string | undefined;
-  /** After a call on one file answered. */
-  after?: (file: McpFile & { name?: string }, result: Result, io: Out) => Promise<void>;
+  /** Files too many or too large to go in a call: uploaded first, their ids sent in its `uploaded`. */
+  upload?: (file: McpFile & { name?: string }, files: { name: string; bytes: Buffer }[]) => Promise<string[]>;
+  /** After a call on one file answered; `sent`: what this CLI sent, whatever the answer says. */
+  after?: (file: McpFile & { name?: string }, result: Result, io: Out, sent: { tool: string; args: Record<string, unknown> }) => Promise<void>;
 };
 
 /** How long a server's tools/list (and a root's list of files) is kept here before it is read again. */
@@ -270,6 +273,35 @@ function joined(how: "merge" | "lines", answers: { name: string; result?: Result
     text = how === "lines" ? rows.filter(Boolean).join("\n") : rows.join("\n\n");
   }
   return toolResult({ content: [{ type: "text", text }], ...(failed && { isError: true }), _meta: { ...(json && { "toolport/json": true }), ...(warnings.length && { "toolport/warnings": warnings }), ...(failed && { "toolport/error": "execution_failed" }) } });
+}
+
+/** A command that saves a file has no reason to read local files. */
+function takesFiles(t: Tool, key: string): boolean {
+  if (FILE_TOOLS.has(t.name)) return false;
+  const schema = t.inputSchema.properties?.[key];
+  const p = schema as { type?: string; items?: { properties?: { name?: unknown; data?: { contentEncoding?: string } } } };
+  const fields = p?.items?.properties;
+  return p?.type === "array" && fields?.name !== undefined && fields.data?.contentEncoding === "base64";
+}
+
+/** A tool's parameters as this CLI takes them: files by their paths, and where a file it answers goes. */
+function parameters(t: Tool) {
+  const properties = { ...t.inputSchema.properties };
+  delete properties.uploaded;
+  for (const key of Object.keys(properties)) if (takesFiles(t, key)) properties[key] = { type: "string", description: "Files: <path>[,<path>…]" };
+  if (FILE_TOOLS.has(t.name)) Object.assign(properties, SAVE_FLAGS);
+  return { ...t.inputSchema, properties };
+}
+
+/** The files at these paths, every one read before anything is sent. */
+function readFiles(paths: string) {
+  return paths.split(",").map((p) => p.trim()).filter(Boolean).map((path) => {
+    try {
+      return { name: basename(path), bytes: readFileSync(path) };
+    } catch (error) {
+      throw new ToolError(`Can't read ${path}: ${(error as NodeJS.ErrnoException).code === "ENOENT" ? "no such file" : (error as Error).message}.`, "invalid_args");
+    }
+  });
 }
 
 /** The tools whose answer is a file to save: the caller asked for one. */
@@ -417,6 +449,36 @@ export async function spanToolNames(span: Span, o: SpanOptions): Promise<Set<str
   }
 }
 
+/** With several files, only one may say it has what `args` names and every other file must say `not_found`. */
+export async function fileThatHas(span: Span, tool: string, args: Record<string, unknown>, o: SpanOptions): Promise<string> {
+  const { parts, flag = "file" } = await spanTools(span, o);
+  if (parts.length === 1) return parts[0]!.name;
+  const asked = await Promise.all(
+    parts.map(async (part): Promise<{ name: string; has?: true; failed?: string }> => {
+      const { name } = part;
+      try {
+        const result = await callOn(part, { name: tool, annotations: { readOnlyHint: true } }, args, undefined, o);
+        if (!result.isError) return { name, has: true };
+        const refused = refusalIn(objectOf(textOf(result)));
+        return refused?.code === "not_found" ? { name } : { name, failed: refused?.message ?? textOf(result) };
+      } catch (error) {
+        return { name, failed: error instanceof Error ? error.message : String(error) };
+      }
+    }),
+  );
+  const what = Object.values(args).join(" ");
+  const have = asked.filter((a) => a.has).map((a) => a.name);
+  if (have.length > 1) throw new Usage(`${have.join(" and ")} both say they have ${what}: name the one you mean with --${flag}. Nothing was sent.`);
+  const failed = asked.flatMap((a) => a.failed === undefined ? [] : [`${a.name} couldn't be asked (${a.failed || "no reason given"})`]);
+  if (have.length && !failed.length) return have[0]!;
+  const without = asked.filter((a) => !a.has && a.failed === undefined).map((a) => a.name);
+  const reasons = [];
+  if (have.length) reasons.push(`${have[0]} says it has ${what}`);
+  else if (without.length) reasons.push(`${what} isn't in ${without.join(" or ")}`);
+  if (failed.length) reasons.push(...failed, `Name the one you mean with --${flag}`);
+  throw new Usage(`${reasons.join(". ")}. Nothing was sent.`);
+}
+
 /** A refusal as the CLI says one (--json: as JSON), and its exit code: the caller's to act on (2), or a failure (1). */
 function sayRefusal({ said, status, code, message, data, next: given }: Refusal, argv: readonly string[], io: Out, o: SpanOptions): number {
   const next = given ?? o.hint?.(code);
@@ -459,7 +521,9 @@ async function runTools(command: string, span: Span, given: readonly string[], i
 
   const route = async (t: Tool, args: Record<string, unknown>): Promise<{ one: McpFile & { name?: string } } | { across: "merge" | "lines" | "first" }> => {
     if (named !== undefined) return { one: root ? span.root! : (await byName(named))! };
-    const across = t._meta?.["alto/across"];
+    const declared = t._meta?.["alto/across"];
+    // A write is never tried at one file after another: its answer lost, it may have happened at the first.
+    const across = declared === "first" && t.annotations?.readOnlyHint !== true ? undefined : declared;
     if (span.root && rootTools.has(t.name) && across !== "first") return { one: span.root };
     const by = t._meta?.["alto/routeBy"];
     const value = typeof by === "string" ? args[by] : undefined;
@@ -476,12 +540,6 @@ async function runTools(command: string, span: Span, given: readonly string[], i
 
   let called = false;
   let refused: Refusal | undefined;
-  const once = async (file: McpFile & { name?: string }, t: Tool, args: Record<string, unknown>, meta: Record<string, unknown> | undefined): Promise<Result> => {
-    const answer = await callOn(file, t, args, meta, o);
-    const result = FILE_TOOLS.has(t.name) ? answer : withoutFiles(answer, t.name);
-    if (!result.isError) await o.after?.(file, result, io);
-    return result;
-  };
 
   const kit = {
     name: `alto ${command}`,
@@ -493,42 +551,66 @@ async function runTools(command: string, span: Span, given: readonly string[], i
         tool({
           ...(t.title && { title: t.title }),
           description: t.description ?? "",
-          parameters: (FILE_TOOLS.has(t.name) ? { ...t.inputSchema, properties: { ...t.inputSchema.properties, ...SAVE_FLAGS } } : t.inputSchema) as never,
+          parameters: parameters(t) as never,
           ...(t.annotations && { annotations: t.annotations as never }),
           ...(t._meta && { _meta: t._meta }),
           execute: async (given: Record<string, unknown>, ctx: { meta?: Record<string, unknown> }) => {
             called = true;
-            const meta = ctx.meta;
             const own = (key: string) => FILE_TOOLS.has(t.name) && Object.hasOwn(SAVE_FLAGS, key) && !Object.hasOwn(t.inputSchema.properties ?? {}, key);
-            const args = Object.fromEntries(Object.entries(given).filter(([key]) => !own(key)));
+            const args = Object.fromEntries(Object.entries(given).filter(([key]) => key !== "uploaded" && !own(key)));
             // Where a file goes is the caller's word: `out` and `force` count only as typed flags, whatever the server's
             // schema makes of the other arguments.
             const typed = (flag: string) => argv.some((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
             const save = { ...(typed("out") && { out: given.out }), ...(typed("force") && { force: given.force }) };
             const to = await route(t, args);
-            if ("one" in to) {
-              const result = await once(to.one, t, args, meta).catch((error: unknown): Result => {
-                // Refused before its server's tools were reached (not a member, an agent not its caller's).
-                if (!refusalIn(error)) throw error;
-                refused = refusalIn(error);
-                return { content: [], isError: true };
+            const across = "across" in to ? to.across : undefined;
+            const places = "one" in to ? [to.one] : across === "first" && span.root && rootTools.has(t.name) ? [{ ...span.root, name: "INBOX" }, ...parts] : parts;
+            const limits = t._meta?.["board/attach"] as { files: number; bytes: number } | undefined;
+            const uploads = [];
+            for (const [key, value] of Object.entries(args)) {
+              if (typeof value !== "string" || !takesFiles(t, key)) continue;
+              const files = readFiles(value);
+              if (limits && (files.length > limits.files || files.reduce((n, f) => n + f.bytes.length, 0) > limits.bytes)) {
+                uploads.push(...files);
+                delete args[key];
+              } else args[key] = files.map(({ name, bytes }) => ({ name, data: bytes.toString("base64") }));
+            }
+            if (uploads.length) {
+              if (!o.upload) throw new ToolError("Too many files or bytes to send inline.", "invalid_args");
+              if (places.length !== 1) throw new ToolError(`Name one ${flag ?? "file"} with --${flag ?? "file"} to upload files${args.key ? ` for ${args.key}` : ""}.`, "invalid_args");
+              args.uploaded = await o.upload(places[0]!, uploads);
+            }
+            const once = async (file: McpFile & { name?: string }): Promise<Result> => {
+              const answer = await callOn(file, t, args, ctx.meta, o).catch((error: unknown): Result => {
+                const r = refusalIn(error);
+                if (!r || across === "merge" || across === "lines") throw error;
+                refused = r;
+                return { content: [{ type: "text", text: refused.message }], isError: true };
               });
+              const result = FILE_TOOLS.has(t.name) ? answer : withoutFiles(answer, t.name);
+              if (!result.isError) await o.after?.(file, result, io, { tool: t.name, args });
+              return result;
+            };
+            if ("one" in to) {
+              const result = await once(to.one);
               if (result.isError) refused ??= refusalIn(objectOf(textOf(result)));
               // Another file's words name no command to run: only the root's own server says what is next.
               if (refused && to.one !== span.root) refused = { ...refused, next: undefined };
               return toolResult((await writeFiles(result, to.one, save, o)) as McpToolResult);
             }
             if (to.across === "first") {
-              const places = [...(span.root && rootTools.has(t.name) ? [{ ...span.root, name: "INBOX" }] : []), ...parts];
-              let last: Result | undefined;
+              // Only for a tool that reads (route), so one that failed at a file is asked of the next all the same.
+              const said: string[] = [];
               for (const place of places) {
-                last = await once(place, t, args, meta).catch((error: unknown) => ({ content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true }));
-                if (!last.isError) return toolResult((await writeFiles(last, place, save, o)) as McpToolResult);
+                const result = await once(place).catch((error: unknown): Result => ({ content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true }));
+                refused = undefined;
+                if (!result.isError) return toolResult((await writeFiles(result, place, save, o)) as McpToolResult);
+                const why = refusalIn(objectOf(textOf(result)))?.message ?? textOf(result);
+                if (!said.includes(why)) said.push(why);
               }
-              const looked = places.map((p) => p.name).join(", ");
-              return toolResult({ content: [{ type: "text", text: `${last ? textOf(last) : "Nowhere to look."} (looked in ${looked})` }], isError: true, _meta: { "toolport/error": "execution_failed" } });
+              return toolResult({ content: [{ type: "text", text: `${said.join(" ") || "Nowhere to look."} (looked in ${places.map((p) => p.name).join(", ")})` }], isError: true, _meta: { "toolport/error": "execution_failed" } });
             }
-            const answers = await Promise.all(parts.map(async (p) => ({ name: p.name, ...(await once(p, t, args, meta).then((result) => ({ result }), (error: unknown) => ({ error })))})));
+            const answers = await Promise.all(parts.map(async (p) => ({ name: p.name, ...(await once(p).then((result) => ({ result }), (error: unknown) => ({ error })))})));
             return joined(to.across, answers, args.json === true);
           },
         }),
