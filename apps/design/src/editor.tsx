@@ -44,7 +44,7 @@ type Props = {
   children: ReactNode;
   /** What stands in the bar before the app's own buttons. */
   earlier?: ReactNode;
-  choose: (id: string) => void; manage: (target: string, op: PageEdit) => Promise<boolean>; backup: () => void;
+  choose: (id: string) => void; manage: (target: string, op: PageEdit, revision?: number) => Promise<boolean>; backup: () => void;
   importPages: (file: File) => Promise<boolean>;
   views: Map<string, Viewport>;
   pageScroll: React.RefObject<number>;
@@ -385,7 +385,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
         <IconButton label="Insert image" icon={Image01Icon} onClick={() => chooseImage()} />
       </>}
     </div>}
-    {left && <LayerList pageScroll={pageScroll} pages={state.pages} page={state.page} manage={canEdit ? manage : undefined}
+    {left && <LayerList pageScroll={pageScroll} pages={state.pages} page={state.page} revision={state.revision} manage={canEdit ? manage : undefined}
       choose={(id) => { if (narrow) showLayers(false); choose(id); }} doc={doc} chosen={ids} width={leftRoom ? leftRoom - 16 : 264} size={setLeft} pick={reveal} edit={canEdit ? edit : undefined} close={() => showLayers(false)} library={library} insert={(node) => void add([node])} />}
     {properties && selected && <Inspector asked={asked} node={selected} doc={doc} edit={edit} editTo={editTo} select={reveal}
       selected={chosen} canEdit={canEdit} lock={lock} width={rightRoom ? rightRoom - 16 : 296} size={setRight}

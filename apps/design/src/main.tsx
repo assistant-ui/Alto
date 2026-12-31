@@ -172,9 +172,9 @@ function File({ worker }: { worker: LiveWorker }) {
       throw e;
     }
   });
-  const manage = (target: string, op: PageEdit) => run(async () => {
+  const manage = (target: string, op: PageEdit, revision = state!.revision) => run(async () => {
     const open = follow();
-    const receipt = await send(state!.revision, op, uid(), false, target);
+    const receipt = await send(revision, op, uid(), false, target);
     if (op.type === "create" || (op.type === "delete" && target === page)) open(receipt.page);
   });
   const importPages = (file: File) => run(async () => {
