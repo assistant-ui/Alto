@@ -19,6 +19,7 @@ import { canWrite, statewireFile, type AltoClaims, type Sql as FileSql } from "@
 import { apply } from "../../shared/model/apply";
 import { emptyDoc } from "../../shared/model/nodes";
 import { leftOut, parseNode, parseOps, treeError } from "../../shared/model/serialize";
+import { withTextBoxes } from "../../shared/model/text";
 import { EPSILON, transact } from "../../shared/model/transact";
 import type { Op, SceneNode, Vec } from "../../shared/model/types";
 import { useState } from "react";
@@ -240,7 +241,7 @@ const FrameHost = resource((file: FrameFile) => {
         },
       }),
       apply: tool({
-        description: `Runs one batch of ops on the design: { type: "create", node }, { type: "set", id, props }, { type: "delete", id, rev }. rev is the one read or apply answered for the node. Every delete needs it, and a frame or group goes only with all that is in it, each by its own; so do a set that gives a text other content or a path other points, and a create under an id that is there. Where somebody has changed one since, or put something in a frame that goes, nothing of the batch is done, and the refusal names it, as it is now. A create with a rev is refused where somebody has deleted that node since. An auto layout frame places what is in it, and a group fits its layers and goes with the last of them: a place or size set against that does nothing. Answers how many nodes changed, in missing the ids it set or made that aren't in the design after it, and by id the new revs of those it made or named with their rev, up to 200.`,
+        description: `Runs one batch of ops on the design: { type: "create", node }, { type: "set", id, props }, { type: "delete", id, rev }. rev is the one read or apply answered for the node. Every delete needs it, and a frame or group goes only with all that is in it, each by its own; so do a set that gives a text other content or a path other points, and a create under an id that is there. Where somebody has changed one since, or put something in a frame that goes, nothing of the batch is done, and the refusal names it, as it is now. A create with a rev is refused where somebody has deleted that node since. An auto layout frame places what is in it, and a group fits its layers and goes with the last of them: a place or size set against that does nothing. A text is drawn as its lines are, never wrapped: a set that gives it other content or another fontSize and no width or height makes its box about big enough. Answers how many nodes changed, in missing the ids it set or made that aren't in the design after it, and by id the new revs of those it made or named with their rev, up to 200.`,
         parameters: { type: "object", properties: { ops: { type: "array", items: { type: "object", additionalProperties: true } } }, required: ["ops"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ ops }, { caller }) => {
@@ -260,7 +261,7 @@ const FrameHost = resource((file: FrameFile) => {
               if (key) throw invalid(`It isn't a valid change (node ${op.type === "create" ? op.node.id : op.id}: ${key}: not a property of a ${node && key.startsWith("node.") ? node.type : op.type}).`);
             }
           }
-          const done = commands.as(caller).apply(sent);
+          const done = commands.as(caller).apply(parsed.ok ? withTextBoxes(before, sent) : sent);
           // Before anything is waited for: another call may change them.
           const revs = revsAfter(before, nodes.all(), named);
           const missing = missingAfter(nodes.all(), named);
