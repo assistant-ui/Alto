@@ -31,7 +31,7 @@ import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type Workspa
 import { datesText, startOf as dayStart, type Moved } from "./dates.ts";
 import { STAYS_IN_SESSION, citeQuote, sessionName, sessionText, sessionsText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
 import { findAttachment } from "./attachment.ts";
-import { NO_WORKSPACE } from "./places.ts";
+import { NO_WORKSPACE, said } from "./places.ts";
 import { readSecret, redact, redactedText } from "./redact.ts";
 import { TASK_KEY_PATTERN, type Agent, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
 import { DEFAULT_ROUTING, ROUTING_TEMPLATES } from "./routing.ts";
@@ -2007,8 +2007,7 @@ export async function main(given: string[], io: Out = std): Promise<number> {
       io.err(error.message);
       return 2;
     }
-    const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : "";
-    io.err(`board: ${saidLine(`${error instanceof Error ? error.message : String(error)}${cause}`)}`);
+    io.err(`board: ${saidLine(said(error))}`);
     return 1;
   }
 }

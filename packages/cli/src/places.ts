@@ -107,7 +107,7 @@ export async function findPlace<P extends { prefix: string }, T>(
 
 type Failure = { place: { prefix: string }; error: unknown };
 
-function said(error: unknown): string {
+export function said(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
   const { cause, message } = error;
   // A connection refused on several addresses can have a code but no cause message.
