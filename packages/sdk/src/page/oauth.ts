@@ -29,15 +29,17 @@ export interface OAuthClient {
  *   - needs-client: no client for this app on this host yet. Show `redirectUri` (https://<host>/dbcr/<app DID>/callback)
  *     to register on an OAuth client, and give its id (and secret) with setClient.
  *   - signed-out: signIn() from a tap takes the tab to the provider and back (rejects "declined" when the person
- *     stays). `error` is how the last try ended, told once. forgetClient() when the client is the owner's own.
+ *     stays). `error` is how the last try ended, told once. "refused": the provider doesn't take the app's client, or
+ *     won't renew the sign-in the file had, which is said until someone signs in again. forgetClient() when the client is
+ *     the owner's own. signOut() when the file still has a sign-in its provider won't renew: forgets it.
  *   - signed-in: the backend's env.alto.oauth(client).token() answers a token.
  */
 export type OAuthState<C extends OAuthClient = OAuthClient> =
   | { status: "needs-client"; redirectUri: string; setClient(client: C extends { clientSecret: string } ? { id: string; secret: string } : { id: string }): Promise<OAuthState<C>> }
-  | { status: "signed-out"; error?: "denied" | "scope" | "failed"; signIn(): Promise<void>; forgetClient?(): Promise<OAuthState<C>> }
+  | { status: "signed-out"; error?: "denied" | "scope" | "refused" | "failed"; signIn(): Promise<void>; forgetClient?(): Promise<OAuthState<C>>; signOut?(): Promise<OAuthState<C>> }
   | { status: "signed-in"; signOut(): Promise<OAuthState<C>> };
 
-type Answer = { status: "needs-client"; redirectUri: string } | { status: "signed-out"; own?: boolean; error?: "denied" | "scope" | "failed" } | { status: "signed-in" };
+type Answer = { status: "needs-client"; redirectUri: string } | { status: "signed-out"; own?: boolean; kept?: true; error?: "denied" | "scope" | "refused" | "failed" } | { status: "signed-in" };
 
 export interface OAuthDeps {
   /** One sign-in call to the file (POST <file>/_oauth { op, client, input }), its JSON answer; throws CloudError. */
@@ -65,5 +67,6 @@ export function oauthSnapshot<C extends OAuthClient>(deps: OAuthDeps, answer: An
       await deps.redirect((await made).startUrl);
     },
     ...(answer.own ? { forgetClient: () => next("forget-client") } : {}),
+    ...(answer.kept ? { signOut: () => next("sign-out") } : {}),
   };
 }

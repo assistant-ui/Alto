@@ -16,7 +16,7 @@
 // (AppStore oauthConfig). No client id is ever in an app's code, and no provider name in the platform's.
 //
 // The file's calls (AppRunner `_oauth`, from the app's own origin with its DBAT token): POST { op, client, input? }
-//   op "state"          anyone who may call the file: { status: "needs-client", redirectUri } | { status: "signed-out", error?, own } | { status: "signed-in" }
+//   op "state"          anyone who may call the file: { status: "needs-client", redirectUri } | { status: "signed-out", error?, own, kept? } | { status: "signed-in" }
 //   op "set-client"     the owner in person: input { id, secret? }, kept by the host, never handed back
 //   op "forget-client"  the owner in person: forgets their client, and signs out
 //   op "sign-out"       the owner in person: revokes (when the client names a revoke URL) and forgets the tokens

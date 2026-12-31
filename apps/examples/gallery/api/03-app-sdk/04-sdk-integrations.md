@@ -66,7 +66,7 @@ if (auth.status === "signed-out") {
 | `status` | Next step |
 | --- | --- |
 | `needs-client` | If the owner is providing their own client, show `redirectUri` for registration. Call `setClient({ id })`, adding `secret` for a confidential client. |
-| `signed-out` | Offer `signIn()` from a press. On return, check `error` for `denied`, `scope` or `failed`. Owner-provided clients may support `forgetClient()`. |
+| `signed-out` | Offer `signIn()` from a press. Check `error` for `denied`, `scope`, `refused` or `failed`. `refused` means that the provider doesn’t accept the app’s OAuth client or won’t renew the sign-in. If signing in again doesn’t help, the client needs a repair. If the state has `signOut()`, offer it to remove the sign-in that couldn’t be renewed. Owner-provided clients may support `forgetClient()`. |
 | `signed-in` | The backend can obtain the token through `env.alto.oauth(client).token()`. Offer `signOut()`. |
 
 `setClient()`, `signOut()` and `forgetClient()` return the next state. Offer `signIn()` directly from the owner’s button. If they decline, it can reject with `declined`.

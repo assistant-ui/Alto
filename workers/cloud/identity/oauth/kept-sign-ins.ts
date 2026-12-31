@@ -71,7 +71,8 @@ const PROVIDER_BYTES = 65_536;
 
 /**
  * Refusals of a renewal that waiting doesn't end, besides invalid_grant (RFC 6749, 5.2; the last two are GitHub's). Most
- * are about the client, which its publisher may repair, so the sign-in is kept.
+ * are about the client, which its publisher may repair, so the sign-in is kept. A new sign-in may be refused for them too:
+ * state()'s error says "refused" of both.
  */
 const REFUSED = new Set<unknown>(["invalid_client", "unauthorized_client", "incorrect_client_credentials", "bad_refresh_token"]);
 
@@ -225,7 +226,7 @@ export function keptSignIns(host: SignInHost) {
     const flows = host.rows.names("flow:").map((name) => ({ name, at: host.rows.get(name)?.at ?? 0 })).sort((a, b) => b.at - a.at);
     for (const [i, f] of flows.entries()) if (i >= MOST_FLOWS - 1 || f.at < Date.now() - OAUTH_FLOW_MS) drop(f.name);
   };
-  const state = async (raw: unknown): Promise<{ status: "needs-client" } | { status: "signed-in" } | { status: "signed-out"; own: boolean; error?: string }> => {
+  const state = async (raw: unknown): Promise<{ status: "needs-client" } | { status: "signed-in" } | { status: "signed-out"; own: boolean; error?: string; kept?: true }> => {
     const def = checked(raw);
     const client = await clientOf(def);
     if (!client) return { status: "needs-client" };
@@ -233,7 +234,7 @@ export function keptSignIns(host: SignInHost) {
     if (t && !t.refused) return { status: "signed-in" };
     const error = await get<string>(`error:${keyOf(def)}`);
     if (error) drop(`error:${keyOf(def)}`);
-    return { status: "signed-out", own: client.own, ...(typeof error === "string" ? { error } : {}) };
+    return { status: "signed-out", own: client.own, ...(typeof error === "string" ? { error } : t ? { error: "refused" } : {}), ...(t ? { kept: true } : {}) };
   };
   const expiry = (answer: Record<string, unknown>) => (typeof answer.expires_in === "number" ? { expires: Date.now() + answer.expires_in * 1000 } : {});
   const tokenOf = async (def: OAuthDefinition): Promise<string | undefined> => {
@@ -257,7 +258,7 @@ export function keptSignIns(host: SignInHost) {
         const name = `tokens:${k}`;
         const row = host.rows.get(name);
         if ((await get<Tokens>(name))?.refresh !== now.refresh) return undefined;
-        // Sealing waits too: only over the row just read.
+        // Reading and sealing wait too: only the row just read is written over or dropped.
         const keep = async (t: Tokens) => {
           const value = await seal(name, t);
           if (host.rows.get(name)?.value !== row?.value) return false;
@@ -266,7 +267,7 @@ export function keptSignIns(host: SignInHost) {
         };
         if (!ok || typeof answer.access_token !== "string") {
           if (answer.error === "invalid_grant") {
-            drop(name);
+            if (host.rows.get(name)?.value === row?.value) drop(name);
             return undefined;
           }
           if (REFUSED.has(answer.error)) {
@@ -322,7 +323,7 @@ export function keptSignIns(host: SignInHost) {
       const client = await clientOf(def);
       if (!client || client.id !== flow.client || typeof input.code !== "string") return fail("failed");
       const { ok, answer } = await exchange(def, client, { grant_type: "authorization_code", code: input.code, redirect_uri: flow.redirect, code_verifier: flow.verifier }).catch(() => ({ ok: false, answer: {} as Record<string, unknown> }));
-      if (!ok || typeof answer.access_token !== "string") return fail("failed");
+      if (!ok || typeof answer.access_token !== "string") return fail(REFUSED.has(answer.error) ? "refused" : "failed");
       // Not compared as written, because each provider writes what it gave in its own way: GitHub with commas between,
       // Microsoft in its own capitals and without offline_access (a refresh token says it was given), Google with URLs for
       // email and profile. Both sides are split alike: an app may hold a comma list in one entry, as Slack wants it.

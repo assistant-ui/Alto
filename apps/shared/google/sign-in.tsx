@@ -28,9 +28,10 @@ interface GoogleWords {
 type GoogleClient = OAuthClient & { clientSecret: string };
 type OAuthError = NonNullable<Extract<OAuthState, { status: "signed-out" }>["error"]>;
 
-const LAST_TRY: Record<OAuthError, (w: GoogleWords) => string> = {
+const LAST_TRY: Record<OAuthError, (w: GoogleWords, own: boolean) => string> = {
   denied: () => "Google sign-in was cancelled.",
   scope: (w) => `Google didn't give access to ${w.service}: sign in again and leave its box ticked on Google's consent screen.`,
+  refused: (w, own) => `Google refused ${w.app}'s sign-in. Sign in again. If that doesn't help, ${own ? "check your OAuth client in Google Cloud or use another" : "the app's maker has to repair it"}.`,
   failed: () => "Google sign-in didn't finish. Try again.",
 };
 
@@ -210,6 +211,7 @@ function GoogleSetup({ worker, client, account, problem: backendProblem, words, 
       </section>
     );
   const forget = state.forgetClient;
+  const remove = state.signOut;
   return (
     <section className="card">
       <h2>Sign in to Google</h2>
@@ -220,7 +222,19 @@ function GoogleSetup({ worker, client, account, problem: backendProblem, words, 
         <Icon name={GoogleLogo} />
         Sign in with Google
       </button>
-      {state.error && <ErrorLine>{(LAST_TRY[state.error] ?? LAST_TRY.failed)(words)}</ErrorLine>}
+      {state.error && (
+        <ErrorLine>
+          {(LAST_TRY[state.error] ?? LAST_TRY.failed)(words, !!forget)}
+          {remove && (
+            <>
+              {" "}
+              <button type="button" className="tb" onClick={() => step(() => remove(), onSignedOut)}>
+                Remove the old sign-in
+              </button>
+            </>
+          )}
+        </ErrorLine>
+      )}
       {forget && (
         <p>
           With your own OAuth client.{" "}
