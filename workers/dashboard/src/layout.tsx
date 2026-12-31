@@ -2,7 +2,7 @@ import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo,
 import { TabName } from "./components/file-name";
 import { TabSelection, useTabSlide } from "./components/tabs";
 import { useReorder } from "./shell/use-reorder";
-import { NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router";
+import { createPath, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router";
 import { AppIcon } from "./components/app-icon";
 import { Icon } from "./components/icon";
 import { IconButton } from "./components/button";
@@ -381,9 +381,12 @@ export function Layout() {
   const main = useRef<HTMLElement>(null);
   useLeftHome(main);
   const front = active ?? page ?? location.pathname;
-  // Going to what is in front already counts too (a pick in Search); the URL put right in its place doesn't.
-  const went = useRef(location.key);
-  if (navigationType !== "REPLACE") went.current = location.key;
+  // Going to what is in front already counts too (a pick in Search), which puts the same address in its own place (openAt);
+  // the URL put right in its place doesn't.
+  const went = useRef(location);
+  const was = useRef(location);
+  if (navigationType !== "REPLACE" || (was.current !== location && createPath(was.current) === createPath(location))) went.current = location;
+  was.current = location;
   useLayoutEffect(() => {
     if (staying.current) staying.current = false;
     else setAllTabs(false);
