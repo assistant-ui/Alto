@@ -166,7 +166,7 @@ export class Editor {
     }
     if (!text) this.touched = false;
     const before = this.state.doc;
-    const inverse = keepingPlace(before, result.doc, result.inverse);
+    const inverse = keepingPlace(before, result.doc, result);
     this.set({ ...cleared, doc: result.doc, history: text ? recordText(this.state.history, inverse, text, before, result.doc) : record(this.state.history, inverse), selection: existing(result.doc, selection) });
     return this.send?.(changesOnly(before, ops));
   }
@@ -195,7 +195,7 @@ export class Editor {
     const { doc, selection } = this.state;
     if (nodes === doc.nodes) return;
     const of = (all: Record<string, SceneNode>, id: string) => all[id] as unknown as Record<string, unknown> | undefined;
-    if (this.state.history.undo.at(-1)?.some((op) => op.type === "set" && Object.keys(op.props).some((key) => !Object.is(of(doc.nodes, op.id)?.[key], of(nodes, op.id)?.[key])))) this.touched = true;
+    if (this.state.history.undo.at(-1)?.ops.some((op) => op.type === "set" && Object.keys(op.props).some((key) => !Object.is(of(doc.nodes, op.id)?.[key], of(nodes, op.id)?.[key])))) this.touched = true;
     this.set({ doc: { ...doc, nodes }, selection: existing({ ...doc, nodes }, selection) });
   }
 
