@@ -54,6 +54,19 @@ Inside the app, call [`alto.onData`](#/app-sdk/receive-data) as the script start
 
 The app reports its content height to `onHeight` in CSS pixels. Let the body fit its contents so the frame can shrink too. [Try it without React](#/without-react).
 
+## Reuse one screen
+
+[Try Mail’s screens](#/screens). The same bundle opens as Mail on its own or as one draft editor in Inbox. The site gives each frame a `readScreen` [tool](../03-embed-an-app.md#offer-the-app-your-own-data) with a request like this one.
+
+```json
+{
+  "screen": "Compose",
+  "input": { "to": "Sam", "subject": "Friday", "body": "See you at ten." }
+}
+```
+
+Mail defines these names and checks the input. To let an agent choose a screen, give it the schema printed by `npm --prefix app run --silent screens` in the downloaded project. Keep the bundle and the tools under your site’s control. Here the editor can return only the text through `saveDraft`. The site already knows which draft to update.
+
 ## Handle permissions
 
 A website can grant `ai` and `clipboard`. The default embed has no Alto file, LiveWorker or voice service. Inside your app, use `await alto.onSite()` to recognize a website embed. For features such as dictation, show your own controls on the website or offer a way to open the app in Alto.
