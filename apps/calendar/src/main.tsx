@@ -14,7 +14,7 @@ import { callDirect, problemOf, type Problem } from "../../shared/direct";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CalendarEvent } from "../backend/src/index";
-import { dayKey, daysAfter, localDate, startOfToday, time } from "./dates";
+import { date, dayKey, daysAfter, localDate, startOfToday, time } from "./dates";
 import { InviteDetails } from "./invite-details";
 
 type Status = { account?: string };
@@ -41,7 +41,7 @@ function rowTime(e: CalendarEvent, today: string): string {
   if (e.allDay) return "All day";
   if (eventDay(e) >= today) return time(e.start);
   const end = new Date(e.end);
-  return `Until ${dayKey(end) === today ? time(e.end) : end.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+  return `Until ${dayKey(end) === today ? time(e.end) : date(end)}`;
 }
 
 /** The events that overlap the days read, in the order they're shown: by the day they start on here, then by time. One
