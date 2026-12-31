@@ -220,24 +220,23 @@ ${`${ROW}                    {menu}\n${ROW_END}`.replace(/^ {14}/gm, "")}});
 `import { useLayoutEffect, useRef, useState } from 'react';
 import { carried } from 'alto-ui/lay';
 import { movedCell } from 'alto-ui/lay-blocks';
-import { actedIds, carriedIds, freshIds, type Ids } from '../table-ids';
+import { actedRows, carriedIds, freshIds, type TableIds } from '../table-ids';
 `,
     ],
     [
 `  const run = (action: DocTableAction, index: number) => setRows(applyDocTableAction(rows, action, index));
 `,
 `  /* Each row and column has an id for as long as it is there, so a cell keeps its element, and with it its Undo, wherever it goes. */
-  const [ids] = useState(() => ({ of: rows, now: freshIds(rows), next: null as { of: string; now: Ids } | null }));
-  if (JSON.stringify(ids.of) !== JSON.stringify(rows)) {
-    ids.now = ids.next?.of === JSON.stringify(rows) ? ids.next.now : carriedIds(ids.of, rows, ids.now);
+  const [ids] = useState<TableIds>(() => ({ of: rows, now: freshIds(rows), next: null }));
+  const grid = JSON.stringify(rows);
+  const local = ids.next?.of === grid ? ids.next.now : null;
+  if (JSON.stringify(ids.of) !== grid) {
+    ids.now = local ?? carriedIds(ids.of, rows, ids.now);
     ids.next = null;
     ids.of = rows;
   }
   const run = (action: DocTableAction, index: number) => {
-    const act = (grid: string[][]) => applyDocTableAction(grid, action, index);
-    /* Made here, it is known what goes where. */
-    ids.next = { of: JSON.stringify(act(rows)), now: actedIds(ids.now, act) };
-    setRows(act(rows));
+    setRows(actedRows(ids, index, (grid) => applyDocTableAction(grid, action, index)));
   };
 
   /* Someone else put in, took out or moved a row or a column: the keyboard goes along with the cell it is in. Looked at before this draw. */
@@ -247,7 +246,8 @@ import { actedIds, carriedIds, freshIds, type Ids } from '../table-ids';
   useLayoutEffect(() => {
     const was = drawn.current;
     drawn.current = rows;
-    if (!held || JSON.stringify(was) === JSON.stringify(rows)) return;
+    /* A menu action and its Undo keep the focused element. Text alone cannot tell identical cells apart. */
+    if (!held || local || JSON.stringify(was) === grid) return;
     const to = movedCell(was, rows, held);
     const cell = to && cellAt(root.current, to);
     if (cell && cell === document.activeElement) return;
@@ -259,7 +259,13 @@ import { actedIds, carriedIds, freshIds, type Ids } from '../table-ids';
 `,
     ],
     ['<tr key={r} className="os-doc-table-row">', '<tr key={ids.now.rows[r]} className="os-doc-table-row">'],
-    ['<Cell key={c} scope=', '<Cell key={ids.now.columns[c]} scope='],
+    // Changing td to th when the first row goes would unmount the surviving cells and lose their typing history.
+    ["const Cell = header && r === 0 ? 'th' : 'td';", "const heading = header && r === 0;"],
+    [
+      `<Cell key={c} scope={Cell === 'th' ? 'col' : undefined} className={cx('os-doc-table-cell', Cell === 'th' && 'is-header')}`,
+      `<td key={ids.now.columns[c]} role={heading ? 'columnheader' : undefined} className={cx('os-doc-table-cell', heading && 'is-header')}`,
+    ],
+    ["</Cell>", "</td>"],
     [
 `<div className={cx('os-doc-table', readOnly && 'is-readonly', className)} onPointerLeave`,
 `<div ref={root} className={cx('os-doc-table', readOnly && 'is-readonly', className)} onPointerLeave`,

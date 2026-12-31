@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { carried } from 'alto-ui/lay';
 import { movedCell } from 'alto-ui/lay-blocks';
-import { actedIds, carriedIds, freshIds, type Ids } from '../table-ids';
+import { actedRows, carriedIds, freshIds, type TableIds } from '../table-ids';
 import { DropdownItem, DropdownMenu } from './dropdown-menu';
 import { Icon, type IconName } from './icon';
 import { MenuSeparator } from './menu';
@@ -113,17 +113,16 @@ export function DocTable({ value, defaultValue = EMPTY, onChange, header = true,
 
   const setCell = (r: number, c: number, text: string) => setRows(rows.map((row, i) => (i === r ? row.map((cell, j) => (j === c ? text : cell)) : row)));
   /* Each row and column has an id for as long as it is there, so a cell keeps its element, and with it its Undo, wherever it goes. */
-  const [ids] = useState(() => ({ of: rows, now: freshIds(rows), next: null as { of: string; now: Ids } | null }));
-  if (JSON.stringify(ids.of) !== JSON.stringify(rows)) {
-    ids.now = ids.next?.of === JSON.stringify(rows) ? ids.next.now : carriedIds(ids.of, rows, ids.now);
+  const [ids] = useState<TableIds>(() => ({ of: rows, now: freshIds(rows), next: null }));
+  const grid = JSON.stringify(rows);
+  const local = ids.next?.of === grid ? ids.next.now : null;
+  if (JSON.stringify(ids.of) !== grid) {
+    ids.now = local ?? carriedIds(ids.of, rows, ids.now);
     ids.next = null;
     ids.of = rows;
   }
   const run = (action: DocTableAction, index: number) => {
-    const act = (grid: string[][]) => applyDocTableAction(grid, action, index);
-    /* Made here, it is known what goes where. */
-    ids.next = { of: JSON.stringify(act(rows)), now: actedIds(ids.now, act) };
-    setRows(act(rows));
+    setRows(actedRows(ids, index, (grid) => applyDocTableAction(grid, action, index)));
   };
 
   /* Someone else put in, took out or moved a row or a column: the keyboard goes along with the cell it is in. Looked at before this draw. */
@@ -133,7 +132,8 @@ export function DocTable({ value, defaultValue = EMPTY, onChange, header = true,
   useLayoutEffect(() => {
     const was = drawn.current;
     drawn.current = rows;
-    if (!held || JSON.stringify(was) === JSON.stringify(rows)) return;
+    /* A menu action and its Undo keep the focused element. Text alone cannot tell identical cells apart. */
+    if (!held || local || JSON.stringify(was) === grid) return;
     const to = movedCell(was, rows, held);
     const cell = to && cellAt(root.current, to);
     if (cell && cell === document.activeElement) return;
@@ -189,13 +189,13 @@ export function DocTable({ value, defaultValue = EMPTY, onChange, header = true,
             {rows.map((row, r) => (
               <tr key={ids.now.rows[r]} className="os-doc-table-row">
                 {row.map((cell, c) => {
-                  const Cell = header && r === 0 ? 'th' : 'td';
+                  const heading = header && r === 0;
                   return (
-                    <Cell key={ids.now.columns[c]} scope={Cell === 'th' ? 'col' : undefined} className={cx('os-doc-table-cell', Cell === 'th' && 'is-header')} onPointerEnter={() => setAt({ r, c })} onFocus={() => setAt({ r, c })}>
+                    <td key={ids.now.columns[c]} role={heading ? 'columnheader' : undefined} className={cx('os-doc-table-cell', heading && 'is-header')} onPointerEnter={() => setAt({ r, c })} onFocus={() => setAt({ r, c })}>
                       {!readOnly && r === 0 ? handle('column', c) : null}
                       {!readOnly && c === 0 ? handle('row', r) : null}
                       <DocEditable className="os-doc-table-text" value={cell} readOnly={readOnly} label={`Row ${r + 1}, column ${c + 1}`} onChange={(text) => setCell(r, c, text)} />
-                    </Cell>
+                    </td>
                   );
                 })}
               </tr>
