@@ -5,7 +5,7 @@ import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { commitFirst } from "alto-ui/keys";
 import { keys } from "alto-ui/kit/tip";
-import { beside, together } from "alto-ui/lay";
+import { rewritten, shown, type Texts } from "alto-ui/window-texts";
 import { ownKept, type Own } from "alto-ui/own-kept";
 import { ArrowUp, Bot, ChevronDown, Cpu, FlaskConical, FolderGit2, Gauge, Globe, Hammer, ScanSearch, ShieldCheck, SquareTerminal, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
@@ -72,7 +72,7 @@ const startAgain = () => (turn++, turns.forEach((fn) => fn()));
 export const useTurn = () => useSyncExternalStore((fn) => (turns.add(fn), () => turns.delete(fn)), () => turn);
 const composerKey = (from?: number) => `bakeoff:new-run:${fileId}:${from ?? "new"}`;
 type Picks = { agent: Agent; model: string; effort: string; mode: Mode };
-type KeptRun = { prompt: string; job: Job; target: string; base?: string; /** The run's own base, which `base` and `setup` started as. */ was?: RunBase; setup?: string; test?: Test } & Partial<Picks>;
+type KeptRun = { prompt: string; /** Each window's, where somebody wrote one; `prompt` says then what a build from before this kept, or the prompt of the run to run again. */ prompts?: Texts; job: Job; target: string; base?: string; /** The run's own base, which `base` and `setup` started as. */ was?: RunBase; setup?: string; test?: Test } & Partial<Picks>;
 
 export function initDrafts(id: string) {
   fileId = id;
@@ -91,9 +91,13 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
   const offered = offeredAgents(client.state?.agents);
   // What was typed and not run yet comes back after Alto put the tab to sleep; running it drops it.
   const key = composerKey(from?.id ?? removed);
+  /** The prompts somebody wrote: the one of the run to run again is nobody's. */
+  const textsOf = (kept?: KeptRun): Texts => ({ ...(kept && kept.prompt !== (from?.prompt ?? "") && { "": kept.prompt }), ...kept?.prompts });
+  /** What this window read of them. */
+  const [read] = useState(() => textsOf(own.kept<KeptRun>(key)));
   const [left] = useState(() => {
     const kept = own.kept<KeptRun>(key);
-    return kept && { ...kept, prompt: together(kept.prompt) };
+    return kept && { ...kept, prompt: shown(read) || kept.prompt };
   });
   const [prompt, setPrompt] = useState(left?.prompt ?? from?.prompt ?? "");
   // The pickers: as the run to run again had them, or the first agent offered with its defaults, until others are picked.
@@ -126,17 +130,19 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
   /** Nothing typed or picked. */
   const untouched: KeptRun = { prompt: from?.prompt ?? "", job: from?.craft ? "craft" : "build", target: from?.craft?.target ?? "", base: fromBase, was, setup: fromBase.trim() ? fromSetup : undefined, test: from?.test, ...usual };
   const said = useRef(left ?? untouched);
-  /** A prompt somebody wrote: the one of the run to run again is nobody's. */
-  const written = (text = "") => (text === untouched.prompt ? "" : text);
   /** Keeps what was typed and picked here, or nothing. What this window didn't change stays as another one has it, and that one's prompt beside this one's. */
   function keep(typed?: KeptRun) {
     const had = said.current;
     const now = (said.current = typed ?? untouched);
     own.change<KeptRun>(key, (kept) => {
       const mine = Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== had[k as keyof KeptRun]));
-      const all: KeptRun = { ...now, ...kept, ...mine, prompt: beside(written(kept?.prompt), written(had.prompt), written(now.prompt)) || now.prompt };
+      const before = textsOf(kept);
+      const { "": older, ...prompts } = typed && !("prompt" in mine) ? before : rewritten(before, read, now.prompt === untouched.prompt ? "" : now.prompt);
+      const some = Object.keys(prompts).length > 0;
+      const all: KeptRun = { ...now, ...kept, ...mine, prompt: older ?? (some ? untouched.prompt : now.prompt), prompts };
+      if (!some) delete all.prompts;
       // To run again, picks alone are worth keeping, and so is a prompt emptied to write another.
-      const worth = from || all.prompt.trim() || all.target.trim() || all.base?.trim();
+      const worth = from || some || all.prompt.trim() || all.target.trim() || all.base?.trim();
       return worth && (typed || JSON.stringify(all) !== JSON.stringify(untouched)) ? all : undefined;
     });
   }

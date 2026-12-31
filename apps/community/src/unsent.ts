@@ -2,21 +2,33 @@
 // typed over a message, a new post. All of it is here, by the channel or thread it is in, so that nothing is left out where
 // that is deleted (useSend), or the person removed (Out).
 import { KEPT, OWN } from "alto-ui/kept-names";
-import { beside, together } from "alto-ui/lay";
 import { ownKept } from "alto-ui/own-kept";
+import { holds, rewritten, shown, type Texts } from "alto-ui/window-texts";
 import { sameWords, type Message, type PostWords } from "../shared/community";
 
 /** What the person writes in the streams of this community, by stream, as this page has it. */
 let drafts: Drafts = {};
 type Drafts = Record<string, string>;
+/** By stream, what this page read of its kept draft. */
+let seen: Record<string, Texts> = {};
+/** Kept, each window's draft of a stream is under the stream and the window's id (alto-ui/window-texts); one from before that under the stream alone. */
+const streamOf = (at: string) => at.split("\n")[0]!;
+const textsOf = (kept: Drafts, stream: string): Texts => Object.fromEntries(Object.entries(kept).flatMap(([at, text]) => (streamOf(at) === stream ? [[at.slice(stream.length + 1), text]] : [])));
+const withTexts = (kept: Drafts, stream: string, texts: Texts): Drafts => ({
+  ...Object.fromEntries(Object.entries(kept).filter(([at]) => streamOf(at) !== stream)),
+  ...Object.fromEntries(Object.entries(texts).map(([id, text]) => [id ? `${stream}\n${id}` : stream, text])),
+});
+/** The drafts kept, once this page's one of `stream` says `text`. */
+const redrafted = (kept: Drafts, stream: string, text: string, read = seen[stream] ?? {}) => withTexts(kept, stream, rewritten(textsOf(kept, stream), read, text));
+const orNone = (kept: Drafts) => (Object.keys(kept).length ? kept : undefined);
 /** The message a draft answers. One read back has no `authorKind`: only pressing Reply starts it with an agent's name. */
 export type Answered = Pick<Message, "id" | "author"> & Partial<Pick<Message, "authorKind">>;
 /** By stream, what its draft answers, and the words it was with then: it counts only while the draft is just those. */
 let replies: Replies = {};
 type Replies = Record<string, { id: string; author: string; text: string } | undefined>;
 let file = "";
-/** Two drafts of one stream, as they are kept, as one: neither twice. */
-const both = (one: string, two: string) => (one.includes(two) ? one : two.includes(one) ? two : beside(two, "", one));
+/** Two drafts of one stream as one: neither twice. */
+const both = (one: string, two: string) => (one.includes(two) ? one : two.includes(one) ? two : `${one}\n${two}`);
 const joined = (one: Drafts, two: Drafts) => Object.entries(two).reduce((all, [stream, text]) => ({ ...all, [stream]: both(all[stream] ?? "", text) }), one);
 let changed = () => {};
 /** Calls `fn` when the drafts are others than the composers show: read back, or gone with a sign-out. */
@@ -28,6 +40,7 @@ const replyKey = () => `replies:${file}`;
 const own = ownKept({
   left() {
     drafts = {};
+    seen = {};
     replies = {};
     // Read again, so what is typed from here on is kept again.
     own.kept(key());
@@ -51,32 +64,35 @@ export function openDrafts(id: string) {
   read();
 }
 function read() {
-  drafts = Object.fromEntries(Object.entries(own.kept<Drafts>(key()) ?? {}).map(([stream, text]) => [stream, together(text)]));
+  const kept = own.kept<Drafts>(key()) ?? {};
+  seen = Object.fromEntries([...new Set(Object.keys(kept).map(streamOf))].map((stream) => [stream, textsOf(kept, stream)]));
+  drafts = Object.fromEntries(Object.entries(seen).map(([stream, texts]) => [stream, shown(texts)]));
   replies = own.kept<Replies>(replyKey()) ?? {};
 }
 export const draftOf = (stream: string) => drafts[stream] ?? "";
 export const replyOf = (stream: string): Answered | undefined => (replies[stream]?.text === draftOf(stream) ? replies[stream] : undefined);
 export function setDraft(stream: string, text: string, to: Answered | undefined) {
-  const said = draftOf(stream);
-  drafts = put(key(), drafts, stream, text, (was = "") => beside(was, said, text));
-  if (!text) put(replyKey(), replies, stream);
+  // As it is now: this runs again as it is written.
+  const read = seen[stream];
+  own.change<Drafts>(key(), (was) => orNone(redrafted(was ?? {}, stream, text, read)));
+  drafts = { ...drafts, [stream]: text };
+  if (!text) putReply(stream);
   setReply(stream, to);
 }
 /** What the draft of a stream answers now. Without words it is this page's alone, as the files there are: another window's stays kept. */
 export function setReply(stream: string, to?: Answered) {
   const text = draftOf(stream);
   const reply = to && { id: to.id, author: to.author, text };
-  replies = text ? put<Replies[string]>(replyKey(), replies, stream, reply) : { ...replies, [stream]: reply };
+  replies = text ? putReply(stream, reply) : { ...replies, [stream]: reply };
 }
-/** `over`: what is kept in the stream then, of what is there. */
-function put<T>(at: string, all: Record<string, T>, stream: string, value?: T, over: (was?: T) => T | undefined = () => value): Record<string, T> {
-  const to = ({ [stream]: _, ...rest }: Record<string, T>, value?: T): Record<string, T> => (value ? { ...rest, [stream]: value } : rest);
-  // Another window's, in other streams, stay.
-  own.change<Record<string, T>>(at, (was) => {
-    const next = to(was ?? {}, over(was?.[stream]));
+/** Another window's, in other streams, stay. */
+function putReply(stream: string, value?: Replies[string]): Replies {
+  const to = ({ [stream]: _, ...rest }: Replies): Replies => (value ? { ...rest, [stream]: value } : rest);
+  own.change<Replies>(replyKey(), (was) => {
+    const next = to(was ?? {});
     return Object.keys(next).length ? next : undefined;
   });
-  return to(all, value);
+  return to(replies);
 }
 /** A new post being written, by its forum, kept as the drafts are. `id`: what it is posted under; while the file has a post with that id, posting it again makes no second one. */
 export type Post = PostWords & { id: string; /** What it said each time it was sent: the file may have it, saying one of these. None: it never was. */ sent?: PostWords[] };
@@ -197,7 +213,7 @@ export function olderDrafts(me: string) {
       if (taken.has(at)) continue;
       taken.add(at);
       const stream = at.slice(theirs.length);
-      setDraft(stream, together(both(olderAt(at), draftOf(stream))), replyOf(stream));
+      setDraft(stream, both(olderAt(at), draftOf(stream)), replyOf(stream));
     }
     // Only once they are kept under their new name: else again as it is known whose that is (known).
     if (mine.length && keepDrafts()) for (const at of mine) localStorage.removeItem(at);
@@ -210,13 +226,13 @@ export function keepDrafts(): boolean {
   const written = Object.entries(drafts).filter(([, text]) => text.trim());
   if (!written.length) return true;
   // At once, and looked for: it isn't kept while it isn't known whose it is, nor where storage is full or blocked.
-  const has = (kept: string, text: string) => together(kept).includes(text);
-  own.change<Drafts>(key(), (was) => written.reduce((all, [stream, text]) => (has(all[stream] ?? "", text) ? all : { ...all, [stream]: beside(all[stream] ?? "", text, text) }), was ?? {}), "now");
+  const has = (kept: Drafts, [stream, text]: [string, string]) => holds(textsOf(kept, stream), text);
+  own.change<Drafts>(key(), (was) => written.reduce((all, one) => (has(all, one) ? all : redrafted(all, ...one)), was ?? {}), "now");
   try {
     return Object.keys(localStorage).some((k) => {
       if (!k.startsWith(KEPT + OWN) || !k.endsWith(` ${key()}`)) return false;
       const there = (JSON.parse(localStorage.getItem(k)!) as { value?: Drafts }).value;
-      return written.every(([stream, text]) => has(there?.[stream] ?? "", text));
+      return written.every((one) => has(there ?? {}, one));
     });
   } catch {
     return false;

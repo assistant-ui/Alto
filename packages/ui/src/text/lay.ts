@@ -198,7 +198,7 @@ export function layOn(base: string, sent: string, mine: string, theirs: string):
 const linesOf = (text: string) => `\n${text.split("\n").map((line) => line.trimEnd()).join("\n").replace(/^\n+|\n+$/g, "")}\n`;
 
 /** Whether `own` has `text` already, as lines of its own: "no" isn't in "I know". */
-const has = (own: string, text: string) => linesOf(own).includes(linesOf(text));
+export const has = (own: string, text: string) => linesOf(own).includes(linesOf(text));
 
 /** Whether the file has a save. "below": they were the first words of their writer in an empty text, and somebody else's stood there by then, above them (lay). */
 export type Kept = boolean | "below";
@@ -338,25 +338,4 @@ export function layInto(field: HTMLInputElement | HTMLTextAreaElement, from: str
   field.value = both.text;
   if (document.activeElement === field) field.setSelectionRange(picked ? start : end, end);
   return both.text;
-}
-
-/** What stands between two windows' words in what is kept of a draft (beside): a line nobody types. */
-const APART = "\n\0\n";
-/** What a window that opens shows of a kept draft: the words of each window in it, those that stand there already once. */
-export const together = (kept: string): string => kept.split(APART).reduce((all, text) => (!all ? text : has(all, text) ? all : `${all}\n${text}`));
-
-/**
- * What is kept of a draft that several windows write, `was`, once `said` in this window became `now`. Each window's words stand
- * there by themselves, so what another one has, not sent yet, stays whole, also where it says the same. A window that read what was
- * there as it opened (together) has all of that.
- */
-export function beside(was: string, said: string, now: string): string {
-  const texts = was ? was.split(APART) : [];
-  let at = -1;
-  for (let n = 1; said && at < 0 && n <= texts.length; n++) {
-    at = texts.findIndex((_, i) => i + n <= texts.length && together(texts.slice(i, i + n).join(APART)) === said);
-    if (at >= 0) texts.splice(at, n);
-  }
-  if (now) texts.splice(Math.max(at, 0), 0, now);
-  return texts.join(APART);
 }
