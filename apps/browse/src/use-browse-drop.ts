@@ -88,7 +88,7 @@ export function useBrowseDrop({
     setToasts((all) => [...all.filter((t) => t.id !== toast && t.text !== left[0]?.text), ...left]);
     if (!keys.length) return;
     await load();
-    setMarked(keys.map((key) => `file:${key}`));
+    setMarked(leaving(marked, keys.map((key) => `file:${key}`)));
     say(`Uploaded ${keys.length > 1 ? `${keys.length} files ` : ""}to ${whereIs(index!, { at: "folder", host, folder })}`);
   }
 
