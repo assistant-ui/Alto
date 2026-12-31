@@ -2,7 +2,8 @@
 # The inbox channel's server: `alto channel` with INBOX_CHANNEL=on. Every session with the plugin starts this, and one
 # that ended would be marked as failed by Claude Code, which then skips it in later sessions, with the channel on too:
 # so off, it stays and says it has nothing.
-[ "$INBOX_CHANNEL" = on ] && exec alto channel
+# An agent started from a session with the channel inherits INBOX_CHANNEL: one of another name has no channel.
+[ "$INBOX_CHANNEL" = on ] && [ "$BOARD_AGENT" = "$ALTO_AGENT" ] && exec alto channel
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -nE 's/.*"id":("[^"]*"|[0-9]+).*/\1/p')
   [ -n "$id" ] || continue

@@ -397,7 +397,7 @@ export function channelServer(options: { version: string; send: (message: Out) =
 const START_MS = 1500;
 
 export async function serveChannel(version: string): Promise<void> {
-  if (process.env.INBOX_CHANNEL !== "on") return void process.stderr.write(`${cmd("channel")}: INBOX_CHANNEL isn't on, so it follows nothing (${cmd("agent")} --channels sets it).\n`);
+  if (process.env.INBOX_CHANNEL !== "on" || (process.env.BOARD_AGENT ?? "") !== (process.env.ALTO_AGENT ?? "")) return void process.stderr.write(`${cmd("channel")}: INBOX_CHANNEL isn't on, so it follows nothing (${cmd("agent")} --channels sets it).\n`);
   const server = channelServer({ version, send: (message) => void process.stdout.write(`${JSON.stringify(message)}\n`) });
   const end = () => void server.stop().finally(() => process.exit(0));
   process.once("SIGTERM", end);
