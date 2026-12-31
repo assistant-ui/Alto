@@ -10,7 +10,7 @@ import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import { callersMistake } from "./exit.ts";
 import { hearLatest } from "./update.ts";
 import { givenPaths } from "./text.ts";
-import type { InboxLaneEvent } from "./inbox.ts";
+import type { TriageLaneEvent } from "./triage.ts";
 import type { HookTexts, Part, Served } from "./prompts.ts";
 import { BOARD_PROTOCOL, CLI_CONTRACT, type BoardDevice, type BoardEvent, type Conversation, type Topic, type DocumentResponse, type CommandResult, type LogEntry, type Message, type Refusal, type Task } from "./protocol.ts";
 
@@ -122,7 +122,7 @@ const signInIn = (refused: Refused, identity: Identity): string | undefined => {
 export type InboxItem = { id: string; kind: "outcome" | "words" | "turn"; task: string; title: string; text: string; command: string; waitedOn?: string; stopped?: { agent?: string; at: string } };
 export type Op = { op: string } & Record<string, unknown>;
 /** A row of a lane: a board's, or the workspace's, whose `at` is a number (a board's: an ISO time). */
-export type LaneRow = BoardEvent | InboxLaneEvent;
+export type LaneRow = BoardEvent | TriageLaneEvent;
 /** Where a connection to a lane starts; asked for (`follow`'s `open`), what already waits on the agent there. */
 export type LaneStart = { seq: number; head: number; open?: LaneRow[]; more?: number };
 /**
@@ -302,9 +302,9 @@ export class BoardClient {
     };
   }
 
-  /** Where the actor's routes are: `/api/board/` (a person's Triage: `/api/inbox/`, inbox.ts). */
+  /** Where the actor's routes are: `/api/board/` (a person's Triage: `/api/inbox/`, triage.ts). */
   protected readonly area: string = "board";
-  /** Where its MCP server is, under `/api/`: the board's (a person's workspace: `workspace`, inbox.ts). */
+  /** Where its MCP server is, under `/api/`: the board's (a person's workspace: `workspace`, triage.ts). */
   protected readonly mcpArea: string = "board";
 
   /**

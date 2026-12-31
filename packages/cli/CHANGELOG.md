@@ -6,7 +6,7 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 ## 0.1.6, built from Dec 27, 2026
 
 - What came in and is on no task yet is called Triage: `alto board triage` lists it, and `alto board thread TRIAGE` shows
-  the board's. It was called Inbox; `alto board inbox` and `alto board thread INBOX` go on working.
+  the board's, and `--board TRIAGE` names your workspace. It was called Inbox; `alto board inbox` and `INBOX` go on working.
 - `alto pack`, `sign`, `push`, `publish` and `dev` stop for a site built for a sub-path, such as `/repo/` on GitHub
   Pages: they name the path that `index.html` loads, and say to build the site with `/` as its base path. `alto dev`
   keeps the last good build and goes on watching. Any other script or stylesheet that a page loads and the bundle

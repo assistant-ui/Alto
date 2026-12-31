@@ -16,7 +16,7 @@ import { BoardClient, agentSays } from "./client.ts";
 import type { BoardEntry } from "./config.ts";
 import type { Moved, NamedDate } from "./dates.ts";
 import type { Session, SessionCommandResult, SessionView } from "./session.ts";
-import { followPersonal } from "./inbox.ts";
+import { followPersonal } from "./triage.ts";
 
 /** A board the workspace links (apps/board/src/actor/workspace.ts LinkedBoard): `name` only as last kept; the board's own is shown. */
 export type LinkedBoard = { prefix: string; name?: string; url: string; actor?: string; linkedAt: number };
@@ -29,7 +29,7 @@ export type WorkspaceInfo = { kind: string; protocol: string; boards: LinkedBoar
 /** Its owner's own settings (apps/board/src/actor/workspace.ts WorkspaceMe). */
 export type WorkspaceMe = { github?: string | null; agentName?: string };
 
-/** The workspace over HTTP: its own routes under `/api/workspace/` (its Triage's, under `/api/inbox/`, are InboxClient's). */
+/** The workspace over HTTP: its own routes under `/api/workspace/` (its Triage's, under `/api/inbox/`, are TriageClient's). */
 export class WorkspaceClient extends BoardClient {
   protected override readonly area: string = "workspace";
   protected override readonly mcpArea: string = "workspace";
@@ -129,7 +129,7 @@ export function workspaceText(info: WorkspaceInfo, attachedHere: Record<string, 
     const mark = !here ? `  (not attached here: ${cmd("workspace")} attach adds it)` : sameBoardUrl(here.url, b.url) ? "" : "  (another board is attached here under this prefix)";
     return `  ${b.prefix}  ${b.name ?? ""}${mark}`;
   });
-  const inbox = info.unplaced === 1 ? "1 entry waits in its Triage" : `${info.unplaced} entries wait in its Triage`;
-  if (!lines.length) return `Your workspace links no board yet (${cmd("workspace")} link <PREFIX>). ${inbox}.`;
-  return [`Your workspace (${info.boards.length === 1 ? "1 board" : `${info.boards.length} boards`}; ${inbox}):`, ...lines].join("\n");
+  const triage = info.unplaced === 1 ? "1 entry waits in its Triage" : `${info.unplaced} entries wait in its Triage`;
+  if (!lines.length) return `Your workspace links no board yet (${cmd("workspace")} link <PREFIX>). ${triage}.`;
+  return [`Your workspace (${info.boards.length === 1 ? "1 board" : `${info.boards.length} boards`}; ${triage}):`, ...lines].join("\n");
 }

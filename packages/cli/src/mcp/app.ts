@@ -32,6 +32,7 @@ import { configDir, readJson, writeJson, type BoardEntry } from "../config.ts";
 import { savedName, sentAs } from "../file-name.ts";
 import type { Out } from "../host.ts";
 import type { FileEntry } from "../surface.ts";
+import { isTriage } from "../text.ts";
 
 type Tool = { name: string; title?: string; description?: string; inputSchema: { type?: string; properties?: Record<string, unknown>; required?: string[] }; annotations?: Record<string, unknown>; _meta?: Record<string, unknown> };
 type Content = { type: string; text?: string; uri?: string; name?: string; mimeType?: string; _meta?: Record<string, unknown>; resource?: { uri?: string; mimeType?: string; blob?: string; _meta?: Record<string, unknown> } };
@@ -372,7 +373,7 @@ export async function runSpan(command: string, span: Span, given: readonly strin
     return find();
   };
   const { argv, named } = takeFlag(given, flag);
-  const root = span.root && named !== undefined && /^(inbox|workspace)$/i.test(named);
+  const root = span.root && named !== undefined && (isTriage(named, parts.map((p) => p.name.toUpperCase())) || named.toLowerCase() === "workspace");
   if (named !== undefined && !root && !(await byName(named))) throw new Usage(`No ${flag} ${named} here: ${parts.map((p) => p.name).join(", ") || "none"}.`);
 
   const route = async (t: Tool, args: Record<string, unknown>): Promise<{ one: McpFile & { name?: string } } | { across: "merge" | "lines" | "first" }> => {

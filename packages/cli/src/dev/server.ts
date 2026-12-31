@@ -131,7 +131,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
   }, options.floor ? { floor: options.floor } : {});
   let handler = make();
   // The owner's workspace and Triage: its own storage (a file beside the board's when the board has one).
-  const inbox = new app.WorkspaceHandler(await sqlite(options.file && `${options.file}.inbox`), { blobs: memoryBlobs(), ...(options.now && { now: options.now }) });
+  const triage = new app.WorkspaceHandler(await sqlite(options.file && `${options.file}.inbox`), { blobs: memoryBlobs(), ...(options.now && { now: options.now }) });
 
   const toRequest = (request: IncomingMessage, abort: AbortSignal): Request => {
     const headers = new Headers();
@@ -171,10 +171,10 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
     const abort = new AbortController();
     response.on("close", () => abort.abort());
     (async () => {
-      const toInbox = /^\/inbox(\/|$)/.test(request.url ?? "");
-      if (toInbox) request.url = (request.url ?? "/").slice("/inbox".length) || "/";
+      const toTriage = /^\/inbox(\/|$)/.test(request.url ?? "");
+      if (toTriage) request.url = (request.url ?? "/").slice("/inbox".length) || "/";
       const asked = toRequest(request, abort.signal);
-      const answer = await ((!toInbox && cliRoutes(asked)) || (toInbox ? inbox : handler).fetch(asked));
+      const answer = await ((!toTriage && cliRoutes(asked)) || (toTriage ? triage : handler).fetch(asked));
       response.writeHead(answer.status, Object.fromEntries(answer.headers));
       if (answer.body) for await (const chunk of answer.body as unknown as AsyncIterable<Uint8Array>) response.write(chunk);
       response.end();

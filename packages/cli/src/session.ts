@@ -22,7 +22,7 @@
  *   board add '<title>' --message <id>  a task started from one of his session messages, citing it (cli.ts addFromSession);
  *                                       his messages in a session never move to a task (AUI-480)
  *
- * Its news comes on the workspace's lane (`board stream`, `board stream --board INBOX`): sessionBrief below.
+ * Its news comes on the workspace's lane (`board stream`, `board stream --board TRIAGE`): sessionBrief below.
  */
 import { Usage } from "./args.ts";
 import { cmd } from "./edition.ts";

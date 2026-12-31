@@ -23,7 +23,7 @@
 import { execFile } from "node:child_process";
 import { boards } from "./config.ts";
 import type { BoardClient, LaneFollower, LaneHandlers, LaneRow, LaneStart } from "./client.ts";
-import { INBOX_LANE, InboxClient } from "./inbox.ts";
+import { TRIAGE_LANE, TriageClient } from "./triage.ts";
 import { Comparison, expected } from "./session-compare.ts";
 
 export type SessionLane = { url: string; headersCommand: string; compare?: boolean };
@@ -216,7 +216,7 @@ export type SessionLaneOptions = {
   readyMs?: number;
 };
 
-const prefixOf = (client: BoardClient) => (client instanceof InboxClient ? INBOX_LANE : Object.entries(boards()).find(([, e]) => e.url === client.entry.url)?.[0]);
+const prefixOf = (client: BoardClient) => (client instanceof TriageClient ? TRIAGE_LANE : Object.entries(boards()).find(([, e]) => e.url === client.entry.url)?.[0]);
 
 /**
  * What the board has for the agent after `from`, read as a copy, and how its lane starts there. A pause ends it, so it

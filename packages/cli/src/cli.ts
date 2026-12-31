@@ -27,7 +27,7 @@ import { CodexError, installCodex, type CodexInstall } from "./codex.ts";
 import { runCodexWake } from "./codex-wake.ts";
 import { TomlError } from "./codex-toml.ts";
 import { settledSteps } from "./settled.ts";
-import { INBOX_LANE, InboxClient, copyId, entriesText, inboxClient, personalInbox, savePersonalInbox, sourceOf, type InboxEntry } from "./inbox.ts";
+import { TRIAGE_LANE, TriageClient, copyId, entriesText, triageClient, personalTriage, savePersonalTriage, sourceOf, type TriageEntry } from "./triage.ts";
 import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type ProjectRef, type WorkspaceInfo } from "./workspace.ts";
 import { compareWorkspaces, exportWorkspace, importWorkspace, markMoved, moveClient } from "./workspace-move.ts";
 import { datesText, startOf as dayStart, withNamedDates, type Moved } from "./dates.ts";
@@ -48,7 +48,7 @@ import { joinedOf, markJoined, pluginOf, saveNamed } from "./join.ts";
 import { OneBoard, printable, runAcross, runOnBoard, saidLine, type Effects } from "./remote.ts";
 import { CLI_VERSION, forgetHeard, isUpdateRequired, movedLine, nudgeLine, updateLine, waitForUpdate } from "./update.ts";
 import { autoUpdate, cliName, newsLine, selfUpdate } from "./self-update.ts";
-import { INBOX, NEXT, UNVERIFIED_ASK, clip, inInbox, inboxText, isGone, isTriage, memberName, projectPath, resolveProject, stepText, taskLine, threadText, type Check } from "./text.ts";
+import { INBOX, NEXT, UNVERIFIED_ASK, clip, inTriage, triageText, isGone, isTriage, memberName, projectPath, resolveProject, stepText, taskLine, threadText, type Check } from "./text.ts";
 import { clock } from "./when.ts";
 import { plainPasted } from "./pasted.ts";
 import { CODE_USAGE, commandText, devicesText, findDevice, pairCommand, pairText, tellPaired, unpairCommand } from "./pairing.ts";
@@ -215,14 +215,14 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    --session names: open again, its tab back on the owner's page.
   board session end [--digest <text>] [--session <id>]
                                    It ends (only it: others stay open); the digest (what the close settled) stays with it.
-  board attachment get <id> [--out <path>] [--force] | [--temp] [--board <PREFIX> | --board INBOX]
+  board attachment get <id> [--out <path>] [--force] | [--temp] [--board <PREFIX> | --board TRIAGE]
                                    Download a message's file by its id (board thread lists a task's, board session your
                                    session thread's): to its own name here, or to --out (a file, or a folder to put it
                                    in). Its own name stays for a picture, sound, film, PDF, CSV or zip; any other is
                                    saved as "file", with its ending where it is one of those, a text's or a document's.
                                    Never overwrites without --force. --temp: into a new temporary folder, no name kept:
                                    "file" and that ending. Without --board it looks in your workspace (its session
-                                   thread's and Triage's files) first, then on each attached board; --board INBOX: your
+                                   thread's and Triage's files) first, then on each attached board; --board TRIAGE: your
                                    workspace alone.
 
 Write (and the board's own commands below: file, claim, start and finish a task; its steps, phase, ending and fields)
@@ -241,7 +241,7 @@ Write (and the board's own commands below: file, claim, start and finish a task;
                                        ${VIEW_HELP}
                                        Triage is no conversation: place a message there first (board place), then
                                        reply on its task.
-  board redact <message id> --text-file <path>|- [--board <PREFIX> | --board INBOX]
+  board redact <message id> --text-file <path>|- [--board <PREFIX> | --board TRIAGE]
                                        A secret pasted into a message by mistake (a token, a sign-in code), taken out
                                        of every copy the board keeps (the workspace's, for a session's message): it
                                        reads [redacted] there, in its earlier versions, in replies quoting it, on the
@@ -303,7 +303,7 @@ Events
                                    picked (mode: listen, suggest or build; its text starts with what that asks).
                                    With Triage attached (and no --board or --from), its new entries come too
                                    (board INBOX, type inbox.entry), each whole, to be placed with board place.
-                                   --board INBOX: your workspace's Triage alone (with --from, a seq of its lane).
+                                   --board TRIAGE: your workspace's Triage alone (with --from, a seq of its lane).
                                    A board it can't reach (refused, full, signed out, down) is tried again until it
                                    answers, the others followed meanwhile; after 5 minutes a line says so ({"kind":
                                    "down"}, with why), and another when it is back ({"kind": "back"}). Not with --json.
@@ -691,7 +691,7 @@ async function attach(io: Out, args: Args, human = true, closing = true): Promis
  * attaches them). Nothing found, or the host doesn't answer: the board is attached all the same.
  */
 async function attachOwnWorkspace(io: Out, board: BoardEntry): Promise<void> {
-  if (personalInbox()) return void io.out("Your workspace: attached here already (its Triage and sessions reach your agent).");
+  if (personalTriage()) return void io.out("Your workspace: attached here already (its Triage and sessions reach your agent).");
   const url = await findWorkspace(board).catch(() => undefined);
   if (!url) return;
   const entry: BoardEntry = { url, name: "Workspace" };
@@ -702,30 +702,30 @@ async function attachOwnWorkspace(io: Out, board: BoardEntry): Promise<void> {
     return;
   }
   if (info.kind !== "workspace") return;
-  savePersonalInbox(entry);
+  savePersonalTriage(entry);
   const here = boards();
   const others = info.boards.filter((b) => !here[b.prefix]).map((b) => b.prefix);
   io.out(`Attached your workspace too: its Triage and its sessions reach your agent.${others.length ? ` It also links ${others.join(", ")}: ${cmd("workspace")} attach attaches ${others.length === 1 ? "it" : "them"}.` : ""}`);
 }
 
-/** `board triage attach <url>`, `detach`, `add <text>`: the person's own Triage (inbox.ts). */
-async function inboxCommand(io: Out, args: Args): Promise<number> {
+/** `board triage attach <url>`, `detach`, `add <text>`: the person's own Triage (triage.ts). */
+async function triageCommand(io: Out, args: Args): Promise<number> {
   const [sub, ...rest] = args._;
   if (sub === "detach") {
-    if (!personalInbox()) throw new Usage("No Triage of yours is attached here.");
-    savePersonalInbox(undefined);
+    if (!personalTriage()) throw new Usage("No Triage of yours is attached here.");
+    savePersonalTriage(undefined);
     io.out("Detached Triage.");
     return 0;
   }
   if (sub === "remove") {
-    const client = inboxClient(identityOf()) ?? notAttached();
+    const client = triageClient(identityOf()) ?? notAttached();
     const id = need(rest[0], `the entry's id (${cmd("triage")} --all lists them)`);
-    const { changed } = await client.inboxCommand("inbox.remove", { id });
+    const { changed } = await client.triageCommand("inbox.remove", { id });
     print(io, args, { ok: true, changed }, () => (changed ? `Removed ${id} from Triage (a copy placed on a board stays there).` : `${id} isn't in Triage.`));
     return 0;
   }
   if (sub === "add") {
-    const client = inboxClient(identityOf()) ?? notAttached();
+    const client = triageClient(identityOf()) ?? notAttached();
     const source = sourceOf(flag(args, "source"));
     if (args.flags.file === true) throw new Usage("Name the files: --file <path>[,<path>…]");
     const paths = (flag(args, "file") ?? "").split(",").map((p) => p.trim()).filter(Boolean);
@@ -739,7 +739,7 @@ async function inboxCommand(io: Out, args: Args): Promise<number> {
       }
     });
     let attachments: string[] = [];
-    const { entry } = await client.withUploads(files, (ids) => ((attachments = ids), client.inboxCommand("inbox.post", { text, ...(source && { source }), ...(ids.length && { attachments: ids }) })));
+    const { entry } = await client.withUploads(files, (ids) => ((attachments = ids), client.triageCommand("inbox.post", { text, ...(source && { source }), ...(ids.length && { attachments: ids }) })));
     const withFiles = attachments.length ? ` with ${attachments.length === 1 ? "1 file" : `${attachments.length} files`}` : "";
     print(io, args, entry, () => `In Triage${withFiles}: ${entry.id}. Place it with: ${cmd("place")} ${shellWord(entry.id)} <KEY>`);
     return 0;
@@ -756,17 +756,17 @@ async function inboxCommand(io: Out, args: Args): Promise<number> {
   const local = isLoopback(url) && !parsed.pathname.startsWith("/api/cloud/cli/");
   const dev = flag(args, "dev-user") ?? (local ? devUser() : undefined);
   const entry = { url, name: "Inbox", ...(dev !== undefined && { dev }) };
-  const client = new InboxClient(entry, identityOf());
+  const client = new TriageClient(entry, identityOf());
   const notTriage = () => new Usage(`That URL isn't a Triage (a board's URL goes to ${cmd("attach")}).`);
   let info;
   try {
-    info = await signingIn(io, url, () => client.inboxInfo());
+    info = await signingIn(io, url, () => client.triageInfo());
   } catch (error) {
     if (error instanceof Refused && error.status === 404) throw notTriage();
     throw error;
   }
   if (info.kind !== "inbox") throw notTriage();
-  savePersonalInbox(entry);
+  savePersonalTriage(entry);
   io.out(`Attached Triage: ${info.unplaced === 1 ? "1 entry waits" : `${info.unplaced} entries wait`} to be placed (${cmd("triage")} lists them).`);
   return 0;
 }
@@ -779,7 +779,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
   const [sub, ...rest] = args._;
   if (sub === "attach") {
     // Without a URL: the workspace attached here as it is (board attach brings it), for the boards it links.
-    const kept = rest[0] === undefined ? personalInbox() : undefined;
+    const kept = rest[0] === undefined ? personalTriage() : undefined;
     const raw = need(rest[0] ?? kept?.url, "your workspace's URL");
     let parsed: URL;
     try {
@@ -802,7 +802,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
       throw error;
     }
     if (info.kind !== "workspace") throw notWorkspace();
-    savePersonalInbox(entry);
+    savePersonalTriage(entry);
     io.out(`Attached your workspace and its Triage: ${info.unplaced === 1 ? "1 entry waits" : `${info.unplaced} entries wait`} to be placed (${cmd("triage")} lists them).`);
     // Its boards: each attached here unless it is already, one failing doesn't stop the others.
     let failed = 0;
@@ -894,7 +894,7 @@ async function moveCommand(io: Out, sub: "export" | "import" | "compare" | "move
   };
   const attachedOr = (url: string | undefined) => {
     if (url) return at(url);
-    const kept = personalInbox();
+    const kept = personalTriage();
     if (!kept) throw new Usage(NO_WORKSPACE);
     return moveClient(kept.url, identityOf(), kept.dev);
   };
@@ -1067,7 +1067,7 @@ async function datesCommand(io: Out, args: Args): Promise<number> {
 
 /** The workspace attached here, for its sessions; none attached: the usage that says how. */
 function sessionClient(): WorkspaceClient {
-  const entry = personalInbox();
+  const entry = personalTriage();
   if (!entry) throw new Usage(NO_WORKSPACE);
   return new WorkspaceClient(entry, identityOf());
 }
@@ -1078,7 +1078,7 @@ function sessionClient(): WorkspaceClient {
  * No workspace here, or one that can't be reached: the task is filed all the same.
  */
 async function attachToSession(io: Out, key: string, named?: string): Promise<void> {
-  const entry = personalInbox();
+  const entry = personalTriage();
   if (!entry) return;
   try {
     const client = new WorkspaceClient(entry, identityOf());
@@ -1157,7 +1157,7 @@ async function sessionMessage(client: WorkspaceClient, id: string, named?: strin
 
 /** Whether `id` is a message of one of the owner's sessions here: its session's id (none attached or reachable: no). */
 async function inASession(id: string): Promise<string | undefined> {
-  const entry = personalInbox();
+  const entry = personalTriage();
   if (!entry || !/^m_[\w-]+$/.test(id)) return undefined;
   return (await sessionMessage(new WorkspaceClient(entry, identityOf()), id).catch(() => undefined))?.session.id;
 }
@@ -1192,7 +1192,7 @@ function withoutFlags(argv: readonly string[], names: readonly string[]): string
  */
 async function addFromSession(io: Out, args: Args, argv: string[]): Promise<number | undefined> {
   const id = flag(args, "message")?.trim();
-  const entry = personalInbox();
+  const entry = personalTriage();
   if (!id || !entry || !/^m_[\w-]+$/.test(id)) return undefined;
   const client = new WorkspaceClient(entry, identityOf());
   const named = sessionFlag(args);
@@ -1480,8 +1480,8 @@ const notAttached = (): never => {
 };
 
 /** The entry of the person's own Triage with this id, if one is attached and has it (any other id: a board's message). */
-async function ownEntry(id: string): Promise<{ client: InboxClient; entry: InboxEntry } | undefined> {
-  const client = inboxClient(identityOf());
+async function ownEntry(id: string): Promise<{ client: TriageClient; entry: TriageEntry } | undefined> {
+  const client = triageClient(identityOf());
   if (!client) return undefined;
   const entry = (await client.entries(true)).find((e) => e.id === id);
   return entry && { client, entry };
@@ -1493,7 +1493,7 @@ async function ownEntry(id: string): Promise<{ client: InboxClient; entry: Inbox
  * one per entry so a second try posts nothing new), then Triage records where it went. With --text the copy has those
  * words and Triage keeps the original; nothing on the board points back to it.
  */
-async function placeEntry(io: Out, args: Args, inbox: InboxClient, entry: InboxEntry): Promise<number> {
+async function placeEntry(io: Out, args: Args, triage: TriageClient, entry: TriageEntry): Promise<number> {
   const fresh = has(args, "new");
   const target = args._[1];
   if (fresh === !!target) throw new Usage(`Name where it goes: ${cmd("place")} <entry id> <KEY>, or --new [<title>] for a new task.`);
@@ -1509,7 +1509,7 @@ async function placeEntry(io: Out, args: Args, inbox: InboxClient, entry: InboxE
   // Where the workspace reaches the board itself (its inbox.place, AUI-1140), it copies and posts; a board it can't
   // call (or no such tool), from here as before, on the task it made meanwhile if it made one.
   if (!placed) {
-    const done = await inbox.placeTool({ id: entry.id, ...(key ? { key } : { new: true as const, board: board.prefix, title }), ...(text !== undefined && { text }), url: board.entry.url });
+    const done = await triage.placeTool({ id: entry.id, ...(key ? { key } : { new: true as const, board: board.prefix, title }), ...(text !== undefined && { text }), url: board.entry.url });
     if (done && "task" in done) {
       print(io, args, { ok: true, entry: entry.id, board: done.board, task: done.task, copy: done.copy, ...(done.redacted && { redacted: true }), ...(done.kept && { kept: done.kept }) }, () =>
         `Placed ${entry.id} on ${done.task}${done.redacted ? " (the board has the words you gave; the original stays only in Triage)" : ""}${done.kept ? ` (others are on ${done.board}: words only there; the recording stays in Triage)` : ""}. Reply there: ${cmd("reply")} ${shellWord(done.task)} '…'`,
@@ -1545,7 +1545,7 @@ async function placeEntry(io: Out, args: Args, inbox: InboxClient, entry: InboxE
           kept++;
           continue;
         }
-        attachments.push((await copyFile(f, inbox, board.client, board.prefix, "Nothing was placed")).id);
+        attachments.push((await copyFile(f, triage, board.client, board.prefix, "Nothing was placed")).id);
       }
       // The board answers an id it has with that message, where it is: a place that stopped after posting the copy on
       // one task (before Triage's mark) leaves it there. A copy that isn't this task's, live, places nothing here; a
@@ -1570,7 +1570,7 @@ async function placeEntry(io: Out, args: Args, inbox: InboxClient, entry: InboxE
       if (posted.task !== key || posted.deleted) await elsewhere(posted.task);
     }
     const where = { board: board.prefix, task: key, copy, ...(text !== undefined && { text }) };
-    await inbox.inboxCommand("inbox.placed", { id: entry.id, ...where });
+    await triage.triageCommand("inbox.placed", { id: entry.id, ...where });
   }
   const where = key!;
   print(io, args, { ok: true, entry: entry.id, board: board.prefix, task: where, copy: placed?.copy ?? copyId(entry), ...(text !== undefined && { redacted: true }), ...(kept && { kept }) }, () =>
@@ -1587,7 +1587,7 @@ const HOPS_MAX = 10;
  * words, so the delete goes as them in person (no agent header: an agent deletes only its own replies); a copy gone
  * already (a retry) is fine.
  */
-async function moveBack(io: Out, args: Args, inbox: InboxClient, entry: InboxEntry): Promise<number> {
+async function moveBack(io: Out, args: Args, triage: TriageClient, entry: TriageEntry): Promise<number> {
   const p = entry.placement;
   if (!p) {
     print(io, args, { ok: true, entry: entry.id, placed: false }, () => `${entry.id} isn't placed: it waits in Triage.`);
@@ -1625,7 +1625,7 @@ async function moveBack(io: Out, args: Args, inbox: InboxClient, entry: InboxEnt
     }
     task = to;
   }
-  await inbox.inboxCommand("inbox.unplace", { id: entry.id });
+  await triage.triageCommand("inbox.unplace", { id: entry.id });
   print(io, args, { ok: true, entry: entry.id, board: board.prefix, task, copy: p.copy }, () => `Moved ${entry.id} back from ${task}: the copy there is deleted, and it waits in Triage again.`);
   return 0;
 }
@@ -1660,8 +1660,8 @@ async function replyTarget(target: string, boardFlag: string | undefined): Promi
   if (!chosen.length) throw new Usage(NONE);
   for (const board of chosen) {
     // Triage is no task's, so not among the topics: looked at first.
-    const inbox = await board.client.conversation(INBOX).catch(() => undefined);
-    if (inbox?.messages.some((m) => m.id === target)) return { board, key: INBOX, replyTo: target };
+    const triage = await board.client.conversation(INBOX).catch(() => undefined);
+    if (triage?.messages.some((m) => m.id === target)) return { board, key: INBOX, replyTo: target };
     const { topics } = await board.client.topics();
     const newest = [...topics].sort((a, b) => b.last.at.localeCompare(a.last.at)).slice(0, 50);
     for (const topic of newest) {
@@ -1757,12 +1757,12 @@ async function placeInSession(io: Out, args: Args, id: string): Promise<number> 
   const moving = ownMessages(messages, ids, conversation, doc.viewer.member, "go into their session. Nothing was moved.");
   const title = conversation === INBOX ? undefined : (await board.client.task(conversation)).task.title;
   const from = { board: board.prefix, ...(conversation !== INBOX && { task: conversation }), ...(title && { title }) };
-  const inbox = new InboxClient(client.entry, client.identity);
+  const triage = new TriageClient(client.entry, client.identity);
   let files = 0;
   for (const m of moving) {
     if (inSession.has(m.id)) continue;
     const copies: string[] = [];
-    for (const a of m.attachments ?? []) copies.push((await copyFile(a, board.client, inbox, "your workspace", "Nothing was moved")).id);
+    for (const a of m.attachments ?? []) copies.push((await copyFile(a, board.client, triage, "your workspace", "Nothing was moved")).id);
     await client.sessionCommand("session.take", { id: m.id, text: m.text, at: Date.parse(m.at), from, session: session.id, ...(m.mode && { mode: m.mode }), ...(m.dictated && { dictated: true }), ...(copies.length && { attachments: copies }) });
     files += copies.length;
   }
@@ -2485,10 +2485,10 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       return 0;
     case "triage":
     case "inbox": {
-      if (args._[0] === "attach" || args._[0] === "detach" || args._[0] === "add" || args._[0] === "remove") return await inboxCommand(io, args);
+      if (args._[0] === "attach" || args._[0] === "detach" || args._[0] === "add" || args._[0] === "remove") return await triageCommand(io, args);
       if (has(args, "source")) throw new Usage(`--source goes with ${cmd("triage")} add.`);
       // Your own Triage first (not with --board: that asks one board's), then every attached board's.
-      const own = flag(args, "board") ? undefined : inboxClient(identityOf());
+      const own = flag(args, "board") ? undefined : triageClient(identityOf());
       const entries = own ? await own.entries(has(args, "all")).then((e) => ({ entries: e }), (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })) : undefined;
       const chosen = boardsFor(flag(args, "board"));
       if (!chosen.length && !own) throw new Usage(NONE);
@@ -2503,14 +2503,14 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       // One board signed out or down doesn't hide the others' Triages (as board tasks).
       const read = await Promise.allSettled(chosen.map((b) => Promise.all([b.client.conversation(INBOX), b.client.document()])));
       const found = read
-        .flatMap((r, i) => (r.status === "fulfilled" ? r.value[0].messages.filter(inInbox).map((message) => ({ board: chosen[i]!.prefix, message, doc: r.value[1] })) : []))
+        .flatMap((r, i) => (r.status === "fulfilled" ? r.value[0].messages.filter(inTriage).map((message) => ({ board: chosen[i]!.prefix, message, doc: r.value[1] })) : []))
         .sort((a, b) => Date.parse(a.message.at) - Date.parse(b.message.at));
       const failed = read.flatMap((r, i) => (r.status === "rejected" ? [{ board: chosen[i]!.prefix, error: r.reason instanceof Error ? r.reason.message : String(r.reason) }] : []));
       if (failed.length === chosen.length && failed.length === 1) throw (read[0] as PromiseRejectedResult).reason;
       const ownText = entries && ("error" in entries ? `Triage: not read. ${entries.error}` : entriesText(entries.entries, has(args, "all")));
       const listed = found.length + (entries && "entries" in entries ? entries.entries.length : 0);
       print(io, args, { ...(entries && "entries" in entries && { entries: entries.entries }), messages: found.map((f) => ({ board: f.board, ...f.message })), ...(failed.length && { unread: failed }), ...doubt }, () =>
-        [...(ownText ? [ownText, ""] : []), inboxText(found), ...failed.map((f) => `${chosen.find((b) => b.prefix === f.board)!.entry.name} (${f.board}): not read. ${f.error}`), ...(listed ? doubtLine : [])].join("\n"),
+        [...(ownText ? [ownText, ""] : []), triageText(found), ...failed.map((f) => `${chosen.find((b) => b.prefix === f.board)!.entry.name} (${f.board}): not read. ${f.error}`), ...(listed ? doubtLine : [])].join("\n"),
       );
       return failed.length < chosen.length ? 0 : 1;
     }
@@ -2548,12 +2548,12 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     case "thread":
       return await threadCommand(io, args);
     case "attachment": {
-      if (args._[0] !== "get") throw new Usage(`Usage: ${cmd("attachment")} get <id> [--out <path>] [--force] | [--temp] [--board <PREFIX> | --board INBOX]`);
+      if (args._[0] !== "get") throw new Usage(`Usage: ${cmd("attachment")} get <id> [--out <path>] [--force] | [--temp] [--board <PREFIX> | --board TRIAGE]`);
       if (has(args, "temp") && (has(args, "out") || has(args, "force"))) throw new Usage("--temp makes its own folder: leave out --out and --force.");
       const id = need(args._[1], `the file's id (${cmd("thread")} <KEY> lists a conversation's files, ${cmd("session")} its thread's)`);
       // A board's message's file, or one in your workspace (a session thread's, a Triage entry's): AUI-270.
       const identity = identityOf();
-      const { prefix, file } = await findAttachment(id, filePlaces(flag(args, "board"), attached(identity), inboxClient(identity)));
+      const { prefix, file } = await findAttachment(id, filePlaces(flag(args, "board"), attached(identity), triageClient(identity)));
       // A file of a signed message (AUI-465) is checked against the hash its device signed: other bytes are refused, never
       // written. One no checked message vouches for (on a machine that checks) is written and said to be unverified.
       const hash = signedFileHash(id);
@@ -2581,7 +2581,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (path === undefined) throw new Usage(`Give the secret on stdin or in a file: ${cmd("redact")} <message id> --text-file -   (or --text-file <path>). Nothing was sent.`);
       const secret = readSecret(path);
       const identity = identityOf();
-      const personal = personalInbox();
+      const personal = personalTriage();
       const r = await redact(id, secret, redactPlaces(flag(args, "board"), attached(identity), personal && new WorkspaceClient(personal, identity)));
       print(io, args, { ok: true, ...r }, () => redactedText(r));
       return 0;
@@ -2620,7 +2620,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const { value, attachments } = await board.client.postWithFiles({ task: key, text, ...(replyTo && { replyTo }) }, files);
       // Posted here (AUI-465): an agent on this machine reading it later knows it came from a CLI here, not the board.
       if (value?.id) notePosted(board.prefix, value.id, { task: key, text, replyTo, files: attachments });
-      print(io, args, value, () => `Replied on ${key} (${value.id})${attachments.length ? ` with ${attachments.length === 1 ? "1 file" : `${attachments.length} files`}` : ""}.`);
+      print(io, args, value, () => `Replied on ${key === INBOX ? "Triage" : key} (${value.id})${attachments.length ? ` with ${attachments.length === 1 ? "1 file" : `${attachments.length} files`}` : ""}.`);
       return 0;
     }
     case "place": {
@@ -2716,8 +2716,8 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     // a CLI from before `board monitor` has too).
     case "monitor":
     case "stream": {
-      // --board INBOX: your workspace's lane alone (its Triage's entries), as a program that keeps its position follows it.
-      const ownLane = flag(args, "board")?.toUpperCase() === INBOX_LANE;
+      // --board TRIAGE: your workspace's lane alone (its Triage's entries), as a program that keeps its position follows it.
+      const ownLane = isTriage(flag(args, "board") ?? "", Object.keys(boards()));
       const from = flag(args, "from");
       if (from !== undefined && from !== "now" && !/^\d+$/.test(from)) throw new Usage("--from is a seq or \"now\".");
       // The agent's own stream (the plugin's monitor, started with the session): what is attached here as it changes, so
@@ -2762,13 +2762,13 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (session && !(await untilAlone(session))) return 0;
       const chosen = ownLane ? [] : boardsFor(flag(args, "board"));
       // Your own Triage's lane too (not with another --board, which names one board; nor with --from, a seq of one lane).
-      const inbox = ownLane ? (inboxClient(identityOf()) ?? notAttached()) : flag(args, "board") || from !== undefined ? undefined : inboxClient(identityOf());
+      const triage = ownLane ? (triageClient(identityOf()) ?? notAttached()) : flag(args, "board") || from !== undefined ? undefined : triageClient(identityOf());
       if (!chosen.length && !ownLane && !own) throw new Usage(NONE);
-      if (!chosen.length && !inbox && own) io.err(`No board is attached here yet: this stream follows one as soon as ${cmd("attach")} <url> attaches it.`);
+      if (!chosen.length && !triage && own) io.err(`No board is attached here yet: this stream follows one as soon as ${cmd("attach")} <url> attaches it.`);
       const controller = new AbortController();
       process.once("SIGINT", () => controller.abort());
       process.once("SIGTERM", () => controller.abort());
-      const lanesNow = () => (own ? [...attached().map((b) => b.prefix), ...(inboxClient(identityOf()) ? [INBOX_LANE] : [])] : [...chosen.map((b) => b.prefix), ...(inbox ? [INBOX_LANE] : [])]);
+      const lanesNow = () => (own ? [...attached().map((b) => b.prefix), ...(triageClient(identityOf()) ? [TRIAGE_LANE] : [])] : [...chosen.map((b) => b.prefix), ...(triage ? [TRIAGE_LANE] : [])]);
       // A program's stream (--json) ends at its time too, without the line that re-arms an agent's Monitor.
       const paused = forMs === undefined ? undefined : pausing(io, forText!, forMs, lanesNow, controller, { board: flag(args, "board")?.toUpperCase(), quiet: has(args, "json") });
       let ended: Awaited<ReturnType<typeof stream>>;
@@ -2782,9 +2782,9 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
           ...(process.env.BOARD_STREAM_STARTS === "1" && { starts: true }),
           // An npm install updates itself now (self-update.ts); a checkout waits for its owner's git pull and install.
           updated: (needed, signal) => (autoUpdate({ force: true }), waitForUpdate(needed, signal)),
-          ...(inbox && { inbox }),
+          ...(triage && { triage }),
           // It starts with what already waits on its agent, once a session (AUI-451).
-          ...(own && { identity: identityOf(), attached: () => ({ boards: attached(), inbox: inboxClient(identityOf()) }), open: true }),
+          ...(own && { identity: identityOf(), attached: () => ({ boards: attached(), triage: triageClient(identityOf()) }), open: true }),
           // The channel's first messages never reached the session: what waits is handed over again here.
           ...(channelOff && { reopen: true }),
           // The board plugin's monitor: marked as the plugin's, so board connect knows it runs (listening.ts pluginKey),
@@ -2813,8 +2813,8 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const since = flag(args, "since");
       if (since !== undefined && !/^\d+$/.test(since)) throw new Usage("--since takes an event's seq: a whole number.");
       // Your own workspace's lane too, as board stream reads it (not with --board, which names one board; nor --since).
-      const inbox = flag(args, "board") || since !== undefined ? undefined : inboxClient(identityOf());
-      const { events, failed } = await newEvents(chosen, { since: since === undefined ? undefined : Number(since), waitMs: Math.min(100, Number(flag(args, "wait") ?? 0)) * 1000, keep: !has(args, "save"), ...(inbox && { inbox }) });
+      const triage = flag(args, "board") || since !== undefined ? undefined : triageClient(identityOf());
+      const { events, failed } = await newEvents(chosen, { since: since === undefined ? undefined : Number(since), waitMs: Math.min(100, Number(flag(args, "wait") ?? 0)) * 1000, keep: !has(args, "save"), ...(triage && { triage }) });
       io.out(JSON.stringify(events));
       // A lane that couldn't be read says why, and the command fails; the others' events are above.
       for (const f of failed) io.err(`${f.board}: not read. ${f.error}`);
@@ -2832,7 +2832,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       return 0;
     case "mcp-headers": {
       const named = flag(args, "board");
-      const entry = named ? boardFor({ board: named }).entry : personalInbox();
+      const entry = named ? boardFor({ board: named }).entry : personalTriage();
       if (!entry) throw new Usage(`No workspace of yours is attached here: ${cmd("workspace")} attach attaches it, or --board names a board.`);
       // A session agent's harness names its agent (x-board-agent: BOARD_AGENT) on its own connection; on a host whose
       // sign-in is an agent's, that name goes under it (`nom/<agent>`), as this CLI's own requests do, or the host refuses it.

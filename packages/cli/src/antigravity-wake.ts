@@ -32,7 +32,7 @@ import { sessionState } from "./config.ts";
 import { connectStart } from "./connect.ts";
 import { AntigravityError, LAUNCH_PROMPT, LISTEN_COMMAND, QUOTE_TEXT, antigravityHearing, findAgy } from "./antigravity.ts";
 import { hook } from "./hooks.ts";
-import { inboxClient } from "./inbox.ts";
+import { triageClient } from "./triage.ts";
 import { joinedOf } from "./join.ts";
 import { streamAlive } from "./listening.ts";
 import { goodbyeLaunch } from "./presence.ts";
@@ -53,7 +53,7 @@ const PLAIN = String.raw`(?:'[^']*'|"(?:[^"\\$\x60]|\\["\\$\x60])*"|[\w.,:/@%+=#
 const FIRST = String.raw`(?:'(?:[^'-]|- )[^']*'|"(?:[^"\\$\x60-]|- |\\["\\$\x60])(?:[^"\\$\x60]|\\["\\$\x60])*"|[\w.,:/@%+]|\\['"])`;
 const TEXT = `${FIRST}${PLAIN}*`;
 const WORDS = `(?: --(?:${FLAGS})(?:=${PLAIN}*)?| ${TEXT})*`;
-/** The flags of a command whose words could name another one (`inbox attach`): each with its own value alone. */
+/** The flags of a command whose words could name another one (`triage attach`): each with its own value alone. */
 const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
 
 /**
@@ -72,7 +72,7 @@ const headlessSettings = () => {
   const board = alto() ? "(?:alto )?board" : "board";
   const commands = [
     `${board} (?:${TASK_COMMANDS})${WORDS}`,
-    `${board} (?:--help|(?:inbox|session)${LISTING})`,
+    `${board} (?:--help|(?:triage|inbox|session)${LISTING})`,
     // The categories, read alone: its other words (set, rename, assign, clear) change the board's settings.
     `${board} lanes(?: show)?(?: --json| --board[ =]\\w+)*`,
     `${board} session doc(?: s_\\w+)?(?: --json| --(?:session|base|rev)[ =]\\w+| --set[ =]${TEXT})*`,
@@ -191,9 +191,9 @@ export async function runListen(options: ListenOptions): Promise<number> {
     });
   });
   const identity = { agent: state.agent, session };
-  const inbox = inboxClient(identity);
+  const triage = triageClient(identity);
   // What waits on the agent was in its start (wake "mcp" lists it), so the stream brings only what comes next.
-  const running = stream(attached(identity), { signal: stop.signal, identity, joined, ...(inbox && { inbox }), write: eventsInto(EVENTS_LEAD, send) }).catch((error: unknown) => {
+  const running = stream(attached(identity), { signal: stop.signal, identity, joined, ...(triage && { triage }), write: eventsInto(EVENTS_LEAD, send) }).catch((error: unknown) => {
     say(`the board's events stopped: ${error instanceof Error ? error.message : String(error)}`);
   });
   options.out(`${LISTEN_COMMAND}: ${state.name} (${state.agent}) hears ${attached(identity).map((b) => b.prefix).join(", ")}; its events go into conversation ${session}.`);
