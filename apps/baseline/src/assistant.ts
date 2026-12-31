@@ -14,29 +14,23 @@ const ROOM = 200_000;
 
 /** The most readings of notes that are kept, by their revs: far more than a conversation goes back to. */
 const READ_MAX = 5000;
-/** What a note said when the model read it, by the rev that went out with it. */
+/** What each note said at the revs that went out with it. A rev stands for that text for good: several conversations can have it. */
 export class Readings {
   #said = new Map<string, string>();
   /** The rev that goes out with what note `id` says. */
   give(id: number, text: string): string {
     const rev = markOf(text);
-    this.#keep(`${id} ${rev}`, text);
+    const key = `${id} ${rev}`;
+    this.#said.delete(key);
+    this.#said.set(key, text);
+    if (this.#said.size > READ_MAX) this.#said.delete(this.#said.keys().next().value!);
     return rev;
   }
-  /** What the note said at the rev a call names, and what the model wrote there by it since. A call has to bring one. */
+  /** What the note said at the rev a call names. A call has to bring one. */
   of(id: number, rev: string): string {
     const said = this.#said.get(`${id} ${rev}`);
     if (said === undefined) throw new Error("There is no such rev of this note. Read the notes again, and send the rev it has there.");
     return said;
-  }
-  /** The model wrote `text` there by `rev`: its next change by the same rev begins there. */
-  wrote(id: number, rev: string, text: string) {
-    this.#keep(`${id} ${rev}`, text);
-  }
-  #keep(key: string, text: string) {
-    this.#said.delete(key);
-    this.#said.set(key, text);
-    if (this.#said.size > READ_MAX) this.#said.delete(this.#said.keys().next().value!);
   }
 }
 
@@ -127,7 +121,6 @@ export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) 
         const from = readings.of(id, rev);
         // A file still served by a build from before it answered with these says neither.
         const { was = from, now = text } = await commands().change(id, text, from);
-        readings.wrote(id, rev, text);
         onChanged?.(id, { from: was, to: now }, read);
         return { said: "Changed a note", answer: { id, rev: readings.give(id, text) } };
       },
