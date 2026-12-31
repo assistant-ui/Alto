@@ -116,6 +116,26 @@ function listen() {
 
 type Backend = KeyValueSessionStorage.Backend;
 
+/** The method of a command kept without what it was: no file has it. */
+const NOTHING = "nothing";
+/**
+ * Statewire's record without what the commands do that say in `localMeta` whose they are: an assistant's, whose run ends
+ * with the page, and a move's, which goes on by itself (alto-ui/move-in). One with a number keeps that, as a file takes a
+ * page's numbers without a gap or not at all.
+ */
+function toKeep(value: string): string {
+  if (!value.includes('"localMeta"')) return value;
+  type Kept = { localMeta?: unknown };
+  const record = JSON.parse(value) as { lanes: Record<string, { commands: Kept[]; outbox?: Kept[]; inbox?: Kept[] }> };
+  const own = (one: Kept) => one.localMeta === undefined;
+  for (const lane of Object.values(record.lanes)) {
+    lane.commands = lane.commands.map((one) => (own(one) ? one : { ...one, method: NOTHING, params: [] }));
+    if (lane.outbox) lane.outbox = lane.outbox.filter(own);
+    if (lane.inbox) lane.inbox = lane.inbox.filter(own);
+  }
+  return JSON.stringify(record);
+}
+
 /**
  * Tells Alto's shell, once, that this app keeps unsent commands here for the person (alto:keeps-unsent): it then looks at
  * what the app keeps before they sign out, which it does for no other app. A command waits from when it is made until its
@@ -135,8 +155,8 @@ function tell() {
  */
 function waiting(value: string): number {
   try {
-    const { lanes } = JSON.parse(value) as { lanes: Record<string, { commands: unknown[]; outbox?: unknown[]; inbox?: { failure?: unknown }[] }> };
-    return Object.values(lanes).reduce((n, lane) => n + lane.commands.length + (lane.outbox?.length ?? 0) + (lane.inbox?.filter((told) => told.failure).length ?? 0), 0);
+    const { lanes } = JSON.parse(value) as { lanes: Record<string, { commands: { localMeta?: unknown }[]; outbox?: unknown[]; inbox?: { failure?: unknown }[] }> };
+    return Object.values(lanes).reduce((n, lane) => n + lane.commands.filter((one) => one.localMeta === undefined).length + (lane.outbox?.length ?? 0) + (lane.inbox?.filter((told) => told.failure).length ?? 0), 0);
   } catch {
     return 1;
   }
@@ -176,9 +196,10 @@ function backendOf(liveWorker: LiveWorker): Backend {
       here = value;
       if (!key || signedOutSince()) return;
       try {
-        const waits = waiting(value);
+        const keeps = toKeep(value);
+        const waits = waiting(keeps);
         if (waits) tell();
-        localStorage.setItem(key, JSON.stringify({ at: Date.now(), from: heldFrom(), waits, value }));
+        localStorage.setItem(key, JSON.stringify({ at: Date.now(), from: heldFrom(), waits, value: keeps }));
       } catch {
         // Full or blocked: an older copy would lack what was sent since, so none stays.
         drop();

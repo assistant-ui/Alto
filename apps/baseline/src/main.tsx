@@ -25,7 +25,7 @@ import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import { firstWithDial } from "../../../packages/sdk/src/statewire/statewire-socket.ts";
 import { openAppFile } from "../../shared/open-file";
-import { useKeepUnsent } from "../../shared/use-keep-unsent";
+import { forAssistant, useKeepUnsent } from "../../shared/use-keep-unsent";
 import type { Commands, State } from "../backend/src/host";
 import { sameNote, type Saw } from "../shared/saw";
 import { place } from "../shared/order";
@@ -83,7 +83,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
   const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer): Record<string, string> => (answer ? {} : method === "change" ? { [params[0]]: params[1] } : method === "add" ? { [params[0]]: params[0] } : {}));
   const [transport] = useState(() => cloudTransport<State, Commands>(worker, { onFlush: kept.onFlush }));
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const { state, getState, commands, connection, outbox, setContext } = useStatewire<State | undefined, Commands>({
+  const { state, getState, commands, invoke, connection, outbox, setContext } = useStatewire<State | undefined, Commands>({
     transport,
     optimistic,
     // What a page sent while disconnected is sent by the next one. A change says what it began with, so both stay.
@@ -109,7 +109,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
   const names = useProfiles(worker, (state?.notes ?? []).flatMap((note) => note.by?.user ?? []));
   const me = people.find((person) => person.me)?.id;
   const [assistant] = useState(() => new NotesAssistant(worker.id));
-  assistant.desk = { notes: state?.notes ?? [], commands: canEdit ? commands : undefined };
+  assistant.desk = { notes: state?.notes ?? [], commands: canEdit ? forAssistant<typeof commands>(invoke) : undefined };
   // Its chat, whole: a panel where there is room for one, what to ask it, and the person picks which changes it asks about.
   const narrow = useNarrow();
   const width = Math.min(useAssistantLook().wide ?? PANEL, MOST);

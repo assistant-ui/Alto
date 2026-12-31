@@ -6,6 +6,10 @@ import { useState } from "react";
 import type { Statewire } from "statewire";
 import { unstable_keepUnsent } from "../../packages/sdk/src/statewire/keep-unsent";
 
+/** A file's commands as an assistant on its page gives them: no page after this one sends those, as they belong to a run that ends with it. `invoke`: useStatewire's. */
+export const forAssistant = <C>(invoke: (protocol: string, method: string, params: unknown[], options: { localMeta: unknown }) => Promise<unknown>) =>
+  new Proxy({}, { get: (_, method) => (...params: unknown[]) => invoke("default", String(method), params, { localMeta: "assistant" }) }) as C;
+
 /**
  * `lost`: the words of such a command that aren't in the file, each by the thing they are for: refused, or with `answer`,
  * the file's, not done for that thing. A later one of the same thing takes the place of the one before.
@@ -23,8 +27,8 @@ export function useKeepUnsent<C extends Statewire.Commands>(worker: LiveWorker, 
     keeps: {
       storage: { session: unstable_keepUnsent(worker) },
       onCommandChange: (command: Statewire.CommandUpdate<C>) => {
-        const { id, status, result, failure } = command;
-        if (status !== "settled" || (id && made.has(id)) || (failure && failure.fate !== "rejected")) return;
+        const { id, status, result, failure, localMeta } = command;
+        if (status !== "settled" || localMeta !== undefined || (id && made.has(id)) || (failure && failure.fate !== "rejected")) return;
         const words = Object.entries(lost(command, failure ? undefined : (result ?? {}))).filter(([, text]) => text?.trim());
         // Refused with no words in it, it is said all the same, once for all of those.
         for (const [thing, text] of words.length || !failure ? words : [["", ""]]) {
