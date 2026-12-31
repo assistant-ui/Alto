@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { commitFirst, composing, escapes, radioKeys } from "alto-ui/keys";
 import { Select } from "alto-ui";
@@ -14,7 +14,7 @@ export function IconButton({
 }: {
   icon: IconName;
   label: string;
-  onClick: () => void;
+  onClick: (e: MouseEvent) => void;
   pressed?: boolean;
   disabled?: boolean;
   className?: string;

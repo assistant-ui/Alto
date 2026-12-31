@@ -6,6 +6,7 @@ import { Cancel01Icon, Download01Icon, File01Icon } from "@hugeicons/core-free-i
 import type { LiveWorker } from "@alto-os/sdk";
 import { Dialog, Icon, IconButton } from "alto-ui/kit";
 import { formatSize } from "alto-ui/files";
+import { firstPress } from "alto-ui/first-press";
 import { useEffect, useRef, useState } from "react";
 import { fileName, LIMITS, type Attachment } from "../shared/community";
 
@@ -158,8 +159,7 @@ export function UploadTray({ uploads, onRetry, onRemove }: { uploads: Upload[]; 
               <small>{u.status === "done" ? formatSize(u.size) : "Uploading"}</small>
             )}
           </span>
-          {/* The second press of two is on the next file, which has moved there. */}
-          <IconButton icon={Cancel01Icon} label="Remove" size={16} onClick={(e) => e.detail < 2 && onRemove(u)} />
+          <IconButton icon={Cancel01Icon} label="Remove" size={16} onClick={firstPress(() => onRemove(u))} />
         </li>
       ))}
     </ul>
