@@ -281,6 +281,8 @@ function App({ store }: { store: Store }) {
                       aria-label={`Remove ${s.ref}`}
                       onClick={async () => {
                         if (!(await confirm({ title: `Remove the summary of ${s.ref}?`, text: "A new one means summarizing it again.", action: "Remove" }))) return;
+                        // What a Remove before this one said. Connect GitHub waits for its own answer.
+                        setEnded((now) => (now === "connect" ? now : undefined));
                         // One that isn't saved goes alone: the saved one before it is in the list again.
                         if (waiting.includes(s)) setUnsaved((all) => all.filter((u) => u.entry !== s));
                         else
