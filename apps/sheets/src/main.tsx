@@ -72,6 +72,7 @@ import {
   MIN_WIDTH,
   movesSince,
   movingRows,
+  CURRENCIES,
   NUMBER,
   parseAddr,
   picksRows,
@@ -215,7 +216,7 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
 function numberWidths(weight: number) {
   const sample = document.createElement("span");
   sample.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font-size:13px;font-variant-numeric:tabular-nums;font-weight:${weight}`;
-  const chars = [..."0123456789.,$%+-eE…"].map((char) => {
+  const chars = [...`0123456789.,${CURRENCIES}%+-eE…`].map((char) => {
     const span = document.createElement("span");
     span.textContent = char;
     sample.append(span);
@@ -232,7 +233,7 @@ function fitNumber(text: string, width: number, widths: Record<string, number>) 
   const room = width - 11; // 4px left, 6px right and the right border.
   const fits = (part: string) => [...part].reduce((sum, char) => sum + (widths[char] ?? 13), 0) <= room;
   if (fits(text)) return text;
-  const [, sign, dollar, mantissa, power, percent] = NUMBER.exec(text) ?? [];
+  const [, sign, currency, mantissa, power, percent] = NUMBER.exec(text) ?? [];
   if (!mantissa) return "###";
   if (power) {
     // Read as text: 1e310% is a number, and 1e310 is past the largest there is.
@@ -243,10 +244,10 @@ function fitNumber(text: string, width: number, widths: Record<string, number>) 
       // 9.96 becomes 10.0, which is one power more.
       const [short, more] = Number(`${digits[0]}.${digits.slice(1)}`).toExponential(n).split("e");
       const to = first + BigInt(more!);
-      const shorter = `${sign}${dollar}${short}e${to < 0n ? "" : "+"}${to}${percent}`;
+      const shorter = `${sign}${currency}${short}e${to < 0n ? "" : "+"}${to}${percent}`;
       if (fits(shorter)) return shorter;
     }
-    const zero = `${sign}${dollar}0${percent}`;
+    const zero = `${sign}${currency}0${percent}`;
     return !digits && fits(zero) ? zero : "###";
   }
   // The styles cut decimals, with an ellipsis. Whole digits and a % at the end can't go.

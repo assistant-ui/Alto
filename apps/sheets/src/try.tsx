@@ -28,6 +28,7 @@ import {
   addrAfter,
   display,
   calculator,
+  currencyOf,
   formatNumber,
   inRange,
   isFormula,
@@ -79,9 +80,9 @@ const tidy = (n: number) => Number(n.toPrecision(12));
 /** `n` typed the way the cell's number was: 6.5% for 5%, $1,300 for $1,200. */
 function typed(n: number, like: string): string {
   const percent = like.trim().endsWith("%");
-  const dollars = like.includes("$");
+  const currency = currencyOf(like);
   const size = Math.abs(n);
-  const grouped = like.includes(",") || (dollars && Math.abs(parseNumber(like) ?? 0) < 1000);
+  const grouped = like.includes(",") || (!!currency && Math.abs(parseNumber(like) ?? 0) < 1000);
   // Keep needs up to 17 significant digits. Let the formatter scale percentages so even 1e308 reads back unchanged.
   const digits =
     percent || grouped
@@ -93,7 +94,7 @@ function typed(n: number, like: string): string {
           notation: percent && (size >= 1e19 || (size > 0 && size < 1e-8)) ? "scientific" : "standard",
         })
       : size;
-  return `${n < 0 || Object.is(n, -0) ? "-" : ""}${dollars ? "$" : ""}${digits}`;
+  return `${n < 0 || Object.is(n, -0) ? "-" : ""}${currency}${digits}`;
 }
 
 const withNumber = (cell: Cell, n: number): Cell => ({ ...cell, input: typed(n, cell.input) });
@@ -113,7 +114,7 @@ function round(n: number): number {
  */
 export function rulerFor(cell: Cell, n: number): Ruler {
   const percent = isPercent(cell);
-  const money = cell.format === "currency" || cell.input.includes("$");
+  const money = cell.format === "currency" || !!currencyOf(cell.input);
   const whole = !percent && Number.isInteger(n) && (money ? Math.abs(n) >= 100 : cell.format !== "number");
   const size = Math.abs(n) || (percent ? 0.05 : 50);
   let max = Math.min(round(2 * Math.max(size, 1e-300)), 1e308);

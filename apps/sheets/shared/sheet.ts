@@ -290,10 +290,16 @@ function percentage(mantissa: string, exponent?: string): number {
   return Number(`${mantissa}e${BigInt(exponent?.slice(1) ?? 0) - 2n}`);
 }
 
-/** How a number is spelled, typed or shown: its sign, $, digits, power of ten and %. */
-export const NUMBER = /^([+-]?)(\$?)(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?(%?)$/;
+/** The currency signs an amount can have before it. */
+export const CURRENCIES = "$₩€£¥";
 
-/** A number as people type it: 12, -1.5, 1,234.5, 1e3, 12%, $5. Undefined for text that isn't one. */
+/** How a number is spelled, typed or shown: its sign, currency, digits, power of ten and %. */
+export const NUMBER = new RegExp(String.raw`^([+-]?)([${CURRENCIES}]?)(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?(%?)$`);
+
+/** The currency sign a number is typed with, or "". */
+export const currencyOf = (input: string) => NUMBER.exec(input.trim())?.[2] ?? "";
+
+/** A number as people type it: 12, -1.5, 1,234.5, 1e3, 12%, $5, €5. Undefined for text that isn't one. */
 export function parseNumber(text: string): number | undefined {
   const m = NUMBER.exec(text.trim());
   if (!m) return undefined;
@@ -342,15 +348,15 @@ function grouped(n: number, digits: number, shift = 0): string {
   return n < 0 && /[1-9]/.test(text) ? `-${text}` : text;
 }
 
-/** A number in a format: 1,234.50 (number), 12.50% (percent), $1,234.50 (currency). */
-export function formatNumber(n: number, format: Format): string {
+/** A number in a format: 1,234.50 (number), 12.50% (percent), $1,234.50 (currency, in `sign`). */
+export function formatNumber(n: number, format: Format, sign = "$"): string {
   if (format === "percent") {
     if (!Number.isFinite(n)) return `${n}%`;
     return `${grouped(n, 2, 2)}%`;
   }
   if (format === "currency") {
     const text = grouped(n, 2);
-    return text.startsWith("-") ? `-$${text.slice(1)}` : `$${text}`;
+    return text.startsWith("-") ? `-${sign}${text.slice(1)}` : `${sign}${text}`;
   }
   return grouped(n, 2);
 }
@@ -364,7 +370,8 @@ export function textOf(v: Exclude<Value, SheetError>): string {
 export function display(cell: Cell | undefined, value: Value): string {
   if (value instanceof SheetError) return value.code;
   if (typeof value === "number") {
-    if (cell?.format) return formatNumber(value, cell.format);
+    // An amount typed in a currency is shown in it, everything else in dollars.
+    if (cell?.format) return formatNumber(value, cell.format, currencyOf(cell.input) || undefined);
     return cell && !isFormula(cell.input) ? cell.input.trim() : general(value);
   }
   return textOf(value);
