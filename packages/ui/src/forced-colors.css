@@ -3,7 +3,7 @@
  * is on, what is picked, a switch. An edge says it there, last what the keyboard is on. A radio nobody sees has its label's.
  */
 @media (forced-colors: active) {
-  :where([role="switch"], .checkbox) {
+  :where([role="switch"], .checkbox, .os-doc-editor-check) {
     outline: 1px solid !important;
   }
   :where(
