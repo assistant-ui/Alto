@@ -4,7 +4,7 @@
 // offer to be installed so: it offers Alto for Mac, and what a browser offers by itself is the browser's.
 import { useSyncExternalStore } from "react";
 import { serviceWorkers } from "../../../sandbox/src/service-worker";
-import { APP_ASK_MS, AWAY_MS, blockedBy, lastWord } from "../apps/updates/build-moves";
+import { APP_ASK_MS, AWAY_MS, HIDDEN_ANSWER_MS, blockedBy, lastWord } from "../apps/updates/build-moves";
 import { fileShellError } from "../platform/telemetry/error-filing";
 import { openFrames } from "../runtime/sandbox/erase";
 import { reportMessage } from "../../../../packages/protocol/src/error-reports";
@@ -211,8 +211,6 @@ async function claimed(sw: ServiceWorker) {
 let looks = 0;
 /** The one that let this tab activate the new version. */
 let decided = -1;
-/** How long an app's page in a hidden window has for an answer: the browser runs those last, so on a busy computer one that is well may need most of it. */
-const HIDDEN_ANSWER_MS = 60_000;
 
 /** The page in each app's frame: how often in a row it gave no answer. One that last said it holds something is at -Infinity: its silence is no reason to reload over that. */
 const pages = new WeakMap<HTMLIFrameElement, { missed: number }>();

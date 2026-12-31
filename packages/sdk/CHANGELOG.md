@@ -80,6 +80,13 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   or another app, also when its tab had gone to sleep, and over a step of the app beside it. A state taken away with
   `history.replaceState(null, "")` no longer comes back either. This holds for every app, whatever version it is built
   with, and needs no new build.
+- A background tab now stays awake while a field in your app holds typed text that Alto hasn't seen saved. Before, the tab
+  went to sleep and the text was gone, with no question. Text counts as saved once Alto sees your app send it (`fetch`,
+  `XMLHttpRequest`, a WebSocket) or store it (`localStorage`, IndexedDB), or once `alto.onRestart` returns `true`. Return
+  that if your app saves in a way Alto can't read, such as an editor with a format of its own: its tab stays awake
+  otherwise. Search fields (`type="search"`, `role="searchbox"`) don't count. A page that is busy when Alto asks now has a
+  minute to answer before its tab sleeps, not a second. This holds for every app, whatever version it is built with, and
+  needs no new build.
 
 ## 0.0.19
 

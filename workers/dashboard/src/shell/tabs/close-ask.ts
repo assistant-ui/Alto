@@ -1,6 +1,7 @@
 // Before the person closes tabs: whether an app in them still holds work that isn't saved, or says "not now", and if so,
 // their word, asked once for all of them. Tabs that Alto closes itself (a deleted file's, one that another took the place of) aren't asked.
 import { askBeforeSleep, getTabInfo, isHeld } from "./tabs";
+import { HIDDEN_ANSWER_MS } from "../../apps/updates/build-moves";
 import { workIn, workOfPage } from "../../apps/updates/saved-work";
 import { askSure } from "../../files/trash/delete-question";
 
@@ -42,18 +43,19 @@ function question(unsent: string[], notNow: string[]): Parameters<typeof askSure
 }
 
 /** What the pages of tab `id` hold, each app with CLOSE_MS to save and answer. */
-const workOfTab = (id: string) => Promise.all((framesOf.get(id)?.() ?? []).map((f) => workOfPage(f, CLOSE_MS)));
+const workOfTab = (id: string, answerMs?: number) => Promise.all((framesOf.get(id)?.() ?? []).map((f) => workOfPage(f, CLOSE_MS, answerMs)));
 
 // Sleep takes the page as a close does, with nobody there to ask: a tab a close would ask about stays awake. So does one
-// that plays, records or has a call running: a person who closes that tab means to end it.
-askBeforeSleep(async (id) => (await workOfTab(id).catch(() => [])).some((w) => w.unsent || w.notNow || w.busy || w.inUse));
+// that plays, records, has a call running or holds text not known to be saved: a person who closes that tab means to end
+// it. No person waits for sleep, so a page has HIDDEN_ANSWER_MS: one that gives no answer by then went wrong, and sleeps.
+askBeforeSleep(async (id) => (await workOfTab(id, HIDDEN_ANSWER_MS).catch(() => [])).some((w) => w.unsent || w.notNow || w.busy || w.inUse));
 
 /** Which of the tabs `ids` may close: all at once where nothing in them is held, else as the person says. An app with a say that hasn't answered in CLOSE_MS holds its tab for the question; a page that doesn't answer at all holds none. */
 export async function mayClose(ids: readonly string[]): Promise<string[]> {
   const mine = ids.filter((id) => !asking.has(id));
   for (const id of mine) asking.add(id);
   try {
-    const work = await Promise.all(mine.map(workOfTab));
+    const work = await Promise.all(mine.map((id) => workOfTab(id)));
     const unsent = mine.filter((_, i) => work[i]!.some((w) => w.unsent)).map((id) => getTabInfo(id)?.name ?? "a tab");
     const notNow = mine.filter((id, i) => !work[i]!.some((w) => w.unsent) && (isHeld(id, "ai") || work[i]!.some((w) => w.notNow || w.busy))).map((id) => getTabInfo(id)?.name ?? "A tab");
     if (!unsent.length && !notNow.length) return mine;

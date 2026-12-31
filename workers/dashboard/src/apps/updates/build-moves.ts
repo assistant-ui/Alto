@@ -22,6 +22,8 @@ const APP_ANSWER_MS = 10_000;
 const HELD_MS = 10 * 60_000;
 /** A page that runs answers at once; one served by a sandbox from before this never does. */
 export const ANSWER_MS = 1000;
+/** How long one nobody looks at has, where no person waits for the answer: it may be computing, and a browser runs those in a hidden window last, so on a busy computer one that is well may need most of it. */
+export const HIDDEN_ANSWER_MS = 60_000;
 /** How long Update waits for the app to save. */
 export const LAST_WORD_MS = 3000;
 
@@ -101,8 +103,8 @@ export async function lastWord(frames: HTMLIFrameElement[]): Promise<void> {
 
 /** What holds a page whatever its app says, and though it owes text besides: a drag, a call, a recording, a sound. It keeps a tab behind awake too (saved-work.ts). */
 export const busy = ({ waiting }: Use): Waits | undefined => (waiting === "text" || waiting === "unsent" ? undefined : waiting);
-/** What Alto takes for unsaved, which an app that says "all is saved" knows better. */
-const guess = ({ waiting, owes }: Use): Waits | undefined => waiting ?? owes;
+/** What Alto takes for unsaved, which an app that says "all is saved" knows better. It keeps a tab behind awake too. */
+export const guess = ({ waiting, owes }: Use): Waits | undefined => waiting ?? owes;
 
 interface Held {
   frames: () => HTMLIFrameElement[];

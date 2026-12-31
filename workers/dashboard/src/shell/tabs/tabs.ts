@@ -9,12 +9,12 @@ import { noteActivity, startWork } from "./work";
 // Open app tabs, in the order they were opened. Kept in localStorage so the
 // tabs (and the in-app page each was on) come back after a reload. Because
 // every sandboxed app runs on its own PSL site (`<label>.apps.auiusercontent.com`)
-// in its own renderer process, only recently used / active app tabs stay
-// mounted ("awake"); the rest hibernate with zero iframe or process cost and
-// wake behind the current view when selected.
+// in its own renderer process, only recently used / active app tabs, and those
+// whose page holds work, stay mounted ("awake"); the rest hibernate with zero
+// iframe or process cost and wake behind the current view when selected.
 
 const MAX_TABS = 16;
-/** Maximum mounted sandboxed app frames kept alive at once (excluding extra visible/held panes). */
+/** Maximum mounted sandboxed app frames kept alive at once (excluding extra visible/held panes). Those that stay for what their page holds come on top: the other apps sleep as they would without them. */
 const MAX_AWAKE_APPS = 3;
 /** Background idle time after which an unpinned, unheld app frame hibernates. */
 const IDLE_HIBERNATE_MS = 10 * 60 * 1000;
@@ -254,7 +254,7 @@ function trimAwake(now = Date.now()) {
     }
     if (!isProtected(id) && now - (state.used[id] ?? 0) >= IDLE_HIBERNATE_MS) void sleep(id);
   }
-  while (awake.size - asking.size > MAX_AWAKE_APPS) {
+  while ([...awake].filter((id) => !asking.has(id) && !staying.has(id)).length > MAX_AWAKE_APPS) {
     let victim: string | undefined;
     let oldest = Infinity;
     for (const id of awake) {

@@ -768,7 +768,9 @@ export const alto = {
    * Alto calls `fn` before a background tab sleeps. The app has about a second to answer. If it returns `false` or is
    * still saving then, the tab stays awake without a prompt. Unsent changes also keep it awake. So do an `<audio>` or
    * `<video>` playing with sound (not Web Audio, nor a player in an iframe), a recording, and, for up to ten minutes, a
-   * running `fetch` or `XMLHttpRequest` other than GET or HEAD. Alto may ask again after about a minute.
+   * running `fetch` or `XMLHttpRequest` other than GET or HEAD. Text typed in a field, other than a search field, keeps
+   * it awake until Alto sees the app send or store it, or `fn` returns `true`. Alto can't recognize text that an editor
+   * saves in a format of its own: return `true` there once everything is saved. Alto may ask again after about a minute.
    */
   onRestart(fn: () => boolean | void | Promise<boolean | void>): () => void {
     const listener = () => fn();
