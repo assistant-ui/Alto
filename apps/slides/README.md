@@ -2,9 +2,10 @@
 
 `apps/slides` (did:web:alto-os.com:apps:slides) is slide decks in Markdown, one deck per file, live
 for everyone on the file and for their agents. A line of `---` with a blank line before it starts the next slide, as in
-Marp and reveal.js; without the blank line it is a setext heading, as in any Markdown, and inside a fenced code block it
-is code. Settings at the top, as Marp has them (`marp: true` between two `---`), stay in the deck but aren't a slide, and
-change nothing. An h1 (`# Title` or `Title` over `===`) with up to two short lines of plain text makes a centered title slide.
+Marp and reveal.js; without the blank line it is a setext heading, as in any Markdown, inside a fenced code block it
+is code, and inside an HTML comment that starts a line and closes at a line's end it is
+part of the comment. Settings at the top, as Marp has them (`marp: true` between two `---`), stay in the deck but aren't
+a slide, and change nothing. An h1 (`# Title` or `Title` over `===`) with up to two short lines of plain text makes a centered title slide.
 `1.2 million users` and `| Q4 report` both count as subtitles. A table, a numbered list (`1. First`), a footnote
 or an image in the heading or subtitle keeps the slide left-aligned.
 

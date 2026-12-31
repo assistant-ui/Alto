@@ -1,7 +1,5 @@
-// A deck is Markdown: a line of `---` with a blank line before it starts the next slide, as in Marp and reveal.js. The
-// blank line is what tells a slide break from a setext heading ("Title" over "---" is an h2, as in any Markdown), and a
-// `---` inside a fenced code block is code. The LiveWorker and the page both read decks with these, whose lines
-// end in \n: both make them so where a text comes in (lf).
+// A deck is Markdown, cut into slides at its lines of `---`: which of them start one is in the README's first paragraph. The
+// LiveWorker and the page both read decks with these, whose lines end in \n: both make them so where a text comes in (lf).
 
 import { markOf } from "alto-ui/as-seen";
 import { isQuick, tooMuch } from "alto-ui/markdown-limits";
@@ -222,8 +220,8 @@ export function titleOf(slide: string): string | undefined {
   const { reader, blocks } = blocksOf(slide);
   const heading = blocks.find((block): block is Tokens.Heading => block.type === "heading" && !!block.text);
   if (!heading) return undefined;
-  // A comment isn't part of the title; one in a code span is.
-  const words = heading.text.replace(/\\.|(`+)[\s\S]*?\1|<!--(?:-?>|[\s\S]*?-->)/g, (match) => (match.startsWith("<!--") ? "" : match));
+  // A comment isn't part of the title; one in a code span is, and so is one that never closes, which the match takes whole.
+  const words = heading.text.replace(/\\.|(`+)[\s\S]*?\1|<!--(?:-?>|[\s\S]*?(?:-->|$))/g, (match) => (match.startsWith("<!--") && match.endsWith("-->") ? "" : match));
   const title = headingWords(reader, words);
   return cut(title, 500) || undefined;
 }
