@@ -38,7 +38,7 @@ import { signIn } from "../account/sign-in/sign-in";
 import { type HostFile } from "../runtime/live-workers/hosts";
 import type { HostLogin } from "../runtime/live-workers/host-client";
 import { hostLogins, signInAgain } from "../runtime/live-workers/saved-hosts";
-import { HOSTS_CLOSED, MAX_FILES, PROVIDER_NAMES, appOn, appsOn, cantStart, sessionIdIn, toolFilter, type ToolAccess } from "../../../cloud/agents/sessions/protocol";
+import { HOSTS_CLOSED, MAX_FILES, PROVIDER_NAMES, appOn, appsOn, cantStart, tooOld, sessionIdIn, toolFilter, type ToolAccess } from "../../../cloud/agents/sessions/protocol";
 import { type SessionConnection, addWithKey, addWithSignIn, hostConnections, loadCloudConnections, probeConnection } from "../account/connections/connections-account";
 import {
   SESSION_APP,
@@ -446,6 +446,8 @@ function ThisMacPlace() {
   return <div ref={ref} className="flex-1 min-h-0" role="region" aria-label="This Mac" />;
 }
 
+const presenceOf = (h: AgentbaseHostView): string => (h.online ? "Online" : h.refused ? "Needs an update" : h.lastSeen ? `Offline since ${shortDayTime(h.lastSeen)}` : "Offline");
+
 /**
  * The person's Agentbase hosts: machines of theirs that run coding agents for them. A host's page starts one, and lists
  * its sessions. Under them, the live sessions on no host: put back from Trash, or made for an agent that connects by itself.
@@ -489,10 +491,10 @@ function HostList() {
             return (
               <li key={h.id}>
                 <Link className={agentsRow} to={`/agents/hosts/${h.id}`}>
-                  <span className={h.online ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : agentsDot} aria-label={h.online ? "Online" : "Offline"} />
+                  <span className={h.online ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : agentsDot} aria-hidden />
                   <span className={agentsRowName}><Name>{h.name}</Name></span>
                   <span className={agentsRowMeta}>
-                    {h.online ? "Online" : h.lastSeen ? `Offline since ${shortDayTime(h.lastSeen)}` : "Offline"}
+                    {presenceOf(h)}
                     {running ? ` · ${running} running` : ""}
                   </span>
                 </Link>
@@ -580,12 +582,12 @@ function HostPage({ id }: { id: string }) {
         </div>
         <p className={agentsStatus}>
           <span className={h.online ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : agentsDot} aria-hidden />
-          {h.online ? "Online" : h.lastSeen ? `Offline since ${shortDayTime(h.lastSeen)}` : "Offline"}
+          {presenceOf(h)}
           {agents.map((p) => ` · ${PROVIDER_NAMES[p.kind] ?? p.kind} ${p.installed ? (p.version ?? "") : "not installed"}`).join("")}
         </p>
       </AgentsHead>
       {error && <p className={agentsError} role="alert">{error}</p>}
-      {h.online ? <StartOnHost host={h} go={goFromHere} /> : <p className={agentsEmpty}>Open {appsOn(h)} on {h.name} to start an agent here.</p>}
+      {h.online ? <StartOnHost host={h} go={goFromHere} /> : <p className={agentsEmpty}>{h.refused ? tooOld(h) : `Open ${appsOn(h)} on ${h.name} to start an agent here.`}</p>}
       <h2 className={agentsSection}>Sessions</h2>
       {sessions && here.length === 0 && <p className={agentsEmpty}>None running.</p>}
       {here.length > 0 && (

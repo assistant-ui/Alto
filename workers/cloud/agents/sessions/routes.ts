@@ -74,7 +74,7 @@ import { log } from "../../platform/log";
 import { formatSecret } from "../../identity/oauth/oauth";
 import { DESKTOP_APP } from "../../../../packages/protocol/src/cloud-headers";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
-import { MAX_FILES, SESSION_APP, SESSION_ID, filesBeside, pairOf, sessionPath, startAsSent, appsOn } from "./protocol";
+import { MAX_FILES, SESSION_APP, SESSION_ID, filesBeside, pairOf, sessionPath, startAsSent, appsOn, tooOld } from "./protocol";
 import { fileToOpen, type FileAsk } from "./open-file";
 import { askBeside } from "./agent-session";
 import { lineRoute } from "./assistant-line";
@@ -193,7 +193,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
       if (placed) {
         const v = await onHost!.view(user);
         if (!v) return fail("no-host", "No such host.", 404);
-        if (!v.online) return fail("host-offline", `${v.name} is offline: open ${appsOn(v)} on it.`, 409);
+        if (!v.online) return fail("host-offline", v.refused ? tooOld(v) : `${v.name} is offline: open ${appsOn(v)} on it.`, 409);
       }
       // The agent and the folder of the session that ended in it, as Alto noted them: one it knows nothing of doesn't go on from here.
       const from = goesOn && (await endedSession(exports, user, goesOn.host, goesOn.conversation));

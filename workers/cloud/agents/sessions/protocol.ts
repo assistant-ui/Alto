@@ -85,6 +85,8 @@ export const appsOn = (...hosts: readonly { hello?: HostSays }[]) => {
   const apps = new Set(hosts.flatMap((h) => (h.hello ? [appOn(h.hello)] : ["Alto", "Alto Agent Host"])));
   return [...apps].join(" or ");
 };
+/** To the person of a host whose program is too old to be used here, and so isn't let in. */
+export const tooOld = ({ name, platform }: { name: string; platform: string }) => `Alto’s program on ${name} is too old. ${platform === "linux" ? "Run alto-agent-host update there" : "Update Alto there"}, then you can use it here.`;
 /**
  * Why a host wouldn't start this agent, or not as asked; undefined: it does. An older one would start another agent, or
  * on another model, and say nothing.

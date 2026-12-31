@@ -91,7 +91,7 @@ import { platformKeys } from "../../identity/keys";
 import type { Env } from "../../platform/config";
 import { FILE_TOKEN_TYPE, signPlatformJwt } from "../../identity/auth/token";
 import { OAUTH } from "../../identity/oauth/oauth";
-import { HOST_ID, HOSTS_CLOSED, LINE_CLOSED, PROVIDER_NAMES, SESSION_APP, appOn, appsOn, cantStart, WORDS_ID, isChoice, isProvider, resumeAsSent, startAsSent, ENDED_AT, type EndedWhy, type HostResume, type HostStart } from "./protocol";
+import { HOST_ID, HOSTS_CLOSED, LINE_CLOSED, PROVIDER_NAMES, SESSION_APP, appOn, appsOn, cantStart, tooOld, WORDS_ID, isChoice, isProvider, resumeAsSent, startAsSent, ENDED_AT, type EndedWhy, type HostResume, type HostStart } from "./protocol";
 import { DISCORD_REQUIRED } from "../../integrations/discord";
 import { AGENTBASE_CLIENT, type SessionView, type Turn } from "./session-core";
 import type { Role } from "../../../../packages/protocol/src/live-workers";
@@ -257,7 +257,7 @@ export interface Hello {
   asksNew?: true;
   /** The codes of the approval keys on a server's list: those apps may answer a start that waits there. */
   approvers?: string[];
-  /** What a person sends an agent goes there signed, and it takes nothing else in their name: a host that doesn't say so is none here (UPDATE). Alto's pages from before Dec 31, 2026 read it; remove it on Jan 31, 2027. */
+  /** What a person sends an agent goes there signed, and it takes nothing else in their name: a host that doesn't say so is none here (UPDATE). Only Alto windows open since before this read it: it goes in the next change here. */
   signs: true;
   /** It answers a chat app's connections (assistant.open). */
   assistant?: true;
@@ -281,6 +281,8 @@ export interface HostView {
   name: string;
   platform: string;
   online: boolean;
+  /** Its program is too old to be used here (UPDATE): it dialed, and was closed. */
+  refused?: true;
   lastSeen?: number;
   hello?: Hello;
   sessions: HostSessionView[];
@@ -616,6 +618,7 @@ export class AgentbaseHost extends DurableObject<Env> {
       name: h.name,
       platform: h.platform,
       online: this.#online(),
+      ...(this.#kv.get("refused") ? { refused: true as const } : {}),
       ...(seen ? { lastSeen: seen } : {}),
       ...(hello ? { hello } : {}),
       sessions: Object.values(this.#sessions())
@@ -626,11 +629,13 @@ export class AgentbaseHost extends DurableObject<Env> {
     };
   }
 
+  #notConnected = (h: HostRecord): string => (this.#kv.get("refused") ? tooOld(h) : `${h.name} isn't connected right now. Try again in a moment, or open ${appsOn({ hello: this.#kv.get<Hello>("hello") })} on it.`);
+
   /** Starts a session's agent on this host: only its owner's, only while it is online. */
   start(owner: string, s: { id: string } & Proof & HostStart): { ok: true } | { error: string; message: string; status: number } {
     const h = this.#host();
     if (!h || h.owner !== owner) return { error: "no-host", message: "No such host.", status: 404 };
-    if (!this.#connected()) return { error: "host-offline", message: `${h.name} isn't connected right now. Try again in a moment, or open ${appsOn({ hello: this.#kv.get<Hello>("hello") })} on it.`, status: 409 };
+    if (!this.#connected()) return { error: "host-offline", message: this.#notConnected(h), status: 409 };
     const why = cantStart({ name: h.name, hello: this.#kv.get<Hello>("hello") }, s);
     if (why) return { error: "cant-start", message: why, status: 409 };
     const sessions = this.#sessions();
@@ -679,7 +684,7 @@ export class AgentbaseHost extends DurableObject<Env> {
     const h = this.#host();
     if (!h || h.owner !== owner) return { error: "no-host", message: "No such host.", status: 404 };
     const hello = this.#kv.get<Hello>("hello");
-    if (!this.#connected()) return { error: "host-offline", message: `${h.name} isn't connected right now. Try again in a moment, or open ${appsOn({ hello })} on it.`, status: 409 };
+    if (!this.#connected()) return { error: "host-offline", message: this.#notConnected(h), status: 409 };
     if (!hello?.resumes) return { error: "cant-start", message: cantResume(h.name, hello), status: 409 };
     // Asked again here: another call may have come since the caller read it.
     if (this.endedIn(owner, s.conversation) !== s.from) return { error: "no-conversation", message: NO_CONVERSATION, status: 409 };
@@ -961,7 +966,7 @@ export class AgentbaseHost extends DurableObject<Env> {
     }
     // A page's watch only listens.
     if (typeof raw !== "string" || this.ctx.getTags(ws).includes(WATCH)) return;
-    if (raw.startsWith('{"t":"assistant.')) return this.#fromLine(raw);
+    if (raw.startsWith('{"t":"assistant.')) return this.#saidHello(ws) ? this.#fromLine(raw) : undefined;
     if (raw.length > 256 * 1024) return;
     let m: Record<string, unknown>;
     try {
@@ -973,12 +978,16 @@ export class AgentbaseHost extends DurableObject<Env> {
     if (m.t === "hello" && m.signs !== true) {
       ws.serializeAttachment(null);
       this.#kv.put("away", 0);
+      const isNews = !this.#kv.get("refused");
+      this.#kv.put("refused", true);
       log("agentbase-host-too-old", {});
       ws.close(UPDATE.code, UPDATE.reason);
-      return this.#changed();
+      // It dials again and again: its pages hear so once.
+      return isNews ? this.#changed() : undefined;
     }
     if (m.t === "hello") {
       this.#kv.delete("away");
+      this.#kv.delete("refused");
       const providers = Array.isArray(m.providers) ? m.providers.slice(0, 8).map((p: Record<string, unknown>) => ({ kind: str(p?.kind, 32) ?? "?", installed: p?.installed === true, ...(str(p?.version, 32) ? { version: str(p.version, 32) } : {}) })) : [];
       const folders = Array.isArray(m.folders) ? m.folders.slice(0, 16).flatMap((f) => (typeof f === "string" ? [f.slice(0, 512)] : [])) : [];
       const devices = Array.isArray(m.devices) ? m.devices.slice(0, 256).flatMap((d) => (typeof d === "string" ? [d.slice(0, 32)] : [])) : undefined;
@@ -1018,6 +1027,8 @@ export class AgentbaseHost extends DurableObject<Env> {
       this.#changed();
       return;
     }
+    // Before its hello was taken a host is heard on the turns alone that ended while it was away: it says those first (#turn).
+    if (m.t !== "session.turn" && !this.#saidHello(ws)) return;
     if (m.t === "conversation.hidden" && isConversation(m.id)) this.#hiddenThere(m.id, m.why === undefined ? undefined : (str(m.why, 32) ?? "refused"));
     if (m.t === "offers" && this.#kv.get<Hello>("hello")?.assistant && this.#offer(m.agents)) this.#changed();
     if (m.t === "session.state") {
