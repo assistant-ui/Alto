@@ -86,15 +86,8 @@ export function backTo(failed: boolean): string | undefined {
 export const PRESSED = "alto:sign-in-pressed";
 const PRESSED_MS = 10 * 60_000;
 const MARK = "alto-signed-in";
-/** The draft whose deletion was confirmed while its page was still open, by file and LiveWorker. */
-type DeletedDraft = { id: string; actor: string };
-type Press = boolean | DeletedDraft;
-type KeptPress = { value?: unknown; at?: unknown; deleted?: DeletedDraft };
 /** Whether a sign-in begun in this tab brought this page, until the first read of who is signed in. */
 let came = false;
-let deleted: DeletedDraft | undefined;
-/** The board whose page must wait for the sign-in to make it anew before opening it. */
-export const returningToDraft = () => deleted;
 /** Takes the value out of an address, and says what it was. */
 function unmarked(url: URL): string | null {
   const value = url.searchParams.get(MARK);
@@ -109,12 +102,9 @@ export function cameBack() {
   if (value === null) return;
   history.replaceState(history.state, "", url.pathname + url.search + url.hash);
   try {
-    const pressed = JSON.parse(sessionStorage.getItem(PRESSED) ?? "null") as KeptPress | null;
+    const pressed = JSON.parse(sessionStorage.getItem(PRESSED) ?? "null") as { value?: unknown; at?: unknown } | null;
     sessionStorage.removeItem(PRESSED);
     came = !!value && pressed?.value === value && typeof pressed.at === "number" && Math.abs(Date.now() - pressed.at) < PRESSED_MS;
-    const id = /^\/apps\/([^/]+)/.exec(url.pathname)?.[1];
-    const draft = pressed?.deleted;
-    deleted = came && id && draft?.id === id && typeof draft.actor === "string" ? draft : undefined;
   } catch {
     // Storage blocked: asked about, then.
   }
@@ -130,17 +120,30 @@ export function pressedHere(): boolean {
   return was;
 }
 /** The way back to `url`, with the value of a press: to a file's page alone, the only one with a draft open (openDrafts). */
-function marked(url: URL, pressed: Press): string {
+function marked(url: URL, pressed: boolean): string {
   const plain = url.pathname + url.search;
   try {
     sessionStorage.removeItem(PRESSED);
     if (!pressed || !(url.pathname.startsWith("/apps/") || url.searchParams.has("side"))) return plain;
     const value = crypto.randomUUID();
-    const deleted = pressed === true ? undefined : pressed;
-    sessionStorage.setItem(PRESSED, JSON.stringify({ value, at: Date.now(), deleted }));
+    sessionStorage.setItem(PRESSED, JSON.stringify({ value, at: Date.now() }));
     return `${plain}${url.search ? "&" : "?"}${MARK}=${value}`;
   } catch {
     return plain;
+  }
+}
+
+/** The drafts in front whose page says that they were deleted, each by its file with the LiveWorker it was (GuestDraft). */
+export const deletedDrafts = new Map<string, string>();
+const DELETED = "alto:deleted-drafts";
+/** Those the page before this one had as it left for a sign-in, finished or not: what was on them is still in this tab. Asked once. */
+export function leftDeleted(): [file: string, actor: string][] {
+  try {
+    const kept: unknown = JSON.parse(sessionStorage.getItem(DELETED) ?? "[]");
+    sessionStorage.removeItem(DELETED);
+    return Array.isArray(kept) ? kept : [];
+  } catch {
+    return [];
   }
 }
 
@@ -178,16 +181,16 @@ export const beforeSignIn = (fn: NonNullable<typeof looks>): void => void (looks
 
 /**
  * Starts the Alto Cloud sign-in (assistant-ui accounts); comes back to `path` (its #fragment, which the address of the sign-in never has, by keepReturn).
- * `pressed`: from a press of Alto's own (pressedHere), not because an app asked. The account menu can name a deleted draft.
+ * `pressed`: from a press of Alto's own (pressedHere), not because an app asked.
  */
-export function signIn(path = location.pathname + location.search + location.hash, pressed: Press = true) {
+export function signIn(path = location.pathname + location.search + location.hash, pressed = true) {
   // The page is on its way already, with the way back it left with (leave): a second one would have another value.
   if (leaving) return;
   const leave = () => leaveToSignIn(path, pressed);
   if (!looks?.(leave)) leave();
 }
 
-function leaveToSignIn(path: string, pressed: Press) {
+function leaveToSignIn(path: string, pressed: boolean) {
   if (leaving) return;
   forgetPerson();
   // Whoever signed out before is, or signs in again now.
@@ -200,6 +203,11 @@ function leaveToSignIn(path: string, pressed: Press) {
   if (!step) keepReturn(path);
   // A sign-in begun in this tab itself, after the one it was opened for was given up: it stays.
   if (!step) besideOver();
+  try {
+    if (deletedDrafts.size) sessionStorage.setItem(DELETED, JSON.stringify([...deletedDrafts]));
+  } catch {
+    /* blocked */
+  }
   const back = step ? url.pathname + url.search : marked(url, pressed);
   if (ownJar()) handOff(back);
   else leave(`/api/auth/login?return=${encodeURIComponent(back)}`);

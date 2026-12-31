@@ -1,4 +1,4 @@
-import { signIn } from "../../account/sign-in/sign-in";
+import { deletedDrafts, signIn } from "../../account/sign-in/sign-in";
 import { starterKey } from "../../apps/catalog/public-apps";
 import { listApps } from "../../apps/records/store";
 import type { AppSummary, InstalledApp } from "../../apps/records/model";
@@ -6,7 +6,6 @@ import { guestDraftsOn, isGuestApp } from "../../lib/guest";
 import { accountNow, guestOf, loadAccount, makeGuestDraft } from "../../account/session";
 import { CloudError } from "../../platform/cloud/request";
 import { allLiveFiles, findLiveWorkerLiveFile, getLiveFile } from "../livefile/records";
-import { beginAgain } from "../livefile/hosts";
 import { createLiveFile } from "../livefile/create";
 import { keepGuestDrafts } from "./local-drafts";
 import { firstClass } from "../picker/picker";
@@ -55,7 +54,7 @@ export async function draftGone(id: string): Promise<string | undefined> {
 /** Leaves for the sign-in from live file `id`, back to it after: a draft deleted meanwhile is made anew then, from what its page still has. `pressed`: sign-in.ts signIn. */
 export async function signInFrom(id: string, path = `/apps/${id}`, pressed = true): Promise<void> {
   const actor = await draftGone(id);
-  if (actor) await beginAgain(id, actor);
+  if (actor) deletedDrafts.set(id, actor);
   signIn(path, pressed);
 }
 

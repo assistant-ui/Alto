@@ -27,7 +27,7 @@ Sign in to your own account **in the browser and profile where you started**. An
 
 **A draft in Canvas or Stickies.** The draft open in the tab where you choose **Sign in** goes to your account by itself. If this browser has other drafts, Alto names them and asks: **Add it**, **Delete it** or **Not now**. After **Not now** a draft stays in this browser and is deleted 24 hours after it was last open.
 
-If Alto says the draft was deleted but you can still see your work, keep the tab open. Choose **Sign in to keep it** above the board or **Sign in** in the account menu. Alto makes a new board in your account from what’s still on the page.
+If Alto says the draft was deleted but you can still see your work, keep the tab open. Choose **Sign in to keep it** above the board, or any other **Sign in** in Alto. Alto makes a new board in your account from what’s still on the page.
 
 **A board under This device.** Boards you made signed out before December 31, 2026 are in this browser only:
 

@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { SESSION_ANSWER_MS } from "../../startup";
 import { GUEST_ID_HEADER } from "../../../../packages/protocol/src/cloud-headers";
 import type { GuestMade, GuestMake, GuestRefusal } from "../../../../packages/protocol/src/guest-calls";
-import { pressedHere, returningToDraft } from "./sign-in/sign-in";
+import { pressedHere } from "./sign-in/sign-in";
 import { signingOutFor } from "./sign-in/signing-out";
 import { signedInFetch, CloudError, cloudAnswer } from "../platform/cloud/request";
 import { claimOpen } from "../files/drafts/cloud-drafts";
@@ -172,16 +172,6 @@ async function readAccount(): Promise<Account> {
     const body = (await res.json()) as { user: AccountUser | null };
     const guest = res.headers.get(GUEST_ID_HEADER) ?? undefined;
     if (!body.user) return { status: "signed-out", ...(guest && { guest }) };
-    // Deleting the last draft can end the guest cookie too. Its open page kept the board for this return alone.
-    const deleted = pressed && returningToDraft();
-    if (deleted) {
-      try {
-        const { beginAgain } = await import("../files/livefile/hosts");
-        await beginAgain(deleted.id, deleted.actor, body.user.id);
-      } catch (e) {
-        (await import("../shell/panels/say")).failed(e);
-      }
-    }
     // Before anything is asked for the person: a draft open in this tab, where they pressed Sign in just now, is theirs. The
     // others are asked about (GuestDrafts), those open in other tabs too: that sign-in may be anybody's.
     if (guest && pressed) await claimOpen(body.user);

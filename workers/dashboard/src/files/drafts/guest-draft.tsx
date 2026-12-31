@@ -1,8 +1,7 @@
 import { onPageBack } from "alto-ui/on-page-away";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { guestOf, useAccount } from "../../account/session";
-import { signIn } from "../../account/sign-in/sign-in";
-import { activeAppId } from "../../shell/tabs/navigation/addresses";
+import { deletedDrafts } from "../../account/sign-in/sign-in";
 import { KEEP } from "./drafts";
 import { DraftBar } from "./save-bar";
 import { DRAFT_GONE, DRAFT_LASTS, DRAFT_LOST, GUEST_REFUSED, type Refused } from "../../lib/guest";
@@ -36,14 +35,6 @@ const LOOK_MS = 10 * 60_000;
 /** And one whose page had no answer from it. */
 const LOST_MS = 10_000;
 
-/** Only while the deletion notice is in front. Safari's hand-off must start with the press, before any wait. */
-const deleted = new Map<string, string>();
-export function signInFromMenu() {
-  const id = activeAppId(location.pathname);
-  const actor = id && deleted.get(id);
-  signIn(undefined, id && actor ? { id, actor } : true);
-}
-
 /**
  * Over the page of a draft made without an account (lib/guest.ts): how long it lasts, or why it couldn't be made, each with
  * Sign in, which comes back to it; and the question Save asks of it (files/drafts/drafts.ts saveTab). `shown`: its pane is in front, for the look whether a draft left open is still there.
@@ -72,8 +63,8 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
   const gone = draft && !!missing && missing === liveFile.actor;
   useLayoutEffect(() => {
     if (!shown || !gone || refused) return;
-    deleted.set(id, missing);
-    return () => void deleted.delete(id);
+    deletedDrafts.set(id, missing);
+    return () => void deletedDrafts.delete(id);
   }, [id, shown, gone, missing, refused]);
   useEffect(() => {
     if (!draft || !shown) return;

@@ -27,7 +27,9 @@ import { listApps } from "./apps/records/store";
 import { watchBrought } from "./apps/records/brought";
 import { keepDecisions } from "./runtime/permissions/decisions";
 import { tellUnsaved } from "./runtime/permissions/unsaved";
+import { beginAgain } from "./files/livefile/hosts";
 import { listLiveFiles } from "./files/livefile/records";
+import { failed as sayFailed } from "./shell/panels/say";
 import { startHomeSync } from "./shell/home/home-sync";
 import { noteEarly } from "./account/person-here";
 import { accountNow, loadAccount, onPerson } from "./account/session";
@@ -54,6 +56,7 @@ import { STORE_PATH } from "./shell/tabs/tab-ids";
 import { ownPage } from "./mini/apps";
 import { KEY_PATH } from "./account/key-ask";
 import { backInTab } from "./account/back";
+import { leftDeleted } from "./account/sign-in/sign-in";
 
 // The dev server's shell says so in the browser's tab.
 if (import.meta.env.DEV) document.title += " dev";
@@ -339,7 +342,12 @@ if (location.pathname.startsWith(KEY_PATH)) {
   void import("./pages/key").then(({ KeyPage }) => createRoot(document.getElementById("root")!).render(<KeyPage />));
 }
 // Not in the page of an app by itself: what that loads later may share a file with this one.
-else if (!ownPage()) start();
+else if (!ownPage()) {
+  const deleted = leftDeleted();
+  // Before anything reads whose the files are, or asks who signed in. Alto starts all the same where this device doesn't answer.
+  if (deleted.length) void Promise.race([beginAgain(deleted).catch(sayFailed), new Promise((late) => setTimeout(late, 3_000))]).then(start);
+  else start();
+}
 
 function start() {
   backInTab();
