@@ -53,7 +53,7 @@ import { checkUpdateUrl } from "../../app-bundle/src/swbn/updates.ts";
 import { readBundleAt, type BundleAt } from "./read-hosted.ts";
 import { type Release } from "../../app-bundle/src/swbn/release.ts";
 import { readBundleMeta } from "./bundle-meta.ts";
-import { BASE_FRAME_ALLOW, frameAllow, readManifest, type FramePermission, type ManifestInfo } from "../../app-bundle/src/swbn/manifest.ts";
+import { BASE_FRAME_ALLOW, frameAllow, readManifest, type FramePermission } from "../../app-bundle/src/swbn/manifest.ts";
 import { type ColorSchemePreference } from "./color-scheme.ts";
 import { checkHostedHead, watchKeys, createSandboxFrame, confirmTrust, directOpenUrl, READY_TIMEOUT_MS, watchBoot, type SandboxFrameOptions } from "./sandbox-frame.ts";
 import { SEALED_FLAGS } from "../../../workers/sandbox/src/config.ts";
@@ -191,8 +191,6 @@ export interface LoadedBundle {
   icon?: string;
   /** The release its signed manifest names (alto.version, alto.build): what a copy that runs it ran (Trust.highest). */
   release?: Release;
-  /** Experimental. The pages and schemas declared in alto.views. These grant no access. */
-  views?: ManifestInfo["views"];
   /** The manifest's alto.permissions: what the frame is delegated. */
   permissions?: FramePermission[];
 }
@@ -463,11 +461,11 @@ async function ranged(read: BundleAt): Promise<RangedBundle> {
 /** A manifest's release, as Trust.highest keeps it. */
 const releaseOf = (m: { version?: string; build?: number }): Release => ({ version: m.version ?? "0", ...(m.build !== undefined ? { build: m.build } : {}) });
 
-function nameOf(wbn: Uint8Array): Pick<LoadedBundle, "name" | "icon" | "permissions" | "release" | "views"> {
+function nameOf(wbn: Uint8Array): { name: string; icon?: string; permissions?: FramePermission[]; release?: Release } {
   try {
     const meta = readBundleMeta(wbn);
     const manifest = readManifest(wbn);
-    return { name: meta.name ?? "This app", icon: meta.icon, permissions: manifest.permissions, release: releaseOf(manifest), ...(manifest.views && { views: manifest.views }) };
+    return { name: meta.name ?? "This app", icon: meta.icon, permissions: manifest.permissions, release: releaseOf(manifest) };
   } catch {
     // The sandbox refuses a bundle it can't read; the name is cosmetic.
     return { name: "This app" };

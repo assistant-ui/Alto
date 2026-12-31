@@ -1,4 +1,4 @@
-import { isActionNames, type ViewOptions } from "../../../protocol/src/views.ts";
+import { isActionNames, type EmbedActions } from "../../../protocol/src/embed-actions.ts";
 import { fromShell, nextSeq, tell } from "./shell-ask.ts";
 import { getHello } from "./hello.ts";
 
@@ -251,12 +251,12 @@ export function delayShow(): () => void {
   };
 }
 
-type Offers = Pick<ViewOptions, "actions" | "tools">;
-type Snapshot = { data?: unknown; view?: ViewOptions };
+type Offers = Pick<EmbedActions, "actions" | "tools">;
+type Snapshot = { data?: unknown; view?: EmbedActions };
 let currentData: Snapshot | undefined;
 const dataListeners = new Set<(snapshot: Snapshot) => void>();
 
-function offers(view?: ViewOptions): Offers {
+function offers(view?: EmbedActions): Offers {
   if (view && view.path === location.pathname && isActionNames(view.actions) && Array.isArray(view.tools) && view.tools.every((t) => typeof t === "string")) {
     return { actions: view.actions, tools: view.tools };
   }

@@ -6,8 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "typecheck": "tsc --noEmit",
-    "screens": "node --input-type=module -e \"import { views } from './screens.ts'; console.log(JSON.stringify(views, null, 2))\""
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@alto-os/sdk": "workspace:*",

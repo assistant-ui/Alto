@@ -50,9 +50,9 @@ export const ESSENTIALS: Record<string, Record<string, readonly Essential[]>> = 
   },
   "02-embedding/04-screens": {
     "host/src/host.tsx": ["const request = reply({ threadId })", "request.result.then", "<ReplyEditor "],
-    "host/src/mail.ts": ["writeBody: tool(", "finishReply: tool(", 'screen("/reply.html"', 'screen("/drafts.html"'],
+    "host/src/mail.ts": ["writeBody: tool(", "finishReply: tool(", 'replyPages("/reply.html"', 'screen("/drafts.html"'],
     "host/src/screen.ts": ["const readView = tool("],
-    "app/screens.ts": [["export const views =", "};"]],
+    "app/screens.ts": [["export const screens =", "];"]],
     "app/open.tsx": ['site.call("readView"', 'site.call("writeBody"', 'site.call("finishReply"'],
     "app/mail.tsx": ["<EmailList input=", "<Compose"],
   },

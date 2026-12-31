@@ -8,12 +8,14 @@ type Reply = ReturnType<typeof useMail>["reply"];
 function ReplyEditor({ threadId, reply }: { threadId: string; reply: Reply }) {
   const [task, setTask] = useState<ReturnType<Reply>>();
   const [result, setResult] = useState<Outcome>();
+  const [allowSave, setAllowSave] = useState(true);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
     const request = reply({ threadId });
     setTask(request);
+    setAllowSave(true);
     setResult(undefined);
     void request.result.then((answer) => {
       if (active) setResult(answer);
@@ -25,7 +27,8 @@ function ReplyEditor({ threadId, reply }: { threadId: string; reply: Reply }) {
   }, [threadId, reply, attempt]);
 
   if (!task) return null;
-  const { to, page } = task;
+  const { to, page, readOnly } = task;
+  const current = !allowSave && readOnly ? readOnly : page;
   return (
     <section style={{ minWidth: 0 }}>
       {result ? (
@@ -36,10 +39,16 @@ function ReplyEditor({ threadId, reply }: { threadId: string; reply: Reply }) {
           </button>
         </div>
       ) : (
-        <AltoApp src={src} title={`Draft for ${to}`} {...page} style={{ height: "19rem" }} />
+        <AltoApp src={src} title={`Draft for ${to}`} {...current} style={{ height: "19rem" }} />
       )}
       <details style={{ paddingInline: 16 }}>
         <summary style={{ cursor: "pointer", lineHeight: "44px" }}>View reply {result ? "result" : "request"}</summary>
+        {!result && readOnly && (
+          <label style={{ display: "flex", alignItems: "center", gap: 6, minHeight: 44 }}>
+            <input type="checkbox" checked={allowSave} onChange={(event) => setAllowSave(event.target.checked)} />
+            Allow saving {to}’s draft
+          </label>
+        )}
         <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(result ?? { threadId }, null, 2)}</pre>
       </details>
     </section>

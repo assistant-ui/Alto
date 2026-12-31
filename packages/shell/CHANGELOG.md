@@ -7,9 +7,6 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
-- Experimental. Inspect an app’s page schemas with `loadBundle` and open a page with `path`. Change
-  `unstable_actions` by path without reloading the frame. Site tools stay separate. The React component
-  reports invalid options to `onError`.
 - Experimental. `<AltoApp>` and `embedApp` take `data` (up to 64 KB of JSON) and `onHeight`. Change the data without
   reloading the app and follow the height of its content.
 - When one app embeds another, the outer app asks its shell to open the inner app's links. Pages such as GitHub
@@ -37,6 +34,9 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 - They end too when the page gives way to a document that is no page of the app's: its own PDF, picture or text file,
   or an address the frame doesn't load, about ten seconds after that loaded. And for an app shown inside another app: the call went up to the page above,
   where nothing ended it when the inner page went or you destroyed the embed.
+- Experimental. Open a page with `path` and change
+  `unstable_actions` by path without reloading the frame. Site tools stay separate. The React component
+  reports invalid options to `onError`.
 
 ## 0.0.14
 

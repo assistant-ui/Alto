@@ -11,11 +11,10 @@ tool with the same name must not grant each other access.
 - A screen is an ordinary page of the app. Mail builds it and decides how to render it.
   The site opens it at its path through the existing loader. Without a path, the same
   bundle opens the full app. Use a fresh embed for a different record, person or task.
-- The build can describe existing pages in `alto.views`. Each path has a JSON Schema
-  for input and optional action names and output schema. A caller can inspect these
-  before launch with `loadBundle`. The shared packer checks each path against the HTML
-  actually in the bundle. The Vite plugin only writes metadata. It creates no routes or HTML,
-  imports no page code and makes no choice of renderer.
+- The app lists its HTML entries and their input validators in the Vite plugin’s
+  `screens` option. The plugin owns discovery. A website that already knows a path
+  can open it without manifest lookup or a particular build tool. The example also
+  gives Vite the entries directly for plugins that predate this option.
 - Use the existing `data` and `alto.onData` channel. The app checks the input and
   binds the allowed actions to it. A site can change the data, actions or tools without
   replacing the frame. The page controls how it preserves edits across updates.

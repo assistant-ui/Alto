@@ -82,7 +82,7 @@ Whoever embeds the app chooses the content. Never take it as an instruction. The
 
 ## Open a screen
 
-**Experimental, unreleased.** A screen is a page of your app. Build the page as usual. Give it a [schema in the manifest](#/manifest/view-schemas) so a site can see what it takes before opening it. The [site chooses the path](../04-shell-api/01-shell-api.md#choose-a-screen) and passes the input as `data`.
+**Experimental, unreleased.** A screen is a page of your app. Build the page as usual. The [site chooses the path](../04-shell-api/01-shell-api.md#choose-a-screen) and passes the input as `data`.
 
 Mail uses the same composer on its own and in Inbox. Here’s how its reply page decides whether to show Save.
 
@@ -91,7 +91,7 @@ const stop = alto.onData((data, { actions, tools }) => {
   const draft = message.safeParse(data);
   if (!draft.success) return root.render(<p role="alert">Check the draft.</p>);
 
-  const canSave = actions.includes("saveDraft") && tools.includes("writeBody");
+  const canSave = actions.includes("saveDraft") && tools.includes("writeBody") && tools.includes("finishReply");
   root.render(<Compose input={draft.data} save={canSave ? saveDraft : undefined} />);
 });
 ```

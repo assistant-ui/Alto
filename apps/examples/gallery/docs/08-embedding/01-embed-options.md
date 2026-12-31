@@ -58,9 +58,9 @@ The app reports its content height to `onHeight` in CSS pixels. Let the body fit
 
 [Try Mail](#/screens). Inbox requests a reply with a thread ID. Mail’s adapter chooses its editor page, binds a save to the draft and returns a promise for the outcome. Save one draft and cancel the other.
 
-In the workspace, [the shell](#/shell-api/choose-a-screen) opens `/reply.html` with the message as `data`. Mail [checks the input and renders its composer](#/app-sdk/open-a-screen). Its `saveDraft` action is available when Inbox allows it for that path and offers the `writeBody` and `finishReply` tools. The saved list is a separate page that takes only summaries.
+In the workspace, [the shell](#/shell-api/choose-a-screen) opens `/reply.html` with the message as `data`. Mail [checks the input and renders its composer](#/app-sdk/open-a-screen). Its `saveDraft` action is available when Inbox allows it for that path and offers the `writeBody` and `finishReply` tools. Open **View reply request** and turn off saving for one editor. Its unsaved text stays in place and the other editor can still save. The saved list is a separate page that takes only summaries.
 
-The Code tab and download use published packages. They read the page request once through a site tool called `readView`. Run `npm --prefix app run --silent screens` to see the schemas.
+The Code tab and download use published packages. They read the page request once through a site tool called `readView`.
 
 ## Handle permissions
 

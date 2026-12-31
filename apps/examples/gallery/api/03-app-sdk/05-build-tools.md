@@ -59,7 +59,6 @@ export default defineConfig({
 | --- | --- |
 | `out` | Output relative to the Vite root. Defaults to `app.wbn` inside `build.outDir`. Supports `[hash]`. |
 | `manifest` | Defaults to `true`. The plugin links or generates a manifest when the page has none. With `false`, make sure the page links its own. |
-| `views` | Experimental, unreleased. [JSON Schemas by page path](#/manifest/view-schemas) for the build to put in `alto.views`. |
 | `server` | `{ main, routes }` for a [server module](#/backends/a-server-module-answers-routes). Use a source path relative to the project and 1–256 routes. |
 
 `vite build` stages the web files in `node_modules/.alto/dist/`. Normally the output directory ends up containing the bundle alone. A build can empty that output directory first. Keep keys, feeds and previous releases somewhere else.

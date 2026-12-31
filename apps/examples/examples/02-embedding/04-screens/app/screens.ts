@@ -8,12 +8,8 @@ export const summaries = z.array(z.strictObject({ id, subject, preview: z.string
 export type Message = z.infer<typeof message>;
 export type Summary = z.infer<typeof summaries>[number];
 
-// The build and the pages use the same schemas.
-export const views = {
-  "/reply.html": {
-    inputSchema: message.toJSONSchema(),
-    outputSchema: receipt.toJSONSchema(),
-    actions: ["saveDraft"],
-  },
-  "/drafts.html": { inputSchema: summaries.toJSONSchema() },
-};
+// The Vite plugin and both pages use the same input validators.
+export const screens = [
+  { html: "reply.html", title: "Reply", input: message },
+  { html: "drafts.html", title: "Saved drafts", input: summaries },
+];

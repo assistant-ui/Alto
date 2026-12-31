@@ -43,7 +43,7 @@ import { aiBudget, browserSpendStore, pageSpendLimit, serveAiPort, type AiServic
 import type { SpendLimit } from "../../ai/src/limits.ts";
 import { errorFiler, type ErrorDest, type ErrorReport } from "../../protocol/src/error-reports.ts";
 import { withKeepalive } from "../../protocol/src/keepalive.ts";
-import { isViewPath, isActionNames, type ViewOptions } from "../../protocol/src/views.ts";
+import { isPagePath, isActionNames, type EmbedActions } from "../../protocol/src/embed-actions.ts";
 import { postToShell } from "../../protocol/src/shell-requests.ts";
 import { brokerHello, type BrokerHello, type DbatBroker } from "./dbat.ts";
 import { serveTools, type Tools } from "./tools.ts";
@@ -82,6 +82,13 @@ export interface PermissionRequest {
 }
 
 export interface EmbedOptions {
+  /** The app page to open, e.g. "/reply.html". Omit to open the app's start page. */
+  path?: string;
+  /**
+   * Experimental. The actions the app should show on this page, keyed by exact path. Changes go
+   * with data, without reloading. Omit for none. Grant site tools separately in services.
+   */
+  unstable_actions?: Readonly<Record<string, readonly string[]>>;
   /**
    * A signed .wbn (URL or bytes), an unsigned .wbn on the embedding page's own origin, or a remote app.
    * Serve the surrounding site over HTTPS, or HTTP on localhost or 127.0.0.1 during development.
@@ -93,13 +100,6 @@ export interface EmbedOptions {
    * embedApp and update throw a TypeError if it can't be written as JSON, a RangeError if it's too large.
    */
   data?: unknown;
-  /** The app page to open, e.g. "/reply.html". Omit to open the app's start page. */
-  path?: string;
-  /**
-   * Experimental. The actions the app should show on this page, keyed by exact path. Changes go
-   * with data, without reloading. Omit for none. Grant site tools separately in services.
-   */
-  unstable_actions?: Readonly<Record<string, readonly string[]>>;
   /**
    * The signed bundle's DID, if you know it: only a bundle signed as this DID runs (one that isn't fails with
    * "wrong-app"), and a cold visit starts the sandbox boot page at once, beside the bundle read.
@@ -184,6 +184,20 @@ export interface EmbedOptions {
   unstable_dbat?: DbatBroker;
 }
 
+/** Only this path's choices travel. A change in order doesn't change what the person can do. */
+function viewText(path: string | undefined, { unstable_actions: actions, services }: LiveOptions) {
+  if (actions !== undefined) {
+    if (!path || !actions || typeof actions !== "object" || Array.isArray(actions) ||
+        !Object.entries(actions).every(([key, names]) => isPagePath(key) && isActionNames(names))) {
+      throw new TypeError('Set path and give unstable_actions a list of action names per path, e.g. { "/reply.html": ["saveDraft"] }.');
+    }
+  }
+  if (!path) return;
+  const allow = actions && Object.hasOwn(actions, path) ? actions[path] : [];
+  const view: EmbedActions = { path, actions: [...new Set(allow)].sort(), tools: Object.keys(services?.unstable_tools ?? {}).sort() };
+  return dataText(view);
+}
+
 /** What embedApp's handle can change without reloading the app. */
 export type LiveOptions = Omit<EmbedOptions, "src" | "did" | "sandbox" | "spendStore" | "trustStore" | "salt" | "unstable_network" | "path">;
 
@@ -225,20 +239,6 @@ function dataText(data: unknown): string | undefined {
   return text;
 }
 
-/** Only this path's choices travel. A change in order doesn't change what the person can do. */
-function viewText(path: string | undefined, { unstable_actions: actions, services }: LiveOptions) {
-  if (actions !== undefined) {
-    if (!path || !actions || typeof actions !== "object" || Array.isArray(actions) ||
-        !Object.entries(actions).every(([key, names]) => isViewPath(key) && isActionNames(names))) {
-      throw new TypeError('Set path and give unstable_actions a list of action names per path, e.g. { "/reply.html": ["saveDraft"] }.');
-    }
-  }
-  if (!path) return;
-  const allow = actions && Object.hasOwn(actions, path) ? actions[path] : [];
-  const view: ViewOptions = { path, actions: [...new Set(allow)].sort(), tools: Object.keys(services?.unstable_tools ?? {}).sort() };
-  return dataText(view);
-}
-
 /**
  * Runs the app at `src` in `iframe`. Returns at once; progress and errors
  * come through the callbacks.
@@ -246,7 +246,7 @@ function viewText(path: string | undefined, { unstable_actions: actions, service
 export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embed {
   let live: LiveOptions = options;
   const { path } = options;
-  if (path !== undefined && !isViewPath(path)) throw new TypeError('Set path to a page in the app, e.g. "/reply.html".');
+  if (path !== undefined && !isPagePath(path)) throw new TypeError('Set path to a page in the app, e.g. "/reply.html".');
   let view = viewText(path, options);
   let spendLimit = pageSpendLimit(options.spendLimit);
   let text = dataText(options.data);

@@ -8,8 +8,6 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
-- Experimental. The Vite plugin writes JSON Schemas for existing pages to `alto.views`. The packer checks
-  that each path opens an HTML page. `alto.onData` also reports changes to app actions and site tools for that page.
 - Experimental. `alto.onData(fn)` gives the app the JSON the page embedding it supplies, now and each time it changes.
 - `fileEvents` clears out old events once in a hundred, not at every event: a command that raises many takes about half as
   many SQLite statements. A file now keeps up to about 1,100 of each event instead of 1,000.
@@ -32,6 +30,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   scrolled in it. A page only as tall as its frame, as with `min-height: 100vh` on the body, reports a height only once
   its contents are taller. Before, one with margins made a frame that follows it grow for as long as it was open. This
   takes a new build of the app.
+- Experimental. On a page a site opens by path, the second argument to `alto.onData`
+  lists the app actions and site tools. A change to either repeats the current data.
 
 ## 0.0.17
 

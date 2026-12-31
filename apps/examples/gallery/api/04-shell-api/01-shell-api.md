@@ -79,7 +79,7 @@ These settings belong to one embed. To change them, destroy it and create anothe
 
 ## Choose a screen
 
-**Experimental, unreleased.** Open a page at its path in the app. [Inspect the bundle](02-shell-loader.md#loadbundle) to find declared pages without running the app. Let a person or agent suggest an operation such as replying to a thread. Look up the authorized thread and choose the bundle, page, input, actions and tools in trusted code.
+**Experimental, unreleased.** Open a page at its path in the app. Let a person or agent suggest an operation such as replying to a thread. Look up the authorized thread and choose the bundle, page, input, actions and tools in trusted code.
 
 ```tsx
 <AltoApp

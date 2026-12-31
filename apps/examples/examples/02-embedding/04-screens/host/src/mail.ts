@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { unstable_tool as tool } from "@alto-os/shell";
 import * as z from "zod";
-import { screen } from "./screen";
+import { replyPages, screen } from "./screen";
 
 const drafts = [
   { id: "proof", to: "Maya", subject: "Approve the print proof", body: "The cover looks good. Let’s go ahead with the first run." },
@@ -50,7 +50,7 @@ export function useMail() {
       }),
       finishReply: tool({ inputSchema: outcome, execute: finish }),
     };
-    return { to: input.to, page: screen("/reply.html", input, tools), result: promise, cancel: () => finish({ status: "cancelled" }) };
+    return { to: input.to, ...replyPages("/reply.html", input, tools), result: promise, cancel: () => finish({ status: "cancelled" }) };
   }, []);
 
   const summaries = saved.map(({ id, subject, body }) => ({ id, subject, preview: body.slice(0, 120) }));

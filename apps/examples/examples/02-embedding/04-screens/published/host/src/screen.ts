@@ -7,3 +7,8 @@ export function screen(path: string, data: unknown, tools?: Services["unstable_t
   const readView = tool({ outputSchema, execute: () => outputSchema.parse({ path, data }) });
   return { services: { unstable_tools: { ...tools, readView } } };
 }
+
+// This version reads its request only at startup.
+export function replyPages(path: string, data: unknown, tools: NonNullable<Services["unstable_tools"]>) {
+  return { page: screen(path, data, tools), readOnly: undefined };
+}

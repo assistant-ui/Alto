@@ -54,43 +54,6 @@ Reading the current file with `alto.liveFile()`, getting the version, setting th
 
 Vite’s `alto()` and Next.js’s `withAlto()` add APIs they detect to the **built** manifest. Read their build output. A call through an alias or dependency may be missed. For `not-declared`, add the entry the error names in your source and rebuild. Plain `alto-sdk pack` doesn’t infer SDK calls from your scripts.
 
-## View schemas
-
-**Experimental, unreleased.** A view is an HTML page of the app. Describe its input in the linked manifest so a site can inspect it with [`loadBundle`](#/shell-loader/loadbundle) before opening the page.
-
-```json
-{
-  "alto": {
-    "views": {
-      "/reply.html": {
-        "inputSchema": {
-          "type": "object",
-          "properties": { "body": { "type": "string" } },
-          "required": ["body"]
-        },
-        "actions": ["saveDraft"]
-      }
-    }
-  }
-}
-```
-
-Each path takes an `inputSchema` and optional `outputSchema` and action names. The SDK packer checks that the schema fields are objects and the path leads to a built HTML page, including clean URLs like `/reply` for `reply/index.html`. The app still checks the actual input. Listing a view grants no tools or data access. `alto.embeddable` separately controls which pages another installed app can show.
-
-With Vite you can also supply the entries from code. [Mail](#/screens) uses the same Zod validator in its build and its reply page.
-
-```ts
-const views = {
-  "/reply.html": { inputSchema: message.toJSONSchema(), actions: ["saveDraft"] },
-};
-export default defineConfig({
-  plugins: [alto({ views })],
-  build: { rolldownOptions: { input: ["index.html", "reply.html"] } },
-});
-```
-
-Vite builds the HTML entries you supply. The Alto plugin writes their schemas into the built manifest. Declare each path in one place.
-
 ## Files and backend
 
 Here’s the `alto` object for a shared file app. It needs an actual module exporting `Counter`. [Build the counter](03-live-files.md) walks through both sides.

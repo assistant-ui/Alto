@@ -1,4 +1,4 @@
-import type { ViewOptions } from "../../../protocol/src/views.ts";
+import type { EmbedActions } from "../../../protocol/src/embed-actions.ts";
 import { type BrokerInfo } from "./dbat.ts";
 import { ask, tell } from "./shell-ask.ts";
 import { type LiveFile } from "./files.ts";
@@ -28,7 +28,7 @@ export interface Hello {
   /** A site runs this frame (@alto-os/shell's embed), not Alto (alto.onSite). */
   site?: true;
   /** Actions offered for this exact page alongside its data. */
-  view?: ViewOptions;
+  view?: EmbedActions;
   /** JSON the page embedding this app gave it (alto.onData). */
   data?: unknown;
   /** Where the host's DBAT broker is (backend.token()): its frame name in the shell and the host's origin. */
