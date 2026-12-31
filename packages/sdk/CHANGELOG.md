@@ -55,6 +55,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   unsaved text, sound, a recording, a running call or a `false` from `alto.onRestart` keeps the window, and on Update your
   listener gets a moment to save. Before, all of that was lost as soon as the person looked at another tab. This holds for
   every app, whatever version it is built with, and needs no new build.
+- In Firefox, an app that clears its `sessionStorage`, as many do when somebody signs out, and then loads another of its
+  pages or reloads gets that page, as on its own site and in other browsers. Before, it ended on its start page. The same
+  goes for an app that sets `window.name`. It takes Firefox 162 or newer, and an app that clears only in a `pagehide`
+  listener still ends on its start page. This holds for every app, whatever version it is built with, and needs no new
+  build.
 
 ## 0.0.19
 

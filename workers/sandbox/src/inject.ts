@@ -31,8 +31,8 @@ import { postToShell } from "../../../packages/protocol/src/shell-requests.ts";
  *   - or a frame the page this origin was opened for (`parent`, the boot page's record, store.ts readOriginMeta) opened
  *     right at the app's page (a shell's quick open, without the boot page): the browser names that page as the
  *     frame's parent in location.ancestorOrigins (Chromium, WebKit). Never document.referrer, which the page's
- *     referrer policy empties (shells frame apps with no-referrer). Firefox has no ancestorOrigins: there a quick open
- *     says alto:empty, and the shell boots the long way.
+ *     referrer policy empties (shells frame apps with no-referrer). For such a frame Firefox says "null" in
+ *     ancestorOrigins: there a quick open says alto:empty, and the shell boots the long way.
  * Anything else (an app framing another app's page, on its own origin or on a copy made for another parent) stops,
  * and says only alto:empty, so a shell that meant it boots the app the long way. It never reads the ancestors.
  *
@@ -66,6 +66,16 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   } catch {
     target = undefined;
   }
+  /** Names the frame as the boot page would, so the app's own links and reloads run too. */
+  const nameFrame = () => {
+    try {
+      let token = sessionStorage.getItem(tokenKey);
+      if (!token) sessionStorage.setItem(tokenKey, (token = crypto.randomUUID()));
+      window.name = `alto-frame:${token} ${target}`;
+    } catch {
+      // Storage blocked: this page still runs; the next one asks the shell to boot the long way.
+    }
+  };
   if (!target && parent) {
     try {
       const above = (location as Location & { ancestorOrigins?: DOMStringList }).ancestorOrigins;
@@ -73,16 +83,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     } catch {
       // No ancestors' list.
     }
-    // Name the frame as the boot page would, so the app's own links and reloads run too.
-    if (target) {
-      try {
-        let token = sessionStorage.getItem(tokenKey);
-        if (!token) sessionStorage.setItem(tokenKey, (token = crypto.randomUUID()));
-        window.name = `alto-frame:${token} ${target}`;
-      } catch {
-        // Storage blocked: this page still runs; the next one asks the shell to boot the long way.
-      }
-    }
+    if (target) nameFrame();
   }
   function wrongParent(e: MessageEvent): boolean {
     return e.source !== window.parent || e.origin !== target;
@@ -93,6 +94,12 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     document.documentElement.replaceChildren();
     throw new Error("Alto: this app's page runs only where Alto opened it.");
   }
+  // The app may have cleared its storage, as many do when somebody signs out, or set window.name, and the checks above
+  // would stop its next page in Firefox. So the frame is named again as the page goes, but only if another page of this
+  // origin takes its place (`activation`), since one elsewhere could read the name. Firefox has the event since 162.
+  window.addEventListener("pageswap", (e) => {
+    if (e.activation) nameFrame();
+  });
 
   // The parent checked here, for the app's SDK (@alto-os/sdk), which talks only to it.
   try {
