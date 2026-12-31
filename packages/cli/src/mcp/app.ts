@@ -138,8 +138,8 @@ export type SpanOptions = {
   noFiles?: true;
   /** The file a name of the root's list means, where the caller knows it by another address. */
   part?: (part: Span["parts"][number]) => Span["parts"][number];
-  /** The one file a call goes to that names none and is never asked of several: its name, or it throws. Undefined for any other call. */
-  alone?: (tool: string, args: Record<string, unknown>) => string | undefined;
+  /** The one file a call goes to that is never asked of several (`named`: the one it names): its name, or it throws, before anything is sent. Undefined for any other call. */
+  alone?: (tool: string, args: Record<string, unknown>, named?: string) => Promise<string | undefined>;
   /** What to do about a refusal of this code, for one that doesn't say (`next`). */
   hint?: (code: string) => string | undefined;
   /** Files are uploaded to the one file before the call so it takes their ids in `uploaded`. */
@@ -574,18 +574,18 @@ async function runTools(command: string, span: Span, given: readonly string[], i
   if (named !== undefined && !root && !(await byName(named))) throw new Usage(`No ${flag} ${named} here: ${parts.map((p) => p.name).join(", ") || "none"}.`);
 
   const route = async (t: Tool, args: Record<string, unknown>): Promise<{ one: McpFile & { name?: string } } | { across: "merge" | "lines" | "first" }> => {
-    if (named !== undefined) return { one: root ? span.root! : (await byName(named))! };
     let only: string | undefined;
     try {
-      only = o.alone?.(t.name, args);
+      only = await o.alone?.(t.name, args, named);
     } catch (error) {
       throw error instanceof Usage ? new ToolError(error.message, "invalid_args") : error;
     }
-    if (only !== undefined) {
+    if (only !== undefined && named === undefined) {
       const part = await byName(only);
       if (!part) throw new ToolError(`${only} isn't one of your ${flag ?? "file"}s here (${parts.map((p) => p.name).join(", ") || "none"}).`, "invalid_args");
       return { one: part };
     }
+    if (named !== undefined) return { one: root ? span.root! : (await byName(named))! };
     const declared = t._meta?.["alto/across"];
     // A write is never tried at one file after another: its answer lost, it may have happened at the first.
     const across = declared === "first" && t.annotations?.readOnlyHint !== true ? undefined : declared;

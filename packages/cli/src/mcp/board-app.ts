@@ -13,7 +13,6 @@
  * `--until` (the workspace's), an agent's ending that names another board's task, and a
  * task the board filed into its person's session (the tool's `_meta["board/session"]`, as the module's session line).
  */
-import { readFileSync } from "node:fs";
 import { BOOLEANS, Usage, flag, parseArgs } from "../args.ts";
 import { NONE, sameBoardUrl, type Attached } from "../boards.ts";
 import { boards, sessionState } from "../config.ts";
@@ -107,22 +106,11 @@ function sendTo(file: McpFile): typeof fetch {
 
 const upload: NonNullable<SpanOptions["upload"]> = async (file, files) => clientFor(file).withUploads(files, async (ids) => ids);
 
-/** The key in a call's arguments given as JSON (`--input <object|@file>`); what isn't an object is the call's to refuse. */
-function keyIn(input: string | undefined): string | undefined {
-  try {
-    const { key } = JSON.parse(input?.startsWith("@") ? readFileSync(input.slice(1), "utf8") : input!) as { key?: unknown };
-    return typeof key === "string" ? key : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Only a message id leaves the task for the inbox to tell us. */
 function noteReply(prefix: string, id: string, args: Record<string, unknown>, found?: string): void {
   const key = String(args.key);
-  const target = key.startsWith("m_") ? key : undefined;
-  const task = target ? found : isTriage(key) ? INBOX : /^\d+$/.test(key) ? `${prefix}-${Number(key)}` : key.toUpperCase();
-  if (!task) throw new Usage(`The inbox gave no task for ${key}. Nothing was sent.`);
+  const target = /^m_/i.test(key) ? key : undefined;
+  const task = target ? found! : isTriage(key) ? INBOX : /^\d+$/.test(key) ? `${prefix}-${Number(key)}` : key.toUpperCase();
   const files = Array.isArray(args.uploaded) ? args.uploaded : [];
   notePosted(prefix, id, { task, text: typeof args.text === "string" ? args.text : "", replyTo: typeof args.replyTo === "string" ? args.replyTo : target, files });
 }
@@ -168,7 +156,7 @@ function onlyInbox(): string {
 }
 
 /** An inbox's files are saved by `attachment get` alone (cli.ts), which checks a signed one's bytes. */
-const OPTIONS: SpanOptions = { caller: { name: "alto-cli", version: CLI_VERSION }, send: sendTo, upload, after, noFiles: true, part: attachedFirst, alone: (tool, args) => (tool === "views.check" || (tool === "reply" && /^m_/i.test(String(args.key))) ? onlyInbox() : undefined), hint: (code) => (Object.hasOwn(NEXT, code) && !NEXT[code]!.includes("KEY") ? NEXT[code] : undefined) };
+const OPTIONS: SpanOptions = { caller: { name: "alto-cli", version: CLI_VERSION }, send: sendTo, upload, after, noFiles: true, part: attachedFirst, hint: (code) => (Object.hasOwn(NEXT, code) && !NEXT[code]!.includes("KEY") ? NEXT[code] : undefined) };
 
 /** The session's commands that are its workspace's tools; `session`, `session show`, `list` and `move` are the module's. */
 const SESSION_TOOLS = new Set(["start", "say", "rename", "doc", "attach", "detach", "reopen", "end"]);
@@ -287,7 +275,6 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
   if (!name && argv[0] === "task" && argv[1]) return boardCommand(["show", ...argv.slice(["show", "view", "get"].includes(argv[1]) ? 2 : 1)], io);
   if (!name) return boardModule(argv, io);
   let given = argv;
-  let task: string | undefined;
   if (!argv.includes("--help") && !argv.includes("-h")) {
     const workspace = personalTriage();
     // A lone `-` is the text on stdin, as in the module's commands.
@@ -300,9 +287,6 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
     const parsed = parseArgs(rest, BOOLEANS);
     // The tool takes the rule alone: an inbox's prefix before it would become its first word.
     if (name.name === "routing.set" && Object.hasOwn(boards(), parsed._[1]?.toUpperCase() ?? "")) throw new Usage(`Name the inbox with --board: ${cmd("routing")} set '<text>' ${shellFlag("board", parsed._[1]!.toUpperCase())}. Nothing was sent.`);
-    // A message's id names no inbox (onlyInbox); the one it goes to says first which task has it.
-    const message = command === "reply" ? (flag(parsed, "key") ?? parsed._[0] ?? keyIn(flag(parsed, "input"))) : undefined;
-    if (message?.startsWith("m_")) task = (await messageAt(message, flag(parsed, "board") ?? onlyInbox())).task;
     if (identityOf().agent) {
       const prefixes = span.root ? Object.keys(boards()) : span.parts.map((p) => p.name);
       const moved = movedEndingRefusal(command!, parsed, prefixes);
@@ -313,8 +297,16 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
     }
   }
   let reply: string | undefined;
+  let task: string | undefined;
   const code = await runSpan(COMMAND, span, given, io, {
     ...OPTIONS,
+    async alone(tool, args, named) {
+      const message = tool === "reply" && /^m_/i.test(String(args.key));
+      if (!message && tool !== "views.check") return undefined;
+      const board = named ?? onlyInbox();
+      if (message) ({ task } = await messageAt(String(args.key), board));
+      return board;
+    },
     before(file, { tool, args, once }) {
       if (tool !== "reply" || !file.name) return;
       reply = `m_${once}`;
