@@ -15,9 +15,9 @@ import { linkNote, NotHere, SHOW_MAX } from "./file-view";
 import { imports } from "./import-export";
 import { LatestLine } from "./latest-line";
 import { isMarkdown, Markdown, Plain } from "./markdown-view";
-import { go, openCommit, openPath, openView } from "./navigation";
+import { go, inCode, openCommit, openPath, openView } from "./navigation";
 import { repo } from "./repository";
-import { branchNames, canWrite, meta, setCreating, setEditing, setIsFile, setPath, type Status } from "./state";
+import { branchNames, canWrite, meta, setCreating, setEditing, type Status } from "./state";
 import { Box, Grow, hint, IconButton, ITEM_CLICK, LINK, LIST, Marks, NOTE, PAGE, Rows, STATUS_TEXT, StatusWord, TOOLBAR } from "./ui";
 
 const README = /^readme(\.(md|markdown|mdown|txt|rst))?$/i;
@@ -233,7 +233,7 @@ async function readmeBox(p: string): Promise<ReactNode> {
             README
           </span>
           <Grow />
-          {canWrite && <IconButton icon={Pencil} label={showMarks(`Edit ${baseName(p)}`)} onClick={() => void go(() => (setPath(p), setIsFile(true), setEditing(true)))} />}
+          {canWrite && <IconButton icon={Pencil} label={showMarks(`Edit ${baseName(p)}`)} onClick={() => void go(() => (inCode(p, true), setEditing(true)))} />}
         </>
       }
     >
@@ -257,11 +257,7 @@ async function readmeBox(p: string): Promise<ReactNode> {
 export async function startWithReadme(at: string | undefined) {
   put("README.md", enc(`# ${meta.name}\n`), await oidAt(at, "README.md"));
   draftSoon();
-  void go(() => {
-    setPath("README.md");
-    setIsFile(true);
-    setEditing(true);
-  });
+  void go(() => (inCode("README.md", true), setEditing(true)));
 }
 
 const AddReadme = ({ at }: { at: string | undefined }) => (
