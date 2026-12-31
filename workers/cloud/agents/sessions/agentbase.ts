@@ -1116,8 +1116,9 @@ export class AgentbaseHost extends DurableObject<Env> {
       return;
     }
     // A removed host's: nothing is kept of it.
-    // Nor of one whose hello never came, or wasn't taken: it wasn't here.
-    if (!this.#host() || this.ctx.getTags(ws).includes(WATCH) || !this.#saidHello(ws) || this.#daemons().some((d) => d !== ws)) return;
+    if (!this.#host() || this.ctx.getTags(ws).includes(WATCH) || this.#daemons().some((d) => d !== ws)) return;
+    // One whose hello never came, or wasn't taken, wasn't here: it is away since it was before that, or from now on.
+    if (!this.#saidHello(ws)) return void (this.#kv.get("away") === undefined && this.#left(Date.now()));
     this.#linesOffline();
     // Away from now on, or since it was last heard when that is long ago: a sleeping computer's connection closes late.
     const heard = Math.max(this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0, this.#kv.get<number>("seen") ?? 0);

@@ -54,6 +54,7 @@ import {
   readHosts,
   newFolderIn,
   removeHost,
+  onSessionsChanged,
   startOnHost,
   startsOf,
   isStartedHere,
@@ -169,8 +170,8 @@ const UNNAMED = "Agent session";
 const READ_MS = 10_000;
 /** And while something is on its way, such as an agent that starts, or waits for a yes on its computer. */
 const SOON_MS = 3_000;
-/** What `read` answers (the session client's, whose reads end by themselves, also after sleep), read again every READ_MS, or SOON_MS while `isSoon` says so. A read that fails leaves the last answer (undefined before the first) and says why in `error`. */
-function useRead<T>(read: () => Promise<T>, isSoon: (now: T) => boolean = () => false): { now?: T; error?: string; code?: string } {
+/** What `read` answers (the session client's, whose reads end by themselves, also after sleep), read again every READ_MS, or SOON_MS while `isSoon` says so, and at once when `onChange` calls. A read that fails leaves the last answer (undefined before the first) and says why in `error`. */
+function useRead<T>(read: () => Promise<T>, isSoon: (now: T) => boolean = () => false, onChange?: (load: () => void) => () => void): { now?: T; error?: string; code?: string } {
   const [state, setState] = useState<{ now?: T; error?: string; code?: string }>({});
   useEffect(() => {
     let dead = false;
@@ -184,10 +185,12 @@ function useRead<T>(read: () => Promise<T>, isSoon: (now: T) => boolean = () => 
       } catch (e) {
         if (!dead) setState((was) => ({ ...was, error: (e as Error).message, code: (e as { code?: string }).code }));
       }
+      clearTimeout(next);
       if (!dead) next = setTimeout(load, soon ? SOON_MS : READ_MS);
     };
     void load();
-    return () => ((dead = true), clearTimeout(next));
+    const off = onChange?.(() => void load());
+    return () => ((dead = true), clearTimeout(next), off?.());
   }, []);
   return state;
 }
@@ -210,12 +213,12 @@ function ReadError({ error, code, className = "" }: { error?: string; code?: str
   );
 }
 
-/** The person's Agentbase hosts and their live sessions, read together: which sessions run on no host is known only from both. */
+/** The person's Agentbase hosts and their live sessions, read together: which sessions run on no host is known only from both. As soon as a host says something new, too: a start goes by what was read here, such as a browser just set up there. */
 const useHostsAndSessions = () =>
   useRead(async () => {
     const [{ hosts, mayAdd }, live] = await Promise.all([readHosts(), listSessions()]);
     return { hosts, mayAdd, ...live };
-  });
+  }, undefined, onSessionsChanged);
 
 /** Where each session on a host runs, by the session's id. */
 const placements = (hosts: AgentbaseHostView[] | undefined) => new Map((hosts ?? []).flatMap((h) => h.sessions.map((s) => [s.id, { host: h, session: s }] as const)));
