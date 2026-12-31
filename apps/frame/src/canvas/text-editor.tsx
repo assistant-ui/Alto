@@ -63,7 +63,7 @@ function TextArea() {
     if (!el) return;
     const canvas = el.parentElement!;
     canvas.scrollTo(0, 0);
-    const lines = el.value.slice(0, el.selectionEnd).split("\n");
+    const lines = el.value.slice(0, el.selectionDirection === "backward" ? el.selectionStart : el.selectionEnd).split("\n");
     const wide = (content: string) => measureText({ ...node, content }).width;
     const spare = Math.max(wide(el.value), node.width) + node.fontSize - wide(el.value.split("\n")[lines.length - 1]!);
     const x = wide(lines.at(-1)!) + (node.align === "center" ? spare / 2 : node.align === "right" ? spare : 0);
