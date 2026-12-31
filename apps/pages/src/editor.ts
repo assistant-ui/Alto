@@ -1465,6 +1465,16 @@ export class Editor {
     this.#editor.focus();
   }
 
+  /** The keyboard leaves a table: down to the start of the next block that takes a caret, or a new line where the page ends without one; up to the end of the one before, if there is one. */
+  leave(id: string, up: boolean) {
+    const i = this.#index(id);
+    if (i < 0 || !this.#editable) return;
+    const holds = (b: Block) => !SOLIDS.includes(b.kind);
+    const b = up ? this.blocks.slice(0, i).findLast(holds) : this.blocks.slice(i + 1).find(holds);
+    if (b) this.into(b.id, !up);
+    else if (!up) this.focus(true);
+  }
+
   /** A new empty line at the top, with the caret in it: Enter in the title. */
   open() {
     const first = this.blocks[0]!;
@@ -1481,12 +1491,12 @@ export class Editor {
     this.#both(page, this.#opts.page(), () => this.#rebuild(next, SOLIDS.includes(next[0]!.kind) ? undefined : caret(next[0]!.id, 0)));
   }
 
-  /** The caret at the end of a block's words, with the keyboard in the page: a press on what is drawn over the block. */
-  into(id: string) {
+  /** The caret at the end or start of a block's words, with the keyboard in the page: a press on what is drawn over the block. */
+  into(id: string, start = false) {
     const b = this.#block(id);
     if (!b || SOLIDS.includes(b.kind)) return;
     this.choose([]);
-    this.#editor.update(() => void this.#select(caret(id, len(b))), { discrete: true });
+    this.#editor.update(() => void this.#select(caret(id, start ? 0 : len(b))), { discrete: true });
     this.#editor.focus();
   }
 
