@@ -123,7 +123,7 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
               <span className="max-sm:hidden">Run again</span>
             </Button>
           )}
-          {run && runs && canEdit && <Manage client={client} run={run} runs={runs} onProblem={onProblem} />}
+          {run && runs && canEdit && <Manage key={`manage ${run.id}`} client={client} run={run} runs={runs} onProblem={onProblem} />}
         </Bar>
       )}
       <main className="mx-auto max-w-6xl px-gutter pb-10">
