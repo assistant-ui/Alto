@@ -7,16 +7,17 @@
 // with its answer. Only the owner and editors get these buttons. The last reason (a person's, or an agent's from
 // harvest mark, with its links) shows under the item. Everything is read from and written to the file's LiveWorker;
 // nothing is kept here. The page is live: the file's head moves with every change (Statewire, as the baseline app's
-// page syncs), and the page reads what it shows again; a line under the tabs says when the file can't be reached.
-// Drawn with alto-ui, as nomOS and the Board are: quiet, no spinners, nothing moves.
+// page syncs), and the page reads what it shows again; a toast says when the file can't be reached.
+// Drawn with alto-ui, as nomOS and the Board are: quiet.
 import "./styles.css";
 import type { LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { Button, CommandLine } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { Toasts } from "alto-ui/kit/toasts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { Offline, useCanWrite } from "alto-ui/live";
+import { useCanWrite } from "alto-ui/live";
 import { useStatewire } from "statewire";
 import { useCliLogin } from "../../shared/cli-login";
 import { openAppFile } from "../../shared/open-file";
@@ -53,6 +54,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   /** Items read whole (their whole text and history), on opening one. */
   const [whole, setWhole] = useState<ReadonlyMap<string, Item>>(new Map());
+  /** What an item's row says went wrong, by `read <id>` where it didn't load and `triage <id>` where that was refused. */
   const [failed, setFailed] = useState<ReadonlyMap<string, string>>(new Map());
   /** The open field, and what's typed so far, by item. */
   const [{ asking, typed }, setForm] = useState<{ asking?: Field; typed: Readonly<Record<string, Typed>> }>({ typed: {} });
@@ -70,11 +72,11 @@ function Harvest({ startProblem }: { startProblem?: string }) {
 
   const counts = view === "overview" ? board?.counts : page?.counts;
   const sources = (view === "overview" ? board : page)?.sources;
-  const failedAs = (id: string, text?: string) =>
+  const failedAs = (what: `${"read" | "triage"} ${string}`, text?: string) =>
     setFailed((m) => {
       const n = new Map(m);
-      if (text === undefined) n.delete(id);
-      else n.set(id, text);
+      if (text === undefined) n.delete(what);
+      else n.set(what, text);
       return n;
     });
 
@@ -150,9 +152,9 @@ function Harvest({ startProblem }: { startProblem?: string }) {
       const item = await call<Item>(`/items/${encodeURIComponent(id)}`);
       if (wholeLoads.current.get(id) !== n) return;
       setWhole((m) => new Map(m).set(id, item));
-      failedAs(id);
+      failedAs(`read ${id}`);
     } catch (e) {
-      if (wholeLoads.current.get(id) === n) failedAs(id, errorText(e));
+      if (wholeLoads.current.get(id) === n) failedAs(`read ${id}`, errorText(e));
     }
   }
 
@@ -166,9 +168,9 @@ function Harvest({ startProblem }: { startProblem?: string }) {
       try {
         await call(`/items/${encodeURIComponent(item.id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(mark) });
       } catch (e) {
-        return failedAs(item.id, errorText(e));
+        return failedAs(`triage ${item.id}`, errorText(e));
       }
-      failedAs(item.id);
+      failedAs(`triage ${item.id}`);
       // The field closes, and what was typed there goes, only if it still holds what was sent and no other button of the item was pressed: words typed since stay.
       setForm((f) => {
         const { [item.id]: was, ...others } = f.typed;
@@ -185,6 +187,8 @@ function Harvest({ startProblem }: { startProblem?: string }) {
 
   /** A button asks why first, with what was typed for it before. Pressing the state it is in puts it back in New. */
   function choose(item: Item, state: State) {
+    // What was refused was the choice before.
+    failedAs(`triage ${item.id}`);
     const to: State = item.state === state ? "new" : state;
     setForm((f) => ({ ...f, asking: f.asking?.id === item.id && f.asking.to === to ? undefined : { id: item.id, to } }));
   }
@@ -211,7 +215,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
         isOpen={isOpen}
         read={isOpen ? whole.get(item.id) : undefined}
         canEdit={canEdit}
-        error={failed.get(item.id)}
+        error={[...new Set([failed.get(`read ${item.id}`), failed.get(`triage ${item.id}`)])].filter(Boolean).join(" ") || undefined}
         asking={itemAsking}
         sending={sending.current.has(item.id)}
         onToggle={toggle}
@@ -219,7 +223,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
         onChoose={choose}
         onAskingNote={(note) => asking && type(asking, note)}
         onSend={(it, to, note) => void triage(it, to, note)}
-        onCancelAsking={() => asking && type(asking, "", true)}
+        onCancelAsking={() => asking && (type(asking, "", true), failedAs(`triage ${asking.id}`))}
       />
     );
   };
@@ -257,7 +261,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
 
 /**
  * The file's head over Statewire: each change moves it, and `onChange` reads what the page shows again. While the
- * stream is down, a line says what's shown may be behind (triage goes over REST, so nothing waits to save).
+ * stream is down, a toast says so: what's shown may be behind (triage goes over REST, so nothing waits to save).
  */
 function Live({ worker, onChange }: { worker: LiveWorker; onChange: () => void }) {
   const [transport] = useState(() => cloudTransport<{ head: number }>(worker));
@@ -271,7 +275,7 @@ function Live({ worker, onChange }: { worker: LiveWorker; onChange: () => void }
     // The first head too: a change between the first read and the stream's start shows without waiting for another.
     if (head !== was) onChange();
   }, [head]);
-  return <Offline connection={connection} className="border-t px-gutter py-1.5" />;
+  return <Toasts connection={connection} canEdit={false} />;
 }
 
 /**

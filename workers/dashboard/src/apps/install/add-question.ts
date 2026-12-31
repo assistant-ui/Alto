@@ -106,9 +106,9 @@ export async function foundIn(bytes: ArrayBuffer): Promise<Found> {
 /**
  * An install link's app: read at its address, asked about, then added, the very build that was read. Answers the app to
  * open, or undefined for a no. "unsigned": downloaded whole (its host isn't one an app is read from), and
- * nothing says who made it, so it is asked about by its address instead.
+ * nothing says who made it, so it is asked about by its address instead. `yes`: called as the person says it.
  */
-export async function addFromLink(url: string): Promise<AppSummary | undefined | "unsigned"> {
+export async function addFromLink(url: string, yes: () => void): Promise<AppSummary | undefined | "unsigned"> {
   let found: Found;
   let add: () => Promise<AppSummary>;
   if (servedFrom(url)) {
@@ -126,6 +126,7 @@ export async function addFromLink(url: string): Promise<AppSummary | undefined |
   }
   await offered(found.did);
   if (!(await askToAdd(found, (await haveOf(found)).have))) return undefined;
+  yes();
   return addAsked(found, add);
 }
 

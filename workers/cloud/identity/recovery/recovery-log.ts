@@ -127,7 +127,7 @@ export class RecoveryLog extends DurableObject<Env> {
     const standing = (e: Entry | undefined) => e?.state === "pending" && e.to === to && e.seen === seen;
     let at = this.#newest(from);
     if (!at || !standing(at.entry)) {
-      const fetcher = didFetcher(this.env, this.ctx.exports);
+      const fetcher = didFetcher(this.ctx.exports);
       const checked = await checkMove(from, to, fetcher);
       if (!checked.ok) throw new Error(checked.why);
       const key = await signerOf(from, to, checked.proof, keysFromDidDocument((await readDidDocument(from, fetcher)).doc, from));

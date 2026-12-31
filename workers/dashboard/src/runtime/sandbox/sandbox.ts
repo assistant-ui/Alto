@@ -1,6 +1,6 @@
 import { frameBoot } from "./frame-boot";
 import { frameVisibility } from "./frame-visibility";
-import { drawsWith, leavesKeyboard, NOT_IN_PICTURE, PICTURE_FLAGS } from "./picture";
+import { drawsWith, keyboardIn, leavesKeyboard, NOT_DRAWN, NOT_IN_PICTURE, PICTURE_FLAGS } from "./picture";
 import { openSettings } from "../../shell/settings/open";
 import { getApp, onAppsChanged, updateApp } from "../../apps/records/store";
 import type { InstalledApp, VerifiedSummary } from "../../apps/records/model";
@@ -46,6 +46,7 @@ import { ask as askKept, askKey, keep, keepKey } from "../../platform/storage/ke
 import { SDK_REQUESTS, sdkRequest, READ_ONLY } from "./messages/sdk-requests";
 import { Signs, signWords } from "./sign-words";
 import type { serveEmbeds, EmbeddedSelection, EmbedOf } from "./embeds";
+import { SCREEN_HOSTS } from "./app-screen-hosts";
 import { addShellPart, askToLeave } from "../dbat/dbcr";
 import { hostSignIn } from "./sign-in-start";
 import { takeOpenStart } from "../../shell/tabs/opening";
@@ -246,7 +247,7 @@ export const quietApps = (): void => quiets.forEach((quiet) => quiet());
  * iframe goes straight to the app's URL and the service worker serves it.
  * Otherwise it loads the boot page, which skips the bundle transfer when the
  * stored hash matches. Either way the frame stays hidden until the app shows:
- * at its first paint after DOMContentLoaded (with `paints`, a pane), else once
+ * once it says that it has painted (with `paints`, a pane), else once
  * its document has loaded. Returns a cleanup function.
  */
 export function launch(
@@ -266,21 +267,30 @@ export function launch(
   let awaited = known?.catch(() => false);
   void awaited?.then((theirs) => theirs && (awaited = undefined));
   const abort = new AbortController();
+  const viewer = !picture && embed?.role === "viewer";
+  const onlyShows = picture || viewer;
   // An app a link brought waits for the person's first press in it for whatever needs one.
   const waiting = unpressed(app);
   /** The person's presses in this app. */
   const presses = framePresses(iframe);
   /** Ends the wait on the person's yes to Alto, also where it can't be kept. */
   let saidYes = () => {};
-  const pressed = waiting ? Promise.race([firstPress(presses, app, abort.signal), new Promise<void>((done) => (saidYes = done))]) : Promise.resolve();
+  const pressed = waiting ? Promise.race([firstPress(onlyShows ? undefined : presses, app, abort.signal), new Promise<void>((done) => (saidYes = done))]) : Promise.resolve();
   pressed.catch(() => {});
   /**
-   * The one way to wait for that press. In a browser that doesn't say where a press was, one here may not be sure (another
-   * app is in sight too): then Alto asks, so that no wait is without an end the person can see. After a no, a press asks
-   * again a minute later at the earliest.
+   * Each wait has an end the person can see. In the app itself Alto asks where the browser can't tell which frame
+   * was pressed. In every browser a shown file directs the person to open it in its app and a picture shows its
+   * fallback. A press in either leaves starting the app to its own tab.
    */
   const started = (): Promise<void> => {
-    if (waiting && !TELLS_PRESS && !settled && !disposed) unsure ??= setInterval(askStarted, 500);
+    if (waiting && !settled && !disposed && (onlyShows || !TELLS_PRESS)) {
+      if (onlyShows) {
+        const message = "Open this file in its app once, then try again here.";
+        visibility.startRefused(picture, () => picture ? onError(NOT_DRAWN) : (embed?.onNeedsStart ?? onError)(message));
+        return Promise.reject(new CloudError("read-only", message));
+      }
+      unsure ??= setInterval(askStarted, 500);
+    }
     return pressed;
   };
   let unsure: ReturnType<typeof setInterval> | undefined;
@@ -289,12 +299,12 @@ export function launch(
   void pressed.then(() => ((settled = true), clearInterval(unsure)), () => {});
   /** The person said in Alto that the app may start: over its page (AppView) or to Alto's question. It starts also where that can't be kept. */
   const startNow = async () => {
-    await pressedInAlto(app.id, true).catch(() => say(`${app.name} started, but Alto couldn't keep that on this device. It asks again the next time you open it.`, true));
+    await pressedInAlto(app.id).catch(() => say(`${app.name} started, but Alto couldn't keep that on this device. It asks again the next time you open it.`, true));
     saidYes();
   };
   const askStarted = () => {
     // It is said over the page already (covers), and no press reaches it there.
-    if (picture || access.problem === "needs-start" || access.problem === "needs-account") return;
+    if (access.problem === "needs-start" || access.problem === "needs-account") return;
     if (performance.now() < quietUntil || !(pressedIn(iframe) || presses.mayBePressed())) return;
     quietUntil = Infinity;
     void presses.settled()
@@ -398,6 +408,20 @@ export function launch(
 
   // The pages of other apps this frame shows, from its first alto:embed; none for a shown page.
   let embeds: ReturnType<typeof serveEmbeds> | undefined;
+  let documentId = 0;
+  let preparing: Promise<typeof embeds> | undefined;
+  const prepare = async (post: FramePost, doc: number) => {
+    await started();
+    if (disposed || doc !== documentId) return;
+    const [{ serveEmbeds }, { embedShell }] = await Promise.all([import("./embeds"), import("./inline-frames")]);
+    if (disposed || doc !== documentId) return;
+    const shell = await embedShell(app, hold);
+    if (disposed || doc !== documentId) return;
+    embeds = serveEmbeds(iframe, { did: app.bundleId, name: app.name }, post, shell);
+    const { selected } = embeds;
+    selected.subscribe(() => onSelection?.(selected.get()));
+    return embeds;
+  };
   const offers = onOffer && !embed && !picture && !app.remote
     ? frameOffers({
         app: currentApp,
@@ -515,7 +539,8 @@ export function launch(
       if (request?.wantsFile) void wantsFile();
       try {
         await started();
-      } catch {
+      } catch (e) {
+        if (!disposed) reply(told(e));
         return;
       }
     }
@@ -577,8 +602,8 @@ export function launch(
       serveBackend(port, {
         current: async () => backendApp(await currentApp()),
         // The app's server made a model call the cloud refused: ask, or offer Settings or a higher limit.
-        onAiRefused: async (refused) => {
-          if (picture || !(await shownYet())) return;
+        onAiRefused: onlyShows ? undefined : async (refused) => {
+          if (!(await shownYet())) return;
           const a = await currentApp();
           // The account has no yes for it (a Reset on another device, say): read it again, then ask.
           if (refused === "ask") void refreshAccountGrants().then(() => requestPermission(a, "ai"));
@@ -589,8 +614,8 @@ export function launch(
         onAccess: access.answered,
         // The app asked to change who a file is shared with: the Share sheet opens for the person instead, through
         // alto.share()'s own gate (the person's click in this frame, one of this app's files), never around it.
-        onShareCall: (liveWorker) => {
-          if (picture || !clickedIn(iframe)) {
+        onShareCall: onlyShows ? undefined : (liveWorker) => {
+          if (!clickedIn(iframe)) {
             pushLog(app.id, { level: "warn", text: `The Share sheet didn't open: ${NEEDS_SHARE_GESTURE}`, time: Date.now() });
             return;
           }
@@ -621,12 +646,30 @@ export function launch(
   };
 
   const onMessage = async (type: string, data: Record<string, unknown>, event: MessageEvent, post: FramePost): Promise<void> => {
-    if (awaited && !BEFORE_KNOWN.has(type) && !(await awaited)) return;
-    if (picture && !drawsWith(type, data, event.ports, post)) return;
+    const doc = documentId;
+    if (awaited && !BEFORE_KNOWN.has(type) && (!(await awaited) || disposed || doc !== documentId)) return;
+    if (type === "alto:focus" || (type === "alto:pressed" && (viewer || data.key))) keyboardIn(iframe, event);
+    // Screens exchange data even when the viewer can otherwise only draw.
+    if (import.meta.env.VITE_APP_SCREENS === "1" && embed?.screen) {
+      if (type === "alto:data" || type === "alto:screen-press" || type === "alto:answer") {
+        if (type === "alto:answer" && (onlyShows || embed.screen.action === "view")) return;
+        presses.hear(event);
+        const pressed = type === "alto:answer" && (TELLS_PRESS ? !!presses.now() : pressedIn(iframe) || presses.mayBePressed("screen-answer"));
+        return embed.screen.message(data, post, pressed);
+      }
+    }
+    if (onlyShows && !drawsWith(type, data, event.ports, post, picture)) return;
     presses.hear(event);
     post = visibility.track(data.id, post);
     if (type === "alto:pressed") maySwap = true;
     if (sdkRequest(type)) return answerSdk(event, post);
+    if (type === "alto:embed" || type === "alto:embed-end" || type === "alto:selection" || (import.meta.env.VITE_APP_SCREENS === "1" && type === "alto:embed-data" && SCREEN_HOSTS.includes(app.bundleId))) {
+      // One level only. All slot messages wait on the same imports, in order, and belong to one document.
+      if (embed || app.remote) return;
+      const pages = embeds ?? await (preparing ??= prepare(post, doc));
+      if (!disposed && pages === embeds) pages?.handle(data);
+      return;
+    }
     switch (type) {
       case "alto:content":
         if (isFirstContent(data.content)) onContent?.(data.content);
@@ -780,23 +823,6 @@ export function launch(
         const { report } = data as { report?: { outside?: unknown } | null };
         if (!picture || !report?.outside) fileAppPerfReport(app, report);
         break;
-      case "alto:embed":
-      case "alto:embed-end":
-      case "alto:selection":
-        // Another app's page shown in this one, and what is selected here. One level only.
-        // Which apps the person has, and which files they may open, show in what it answers.
-        if (embed || app.remote) break;
-        await started();
-        if (disposed) break;
-        // How Alto frames what an app shows comes with the first such page: few apps show one, and none as it starts.
-        const [{ serveEmbeds }, { embedShell }] = await Promise.all([import("./embeds"), import("./inline-frames")]);
-        if (disposed) break;
-        if (!embeds) {
-          const { selected } = (embeds = serveEmbeds(iframe, { did: app.bundleId, name: app.name }, post, embedShell(app, hold)));
-          selected.subscribe(() => onSelection?.(selected.get()));
-        }
-        embeds.handle(data as Record<string, unknown>);
-        break;
       case "alto:embed-size": {
         // A shown page's height (its body's), for the slot the app that shows it keeps.
         const height = (data as { height?: unknown }).height;
@@ -910,20 +936,27 @@ export function launch(
     }
   };
   const opening = frameBoot(iframe, app, {
-    startPath, persist, picture, liveFile, early,
+    startPath, persist, picture, viewer, liveFile, early,
     signal: abort.signal, visibility, clearBadge, resetPorts: ports.reset, saveApp,
     onApp: (next) => (app = next), onIdentity, onError,
   }, {
     // The shell's theme: a choice is the frame's; System, the device's, as the shell's color scheme takes "system".
     colorScheme: theme(),
     onDocumentLoad: () => {
-      embeds?.reset();
       // Another page of the app's: what the last one said of itself is over, and this one says its own.
       visibility.documentLoaded();
     },
     onAppLoad: visibility.loaded,
     // The page before is gone, whether the next is the app's or not (onPageLeft).
-    onPageLeft: () => (capabilities.newPage(), offers?.newPage()),
+    onPageLeft: () => {
+      // A new document may have sent its first slots before its load event.
+      documentId++;
+      preparing = undefined;
+      embeds?.dispose();
+      embeds = undefined;
+      capabilities.newPage();
+      offers?.newPage();
+    },
     ...(picture && { flags: PICTURE_FLAGS }),
     refuseOpen: () => {
       if (picture) return NOT_IN_PICTURE;
@@ -966,9 +999,9 @@ export function launch(
 
   if (persist) noteOpen(app.id, abort.signal);
   const unmark = markRunning(app.id);
-  const offKeyboard = untouched ? leavesKeyboard(iframe) : undefined;
+  const offKeyboard = untouched || viewer ? leavesKeyboard(iframe) : undefined;
   const untrack = trackFrame(app.id, iframe);
-  const unshown = frameShows(iframe, picture || embed?.role === "viewer");
+  const unshown = frameShows(iframe, onlyShows);
   const quiet = () => {
     ports.stopCalls();
     frame.dispose();

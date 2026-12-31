@@ -4,6 +4,7 @@
 // and IChatResponsePart in Code-OSS's contrib/chat/common/languageModels.ts.
 import type {
   LanguageModelV4CallOptions,
+  LanguageModelV4FinishReason,
   LanguageModelV4FunctionTool,
   LanguageModelV4Message,
   LanguageModelV4StreamPart,
@@ -29,8 +30,11 @@ export interface Message {
 
 /** The request options the extension host passes through (vscode.LanguageModelChatRequestOptions). */
 export interface RequestOptions {
-  /** The extension's own options; `model` is a hint for the shell (the runner's AI SDK shim sends its model id). */
-  modelOptions?: { model?: unknown };
+  /**
+   * The extension's own options; `model` is a hint for the shell (the runner's AI SDK shim sends its model id), and
+   * `maxOutputTokens` the most it asks the answer to be. `finishReason`: the shim's, which hears of an answer that ended early (fromStreamPart).
+   */
+  modelOptions?: { model?: unknown; maxOutputTokens?: unknown; finishReason?: unknown };
   tools?: { name: string; description: string; inputSchema?: object }[];
   toolMode?: number;
 }
@@ -91,20 +95,29 @@ export function toCallOptions(messages: readonly Message[], options: RequestOpti
       inputSchema: (tool.inputSchema ?? { type: "object", properties: {} }) as LanguageModelV4FunctionTool["inputSchema"],
     }),
   );
-  if (!tools.length) return { prompt };
-  return { prompt, tools, toolChoice: { type: options.toolMode === TOOL_MODE_REQUIRED ? "required" : "auto" } };
+  const most = options.modelOptions?.maxOutputTokens;
+  const call = { prompt, ...(typeof most === "number" && { maxOutputTokens: most }) };
+  if (!tools.length) return call;
+  return { ...call, tools, toolChoice: { type: options.toolMode === TOOL_MODE_REQUIRED ? "required" : "auto" } };
 }
 
-/** What a stream part adds to the workbench's response: text, a tool call, or nothing (the stream's own bookkeeping). */
-export function fromStreamPart(part: LanguageModelV4StreamPart): ResponsePart | undefined {
+/** The error an answer ends with where it ended early, for a call that asks: its code is the AI SDK's word for how. */
+export const endedEarly = (code: LanguageModelV4FinishReason["unified"]) => Object.assign(new Error("The answer ended before it was whole."), { code });
+
+/**
+ * What a stream part adds to the workbench's response: text, a tool call, or nothing (the stream's own bookkeeping).
+ * VS Code's response can't say that the answer ended before it was whole but by an error, which `ends` asks for.
+ */
+export function fromStreamPart(part: LanguageModelV4StreamPart, ends = false): ResponsePart | undefined {
   if (part.type === "text-delta") return { type: "text", value: part.delta };
   // The AI SDK streams a tool call's input as JSON text.
   if (part.type === "tool-call") return { type: "tool_use", toolCallId: part.toolCallId, name: part.toolName, parameters: part.input ? (JSON.parse(part.input) as object) : {} };
+  if (ends && part.type === "finish" && part.finishReason.unified !== "stop" && part.finishReason.unified !== "tool-calls") throw endedEarly(part.finishReason.unified);
   return undefined;
 }
 
-/** vscode.LanguageModelError's codes; "" is none. */
-type LanguageModelErrorKind = "NotFound" | "NoPermissions" | "Blocked" | "";
+/** vscode.LanguageModelError's codes, and the AI SDK's for an answer that ended early (endedEarly), but for its "error", which stays one; "" is none. */
+type LanguageModelErrorKind = "NotFound" | "NoPermissions" | "Blocked" | "length" | "interrupted" | "content-filter" | "other" | "";
 
 const ERRORS: Record<string, [LanguageModelErrorKind, string?]> = {
   "not-configured": ["NotFound", "Set up AI in Alto Settings."],
@@ -112,6 +125,10 @@ const ERRORS: Record<string, [LanguageModelErrorKind, string?]> = {
   denied: ["NoPermissions"],
   "rate-limited": ["Blocked"],
   "over-limit": ["Blocked"],
+  length: ["length"],
+  interrupted: ["interrupted"],
+  "content-filter": ["content-filter"],
+  other: ["other"],
   unavailable: ["", "Alto AI isn't available here."],
   // Outside Alto and outside an embedding site: a tab of its own.
   "no-shell": ["", "Alto AI isn't available here."],

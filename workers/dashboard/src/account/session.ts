@@ -325,7 +325,8 @@ export async function makeGuestDraft(did: string, name: string, hash: string, on
   // A limit, or drafts being off, in the cloud's own words whatever its status (readRefusal takes a 503 for one that is down).
   const no = res.ok ? undefined : ((await res.clone().json().catch(() => null)) as { [K in keyof GuestRefusal]?: unknown } | null);
   if (typeof no?.error === "string" && no.error.startsWith("guest-")) throw new CloudError(no.error, String(no.message), { ...(typeof no.until === "number" && { until: no.until }) });
-  const { id, guest, token, exp, lifetime } = await cloudAnswer<GuestMade>(res).catch((e: unknown) => {
+  // No lost answer: asked again under the same `once`, the cloud gives the same draft.
+  const { id, guest, token, exp, lifetime } = await cloudAnswer<GuestMade>(res, false).catch((e: unknown) => {
     // Signed in meanwhile, in another tab.
     if (e instanceof CloudError && e.code === "signed-in") void loadAccount(true);
     throw e;
@@ -357,7 +358,7 @@ export async function appToken(did: string, fresh = false): Promise<AppToken> {
       ).catch(() => {
         throw new CloudError("unreachable", "Alto can't reach the cloud right now.");
       });
-      const minted = await cloudAnswer<Omit<AppToken, "ahead"> & { lifetime?: number }>(res);
+      const minted = await cloudAnswer<Omit<AppToken, "ahead"> & { lifetime?: number }>(res, false);
       // The cloud's clock, from the token it just dated: a device whose own is off still dates its proofs right.
       const t: AppToken = { ...minted, ahead: minted.lifetime ? (minted.exp - minted.lifetime) * 1000 - Date.now() : 0 };
       // Kept only while it is the signed-in person's (forgetTokens may have run while it was minted).

@@ -104,7 +104,7 @@ async function readKept(env: Env, key: string, url: URL, max: number): Promise<{
  * DID (publicDid), the new DID's feeds too: the old one's lists only the old DID's builds. A did:key has no document
  * to name its feed, so its alto.update stays beside them.
  */
-export async function trustedFeeds(env: Env, exports: CloudExports, record: Deployed, strict = false): Promise<string[]> {
+export async function trustedFeeds(exports: CloudExports, record: Deployed, strict = false): Promise<string[]> {
   const named: string[] = [];
   let own = false;
   for (const id of new Set([record.did, await publicDid(exports, record.did)])) {
@@ -113,7 +113,7 @@ export async function trustedFeeds(env: Env, exports: CloudExports, record: Depl
       own = true;
       continue;
     }
-    const res = await didFetcher(env, exports)(`/__alto/did?id=${encodeURIComponent(did.id)}`);
+    const res = await didFetcher(exports)(`/__alto/did?id=${encodeURIComponent(did.id)}`);
     if (res.ok) named.push(...updateFeedsFromDidDocument(await res.json(), did.id));
     else if (strict) throw new Error(`the DID document of ${did.id} answered ${res.status}`);
   }

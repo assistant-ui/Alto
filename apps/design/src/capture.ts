@@ -2,7 +2,8 @@ import { xmlText } from "alto-ui/xml-text";
 import { maxScreenshot, picture } from "../shared/model";
 import { finishDrawing } from "./drawing";
 
-export async function snapshot(element: HTMLElement, fonts: string) {
+/** The layer as a PNG in base64, small enough to send to an agent, or for a person's file (`whole`) as large as it is. */
+export async function snapshot(element: HTMLElement, fonts: string, whole = false) {
   finishDrawing();
   await document.fonts.ready;
   await Promise.all([...element.querySelectorAll("img")].map((img) => img.decode()));
@@ -53,8 +54,9 @@ export async function snapshot(element: HTMLElement, fonts: string) {
   const image = new Image();
   image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   await image.decode();
-  const canvas = document.createElement("canvas");
-  for (let scale = Math.min(1, 1600 / Math.max(width, height)); scale > 0.02; scale *= 0.7) {
+  for (let scale = whole ? 1 : Math.min(1, 1600 / Math.max(width, height)); scale > 0.02; scale *= 0.7) {
+    // A new one each time: Chromium draws nothing more on one that was too large for it.
+    const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));
     const pen = canvas.getContext("2d")!;
@@ -62,7 +64,7 @@ export async function snapshot(element: HTMLElement, fonts: string) {
     pen.imageSmoothingQuality = "medium";
     pen.drawImage(image, 0, 0, canvas.width, canvas.height);
     const png = canvas.toDataURL().split(",")[1]!;
-    if (png && png.length <= maxScreenshot) return png;
+    if (png && (whole || png.length <= maxScreenshot)) return png;
   }
   throw new Error("This picture is too large. Select a smaller layer.");
 }

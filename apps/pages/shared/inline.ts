@@ -266,7 +266,10 @@ const escaped = (text: string) => text.replace(/[\\*~`[\]]|<(?=\/?u>|\/?(?:color
 
 /** Runs as a block's inline Markdown. Bold and italic end at a word, so the space at either end of one is outside it. */
 export function toMarkdown(runs: Run[]): string {
-  const letters = tidy(runs).flatMap((run) => [...run.text].map((ch) => ({ ch, marks: run.marks, href: run.href, color: run.color, bg: run.bg })));
+  const whole = tidy(runs);
+  // Most rows are plain words, and all rows of a page are read at every key: they needn't go letter by letter.
+  if (whole.length === 1 && !whole[0]!.marks && !whole[0]!.href && !whole[0]!.color && !whole[0]!.bg) return escaped(whole[0]!.text);
+  const letters = whole.flatMap((run) => [...run.text].map((ch) => ({ ch, marks: run.marks, href: run.href, color: run.color, bg: run.bg })));
   for (const bit of [BIT.bold, BIT.italic]) {
     for (let i = 0; i < letters.length; ) {
       if (!(letters[i]!.marks & bit) || letters[i]!.marks & BIT.code) {

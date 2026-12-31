@@ -29,6 +29,8 @@ import { carried, KEPT, PLAIN, type Look, type Mark, type Note, type Size, type 
 import { idOf, idsOf, lookOf, markOf, placeOf, reject, sizeOf, strokeOf, wordsOf } from "./check";
 import { MOST, type Edits } from "./edits";
 import { imagesMcpTools, MCP_INSTRUCTIONS } from "./mcp";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 /** The original, and how large it is in pixels. */
 export type Picture = Original & Size;
@@ -82,6 +84,7 @@ interface ImagesFile {
   edits: Edits;
   /** The file's events (@alto-os/sdk/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
+  atomic: Atomic;
 }
 
 const CHANGED = { type: "object", properties: { what: { type: "string", enum: ["picture", "edit", "touches", "marks"], description: "picture: another one is here. edit: its crop, size, colors or background. touches: fill, erase or restore. marks: what is drawn on it." } }, required: ["what"] } as const;
@@ -104,7 +107,7 @@ const ImagesHost = resource((file: ImagesFile) => {
       drawn: (here && edits.drawn()?.rev) || "",
     };
   };
-  const [state] = useStatewireState<State>(() => ({ ...kept(), here: [] }));
+  const [state, ctl] = useStatewireState<State>(() => ({ ...kept(), here: [] }));
   const [here] = useState(() => new Here((now) => void (state.here = now)));
   const changed = useMcpEvent({ description: "The picture changed, or what is on it, from the page or an agent.", payload: CHANGED });
   const commented = useMcpEvent({ description: "A comment on the picture, an answer to one, or new words in either (the same note again), from the page or an agent.", payload: COMMENTED });
@@ -132,7 +135,7 @@ const ImagesHost = resource((file: ImagesFile) => {
   /** Lets go of what was done to pictures the file no longer has. Which it has, the store says, at this moment: one kept while something else was waited for is among them. */
   const prune = () => edits.prune([store.shown(), ...store.kept()].flatMap((one) => (one ? one.id : [])));
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     async begin(id: string, name: string, type: string, size: number) {
       mayWrite(this, "put a picture here");
       if (typeof type !== "string" || !KEPT.includes(type)) reject("This isn't a picture Images can keep.", "not-a-picture");
@@ -285,7 +288,7 @@ const ImagesHost = resource((file: ImagesFile) => {
       state.drawn = as;
       return { done: true as const };
     },
-  });
+  }, () => void kept()));
 
   const asNow = () => (state.picture ? drawnAs(state.picture.id, state.look, state.strokes, state.marks) : "");
   const now = () => {

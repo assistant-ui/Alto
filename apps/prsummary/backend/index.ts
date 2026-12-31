@@ -9,7 +9,7 @@ import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { tool } from "statewire/mcp";
 import { mcpTools } from "../../shared/mcp.ts";
 import { parsePrRef } from "../vendor/src/github.ts";
-import { MAX, newer, sameRef, type Saved } from "../shared/saved.ts";
+import { MAX, newer, sameRef, without, type Saved } from "../shared/saved.ts";
 
 const ORDER = "order";
 const TOKEN = "token";
@@ -61,19 +61,23 @@ export class Summaries extends DurableObject<Env> {
     const list = this.list();
     if (list.some(newer(entry, replacing))) return list;
     const next = [entry, ...list.filter((p) => !sameRef(p.ref, entry.ref) && p.key !== entry.key)].slice(0, MAX);
-    for (const p of list) if (!next.some((n) => n.key === p.key)) this.ctx.storage.kv.delete(at(p.key));
-    this.ctx.storage.kv.put(at(entry.key), entry);
-    this.ctx.storage.kv.put(ORDER, next.map((p) => p.key));
+    // Refused for room, it takes no other summary with it.
+    this.ctx.storage.transactionSync(() => {
+      for (const p of list) if (!next.some((n) => n.key === p.key)) this.ctx.storage.kv.delete(at(p.key));
+      this.ctx.storage.kv.put(at(entry.key), entry);
+      this.ctx.storage.kv.put(ORDER, next.map((p) => p.key));
+    });
     return next;
   }
 
-  /** Removes one summary. Answers the list as kept. */
-  remove(key: unknown): Saved[] {
+  /** Removes one summary, unless it was written again since the one `at`. Answers the list as kept. */
+  remove(key: unknown, written?: number): Saved[] {
     this.#writer();
     if (typeof key !== "string") throw new Error("Name the summary by its key.");
+    const next = without(this.list(), key, written);
     this.ctx.storage.kv.delete(at(key));
-    this.ctx.storage.kv.put(ORDER, this.#order().filter((k) => k !== key));
-    return this.list();
+    this.ctx.storage.kv.put(ORDER, next.map((p) => p.key));
+    return next;
   }
 
   /** The file's name. */

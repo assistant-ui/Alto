@@ -1,4 +1,4 @@
-// Document controller: module-level draft state, debounced save/retry loop, conflict handling,
+// Document controller: module-level draft state, debounced save/retry loop,
 // cross-tab sync, import placement, and host/link lifecycle for Markdown.
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { copyText } from "alto-ui";
@@ -6,10 +6,11 @@ import { errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { heardWaiting, typedWaiting, type Waiting } from "alto-ui/lay";
 import { onPageAway, onSaveKey, onSignedIn, settled } from "alto-ui/on-page-away";
+import { BOX, ownUndo } from "alto-ui/own-undo";
 import { kept } from "alto-ui/rebase";
 import { currentFile } from "../../shared/open-file";
 import { titleOf } from "../shared/title";
-import { createHostDoc, HELD, lineEnds } from "./host-doc";
+import { createHostDoc, lineEnds } from "./host-doc";
 import { createLinkedDoc } from "./linked-doc";
 import { channel, loadDoc, saveDoc } from "./store";
 
@@ -34,7 +35,7 @@ let retryTimer: ReturnType<typeof setTimeout> | undefined;
 const waits = () => !!(saveTimer || retryTimer);
 const retryIn = (ms: number) => void (retryTimer ??= setTimeout(() => void flush(), ms));
 /** Whether anything here isn't yet where the document is kept: the page then never says that it's saved, nor lets Alto restart it. */
-const unsent = () => (linked.live ? linked.unsent() : waits() || !!writes.size || unstored || host.held);
+const unsent = () => (linked.live ? linked.unsent() : waits() || !!writes.size || unstored);
 let statusTimer: ReturnType<typeof setTimeout> | undefined;
 let lastTitle: string | undefined;
 /** Writes on their way (flush). */
@@ -57,23 +58,19 @@ let ready: Promise<void> = Promise.resolve();
 
 /** True when Alto didn't say which file this is: the page opens none (and writes none) until it asks again. */
 let failed = false;
-/**
- * The text box's generation. A text box holds its own undo steps, which someone else's text would leave stale (Undo then
- * Redo replayed them over it), so their text comes in a fresh one: `carry`, where the last one was.
- */
-let box = 0;
-let carry: { range: [number, number]; scroll: number; focused: boolean } | undefined;
+/** Undo in the text box is the page's (alto-ui/own-undo): it takes back this person's words alone, and none that are stale. */
+let undo: ReturnType<typeof ownUndo<HTMLTextAreaElement>> | undefined;
 /** What the text box was last known to hold: `text` may be newer, an import say. */
 let boxed = "";
-/** While an input method composes in the text box, and until its last input is heard (setComposing): a fresh one would end the composition. */
+/** While an input method composes in the text box, and until its last input is heard (setComposing): another text in it would end the composition. */
 let composing = false;
 let composed: ReturnType<typeof setTimeout> | undefined;
 let behind: Waiting | undefined;
 /** What the page shows. A new object on every change, which redraws it. */
-let view = { text, editing, started, message, failed, box, worker: undefined as LiveWorker | undefined, linked: false, refusal, retrying, unread };
+let view = { text, editing, started, message, failed, worker: undefined as LiveWorker | undefined, linked: false, refusal, retrying, unread };
 const redraws = new Set<() => void>();
 function redraw() {
-  view = { text, editing, started, message, failed, box, worker: host.worker, linked: !!linked.live, refusal, retrying, unread };
+  view = { text, editing, started, message, failed, worker: host.worker, linked: !!linked.live, refusal, retrying, unread };
   for (const r of redraws) r();
 }
 
@@ -93,11 +90,8 @@ function nameFile() {
   }
 }
 
-/**
- * Puts the document's text in the text box, the selection kept on the text it was on. `fresh`: in a new text box (the
- * next redraw makes it), without the old one's undo steps.
- */
-function showInEditor(el: HTMLTextAreaElement, fresh = false) {
+/** Puts the document's text in the text box, the selection kept on the text it was on. */
+function showInEditor(el: HTMLTextAreaElement) {
   const waited = behind;
   behind = undefined;
   const was = (boxed = el.value);
@@ -105,17 +99,14 @@ function showInEditor(el: HTMLTextAreaElement, fresh = false) {
   const { selectionStart, selectionEnd } = el;
   const range: [number, number] | undefined =
     waited && selectionStart === selectionEnd ? [waited.move(selectionStart), waited.move(selectionStart)] : kept(was, text, selectionStart, selectionEnd);
-  const focused = document.activeElement === el;
-  if (fresh) {
-    box++;
-    // The selected text changed under it: typing goes nowhere until the person picks again.
-    carry = { range: range ?? [selectionStart, selectionStart], scroll: el.scrollTop, focused: focused && !!range };
-  } else {
-    el.value = text;
-    boxed = el.value;
-    el.setSelectionRange(...(range ?? [selectionStart, selectionStart]));
-    if (!range && focused) el.blur();
-  }
+  const { scrollTop } = el;
+  el.value = text;
+  boxed = el.value;
+  undo?.heard();
+  el.setSelectionRange(...(range ?? [selectionStart, selectionStart]));
+  el.scrollTop = scrollTop;
+  // The selected text changed under it: typing goes nowhere until the person picks again.
+  if (!range && document.activeElement === el) el.blur();
   if (!range) say("Someone else changed the text you had selected. Select it again.", 6000);
 }
 
@@ -128,7 +119,7 @@ function applyText(next: string, base = text, theirs = next) {
     if (composing) {
       behind = heardWaiting(behind, box, was, next, base, theirs);
       text = behind.text;
-    } else showInEditor(editor, true);
+    } else showInEditor(editor);
   }
   nameFile();
   redraw();
@@ -179,12 +170,6 @@ const linked = createLinkedDoc(
 /** Saves what is waiting to be saved; `now`: saves the text whether or not a save waits. True once the text is saved. */
 async function flush(now = false): Promise<boolean> {
   hearLast();
-  if (host.held) {
-    clearTimeout(saveTimer);
-    clearTimeout(retryTimer);
-    saveTimer = retryTimer = undefined;
-    return say(HELD, 0), false;
-  }
   if (!waits() && !now) return true;
   clearTimeout(saveTimer);
   clearTimeout(retryTimer);
@@ -322,11 +307,10 @@ export function toggleEditing() {
 }
 
 function needsSave(): boolean {
-  return host.held || waits() || (!!linked.live && unsent()) || host.hasUnsaved();
+  return waits() || (!!linked.live && unsent()) || host.hasUnsaved();
 }
 
 function forceSave(): Promise<boolean> {
-  host.keepMine();
   return flush(true);
 }
 
@@ -407,7 +391,7 @@ export function setComposing(on: boolean) {
     hearLast();
     composing = false;
     if (!behind || !editor) return;
-    showInEditor(editor, true);
+    showInEditor(editor);
     redraw();
   });
 }
@@ -421,10 +405,6 @@ export const editorRef = (el: HTMLTextAreaElement | null) => {
   behind = undefined;
   if (!el) return;
   boxed = el.value;
-  const was = carry;
-  carry = undefined;
-  if (!was) return el.focus();
-  el.setSelectionRange(...was.range);
-  el.scrollTop = was.scroll;
-  if (was.focused) el.focus({ preventScroll: true });
+  undo = ownUndo(el, BOX);
+  el.focus();
 };

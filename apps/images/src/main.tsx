@@ -14,13 +14,13 @@ import { IconButton, kept, ShimmerText, Skeleton, SkeletonReveal, Toasts, Waitin
 import { useCanWrite } from "alto-ui/live";
 import { PART } from "alto-ui/original";
 import { templateOnCard } from "alto-ui/templates";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { StatewireSendError, useStatewire } from "statewire";
 import { openAppFile } from "../../shared/open-file";
 import type { Commands, State } from "../backend/src/host";
 import { drawnAs } from "../shared/agent";
-import { at, measure, PLAIN, scaleOf, type Look, type Mark, type MarkEdit, type Stroke, type Thread } from "../shared/picture";
+import { at, carried, measure, PLAIN, scaleOf, type Look, type Mark, type MarkEdit, type Size, type Stroke, type Thread } from "../shared/picture";
 import { Arriving, Empty, useArrive } from "./arrive";
 import { PictureAssistant } from "./assistant";
 import { ImageBar } from "./bar";
@@ -93,6 +93,14 @@ function Images({ worker }: { worker: LiveWorker }) {
   const stage = useStage(picture ? size : undefined, tool === "make");
   const { frame, zoom, room } = stage;
   const unit = unitOf(size, matrix);
+  // Words being written when another picture is put here go on that one, in the same place: a new text, as the one they were stays with its picture.
+  const last = useRef<{ id: string; look: Look; full: Size }>(undefined);
+  useLayoutEffect(() => {
+    if (!picture) return;
+    const was = last.current;
+    last.current = { id: picture.id, look, full: { w: picture.w, h: picture.h } };
+    if (was && was.id !== picture.id) tools.setWriting((one) => one && { ...carried(was.look, was.full, last.current!.full).mark(one), id: crypto.randomUUID() });
+  });
   const clear = (!!look.cut || strokes.some(({ kind }) => kind === "erase")) && !look.behind;
 
   // What is kept, each a step to go back
@@ -191,9 +199,11 @@ function Images({ worker }: { worker: LiveWorker }) {
       onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false)}
       onDrop={(e) => {
         if (!e.dataTransfer.types.includes("Files")) return;
+        // The prompt box of an empty file took it already.
+        const taken = e.defaultPrevented;
         e.preventDefault();
         setOver(false);
-        take(e.dataTransfer.files);
+        if (!taken) take(e.dataTransfer.files);
       }}
     >
       {!state && connection.degraded ? (
@@ -224,7 +234,6 @@ function Images({ worker }: { worker: LiveWorker }) {
             {shown && frame && (
               <>
                 <Marks marks={drawn} live={live && drawn === marks ? live : undefined} brush={[...waits.map((one) => ({ ...one, waits: true })), ...(stroke ? [stroke] : [])]} matrix={matrix} size={size} scale={frame.scale} picks={tool === "markup" && (pen.hand === "select" || pen.hand === "text")} picked={picked} hidden={writing?.id} />
-                {writing && <Writing key={writing.id} mark={writing} matrix={matrix} scale={frame.scale} onDone={(text) => wrote(writing, text)} />}
                 {part && <Part place={part} matrix={matrix} size={size} drawn />}
                 {place && <Part place={place} matrix={matrix} size={size} drawn />}
                 <Pins
@@ -249,6 +258,8 @@ function Images({ worker }: { worker: LiveWorker }) {
                 />
               </>
             )}
+            {/* Out of what waits for a picture to open: another one may be put here meanwhile, and the words stay in hand. */}
+            {writing && frame && <Writing mark={writing} matrix={matrix} scale={frame.scale} onDone={(text) => wrote(writing, text)} />}
           </Stage>
           {making?.change && (
             <div className="pill is-words changing" role="status">

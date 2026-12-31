@@ -32,6 +32,7 @@ export function frameVisibility(paints: boolean, show: () => void, hide: () => v
   // for its answer; after the last answer the page has BLANK_AFTER_ANSWER_MS to show something.
   let blank: BlankError | undefined;
   let blankTimer: ReturnType<typeof setTimeout> | undefined;
+  let startTimer: ReturnType<typeof setTimeout> | undefined;
   let asked = new Set<string>();
   let answeredAt = -Infinity;
   const tellBlank = () => {
@@ -52,7 +53,7 @@ export function frameVisibility(paints: boolean, show: () => void, hide: () => v
     onBlank?.(null);
   };
   let timer = setTimeout(reveal, REVEAL_TIMEOUT_MS);
-  // With `paints`, the app's page shows once it has painted after DOMContentLoaded (alto:painted) and every
+  // With `paints`, the app's page shows once it says that it has painted (alto:painted, inject.ts) and every
   // hold it took (alto.delayShow()) is released, without waiting on slow subresources at window.load. A page with no
   // paint to report shows PAINT_WAIT_MS after its load; holds last HOLD_MAX_MS from it. A frame out of sight (an
   // inactive tab) doesn't paint, and shows by those waits.
@@ -81,6 +82,8 @@ export function frameVisibility(paints: boolean, show: () => void, hide: () => v
     if (disposed) return;
     checking = revealWhenChecked = false;
     appLoaded = painted = held = false;
+    clearTimeout(startTimer);
+    startTimer = undefined;
     holds.clear();
     asked = new Set();
     answeredAt = -Infinity;
@@ -120,6 +123,15 @@ export function frameVisibility(paints: boolean, show: () => void, hide: () => v
     },
     loaded: onAppLoad,
     documentLoaded,
+    /** Give the page time to draw its own answer. A picture goes back to its slot's usual fallback. */
+    startRefused(picture: boolean, fail: () => void) {
+      if (disposed || (!picture && painted)) return;
+      startTimer ??= setTimeout(() => {
+        if (!picture && painted) return;
+        this.dispose();
+        fail();
+      }, picture ? 0 : BLANK_AFTER_ANSWER_MS);
+    },
     painted(drawn?: (on: boolean) => void) {
       if (disposed) return;
       painted = true;
@@ -158,6 +170,7 @@ export function frameVisibility(paints: boolean, show: () => void, hide: () => v
       clearTimeout(timer);
       clearTimeout(wait);
       clearTimeout(blankTimer);
+      clearTimeout(startTimer);
     },
   };
 }

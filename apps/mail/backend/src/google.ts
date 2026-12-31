@@ -135,16 +135,11 @@ export class GoogleSource implements MailSource {
     return { messages: messages.map((m) => summaryOf(m, account)), ...(r.nextPageToken && { after: r.nextPageToken }) };
   }
 
-  async message(id: string): Promise<MailMessage> {
+  async message(id: string): Promise<Omit<MailMessage, "thread">> {
     const own = id.startsWith("gmail:") ? id.slice(6) : "";
     if (!GMAIL_ID.test(own)) throw new MailError("invalid", "That isn't a Gmail message id.");
     const account = await this.#account();
     const m = (await this.google.get(`/messages/${own}?format=full`)) as unknown as GmailMessage;
-    let thread: MailSummary[] = [];
-    if (m.threadId && GMAIL_ID.test(m.threadId)) {
-      const t = (await this.google.get(`/threads/${m.threadId}?format=metadata&${META}`).catch(() => ({}))) as { messages?: GmailMessage[] };
-      thread = (t.messages ?? []).map((x) => summaryOf(x, account));
-    }
     const cc = header(m.payload, "Cc");
     const replyTo = header(m.payload, "Reply-To");
     return {
@@ -152,8 +147,13 @@ export class GoogleSource implements MailSource {
       ...(cc && { cc }),
       ...(replyTo && { replyTo }),
       ...bodyOf(m.payload),
-      thread,
       url: `https://mail.google.com/mail/u/${encodeURIComponent(account)}/#all/${own}`,
     };
+  }
+
+  async thread(id: string): Promise<MailSummary[]> {
+    if (!GMAIL_ID.test(id)) return [];
+    const [account, t] = await Promise.all([this.#account(), this.google.get(`/threads/${id}?format=metadata&${META}`) as Promise<{ messages?: GmailMessage[] }>]);
+    return (t.messages ?? []).map((x) => summaryOf(x, account));
   }
 }

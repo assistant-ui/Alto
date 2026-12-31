@@ -245,19 +245,21 @@ export function useBrowseActions({
       const gone = async () => {
         // Alto asks once for them all; folders after what may be in them, as for one that isn't empty then Alto asks again.
         let still: unknown[] = [];
+        // What became of those that didn't go, then of the folders, in Alto's words: they say what is known of each.
+        const whys: string[] = [];
         if (keys.length)
           await alto.files.openInApp(`drop:${JSON.stringify(keys)}`).catch((e: unknown) => {
             // Some couldn't be: the others went all the same, and the folders are still to go.
             const left = e instanceof CloudError ? e.details.still : undefined;
             if (!Array.isArray(left)) throw e;
             still = left;
+            whys.push(errorText(e));
           });
         went(keys.filter((key) => !still.includes(key)));
         dropTabs((t) => entries.some((e) => e.kind === "app" && e.app.did === t.file.app.did));
         if (!still.length) return each(folders, (d) => d.name, (d) => alto.files.folders.delete(d.host, d.id));
-        const stay = entries.flatMap((e) => (e.kind === "file" && still.includes(e.file.key) ? [e.name] : []));
-        for (const d of folders) await alto.files.folders.delete(d.host, d.id).catch(() => stay.push(d.name));
-        throw new Error(`Still there: ${named(stay)}.`);
+        for (const d of folders) await alto.files.folders.delete(d.host, d.id).catch((e: unknown) => whys.push(cancelled(e) ? `${d.name} stays.` : `${d.name}: ${errorText(e)}`));
+        throw new Error(whys.join(" "));
       };
       void run(gone, failing);
     },

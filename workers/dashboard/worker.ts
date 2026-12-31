@@ -26,7 +26,6 @@ import { EXPLORE } from "./members-only";
 import { movedDoc } from "./explore/pages";
 import { ALTO_VIDEO } from "./src/name";
 import { miniAt } from "./src/mini/apps";
-import { parseMintPath } from "../cloud/apps/publishing/mint-core";
 import { leaving } from "../cloud/platform/bodies";
 import { withoutCookies } from "../cloud/identity/auth/cookies";
 import { parseGitAddress } from "../../packages/protocol/src/address";
@@ -43,7 +42,7 @@ import { beforeSignIn, discordAuthRoute, discordGateOn, signInFirst, SIGN_IN_TAK
 import { dropsToken } from "./worker/sign-in/renewal";
 import { DISCORD_INVITE } from "../cloud/integrations/discord";
 import type { Env, Ctx } from "./worker/env";
-import { isFilesPath, isSecretsPath, isHookPath, isAgentbasePath, isStoreUploadPath, hook, mintFile, agentbase, cli, address, sessionMcp, files, secrets } from "./worker/programs";
+import { isFilesPath, isSecretsPath, isHookPath, isAgentbasePath, isStoreUploadPath, hook, fromMint, agentbase, cli, address, sessionMcp, files, secrets } from "./worker/programs";
 import { ALTO_ORIGIN, ALTO_ORIGINS, movedTo, APPS_SRC, sandboxesOf } from "./worker/origins";
 import { signInReady, issuerOf, sessionOf, names, authRoute, hasTokenCookie } from "./worker/sign-in/session";
 import { isWrite, isPageLoad, CLOUD_MADE } from "./worker/request";
@@ -239,9 +238,9 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     res = signInReady(env)
       ? await storeFile(request, env, ctx)
       : Response.json({ error: "sign-in-not-configured" }, { status: 501 });
-  } else if (parseMintPath(pathname)) {
+  } else if (fromMint(request)) {
     // Before files' addresses: "mint" is a reserved handle, so no file is at these paths.
-    res = await mintFile(request, env);
+    res = fromMint(request)!;
   } else if (sessionOfPath(pathname) && !isPageLoad(request)) {
     // An agent session's MCP server: as a file's address, for programs with a token.
     res = appAnswer(await sessionMcp(request, env));

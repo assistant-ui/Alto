@@ -421,8 +421,9 @@ export function ConfirmDialog({
 }
 
 /** Open by URL, in Home's Add menu. */
-export function AddAppSheet({ onClose, onSubmit }: { onClose: () => void; onSubmit: (value: string) => Promise<void> }) {
+export function AddAppSheet({ onClose, onSubmit }: { onClose: () => void; onSubmit: (value: string, closed: AbortSignal) => Promise<void> }) {
   const copy = OPEN_BY_URL;
+  const [closed] = useState(() => new AbortController());
   const dialog = useRef<HTMLDialogElement>(null);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -445,7 +446,10 @@ export function AddAppSheet({ onClose, onSubmit }: { onClose: () => void; onSubm
       ref={dialog}
       className={sheetLook}
       dismissOnBackdrop
-      onClose={onClose}
+      onClose={() => {
+        closed.abort();
+        onClose();
+      }}
       heading={copy.heading}
       description={<p>{copy.description}</p>}
     >
@@ -455,7 +459,7 @@ export function AddAppSheet({ onClose, onSubmit }: { onClose: () => void; onSubm
           if (busy || !value.trim()) return;
           setBusy(true);
           setError(null);
-          onSubmit(value.trim()).then(
+          onSubmit(value.trim(), closed.signal).then(
             () => dialog.current?.close(),
             (err: unknown) => fail(err instanceof Error ? err.message : String(err)),
           );

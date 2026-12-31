@@ -625,7 +625,7 @@ export class AppStore extends DurableObject<Env> {
   async setSecrets(body: unknown, did: string): Promise<{ rev: number; names: string[]; removed?: string[] } | { error: string; message: string; status: number }> {
     let values: Record<string, string>, iat: number;
     try {
-      ({ secrets: values, iat } = await verifySecrets(body, did, { fetcher: didFetcher(this.env, this.ctx.exports) }));
+      ({ secrets: values, iat } = await verifySecrets(body, did, { fetcher: didFetcher(this.ctx.exports) }));
     } catch (e) {
       if (!(e instanceof SecretsError)) throw e;
       return { error: "bad-secrets", message: e.message, status: e.status };

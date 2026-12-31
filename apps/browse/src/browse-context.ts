@@ -69,6 +69,8 @@ export interface Browse {
   place: Place;
   /** What is typed in Search. While there is any, `entries` are the apps, folders and files it finds, on every host. */
   query: string;
+  /** The same with the spaces around it, as its field has it: one just typed has a word still to come after it. */
+  typed: string;
   /** What is shown: what the filter lets through, in order. */
   entries: Entry[];
   /** Where the found ones are that share a name with another, by id (namesakes). */

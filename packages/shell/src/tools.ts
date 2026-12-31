@@ -10,22 +10,7 @@
 // Whatever an app sends is untrusted. It reaches a tool's code only as `inputSchema` let it through, and what that code
 // answers reaches the app only as `outputSchema` let it through. A tool runs in the site's page, as the person there.
 
-/** What zod, Valibot, ArkType and others share: https://standardschema.dev. */
-interface Schema<In = any, Out = any> {
-  readonly "~standard": {
-    readonly version: 1;
-    readonly vendor: string;
-    validate(value: unknown): Checked<Out> | Promise<Checked<Out>>;
-    readonly types?: { readonly input: In; readonly output: Out } | undefined;
-  };
-}
-type Checked<Out> = { readonly value: Out; readonly issues?: undefined } | { readonly issues: readonly Issue[] };
-interface Issue {
-  readonly message: string;
-  readonly path?: readonly (PropertyKey | { readonly key: PropertyKey })[] | undefined;
-}
-type Before<S> = S extends Schema<infer In> ? In : void;
-type After<S> = S extends Schema<any, infer Out> ? Out : undefined;
+import type { After, Before, Checked, Issue, Schema } from "../../protocol/src/standard-schema.ts";
 
 interface ToolContext {
   /**
@@ -109,6 +94,7 @@ export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | und
   const onPress = () => (ownPress = performance.now());
   const presses = TELLS_PRESS ? [] : ["pointerdown", "pointerup", "keydown"];
   for (const type of presses) window.addEventListener(type, onPress, true);
+  const pressed = (event: MessageEvent) => pressedIn(iframe, event, ownPress);
 
   const find = (name: unknown) => {
     const tools = offered();
@@ -118,7 +104,7 @@ export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | und
   const run = async (data: Record<string, unknown>, event: MessageEvent, { shown, gone }: typeof page) => {
     const tool = find(data.tool);
     if (!tool) throw notOffered();
-    if (tool.needsPress && !pressedIn(iframe, event, ownPress)) throw new ToolError("needs-user-gesture", "This needs your press in the app first.");
+    if (tool.needsPress && !pressed(event)) throw new ToolError("needs-user-gesture", "This needs your press in the app first.");
     if (running >= MAX_RUNNING) throw new ToolError("rate-limited", "The app asks this site for too much at once.");
     running++;
     try {
@@ -136,6 +122,7 @@ export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | und
   };
 
   return {
+    pressed,
     /** One message of the app's. */
     async hear(data: Record<string, unknown>, event: MessageEvent, reply: (body: Record<string, unknown>) => void): Promise<void> {
       if (data.op === "list") {

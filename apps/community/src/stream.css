@@ -7,6 +7,7 @@
   height: 100%;
   min-height: 0;
   background: var(--ground);
+  overflow-wrap: anywhere;
 }
 .stream-scroll {
   flex: 1;
@@ -56,7 +57,6 @@
 }
 :is(.panels-side, .panels-sheet) .channel-start {
   padding: 4px 0 0;
-  overflow-wrap: anywhere;
 }
 
 .messages {
@@ -137,7 +137,6 @@
 .message-text {
   color: var(--ink);
   font: 400 14px/20px var(--font);
-  overflow-wrap: anywhere;
   user-select: text;
 }
 .message-text .edited {
@@ -244,9 +243,10 @@
 }
 .quote > b {
   flex: none;
+  max-width: 60%;
   font-weight: 500;
 }
-.quote > span:last-child {
+.quote > :is(b, span:last-child) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -323,6 +323,7 @@
   line-height: 16px;
 }
 .system-line > time {
+  flex: none;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
@@ -471,6 +472,7 @@
   gap: 2px;
   padding: 6px 8px;
   border-radius: 10px;
+  overflow-wrap: anywhere;
   text-align: start;
 }
 .pinned > button:is(:hover, :focus-visible) {
@@ -479,7 +481,6 @@
 .pinned > button > span:last-child {
   display: -webkit-box;
   overflow: hidden;
-  overflow-wrap: anywhere;
   color: var(--ink-2);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;

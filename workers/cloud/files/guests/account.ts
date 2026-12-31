@@ -26,6 +26,9 @@ export interface GuestAccount {
   no?: number;
   /** Until when its time awake is paid for (epoch ms). */
   paid?: number;
+  /** The build its code was last loaded under, the runtime's text in it (app-runner.ts #facetWith), and how many it had today: each is one more started Dynamic Worker (GUEST_COST.start). */
+  build?: string;
+  builds?: number;
   /** The facet that is counted, and what it had counted when last heard. None: the runner ended the last one itself. */
   facet?: GuestFacet;
 }
@@ -64,7 +67,7 @@ export function guestBudget(a: GuestAccount) {
   const need = guestNeed(a);
   const least = Math.max(0, need - a.left) + GUEST_COST.batch;
   const mine = GUEST_COST.draft - a.spent - Math.max(0, a.left);
-  return { need, hold: need + GUEST_COST.hold, least, mine, over: mine < least };
+  return { need, hold: need + GUEST_COST.hold, least, mine, over: mine < least || (a.builds ?? 0) > GUEST_COST.starts };
 }
 
 export function guestRequest(a: GuestAccount, start: number, extra: number) {
@@ -122,7 +125,8 @@ export function guestUnsaidCpu(was: GuestFacet | undefined, ended?: GuestEnded):
 
 /**
  * `version`: the cloud's now. What is known comes first: a facet that ended itself did it for a command that needed more,
- * whatever restarted since. A deploy ends every draft's facet, which is nobody's doing, however many a day has: free.
+ * whatever restarted since. A deploy ends every draft's facet, which is nobody's doing, however many a day has: free, but
+ * for the Dynamic Worker it starts where the runtime's text is another (GuestAccount.build).
  */
 export function guestExit(a: GuestAccount, was: GuestFacet | undefined, overran: number | undefined, version: string | undefined): Exit | undefined {
   if (overran !== undefined) return { kind: "large", rows: Math.max(0, overran - (was?.billed ?? 0)) };

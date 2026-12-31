@@ -17,7 +17,7 @@ export interface Upload {
   hash: string;
 }
 
-const LISTED = [...catalog.apps, ...UNLISTED].filter((a) => !/^[a-z]+:/i.test(a.feed));
+const LISTED = [...catalog.apps, ...UNLISTED];
 
 /**
  * An app this dashboard is the DID host of, by its folder: did:web:appos.assistant-ui.workers.dev:apps:<name>, whose
@@ -112,15 +112,14 @@ export function uploadsFeed(uploads: Upload[], did: string) {
 /** The catalog as this person gets it: the apps offered to the team alone are in the team's only. */
 export const catalogFor = (team: boolean) => ({ apps: team ? catalog.apps : catalog.apps.filter((a) => !isTeamOnly(a.id)) });
 
-/** Only the member-gated catalog may advertise these URLs. External feeds still resolve on Open. */
+/** Only the member-gated catalog may advertise these URLs. */
 export async function storeCatalog(team: boolean, read: (dids: string[]) => Promise<Record<string, Upload>>) {
   const { apps } = catalogFor(team);
-  const dids = apps.filter((a) => !/^[a-z]+:/i.test(a.feed)).map((a) => a.id);
-  const heads = await read(dids);
+  const heads = await read(apps.map((a) => a.id));
   return {
     apps: apps.map((app) => {
       const head = heads[app.id];
-      return head && dids.includes(app.id) ? { ...app, latest: { ...head, src: bundleUrl(app.id, head.hash) } } : app;
+      return head ? { ...app, latest: { ...head, src: bundleUrl(app.id, head.hash) } } : app;
     }),
   };
 }

@@ -3,7 +3,7 @@ import { tool, type StatewireMcp } from "statewire/mcp";
 import { markOf, mayGo, notDone } from "alto-ui/as-seen";
 import type { McpCommands } from "../../../shared/mcp";
 import { endsOf, middle, turn, type Pt } from "../../shared/geometry";
-import { COLORS, fieldsOf, FILLS, itemOf, KINDS, settle, SHAPES, type Item, type Kind, type Patch, type Settings, type State } from "../../shared/board";
+import { COLORS, DEFAULTS, fieldsOf, FILLS, itemOf, KINDS, settle, SHAPES, type Item, type Kind, type Patch, type Settings, type State } from "../../shared/board";
 import type { Commands } from "./host";
 
 /**
@@ -29,6 +29,8 @@ export const ITEM = {
   description: "An item of the board, as board items are described in this server's instructions.",
   properties: { id: { type: "string" }, kind: { type: "string", enum: KINDS } },
   required: ["kind"],
+  // known() refuses another name, in words of its kind.
+  additionalProperties: true,
 } as const;
 
 const HELP = `Every item has id, kind, x and y (its top left corner in board pixels, y growing down), w and h (its size), rot (degrees clockwise about its middle), z (its place in the pile, higher is nearer), and maybe group (items sharing one move together) and lock (true keeps it as it is). By kind:
@@ -86,7 +88,7 @@ export function canvasMcpTools({
     }),
     add: tool({
       description: "Puts items on the board. Each needs its kind; the rest is filled in when left out: an id, a place at the board's middle, a usual size and look, and the top of the pile. To join two items, add a line with from and to as their ids. Answers the ids added or already there as sent, in order, and revs by id for their words, which change and remove ask for. If a different item, there or among yours, has an id you sent, yours and any lines you sent with that id as from or to are left out. kept lists all the ids left out. Read the existing item with get before adding yours under a new id.",
-      parameters: { type: "object", properties: { items: { type: "array", items: ITEM } }, required: ["items"] },
+      parameters: { type: "object", properties: { items: { type: "array", items: ITEM } }, required: ["items"], additionalProperties: false },
       execute: async ({ items }, { caller }) => {
         const named = sent(caller, "add to it", items, "the items").map((item) => ({ ...(item as object), id: (item as { id?: string } | null)?.id ?? crypto.randomUUID() })) as Item[];
         const first = new Map(state.items.map((i) => [i.id, i]));
@@ -115,7 +117,7 @@ export function canvasMcpTools({
     }),
     change: tool({
       description: "Changes items: { changes: [{ id, x, y }, { id, rev, text }] }, each change an item's id and the fields to change, as list shows them. One with text needs rev, the one list, get, add or change answered for the item: where somebody has changed its words since, the whole call is refused, with what they say now. null takes group, lock, from or to away. A change for an item that is gone does nothing. Answers the ids changed, and the new revs of those rewritten, by id.",
-      parameters: { type: "object", properties: { changes: { type: "array", items: { type: "object", description: "The item's id, and the fields to change: any that list shows of it.", properties: { id: { type: "string" }, x: { type: "number" }, y: { type: "number" }, text: { type: "string", description: "Its new words. Send rev with them." }, rev: { type: "string", description: "The item's, as you read it." } }, required: ["id"] } } }, required: ["changes"] },
+      parameters: { type: "object", properties: { changes: { type: "array", items: { type: "object", description: "The item's id, and the fields to change: any that list shows of it.", properties: { id: { type: "string" }, x: { type: "number" }, y: { type: "number" }, text: { type: "string", description: "Its new words. Send rev with them." }, rev: { type: "string", description: "The item's, as you read it." } }, required: ["id"], additionalProperties: true } } }, required: ["changes"], additionalProperties: false },
       annotations: { idempotentHint: true },
       execute: async ({ changes }, { caller }) => {
         const all = sent<Patch & { rev?: unknown }>(caller, "change it", changes, "the changes");
@@ -132,7 +134,7 @@ export function canvasMcpTools({
     }),
     remove: tool({
       description: "Takes items off the board, by their ids. They are gone for everyone on it. revs: for each item with words, by its id, the rev list, get, add or change answered for it. Where somebody has changed the words of one since, the whole call is refused, with what it says now.",
-      parameters: { type: "object", properties: { ids: { type: "array", items: { type: "string" } }, revs: { type: "object" } }, required: ["ids"] },
+      parameters: { type: "object", properties: { ids: { type: "array", items: { type: "string" } }, revs: { type: "object", additionalProperties: { type: "string" } } }, required: ["ids"], additionalProperties: false },
       annotations: { destructiveHint: true, idempotentHint: true },
       execute: async ({ ids: list, revs }, { caller }) => {
         const ids = sent<string>(caller, "remove from it", list, "the ids");
@@ -147,7 +149,7 @@ export function canvasMcpTools({
     }),
     settings: tool({
       description: "The board's settings, after changing those sent: bg (plain, dots, grid, lines), grid (its step), snap, guides, and what new items start as (penColor, penSize, markerColor, markerSize, fill, stroke, strokeSize, noteFill, textSize, font, lineColor, lineRoute, lineEnd). With none sent it only reads them.",
-      parameters: { type: "object", properties: {} },
+      parameters: { type: "object", properties: Object.fromEntries(Object.keys(DEFAULTS).map((name) => [name, {}])), additionalProperties: false },
       annotations: { idempotentHint: true },
       execute: (patch, { caller }) => commands.as(caller).settings(patch as Partial<Settings>),
     }),

@@ -8,18 +8,50 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- Experimental. `alto({ screens })` in the Vite config builds pages for `candidate`, `calendar-invite` and `mail`.
+  A screen can `view` (the default), `edit` or, for types with an answer, `respond`. Use `alto.onData<"mail">` to
+  type the page’s input. For custom data, the plugin bundles input and optional output as JSON Schema.
+  `alto.embedData` asks for a type and action. Answers include the installed screen’s type, action and app.
+  The registry takes the ID from the entry and words the response. The host validates edits against the data schema.
+- Experimental. `alto.answer(data)` sends up to 64 KB of JSON to the page embedding the app after a click, tap or key.
+  Each answer replaces the last.
+- Experimental. `alto.onData(fn)` gives the app the JSON the page embedding it supplies, now and each time it changes.
 - `alto.connections.connect("atproto")` asks for the person's Atmosphere account without a request: the same prompts
   a first call gets, then `{ did, handle, url }`.
 - `connections.fetch` takes a `Blob`, `ArrayBuffer` or typed array as a body, for an Atmosphere account's
   `uploadBlob` (20 MiB at most). An Atmosphere call can fail with the new `"approve"`: the person is asked to approve the
   app on their account, and the app tries again after.
-- Experimental. `alto.onData(fn)` gives the app the JSON the page embedding it supplies, now and each time it changes.
 - `fileEvents` clears out old events once in a hundred, not at every event: a command that raises many takes about half as
   many SQLite statements. A file now keeps up to about 1,100 of each event instead of 1,000.
-- `statewireFile` leaves it to Statewire to let a page go that is far behind: update `statewire` to 0.38.8 together with
+- `statewireFile` leaves it to Statewire to let a page go that is far behind: update `statewire` to 0.38.11 together with
   the SDK. Such a page now hears what became of up to 4,096 changes it made meanwhile, not only of the newest 256.
+- With that Statewire, an agent's first `wait_for_events` returns at once with a cursor to wait from, so nothing between its
+  read and its first wait is missed. Its own changes are left out, or marked `maybeYours` where its client keeps no session.
 - `alto.github.permission` and `env.alto.github.permission` throw when GitHub's rate limit was reached. Before, a limit
   that GitHub answered with a 403 came back as `null`, as if the person had no access to the repository.
+- In Firefox, a page listed in `alto.companion` opens every time. Before, it opened only the first time: from then on
+  its frame showed "This file could not be saved", because Alto mistook the page's request for a download's. For the
+  same reason, removing such an app took ten seconds and left behind what its companion page had stored, and an app
+  that deletes all its IndexedDB databases and reloads showed that text for good. Now removing an app takes its
+  companion page's data too, and an app that deleted its databases starts again, as in Chrome and Safari. Firefox's
+  network log lists these pages with a 404, and they open all the same. This holds for every app, whatever version it
+  is built with, and needs no new build.
+- In a private Safari window, an app opens however often it was closed. Before, an app that was closed for some seconds
+  opened again the first time, but the second time Alto, or the site that embeds it, said that this browser window isn't
+  keeping the app's files. This holds for every app, whatever version it is built with, and needs no new build.
+- The height that a page reports, for its slot in `alto.embed` and for a site's `onHeight`, has the margin of its last
+  element in it. Before, a page that ends in a paragraph, a heading or a list got a frame too short by that margin, and
+  scrolled in it. A page reports its initial height even when its only element is as tall as the frame. It skips
+  changes that just follow the frame's height, so a header above a section with `min-height: 100vh` no longer makes
+  the frame grow without end. This takes a new build of the app.
+- In Safari, a page no longer stays in memory after its frame is gone because of a call it made through the SDK. Before,
+  one that gave a backend call some kinds of `AbortSignal` (`AbortSignal.any`, a `Request`'s), or used
+  `LanguageModel`, could stay there whole after it was closed, reloaded or replaced by a newer build. For this,
+  build your app again. Safari still keeps a page that gives such a signal to `fetch` itself.
+- `alto.delayShow()`, called as the app's script starts, also holds back an app with words in its HTML. In Chrome and
+  Firefox such an app was often shown while it still said "Loading…". There, an app is now shown once all its module and
+  `defer` scripts have run, or a second after its first paint if they take longer, whether it calls this or not. A call
+  after that is too late, as before. In every app, without a new build.
 
 ## 0.0.17
 

@@ -5,6 +5,7 @@
 import type { LiveWorker } from "@alto-os/sdk";
 import { Button, Input, PANEL, cn } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { formatSize } from "alto-ui/files";
 import { AppWindow, Check, ChevronRight, CircleCheck, CircleX, ImageOff, LoaderCircle, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -180,7 +181,7 @@ function CardBox({ card, answer }: { card: Card; answer?: (answer: Answer) => Pr
           )}
         </>
       )}
-      {problem && !said && <p className="text-meta text-destructive">{problem}</p>}
+      {problem && !said && <ErrorLine className="text-meta">{problem}</ErrorLine>}
     </div>
   );
 }
@@ -190,7 +191,7 @@ function CheckBox({ run, check, worker }: { run: Run; check: Checked; worker: Pi
   const Mark = check.passed ? CircleCheck : CircleX;
   return (
     <article aria-label={`Round ${check.round}: ${check.check}`} className="flex flex-col gap-2 border-t pt-3">
-      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta [overflow-wrap:anywhere]">
         <Mark aria-hidden className={cn("size-3.5 shrink-0", check.passed ? "text-emerald-600 dark:text-emerald-400" : "text-destructive")} />
         <span className="font-medium">{`Round ${check.round}`}</span>
         <span className="text-muted-foreground">{check.check}</span>

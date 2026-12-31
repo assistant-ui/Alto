@@ -134,12 +134,12 @@ const GameHost = resource((file: GameFile) => {
       }),
       move: tool({
         description: "Plays O on a free cell, 0 to 8 (row by row from the top left: 0 1 2 / 3 4 5 / 6 7 8), on O's move. Answers the game after it.",
-        parameters: { type: "object", properties: { cell: { type: "integer", minimum: 0, maximum: 8 } }, required: ["cell"] },
+        parameters: { type: "object", properties: { cell: { type: "integer", minimum: 0, maximum: 8 } }, required: ["cell"], additionalProperties: false },
         execute: async ({ cell }, { caller }) => seen(await commands.as(caller).move(cell)),
       }),
       new_game: tool({
         description: "Starts a new game: an empty board, X (the person) first. The score stays.",
-        parameters: { type: "object", properties: {} },
+        parameters: { type: "object", properties: {}, additionalProperties: false },
         execute: async (_args, { caller }) => seen(await commands.as(caller).reset()),
       }),
     },

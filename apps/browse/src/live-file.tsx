@@ -2,6 +2,14 @@ import { alto } from "@alto-os/sdk";
 import { MODAL } from "alto-ui/kit";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
+let open: Element[] | undefined;
+
+/** The dialogs, menus and notices that are open. Every card with a file on it asks at each change of the page: one look is for all that ask at once. */
+function opened() {
+  if (!open) queueMicrotask(() => (open = undefined));
+  return (open ??= [...document.querySelectorAll(`:is(.menu, .toasts):popover-open, ${MODAL}`)]);
+}
+
 /** Whether a dialog that `slot` isn't in is open, or a menu or a notice over the box it is in. */
 function useCovered(slot: RefObject<HTMLElement | null>) {
   const [covered, setCovered] = useState(false);
@@ -12,7 +20,7 @@ function useCovered(slot: RefObject<HTMLElement | null>) {
       const [a, b] = [el, slot.current!.parentElement!].map((x) => x.getBoundingClientRect()) as [DOMRect, DOMRect];
       return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
     };
-    const look = () => slot.current && setCovered([...document.querySelectorAll(`:is(.menu, .toasts):popover-open, ${MODAL}`)].some(over));
+    const look = () => slot.current && setCovered(opened().some(over));
     // A menu has its place a moment after it opens.
     const toggled = () => (look(), requestAnimationFrame(look));
     // One taken out of the page while it is open says nothing as it goes.

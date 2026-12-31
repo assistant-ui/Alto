@@ -4,6 +4,7 @@
 // inverse, so undo is a batch and a shared file sends the same batches.
 import "./styles.css";
 import { alto } from "@alto-os/sdk";
+import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";

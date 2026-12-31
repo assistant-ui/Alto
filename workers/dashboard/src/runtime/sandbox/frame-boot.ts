@@ -23,7 +23,7 @@ function isPrivateOrigin(origin: string, key: string) {
   return new URL(origin).hostname.split(".")[0] === key;
 }
 
-/** The moves to a gone build's newest going on now (frameBoot's moveOn), by app and build. */
+/** Moves to a newer build in progress, by app, build and whether the move is quiet. */
 const movesGoing = new Map<string, Promise<boolean>>();
 
 const installing = new Map<string, Promise<void>>();
@@ -132,6 +132,7 @@ export function frameBoot(
   options: Pick<LaunchOptions, "startPath" | "liveFile" | "early"> & Pick<LaunchHandlers, "onIdentity" | "onError"> & {
     persist: boolean;
     picture: boolean;
+    viewer: boolean;
     signal: AbortSignal;
     visibility: ReturnType<typeof frameVisibility>;
     clearBadge(): void;
@@ -169,12 +170,25 @@ export function frameBoot(
     const from = app.bundleHash;
     let move = moves.get(from);
     if (!move) {
-      // Frames of one app that find its build gone at once (two of its files) share one move: a second ask would be
-      // within updateNow's wait, answer none, and fail its frame.
-      const key = `${app.id} ${from}`;
+      // Frames share a move of the same kind. A quiet move and one that may ask take turns on the same build.
+      const build = `${app.id} ${from}`;
+      const key = `${build} ${options.viewer}`;
       move = movesGoing.get(key);
       if (!move) {
-        move = isHosted(app) && !app.followsUrl ? updateNow(app.id).then(async (r) => r.status === "updated" && (await getApp(app.id))?.bundleHash !== from, () => false) : Promise.resolve(false);
+        const other = movesGoing.get(`${build} ${!options.viewer}`);
+        const changed = async () => {
+          const next = await getApp(app.id);
+          return !!next && next.bundleHash !== from;
+        };
+        move = (async () => {
+          if (!isHosted(app) || app.followsUrl) return false;
+          if (other) {
+            await other;
+            if (await changed()) return true;
+          }
+          const result = await updateNow(app.id, { quiet: options.viewer });
+          return result.status === "updated" && changed();
+        })().catch(() => false);
         movesGoing.set(key, move);
         void move.finally(() => movesGoing.delete(key));
       }

@@ -4,6 +4,7 @@
 // goes only to a frame on the host's origin, and only an answer from there counts. A shell that points elsewhere can
 // only keep the token from coming; it can't read or fake one (the host signs it). The app's own calls with it
 // (backend.fetch) go only to the host of what they reach (callTarget), never to one the shell names.
+import { fetchUntil } from "./own-signal.ts";
 import { fileHost, hostOrigin } from "../../../protocol/src/file-host.ts";
 
 export interface BrokerInfo {
@@ -248,7 +249,7 @@ export async function directFetch(b: DirectBackend, path: string, init: { method
   if (!url) throw new TypeError(`backend.fetch takes a path like "/actor/<id>/x", not ${JSON.stringify(path)}.`);
   const go = async (fresh: boolean, again: boolean) => {
     const [token, hash] = await Promise.all([b.token(fresh), b.build(again).catch((e: unknown) => (again ? Promise.reject(e) : undefined))]);
-    return fetch(url, { method: init.method, headers: directHeaders(b, init.headers, token, hash), body: init.body, signal: init.signal ?? null, mode: "cors", credentials: "omit", cache: "no-store", redirect: "manual" });
+    return fetchUntil(url, { method: init.method, headers: directHeaders(b, init.headers, token, hash), body: init.body, mode: "cors", credentials: "omit", cache: "no-store", redirect: "manual" }, init.signal);
   };
   const errorOf = async (res: Response) => ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error;
   let res = await go(false, false);

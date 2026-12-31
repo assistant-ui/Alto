@@ -3,7 +3,7 @@
 
 import type { AppSummary, InstalledApp } from "../records/model";
 import { canOpenCached, isPlatformHost, parseDid } from "../../../../../packages/app-bundle/src/swbn/identity.ts";
-import { readMintDid } from "../../../../cloud/apps/publishing/mint-did.ts";
+import { FROM_MINT } from "../../../app-moves.ts";
 import { readTownDid, TOWN } from "../../../../cloud/town-did.ts";
 
 /** What publisherLabel reads: the app's record, as installed (InstalledApp has every field). */
@@ -23,25 +23,20 @@ interface PublisherInfo {
   keysChanged?: boolean;
 }
 
-/** Mint stores that are Alto's own: their names are kept back when a name is claimed and when something is published. */
-const ALTO_STORES = new Set(["assistant-ui"]);
-
 /**
  * Who a did:web or did:plc is, in words that say no more than the DID proves, and whether the name itself is proven
  * once its keys are checked, so it may have the ✓: a domain, when the whole domain is the publisher's to answer for
  * (no path), or Alto, for its own apps. A path is one of many a host may give out (a code host's, a site builder's), so
- * it shows whole and has none. Nor has a name somebody picked on an Alto host, a Mint store's: nobody checked it's theirs.
+ * it shows whole and has none. Nor has a name somebody picked on alto.town: nobody checked it's theirs.
  */
-function publisherOf(did: NonNullable<ReturnType<typeof parseDid>>, mintHost: string): { who: string; proven: boolean } {
+function publisherOf(did: NonNullable<ReturnType<typeof parseDid>>): { who: string; proven: boolean } {
   if (did.method !== "web") return { who: did.id, proven: false };
-  const mint = readMintDid(did.id, isPlatformHost(did.host!) ? did.host! : mintHost);
-  if (mint) return ALTO_STORES.has(mint.store) && isPlatformHost(did.host!) ? { who: mint.store, proven: true } : { who: `${mint.store} on Mint, not reviewed by Alto`, proven: false };
   // Its person's public name, which they picked: nobody checked who they are.
   const town = readTownDid(did.id);
   if (town) return { who: `${town.name}.${TOWN}, not reviewed by Alto`, proven: false };
   const path = did.path ?? [];
   if (isPlatformHost(did.host!)) {
-    const own = path.length === 2 && (path[0] === "apps" || path[0] === "shell") && !did.host!.endsWith(".alto.town");
+    const own = did.id === FROM_MINT.did || (path.length === 2 && (path[0] === "apps" || path[0] === "shell") && !did.host!.endsWith(".alto.town"));
     return own ? { who: did.host!, proven: true } : { who: `${[did.host, ...path].join("/")}, not reviewed by Alto`, proven: false };
   }
   // Alto's maker, whose domain gives no paths to anyone else: the Board is there.
@@ -72,7 +67,7 @@ function hostedBy(base: string): string {
  * whose key is here (or came from `alto push` here), else "Unverified
  * publisher".
  */
-export function publisherLabel(app: PublisherOf, mintHost: string = globalThis.location?.host ?? ""): PublisherInfo {
+export function publisherLabel(app: PublisherOf): PublisherInfo {
   if (app.remote) return { text: hostedBy(app.bundleId), verified: false };
   const did = parseDid(app.bundleId);
   if (did && did.method !== "key") {
@@ -84,7 +79,7 @@ export function publisherLabel(app: PublisherOf, mintHost: string = globalThis.l
     const keysChanged = trusted?.id === app.bundleId && trusted.verifiedAt === 0;
     const verified =
       !keysChanged && (app.verifiedId === app.bundleId || canOpenCached(app.bundleId, app.sandbox?.identity) || canOpenCached(app.bundleId, trusted));
-    const { who, proven } = publisherOf(did, mintHost);
+    const { who, proven } = publisherOf(did);
     if (keysChanged) return { text: `by ${who}: its keys changed, not verified`, verified: false, who, keysChanged };
     const check = verified && proven;
     return { text: `by ${who}${check ? " ✓" : ""}`, verified, who, check };
@@ -97,7 +92,7 @@ export function publisherLabel(app: PublisherOf, mintHost: string = globalThis.l
 
 /**
  * The line under an app's name in Alto's dialogs: "By simonfarshid.com ✓" once Alto checked the publisher's DID,
- * "By stripe on Mint, not reviewed by Alto" for a name nobody checked, "By simonfarshid.com, not verified" before, "By simonfarshid.com: its keys changed, not verified" once Alto found
+ * "By stripe.alto.town, not reviewed by Alto" for a name nobody checked, "By simonfarshid.com, not verified" before, "By simonfarshid.com: its keys changed, not verified" once Alto found
  * them revoked or changed, "Made on this device", "Unsigned, by an unknown publisher", or "By an
  * unverified publisher"; for a draft, the apps that may change it.
  */

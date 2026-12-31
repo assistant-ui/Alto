@@ -9,6 +9,7 @@
 @import "./shared.css";
 @import "./toasts.css";
 @import "./notice.css";
+@import "./waiting.css";
 @import "./motion.css";
 @import "./shimmer-text.css";
 @import "./like-button.css";
@@ -61,6 +62,12 @@
   src: url("../../fonts/geist-mono-latin-ext-wght-normal.woff2") format("woff2");
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
+@media print and (update: none) {
+  /* Over the theme the person chose (theme.tsx). */
+  :root {
+    color-scheme: light !important;
+  }
+}
 :root {
   color-scheme: light dark;
 
@@ -76,7 +83,7 @@
   --hover: var(--kit-hover);
   --press: var(--kit-press);
   --line: var(--kit-line);
-  --line-2: #00000012;
+  --line-2: var(--kit-line-2);
   --track: var(--kit-track);
   --solid: var(--kit-solid);
   --on-solid: var(--kit-on-solid);
@@ -117,7 +124,6 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --ground: #181818;
-    --line-2: #ffffff21;
 
     --navy: #7aa7f7;
     --pick: #2f3b52;
@@ -207,14 +213,6 @@ svg,
 canvas {
   display: block;
 }
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
 /* A button with words, in a pill or on its own: `tb` is 28px tall, as the icon buttons beside it. */
 .tb {
   display: flex;
@@ -243,23 +241,6 @@ canvas {
 }
 /* The keyboard goes to a disabled one too, for its tooltip. */
 .tb[aria-disabled="true"]:focus-visible {
-  background: var(--hover);
-}
-/* An outlined pill: "Add comment" in an empty panel. */
-.outline-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 1px var(--line-2);
-  /* It may be a link. */
-  text-decoration: none;
-  white-space: nowrap;
-}
-.outline-btn:is(:hover, :focus-visible) {
   background: var(--hover);
 }
 /* The solid and the muted button are drawn with the shared button styles, which Alto's shell draws with too. */
@@ -524,18 +505,7 @@ canvas {
   box-shadow: var(--shadow-card);
 }
 
-/* Alone on the page: before what it shows is there, and where there is none. */
-.alone {
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 12px;
-  height: 100%;
-  padding: 24px;
-  color: var(--ink-2);
-  text-align: center;
-}
-/* Its buttons: the main one, and an outlined one beside it. */
+/* The buttons of what is alone on the page (waiting.css): the main one, and an outlined one beside it. */
 .alone-do {
   display: flex;
   flex-wrap: wrap;

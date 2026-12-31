@@ -1,16 +1,18 @@
 // Blocks in and out as text: lines of Markdown pasted alone read as blocks, and blocks written as Markdown and as HTML,
 // for a copy of whole blocks and for Copy as Markdown. What is pasted with its HTML is Lexical's to read (editor.ts).
 import { TABLE } from "alto-ui/file-rules";
+import { isOneLine } from "alto-ui/one-line";
 import { withoutBom } from "../../shared/bom";
 import { columns } from "../../shared/columns";
 import { formatRows } from "../../shared/format-rows";
+import { BREAK_TAG, CELL_BREAK, cellsOf, nextBar, toCell } from "../../shared/markdown-table";
 import {
   pathProblem,
   SANDBOX as SANDBOX_LIMITS,
   type SandboxFile,
 } from "../../shared/sandbox/files";
 import { appPage, block, CODES, GRID, gridRows, gridText, inlineText, lineBreaks, linkEnd, LISTS, MAX, mediaOf, mediaText, sandboxFiles, sandboxText, SOLIDS, tableRows, tableText, type Block, type Cell, type Kind, type Media } from "../shared/doc";
-import { BIT, ESCAPED_NUMBER, fromMarkdown, isTag, linkOf, OPENING_NUMBER, plain, toMarkdown, type Color, type Run } from "../shared/inline";
+import { BIT, ESCAPED_NUMBER, fromMarkdown, isTag, linkOf, OPENING_NUMBER, plain, slice, toMarkdown, type Color, type Run } from "../shared/inline";
 
 /** A block with no id yet. */
 export type Loose = Omit<Block, "id">;
@@ -187,44 +189,6 @@ export function mediaIn(text: string): Media | undefined {
     return undefined;
   }
 }
-const BREAK_TAG = /<br[^\S\r\n]*\/?>/i;
-const CELL_REFERENCE = String.raw`${BREAK_TAG.source}|&#(\d{1,5});`;
-const CELL_WRITE = new RegExp(String.raw`[\\|]|${CELL_REFERENCE}`, "gi");
-const CELL_READ = new RegExp(String.raw`\\[\\|]|\\?(?:${CELL_REFERENCE})`, "gi");
-const CELL_BREAK = /\n/g;
-/** Read escapes in one pass so literal break tags and whitespace references stay text. */
-const cellEscape = (direction: "read" | "write") => (part: string, code: string | undefined, at: number, cell: string) => {
-  const value = code ? String.fromCodePoint(Number(code)) : "\n";
-  if (code && (!/\s/.test(value) || (at > 0 && at + part.length < cell.length))) return part;
-  if (direction === "write") return "\\" + part;
-  return part.startsWith("\\") ? part.slice(1) : value;
-};
-/** Protect just the outermost whitespace on each side from trim(). */
-const toCell = (words: string) =>
-  words
-    .replace(CELL_WRITE, cellEscape("write"))
-    .replace(CELL_BREAK, "<br>")
-    .replace(/^\s|\s$/g, (space) => "&#" + space.charCodeAt(0) + ";");
-const fromCell = (cell: string) => cell.trim().replace(CELL_READ, cellEscape("read"));
-function nextBar(line: string, start = 0): number {
-  for (let i = start; i < line.length; i++) {
-    if (line[i] === "\\") i++;
-    else if (line[i] === "|") return i;
-  }
-  return -1;
-}
-/** A line of a Markdown table as its cells: split at the bars that aren't escaped, without the bars at its ends. */
-function cellsOf(line: string): string[] {
-  const row = line.trim();
-  const cells: string[] = [];
-  let start = row.startsWith("|") ? 1 : 0;
-  for (let i; (i = nextBar(row, start)) !== -1; ) {
-    cells.push(fromCell(row.slice(start, i)));
-    start = i + 1;
-  }
-  if (start < row.length) cells.push(fromCell(row.slice(start)));
-  return cells;
-}
 /** Whether a line is the one under a Markdown table's headings: |---|:--:|. */
 const ruled = (line: string) => /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(line) && line.includes("-") && line.includes("|");
 
@@ -351,6 +315,15 @@ function trimParagraph(text: string) {
   while (start < end && /[^\S\uFEFF]/.test(text[start]!)) start++;
   while (start < end && /[^\S\uFEFF]/.test(text[end - 1]!)) end--;
   return text.slice(start, end);
+}
+
+/** A SKILL.md, as a skill's page downloads: its name, what it is for, and the Markdown under them. Undefined where its top says more, so it stays as words. */
+export function skillIn(text: string): { name: string; skill: string; under: string } | undefined {
+  const all = lineBreaks(text);
+  const [top, name, said] = /^---\nname: (.+)\ndescription: ("(?:[^"\\\x00-\x1f]|\\["\\t])*"|[\p{L}\p{N}].*)\n---\n\s*(?=\S)/u.exec(all) ?? [];
+  if (!top) return undefined;
+  const skill: string = said!.startsWith('"') ? JSON.parse(said!) : said!.trim();
+  return skill.length > MAX.skill || !isOneLine(skill) ? undefined : { name: name!.trim(), skill, under: all.slice(top.length) };
 }
 
 /** Read pasted, imported or template Markdown as blocks. Report the source line if a block cannot be saved. */
@@ -530,6 +503,13 @@ function listIndents(blocks: Loose[]): string[] {
   });
 }
 
+/** A paragraph's lines are read back as a paragraph each (fromText), so a link or a mark over several ends and starts again on every one. */
+function lineByLine(text: string): string {
+  const runs = fromMarkdown(text);
+  let at = 0;
+  return plain(runs).split("\n").map((words) => toMarkdown(slice(runs, at, (at += words.length + 1) - 1))).join("\n");
+}
+
 /** Blocks as Markdown, with one blank line between blocks, two between grids and none between list items. */
 export function toText(blocks: Loose[]): string {
   const indents = listIndents(blocks);
@@ -551,6 +531,7 @@ export function toText(blocks: Loose[]): string {
       } else if (b.kind === "h1" || b.kind === "h2" || b.kind === "h3") {
         text = headingText(protectNumber(text), "write").replace(/(^|[ \t])(#+[ \t]*)$/, "$1\\$2");
       } else if (b.kind === "text") {
+        if (text.includes("\n")) text = lineByLine(text);
         text = text.replace(/[^\r\n]+/g, (line) => paragraph(line, "write"));
       }
       // A sandbox is fences that say so (sandboxFences), which this app reads back as one and any other reads as code.

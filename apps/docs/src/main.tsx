@@ -5,11 +5,14 @@
 // the file hasn't answered yet over the document it has (optimistic), so typing never waits. Nothing is kept here.
 import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
+import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
 import { shortcutKey } from "alto-ui/keys";
 import { Toasts } from "alto-ui/kit/toasts";
+import { Waiting } from "alto-ui/kit/waiting";
 import { carryCaret } from "alto-ui/lay-blocks";
 import { useCanWrite } from "alto-ui/live";
+import { MovedCaret } from "alto-ui/moved-caret";
 import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
 import { cloudTransport } from "@alto-os/sdk/statewire";
@@ -98,7 +101,12 @@ function Doc({ worker }: { worker: LiveWorker }) {
     void typedName(worker.id).then((name) => name && blank() && send({ title: cut(oneLine(name), MAX.title) })).catch(() => {});
     // Only as the page opens: a title taken out later stays out.
   }, [!state]);
-  if (!state) return null;
+  if (!state)
+    return (
+      <div className="os-root docs">
+        <Waiting worker={worker} connection={connection} what="document" />
+      </div>
+    );
 
   const headings = blocks.flatMap((b): DocOutlineHeading[] => (b.type in LEVELS && b.text?.trim() ? [{ id: b.id, text: b.text, level: LEVELS[b.type as keyof typeof LEVELS] }] : []));
 
@@ -186,6 +194,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
   return (
     <div className="os-root docs" onPaste={paste} onKeyDown={undoPaste}>
       <Toasts connection={connection} canEdit={canEdit} toasts={[]} onClose={() => {}} />
+      <MovedCaret />
       {editor}
     </div>
   );

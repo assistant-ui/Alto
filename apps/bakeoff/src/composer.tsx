@@ -2,8 +2,10 @@
 // setup commands, tests and examples, plus the per-file draft kept across tab sleep (alto-ui/own-kept).
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, SEGMENT, SEGMENT_ON, SEGMENTS, cn } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { commitFirst } from "alto-ui/keys";
 import { keys } from "alto-ui/kit/tip";
+import { beside } from "alto-ui/lay";
 import { ownKept, type Own } from "alto-ui/own-kept";
 import { ArrowUp, Bot, ChevronDown, Cpu, FlaskConical, FolderGit2, Gauge, Globe, Hammer, ScanSearch, ShieldCheck, SquareTerminal, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
@@ -70,7 +72,7 @@ const startAgain = () => (turn++, turns.forEach((fn) => fn()));
 export const useTurn = () => useSyncExternalStore((fn) => (turns.add(fn), () => turns.delete(fn)), () => turn);
 const composerKey = (from?: number) => `bakeoff:new-run:${fileId}:${from ?? "new"}`;
 type Picks = { agent: Agent; model: string; effort: string; mode: Mode };
-type KeptRun = { prompt: string; job: Job; target: string; base?: string; setup?: string; test?: Test } & Partial<Picks>;
+type KeptRun = { prompt: string; job: Job; target: string; base?: string; /** The run's own base, which `base` and `setup` started as. */ was?: RunBase; setup?: string; test?: Test } & Partial<Picks>;
 
 export function initDrafts(id: string) {
   fileId = id;
@@ -84,11 +86,11 @@ export const dropDraft = (run: number) => own.keep(composerKey(run), undefined);
  * run, a web address to study and the mode; it runs here, `on`) and the send button. While it's empty, Bakeoff's tests
  * (shared/runs.ts TESTS) and example prompts to start from; a test fills in its prompt and base, and the run is labeled with it.
  */
-export const NewRun = (props: { client: Client; from?: Run }) => <RunForm key={`${useTurn()} ${props.from?.id}`} {...props} />;
-function RunForm({ client, from }: { client: Client; from?: Run }) {
+export const NewRun = (props: { client: Client; from?: Run; /** A removed run's id: what was kept of its Run again. */ gone?: number }) => <RunForm key={`${useTurn()} ${props.from?.id}`} {...props} />;
+function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; gone?: number }) {
   const offered = offeredAgents(client.state?.agents);
   // What was typed and not run yet comes back after Alto put the tab to sleep; running it drops it.
-  const key = composerKey(from?.id);
+  const key = composerKey(from?.id ?? removed);
   const [left] = useState(() => own.kept<KeptRun>(key));
   const [prompt, setPrompt] = useState(left?.prompt ?? from?.prompt ?? "");
   // The pickers: as the run to run again had them, or the first agent offered with its defaults, until others are picked.
@@ -108,15 +110,33 @@ function RunForm({ client, from }: { client: Client; from?: Run }) {
   const [target, setTarget] = useState(left?.target ?? from?.craft?.target ?? "");
   // Start from: Run again starts from the same base, a repository at the very commit the run fetched. It keeps the base
   // itself while the box's words stay the same, so a ref or folder the box can't write (outside GitHub) carries over.
-  const sameBase: RunBase | undefined = from?.base && ("run" in from.base ? { run: from.base.run } : { url: from.base.url, ...((from.base.commit ?? from.base.ref) && { ref: from.base.commit ?? from.base.ref }), ...(from.base.path && { path: from.base.path }) });
+  const was = from?.base ?? left?.was;
+  const sameBase: RunBase | undefined = was && ("run" in was ? { run: was.run } : { url: was.url, ...((was.commit ?? was.ref) && { ref: was.commit ?? was.ref }), ...(was.path && { path: was.path }) });
   const fromBase = sameBase ? baseText(sameBase) : "";
   const [baseWords, setBaseWords] = useState(left?.base ?? fromBase);
   // The base's setup: one shell command line, run before the agent starts; empty, the base's own (its bakeoff.json), or
   // none at all where the run to run again, on the same base, asked for none, as an agent can.
-  const noSetup = baseWords === fromBase && from?.base?.setup?.length === 0;
-  const fromSetup = from?.base?.setup?.join(" && ") ?? "";
+  const noSetup = baseWords === fromBase && was?.setup?.length === 0;
+  const fromSetup = was?.setup?.join(" && ") ?? "";
   const [setupWords, setSetupWords] = useState(left?.setup ?? fromSetup);
   const [test, setTest] = useState<Test | undefined>(left ? left.test : from?.test);
+  /** Nothing typed or picked. */
+  const untouched: KeptRun = { prompt: from?.prompt ?? "", job: from?.craft ? "craft" : "build", target: from?.craft?.target ?? "", base: fromBase, was, setup: fromBase.trim() ? fromSetup : undefined, test: from?.test, ...usual };
+  const said = useRef(left ?? untouched);
+  /** A prompt somebody wrote: the one of the run to run again is nobody's. */
+  const written = (text = "") => (text === untouched.prompt ? "" : text);
+  /** Keeps what was typed and picked here, or nothing. What this window didn't change stays as another one has it, and that one's prompt under this one's. */
+  function keep(typed?: KeptRun) {
+    const had = said.current;
+    const now = (said.current = typed ?? untouched);
+    own.change<KeptRun>(key, (kept) => {
+      const mine = Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== had[k as keyof KeptRun]));
+      const all: KeptRun = { ...now, ...kept, ...mine, prompt: beside(written(kept?.prompt), written(had.prompt), written(now.prompt)) || now.prompt };
+      // To run again, picks alone are worth keeping, and so is a prompt emptied to write another.
+      const worth = from || all.prompt.trim() || all.target.trim() || all.base?.trim();
+      return worth && (typed || JSON.stringify(all) !== JSON.stringify(untouched)) ? all : undefined;
+    });
+  }
   const on: RunsOn = "local";
   const [problem, setProblem] = useState<string>();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -132,8 +152,8 @@ function RunForm({ client, from }: { client: Client; from?: Run }) {
     if (sent.current) return;
     // Without a base its box isn't shown, and it goes with no run.
     const setup = baseWords.trim() && setupWords !== fromSetup ? { setup: setupWords } : undefined;
-    const typed = prompt !== (from?.prompt ?? "") || target !== (from?.craft?.target ?? "") || baseWords !== fromBase || !!setup || (Object.keys(usual) as (keyof Picks)[]).some((k) => picks[k] !== usual[k]);
-    own.keep(key, typed && (prompt.trim() || target.trim() || baseWords.trim()) ? { prompt, job, target, base: baseWords, ...setup, ...(test && { test }), ...picks } : undefined);
+    const typed = !!removed || prompt !== (from?.prompt ?? "") || target !== (from?.craft?.target ?? "") || baseWords !== fromBase || !!setup || (Object.keys(usual) as (keyof Picks)[]).some((k) => picks[k] !== usual[k]);
+    keep(typed ? { prompt, job, target, base: baseWords, was, setup: baseWords.trim() ? setupWords : undefined, test, ...picks } : undefined);
   }, [key, prompt, job, target, baseWords, setupWords, test, picks]);
   // An agent no runner runs any more (its runner came back without it) waits for another pick, never a stuck run.
   const gone = job === "build" && !(agent in offered);
@@ -161,7 +181,7 @@ function RunForm({ client, from }: { client: Client; from?: Run }) {
       .then(
         ({ id }) => {
           sent.current = true;
-          own.keep(key, undefined);
+          keep();
           if (location.pathname + location.search === at) go({ run: id });
         },
         (err: unknown) => setProblem(errorText(err)),
@@ -252,7 +272,7 @@ function RunForm({ client, from }: { client: Client; from?: Run }) {
           </button>
         </div>
       </div>
-      {problem && <p className="px-1 text-meta text-destructive">{problem}</p>}
+      {problem && <ErrorLine className="px-1 text-meta">{problem}</ErrorLine>}
       {gone && <p className="px-1 text-meta text-muted-foreground">{`No runner runs ${AGENTS[agent] ?? agent} now: pick an agent.`}</p>}
       {!prompt && job === "build" && (
         <ul aria-label="Tests" className="flex flex-wrap gap-2">

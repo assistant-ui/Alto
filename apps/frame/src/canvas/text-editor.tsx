@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { commitFirst, escapes } from "alto-ui/keys";
 import { onPageAway } from "alto-ui/on-page-away";
-import { multiply, worldMatrix } from "../../shared/model/geometry";
+import { multiply, transformPoint, worldMatrix } from "../../shared/model/geometry";
 import { FONT_STACKS, LINE_HEIGHT } from "../../shared/model/text";
 import { useEditor, useEditorState } from "../state/editor";
 import { measureText } from "./measure";
-import { commitTextEdit, saveTextEdit } from "./tools";
+import { commitTextEdit, newLayer, saveTextEdit } from "./tools";
 
 /** In a shared file, how long after the last key what is written is saved, with the text still open. In one on this device at once: as the page goes there is no time for it. */
 const PAUSE_MS = 600;
@@ -24,9 +24,25 @@ function TextArea() {
   const viewport = useEditorState((s) => s.viewport);
   const [value, setValue] = useState(textEdit?.node.content ?? "");
   const written = useRef(value);
+  const field = useRef<HTMLTextAreaElement>(null);
+  // Keeps the caret in sight as the window gets shorter (a phone's keyboard) and as the words go past its edge. A browser
+  // would scroll the canvas's own box for that, all it shows with it, which the viewport doesn't know of.
+  const see = useRef(() => {});
+  useEffect(() => {
+    const canvas = field.current!.parentElement!;
+    const now = () => see.current();
+    addEventListener("resize", now);
+    canvas.addEventListener("scroll", now);
+    return () => {
+      removeEventListener("resize", now);
+      canvas.removeEventListener("scroll", now);
+    };
+  }, []);
   useEffect(() => {
     if (written.current === value) return;
     written.current = value;
+    // Not as the input comes: the field would be drawn again with the words it had.
+    see.current();
     if (!editor.shared) return saveTextEdit(editor, value);
     const timer = setTimeout(() => saveTextEdit(editor, value), PAUSE_MS);
     return () => clearTimeout(timer);
@@ -36,14 +52,31 @@ function TextArea() {
     return onPageAway(() => saveTextEdit(editor, written.current), undefined, true);
   }, [editor]);
   if (!textEdit) return null;
-  const { node } = textEdit;
+  const node = textEdit.isNew ? newLayer(doc, textEdit) : textEdit.node;
   // A new node isn't in the document yet; add it so its parents' transforms apply.
   const withNode = { ...doc, nodes: { ...doc.nodes, [node.id]: node } };
   const m = multiply([viewport.zoom, 0, 0, viewport.zoom, viewport.x, viewport.y], worldMatrix(withNode, node));
   const size = measureText({ ...node, content: value || " " });
   const fill = node.fills[0];
+  see.current = () => {
+    const el = field.current;
+    if (!el) return;
+    const canvas = el.parentElement!;
+    canvas.scrollTo(0, 0);
+    const lines = el.value.slice(0, el.selectionDirection === "backward" ? el.selectionStart : el.selectionEnd).split("\n");
+    const wide = (content: string) => measureText({ ...node, content }).width;
+    const spare = Math.max(wide(el.value), node.width) + node.fontSize - wide(el.value.split("\n")[lines.length - 1]!);
+    const x = wide(lines.at(-1)!) + (node.align === "center" ? spare / 2 : node.align === "right" ? spare : 0);
+    const high = node.fontSize * LINE_HEIGHT;
+    const [a, b] = [transformPoint(m, { x, y: (lines.length - 1) * high }), transformPoint(m, { x, y: lines.length * high })];
+    const by = (from: number, to: number, low: number, top: number) => (from < low ? low - from : Math.max(low - from, Math.min(0, top - to)));
+    // Clear of the buttons at a phone's foot.
+    const [right, down] = [by(Math.min(a.x, b.x), Math.max(a.x, b.x), 16, canvas.clientWidth - 16), by(Math.min(a.y, b.y), Math.max(a.y, b.y), 8, canvas.clientHeight - 56)];
+    if (right || down) editor.setViewport({ ...viewport, x: viewport.x + right, y: viewport.y + down });
+  };
   return (
     <textarea
+      ref={field}
       data-canvas-ignore
       aria-label="Text content"
       autoFocus
@@ -53,6 +86,8 @@ function TextArea() {
       onFocus={(e) => e.currentTarget.select()}
       onBlur={() => commitTextEdit(editor, value)}
       onKeyDown={(e) => {
+        // Once the key has moved the caret. Another key, such as Shift, leaves the canvas where the person moved it.
+        if (/^(Arrow|Home|End|Page)/.test(e.key)) requestAnimationFrame(() => see.current());
         if (escapes(e) || (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !commitFirst(e))) e.currentTarget.blur();
       }}
       className="absolute top-0 left-0 m-0 resize-none overflow-hidden border-0 bg-transparent p-0 whitespace-pre outline-1 outline-mark"

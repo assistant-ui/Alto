@@ -80,10 +80,21 @@ function changedLines(base: string, mine: string): [number, number] {
   return lines(mine, from, toB);
 }
 
-/** Whether `other` is `word` still, maybe corrected: more than half of the longer one's letters are in both. */
-function sameWord(word: string, other: string): boolean {
-  const [a, b] = [[...word.toLowerCase()], [...other.toLowerCase()]];
-  return hunksOf(a, b).reduce((left, h) => left - (h.to - h.from), a.length) * 2 > Math.max(a.length, b.length);
+/** The most work of comparing words letter by letter at one time, about 20 ms: the letters of the ones times those of the others. Past it, only whole words count. */
+const MAX_LETTERS = 200_000;
+/** Which of `words` are in `others` still, maybe corrected: more than half of the longer one's letters are in both. */
+function stillIn(words: string[], others: string[]): (word: string) => boolean {
+  const whole = new Set(others);
+  if (words.join("").length * others.join("").length > MAX_LETTERS) return (word) => whole.has(word);
+  const letters = others.map((other) => [...other.toLowerCase()]);
+  return (word) => {
+    if (whole.has(word)) return true;
+    const a = [...word.toLowerCase()];
+    return letters.some((b) => {
+      const most = Math.max(a.length, b.length);
+      return Math.min(a.length, b.length) * 2 > most && hunksOf(a, b).reduce((left, h) => left - (h.to - h.from), a.length) * 2 > most;
+    });
+  };
 }
 
 /** Whether the word of `base` that `at` is in, or right after (`before`) or before, became another one in `theirs`, or went: "colour" is still there in "color". */
@@ -97,7 +108,7 @@ function otherWord(base: string, theirs: string, at: number, before: boolean): b
   if (!changed) return false;
   let end = 0;
   const word = wordsOf(was).find((one) => (end += one.length) > at || (before && end === at))!;
-  return !wordsOf(now.slice(changed.fromB, changed.toB)).some((other) => sameWord(word, other));
+  return !stillIn([word], wordsOf(now.slice(changed.fromB, changed.toB)))(word);
 }
 
 /** Whether new typing in `mine` goes on in a word that somebody made another one in `theirs`: laid letter by letter it would join that. */
@@ -275,8 +286,6 @@ export class Base {
 /** `text` below `own`, or in its place when that is blank; `own` as it is when it has it already. */
 export const below = (own: string, text: string) => (!text.trim() || has(own, text) ? own : own.trim() ? `${own.trimEnd()}\n\n${text}` : text);
 
-/** The most pairs of words carried looks at for a corrected one (about 20 ms); past it, only whole words count. */
-const MAX_PAIRS = 5000;
 /**
  * Where a caret at `at` in a text is once somebody else made it `now` (placed), and in its own line. Where that is another
  * line, and fewer than half the words of its line are in what changed, corrected ones too, the line was written anew: the caret stays in there.
@@ -292,10 +301,9 @@ export function carried(was: string, now: string, at: number): number {
   const n = was.slice(h.from, start).split("\n").length - 1;
   const from = anew.slice(0, n).reduce((sum, line) => sum + line.length + 1, h.fromB);
   if (to >= from && to <= from + anew[n]!.length) return to;
-  const there = new Set(changed.flatMap((h) => wordsOf(now.slice(h.fromB, h.toB))));
+  const there = [...new Set(changed.flatMap((h) => wordsOf(now.slice(h.fromB, h.toB))))].filter((word) => word.trim());
   const words = wordsOf(old[n]!).filter((word) => word.trim());
-  const corrected = (word: string) => words.length * there.size <= MAX_PAIRS && [...there].some((other) => sameWord(word, other));
-  if (words.filter((word) => there.has(word) || corrected(word)).length * 2 >= words.length) return to;
+  if (words.filter(stillIn(words, there)).length * 2 >= words.length) return to;
   return from + placed(old[n]!, anew[n]!, at - start);
 }
 
@@ -330,4 +338,14 @@ export function layInto(field: HTMLInputElement | HTMLTextAreaElement, from: str
   field.value = both.text;
   if (document.activeElement === field) field.setSelectionRange(picked ? start : end, end);
   return both.text;
+}
+
+/**
+ * What is kept of a draft that several windows write, `was`, once `said` in this window became `now`: the lines this window didn't have, another
+ * window's not sent yet, stay under it.
+ */
+export function beside(was: string, said: string, now: string): string {
+  const mine = new Set(`${said}\n${now}`.split("\n"));
+  const theirs = was.split("\n").filter((line) => !line || !mine.has(line)).join("\n").replace(/^\n+|\n+$/g, "");
+  return now && theirs ? `${now}\n${theirs}` : now || theirs;
 }

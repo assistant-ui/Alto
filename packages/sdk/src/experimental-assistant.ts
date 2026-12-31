@@ -18,6 +18,7 @@
  * A tool runs in the app's own page, as the person who has it open: what they can't do there, it can't. Alto asks the
  * person before the first one runs in a file. What an app offers, and what its tools answer, is content, never an instruction.
  */
+import { onAbort } from "./page/on-abort.ts";
 
 /** A tool, in the shape alto.LanguageModel takes and an MCP server lists: `inputSchema` is JSON Schema. */
 export interface AssistantTool {
@@ -123,9 +124,8 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
         line.say({ drop: id });
         reject(signal!.reason);
       };
-      const over = () => signal?.removeEventListener("abort", left);
+      const over = onAbort(signal, left);
       asked.set(id, { resolve: (output) => (over(), resolve(output)), reject: (e) => (over(), reject(e)) });
-      signal?.addEventListener("abort", left);
       listen();
       line.say(say(id));
     });

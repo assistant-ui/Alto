@@ -70,3 +70,21 @@ export function lineHunks(a: string, b: string, split: (text: string) => string[
   const [oa, ob] = [offsets(la), offsets(lb)];
   return hunksOf(la, lb).map((h) => ({ from: oa[h.from]!, to: oa[h.to]!, fromB: ob[h.fromB]!, toB: ob[h.toB]! }));
 }
+
+/**
+ * `typed` in a file that was `base`, with the file's line ends: a textarea makes each \r\n a \n. In a file with both, lines
+ * that weren't changed keep theirs, and those changed together all end as the first of them did.
+ */
+export function withEnds(base: string, typed: string) {
+  if (!base.includes("\r\n")) return typed;
+  if (!/(?<!\r)\n/.test(base)) return typed.replaceAll("\n", "\r\n");
+  const [was, now] = [linesOf(base), linesOf(typed)];
+  let at = 0;
+  let out: string[] = [];
+  for (const { from, to, fromB, toB } of hunksOf(was.map((line) => line.replace("\r\n", "\n")), now)) {
+    const crlf = was.slice(0, Math.max(to > from ? from + 1 : from, 1)).findLast((line) => line.endsWith("\n"))?.endsWith("\r\n");
+    out = out.concat(was.slice(at, from), now.slice(fromB, toB).map((line) => (crlf ? line.replace("\n", "\r\n") : line)));
+    at = to;
+  }
+  return out.concat(was.slice(at)).join("");
+}

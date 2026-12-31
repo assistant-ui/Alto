@@ -8,6 +8,9 @@ type Desk = { page: string; doc: Design; revision: number; selected?: string; wr
 type Action = { type: "artboard"; name: string; width?: number; height?: number; jsx?: string }
   | { type: "append"; id: string; jsx: string } | { type: "duplicate"; ids: string[] } | Op;
 
+/** What an action of these types takes: any other name in it is refused. The rest are the page's own changes, which are checked as they are made. */
+const TAKES: Record<string, string[]> = { artboard: ["type", "name", "width", "height", "jsx"], append: ["type", "id", "jsx"], duplicate: ["type", "ids"] };
+
 const summary = (doc: unknown) => JSON.stringify(doc, (k, v) => k === "assets" ? Object.keys(v) : v);
 /** The most characters of the page's summary that go with a message. */
 const SHOWN = 160_000;
@@ -35,14 +38,17 @@ export class DesignAssistant extends Assistant {
         ...(desk.write ? [tool({
           name: "edit_design",
           description: 'Apply ordered actions. Use {type:"artboard",name,width,height,jsx} for a new screen, {type:"append",id,jsx} inside an existing container, {type:"duplicate",ids:[...]} for variants, whose links to and instances of each other follow the copies, {type:"style",id,style} to patch CSS, {type:"set",id,fields:{text}} to change words, {type:"convert",id,kind:"input"} to turn text into an input, {type:"move",id,parent,index} to move. Returns inserted IDs. ' + syntax,
-          inputSchema: { type: "object", properties: { actions: { type: "array", items: { type: "object" } } }, required: ["actions"] },
+          inputSchema: { type: "object", properties: { actions: { type: "array", items: { type: "object" } } }, required: ["actions"], additionalProperties: false },
           act: async ({ actions }: { actions: Action[] }) => {
             const write = here().write;
             if (!write) throw new Error("Only editors can change the design.");
             if (!Array.isArray(actions) || !actions.length || actions.length > 100) throw new Error("Send 1 to 100 actions.");
             let next = doc;
             const ops: Op[] = [];
-            for (const action of actions) {
+            for (const [i, action] of actions.entries()) {
+              const takes = TAKES[action.type];
+              const unknown = takes && Object.keys(action).find((name) => !takes.includes(name));
+              if (unknown) throw new Error(`unknown argument "actions[${i}].${unknown}" (${action.type} takes ${takes.join(", ")}); nothing was done`);
               let edits: Op[];
               const { nodes, fonts, tokens } = (action.type === "artboard" || action.type === "append") && action.jsx ? parseSource(action.jsx, next) : { nodes: [], tokens: {}, fonts: [] };
               const assets = nodes.length ? await prepare(next, nodes, tokens, (url) => importPicture(url)) : [];
@@ -74,7 +80,7 @@ export class DesignAssistant extends Assistant {
         tool({
           name: "read_design",
           description: "The design as it is now, or one layer with what is in it, by its id. One too long for one answer comes with only the ids and names of what is directly in it (its artboards, its children): read those by id. Read it again when an edit is refused because the design changed.",
-          inputSchema: { type: "object", properties: { id: { type: "string" } } },
+          inputSchema: { type: "object", properties: { id: { type: "string" } }, additionalProperties: false },
           act: ({ id }: { id?: string }) => {
             const now = here();
             // The page can be a moment behind the last edit's own answer.

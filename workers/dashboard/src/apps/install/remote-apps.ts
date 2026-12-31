@@ -40,20 +40,21 @@ function isBundleUrl(raw: string): boolean {
  * for an install, before anything runs. It follows the URL: each launch reads what the URL serves now. Returns the
  * live file.
  */
-async function openBundleUrl(raw: string): Promise<LiveFile> {
+async function openBundleUrl(raw: string, cancelled?: AbortSignal): Promise<LiveFile> {
   const url = checkUpdateUrl(raw.trim(), DEV_ORIGINS);
   if (typeof url === "string") throw new Error(`Can't open ${raw}: ${url}.`);
   const read = await readHosted(url.href);
+  cancelled?.throwIfAborted();
   const app = await saveHosted(read, { kind: "url", value: url.href }, { followsUrl: true });
   return (await liveFilesOf(app.id))[0] ?? (await createLiveFile(app, { from: "link" }));
 }
 
 /**
  * Opens the app at `raw`: its record (made or refreshed from its manifest)
- * and its most recent file, or a new one in Recent. Returns the live file.
+ * and its most recent file, or a new one in Recent. Returns the live file. `cancelled` before it is read: nothing is added.
  */
-export async function openRemoteApp(raw: string): Promise<LiveFile> {
-  if (isBundleUrl(raw)) return openBundleUrl(raw);
+export async function openRemoteApp(raw: string, cancelled?: AbortSignal): Promise<LiveFile> {
+  if (isBundleUrl(raw)) return openBundleUrl(raw, cancelled);
   const base = normalizeAppUrl(raw, DEV_ORIGINS);
   if (typeof base !== "string") throw new Error(base.error);
   const label = await labelForUrl(base);
@@ -61,6 +62,7 @@ export async function openRemoteApp(raw: string): Promise<LiveFile> {
   // It runs on its origin for this Alto (AUI-856), where bootTarget places one opened before the cut.
   const runsOn = await labelIn(base, location.origin);
   const info = await readRemoteManifest(base);
+  cancelled?.throwIfAborted();
   const record = (kept: Partial<InstalledApp> & Pick<InstalledApp, "id" | "addedAt" | "bundle" | "size">): InstalledApp => ({
     ...kept,
     key: label,

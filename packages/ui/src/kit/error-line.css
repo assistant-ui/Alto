@@ -1,0 +1,4 @@
+/* An app on alto-ui/styles.css has its own red. */
+.error-line {
+  color: var(--destructive, var(--danger-ink));
+}

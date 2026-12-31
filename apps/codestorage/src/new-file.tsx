@@ -9,9 +9,9 @@ import { baseName, committed, parentDir } from "./committed";
 import { Crumbs } from "./crumbs";
 import { Editing, Editor } from "./file-view";
 import { keepNew, keptNew } from "./kept-edits";
-import { go } from "./navigation";
+import { go, openPath } from "./navigation";
 import { fail, say } from "./say";
-import { branch, setCreating, setIsFile, setPath } from "./state";
+import { branch, setCreating } from "./state";
 import { Box, Grow, PAGE, TOOLBAR } from "./ui";
 
 export function NewFile({ dir }: { dir: string }) {
@@ -39,11 +39,7 @@ export function NewFile({ dir }: { dir: string }) {
     put(p, enc(text), null);
     draftSoon();
     keepNew(on, dir);
-    await go(() => {
-      setCreating(undefined);
-      setPath(p);
-      setIsFile(true);
-    });
+    openPath(p, true);
   };
   return (
     <div className={PAGE}>

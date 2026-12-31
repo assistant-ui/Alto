@@ -47,7 +47,7 @@ export class PictureAssistant extends Assistant {
       if (!does) throw new Error("Only the file's owner and editors change the picture.");
       return { picture, does };
     };
-    const ids = { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"] };
+    const ids = { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"], additionalProperties: false };
     return [
       tool({
         name: "edit",
@@ -106,6 +106,7 @@ export class PictureAssistant extends Assistant {
             shape: { type: "string", enum: SHAPES.map((one) => one.name.toLowerCase()), description: "Of a new one" },
           },
           required: ["words", "change"],
+          additionalProperties: false,
         },
         act: async ({ words, change, shape }: { words: string; change: boolean; shape?: string }) => {
           if (!(await now().does.make(words, change, shape))) throw new Error("The person stopped it, or it couldn't be kept.");
@@ -115,7 +116,7 @@ export class PictureAssistant extends Assistant {
       tool({
         name: "comment",
         description: `Writes a comment on a place of the picture, in the person's name as their assistant. ${WHERE}`,
-        inputSchema: { type: "object", properties: { text: { type: "string" }, ...PLACE }, required: ["text", "x", "y"] },
+        inputSchema: { type: "object", properties: { text: { type: "string" }, ...PLACE }, required: ["text", "x", "y"], additionalProperties: false },
         act: async ({ text, ...where }: { text: string; x: number; y: number; width?: number; height?: number }) => {
           const { picture, does } = now();
           await does.comment(placeIn(where, picture), text);

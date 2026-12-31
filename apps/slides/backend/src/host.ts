@@ -33,8 +33,10 @@ import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { mayGo, notDone } from "alto-ui/as-seen";
 import { withoutBom } from "../../../shared/bom";
 import { elsewhere } from "../../../shared/mcp";
-import { leftOpen, lf, SEPARATOR, slideRevs, split, titleOf, trimLeadingBlankLines, trimTrailingBlanks } from "../../shared/deck";
+import { leftOpen, lf, SEPARATOR, slideRevs, split, startOf, titleOf, trimLeadingBlankLines, trimTrailingBlanks } from "../../shared/deck";
 import type { Store } from "./store";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 /**
  * The last version a save replaced (a page's typing won over a change made meanwhile): its revision, the one over it,
@@ -82,6 +84,7 @@ interface SlidesFile {
   deck: Store;
   /** The file's events (@alto-os/sdk/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
+  atomic: Atomic;
 }
 
 const reject = (message: string, code: string): never => {
@@ -96,7 +99,8 @@ function mustWrite(ctx: StatewireHost.Ctx) {
 function oneSlide(markdown: unknown): string {
   if (typeof markdown !== "string") reject("Send the slide's Markdown as `markdown`.", "invalid");
   const parts = split(lf(markdown as string));
-  if (parts.length > 1) reject("A slide can't hold a `---` line after a blank line: that starts another slide. Add each slide on its own, or write the whole deck.", "several-slides");
+  // At the top of a deck it could start settings, which aren't part of a slide.
+  if (parts.length > 1 || /^---[ \t]*(?:[\r\n]|$)/.test(withoutBom(markdown as string))) reject("A slide can't hold a `---` line after a blank line: that starts another slide. Add each slide on its own, or write the whole deck.", "several-slides");
   const text = parts[0]?.text ?? "";
   if (leftOpen(text)) reject("A code block in the slide isn't closed, so what follows it may read as code. Close each with its ``` (or ~~~); in a list, indent that line, and the code, as the item's text is.", "open-fence");
   return text;
@@ -163,7 +167,7 @@ const READS = readFilter([{ path: ["saves"], rule: () => null }]);
 const filterOf: StatewireHost.FilterDecider = (_protocol, _key, attach) => (canWrite((attach.caller.claims as AltoClaims).roles) ? null : READS);
 
 const SlidesHost = resource((file: SlidesFile) => {
-  const [state] = useStatewireState<State>(() => file.deck.get());
+  const [state, ctl] = useStatewireState<State>(() => file.deck.get());
   const changed = useMcpEvent({
     description: "The deck changed, on the page or by an agent.",
     // Not the new revision: write would take it for having read the deck (alto-ui/as-seen).
@@ -207,7 +211,7 @@ const SlidesHost = resource((file: SlidesFile) => {
     return { rev: saved.rev };
   }
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     write(text: string, rev?: number, replacing?: Replacing | number | boolean, page?: string, n?: number) {
       const saved = save(this, text, rev, typeof replacing === "number" || replacing === true || (typeof replacing === "object" && replacing) ? replacing : undefined);
       if (file.deck.saves.took(page, n)) {
@@ -245,9 +249,9 @@ const SlidesHost = resource((file: SlidesFile) => {
       const at = after ?? parts.length;
       if (!Number.isSafeInteger(at) || at < 0 || at > parts.length) reject(`\`after\` is a slide number from 0 (first) to ${parts.length} (last).`, "not-found");
       const md = oneSlide(markdown);
-      const start = parts[0]?.from ?? deck.length - withoutBom(deck).length;
+      const start = startOf(deck);
       const next = !parts.length
-        ? `${deck.slice(0, start)}${md}\n`
+        ? `${deck.slice(0, start).replace(/-[ \t]*$/, "$&\n")}${md}\n`
         : at === 0
           ? splice(deck, start, start, md + SEPARATOR)
           : at === parts.length
@@ -271,7 +275,7 @@ const SlidesHost = resource((file: SlidesFile) => {
               : splice(deck, parts[i - 1]!.to, parts[i]!.to, "");
       return save(this, readsAs(next, parts.map(({ text }) => text).toSpliced(i, 1)));
     },
-  });
+  }));
 
   /**
    * Refuses an agent's change to slide number `slide` unless it is still the one that read answered `rev` for: the person,
@@ -315,12 +319,12 @@ const SlidesHost = resource((file: SlidesFile) => {
           };
         },
       }),
-      write: tool({
+      write: elsewhere({ slides: "write takes the whole deck, as text. set_slide changes one slide." }, tool({
         description: `Replaces the whole deck, up to ${MAX_CHARS} characters. rev is the deck's revision, as read answers it (0 for a new one): where it has changed since, the write is refused (conflict), so read again. Answers the new revision.`,
-        parameters: { type: "object", properties: { text: { type: "string" }, rev: { type: "integer" } }, required: ["text", "rev"] },
+        parameters: { type: "object", properties: { text: { type: "string" }, rev: { type: "integer" } }, required: ["text", "rev"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: ({ text, rev }, { caller }) => commands.as(asAgent(caller)).write(text, rev),
-      }),
+      })),
       set_slide: elsewhere({ title: "A slide's title is its first heading, in markdown." }, tool({
         description: "Replaces one slide's Markdown, by its number (1 is the first) and the rev read answered for that slide. Refused where another slide stands there by now, or this one has changed: the refusal has what is there, with its rev. Answers the slide's new rev, as slide_rev.",
         parameters: { type: "object", properties: { slide: { type: "integer" }, rev: { type: "string" }, markdown: { type: "string" } }, required: ["slide", "rev", "markdown"], additionalProperties: false },
@@ -345,7 +349,7 @@ const SlidesHost = resource((file: SlidesFile) => {
       }),
       remove_slide: tool({
         description: "Removes a slide, by its number (1 is the first) and the rev read answered for that slide. Refused where another slide stands there by now, or this one has changed: the refusal has what is there, with its rev. The slides after it move up by one; their revs stay, but for slides with the same text.",
-        parameters: { type: "object", properties: { slide: { type: "integer" }, rev: { type: "string" } }, required: ["slide", "rev"] },
+        parameters: { type: "object", properties: { slide: { type: "integer" }, rev: { type: "string" } }, required: ["slide", "rev"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ slide, rev }, { caller }) => {
           asRead(slide, rev);

@@ -5,7 +5,10 @@ import { agentOf, categoryOf, channelOf, communityOf, fileOf, initSchema, isHalf
 export type Person = { id: string; role: Role | null; name?: string; image?: string };
 
 /** What Alto tells the file as someone's access changes (the LiveWorker's onAccess). */
-export type AccessEvent = { type: "granted" | "role" | "revoked" | "left"; user: string; role?: Role };
+export type AccessEvent = { type: "granted" | "role" | "revoked" | "left"; user: string; role?: Role; at: number };
+
+/** Messages in thread ?1. With its channel too, SQLite finds them by messages_in, and doesn't read every message. */
+const IN_THREAD = "channel = (SELECT channel FROM thread_list WHERE id = ?1) AND thread_id = ?1";
 
 /** The community's file, in its SQLite: only what the commands read and write. A later part adds its own tables and columns. */
 export class Store {
@@ -44,7 +47,7 @@ export class Store {
   /** Whether a channel (with its threads) or a thread has words nobody at that page had seen: a message after its newest, or one changed since. */
   wroteSince(where: "channel" | "thread_id", id: string, { v, page, n, own }: Saw): boolean {
     const none = Number.MAX_SAFE_INTEGER;
-    return this.#sql(`SELECT 1 FROM messages WHERE ${where} = ? AND deleted = 0 AND author_kind != 'system' AND ((n > ? AND id NOT IN (SELECT value FROM json_each(?))) OR (changed_v > ? AND changed_page != ?)) LIMIT 1`, id, n ?? none, JSON.stringify(Array.isArray(own) ? own : []), v ?? none, String(page)).length > 0;
+    return this.#sql(`SELECT 1 FROM messages WHERE ${where === "thread_id" ? IN_THREAD : "channel = ?1"} AND deleted = 0 AND author_kind != 'system' AND ((n > ? AND id NOT IN (SELECT value FROM json_each(?))) OR (changed_v > ? AND changed_page != ?)) LIMIT 1`, id, n ?? none, JSON.stringify(Array.isArray(own) ? own : []), v ?? none, String(page)).length > 0;
   }
 
   seeded(): boolean {
@@ -174,7 +177,7 @@ export class Store {
   }
   /** They have read stream `stream` up to `n`. */
   readUnread(user: string, stream: string, n: number): void {
-    this.#sql(`DELETE FROM unread_mentions WHERE user = ? AND message IN (SELECT id FROM messages WHERE coalesce(thread_id, channel) = ? AND n <= ?)`, user, stream, n);
+    this.#sql(`DELETE FROM unread_mentions WHERE user = ?1 AND message IN (SELECT m.id FROM unread_mentions u JOIN messages m ON m.id = u.message WHERE u.user = ?1 AND coalesce(m.thread_id, m.channel) = ?2 AND m.n <= ?3)`, user, stream, n);
   }
   /** Someone went: nothing waits for them. */
   forgetUnread(user: string): void {
@@ -193,10 +196,10 @@ export class Store {
   }
   /** A thread and every message in it, with their reactions and files, and its read markers. */
   removeThread(id: string): void {
-    this.#sql(`UPDATE files SET message = NULL, dropped = 1 WHERE message IN (SELECT id FROM messages WHERE thread_id = ?)`, id);
-    this.#sql(`DELETE FROM reacted WHERE message IN (SELECT id FROM messages WHERE thread_id = ?)`, id);
-    for (const table of ["unread_mentions", "agent_mentions"]) this.#sql(`DELETE FROM ${table} WHERE message IN (SELECT id FROM messages WHERE thread_id = ?)`, id);
-    this.#sql(`DELETE FROM messages WHERE thread_id = ?`, id);
+    this.#sql(`UPDATE files SET message = NULL, dropped = 1 WHERE message IN (SELECT id FROM messages WHERE ${IN_THREAD})`, id);
+    this.#sql(`DELETE FROM reacted WHERE message IN (SELECT id FROM messages WHERE ${IN_THREAD})`, id);
+    for (const table of ["unread_mentions", "agent_mentions"]) this.#sql(`DELETE FROM ${table} WHERE message IN (SELECT id FROM messages WHERE ${IN_THREAD})`, id);
+    this.#sql(`DELETE FROM messages WHERE ${IN_THREAD}`, id);
     this.#sql(`DELETE FROM reads WHERE stream = ?`, id);
     this.#sql(`DELETE FROM thread_list WHERE id = ?`, id);
     this.forget(`thread:${id}`);

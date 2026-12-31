@@ -6,6 +6,7 @@ import { limited } from "../../platform/cloud/answer-limit";
 import { fileName } from "../../../../../packages/protocol/src/shown-name";
 import type { Role } from "../../../../../packages/protocol/src/live-workers";
 import type { Declined, HandOverLook } from "../../../../cloud/files/sharing/hand-over";
+import { noAnswer } from "../../platform/cloud/refusal";
 import { cloudJson, CloudError } from "../../platform/cloud/request";
 import { dropCloudTreeCache } from "../listing/cloud-cache";
 import { cloudTree, WHOLE } from "../listing/cloud-tree";
@@ -39,8 +40,25 @@ export interface FilePerson {
   image?: string;
 }
 
-const soon = <T,>(kind: "read" | "change", path: string, init?: RequestInit): Promise<T> =>
-  limited(kind, () => new CloudError("unreachable", kind === "read" ? "The Alto cloud didn't answer. Try again." : "The Alto cloud didn't answer. It may be done all the same: look before you try again."), (signal, heard) => cloudJson<T>(path, { ...init, signal }).finally(heard));
+/** `ended`: runs as the request ends, and before that when it is given up on. */
+const soon = <T,>(kind: "read" | "change", path: string, init?: RequestInit, ended = () => {}): Promise<T> => {
+  const online = navigator.onLine;
+  const late = () => {
+    ended();
+    return new CloudError("unreachable", kind === "read" ? "The Alto cloud didn't answer. Try again." : "The Alto cloud didn't answer. It may be done all the same: look before you try again.");
+  };
+  return limited(kind, late, (signal, heard) =>
+    cloudJson<T>(path, { ...init, signal })
+      .catch((e: unknown) => {
+        // Out of reach: fetch's own words differ by browser.
+        throw e instanceof TypeError ? new CloudError("unreachable", noAnswer(kind === "change" && online ? "once" : "repeatable")) : e;
+      })
+      .finally(() => {
+        heard();
+        ended();
+      }),
+  );
+};
 
 /** The cloud said that files can't be handed over: this page doesn't ask again. */
 let off = false;
@@ -65,12 +83,14 @@ export async function lookHandOver(f: Pick<OwnedFile, "app" | "file">): Promise<
   return look;
 }
 
-async function press<T>(f: Pick<OwnedFile, "app" | "file">, body: object): Promise<T> {
-  const r = await soon<T>("change", "/hand-overs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, app: f.app, file: f.file }) });
-  // Whose it is may have changed: the next listing says.
-  dropCloudTreeCache();
-  return r;
-}
+/** Something was pressed of a hand-over, whatever was heard of it and however late: Home reads again what this person is asked. */
+export const HAND_OVER_PRESSED = "alto:hand-over-pressed";
+const press = <T,>(f: Pick<OwnedFile, "app" | "file">, body: object): Promise<T> =>
+  soon<T>("change", "/hand-overs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, app: f.app, file: f.file }) }, () => {
+    // Whose it is may have changed: the next listing says.
+    dropCloudTreeCache();
+    window.dispatchEvent(new Event(HAND_OVER_PRESSED));
+  });
 export const askHandOver = (f: OwnedFile, to: string) => press<{ id: string; expiresAt: number }>(f, { op: "ask", to });
 export const takeBackHandOver = (f: OwnedFile, id: string) => press<{ ok: true }>(f, { op: "back", id });
 export const declineHandOver = (a: HandOverAsk) => press<{ ok: true }>(a, { op: "decline", id: a.id });

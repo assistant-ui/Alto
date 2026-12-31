@@ -17,7 +17,8 @@ export function VocabularyDialog({
 }: {
   open: boolean;
   terms: readonly string[];
-  onSave: (terms: string[]) => Promise<unknown>;
+  /** `base`: the list `terms` was written from. */
+  onSave: (terms: string[], base: readonly string[]) => Promise<unknown>;
   onClose: () => void;
 }) {
   const [text, setText] = useState("");
@@ -31,7 +32,7 @@ export function VocabularyDialog({
       setState({ saving: false });
     }
   }, [open]);
-  // Saved elsewhere while open: an untouched text shows the new list; an edited one keeps its edits (save merges them).
+  // Saved elsewhere while open: an untouched text shows the new list; an edited one keeps its edits (onSave merges them).
   useEffect(() => {
     if (open && terms.join("\n") !== base.join("\n") && text === base.join("\n")) {
       setText(terms.join("\n"));
@@ -50,10 +51,7 @@ export function VocabularyDialog({
 
   const save = () => {
     setState({ saving: true });
-    // The edits made here onto the list as it is now, so another window's change since the dialog opened stays.
-    const removed = new Set(base.filter((t) => !lines.includes(t)));
-    const merged = terms.join("\n") === base.join("\n") ? lines : [...terms.filter((t) => !removed.has(t)), ...lines.filter((l) => !base.includes(l) && !terms.includes(l))];
-    onSave(merged).then(onClose, (error: unknown) => setState({ saving: false, error: errorText(error) }));
+    onSave(lines, base).then(onClose, (error: unknown) => setState({ saving: false, error: errorText(error) }));
   };
 
   return (
@@ -68,6 +66,7 @@ export function VocabularyDialog({
         </DialogHeader>
         <Textarea
           value={text}
+          readOnly={state.saving}
           onChange={(event) => setText(event.target.value)}
           rows={10}
           spellCheck={false}
@@ -83,7 +82,7 @@ export function VocabularyDialog({
             Cancel
           </Button>
           <Button onClick={save} disabled={!!problem || state.saving}>
-            Save
+            {state.saving ? "Saving" : "Save"}
           </Button>
         </DialogFooter>
       </DialogContent>

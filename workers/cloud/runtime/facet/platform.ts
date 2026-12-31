@@ -122,6 +122,10 @@ const FACET_AGAIN = __FACET_AGAIN__;
 const TELL_CHANGED_MS = 30_000;
 /** The same in a guest's draft, whose limit depends on what their others hold. */
 const TELL_GUEST_MS = 5_000;
+/** After how many WebSocket messages the supervisor is asked for a call into this facet (#wrote, app-runner.ts platformBusy). On Cloudflare 1,040 to 2,570 on a Canvas board of 2,000 things used the whole limit up; larger boards take fewer. */
+const BUSY_MESSAGES = 50;
+/** And how often at most: each word is one of the calls a facet has before it is restarted (facet-budget.ts). */
+const BUSY_MS = 5_000;
 const GUEST_BURST_ROWS = 250;
 const GUEST_BURST_MESSAGES = 2_000;
 /** A draft that computed this long, in ms, says so, whether or not it wrote a row. */
@@ -515,6 +519,14 @@ function wrap(Base, name) {
       const state = this.#state;
       // A guest's messages cost their draft too (workers/cloud/files/guests/guest-id.ts GUEST_COST), and many rows at once are told at once.
       state.heard = (state.heard ?? 0) + 1;
+      // Whether or not they write: cursors don't.
+      state.sinceBusy = (state.sinceBusy ?? 0) + 1;
+      if (state.sinceBusy >= BUSY_MESSAGES && DATE_NOW() - (state.busyAt ?? 0) >= BUSY_MS) {
+        state.sinceBusy = 0;
+        state.busyAt = DATE_NOW();
+        const p = state.platform;
+        if (p && typeof p.busy === "function") p.busy().catch(() => {});
+      }
       this.#say();
     }
     #say() {

@@ -1,11 +1,13 @@
 import type { LiveWorker } from "@alto-os/sdk";
 import { Button } from "alto-ui";
 import { ago } from "alto-ui/ago";
+import { shortDay } from "alto-ui/by-day";
 import { Boundary } from "alto-ui/boundary";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { callDirect } from "../../shared/direct";
-import type { InnerMessage, Kept, MailBody, MailMessage, MailPart } from "../backend/src/index";
+import type { InnerMessage, Kept, Late, MailBody, MailMessage, MailPart } from "../backend/src/index";
 import { keptGet, keptPut } from "./kept";
 import { safeMailHtml } from "./safe-html";
 
@@ -16,7 +18,7 @@ export const shortDate = (iso?: string) => {
   const today = new Date();
   return d.toDateString() === today.toDateString()
     ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-    : d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() !== today.getFullYear() && { year: "numeric" }) });
+    : shortDay(d.getTime());
 };
 const fullDate = (iso?: string) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
 /** "Ann Lee <ann@x.com>" → "Ann Lee". */
@@ -196,18 +198,18 @@ function MessageBody({ message }: { message: MailMessage }) {
 // ---- One message and its thread
 
 function useMessage(worker: LiveWorker, id: string | undefined) {
-  const [shown, setShown] = useState<{ id: string; message: MailMessage; at: number; stale?: string }>();
+  const [shown, setShown] = useState<{ id: string; message: MailMessage; late?: Late }>();
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
     if (!id) return;
     let live = true;
     setProblem(undefined);
-    void keptGet<{ message: MailMessage; at: number }>(worker.id, `message:${id}`).then((k) => live && k && setShown((s) => (s?.id === id ? s : { id, ...k })));
-    callDirect<Kept<{ message: MailMessage }>>(worker, "message", id)
+    void keptGet<{ message: MailMessage }>(worker.id, `message:${id}`).then((k) => live && k && setShown((s) => (s?.id === id ? s : { id, ...k })));
+    callDirect<Kept<{ message: MailMessage; late?: Late }>>(worker, "message", id)
       .then((r) => {
         if (!live) return;
-        setShown({ id, message: r.message, at: r.at, ...(r.stale && { stale: r.stale }) });
-        void keptPut(worker.id, `message:${id}`, { message: r.message, at: r.at });
+        setShown({ id, message: r.message, ...(r.late && { late: r.late }) });
+        void keptPut(worker.id, `message:${id}`, { message: r.message });
       })
       .catch((e) => live && setProblem(errorText(e)));
     return () => {
@@ -220,6 +222,8 @@ function useMessage(worker: LiveWorker, id: string | undefined) {
 export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id: string; onOpen: (id: string) => void; onBack: () => void }) {
   const { message: shown, problem } = useMessage(worker, id);
   const m = shown?.message;
+  // Nothing at all came: what is shown is this browser's copy.
+  const late = shown?.late ?? (problem ? { why: problem } : undefined);
   return (
     <article className="min-w-0 flex-1 overflow-y-auto px-gutter pb-10 [overflow-wrap:anywhere]">
       <div className="sticky top-0 z-[1] flex items-center gap-2 bg-background py-2 md:hidden">
@@ -227,7 +231,7 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
           Back
         </Button>
       </div>
-      {!m && <p className="py-6 text-center text-muted-foreground">{problem ?? "Opening…"}</p>}
+      {!m && <p role={problem ? "alert" : undefined} className="py-6 text-center text-muted-foreground">{problem ?? "Opening…"}</p>}
       {m && (
         <>
           <h2 className="pt-4 text-title">{m.subject || "(No subject)"}</h2>
@@ -247,13 +251,13 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
                 </>
               )}
             </p>
-            {shown.stale && <p className="text-destructive">Last updated {ago(shown.at)}. {shown.stale}</p>}
           </div>
           <MessageBody key={m.id} message={m} />
-          {m.thread.length > 1 && (
+          {(m.thread.length > 1 || late) && (
             <section className="pt-6">
-              <h3 className="pb-1 text-meta font-medium text-muted-foreground">This thread ({m.thread.length})</h3>
-              {m.thread.map((t) => (
+              <h3 className="pb-1 text-meta font-medium text-muted-foreground">This thread{m.thread.length > 1 && ` (${m.thread.length})`}</h3>
+              {late && <ErrorLine className="text-meta">{late.at ? `Last updated ${ago(late.at)}. ` : "It may have more messages. "}{late.why}</ErrorLine>}
+              {m.thread.length > 1 && m.thread.map((t) => (
                 <button
                   key={t.id}
                   type="button"

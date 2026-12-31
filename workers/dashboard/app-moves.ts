@@ -32,11 +32,15 @@ export const newDid = (app: string) => `did:web:${NEW_HOST}:apps:${app}`;
 export const newFeedPath = (app: string) => `/apps/${app}/feed.json`;
 
 /**
- * Alto examples was published in a Mint store until it moved here: its old DID, whose document Mint serves,
- * with AltoMovedTo once `proof` is here (the old key's: mint key sign-move). Landing the proof
- * starts the move, as one in app-moves.json does; taking it out within 72 hours cancels it.
+ * Alto examples was published in a store of Mint's until Dec 30, 2026, when it moved here: its old DID, whose document
+ * (from-mint.json) and last feed are served at its old address for good (the Worker's fromMint).
  */
-export const FROM_MINT: { app: string; did: string; proof?: string } = { app: "examples", did: "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples", proof: "lmMCbEXNtovRzS12t0LEaLDgztHUEbV8R2poMvrVLRZylxJtSfAzxzBrCf-aYF5lsaBa1k4w8w6Q3wmzmWcBnMmXUn_sfz2liXbhDivHqXPHZfIywF1t5Mo2mfQQPmlw" };
+export const FROM_MINT = {
+  app: "examples",
+  did: "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples",
+  /** The one build its last feed lists: the cloud keeps it (AppBuilds.#makeRoom). */
+  last: { version: "0.0.349", build: 349, hash: "0d0aefd3b7f008402e4db5aca2ddb3638cc8f473d3369eb5b3265080d2ea1854" },
+};
 
 /** The ops the did:keys of Riff, Indexical and PR Summaries signed for their move here (Dec 24, 2026), by app folder. */
 export const KEYED: Readonly<Record<string, { did: string }>> = { ...keyed, [FROM_MINT.app]: FROM_MINT };

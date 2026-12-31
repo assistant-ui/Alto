@@ -9,8 +9,8 @@ type List = keyof Things;
 
 /** The most of each there can be. */
 export const MOST = { strokes: 500, marks: 1000, threads: 500 } satisfies Record<List, number>;
-/** How many that were taken off can still come back to their place. */
-const GONE = 200;
+/** How many that were taken off can still come back to their place: all that one step takes off (Back to the original). */
+const GONE = MOST.strokes + MOST.marks;
 
 export class Edits {
   readonly #sql: Sql;
@@ -61,8 +61,10 @@ export class Edits {
     this.#sql(`INSERT INTO things (id, list, data, of) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, gone = 0 WHERE list = excluded.list AND of = excluded.of`, thing.id, list, JSON.stringify(thing), this.#of);
   }
   take(ids: string[]) {
-    for (const id of ids) this.#sql(`UPDATE things SET gone = 1 WHERE id = ? AND of = ?`, id, this.#of);
-    this.#sql(`DELETE FROM things WHERE gone = 1 AND n NOT IN (SELECT n FROM things WHERE gone = 1 ORDER BY n DESC LIMIT ?)`, GONE);
+    // Numbered by the take, so that the first taken off go first, however old they are.
+    const [last] = this.#sql(`SELECT MAX(gone) AS gone FROM things`);
+    for (const id of ids) this.#sql(`UPDATE things SET gone = ? WHERE id = ? AND of = ?`, Number(last?.gone ?? 0) + 1, id, this.#of);
+    this.#sql(`DELETE FROM things WHERE gone > 0 AND n NOT IN (SELECT n FROM things WHERE gone > 0 ORDER BY gone DESC, n DESC LIMIT ?)`, GONE);
   }
 
   drawn(): { rev: string; data: string } | undefined {

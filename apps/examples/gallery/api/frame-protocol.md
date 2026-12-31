@@ -27,8 +27,9 @@ A website embed provides fewer services than Alto. For example, `@alto-os/shell`
 | `alto:hello` | Request startup context. The sandbox can make a preliminary request, which says with `secrets` that its page passes a frame’s `dbat.secret` on to the broker. An SDK can flag that it acknowledges deleted files. |
 | `alto:hello:reply` | Return the checked identity and available context. This can include version, build, the active file (`grain`), removed file IDs, space reserved for the shell and embed details. A site can include `data` (experimental, at most 64 KB of JSON). |
 | `alto:data` | Experimental. The frame sends just the type, without an ID, once it’s listening. If the JSON text has changed since the hello, the parent sends `{ type: "alto:data", data }`. It sends the whole value again on each change. |
+| `alto:answer` | Experimental. The frame sends `{ type: "alto:answer", data }` with user activation, without an ID or reply. Only its immediate parent handles it. The parent checks the frame, origin, recent press or key and JSON size (at most 64 KB in UTF-8) before calling `onAnswer(data)`. Each answer replaces the last. |
 | `alto:removed-done` | Acknowledge IDs after the app has cleaned up removed local files. |
-| `alto:painted` | The frame reports its initial paint. A shell can have a fallback if the signal never arrives. |
+| `alto:painted` | The frame reports its initial paint, once the page’s module and `defer` scripts have run, so that an `alto:hold` from one of them arrives first. In Chrome and Firefox, a frame in view waits for them at most a second after the paint. A shell can have a fallback if the signal never arrives. |
 | `alto:unseen` | The parent says that it keeps the frame out of sight until `alto:painted`. A browser may not report a paint there, so the frame then sends `alto:painted` once it has text or a loaded image to show. With `load: true` it does so when its page has loaded, even if the page is still empty. |
 | `alto:content` | Optional. After the first paint with the requested content, send `content` as `editable`, `read-only`, `offline`, `degraded`, `failed`, `ready` or `empty` once. A file list can also send `listed` once when the list is complete. The shell can time these separately as `open-content` and `list-complete` (after a load straight into the app: `load-content` and `load-list`). The frame never waits for a reply. |
 | `alto:hold` and `alto:release` | Add and remove a named hold before the frame is shown. `alto.delayShow()` is time limited. Don’t hold the page while waiting for a person. |
@@ -60,6 +61,8 @@ The page can paint before a hosted file connects. Use [`alto.ready()`](#/app-sdk
 | `alto:navigate` | The parent requests an app path and can supply history state, a scroll position and whether the page has to load. This is for paths inside the app. |
 | `alto:open-external` and `alto:open-external:reply` | Ask the parent to handle a link. Check for refusal and leave a usable fallback. |
 | `alto:pressed` | The frame reports input. The parent still checks browser activation where required. |
+| `alto:focus` | Alto’s script can tell the parent when a viewer gains focus. |
+| `alto:restore-caret` | When the parent returns focus to a frame, it asks Alto’s script to restore the caret in the field the person just left. |
 | `alto:save-key` | Pass an unhandled Command-S or Ctrl-S to the shell’s save action. |
 | `alto:assistant-key` | Pass an unhandled Command-period or Ctrl-period to the shell’s assistant action. |
 | `alto:pinch-in` | The parent forwards a trackpad gesture into the frame for the app to handle as a wheel event. |
@@ -132,6 +135,16 @@ An app needs the appropriate declaration and access to the file. Use [`alto.agen
 ## Embeds and shell UI
 
 `alto:embed` identifies a target, a rectangle and an embed ID. `alto:embed-size` reports content height. `alto:embed-end` removes the frame. `alto:selection` lets the shell pass the current selection to an embedded page. A selection is a hint about what to show. It doesn’t authorize a write. [Embed a page or file](#/app-sdk/embed-a-page-or-file).
+
+<!-- app-screens -->
+
+Experimental, not available yet. For an installed app screen, `alto:embed` carries just the slot ID and geometry. The showing app sends `alto:embed-data` with `{ id, screenType, action?, app?, data, revision }` once and on updates. For now Alto takes it only from Inbox. The screen gets data in its hello and over `alto:data`. A view keeps its viewer role until it closes. On the unlocking press for edit or respond the shell sends `alto:screen-press` with `{ x, y }` to the viewer frame, which replies with the same type and `{ control: boolean }`. The shell relays excess vertical scroll distance as `alto:embed-scroll` with `{ id, dy }`.
+
+`alto:embed-size` carries the panel height or the reported page height plus Alto’s line. The showing app may recognize the chosen app by its height. A null height restores the original slot size when the page reports none.
+
+Only an unlocked edit or response screen with a recent press can send an answer. The installed screen determines the type and action. The shell forwards it as `alto:embed-answer` with `{ id, revision, data, screenType, action, app: { did, name } }`. The revision ties it to the current data. Alto forwards an edit as a JSON object of at most 64 KB. The host must check it against the type’s data schema. For a response, Alto rejects an app-supplied ID and forwards only registered fields. The host calls `readAnswer` with the entry and those fields to get the entry’s ID and a one-line sentence of up to 120 characters.
+
+<!-- /app-screens -->
 
 A page given `data` also sends `{ type: "alto:embed-size", height }` to its parent, without an ID. The parent passes the height in CSS pixels to `onHeight`.
 

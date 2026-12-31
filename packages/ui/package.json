@@ -8,6 +8,7 @@
     "**/*.css",
     "./src/storage/kept.ts",
     "./src/kit/mark-space.ts",
+    "./src/input/caret-in-sight.ts",
     "./src/kit/theme.tsx"
   ],
   "exports": {
@@ -29,6 +30,7 @@
     "./flag": "./src/assistant/flag.tsx",
     "./assistant": "./src/assistant/assistant.ts",
     "./assistant-look": "./src/assistant/assistant-look.ts",
+    "./tool-input": "./src/assistant/tool-input.ts",
     "./models": "./src/assistant/models.ts",
     "./templates": "./src/files/templates.ts",
     "./attach": "./src/assistant/attach.ts",
@@ -76,6 +78,9 @@
     "./hover-preview": "./src/controls/hover-preview.tsx",
     "./keys": "./src/input/keys.ts",
     "./named": "./src/text/named.ts",
+    "./moved-caret": "./src/input/moved-caret.ts",
+    "./caret-box": "./src/input/caret-box.ts",
+    "./caret-in-sight": "./src/input/caret-in-sight.ts",
     "./refused-caret": "./src/input/refused-caret.ts",
     "./kit": "./src/kit/index.tsx",
     "./kit/*.css": "./src/kit/*.css",
@@ -128,6 +133,7 @@
     "./retry": "./src/storage/retry.ts",
     "./xml-text": "./src/text/xml-text.ts",
     "./zip-name": "./src/files/zip-name.ts",
+    "./print.css": "./src/print.css",
     "./radix.css": "./src/radix.css",
     "./styles.css": "./src/styles.css",
     "./highlight.css": "./src/highlight.css",

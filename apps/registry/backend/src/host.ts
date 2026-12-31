@@ -10,6 +10,8 @@ import { StatewireReject, useStatewireCommands, useStatewireState } from "statew
 import { tool, useMcpServer } from "statewire/mcp";
 import { elsewhere } from "../../../shared/mcp";
 import { draftOf, EXAMPLE, MAX, nameFor, sizeOf, type Component, type Draft } from "../../shared/item";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 export type State = { components: Component[] };
 export type Commands = {
@@ -76,13 +78,14 @@ const FIELDS = {
   },
 } as const;
 
-const RegistryHost = resource((store: Store) => {
-  const [state] = useStatewireState<State>(() => ({ components: store.all() }));
+const RegistryHost = resource((file: { store: Store; atomic: Atomic }) => {
+  const { store } = file;
+  const [state, ctl] = useStatewireState<State>(() => ({ components: store.all() }));
   const room = (files: Draft["files"], but?: string) => {
     if (state.components.reduce((sum, c) => sum + (c.id === but ? 0 : sizeOf(c.files)), sizeOf(files)) > MAX.all) throw refuse("This registry is full. Remove a component first, or start another registry.", "full");
   };
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     add(id: string, draft: Draft, n?: number) {
       if (!canWrite(this)) throw refuse("Only the registry's owner and editors add components.", "forbidden");
       if (typeof id !== "string" || !/^[\w-]{1,64}$/.test(id)) throw refuse("A component's id is 1 to 64 letters, digits, - or _.", "bad-component");
@@ -133,7 +136,7 @@ const RegistryHost = resource((store: Store) => {
       state.components = state.components.filter((c) => c.id !== id);
       return { removed: id };
     },
-  });
+  }));
 
   const named = (name: unknown) => {
     const found = state.components.find((c) => c.name === name);
@@ -177,7 +180,7 @@ const RegistryHost = resource((store: Store) => {
       }),
       remove: tool({
         description: "Removes a component by its name, for everyone on the file. Send the version read, add or save gave you: it is refused where somebody saved it since, with what it is now. One already gone answers as removed.",
-        parameters: { type: "object", properties: { name: { type: "string" }, version: { type: "integer" } }, required: ["name", "version"] },
+        parameters: { type: "object", properties: { name: { type: "string" }, version: { type: "integer" } }, required: ["name", "version"], additionalProperties: false },
         annotations: { destructiveHint: true, idempotentHint: true },
         execute: async ({ name, version }, { caller }) => {
           const there = state.components.find((c) => c.name === name);
@@ -194,4 +197,4 @@ const RegistryHost = resource((store: Store) => {
   return { state, commands, mcp };
 });
 
-export const registryHost = (store: Store, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => RegistryHost(store), env, sql);
+export const registryHost = (file: { store: Store; atomic: Atomic }, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => RegistryHost(file), env, sql);

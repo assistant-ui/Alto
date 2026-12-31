@@ -134,6 +134,20 @@
 .sheet-scroll:not(:focus-within) .sheet-active {
   box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--navy) 40%, transparent);
 }
+/* A contrast theme draws no shadows and no grounds. */
+@media (forced-colors: active) {
+  .sheet-sel {
+    outline: 1px dashed Highlight;
+    outline-offset: -1px;
+  }
+  .sheet-active {
+    outline: 2px solid;
+    outline-offset: -2px;
+  }
+  .sheet-scroll:focus-within .sheet-active {
+    outline: 3px solid Highlight;
+  }
+}
 /* The text field that holds the grid's focus: unseen on the active cell until an edit opens in it (.sheet-editor). */
 .sheet-field {
   position: absolute;

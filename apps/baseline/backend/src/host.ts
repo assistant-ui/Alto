@@ -23,6 +23,8 @@ import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { mayGo, notDone } from "alto-ui/as-seen";
 import { revOf, sameNote, samePicture, type Saw } from "../../shared/saw";
 import { place } from "../../shared/order";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 /**
  * `by`: the person who added it, and whether an agent of theirs did it for them; a note from before this was kept has none.
@@ -125,6 +127,7 @@ interface BaselineFile {
   once: Once;
   /** The file's events (@alto-os/sdk/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
+  atomic: Atomic;
 }
 
 const NOTE = {
@@ -148,13 +151,13 @@ function picture(data: string): string {
 }
 
 const BaselineHost = resource((file: BaselineFile) => {
-  const [state] = useStatewireState<State>(() => ({ notes: file.notes.all(), here: [] }));
+  const [state, ctl] = useStatewireState<State>(() => ({ notes: file.notes.all(), here: [] }));
   const [here] = useState(() => new Here((now) => void (state.here = now)));
   const added = useMcpEvent({ description: "A new note, added on the page or by an agent.", payload: NOTE });
   const { emit } = added;
   useEffect(() => file.events.attach({ added: emit }), [file, emit]);
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     add(sent: string, once?: string | null, drawn?: string | null, assistant?: boolean) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors add notes.", { code: "forbidden" });
       const data = drawn == null ? undefined : picture(drawn);
@@ -222,7 +225,7 @@ const BaselineHost = resource((file: BaselineFile) => {
       state.notes = state.notes.filter((n) => n.id !== id);
       return { removed: id };
     },
-  });
+  }));
 
   /** An agent's change of a note's words, or its removal: only over the note it read (`rev`). `to`: what it writes; words that are there already are its own call, sent again. */
   const asRead = (id: number, rev: string, to?: string) => {
@@ -243,12 +246,12 @@ const BaselineHost = resource((file: BaselineFile) => {
       }),
       add: tool({
         description: `Adds a note, up to ${MAX_CHARS} characters. Answers its id, and its rev, which change and remove ask for.`,
-        parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+        parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false },
         execute: async ({ text }, { caller }) => ({ ...(await commands.as(caller).add(text, null, null, true)), rev: revOf({ text: words(text) }) }),
       }),
       change: tool({
         description: `Changes what a note says, by its id. Send all of its new text, up to ${MAX_CHARS} characters, and the rev list, add or change answered for it. Refused where somebody has changed it since, with what it says now. Answers its id and new rev.`,
-        parameters: { type: "object", properties: { id: { type: "integer" }, text: { type: "string" }, rev: { type: "string" } }, required: ["id", "text", "rev"] },
+        parameters: { type: "object", properties: { id: { type: "integer" }, text: { type: "string" }, rev: { type: "string" } }, required: ["id", "text", "rev"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ id, text, rev }, { caller }) => {
           asRead(id, rev, text);
@@ -264,13 +267,13 @@ const BaselineHost = resource((file: BaselineFile) => {
       }),
       move: tool({
         description: "Moves a note on the wall by its id: right after the note `under`, or to the top without it.",
-        parameters: { type: "object", properties: { id: { type: "integer" }, under: { type: "integer" } }, required: ["id"] },
+        parameters: { type: "object", properties: { id: { type: "integer" }, under: { type: "integer" } }, required: ["id"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ id, under }, { caller }) => commands.as(caller).move(id, under ?? null),
       }),
       remove: tool({
         description: "Removes a note by its id. rev: the one list, add or change answered for it. Refused where somebody has changed it since, with what it says now.",
-        parameters: { type: "object", properties: { id: { type: "integer" }, rev: { type: "string" } }, required: ["id", "rev"] },
+        parameters: { type: "object", properties: { id: { type: "integer" }, rev: { type: "string" } }, required: ["id", "rev"], additionalProperties: false },
         annotations: { destructiveHint: true, idempotentHint: true },
         execute: ({ id, rev }, { caller }) => {
           asRead(id, rev);

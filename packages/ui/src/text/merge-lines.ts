@@ -41,8 +41,8 @@ export function mergeLines(base: string, mine: string, theirs: string, both = fa
   });
   const out: string[] = [];
   let at = 0;
-  // Lines added where the other side's change begins come before it.
-  for (const change of [...ours, ...rest, ...beside].sort((a, b) => a.from - b.from || a.to - b.to)) {
+  // Lines added where the other side's change begins come before it. At one place: theirs, the lines beside them, then what was added after those.
+  for (const change of [...rest, ...beside, ...ours].sort((a, b) => a.from - b.from || a.to - b.to)) {
     for (; at < change.from; at++) out.push(lines[at]!);
     for (const line of change.lines) out.push(line);
     at = change.to;

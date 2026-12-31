@@ -79,6 +79,7 @@ import { ago } from "alto-ui/ago";
 import { useAppName } from "alto-ui/app-name";
 import { listRow } from "alto-ui/in-time";
 import { AskAlto, PANEL as CHAT, useDocked } from "alto-ui/ask-alto";
+import "alto-ui/caret-in-sight";
 import { useSharedDraft } from "alto-ui/shared-draft";
 import { mayRestart, onRestart } from "alto-ui/restart";
 import { AskField, type Asked } from "alto-ui/ask-field";
@@ -117,7 +118,7 @@ import { isSeen, type Named, type Seen } from "../shared/named";
 import { GLYPHS } from "../shared/glyphs";
 import { wordList } from "./words";
 import { assistantOf } from "./assistant";
-import { blockWords, filesOf, fromText, gridIn, mediaIn, rowsOf, toDocument, toPlain, toText } from "./clip";
+import { blockWords, filesOf, fromText, gridIn, mediaIn, rowsOf, skillIn, toDocument, toPlain, toText } from "./clip";
 import { Editor } from "./editor";
 import { drawn, GLYPH, glyphOf, PageIcon, PageMark } from "./glyphs";
 import { IconPicker } from "./icon-picker";
@@ -144,7 +145,7 @@ import { sayDay, TagMenu, useOffers, useTags, type Tag, type TagSources } from "
 import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, pageOf, plain, type Color, type Mark } from "../shared/inline";
 import { applyWithComments } from "../shared/comments";
 import { AppPage } from "./app";
-import { Files, MediaBlock, PageFiles, TAKES } from "./media";
+import { Files, MediaBlock, PageFiles, sidesIn, TAKES } from "./media";
 import { DocGrid } from "./grid";
 import { templateBlocks, TEMPLATES, type Template } from "./templates";
 import { drawnAs, paper, shapeKey, type Shape } from "./wait";
@@ -1162,7 +1163,10 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
     const size = new ResizeObserver(place);
     size.observe(root.current);
     for (const el of layer.current!.querySelectorAll(':scope > :is([data-kind="table"], [data-kind="grid"], [data-kind="example"], [data-kind="media"], [data-kind="math"])')) size.observe(el);
-    return () => (rows.disconnect(), size.disconnect());
+    // On paper a wide table wraps, and is higher.
+    const paper = matchMedia("print");
+    paper.addEventListener("change", place);
+    return () => (rows.disconnect(), size.disconnect(), paper.removeEventListener("change", place));
   }, [editor, tables]);
   return (
     <div ref={layer} className="drawn">
@@ -1188,7 +1192,7 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
         ) : (
           b.kind === "table" && (
             <div key={b.id} className="drawn-table" data-for={b.id} data-kind="table">
-              <DocTable text={b.text} canEdit={canEdit} focus={b.id === made} onWrite={(text) => !!editor?.write(b.id, text)} onProblem={(text) => say(text, true)} />
+              <DocTable text={b.text} canEdit={canEdit} focus={b.id === made} onWrite={(text) => !!editor?.write(b.id, text)} onUndo={(again) => !!editor?.undo(again, b.id)} onProblem={(text) => say(text, true)} />
             </div>
           )
         ),
@@ -1208,7 +1212,7 @@ function CalloutMark({ block, onPick }: { block: Block; onPick?: (icon: string) 
   return (
     <div className="drawn-mark" data-for={block.id} data-kind="callout" style={tone && { color: `var(--tx-${tone})` }}>
       {onPick ? (
-        <Pop label="Callout icon" align="start" tip="Change icon" trigger={<button type="button" className="callout-icon" aria-label={icon ? `Callout icon: ${iconSaid(icon)}` : "Callout icon"}>{mark}</button>}>
+        <Pop label="Callout icon" align="start" tip="Change icon" trigger={<button type="button" className="callout-icon on-paper" aria-label={icon ? `Callout icon: ${iconSaid(icon)}` : "Callout icon"}>{mark}</button>}>
           {(close) => <IconPicker value={icon} onPick={(to) => (close(), onPick(to))} />}
         </Pop>
       ) : (
@@ -1545,12 +1549,14 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     if (state.parent) listed.reload();
   }, [state.parent, listed.reload]);
   const trail = ancestors(listed.pages, state.parent, file);
-  // From anywhere on the page, in its words too: the list of commands opens, and the theme turns to the other one.
+  // From anywhere on the page, in its words too: the list of commands opens, and the theme turns to the other one. A
+  // viewer's words never have the keyboard, so their ⌘A would take the buttons too, and the tables ahead of the words.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
       if (e.key === "/") setCommands((open) => !open);
       else if (shortcutKey(e) === "d" && !e.repeat) setDark(!isDark());
+      else if (shortcutKey(e) === "a" && root.current!.contentEditable === "false" && root.current!.checkVisibility() && !(e.target as Element).closest("input, textarea, [contenteditable='true'], [role='dialog']")) getSelection()!.selectAllChildren(root.current!);
       else return;
       e.preventDefault();
     };
@@ -1561,7 +1567,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const blocks = state.order.flatMap((id) => state.blocks[id] ?? []);
   const editor = held.current;
   const flagged = canEdit ? editor?.flagged : undefined;
-  const find = <Find root={root} blocks={blocks} el={(id) => editor?.el(id)} onClose={() => setSeeking(false)} />;
+  const find = <Find root={root} blocks={blocks} el={(id) => editor?.el(id)} mine={() => editor?.mine} onClose={() => setSeeking(false)} />;
   /** A sandbox page's files, the same list for as long as they hold the same. */
   const code = JSON.stringify(state.files);
   const files = useMemo(() => Object.entries(state.files).map(([path, text]) => ({ path, text })), [code]);
@@ -1715,6 +1721,18 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
         if (undone && edit.files) runs.undo(edit.files, undone.files, missed);
         else handed.current = missed;
       },
+      onPicture(src) {
+        const [head, body] = src.split(",");
+        const type = head!.slice(5, -7);
+        const read = atob(body!);
+        const bytes = new Uint8Array(read.length);
+        for (let i = 0; i < read.length; i++) bytes[i] = read.charCodeAt(i);
+        const media = pageFiles.hold(new File([bytes], `Picture.${type.slice(6)}`, { type }));
+        void pageFiles.send(media.id);
+        return mediaText({ ...media, ...sidesIn(bytes) });
+      },
+      onCopyFiles: (texts) => pageFiles.note(texts),
+      onPasteFiles: (texts, note) => pageFiles.bring(texts, note, (e) => latest.current.problem(e)),
       onProblem: (e) => latest.current.problem(e),
       onSelect: redraw,
       onKey(e) {
@@ -1848,7 +1866,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
 
   /** The block level with the pointer gets the grip, beside its first line. */
   function hover(e: ReactPointerEvent) {
-    if (!canEdit || coding || coarse.matches || narrow.matches || gripOpen || drop || e.buttons) return;
+    if (!canEdit || coding || e.pointerType === "touch" || narrow.matches || gripOpen || drop || e.buttons) return;
     const page = root.current!.getBoundingClientRect();
     // A table, an equation and a sandbox are drawn over their blocks: the pointer finds what is drawn, which says whose it is.
     const hit = document.elementFromPoint(page.left + 4, e.clientY);
@@ -1863,7 +1881,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     if (grip?.id !== el.dataset.id || grip.top !== top) setGrip({ id: el.dataset.id, top, left: page.left - 30 });
   }
 
-  /** The grip dragged: the block follows as a line where it would land, and lands there when it is let go. */
+  /** The grip dragged: the block follows as a line where it would land, and lands there when it is let go. A drag the browser takes away moves nothing. */
   function drag(e: ReactPointerEvent<HTMLElement>, id: string) {
     if (e.button) return;
     const from = e.clientY;
@@ -1882,12 +1900,14 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       to = { id, after: (next < 0 ? all.at(-1) : all[next - 1])?.id ?? null, top: before ? before.top - 1 : page.bottom + 1, left: page.left, width: page.width };
       setDrop(to);
     };
-    const end = () => {
+    const end = (up: PointerEvent) => {
       handle.removeEventListener("pointermove", move);
       if (!to) return;
-      // The press that ends a drag isn't one on the grip's menu.
-      handle.addEventListener("click", (c) => (c.preventDefault(), c.stopPropagation()), { capture: true, once: true });
-      held.current!.move(to.id, to.after);
+      if (up.type === "pointerup") {
+        // The press that ends a drag isn't one on the grip's menu.
+        handle.addEventListener("click", (c) => (c.preventDefault(), c.stopPropagation()), { capture: true, once: true });
+        held.current!.move(to.id, to.after);
+      }
       setDrop(undefined);
       setGrip(undefined);
     };
@@ -1984,15 +2004,18 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     // The limit counts characters, and one takes at most three bytes, with a mark of three before them all.
     const text = picked.size > 3 * MAX.chars + 3 ? undefined : await textOf(picked);
     if (text === undefined || text.length > MAX.chars) return say("That file is too long for one page.");
-    const made = fromText(text);
+    const skill = skillIn(text);
+    const made = fromText(skill?.under ?? text);
     if (!made.length) return say("That file has no writing in it.");
     const anew = fresh.current || !blank || !canEdit;
     const first = made[0]!.kind === "h1" ? titleOf(made[0]!.text) : undefined;
-    const headed = first !== undefined && (anew || !state.title) && made.length > 1;
-    const title = headed ? first : cut(oneLine(picked.name.replace(/\.[^.]+$/, "")), MAX.title);
+    // A skill's name is its title's (skillName): a heading that would give it another stays in the writing.
+    const headed = first !== undefined && (anew || !state.title) && made.length > 1 && (!skill || skillName(first) === skill.name);
+    const title = headed ? first : cut(oneLine(skill?.name ?? picked.name.replace(/\.[^.]+$/, "")), MAX.title);
+    const about = skill && { skill: skill.skill };
     const written = headed ? made.slice(1) : made;
-    if (anew) return onMake({ title, ...diff([], written.map((b) => ({ id: newId(), ...b }))) });
-    editor?.fill(written, state.title ? {} : { title });
+    if (anew) return onMake({ title, ...about, ...diff([], written.map((b) => ({ id: newId(), ...b }))) });
+    editor?.fill(written, { ...(!state.title && { title }), ...about });
   }
   /**
    * Starts a page from a template: a new one when that was asked for (the menu's New page), else this one while nothing is written on it (with the template's name and icon where
@@ -2039,7 +2062,9 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const read = () => {
     const page = root.current?.closest(".page");
     const line = page && page.scrollTop > 0 && page.scrollTop + page.clientHeight >= page.scrollHeight - 2 ? innerHeight : 120;
-    setReading(heads.filter((h) => (editor?.el(h.id)?.getBoundingClientRect().top ?? Infinity) < line).at(-1)?.id ?? heads[0]?.id);
+    const at = heads.filter((h) => (editor?.el(h.id)?.getBoundingClientRect().top ?? Infinity) < line).at(-1)?.id ?? heads[0]?.id;
+    // The same one set again would still leave React an update after every draw: 50 in a row, as keys wait for a slow page, and it throws.
+    if (at !== reading) setReading(at);
   };
   useEffect(read);
   return (
@@ -2130,7 +2155,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
                     align="start"
                     tip="Change icon"
                     trigger={
-                      <button type="button" className="page-icon" aria-label={`Icon: ${iconSaid(icon)}`} data-pick="icon">
+                      <button type="button" className="page-icon on-paper" aria-label={`Icon: ${iconSaid(icon)}`} data-pick="icon">
                         <span key={icon}>
                           <PageIcon icon={icon} size={44} />
                         </span>
@@ -2834,22 +2859,34 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   /** Everyone else's place in the page: each other page it is open in, this person's own other windows too. */
   const cursors: Cursor[] = peers.filter((p) => p.id !== tab && p.where).map((p) => ({ id: p.id, name: byId.get(p.user)?.name, image: byId.get(p.user)?.image, color: p.color, where: p.where }));
   const canEdit = useCanWrite(worker);
+  useLayoutEffect(() => void (files.canEdit = canEdit), [files, canEdit]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const editor = useRef<Editor>(undefined);
   const page = useRef(state);
   page.current = state;
+  files.shows = (id) => Object.values(page.current?.blocks ?? {}).some((b) => b.kind === "media" && b.text.includes(id));
+  useLayoutEffect(() => files.next(), [files, state?.blocks]);
   // Every edit goes to the file as it is made: the page restarts once none is on its way.
   const [sending] = useState(() => new Sending());
   /** Its files that this person took away last, not brought back since. */
   const leaving = useRef(new Set<string>());
   /** One at a time: a second press while a copy is being made makes no second copy, and Alto doesn't restart the page meanwhile. */
   const busy = useRef(false);
-  // A file on the page that isn't in its file yet, on its way or failed, is only here.
+  // A file on the page that isn't in its file yet, on its way or failed, is only here. One still read from another page comes only while this one stays.
   const uploading = () =>
     Object.values(page.current?.blocks ?? {}).some((b) => {
       const held = b.kind === "media" && files.get(mediaIn(b.text)?.id ?? "");
-      return held && held.blob && (held.share !== undefined || held.problem);
+      return held && (held.coming || (held.blob && (held.share !== undefined || held.problem)));
     });
+  // Those whose upload the lost connection ended go up once it is back, as edits do.
+  useEffect(() => {
+    if (connection.degraded) return;
+    for (const b of Object.values(page.current?.blocks ?? {})) {
+      const media = b.kind === "media" && mediaIn(b.text);
+      const held = media && files.get(media.id);
+      if (held && held.blob && held.problem) void files.send(media.id);
+    }
+  }, [connection.degraded]);
   // A comment being written is only on this page, and its field may be gone: Alto's own look lets go of such words after a while.
   // So are the title's last letters, until its field saves them (useSharedDraft).
   const titling = () => {

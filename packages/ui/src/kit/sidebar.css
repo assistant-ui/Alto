@@ -176,7 +176,7 @@
   }
 }
 /* There the fill is hard to see, or not drawn. */
-@media (prefers-contrast: more), (forced-colors: active) {
+@media (prefers-contrast: more) {
   .sidebar-fill ~ .sidebar-item > [aria-current] {
     text-decoration: underline;
   }

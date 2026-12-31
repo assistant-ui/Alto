@@ -1,0 +1,60 @@
+/*
+ * An app on paper: its <main> alone, white and in the light colors, as long as it is. An app that is a document
+ * imports it beside its look.
+ */
+@media print {
+  /* Bars, panels, toasts and menus, all that is beside <main>; and what is in it to press or open, but for a button that is part of the document. */
+  :has(main) > :not(main, :has(main)),
+  main :is(button:not(.on-paper), nav, [role="dialog"]) {
+    display: none !important;
+  }
+  :is(main, :has(main)) {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    -webkit-mask: none !important;
+    mask: none !important;
+  }
+  /* Not where the browser doesn't know `update`: a Dark theme somebody chose is on paper too there (kit/theme.tsx), and the browser darkens its words only without this. */
+  @media (update: none) {
+    :is(main, :has(main)) {
+      background: #fff !important;
+      /* The grounds of code, callouts and ticked boxes, which browsers leave out. */
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+  }
+  main {
+    padding: 0 !important;
+  }
+  /* What says what to write in an empty field, title or line, which keeps its height; not a list's number or a to-do's tick. */
+  main ::placeholder {
+    color: transparent !important;
+  }
+  main [data-placeholder]::before,
+  main [data-empty]:not([data-checked])::after {
+    visibility: hidden;
+  }
+  /* What scrolls sideways on a screen is wrapped instead. */
+  main :is(pre, :has(> table)) {
+    overflow: visible !important;
+  }
+  main :is(pre, pre code) {
+    white-space: pre-wrap !important;
+  }
+  main :is(pre, th, td) {
+    overflow-wrap: anywhere;
+  }
+  main table {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  main textarea {
+    field-sizing: content;
+    height: auto !important;
+  }
+  main :is(tr, img) {
+    break-inside: avoid;
+  }
+}

@@ -79,7 +79,10 @@ async function clientHeaders(app: BackendApp, h: Headers) {
 export async function sendToCloud(app: BackendApp, url: URL, method: string, headers: Headers, body: ArrayBuffer | undefined, signal: AbortSignal, sending?: Sending) {
   const h = new Headers(headers);
   await clientHeaders(app, h);
-  const go = (fresh = false) => (sending?.(true), signedFetch(app.did, method, url, { headers: h, body, signal }, fresh));
+  /** Whether the call itself went out, and wasn't refused for want of its build. */
+  let sent = false;
+  const say: Sending = (now) => (sending?.(now), void (sent = now));
+  const go = (fresh = false) => (say(true), signedFetch(app.did, method, url, { headers: h, body, signal }, fresh));
   try {
     // Signed out: say so before uploading the bundle for nothing; signed in, mint the token and check the bundle in parallel.
     const path = url.pathname.slice(BASE.length);
@@ -95,7 +98,7 @@ export async function sendToCloud(app: BackendApp, url: URL, method: string, hea
       const said = (await res.clone().json().catch(() => null)) as { error?: string; hash?: string } | null;
       const hash = await buildOf(app);
       if (said?.error === "bundle-unknown" && (said.hash || hash) === hash) {
-        sending?.(false);
+        say(false);
         forgetUploaded(app.did, hash);
         await ensureUploaded(app.did, uploadOf(app));
         res = await go();
@@ -107,7 +110,7 @@ export async function sendToCloud(app: BackendApp, url: URL, method: string, hea
     if (signal.aborted) throw e;
     // `unsent`: said before the call went out (who is signed in, the app's token, its build), so nothing was done.
     if (e instanceof CloudError) return Response.json({ error: e.code, message: e.message, unsent: true }, { status: e.code === "signed-out" ? 401 : e.code === "removed" ? 410 : 503 });
-    return jsonError(503, "cloud-unavailable", e instanceof TypeError ? noAnswer() : e instanceof Error ? e.message : String(e));
+    return Response.json({ error: "cloud-unavailable", message: e instanceof TypeError ? noAnswer() : e instanceof Error ? e.message : String(e), ...(!sent && { unsent: true }) }, { status: 503 });
   }
 }
 

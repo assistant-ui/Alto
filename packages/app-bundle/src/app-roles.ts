@@ -42,7 +42,7 @@ export const ROLES = {
 /** Alto's own assistant, Chat, by its DID: it serves the role while no app holds it (CHAT_ENTRY). */
 export const OWN_ASSISTANT = "did:web:alto-os.com:apps:chat";
 
-/** An app of Alto's own, by its DID. Mint's are under the same host, and none of them. */
+/** An app of Alto's own, by its DID. */
 const ALTO_APP = /^did:web:(alto-os\.com|appos\.assistant-ui\.workers\.dev):apps:[a-z0-9-]+$/;
 /** Whether `did` is one: only in these does the person's assistant work in files so far. */
 export const isAltoApp = (did: string): boolean => ALTO_APP.test(did);
@@ -52,9 +52,7 @@ export type RoleName = keyof typeof ROLES;
 export const isRole = (v: unknown): v is RoleName => typeof v === "string" && Object.hasOwn(ROLES, v);
 
 /**
- * Who may hold each role: "any" app that says it can, or only these first-party ones, by exact DID. Not a prefix: Mint
- * gives every store's apps DIDs on Alto's own host (did:web:<host>:mint:<store>:<app>), so a host prefix would let any
- * Mint publisher's app hold a role, and an AI gateway sees every app's prompts. An assistant sees no more than the
+ * Who may hold each role: "any" app that says it can, or only these first-party ones, by exact DID: an AI gateway sees every app's prompts. An assistant sees no more than the
  * glance, so anyone's app may be one.
  */
 export const ROLE_APPS: Record<RoleName, readonly string[] | "any"> = {

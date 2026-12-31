@@ -22,8 +22,8 @@ Base: the actor's CLI URL (what "Connect an agent" shows and `board attach <url>
 | Route | Answers |
 | --- | --- |
 | `GET document` | `DocumentResponse`: the main `BoardDocument` plus `viewer`, the caller (`board` null before setup), and `turns`: each open task's turn as the board has it (`TaskTurn`), which the CLI prints as it is. A PR step has no turn of its own (no `pr` root since AUI-730): its root is `agent` (a check failing, conflicts, changes requested, approved for the agent to merge, or no reviewer named), `external` on `CI` (checks running or not read yet) or on a reviewer outside the board, or `user` (its reviewer a member, `on` their member id; none: the claimant, approved or handed back to them) |
-| `GET tasks/:key` | `{ task: Task, log: LogEntry[] }`, open or closed; a bare number is this board's key |
-| `GET tasks` | `{ tasks }`: every task, open and completed, a row each by number (`board tasks --all`): `{ key, title, phase, ending?: { kind, reason?, of? }, project?: <its path>, createdAt, updatedAt: <its log's newest entry>, completedAt? }` |
+| `GET tasks/:key` | `{ task: Task, log: LogEntry[], category? }`, open or closed (`category`: the name of the one it shows in, on a board that has them); a bare number is this board's key |
+| `GET tasks` | `{ tasks }`: every task, open and completed, a row each by number (`board tasks --all`): `{ key, title, phase, ending?: { kind, reason?, of? }, project?: <its path>, category?: <its own: a lane's id, or other>, createdAt, updatedAt: <its log's newest entry>, completedAt? }` |
 | `POST commands` with `{ command, args }` (a `Command`) | 200 `CommandResult`; a refusal answers its `status` with the `Refusal` as the body |
 | `GET events?from=<seq>\|now` with `Accept: text/event-stream` | SSE, below. `&hears=0`: a copy (a host's record of the lane, `board stream --json` with `BOARD_HEARS=off`): the same rows, and presence never counts it as the agent hearing the board |
 | `GET presence` | `Presence` |

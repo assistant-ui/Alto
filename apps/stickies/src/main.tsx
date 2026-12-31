@@ -11,6 +11,7 @@ import { dropDeleted, openBoard, type BoardFile, type LiveBoardFile } from "../.
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useLiveBoard } from "../../shared/use-live-board";
 import { AppName } from "alto-ui/app-name";
+import "alto-ui/caret-in-sight";
 import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
 import { Bar, Confirm, Icon, IconButton, Toasts, Waiting, useNarrow, type Connection, type Toast } from "alto-ui/kit";
 import { useRemovedWords } from "alto-ui/removed-words";
@@ -77,6 +78,7 @@ function LocalBoard({ storage }: { storage: string }) {
  */
 function Board({ state, send, canEdit, connection = HERE, note, onCloseNote }: { state: State; send: Send; canEdit: boolean; connection?: Connection; note?: Toast; onCloseNote?: (id: number) => void }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  /** The sticky Remove asks about, as it is while it asks: what somebody else writes meanwhile doesn't go with it. */
   const [removing, setRemoving] = useState<Note>();
   /** The sticky just put up here, which takes the caret; and the color the next one has, the last one picked. */
   const [fresh, setFresh] = useState<string>();
@@ -115,6 +117,8 @@ function Board({ state, send, canEdit, connection = HERE, note, onCloseNote }: {
   });
   /** Writes on a sticky. Where it has no room for what each of two wrote, the words written here go on a new one. */
   async function write(note: Note, text: string, from: string): Promise<Kept> {
+    // Written here, it is still as it was seen. A field may be left only as the question opens.
+    setRemoving((asked) => asked && (asked.id === note.id ? { ...asked, text } : asked));
     try {
       return await removed.write(note, text, from);
     } catch (e) {
@@ -134,8 +138,8 @@ function Board({ state, send, canEdit, connection = HERE, note, onCloseNote }: {
     const box = ground.current?.getBoundingClientRect();
     add(listed || !box ? undefined : place(e.clientX - box.left - SIZE / 2, e.clientY - box.top - 20));
   }
-  /** Its words go along as they are now, with what was just typed here: written on by somebody else since, it stays. */
-  const remove = ({ id }: Note) => void run(removed.take(id, () => send.remove(id, now.current.notes.find((n) => n.id === id)?.text)));
+  /** Its words go along as they were seen: written on by somebody else since, it stays. */
+  const remove = ({ id, text }: Note) => void run(removed.take(id, () => send.remove(id, text)));
 
   const shown = useMemo(() => [...(note ? [note] : []), ...removed.toasts, ...toasts], [note, removed.toasts, toasts]);
   // Room past the last sticky each way, so one can be put beyond it.

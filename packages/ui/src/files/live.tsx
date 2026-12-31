@@ -3,7 +3,6 @@ import { RotateCcw } from "lucide-react"
 import { alto, type LiveWorker } from "@alto-os/sdk"
 
 import { Button } from "../controls/button"
-import { cn } from "../controls/cn"
 import { useWhyStopped } from "../kit/waiting"
 
 // A LiveWorker file's page: whether the person may change it, and how its live connection is. Pages pass Statewire's
@@ -56,27 +55,4 @@ function Waiting({ connection, worker, loading, failed }: { connection: Connecti
   )
 }
 
-/**
- * Once the file's state came: one line while the connection is down, since what's shown may be stale. `unsaved` adds
- * that changes made now wait in this tab.
- */
-function Offline({ connection, unsaved, className }: { connection: Connection; unsaved?: boolean; className?: string }) {
-  if (!connection.degraded) return null
-  const stopped = connection.status === "stopped"
-  // Its host says this person is no longer on the file (cloudTransport names it): nothing connects again.
-  const noAccess = connection.status === "stopped" && connection.code === "not-member"
-  return (
-    <p role="status" className={cn("flex items-center gap-2 text-meta text-muted-foreground", className)}>
-      <span className="min-w-0 flex-1">
-        {noAccess ? "You don't have access to this file. What's here stays until you leave." : stopped ? (unsaved ? "Disconnected. Changes aren't saved." : "Disconnected.") : connection.code === "guest-fast" ? "Changes are paused for a moment. Keep this tab open so they save." : connection.code === "guest-pages" ? "Open in too many tabs. Close one, and this one goes on." : unsaved ? "Offline. Keep this tab open so changes save." : "Offline, reconnecting…"}
-      </span>
-      {stopped && !noAccess && (
-        <Button variant="outline" size="xs" onClick={() => connection.reconnect()}>
-          Try again
-        </Button>
-      )}
-    </p>
-  )
-}
-
-export { canWrite, Offline, useCanWrite, Waiting }
+export { canWrite, useCanWrite, Waiting }

@@ -5,7 +5,8 @@ import { Skeleton, SkeletonWait } from "../../components/skeleton-reveal";
 import { amount } from "../../../../cloud/files/storage/person-storage";
 import { appWithBundleId } from "../../apps/records/store";
 import { useAccount } from "../../account/session";
-import { acceptHandOver, answerLeft, askHandOver, declineHandOver, filePeople, handOvers, lookHandOver, sharedFilesOwned, takeBackHandOver, whenGoneHandOver, type FilePerson, type HandOverAsk, type HandOverLook, type OwnedFile } from "./hand-over";
+import { acceptHandOver, answerLeft, askHandOver, declineHandOver, filePeople, HAND_OVER_PRESSED, handOvers, lookHandOver, sharedFilesOwned, takeBackHandOver, whenGoneHandOver, type FilePerson, type HandOverAsk, type HandOverLook, type OwnedFile } from "./hand-over";
+import { shortDay, shortDayTime } from "alto-ui/by-day";
 import { initials } from "alto-ui/first-letter";
 import { shownName } from "../../../../../packages/protocol/src/shown-name";
 import { Avatar } from "../../components/avatar";
@@ -18,9 +19,6 @@ import { errorLine } from "../../components/looks";
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** What a file takes of somebody's storage. */
 const size = (bytes: number) => (bytes < 1024 ** 2 ? "less than 1 MB" : amount(bytes));
-const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-/** When an accepted hand-over takes effect: "Dec 30, 10:40 AM". */
-export const dueAt = (t: number) => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 /** Their handle, which they can't make up, else their name. */
 const called = (p: FilePerson | undefined) => (p?.handle ? `@${p.handle}` : (p?.name ?? "Someone"));
 
@@ -207,8 +205,8 @@ export function SharedFilesOwned() {
               ? r.error
               : ask
                 ? ask.due !== undefined
-                  ? `${name(ask.to)} accepted. It's theirs on ${dueAt(ask.due)}`
-                  : `Waiting for ${name(ask.to)} to accept, until ${day(ask.expiresAt)}`
+                  ? `${name(ask.to)} accepted. It's theirs on ${shortDayTime(ask.due)}`
+                  : `Waiting for ${name(ask.to)} to accept, until ${shortDay(ask.expiresAt)}`
                 : look!.cant
                   ? `${look!.cant} It is deleted with your account.`
                   : gone && "to" in gone
@@ -289,7 +287,7 @@ export function TakeOverDialog({ ask, onClose, onTaken, onDeclined }: { ask: Han
       dismissOnBackdrop
       busy={busy}
       onClose={onClose}
-      heading={due === undefined ? <>Take over {ask.title ? <QuotedName max={120}>{ask.title}</QuotedName> : "this file"}?</> : <>{ask.title ? <QuotedName max={120}>{ask.title}</QuotedName> : "This file"} is yours on {dueAt(due)}</>}
+      heading={due === undefined ? <>Take over {ask.title ? <QuotedName max={120}>{ask.title}</QuotedName> : "this file"}?</> : <>{ask.title ? <QuotedName max={120}>{ask.title}</QuotedName> : "This file"} is yours on {shortDayTime(due)}</>}
       description={
         look &&
         (due === undefined ? (
@@ -395,7 +393,7 @@ export function LeftDialog({ ask, onClose, onAnswered }: { ask: HandOverAsk; onC
             {app ? `A file of ${app}` : "A file of an app that isn't on this device"}, {size(look.bytes)}, with {look.people} {look.people === 1 ? "person" : "people"} on it.
           </li>
           <li>It was closed to the web, and agents were taken off it. Share links from before no longer work.</li>
-          <li>Pass it on, and it goes to the next editor who can take it: those its owner added first, then those who joined by a link. You stay as an editor.{look.left ? ` You can until ${day(look.left.until)}.` : ""}</li>
+          <li>Pass it on, and it goes to the next editor who can take it: those its owner added first, then those who joined by a link. You stay as an editor.{look.left ? ` You can until ${shortDay(look.left.until)}.` : ""}</li>
           {look.path && (
             <li>
               <a className="text-foreground underline underline-offset-2" href={look.path} target="_blank" rel="noopener">
@@ -415,7 +413,7 @@ export function LeftDialog({ ask, onClose, onAnswered }: { ask: HandOverAsk; onC
 }
 
 /**
- * Home's rows of what this person is asked to take over: read again each time the window is back, and on `visit`. The
+ * Home's rows of what this person is asked to take over: read again each time the window or the connection is back or one was answered, and on `visit`. The
  * second takes one out that was answered here; the third notes when an accepted one is theirs.
  */
 export function useHandOverAsks(signedIn: boolean, visit: string): [HandOverAsk[], (a: HandOverAsk) => void, (a: HandOverAsk, due: number) => void] {
@@ -428,9 +426,13 @@ export function useHandOverAsks(signedIn: boolean, visit: string): [HandOverAsk[
     const read = () => void handOvers().then((r) => live && setAsks(r.handOvers.filter((a) => !over.current.has(a.id))), () => {});
     read();
     window.addEventListener("focus", read);
+    window.addEventListener("online", read);
+    window.addEventListener(HAND_OVER_PRESSED, read);
     return () => {
       live = false;
       window.removeEventListener("focus", read);
+      window.removeEventListener("online", read);
+      window.removeEventListener(HAND_OVER_PRESSED, read);
     };
   }, [signedIn, visit]);
   return [asks, (a) => (over.current.add(a.id), setAsks((all) => all.filter((x) => x.id !== a.id))), (a, due) => setAsks((all) => all.map((x) => (x.id === a.id ? { ...x, due } : x)))];

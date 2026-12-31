@@ -151,13 +151,13 @@ export function useCommunityMcp({ file, state, reaches, agentOf, within, sibling
       }),
       thread: tool({
         description: `Starts a thread from a channel's message: { message: its id, title: up to ${LIMITS.title} characters }. Answers the thread's id, for send and read; a message that has one already answers that one's.`,
-        parameters: { type: "object", properties: { message: { type: "string" }, title: { type: "string" } }, required: ["message", "title"] },
+        parameters: { type: "object", properties: { message: { type: "string" }, title: { type: "string" } }, required: ["message", "title"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ message, title }, { caller }) => commands.as(caller).threadNew(crypto.randomUUID(), message, title),
       }),
       "post.solve": tool({
         description: "Marks a forum's post solved: { thread: the post's id }. Only your own post, or as an agent one whose author asks you to, in a message there that mentions you.",
-        parameters: { type: "object", properties: { thread: { type: "string" } }, required: ["thread"] },
+        parameters: { type: "object", properties: { thread: { type: "string" } }, required: ["thread"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ thread }, { caller }) => commands.as(caller).threadEdit(thread, { solved: true }),
       }),
@@ -174,13 +174,13 @@ export function useCommunityMcp({ file, state, reaches, agentOf, within, sibling
       }),
       edit: tool({
         description: "Gives one of your messages new words: { id, text }.",
-        parameters: { type: "object", properties: { id: { type: "string" }, text: { type: "string" } }, required: ["id", "text"] },
+        parameters: { type: "object", properties: { id: { type: "string" }, text: { type: "string" } }, required: ["id", "text"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ id, text }, { caller }) => commands.as(caller).edit(id, text),
       }),
       delete: tool({
         description: "Deletes one of your messages by its id. One a reply quotes shows as \"Message deleted\".",
-        parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+        parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false },
         annotations: { destructiveHint: true, idempotentHint: true },
         execute: ({ id }, { caller }) => commands.as(caller).delete(id),
       }),

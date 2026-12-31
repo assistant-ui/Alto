@@ -281,7 +281,7 @@ export class DidMoves extends DurableObject<Env> {
    */
   async #check(from: string, row: DidMove | null, posted?: MoveOp): Promise<DidMove | null> {
     const now = Date.now();
-    const fetcher = didFetcher(this.env, this.ctx.exports);
+    const fetcher = didFetcher(this.ctx.exports);
     const sql = this.ctx.storage.sql;
     const op = posted ?? this.#newest(from)?.op ?? row?.op;
     const held = row?.state === "pending" ? this.#seen(from) : undefined;

@@ -4,12 +4,13 @@
 import { Button, cn, ConfirmButton, Input, Select } from "alto-ui";
 import { LineCounts } from "alto-ui/diff";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { escapes } from "alto-ui/keys";
 import { useRef, useState } from "react";
 import { MAX_ANSWER_NOTE } from "../shared/limits";
 import type { Answer, Evidence, Hunch, Miss, Review } from "../backend/src/reviews-schema";
 import { inline } from "./markdown";
-import { call, Colophon, Header, isOwner, Lede, Link, plural, post, Row, Screen, Section, Tag, Time } from "./page";
+import { call, Colophon, decider, Header, isOwner, Lede, Link, plural, post, Row, Screen, Section, Tag, Time } from "./page";
 import { shortRef } from "./review-list";
 import { keepMiss, keepNote, keptMiss, keptNote, thisVisit, refresh, setShown, signedOut } from "./state";
 import { TooLong } from "./too-long";
@@ -37,6 +38,9 @@ function evidenceHref(r: Review, e: Evidence, anchors: Map<string, string>): str
   return undefined;
 }
 
+/** An answer as it was read: what a note is written against. */
+type Was = Pick<Answer, "agree" | "note">;
+
 export type ReviewData = { shown: Shown; anchors: Map<string, string> };
 
 export async function loadReview(id: number): Promise<ReviewData> {
@@ -63,6 +67,7 @@ async function readAgain(id: number) {
   const fresh = await call<Shown>(`/reviews/${id}`);
   if (onScreen() === s) setShown({ ...s, shown: { ...s.shown, ...fresh } });
   else if (onScreen()) refresh();
+  return fresh;
 }
 
 const ACTIONS = "flex flex-wrap items-center gap-2";
@@ -71,8 +76,8 @@ const noteOf = (hunch: Hunch, agree: boolean) => `${hunch.id} ${agree}`;
 
 /** /r/<id>: Verify, then Compare. */
 export function ReviewScreen({ data }: { data: ReviewData }) {
-  /** The hunch whose note field is open, the answer it goes with (the one just sent, before the review reads it back) and the note it opened with, and what's typed on this page and not saved, by noteOf. A note that came along, or was typed before, is only in keptNote. */
-  const [{ noting, typed }, setNotes] = useState<{ noting?: { hunch: string; agree: boolean; was?: string }; typed: Readonly<Record<string, string | undefined>> }>({ typed: {} });
+  /** The hunch whose note field is open, the answer it goes with (the one just sent, before the review reads it back), the note it opened with and the answer it changes, and what's typed on this page and not saved, by noteOf. A note that came along, or was typed before, is only in keptNote. */
+  const [{ noting, typed }, setNotes] = useState<{ noting?: { hunch: string; agree: boolean; was?: string; base: Was }; typed: Readonly<Record<string, string | undefined>> }>({ typed: {} });
   /** The missed hunch as typed on this page; till then, what is kept of it (keptMiss) shows. */
   const [missTyped, setMiss] = useState<{ text: string; principle: string }>();
   /** Signed out: nothing they typed stays on the page. */
@@ -104,13 +109,13 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
   const typeMiss = (next: typeof miss) => (keepMiss(id, next), setMiss(next));
 
   /** One tap: the answer is recorded (a disagreement opens the note field); the review is read again. */
-  async function answer(h: Hunch, agree: boolean, said: Answer | undefined, note?: string) {
+  async function answer(h: Hunch, agree: boolean, said: Answer | undefined, note?: string, was?: Was) {
     if (sending) return;
     setSending(h.id);
     setProblem(undefined);
     try {
       const keep = note ?? (said?.agree === agree ? said.note : undefined);
-      await post(`/reviews/${id}/answer`, { hunch: h.id, agree, ...(keep && { note: keep }) });
+      await post(`/reviews/${id}/answer`, { hunch: h.id, agree, ...(keep && { note: keep }), was });
       setSending(undefined);
       // Signed out meanwhile: what follows keeps no note of theirs.
       if (person !== signedOut()) return;
@@ -127,7 +132,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
       if (back && replaced) keepNote(id, back, { text: replaced, replaced: true });
       if (note !== undefined && (draft?.text.trim() ?? note) === note) keepNote(id, at);
       setNotes((now) => {
-        if (note === undefined && !agree) return { noting: { hunch: h.id, agree, was: said?.note }, typed: carried ? { ...now.typed, [at]: undefined } : now.typed };
+        if (note === undefined && !agree) return { noting: { hunch: h.id, agree, was: said?.note, base: { agree, note: keep } }, typed: carried ? { ...now.typed, [at]: undefined } : now.typed };
         if (note !== undefined && (now.typed[at]?.trim() ?? note) !== note) return now;
         return { noting: now.noting?.hunch === h.id ? undefined : now.noting, typed: note === undefined ? now.typed : { ...now.typed, [at]: undefined } };
       });
@@ -135,6 +140,10 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
     } catch (e) {
       setSending(undefined);
       setProblem({ hunch: h.id, text: errorText(e) });
+      // Changed meanwhile: the note typed stays, now against the answer as it is (said in the problem).
+      if (!was || (e as { code?: string }).code !== "changed") return;
+      const now = (await readAgain(id).catch(() => undefined))?.answers.find((a) => a.hunch === h.id);
+      if (now) setNotes((n) => (n.noting?.hunch === h.id ? { ...n, noting: { ...n.noting, base: now } } : n));
     }
   }
 
@@ -174,7 +183,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
   const philosophy = r.philosophy.version ? `version ${r.philosophy.version}` : `its proposal #${r.philosophy.proposal}`;
 
   function noteField(h: Hunch, said: Answer | undefined) {
-    const { agree, was = "" } = noting!;
+    const { agree, was = "", base } = noting!;
     const at = noteOf(h, agree);
     const draft = keptNote(id, at);
     const saved = (draft?.carried || draft?.replaced) && said?.agree === agree ? said.note : undefined;
@@ -189,7 +198,9 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
         className="flex flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (text.trim().length <= MAX_ANSWER_NOTE) void answer(h, agree, said, text.trim());
+          // As it was: nothing to save, and it may have changed in another window.
+          if (agree === base.agree && text.trim() === (base.note ?? "")) return skip();
+          if (text.trim().length <= MAX_ANSWER_NOTE) void answer(h, agree, said, text.trim(), { agree: base.agree, note: base.note });
         }}
       >
         <Input
@@ -238,7 +249,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
           {button(true)}
           {button(false)}
           {said && !open && (
-            <Button variant="ghost" className="text-muted-foreground" onClick={() => setNotes({ noting: { hunch: h.id, agree: said.agree, was: said.note }, typed })}>
+            <Button variant="ghost" className="text-muted-foreground" onClick={() => setNotes({ noting: { hunch: h.id, agree: said.agree, was: said.note, base: said }, typed })}>
               {said.note ? "Edit note" : "Add a note"}
             </Button>
           )}
@@ -250,7 +261,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
             {`: ${said.note}`}
           </p>
         )}
-        {problem?.hunch === h.id && <p className="text-sm text-destructive">{problem.text}</p>}
+        {problem?.hunch === h.id && <ErrorLine className="text-sm">{problem.text}</ErrorLine>}
       </div>
     );
   }
@@ -338,7 +349,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
       </header>
       {r.needsSimon.length > 0 && (
         <section className="mb-4 border-l-2 border-brand/60 pl-3.5">
-          <h3 className="mb-1 text-meta font-semibold text-brand">Needs you</h3>
+          <h3 className="mb-1 text-meta font-semibold text-brand">Needs {decider()}</h3>
           <ul className="list-disc space-y-1 pl-5">
             {r.needsSimon.map((n, i) => (
               <li key={i}>{inline(n)}</li>
@@ -357,7 +368,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
         {r.hunches.map(hunchView)}
       </Section>
       <Section title="Compare">
-        <Lede>{`You judged ${judged} of ${r.hunches.length}. Add the hunches you had that it didn't: each counts against its trust.`}</Lede>
+        <Lede>{`${judged} of ${r.hunches.length} judged. ${owner ? "Add the hunches you had that it didn't: each" : "Each hunch the owner had that it didn't"} counts against its trust.`}</Lede>
         {misses.map((m) => (
           <Row
             key={m.id}
@@ -400,12 +411,12 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
                 {missBusy ? "Adding" : "Add"}
               </Button>
             </div>
-            {missProblem && <p className="text-sm text-destructive">{missProblem}</p>}
+            {missProblem && <ErrorLine className="text-sm">{missProblem}</ErrorLine>}
           </form>
         )}
       </Section>
       <Colophon>
-        {"Your answers feed trust per principle and future philosophy edits: "}
+        {"The answers feed trust per principle and future philosophy edits: "}
         <Link to="/r" className="underline underline-offset-2">
           Reviews
         </Link>

@@ -114,7 +114,7 @@ class Queue<S> {
   over = false;
   /** Somebody signed out here then: what was done up to it is kept no more, what was done since is. */
   private from = -Infinity;
-  /** When each was done; one made of several, as the last of them. */
+  /** When each was done; one made anew of others, as the oldest that changes the same things. One without a time is as old as can be. */
   private at = new WeakMap<Sent, number>();
   /** Tells this page's part of what is kept from another's. */
   readonly page = Math.random().toString(36).slice(2);
@@ -158,7 +158,7 @@ class Queue<S> {
   /** Keeps what waits for the page after this one. */
   keep() {
     if (this.over) return;
-    const sent = this.sent.filter((one) => this.at.get(one)! > this.from);
+    const sent = this.since();
     const ids = new Set(sent.flatMap((one) => this.of.touches(one)));
     this.unkept = !leaveIn(device, this.key, sent, new Map([...this.before].filter(([id]) => ids.has(id))));
   }
@@ -167,11 +167,43 @@ class Queue<S> {
     this.from = Math.max(this.from, before);
     this.leaves?.();
   }
-  /** `sent` in place of what waits, the same changes. */
-  private put(sent: Sent[]) {
-    const last = Math.max(...this.sent.map((one) => this.at.get(one)!));
-    for (const one of sent) if (!this.at.has(one)) this.at.set(one, last);
-    this.sent = sent;
+  /**
+   * What waits and was done since somebody signed out here last. Not a change to a thing that one from before it waits for
+   * as well: it has that one's words in it.
+   */
+  private since(): Sent[] {
+    if (this.from === -Infinity) return this.sent;
+    const before = new Set<string>();
+    return this.sent.filter((one) => {
+      const ids = this.of.touches(one);
+      if (this.when(one) > this.from && !ids.some((id) => before.has(id))) return true;
+      for (const id of ids) before.add(id);
+      return false;
+    });
+  }
+  private when(one: Sent): number {
+    return this.at.get(one) ?? -Infinity;
+  }
+  /**
+   * Makes what waits anew, the same changes: an app may put several things in one command. What was done before somebody
+   * signed out and what was done since are made apart, and never change the same thing (since).
+   */
+  private anew(make: (sent: Sent[]) => Sent[]) {
+    const since = this.since();
+    const old = this.sent.filter((one) => !since.includes(one));
+    this.sent = [old, since].flatMap((some) => (some.length ? this.timed(some, make(some)) : []));
+  }
+  /** `sent`, made of `from`, with their times. */
+  private timed(from: readonly Sent[], sent: Sent[]): Sent[] {
+    const was = from.map((one) => ({ at: this.when(one), ids: this.of.touches(one) }));
+    for (const one of sent) {
+      if (this.at.has(one)) continue;
+      const ids = this.of.touches(one);
+      const same = was.filter((old) => old.ids.some((id) => ids.includes(id)));
+      // One of a thing that none of them named (words laid beside another's): of any of them.
+      this.at.set(one, Math.min(...(same.length ? same : was).map((old) => old.at)));
+    }
+    return sent;
   }
   drop() {
     leaveIn(device, this.key, []);
@@ -236,8 +268,13 @@ class Queue<S> {
     if (this.busy || this.paused || !this.ready || !this.sent.length) return undefined;
     if (this.gap && this.now) {
       this.gap = false;
-      const { sent, lost } = since(this.of, this.sent, this.before, this.now);
-      this.put(sent.flatMap((one) => this.of.parts(one)));
+      let lost = false;
+      this.anew((some) => {
+        const ids = new Set(some.flatMap((one) => this.of.touches(one)));
+        const made = since(this.of, some, new Map([...this.before].filter(([id]) => ids.has(id))), this.now!);
+        lost ||= made.lost;
+        return made.sent.flatMap((one) => this.of.parts(one));
+      });
       if (this.heldNext) for (const one of this.sent) this.held.add(one);
       this.heldNext = false;
       this.before = new Map(this.sent.flatMap((one) => this.of.touches(one)).map((id) => [id, this.now!.get(id)]));
@@ -245,10 +282,11 @@ class Queue<S> {
       if (lost) this.refused(new Error("Somebody else changed the same things since, so some of your last changes aren't there."));
       if (!this.sent.length) return void (this.waits = undefined);
     }
-    if (this.sent.length > 1 && this.of.fewer) this.put(this.of.fewer(this.sent));
+    const { fewer } = this.of;
+    if (this.sent.length > 1 && fewer) this.anew((some) => fewer(some));
     if (this.full) {
       const at = this.sent.findIndex((sent) => this.of.past(sent, []));
-      if (at > 0) this.put([this.sent[at]!, ...this.of.past(this.sent[at]!, this.sent.slice(0, at))!, ...this.sent.slice(at + 1)]);
+      if (at > 0) this.sent = this.timed(this.sent, [this.sent[at]!, ...this.of.past(this.sent[at]!, this.sent.slice(0, at))!, ...this.sent.slice(at + 1)]);
     }
     const sent = this.sent[0]!;
     this.busy = true;

@@ -5,7 +5,7 @@
 import "alto-ui/kit/command.css?scoped=quick-open";
 import { useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
-import { commitFirst, composing, escapes } from "alto-ui/keys";
+import { commitFirst, composing } from "alto-ui/keys";
 import { FileName } from "../../components/file-name";
 import { IconButton } from "../../components/button";
 import { Dialog } from "../../components/dialog";
@@ -34,8 +34,6 @@ function useSearch(query: string, done: (to: Where) => void) {
 
   const onKeyDown = (e: KeyboardEvent) => {
     // While an input method (Japanese, Chinese…) is choosing a word, its keys are its own: Enter takes the word.
-    // An Esc that ends what is being composed must not close the dialog, either.
-    if (e.key === "Escape" && !escapes(e)) e.preventDefault();
     if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();

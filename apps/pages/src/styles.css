@@ -1,5 +1,6 @@
 /* The look is the kit's (alto-ui/kit.css, .claude/skills/alto-app/design.md). Below is only Pages' own: the page of writing, which is the person's and has its own sizes, and what floats over it. */
 @import "alto-ui/kit.css";
+@import "alto-ui/print.css";
 
 /* The glass look, for a person who turns it on in Settings (main.tsx says so on the document): what floats over the page
    is see-through, with the page blurred under it. The kit's menus are so already (its --glass); with the look on they
@@ -600,6 +601,12 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
   }
   .tag:has(> button) {
     padding-right: 22px;
+  }
+}
+@media print {
+  .tag-add,
+  .math-empty {
+    display: none;
   }
 }
 /* Over a subpage's title: the pages it is inside, outermost first with a stroke after each, small and quiet. Each
@@ -2076,6 +2083,8 @@ code.blk {
   background: none;
   color: var(--ink-3);
   cursor: grab;
+  /* A finger or a pen on it drags the block, and doesn't scroll the page. */
+  touch-action: none;
   transition: color 80ms ease-out;
 }
 .grip > .ib:is(:hover, :focus-visible) {

@@ -49,6 +49,7 @@ import { moveToHost } from "../../../files/move-to-host";
 import { newOf } from "../../../files/create";
 import { filesUnread } from "../../../files/listing/unread";
 import { background, waited } from "../../../platform/browser/stale-chunks";
+import { stillHere } from "../../../shell/tabs/navigation/still-here";
 
 /** Whether `liveWorker` is a file of this app's: the one it runs (`liveFile`), or another of its files the person has. */
 export const ownFile = async (appId: string, liveFile: LiveFile | undefined, liveWorker: string): Promise<boolean> =>
@@ -57,12 +58,16 @@ export const ownFile = async (appId: string, liveFile: LiveFile | undefined, liv
 /** How long an app's hello waits for its file to move to a host; the SDK gives the whole hello 20 s. */
 const MOVE_WAIT_MS = 10_000;
 
+const LOST = "No answer came, so this may be done all the same. Look before you try again.";
+
 /**
  * What an app hears of an error of the shell's: its code, and its message, but the bridge's own words where the shell's may
- * name one of the person's hosts: one that doesn't answer, or a request that failed (Chrome says to where).
+ * name one of the person's hosts: one that doesn't answer, or a request that failed (Chrome says to where). A change whose
+ * answer was lost may be in: "unsure" says so in words made for the app (calls.ts), and any other code gets the bridge's.
  */
 export function told(e: unknown): { error: string; message: string } {
   const error = (e as { code?: string })?.code ?? "error";
+  if (e instanceof CloudError && e.lost && error !== "unsure") return { error, message: LOST };
   if (error === "unreachable" || error === "no-host" || error === "no-answer" || outage(e)) return { error, message: NO_ANSWER };
   if (e instanceof TypeError) return { error, message: "Alto couldn't do that. Try again in a moment." };
   return { error, message: e instanceof Error ? e.message : String(e) };
@@ -164,6 +169,7 @@ export async function cloudRequest(
       // A page another app shows (src/runtime/sandbox/embeds.ts): which app, and what is selected there now.
       // A file's (alto.embedFile) runs as a viewer at most (`role`): @alto-os/sdk caps its own calls with it too.
       ...(embed ? { embedded: { app: embed.by, ...(embed.role ? { role: embed.role } : {}) }, selection: embed.selection.get() } : {}),
+      ...(import.meta.env.VITE_APP_SCREENS === "1" && embed?.screen && { data: embed.screen.hello() }),
       // DBAT: where this host's broker is (src/runtime/dbat/shell.ts), for the app's own token (backend.token()). A file on
       // another host gets its host's broker only when the app first needs it (alto:dbat-broker): looking it up costs
       // that host a request, and most apps never make a direct call.
@@ -199,14 +205,14 @@ export async function cloudRequest(
   switch (name) {
     case "alto:new-grain": {
       // alto.newLiveFile(): New, as the app's start page has it (files/create.ts newOf). Opens in its own tab.
-      const at = window.location.pathname;
+      const still = stillHere("pathname");
       const id = await newOf(current);
       if (!id) throw new CloudError("cancelled", "No file was made.");
       const made = await getLiveFile(id);
       // Signed out, an app that keeps its files on hosts alone (files/create.ts newFile).
       if (!made) throw new CloudError("signed-out", accountNeeded(current));
       // Not over another tab the person went to while it was made: the app gets the file either way.
-      if (window.location.pathname === at) own(made.id);
+      if (still()) own(made.id);
       // Not `id`: that names the request its reply answers.
       return { file: made.id, kind: made.kind } satisfies Reply<"alto:new-grain">;
     }
@@ -507,12 +513,12 @@ export async function cloudRequest(
     }
     case "alto:check-update": {
       // The app asks for its newest build now (alto.checkForUpdate): its feed, applied at once (updateNow).
-      const result = await updateNow(app.id);
+      const result = await updateNow(app.id, { quiet: embed?.role === "viewer" });
       return { ...result } satisfies Reply<"alto:check-update">;
     }
     case "alto:dbat-broker":
       // An app's own call to a file on another host, or to its server: that host's broker, framed here the first time.
-      return brokerHelloFor(await callActor(msg.to, liveFile?.actor), picture, asks) satisfies Promise<Reply<"alto:dbat-broker">>;
+      return brokerHelloFor(await callActor(msg.to, liveFile?.actor), picture || embed?.role === "viewer", asks) satisfies Promise<Reply<"alto:dbat-broker">>;
     case "alto:dbat-connect":
       // An app whose target's host refused its token (login_required, consent_required): "Connect <host>", then its
       // broker again. Only the shell's question and the host's own page: the app learns only whether to ask again.

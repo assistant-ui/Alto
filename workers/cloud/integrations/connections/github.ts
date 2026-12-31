@@ -287,7 +287,7 @@ async function revokeGrant(app: OAuthApp, access: string, signal: AbortSignal): 
  * Who the token signs in as: their login, id and avatar (never an email). Throws "reconnect" when GitHub refuses the
  * token, "unavailable" when it can't say.
  */
-async function whoIs(_app: OAuthApp, access: string): Promise<{ login: string; id: number; avatar?: string }> {
+async function whoIs(access: string): Promise<{ login: string; id: number; avatar?: string }> {
   const headers = withCredential(new URL(`${GITHUB_API}/user`), HOSTS, outgoingHeaders({}), access);
   const res = await fetch(`${GITHUB_API}/user`, { headers, redirect: "manual", signal: AbortSignal.timeout(SIGN_IN_MS) }).catch(() => undefined);
   if (!res?.ok) {
@@ -345,7 +345,7 @@ function githubSession(store: SessionStore, env: ProviderEnv): ProviderSession |
    * say: forgetting a sign-in can't be undone.
    */
   const signInOver = async (token: string, row: string | undefined): Promise<boolean> => {
-    const refused = await whoIs(app, token).then(() => false, (e: unknown) => e instanceof Refusal && e.code === "reconnect");
+    const refused = await whoIs(token).then(() => false, (e: unknown) => e instanceof Refusal && e.code === "reconnect");
     if (refused) await refreshing?.catch(() => {});
     return refused && [row, undefined].includes(store.row("token"));
   };
@@ -364,7 +364,7 @@ function githubSession(store: SessionStore, env: ProviderEnv): ProviderSession |
       await store.put("states", JSON.stringify(states));
       if (!s) throw new Refusal("bad-request", `That GitHub sign-in expired or isn't this account's. Connect again.`);
       const tokens = await exchangeCode(app, query.get("code") ?? "", s.redirectUri);
-      const who = await whoIs(app, tokens.access);
+      const who = await whoIs(tokens.access);
       // A sign-in as someone else replaces the last one; its authorization stays at the provider until they revoke it there.
       await store.put("token", JSON.stringify(tokens));
       return { login: who.login, id: who.id, ...(who.avatar ? { avatar: who.avatar } : {}) };

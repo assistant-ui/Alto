@@ -357,6 +357,13 @@ export function readDesign(input: unknown): Design {
   return doc;
 }
 
+/** Where a layer has its fill: imported ones may have a backgroundColor, and the later of two is drawn. */
+export const fillOf = (n: Layer) => Object.keys(n.style).findLast((key) => key === "background" || key === "backgroundColor") ?? "background";
+
+/** Whether `key` is a part of the value `whole` that the inspector has a row for, as Side padding is of Padding. */
+const isPart = (key: string, whole: string) => whole === "borderRadius" ? /^border.+Radius$/.test(key)
+  : key.startsWith(whole) && /^(padding(Inline|Block)|flex(Grow|Shrink)|border(Top|Right|Bottom|Left)(Width|Style|Color)?)$/.test(key);
+
 export function apply(doc: Design, changes: Op[]): Design {
   checkSize(changes);
   const next: Design = { ...JSON.parse(JSON.stringify({ ...doc, assets: {} })), assets: { ...doc.assets } };
@@ -409,7 +416,13 @@ export function apply(doc: Design, changes: Op[]): Design {
         else if (to) node.to = to;
       } else for (const [k, v] of Object.entries(change.style)) {
         if (v === null) delete node.style[k];
-        else node.style[k] = v;
+        else {
+          // A new whole value goes under the parts already there: the later is drawn. Not where an instance has its own, which would go under them too.
+          const parts = k in node.style ? [] : Object.entries(node.style).filter(([key]) => isPart(key, k));
+          const under = parts.length && !layers(next.boards).some((n) => n.source === node.id && k in n.style);
+          if (under) for (const [key] of parts) delete node.style[key];
+          Object.assign(node.style, { [k]: v }, under && Object.fromEntries(parts));
+        }
       }
     }
   }

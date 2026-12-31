@@ -46,6 +46,7 @@ import { useOpenApp } from "../../files/opening/use-open-app";
 import { useStorePlace } from "../../apps/catalog/store-role";
 import { PRODUCT_NAME } from "../../name";
 import { activeAppId } from "../tabs/navigation/addresses";
+import { goAsLink } from "../tabs/navigation/history";
 import { AppIcon } from "../../components/app-icon";
 import { Avatar } from "../../components/avatar";
 import { Button, IconButton } from "../../components/button";
@@ -247,7 +248,7 @@ function NavMenu({ onHome, onClose, onNew, onPage }: { onHome: boolean; onClose:
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
   // A link, so it opens in a new browser tab as one does.
-  const to = (href: string, go: () => void = () => void navigate(href)) => ({
+  const to = (href: string, go: () => void = () => goAsLink(href, navigate)) => ({
     href,
     onClick: (e: MouseEvent) => {
       if (!plain(e)) return;
@@ -331,7 +332,7 @@ function Places({ onHome, onNew, onPage }: { onHome: boolean; onNew: () => void;
   const newTab = `/apps/${NEW_TAB_ID}` as const;
   const onNewTab = pathname === newTab;
   // A link, so it opens in a new browser tab as one does.
-  const to = (href: string, go: () => void = () => void navigate(href)) => ({
+  const to = (href: string, go: () => void = () => goAsLink(href, navigate)) => ({
     href,
     onClick: (e: MouseEvent) => plain(e) && go(),
   });
@@ -416,7 +417,7 @@ function GetMac() {
   if (!mac || !onMac() || altoDesktop()) return null;
   return (
     <div className={flatBar}>
-      <IconButton icon="download-01" label="Get Alto for Mac" tip="Get Alto for Mac" onClick={() => void navigate(MAC_PAGE)} />
+      <IconButton icon="download-01" label="Get Alto for Mac" tip="Get Alto for Mac" onClick={() => goAsLink(MAC_PAGE, navigate)} />
     </div>
   );
 }
@@ -727,7 +728,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
     href,
     onClick: (e: MouseEvent) => {
       if (!plain(e)) return;
-      navigate(href);
+      goAsLink(href, navigate);
     },
   });
   const openFile = (file: HomeFile) => void openHomeFile(file).then(goFromHere(), failed);

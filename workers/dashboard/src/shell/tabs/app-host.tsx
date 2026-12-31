@@ -99,7 +99,7 @@ export function AppHost({ side, children }: { side?: string; /** Drawn over the 
             }
           }
         }
-        bringTabsBack((id) => byFile.has(id), (id) => !here.has(id));
+        bringTabsBack(person, (id) => byFile.has(id), (id) => !here.has(id));
       });
     };
     sync();

@@ -3,10 +3,10 @@ import { Skeleton, Suggestions, type Suggestion } from "alto-ui/kit";
 import { Icon as KitIcon } from "alto-ui/kit/icons";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { dropLiveWorkersCache } from "../../runtime/live-workers/cache";
 import { answerInvite } from "../../files/sharing/invitations";
 import { dismissNotice, loadNotices, type Note } from "./use-notices";
 import { failed } from "../panels/say";
+import { stillHere } from "../tabs/navigation/still-here";
 import { shownName } from "../../../../../packages/protocol/src/shown-name";
 import { waited } from "../../platform/browser/stale-chunks";
 import { requestPermission } from "../../runtime/permissions/permissions";
@@ -53,14 +53,14 @@ function useItems(notes: Note[] | undefined, update: Update, close: () => void) 
   };
   const answer = async (n: Note, invite: { app: string; id: string }, accept: boolean) => {
     setBusy(true);
+    const still = stillHere();
     try {
       await answerInvite(invite, accept);
       if (!accept) return;
-      dropLiveWorkersCache(invite.app);
-      go(`/a/${encodeURIComponent(n.app)}/${encodeURIComponent(invite.id)}`);
+      // Not over a person who went elsewhere meanwhile.
+      if (still()) go(`/a/${encodeURIComponent(n.app)}/${encodeURIComponent(invite.id)}`);
     } catch (e) {
       failed(e);
-      void loadNotices();
     } finally {
       setBusy(false);
     }

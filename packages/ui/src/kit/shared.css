@@ -1,4 +1,5 @@
 @import "../reading.css";
+@import "../forced-colors.css";
 /*
  * The kit's tokens Alto's shell draws with too (its header's bars and menus, Home's picked apps and their toolbar, and
  * the kit's Toasts; the tips' light bulb, lit), under --kit-* so they never clash with the shell's own names. The base kit takes its
@@ -17,6 +18,7 @@
   --kit-shadow-menu: 0 6px 20px #00000014, 0 0 0 0.5px #0000001f;
   /* What floats well over the page: a picture card. */
   --kit-shadow-float: 0 14px 26px -5px #0000002e, 0 3px 6px -1px #00000017, 0 0 0 0.5px #00000012;
+  --kit-shadow-toast: 0 1px 3px #00000014, 0 10px 28px #0000001f;
   /* The light at the edge of glass, and its shadow. */
   --kit-shadow-glass: inset 1px 1px 1px -0.5px #ffffffe6, inset -1px -1px 1px -0.5px #ffffffb3, inset 0 0 8px #ffffff59, 0 0 0 0.5px #0000001a, 0 8px 24px #0000001f;
   /* A menu's corners, and what its glass does to what is under it. */
@@ -28,6 +30,7 @@
   --kit-ink-3: #8f8f8f;
   --kit-ink-4: #c7c7c7;
   --kit-line: #ededed;
+  --kit-line-2: #00000012;
   /* A hairline in a toolbar, and the blue of what is picked: Home's apps (the shell) as an app's own. */
   --kit-track: #f4f4f4;
   --kit-blue: #3b66bf;
@@ -60,11 +63,13 @@
     --kit-shadow-pill: 0 0 0 1px #ffffff12, 0 4px 16px #00000047;
     --kit-shadow-menu: 0 8px 20px #00000066, 0 0 0 0.5px #ffffff2b;
     --kit-shadow-float: 0 14px 30px -5px #00000080, 0 3px 8px -1px #0000004d, 0 0 0 0.5px #ffffff2b;
+    --kit-shadow-toast: 0 10px 28px #00000080;
     --kit-shadow-glass: inset 1px 1px 1px -0.5px #ffffff73, inset -1px -1px 1px -0.5px #ffffff40, inset 0 0 8px #ffffff14, 0 0 0 0.5px #00000066, 0 8px 24px #00000066;
     --kit-ink: #f3f3f3;
     --kit-ink-2: #b0b0b0;
     --kit-ink-4: #6a6a6a;
     --kit-line: #ffffff17;
+    --kit-line-2: #ffffff21;
     --kit-track: #ffffff12;
     --kit-blue: #4a79d8;
     --kit-tint: #2a3a56;
@@ -87,11 +92,13 @@
   --kit-shadow-pill: 0 0 0 1px #ffffff12, 0 4px 16px #00000047;
   --kit-shadow-menu: 0 8px 20px #00000066, 0 0 0 0.5px #ffffff2b;
   --kit-shadow-float: 0 14px 30px -5px #00000080, 0 3px 8px -1px #0000004d, 0 0 0 0.5px #ffffff2b;
+  --kit-shadow-toast: 0 10px 28px #00000080;
   --kit-shadow-glass: inset 1px 1px 1px -0.5px #ffffff73, inset -1px -1px 1px -0.5px #ffffff40, inset 0 0 8px #ffffff14, 0 0 0 0.5px #00000066, 0 8px 24px #00000066;
   --kit-ink: #f3f3f3;
   --kit-ink-2: #b0b0b0;
   --kit-ink-4: #6a6a6a;
   --kit-line: #ffffff17;
+  --kit-line-2: #ffffff21;
   --kit-track: #ffffff12;
   --kit-blue: #4a79d8;
   --kit-tint: #2a3a56;

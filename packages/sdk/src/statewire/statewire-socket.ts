@@ -12,6 +12,7 @@
 // only its answer says their role now (alto.onAccess).
 import { backend, CloudError, type LiveWorker } from "../index.ts";
 import { MAX_BODY } from "../page/backend.ts";
+import { onAbort } from "../page/on-abort.ts";
 import { DRAFT_DISPLACED } from "../../../protocol/src/guest-calls.ts";
 
 /** How long a socket may take to open before its attach goes over HTTP: half of what Statewire gives a dial. */
@@ -177,7 +178,8 @@ async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit): Pr
   if (!ws) return undefined;
   const drop = () => ws.close();
   if (signal?.aborted) return drop(), undefined;
-  signal?.addEventListener("abort", drop, { once: true });
+  // Until the socket ends, by whichever side.
+  ws.addEventListener("close", onAbort(signal, drop), { once: true });
 
   if (!(await opens(ws, signal))) {
     drop();
@@ -191,6 +193,7 @@ async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit): Pr
   ws.send(frame);
 
   const sentAt = Date.now();
+  let over = () => {};
   const first = await new Promise<string | undefined>((answer) => {
     ws.onmessage = (e) => e.data !== "{}" && answer(typeof e.data === "string" ? e.data : undefined);
     ws.onclose = (e) => {
@@ -198,8 +201,9 @@ async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit): Pr
       answer(undefined);
     };
     // Not left to onclose: a socket whose other side is silent closes only when the browser gives up on it (Chromium: 60 s).
-    signal?.addEventListener("abort", () => answer(undefined), { once: true });
+    over = onAbort(signal, () => answer(undefined));
   });
+  over();
   if (first === undefined) {
     drop();
     // Ended by the other side (a host restarting, say), or given up by Statewire, unanswered: a line that dropped, or a
@@ -287,11 +291,11 @@ function untilSocket(liveWorker: LiveWorker, door: Door, res: Response): Respons
 function opens(ws: WebSocket, signal?: AbortSignal | null): Promise<boolean> {
   if (ws.readyState === 1) return Promise.resolve(true);
   return new Promise((answer) => {
-    const timer = setTimeout(() => answer(false), OPEN_MS);
-    const settle = (yes: boolean) => (clearTimeout(timer), answer(yes));
+    const timer = setTimeout(() => settle(false), OPEN_MS);
+    const over = onAbort(signal, () => settle(false));
+    const settle = (yes: boolean) => (clearTimeout(timer), over(), answer(yes));
     ws.onopen = () => settle(true);
     ws.onclose = () => settle(false);
-    signal?.addEventListener("abort", () => settle(false), { once: true });
   });
 }
 

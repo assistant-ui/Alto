@@ -4,8 +4,9 @@ import { useArmed } from "../../components/use-armed";
 import { answerInvite, INVITE_ANSWERED, invites, type Invite } from "./invitations";
 import { dropLiveWorkersCache } from "../../runtime/live-workers/cache";
 import { ghostButton } from "../../components/button";
-import { LeftDialog, TakeOverDialog, dueAt, useHandOverAsks } from "./hand-over-dialogs";
+import { LeftDialog, TakeOverDialog, useHandOverAsks } from "./hand-over-dialogs";
 import type { HandOverAsk } from "./hand-over";
+import { shortDayTime } from "alto-ui/by-day";
 import { Name } from "../../components/file-name";
 
 const invitedError = "error text-danger mt-3 mx-0 mb-0 basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui";
@@ -53,18 +54,20 @@ export function Invited({ account, onAccept }: { account: string; onAccept: () =
         () => {},
       );
     read();
-    // Back on this window, from the notice that says one came, say.
+    // Back on this window, from the notice that says one came, say, or back online.
     window.addEventListener("focus", read);
+    window.addEventListener("online", read);
     window.addEventListener(INVITE_ANSWERED, read);
     return () => {
       live = false;
       window.removeEventListener(INVITE_ANSWERED, read);
       window.removeEventListener("focus", read);
+      window.removeEventListener("online", read);
     };
   }, [account, visit]);
 
-  // With the last one gone, why it didn't open still shows.
-  if (list.length === 0 && asks.length === 0 && !error) return null;
+  // With the last one gone, why it didn't open still shows, and what the dialog of one says.
+  if (list.length === 0 && asks.length === 0 && !error && !taking) return null;
 
   const answer = async (i: Invite, accept: boolean) => {
     const key = keyOf(i);
@@ -78,8 +81,6 @@ export function Invited({ account, onAccept }: { account: string; onAccept: () =
       answered = true;
       answeredHere.current.add(`${key} ${i.at}`);
       if (open) {
-        // The app's file list is read again, not its 5 s memo, so Home's relist shows the file.
-        dropLiveWorkersCache(i.app);
         setBusy((b) => ({ ...b, [key]: "opening" }));
         await open(i, () => mine === accepted.current).catch((e: unknown) => {
           throw new Error(`You're on ${i.title ?? "the file"} now, but it didn't open: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
@@ -112,7 +113,7 @@ export function Invited({ account, onAccept }: { account: string; onAccept: () =
                     {a.left
                       ? `Yours now: its owner ${a.left === "passed" ? "passed it on" : "closed their account"}`
                       : a.due !== undefined
-                        ? `Yours on ${dueAt(a.due)}, from ${a.byHandle ? `@${a.byHandle}` : "its owner"}`
+                        ? `Yours on ${shortDayTime(a.due)}, from ${a.byHandle ? `@${a.byHandle}` : "its owner"}`
                         : `${a.byHandle ? `@${a.byHandle}` : "Someone"} wants to hand this file over to you`}
                   </span>
                 </span>

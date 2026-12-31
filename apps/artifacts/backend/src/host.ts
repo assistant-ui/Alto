@@ -30,6 +30,8 @@ import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { PieceEdits, PIECES } from "../../../shared/piece-edits";
 import { cleanTitle, htmlProblem, KINDS, MAX_CHARS, MAX_TITLE, titleProblem, type Kind, type Problem } from "../../shared/kinds";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 /** The artifact as the page lists it. `at`: when it was last written. `version`: names this text of its HTML, and no other. */
 export type Artifact = { title: string; kind: Kind; at: number; version: string };
@@ -76,17 +78,12 @@ export class Store {
     return row && { html: String(row.html), version: String(row.version) };
   }
 
-  /** Makes the file's artifact, once: a second one changes nothing. */
+  /** Makes the file's artifact, in place of the one it holds. */
   make({ title, kind, at, version }: Artifact, html: string) {
-    this.#sql(`INSERT OR IGNORE INTO artifact (one, title, kind, html, version, at) VALUES (1, ?, ?, ?, ?, ?)`, title, kind, html, version, at);
+    this.#sql(`INSERT OR REPLACE INTO artifact (one, title, kind, html, version, at) VALUES (1, ?, ?, ?, ?, ?)`, title, kind, html, version, at);
   }
 
-  /** Takes the file's artifact away, to be made again. */
-  unmake() {
-    this.#sql(`DELETE FROM artifact`);
-  }
-
-  write({ at, version }: Artifact, html: string) {
+  write({ at, version }: Pick<Artifact, "at" | "version">, html: string) {
     this.#sql(`UPDATE artifact SET html = ?, version = ?, at = ?`, html, version, at);
   }
 
@@ -103,6 +100,7 @@ export interface File {
   events: FileEvents;
   /** Gives the artifact the title its file was named, where every page on it hears: set once the host runs. */
   retitle?: (title: string) => Promise<unknown>;
+  atomic: Atomic;
 }
 
 const CHANGED = {
@@ -141,7 +139,7 @@ export function kindOf(kind: unknown): Kind {
 }
 
 const ArtifactsHost = resource((file: File) => {
-  const [state] = useStatewireState<State>(() => ({ artifact: file.store.artifact() ?? null }));
+  const [state, ctl] = useStatewireState<State>(() => ({ artifact: file.store.artifact() ?? null }));
   const changed = useMcpEvent({ description: "The artifact made, written or renamed, on the page or by an agent.", payload: CHANGED });
   const { emit } = changed;
   useEffect(() => file.events.attach({ changed: emit }), [file, emit]);
@@ -153,7 +151,7 @@ const ArtifactsHost = resource((file: File) => {
     return state.artifact;
   };
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     make(title: string, kind: Kind, html: string, once?: string, n?: number) {
       writer(this);
       if (!file.once.newest(once, n)) throw new StatewireReject("What was sent later came first.", { code: "overtaken" });
@@ -163,7 +161,6 @@ const ArtifactsHost = resource((file: File) => {
         const now = state.artifact?.title;
         const artifact: Artifact = { title: now !== undefined && now !== was ? now : sent, kind: kindOf(kind), at: Date.now(), version: crypto.randomUUID() };
         htmlOf(html);
-        file.store.unmake();
         file.store.make(artifact, html);
         state.artifact = artifact;
         file.events.emit("changed", told(artifact, "made"), this.caller);
@@ -185,9 +182,9 @@ const ArtifactsHost = resource((file: File) => {
       // Before the version is looked at: a write sent again after its answer was lost is done already.
       if (file.store.page()!.html === html) return { version: artifact.version };
       if (artifact.version !== version) throw new StatewireReject(`${artifact.title} has changed since.`, { code: "stale" });
-      artifact.version = crypto.randomUUID();
-      artifact.at = Date.now();
-      file.store.write(artifact, html);
+      const next = { version: crypto.randomUUID(), at: Date.now() };
+      file.store.write(next, html);
+      Object.assign(artifact, next);
       file.events.emit("changed", told(artifact, "written"), this.caller);
       return { version: artifact.version };
     },
@@ -202,7 +199,7 @@ const ArtifactsHost = resource((file: File) => {
       file.events.emit("changed", told(artifact, "renamed"), this.caller);
       return { title: to };
     },
-  });
+  }));
 
   useEffect(() => {
     file.retitle = (title) => commands.as(commands.self).rename(title);
@@ -230,7 +227,7 @@ const ArtifactsHost = resource((file: File) => {
       }),
       make: tool({
         description: `Gives an empty file its artifact: its title (up to ${MAX_TITLE} characters), its kind and its HTML, one document of up to ${MAX_CHARS} characters. Answers its version. A file that holds another already keeps that, and says so without its version: read it, then write or edit changes it.`,
-        parameters: { type: "object", properties: { title: { type: "string" }, kind: { type: "string", enum: KINDS }, html: { type: "string" } }, required: ["title", "kind", "html"] },
+        parameters: { type: "object", properties: { title: { type: "string" }, kind: { type: "string", enum: KINDS }, html: { type: "string" } }, required: ["title", "kind", "html"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ title, kind, html }, { caller }) => {
           const answer = await commands.as(caller).make(title, kind as Kind, html);
@@ -242,7 +239,7 @@ const ArtifactsHost = resource((file: File) => {
       }),
       write: tool({
         description: `Replaces the artifact's whole HTML. \`version\`: the one read, make or write answered for the HTML you changed. Lines changed since then by someone else are kept, and the answer is then \`merged\`, with the \`html\` the artifact has now. Refused, with its HTML and version, when they changed the same lines as you: make your change in that HTML and write again. Up to ${MAX_CHARS} characters. Answers the new version.`,
-        parameters: { type: "object", properties: { html: { type: "string" }, version: { type: "string" } }, required: ["html"] },
+        parameters: { type: "object", properties: { html: { type: "string" }, version: { type: "string" } }, required: ["html"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ html, version }, { caller }) => {
           writer({ caller } as StatewireHost.Ctx);
@@ -266,7 +263,7 @@ const ArtifactsHost = resource((file: File) => {
       }),
       edit: tool({
         description: "Replaces one piece of the artifact's HTML as it is now: `old_text`, which is in it exactly once, becomes `new_text`. For a small change, in place of writing the whole of it again; it takes no version, and answers none: read has the one for a write after it. The same edit sent again right after isn't made twice, and answers `already`.",
-        parameters: { type: "object", properties: PIECES, required: ["old_text", "new_text"] },
+        parameters: { type: "object", properties: PIECES, required: ["old_text", "new_text"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async (pieces, { caller }) => {
           writer({ caller } as StatewireHost.Ctx);
@@ -280,7 +277,7 @@ const ArtifactsHost = resource((file: File) => {
       }),
       rename: tool({
         description: `Gives the artifact another title, up to ${MAX_TITLE} characters.`,
-        parameters: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
+        parameters: { type: "object", properties: { title: { type: "string" } }, required: ["title"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ title }, { caller }) => commands.as(caller).rename(title),
       }),

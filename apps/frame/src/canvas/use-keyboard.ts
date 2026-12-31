@@ -26,10 +26,10 @@ const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRigh
 
 const CONTROL_KEYS = new Set([" ", "Enter", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
 
-/** Typing in a field keeps its keys (and clipboard) to itself. */
+/** Typing in a field keeps its keys (and clipboard) to itself. So does a select, also with its list open: an option has the focus then. */
 function isTyping(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
-  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || !!el.closest?.("select") || el.isContentEditable);
 }
 
 /** Editor shortcuts on the whole window, plus copy/cut/paste through the system clipboard events. */
@@ -37,8 +37,8 @@ export function useKeyboard(editor: Editor) {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (isTyping(e.target)) return;
-      // Focused controls keep the keys they use (Space and Enter on buttons, arrows in a select).
-      const control = CONTROL_KEYS.has(e.key) && (e.target as HTMLElement).closest?.("button, select, a, [role=radio], [role=menuitem]");
+      // Focused controls keep the keys they use (Space and Enter on buttons).
+      const control = CONTROL_KEYS.has(e.key) && (e.target as HTMLElement).closest?.("button, a, [role=radio], [role=menuitem]");
       const mod = e.metaKey || e.ctrlKey;
       if (control) {
         // Held on a button that is not in a menu, Space also pans a drag on the canvas. Let go without one, it presses the button.
@@ -70,6 +70,8 @@ export function useKeyboard(editor: Editor) {
       if (e.altKey) return;
       if (e.shiftKey && e.code === "Digit1") return handled(), zoomToFit(editor, false);
       if (e.shiftKey && e.code === "Digit2") return handled(), zoomToFit(editor, true);
+      // The other keys without ⌘ are an open menu's, not the canvas's behind it.
+      if ((e.target as HTMLElement).closest?.("[role=menu]")) return;
       const arrow = ARROWS[e.key];
       if (arrow && state.selection.length) {
         const step = e.shiftKey ? NUDGE_SHIFT : NUDGE;

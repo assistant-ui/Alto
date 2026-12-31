@@ -46,7 +46,7 @@ const TASK_COMMANDS =
   "help|skill|events|tasks|show|log|thread|boards|bosun|feedback|presence|add|start|note|reply|place|step|run|claim|release|takeover|finish|move|ending|snooze|rank|edit|ack|watch|unwatch|session (?:show|list|say)|agent (?:adopt|inbox|list|beat|idle)";
 /** The flags they take there: none names a file, a folder, a program or a sign-in. */
 const FLAGS =
-  "accept|after|agent|all|alone|at|back|backlog|before|board|burn|checklist|description|detail|due|end|event-id|everyone|expect|expires|follow-up|help|into|json|kind|link|merger|message|mine|multi|new|no-session|not-urgent|note|of|options|party|project|re|read|reason|recommended|ref|reply-to|required|result|review|reviewer|run|running|save|session|since|start|summary|target|text|title|top|type|until|urgent|user-text|wait|when-done|who|why|with";
+  "accept|after|agent|all|alone|at|back|backlog|before|board|burn|category|checklist|description|detail|due|end|event-id|everyone|expect|expires|follow-up|help|into|json|kind|link|merger|message|mine|multi|new|no-session|not-urgent|note|of|options|party|project|re|read|reason|recommended|ref|reply-to|required|result|review|reviewer|run|running|save|session|since|start|summary|target|text|title|top|type|until|urgent|user-text|wait|when-done|who|why|with";
 /** What a shell takes as plain text, inside a word: quoted text it changes nothing in, or plain characters. */
 const PLAIN = String.raw`(?:'[^']*'|"(?:[^"\\$\x60]|\\["\\$\x60])*"|[\w.,:/@%+=#-]|\\['"])`;
 /** The start of a word that is no flag and no `-` (stdin). */
@@ -73,6 +73,8 @@ const headlessSettings = () => {
   const commands = [
     `${board} (?:${TASK_COMMANDS})${WORDS}`,
     `${board} (?:--help|(?:inbox|session)${LISTING})`,
+    // The categories, read alone: its other words (set, rename, assign, clear) change the board's settings.
+    `${board} lanes(?: show)?(?: --json| --board[ =]\\w+)*`,
     `${board} session doc(?: s_\\w+)?(?: --json| --(?:session|base|rev)[ =]\\w+| --set[ =]${TEXT})*`,
     `${board} session end --session \\w+ --digest ${TEXT}`,
     `${board} attachment get \\w+ --temp(?: --board \\w+)?`,

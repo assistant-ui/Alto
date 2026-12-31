@@ -6,6 +6,7 @@ import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { AppName } from "alto-ui/app-name";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { onPageBack } from "alto-ui/on-page-away";
 import { Button } from "alto-ui";
 import { openGoogleApp } from "../../shared/google/sign-in";
@@ -117,7 +118,7 @@ function EventRow({ worker, event, onRead }: { worker: LiveWorker; event: Calend
           {span(event) && <p>{span(event)}</p>}
           {event.location && <p>{event.location}</p>}
           {event.description && <p className="whitespace-pre-wrap">{event.description}</p>}
-          {problem && <p className="text-destructive">{problem}</p>}
+          {problem && <ErrorLine>{problem}</ErrorLine>}
           {event.link && (
             <button type="button" className="underline" onClick={() => void alto.openExternal(event.link!).catch(() => {})}>
               Open in Google Calendar
@@ -206,7 +207,7 @@ function Events({ worker }: { worker: LiveWorker }) {
   if (problem)
     return (
       <div className="py-6" data-problem>
-        <p>{problem.text}</p>
+        <p role="alert">{problem.text}</p>
         <div className="flex gap-2 pt-3">
           <Button variant={problem.signIn ? "default" : "ghost"} onClick={() => void load()}>
             {problem.signIn ? "Sign in" : "Try again"}

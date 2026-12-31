@@ -18,4 +18,6 @@ export const placeOf = (path: string, search: string): Place => {
   return { run: Number(m[1]), output: !!m[2], ...(base !== undefined && { base }) };
 };
 export const go = (place: Place) => goTo(place.run === undefined ? "/" : `/runs/${place.run}${place.output ? "/output" : ""}${place.base === undefined ? "" : `?base=${place.base}`}`);
+/** Whether the page is still on `run`: an answer that comes late moves no other page. */
+export const isOn = (run: number) => placeOf(location.pathname, location.search).run === run;
 export const usePlace = (): Place => usePlaceAt(placeOf);

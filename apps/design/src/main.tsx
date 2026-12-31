@@ -4,6 +4,7 @@ import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AskAlto } from "alto-ui/ask-alto";
 import { mayRestart, onRestart } from "alto-ui/restart";
 import { isBusy, useAssistant } from "alto-ui/assistant";
+import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
 import { useHere } from "alto-ui/here";
 import { ShimmerText, Skeleton, SkeletonReveal, Toasts, Waiting, type Toast } from "alto-ui/kit";
@@ -102,6 +103,8 @@ function File({ worker }: { worker: LiveWorker }) {
   const [toasts, say] = useState<Toast[]>([]);
   const [unsaved, keep] = useState<{ text: string; why: string }>();
   const [sending] = useState(() => new Sending());
+  /** How many Undos, Redos and changes to the pages aren't answered. They show here only once they are. */
+  const [waiting, wait] = useState(0);
   useEffect(() => onRestart(() => sending.size || unsaved ? false : undefined, () => sending.settled()), [unsaved]);
   const shown = selected && shownText(state.doc, selected);
   useEffect(() => {
@@ -131,7 +134,10 @@ function File({ worker }: { worker: LiveWorker }) {
   }
   async function send(revision: number, changes: Change, request: string, generated = false, target = page) {
     if (Array.isArray(changes)) checkSize(changes);
-    return sending.add(commands.edit(revision, changes, request, generated, target));
+    const sent = sending.add(commands.edit(revision, changes, request, generated, target));
+    if (Array.isArray(changes)) return sent;
+    wait((n) => n + 1);
+    return sent.finally(() => wait((n) => n - 1));
   }
   const edit = (changes: Op[] | "undo" | "redo", revision = getState()!.revision) => run(async () => {
     try {
@@ -197,6 +203,7 @@ function File({ worker }: { worker: LiveWorker }) {
   else assistant.desk = undefined;
   return <>
     {working && canEdit && <div className="pill is-words design-working" role="status"><ShimmerText>Working on the design…</ShimmerText></div>}
+    {waiting > 0 && live && !working && <div className="pill is-words design-working is-late" role="status"><ShimmerText>Saving…</ShimmerText></div>}
     {fonts && <style>{fonts}</style>}
     {!state && <FileBar />}
     {!state && problem ? <div className="alone" role="alert">{problem}

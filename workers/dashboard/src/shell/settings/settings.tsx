@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { Group, Panel, Separator } from "react-resizable-panels";
+import { shortDay } from "alto-ui/by-day";
 import { findByName } from "alto-ui/find";
-import { composing, escapes } from "alto-ui/keys";
+import { composing } from "alto-ui/keys";
 import { Dialog } from "../../components/dialog";
 import { AddKey } from "../../components/add-key";
 import type { KeyThen } from "../../account/key-ask";
@@ -159,7 +160,6 @@ export function SettingsDialog({ pane, setting, onPane, onClose }: { pane: Setti
             }}
             onKeyDown={(e) => {
               // While an input method is choosing a word, its keys are its own.
-              if (e.key === "Escape" && !escapes(e)) e.preventDefault();
               if (composing(e) || !found.length) return;
               if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
               e.preventDefault();
@@ -754,12 +754,11 @@ function ConnectionsSection() {
  * "Ana, 40 calls, last Dec 9 · you, 1 call, last Dec 11 · former members: 7 calls".
  */
 function usesLine(c: CustomConnection, me: string): string {
-  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   const calls = (n: number) => `${n} call${n === 1 ? "" : "s"}`;
   return [
     ...Object.entries(c.uses ?? {})
       .sort(([, a], [, b]) => b.calls - a.calls)
-      .map(([id, u]) => `${id === me ? "you" : (u.name ?? "a member without a name")}, ${calls(u.calls)}, last ${day(u.last)}`),
+      .map(([id, u]) => `${id === me ? "you" : (u.name ?? "a member without a name")}, ${calls(u.calls)}, last ${shortDay(u.last)}`),
     ...(c.former ? [`former members: ${calls(c.former)}`] : []),
   ].join(" · ");
 }

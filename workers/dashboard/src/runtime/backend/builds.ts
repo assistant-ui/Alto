@@ -1,15 +1,20 @@
 import { ensureUploaded, forgetUploaded } from "../../apps/install/cloud-bundles";
+import { noAnswer } from "../../platform/cloud/refusal";
+import { CloudError } from "../../platform/cloud/request";
 import { type BackendApp, buildOf, uploadOf } from "./app";
 import { BASE, checkSignedIn, sendToCloud, tellAgreed } from "./cloud";
 
 /**
  * The build an app's own calls to the cloud name (backend.fetch(): x-alto-client-hash), held by the cloud first: the
- * bundle goes up only if the cloud doesn't have it. `again`: the cloud said it lost it, so it goes up once more.
+ * bundle goes up only if the cloud doesn't have it. `again`: the cloud said it lost it, so it goes up once more. A lost
+ * connection is told in Alto's words here, not in ensureUploaded: a call or a socket says it with a code of its own.
  */
 export async function uploadedBuild(app: BackendApp, again = false): Promise<string> {
   await checkSignedIn(app.did);
   if (again) forgetUploaded(app.did, await buildOf(app));
-  const [hash] = await Promise.all([ensureUploaded(app.did, uploadOf(app)), app.added && tellAgreed(app)]);
+  const [hash] = await Promise.all([ensureUploaded(app.did, uploadOf(app)), app.added && tellAgreed(app)]).catch((e: unknown) => {
+    throw e instanceof TypeError ? new CloudError("unreachable", noAnswer()) : e;
+  });
   await allowBuildNetwork(app, hash);
   return hash;
 }

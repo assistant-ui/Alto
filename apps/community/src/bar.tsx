@@ -176,7 +176,7 @@ function PinnedList({ read, nameOf, onPick }: { read: () => Promise<Message[]>; 
   return (
     <div className="pinned">
       <h3>Pinned messages</h3>
-      {failed && <p className="quiet">They didn't load. Close this and open it again.</p>}
+      {failed && <p role="alert" className="quiet">They didn't load. Close this and open it again.</p>}
       {!list && !failed && <span className="spin" />}
       {list?.map((m) => (
         <button key={m.id} type="button" onClick={() => onPick(m.id)}>

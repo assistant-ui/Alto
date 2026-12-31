@@ -31,6 +31,8 @@ import { asSeen } from "alto-ui/as-seen";
 import { sessionOf, type Heard } from "../../../shared/mcp";
 import { ID, MAX_CHARS, MAX_MESSAGES, MAX_THREADS, MAX_TITLE, allSeen, titleFrom, type Message, type State, type Thread, type ThreadSession } from "../../shared/inbox";
 import type { Store } from "./store";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 export type { State };
 export type Commands = {
@@ -55,6 +57,7 @@ interface InboxFile {
   events: FileEvents;
   /** The platform's word that a session ended (Inbox's onSessionEnded), which the host acts on. */
   sessionEnds: Heard<string>;
+  atomic: Atomic;
 }
 
 /** How new a bind settle leaves alone: the page's list of live sessions may be older. */
@@ -83,7 +86,7 @@ const BOUND_EVENT = {
 } as const;
 
 const InboxHost = resource((file: InboxFile) => {
-  const [state] = useStatewireState<State>(() => file.store.state());
+  const [state, ctl] = useStatewireState<State>(() => file.store.state());
   const message = useMcpEvent({
     description: "The person's words in one of your threads. Answer with reply { thread, text }.",
     payload: MESSAGE_EVENT,
@@ -167,7 +170,7 @@ const InboxHost = resource((file: InboxFile) => {
     if (!canWrite(ctx) || sessionOf(ctx.caller)) throw new StatewireReject(`Only the inbox's person ${what}.`, { code: "forbidden" });
   };
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     newThread(id: string) {
       person(this, "starts a thread");
       checkId(id, "thread");
@@ -301,7 +304,7 @@ const InboxHost = resource((file: InboxFile) => {
       add(thread, { id, thread: thread.id, at: Date.now(), from: "agent", by: thread.session!.provider || thread.session!.name, text: kept, ...(replyTo ? { replyTo } : {}) });
       return { id };
     },
-  });
+  }));
 
   // A session that ended, as the platform says (onSessionEnded): its threads let go of it at once.
   useEffect(() => file.sessionEnds.listen((id) => commands.as(commands.self).ended(id)), [file, commands]);
@@ -344,7 +347,7 @@ const InboxHost = resource((file: InboxFile) => {
       }),
       reply: tool({
         description: `Answers in one of your threads, up to ${MAX_CHARS} characters: { thread, text, replyTo?: the message you answer, id?: your own id for it, so a retry adds nothing }. Answers its id.`,
-        parameters: { type: "object", properties: { thread: { type: "string" }, text: { type: "string" }, replyTo: { type: "string" }, id: { type: "string" } }, required: ["thread", "text"] },
+        parameters: { type: "object", properties: { thread: { type: "string" }, text: { type: "string" }, replyTo: { type: "string" }, id: { type: "string" } }, required: ["thread", "text"], additionalProperties: false },
         execute: ({ thread, text, replyTo, id }, { caller }) => commands.as(caller).reply(thread, id ?? crypto.randomUUID(), text, replyTo),
       }),
     },

@@ -1,12 +1,14 @@
 // Cloudflare Worker for the sandbox origin, `<app-key>.apps.auiusercontent.com`.
 // Serves the built sandbox (workers/sandbox/dist) from Workers static assets and adds
 // the headers the boot page and service worker need. Navigations to a path with no
-// file get index.html, the "no app here" page, which tells Alto to boot the app;
-// downloads and the rest get a 404 (src/downloads.ts).
+// file get index.html, the "no app here" page, which tells Alto to boot the app,
+// as a 404 where Firefox's service worker asks; downloads and the rest get a 404
+// without it (src/downloads.ts).
 // Once the service worker is installed it answers app paths itself.
 import { handleApi } from "./api";
 import { cachedResponse, type CachedAsset } from "../../packages/protocol/src/cached-asset";
 import { ASSETS_PREFIX, BOOT_HASH_PATH, BOOT_PATH, CARRY_PATH, EMBEDDER_SOURCES, FONTS_PREFIX, OLD_SW_PATH, SW_PATH, appOriginsSource, companionApp, companionOrigin, sealedHost } from "./src/config";
+import { fromFirefoxWorker } from "./src/downloads";
 import { seal } from "./src/sealed";
 
 interface Env {
@@ -138,13 +140,15 @@ async function answer(request: Request, env: Env): Promise<Response> {
       ? // The boot page's hash, read below, loads alongside it.
         (await Promise.all([loadCachedAsset(env, pathname, request.url), pathname === BOOT_PATH && loadBootHash(env, request.url)]))[0]
       : undefined;
-  const res = cached ? cachedResponse(cached, request) : await env.ASSETS.fetch(request);
+  const handedOn = fromFirefoxWorker(request, pathname);
+  // Without its If-None-Match: a 304 would have Firefox save the page it stored from an earlier 200.
+  const res = cached ? cachedResponse(cached, request) : await env.ASSETS.fetch(handedOn ? new Request(request, { headers: {} }) : request);
   // The sandbox's assets and alto-ui's fonts: a name that isn't one (an old hashed name after a deploy) is a 404,
   // never the "no app here" page in its place, cached for a year.
   if ((pathname.startsWith(ASSETS_PREFIX) || pathname.startsWith(FONTS_PREFIX)) && (res.headers.get("Content-Type") ?? "").startsWith("text/html")) {
     return new Response("Not found.\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
   }
-  const out = new Response(res.body, res);
+  const out = new Response(res.body, handedOn && res.ok ? { status: 404, headers: res.headers } : res);
   const h = out.headers;
   h.set("X-Content-Type-Options", "nosniff");
   h.set("Referrer-Policy", "no-referrer");

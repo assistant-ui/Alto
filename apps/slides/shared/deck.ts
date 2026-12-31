@@ -10,12 +10,13 @@ import { cut } from "../../../packages/protocol/src/cut";
 import { withoutBom } from "../../shared/bom";
 import { cjkReading } from "../../shared/cjk-bold";
 import { tabWidth } from "../../shared/columns";
+import { factsEnd } from "../../shared/front-matter";
 import { headingWords } from "../../shared/heading-words";
 
 interface Slide {
   /** The slide's Markdown, without the blank lines around it. */
   text: string;
-  /** Offsets in the deck, excluding the separators and the deck's leading byte order mark. */
+  /** Offsets in the deck, excluding the separators and what comes before the first slide (startOf). */
   from: number;
   to: number;
 }
@@ -86,13 +87,18 @@ export function trimTrailingBlanks(text: string): string {
   return text.slice(0, end);
 }
 
+/** Where the deck's first slide starts: after a byte order mark, and settings for Marp or the like. */
+export function startOf(deck: string): number {
+  const facts = factsEnd(deck);
+  return deck.length - (facts ? trimLeadingBlankLines(deck.slice(facts)) : withoutBom(deck)).length;
+}
+
 const tidy = (text: string) => trimTrailingBlanks(trimLeadingBlankLines(text));
 
 /** The deck's slides (split), and whether a code block is open at its end. */
 function read(deck: string): { slides: Slide[]; open: boolean } {
   const slides: Slide[] = [];
-  const markdown = withoutBom(deck);
-  let from = deck.length - markdown.length;
+  let from = startOf(deck);
   const slide = (to: number): Slide => ({ text: tidy(deck.slice(from, to)), from, to });
   let fence: Fence | undefined;
   /** The outermost item governs slide breaks. A fence's indentation goes by the innermost item's text. */
@@ -101,7 +107,7 @@ function read(deck: string): { slides: Slide[]; open: boolean } {
   let closes: boolean | undefined;
   let blank = true;
   let at = from;
-  const all = markdown.split("\n");
+  const all = deck.slice(from).split("\n");
   for (const [i, line] of all.entries()) {
     const next = Math.min(at + line.length + 1, deck.length);
     if (line.trim()) {
@@ -143,7 +149,7 @@ function read(deck: string): { slides: Slide[]; open: boolean } {
  * by the line, not by a Markdown parser: the page draws each slide on its own, and a parser given the whole deck takes
  * every slide after an unclosed `<!--`, or after a closing fence that isn't indented as its list is, into one.
  */
-export const split = (deck: string): Slide[] => (deck.trim() ? read(deck).slides : []);
+export const split = (deck: string): Slide[] => (deck.slice(startOf(deck)).trim() ? read(deck).slides : []);
 
 /** A slide's blocks as Markdown has them, and the reader, which knows the addresses named under the text. None for more than the page draws. */
 function blocksOf(source: string): { reader: Lexer; blocks: Token[] } {

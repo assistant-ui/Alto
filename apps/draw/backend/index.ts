@@ -24,6 +24,8 @@ import { StatewireReject, useStatewireCommands, useStatewireState, type Statewir
 import { canWrite, statewireFile } from "@alto-os/sdk/statewire";
 import { tool, useMcpServer } from "statewire/mcp";
 import { clear, COLORS, commit, EDGE, MAX_POINTS, SIZES, strokeOf, undo, type BoardState, type Stroke } from "../shared/board";
+import type { Atomic } from "../../shared/statewire-app";
+import { wholeCommands } from "../../shared/whole-commands";
 
 /** Where @statewire/cloudflare kept a board's state before. */
 const OLD_SNAPSHOT = "statewire:snapshot";
@@ -102,8 +104,9 @@ const notAStroke = () => new StatewireReject(`Not a stroke: 2 to ${MAX_POINTS} n
 /** A stroke in progress whose author sent nothing for this long is dropped (their page closed or lost its connection). */
 const LIVE_MS = 10_000;
 
-const BoardHost = resource((store: Strokes) => {
-  const [state] = useStatewireState<BoardState>(() => ({ strokes: store.all(), live: {} }));
+const BoardHost = resource((file: { store: Strokes; atomic: Atomic }) => {
+  const { store } = file;
+  const [state, ctl] = useStatewireState<BoardState>(() => ({ strokes: store.all(), live: {} }));
   // A live stroke quiet for LIVE_MS goes when its time is up, whether or not anyone draws after it: the page paints
   // every live stroke it gets. One timer, set by a draw, for the next stroke to expire.
   const expire = useRef<() => void>(undefined);
@@ -123,7 +126,7 @@ const BoardHost = resource((store: Strokes) => {
     expire.current = () => void (timer ??= setTimeout(sweep, LIVE_MS));
     return () => clearTimeout(timer);
   }, [state]);
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     me() {
       return this.caller.auth!;
     },
@@ -173,7 +176,7 @@ const BoardHost = resource((store: Strokes) => {
       writer(this);
       store.remove(clear(state, seen));
     },
-  });
+  }));
 
   const mcp = useMcpServer({
     name: "draw",
@@ -191,6 +194,7 @@ const BoardHost = resource((store: Strokes) => {
           type: "object",
           properties: { points: { type: "array", items: { type: "number" } }, color: { type: "string", enum: COLORS }, size: { type: "number", enum: SIZES } },
           required: ["points"],
+          additionalProperties: false,
         },
         execute: async ({ points, color, size }, { caller }) => {
           const id = crypto.randomUUID().slice(0, 18);
@@ -200,7 +204,7 @@ const BoardHost = resource((store: Strokes) => {
       }),
       undo: tool({
         description: "Removes the newest stroke of the person you act for. Answers its id, or null when they have none.",
-        parameters: { type: "object", properties: {} },
+        parameters: { type: "object", properties: {}, additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: (_, { caller }) => commands.as(caller).undo(),
       }),
@@ -228,7 +232,7 @@ export class Board extends DurableObject {
 
   /** The board's Statewire host, built on its first request (env.alto is ready then). */
   #serve(request: Request): Promise<Response> {
-    this.#host ??= statewireFile(() => BoardHost(this.#strokes), this.env, this.ctx.storage.sql);
+    this.#host ??= statewireFile(() => BoardHost({ store: this.#strokes, atomic: (work) => this.ctx.storage.transactionSync(work) }), this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 

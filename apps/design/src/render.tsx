@@ -20,16 +20,38 @@ export function VectorPreview({ shape, color, tokens }: { shape: Shape; color?: 
   return <svg {...vector.attrs} aria-hidden="true" style={{ color: color && ink(color) || undefined }}>{vector.children.map(graphic)}</svg>;
 }
 
+/**
+ * A layer's element, its styles all written again, in order, once one changes. React writes only what changed: a new
+ * padding would take a paddingLeft that stayed with it, and a background that goes would take the backgroundColor.
+ */
+function useStyled(style: Style, fill?: string) {
+  const el = useRef<never>(null);
+  const fresh = useRef(true);
+  useLayoutEffect(() => {
+    if (fresh.current) return void (fresh.current = false);
+    const css = (el.current as unknown as HTMLElement).style as unknown as Style;
+    css.cssText = "";
+    for (const [key, value] of Object.entries(style)) {
+      // A number is in pixels where it can't stand alone.
+      if (typeof value === "number") css[key] = value + "px";
+      css[key] = value;
+    }
+    if (fill) css.backgroundImage = 'url("' + fill + '")';
+  }, [JSON.stringify(style), fill]);
+  return el;
+}
+
 export const Content = memo(function Content({ view, go, nested }: { view: View; go?: (id: string) => void; nested?: boolean }) {
   const { kind, text, id } = view;
   const style = view.style as CSSProperties;
+  const ref = useStyled(view.style, view.fill);
   const activate = (event: MouseEvent | KeyboardEvent) => {
     if (!go || !view.to) return;
     event.stopPropagation();
     go(view.to);
   };
   const link = view.to && go && kind !== "button" ? { role: "link", tabIndex: 0, onClick: activate, onKeyDown: (e: KeyboardEvent) => { if (e.key === "Enter") activate(e); } } : {};
-  const attrs = { ...link, "data-design-wrap": style.width === roundedWidth || undefined, "data-layer": nested || go ? undefined : id, style: view.fill ? { ...style, backgroundImage: 'url("' + view.fill + '")' } : style };
+  const attrs = { ...link, ref, "data-design-wrap": style.width === roundedWidth || undefined, "data-layer": nested || go ? undefined : id, style: view.fill ? { ...style, backgroundImage: 'url("' + view.fill + '")' } : style };
   switch (kind) {
     case "vector":
       return <svg {...view.vector!.attrs} {...attrs}>{view.vector!.children.map(graphic)}</svg>;

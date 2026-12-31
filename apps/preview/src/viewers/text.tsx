@@ -7,7 +7,8 @@ import { Code } from "alto-ui/kit/code";
 import { CopyButton } from "alto-ui/kit/copy-button";
 import { useEffect, useRef, useState, type ComponentType } from "react";
 import { extensionOf } from "alto-ui/file-kinds";
-import { Tools, type ViewerProps } from "../viewer";
+import { encodingOf, wordsOf } from "alto-ui/file-text";
+import { NotUtf8, Tools, type ViewerProps } from "../viewer";
 
 /** What is shown at most, and what is colored or read as Markdown at most, in bytes: past these the page slows down. */
 const MOST = 2 * 1024 * 1024;
@@ -19,6 +20,7 @@ export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
   const { size } = reader.original;
   const language = extensionOf(name) || name.toLowerCase();
   const [text, setText] = useState<string>();
+  const [clean, setClean] = useState(true);
   const [Document, setDocument] = useState<ComponentType<{ text: string }>>();
   const [view, setView] = useState<"read" | "source">("read");
   const markdown = MARKDOWN.has(extensionOf(name)) && size <= COLORED;
@@ -34,7 +36,9 @@ export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
       ([bytes, document]) => {
         if (!here) return;
         setDocument(() => document?.default);
-        setText(new TextDecoder().decode(bytes));
+        const words = wordsOf(bytes, encodingOf(bytes), false, size > MOST);
+        setText(words.text);
+        setClean(words.clean);
         tell.current.onReady();
       },
       (e: unknown) => here && tell.current.onFail(errorText(e)),
@@ -61,14 +65,16 @@ export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
               onChange={setView}
             />
           )}
+          {!clean && <NotUtf8 />}
           {!reading && (
             <>
-              <span className="fact">{(text.split("\n").length - (text.endsWith("\n") ? 1 : 0)).toLocaleString()} lines</span>
+              {/* On a phone there is no room for both this and what is said above. */}
+              {clean && <span className="fact">{size > MOST && "First "}{(text.split("\n").length - (text.endsWith("\n") ? 1 : 0)).toLocaleString()} lines</span>}
               <span className="pill-line" />
               <IconButton icon={TextWrapIcon} label="Wrap lines" side="top" on={wrap} onClick={() => setWraps(!wrap)} />
             </>
           )}
-          <CopyButton text={text} label="Copy all" />
+          <CopyButton text={text} label={size > MOST ? "Copy the first 2 MB" : "Copy all"} />
         </Tools>
       )}
     </div>

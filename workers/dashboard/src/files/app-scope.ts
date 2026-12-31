@@ -221,13 +221,15 @@ export async function loadOwnFiles(app: InstalledApp, got?: (soFar: OwnFiles) =>
 export async function findOwnFile(app: InstalledApp, is: (o: Own, i: number, own: Own[]) => boolean): Promise<HomeFile | undefined> {
   // Found, it waits for no other host.
   return new Promise((resolve, reject) => {
-    const look = ({ own, missing, loading }: OwnFiles) => {
+    const look = ({ own }: OwnFiles) => {
       const file = own.find(is)?.file;
-      if (!file && loading.length) return;
-      if (!file && missing.length) reject(filesUnread(missing));
-      else resolve(file);
+      if (file) resolve(file);
     };
-    void loadOwnFiles(app, look).then(look).catch(reject);
+    void loadOwnFiles(app, look).then((all) => {
+      look(all);
+      if (all.missing.length) reject(filesUnread(all.missing));
+      else resolve(undefined);
+    }).catch(reject);
   });
 }
 

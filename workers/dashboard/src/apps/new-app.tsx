@@ -3,7 +3,6 @@ import { createContext, lazy, useContext, useRef, useState } from "react";
 import { LazyPart } from "../components/error-boundary";
 import { useNavigate } from "react-router";
 import type { AppSummary } from "./records/model";
-import { openAt } from "../shell/tabs/opening";
 import { useOpenApp } from "../files/opening/use-open-app";
 import { AGENTS_DOCS } from "../name";
 import { useAccount } from "../account/session";
@@ -77,10 +76,11 @@ export function useNewApp() {
           {sheet === "url" && (
             <AddAppSheet
               onClose={close}
-              onSubmit={async (url) => {
+              onSubmit={async (url, closed) => {
+                const open = goFromHere();
                 const { openRemoteApp } = await import("./install/remote-apps");
-                const { id } = await openRemoteApp(url);
-                openAt({ id }, navigate);
+                const { id } = await openRemoteApp(url, closed);
+                if (!closed.aborted) open({ id });
               }}
             />
           )}

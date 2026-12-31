@@ -59,7 +59,9 @@ If the destination matches only without the final punctuation, **Clean links** d
 If it points elsewhere, the whole URL keeps its punctuation.
 For `[https://a.test/go!][1]`, the definition `[1]: https://a.test/go` gives `https://a.test/go`
 twice. In the short forms `[https://a.test/go!][]` and `[https://a.test/go!]`, the text is the name
-of the definition. Without a definition, **Clean links** reads the URL as plain text.
+of the definition. Only a title in quotes or parentheses can follow the address in a definition. It can
+run over lines, but not over a blank one. So `[1]: nice site` is a note, and a later `[1]:` with an address
+counts. Without a definition, **Clean links** reads the URL as plain text.
 In `[https://a.test/a\_b](https://a.test/a_b)`, both links give the same address.
 **Clean links** reads character references once in Markdown link text and destinations before removing
 tracking keys. For example, `[https://a.test/?utm_source=m&amp;b=2](https://a.test/?utm_source=m&amp;b=2)`
@@ -132,9 +134,12 @@ If the first number is negative, as in `−10–+5` or `€−10–+5`, the `+` 
 even when more digits follow. For example, `−10–+5 2026-12-30` gives `−10–+5` and `2026-12-30`.
 An international phone number keeps its `+` after an en dash. `Room 12–+49 30 1234567` gives
 `12` and `+49 30 1234567`. A price range such as `-1 200–+1 000 000 €` stays whole.
-A full date after a space stays separate from a signed number, range or international phone number.
-For example, `5–+10 2026-12-30` gives `5–+10` and `2026-12-30`, and `+49 30 1234567 29.12.2026`
-gives `+49 30 1234567` and `29.12.2026`.
+A full date after a space stays separate from a signed number, range or phone number.
+For example, `5–+10 2026-12-30` gives `5–+10` and `2026-12-30`, and `030 123 4567 2026-12-29`
+gives `030 123 4567` and `2026-12-29`.
+A short date with slashes does too: `(555) 123-4567 12/29/26` gives `(555) 123-4567` and `12/29/26`.
+A date that starts with its year ends a phone number only if the year is from 1900 to 2099 and the month
+and day are possible ones, so `+49 151 2345-67-89` stays whole.
 After a space, only proper fractions with no leading zeros and a denominator of 2, 3, 4, 5, 6, 8 or 16
 join the preceding number. For example, `365 24/7` gives `365` and `24/7`.
 It keeps numbers such as `2.5e-8` and `6.022e23` in scientific notation.
@@ -151,7 +156,7 @@ Local phone numbers stay whole with or without a space after the comma.
 For example, `9:30,0151 23456789` gives `9:30` and `0151 23456789`.
 Digits alone stay with the time, so `2026-12-29,9:30,5` gives `2026-12-29` and `9:30,5`.
 Map scales such as `1:50,000` and `1:10,000,000` and lap times such as `1:23,45` stay whole.
-A price after a comma stays separate from a scale such as `1:5,000`, `1:250,000` or `1:2,500,000`.
+A price after a comma stays separate from a scale such as `1:5,000`, `1:63,360`, `1:250,000` or `1:2,500,000`.
 For example, `1:250,000,1 200 €` gives `1:250,000` and `1 200 €`, and `1:10,000,000,5 €` gives
 `1:10,000,000` and `5 €`. Shortcuts reads `1:12,500,5 €` as a time (`1:12`) and a price (`500,5 €`).
 After seconds, the comma stays with the fraction in `23:59:07,500` unless a date or time follows.

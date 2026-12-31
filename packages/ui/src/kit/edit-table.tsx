@@ -2,9 +2,10 @@
 import { Add01Icon, ArrowDown02Icon, ArrowLeft02Icon, ArrowRight02Icon, ArrowUp02Icon, Delete02Icon, InsertColumnLeftIcon, InsertColumnRightIcon, InsertRowDownIcon, InsertRowUpIcon, MoreHorizontalIcon, MoreVerticalIcon } from "@hugeicons/core-free-icons";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { TABLE } from "../files/file-rules";
-import { commitFirst, composing } from "../input/keys";
+import { commitFirst, composing, shortcutKey } from "../input/keys";
 import { carried, lay } from "../text/lay";
 import { movedCell } from "../text/lay-blocks";
+import { stretch } from "../text/rebase";
 import { cx } from "./cx";
 import { Icon } from "./icons";
 import { Item, Line, Menu } from "./menu";
@@ -13,9 +14,10 @@ import "./edit-table.css";
 
 type At = { r: number; c: number };
 
-/** `rows`: its cells, as many in each, the first row its headings. Without `onChange` it is only read. The row and the column the keyboard is in have a grip, whose menu inserts, moves and deletes, and Tab past the last cell makes a row. `focus`: the keyboard starts in its first cell. `onChange` answers false for rows it doesn't take. Someone else may change `rows` while the keyboard is in a cell: the caret stays in its words, also when their cell is somewhere else by then. */
-export function EditTable({ label, rows, focus, onChange }: { label: string; rows: string[][]; focus?: boolean; onChange?: (rows: string[][]) => void | boolean }) {
+/** `rows`: its cells, as many in each, the first row its headings. Without `onChange` it is only read. The row and the column the keyboard is in have a grip, whose menu inserts, moves and deletes, and Tab past the last cell makes a row. `focus`: the keyboard starts in its first cell. `onChange` answers false for rows it doesn't take. Someone else may change `rows` while the keyboard is in a cell: the caret stays in its words, also when their cell is somewhere else by then. `onUndo`: Undo, or with `again` Redo, is the page's own, which knows the rows and columns too; it answers whether it changed these rows, and the keyboard stays in them then. Without it, it is the browser's. */
+export function EditTable({ label, rows, focus, onChange, onUndo }: { label: string; rows: string[][]; focus?: boolean; onChange?: (rows: string[][]) => void | boolean; onUndo?: (again: boolean) => boolean }) {
   const node = useRef<HTMLDivElement>(null);
+  const wide = rows[0]!.length;
   /** The cell the keyboard goes to once the rows are drawn again. */
   const next = useRef<At | undefined>(undefined);
   const cell = ({ r, c }: At) => node.current?.querySelector<HTMLTextAreaElement>(`[data-cell="${r}:${c}"]`);
@@ -26,22 +28,29 @@ export function EditTable({ label, rows, focus, onChange }: { label: string; row
   const look = (field: HTMLTextAreaElement) => void (shown.current = { words: field.value, from: field.selectionStart, to: field.selectionEnd });
   /** The cell the keyboard is in, also as its field goes from the page with a row that somebody else took out. */
   const held = useRef<At | undefined>(undefined);
+  /** An Undo here is what changes the rows. */
+  const undone = useRef(false);
   /** The rows as last drawn. */
   const drawn = useRef(rows);
   useLayoutEffect(() => {
     const was = drawn.current;
     drawn.current = rows;
-    if (next.current || rows === was) return;
+    if (rows === was) return;
+    const mine = undone.current;
+    undone.current = false;
+    if (next.current) return;
     // Someone else put in, took out or moved a row or a column: the keyboard goes along with the cell it is in.
     if (!held.current) return;
     const to = movedCell(was, rows, held.current);
     // Taken out itself: the cell in its place is another one, and nothing is typed into that unasked.
-    if (!to) return void cell(held.current)?.blur();
+    if (!to) return void (mine ? cell({ r: Math.min(held.current.r, rows.length - 1), c: Math.min(held.current.c, wide - 1) })?.focus({ preventScroll: true }) : cell(held.current)?.blur());
     const there = cell(to);
-    if (!there || there === document.activeElement) return;
+    if (!there || (there === document.activeElement && !mine)) return;
     const { words, from, to: till } = shown.current;
+    // Where an Undo changed the cell the keyboard is in, the caret goes after that.
+    const end = mine && there.value !== words ? stretch(words, there.value).toB : undefined;
     there.focus({ preventScroll: true });
-    there.setSelectionRange(carried(words, there.value, from), carried(words, there.value, till));
+    there.setSelectionRange(end ?? carried(words, there.value, from), end ?? carried(words, there.value, till));
     look(there);
     setComposed(undefined);
   });
@@ -64,12 +73,13 @@ export function EditTable({ label, rows, focus, onChange }: { label: string; row
     to.focus({ preventScroll: true });
     to.setSelectionRange(to.value.length, to.value.length);
   });
-  const wide = rows[0]!.length;
   /** `to`: where the keyboard goes then. */
   const change = (made: string[][], to?: At) => {
     if (onChange?.(made) !== false) next.current = to;
   };
-  const type = (r: number, c: number, field: HTMLTextAreaElement) => {
+  const type = (r: number, c: number, field: HTMLTextAreaElement, how = "") => {
+    // An Undo the browser started itself: what it wrote here goes, and the page's own is made instead.
+    if (onUndo && !composed && how.startsWith("history")) return undo(how === "historyRedo");
     // Taken already. In Firefox the input event for the last of a composition comes only after its end.
     if (field.value === shown.current.words) return;
     // While a word is composed the cell may show less than it has by now.
@@ -90,9 +100,19 @@ export function EditTable({ label, rows, focus, onChange }: { label: string; row
   const deleteRow = (r: number) => change(rows.filter((_, i) => i !== r), { r: Math.min(r, rows.length - 2), c: at?.c ?? 0 });
   const deleteColumn = (c: number) => change(rows.map((row) => row.filter((_, j) => j !== c)), { r: at?.r ?? 0, c: Math.min(c, wide - 2) });
 
+  const undo = (again: boolean) => {
+    undone.current = true;
+    if (!onUndo?.(again)) undone.current = false;
+  };
+
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>, r: number, c: number) {
     if (composing(e) || (e.key === "Tab" && commitFirst(e))) return;
     const field = e.currentTarget;
+    const key = shortcutKey(e);
+    if (onUndo && (e.metaKey || e.ctrlKey) && !e.altKey && (key === "z" || (key === "y" && !e.shiftKey))) {
+      e.preventDefault();
+      return undo(key === "y" || e.shiftKey);
+    }
     const go = (to: At) => {
       e.preventDefault();
       const there = cell(to);
@@ -171,7 +191,7 @@ export function EditTable({ label, rows, focus, onChange }: { label: string; row
                       {onChange && !c && grip("row", r)}
                       {/* The field is as high as its words: they are written again under it, unseen, and it takes the room they do. */}
                       <div className="cells-text" data-words={`${words}\u200b`}>
-                        <textarea rows={1} data-cell={`${r}:${c}`} aria-label={`Row ${r + 1}, column ${c + 1}`} value={composed?.r === r && composed.c === c ? composed.words : words} readOnly={!onChange} spellCheck onFocus={(e) => (look(e.currentTarget), setAt((held.current = { r, c })))} onSelect={(e) => look(e.currentTarget)} onCompositionStart={(e) => setComposed({ r, c, words: e.currentTarget.value })} onCompositionEnd={(e) => (type(r, c, e.currentTarget), setComposed(undefined))} onBlur={() => (setComposed(undefined), (held.current = undefined))} onChange={(e) => type(r, c, e.currentTarget)} onKeyDown={(e) => onKeyDown(e, r, c)} />
+                        <textarea rows={1} data-cell={`${r}:${c}`} aria-label={`Row ${r + 1}, column ${c + 1}`} value={composed?.r === r && composed.c === c ? composed.words : words} readOnly={!onChange} spellCheck onFocus={(e) => (look(e.currentTarget), setAt((held.current = { r, c })))} onSelect={(e) => look(e.currentTarget)} onCompositionStart={(e) => setComposed({ r, c, words: e.currentTarget.value })} onCompositionEnd={(e) => (type(r, c, e.currentTarget), setComposed(undefined))} onBlur={() => (setComposed(undefined), (held.current = undefined))} onChange={(e) => type(r, c, e.currentTarget, (e.nativeEvent as InputEvent).inputType)} onKeyDown={(e) => onKeyDown(e, r, c)} />
                       </div>
                     </Cell>
                   );

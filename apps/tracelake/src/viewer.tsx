@@ -12,6 +12,7 @@ import { Boundary } from "alto-ui/boundary";
 import { type LiveWorker } from "@alto-os/sdk";
 import { Button, confirm } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { useEffect, useState } from "react";
 import { rawText, sessionFiles } from "../shared/read";
 import type { Part, Session } from "../backend/src/store";
@@ -76,13 +77,15 @@ export function SessionPage({ worker, session, onDeleted }: { worker: LiveWorker
   const [redacted, setRedacted] = useState(false);
   const [deleting, setDeleting] = useState(false);
   async function remove() {
+    // An answer that comes late moves no page opened since, and another may open under the question.
+    const at = location.pathname;
     if (!(await confirm({ title: "Delete this session?", text: "Its files leave this file for everyone, and imports won't bring it back.", action: "Delete" }))) return;
     setDeleting(true);
     const q = new URLSearchParams({ machine: session.machine, agent: session.agent, session: session.session });
     try {
       const res = await worker.fetch(`/api/session?${q}`, { method: "DELETE" });
       if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { message?: string }).message ?? `${res.status}`);
-      onDeleted();
+      if (location.pathname === at) onDeleted();
     } catch (e) {
       setProblem(errorText(e));
       setDeleting(false);
@@ -116,7 +119,7 @@ export function SessionPage({ worker, session, onDeleted }: { worker: LiveWorker
         {session.cwd && <p className="truncate font-mono text-meta text-muted-foreground">{session.cwd}</p>}
         {redacted && <p className="text-meta text-muted-foreground">You're a viewer of this file: secrets and personal details it finds are hidden, shown as [secret:…].</p>}
       </div>
-      {problem && <p className="py-5 text-center text-destructive">{problem}</p>}
+      {problem && <ErrorLine className="py-5 text-center">{problem}</ErrorLine>}
       {!shown ? (
         !problem && <p className="py-10 text-center text-muted-foreground">Reading the session…</p>
       ) : (

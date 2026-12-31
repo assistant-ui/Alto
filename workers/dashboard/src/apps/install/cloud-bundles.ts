@@ -100,7 +100,8 @@ export async function ensureUploaded(did: string, bundle: ArrayBuffer | LazyBund
         }
       } catch (e) {
         if (e instanceof CloudError && e.final) refusedUploads.set(key, { said: e, at: Date.now() });
-        throw e;
+        // A build sent twice is there once, and whatever waits for it wasn't sent: with its answer lost, nothing may be done all the same.
+        throw e instanceof CloudError && e.lost ? new CloudError(e.code, "The Alto cloud didn't answer. Try again.") : e;
       }
       uploaded.add(key);
     })().finally(() => {
@@ -142,6 +143,6 @@ export async function latestCloudBundle(did: string): Promise<{ version: string;
 export async function latestCloudBundleOrThrow(did: string): Promise<{ version: string; build?: number; hash: string; did?: string } | undefined> {
   const res = await fetch(`/api/cloud/bundles/${encodeURIComponent(did)}/latest`, { credentials: "same-origin", cache: "no-store" });
   if (res.status === 404) return undefined;
-  const latest = await cloudAnswer<{ version: string; build?: number; hash?: string; did?: string }>(res);
+  const latest = await cloudAnswer<{ version: string; build?: number; hash?: string; did?: string }>(res, false);
   return latest.hash ? { ...latest, hash: latest.hash } : undefined;
 }

@@ -25,7 +25,8 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   becomes `1\. FC Köln` even after a line break. Pages also writes `--- | ---`
   as `\--- | ---` so a line like `Name | Age` above it stays text.
   Import and multiline plain-text paste remove the escape and keep each
-  nonblank line as a separate paragraph.
+  nonblank line as a separate paragraph. A link or a mark over several
+  lines is written on each of them, so each paragraph keeps it.
 - **Markdown dividers.** Import and multiline plain-text paste read `- - -`,
   `* * *` and `_ _ _` as dividers, with or without spaces or tabs between
   the marks. When you copy or download Markdown, Pages writes a paragraph
@@ -149,7 +150,18 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   its file is; the bytes are the page's own (`backend/src/media.ts`), at most
   100 MB each, uploaded and kept in parts of 1 MB. One no block shows any more is
   deleted after a week, so Undo brings it back until then. Duplicate copies them,
-  and says which it couldn't; a block pasted into another page has no bytes there, and says so.
+  and says which it couldn't. A block copied or cut and pasted into another page
+  brings its file along: it is read from the first page as the person, uploaded to
+  this one under an id of its own, and the block says how that goes, or why it
+  didn't. Any site can write a clipboard, so the page a file is read from is only
+  ever taken from a note on this device, the person's own (`alto-ui/own-kept`), of
+  which page and which files were copied; the copy has that note's id. Only a
+  paste, and Try again on its block, read the first page: the files in that note,
+  for an hour, while the person may edit this page. They come three at a time,
+  each once per paste however many blocks show it, and none while no block does.
+  Duplicate takes a file that was brought so once it is in this page's own.
+  Without a note the block comes alone, and Pages says that the file stays in the
+  other page.
 - **Comments** are beside the page, not in it (`src/comments.tsx`): about some
   words, which stay marked, or a whole block, in threads with replies and
   reactions. A comment's words may run over a line break and over several blocks.
@@ -175,6 +187,8 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   and when to use it, agents that read the page are told, and it downloads as a
   `SKILL.md`. An agent follows it only when its person asks for it: anyone who
   edits the page can write one. The Make an Alto app template is one.
+  Import reads a `SKILL.md` back as a skill if its top has just a one-line name
+  and description. With more there, all of it stays in the page's words.
 - **Ask Pages**, the assistant in the corner (`alto-ui/ask-alto`), answers, writes
   and edits through `alto.LanguageModel`, with the page's own read and edit
   tools (`src/assistant.ts`). Pictures, text files and the person's other pages
@@ -198,10 +212,11 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   letter does a match not end just before a separate accent. In
   tables and HTML grids, Find searches each field separately and scrolls to
   the one that matches. Find stays on the same match when earlier matches
-  come or go, even in the same block. If the match disappears, or the text
-  that is left can't show which of two copies was cut, Find keeps the same
-  result number or moves to the last result. If you cut the match from a
-  block, undoing the cut brings Find back to it.
+  come or go, even in the same block. If the match disappears, Find keeps
+  the same result number or moves to the last result. If you cut the match
+  from a block, undoing the cut brings Find back to it. When somebody else
+  cuts one of two copies from a block, or you do in a table's or grid's
+  field, the text left may not show which: Find can take the other for it.
 - **Settings.** How a page is set (`Page.look`: its font, spacing, background,
   numbered headings, a title in the middle) is the file's, the same for everyone
   on it. How a person likes pages (`src/prefs.ts`) is theirs, on their device.
@@ -210,7 +225,7 @@ Agents reach a file through its MCP server, at the file's address + `/mcp`
 (`backend/src/host.ts`, `shared/tools.ts`): `read` answers the page and
 its comments, `edit` changes it by block id, `comment` adds a comment or an
 answer, and `resolve_comment` settles a thread. `changed` is raised when the
-page or its comments change, once a second at most.
+page or its comments change, once a second at most while people type.
 
 Run it with `pnpm app:stub pages`. Release: `pnpm app publish pages` has Mint
 sign the next build and uploads it to the App Store.
@@ -224,9 +239,16 @@ say, as it does for an agent's edit. What the place selects is replaced. The blo
 of its kind, and an empty half is left out. A block's id, which comments name, stays with its words. The block with
 the words before the place keeps its id. The words after it keep their own where they stay a block by themselves.
 If you paste at the start of a block with nothing selected, its words keep their id even when they join the last
-pasted line. Comments move with the original words, even if that line repeats them. Undo and Redo move the marks
+pasted line. There, comments move with the original words, even if that line repeats them. Undo and Redo move the marks
 with them too. A block left with no words gives its id to the first block that takes its place. Rich text that
-holds no words and no block puts nothing in, and what is selected stays.
+holds no words and no block puts nothing in, and what is selected stays. A picture in rich text
+goes in, as a block, where its bytes are in the text itself (a `data:` address in base64 of a PNG, JPEG, GIF or WebP).
+Pages takes no other picture into its files, and says how many were left out.
+Words in `<del>`, `<s>` or `<strike>` are struck. A list whose items all start with a checkbox is to-dos, with their ticks.
+
+Several lines, or a block such as a picture, a table or a heading, pasted in the middle of a block's words give the
+words after them another id. A comment on those words stays with the words before the place, and its own are no longer
+marked. Undo brings the mark back.
 
 | The place is in | One piece of words | Several lines of words | List rows | Other blocks (table, rule, picture, heading, code, …) |
 |---|---|---|---|---|
@@ -238,7 +260,8 @@ holds no words and no block puts nothing in, and what is selected stays.
 A table pasted from a spreadsheet or web page as HTML is one table block. Empty cells stay empty, and a merged
 cell's words go in its top left cell. A caption is a line above the table. Line breaks and paragraphs in a cell
 start new lines. Pages reads a one-column table or one with a heading, list, picture or another table in a cell as
-page layout. If a table exceeds 200 rows or 20 columns, the whole paste is refused. A cell holds plain words: bold
+page layout. If a table exceeds 200 rows, 20 columns or 20,000 characters (with the JSON it is kept as), all that is
+pasted goes in as its plain text, or is refused where it has none. A cell holds plain words: bold
 and links in it are lost.
 
 After a block that holds no caret (a table, a rule, a picture), the caret is at the start of the words that follow,

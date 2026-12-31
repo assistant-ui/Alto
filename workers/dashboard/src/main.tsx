@@ -1,4 +1,4 @@
-import { Component, StrictMode, Suspense, lazy, use, useLayoutEffect, useState, type ReactElement, type ReactNode } from "react";
+import { Component, Fragment, StrictMode, Suspense, lazy, use, useLayoutEffect, useState, type ReactElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { Layout } from "./layout";
@@ -114,14 +114,20 @@ function Docs() {
   );
 }
 
+/** A link's page, begun again for each link: one pasted over another of the same file changes only what follows the # (its key). */
+function EachLink({ children }: { children: ReactNode }) {
+  const { pathname, search, hash } = useLocation();
+  return <Fragment key={pathname + search + hash}>{children}</Fragment>;
+}
+
 type Paths = Record<string, ReactElement>;
 /**
  * Each page's routes, by what follows its name in the address ("" is the page itself): `bare` with no shell around them,
  * `layout` inside it. Sign-ins' ways back and the consent pages stay on an origin the shell moved from (the Worker's STAYS): list a new one there.
  */
 const ROUTES: Record<PageName, { bare: Paths; layout?: Paths } | { bare?: Paths; layout: Paths }> = {
-  a: { layout: { ":did/:id": <ShareOpen />, ":did": <ShareOpen /> } },
-  f: { layout: { ":id": <FileOpen /> } },
+  a: { layout: { ":did/:id": <EachLink><ShareOpen /></EachLink>, ":did": <EachLink><ShareOpen /></EachLink> } },
+  f: { layout: { ":id": <EachLink><FileOpen /></EachLink> } },
   apps: {
     layout: {
       // Every app there is.

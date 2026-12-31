@@ -1,10 +1,11 @@
+import { named } from "alto-ui/named";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
 import { liveWorkerHosts } from "../../runtime/live-workers/hosts";
 import { getApp } from "../../apps/records/store";
 import { backendApp } from "../../runtime/backend/app";
 import { liveWorkerCall } from "../../runtime/live-workers/files";
 import { purgeSession, restoreSession, SessionError } from "../../agents/sessions/session-client";
-import { CloudError } from "../../platform/cloud/request";
+import { CloudError, lostAnswer } from "../../platform/cloud/request";
 import { dropCloudTreeCache } from "../listing/cloud-cache";
 import { guestOf, loadAccount } from "../../account/session";
 import { personHere } from "../../account/person-here";
@@ -50,6 +51,23 @@ export async function deleteFile(f: HomeFile, erase: Eraser): Promise<void> {
   }
   trashWords?.postMessage(null);
   await deleteLiveWorkerLiveFiles(f.liveWorker, erase);
+}
+
+/** Those of several files not known to be deleted: `unsure` where the answer was lost, else `still` there. */
+export type NotDeleted<F = HomeFile> = { still: F[]; unsure: F[] };
+/** Deletes these files one by one, the rest though one doesn't go. `before` each: throws to stop there. */
+export async function deleteFiles(files: HomeFile[], erase: Eraser, before = () => {}): Promise<NotDeleted> {
+  const left: NotDeleted = { still: [], unsure: [] };
+  for (const f of files) {
+    before();
+    await deleteFile(f, erase).catch((e: unknown) => left[lostAnswer(e) ? "unsure" : "still"].push(f));
+  }
+  return left;
+}
+/** What is said of them, with `why` the first is still there; nothing when all went. */
+export function notDeleted({ still, unsure }: NotDeleted<{ title: string }>, why?: string): string {
+  const names = (files: { title: string }[]) => named(files.map((f) => f.title));
+  return [still.length && `Still there: ${names(still)}.${why ? ` ${why}` : ""}`, unsure.length && `No answer came for ${names(unsure)}: ${unsure.length === 1 ? "it" : "they"} may be deleted all the same.`].filter(Boolean).join(" ");
 }
 
 /** Whether the person can leave a file: someone else's in the Alto cloud, which they were given a role in. */
@@ -132,18 +150,29 @@ async function purge(t: TrashFile): Promise<void> {
 
 /**
  * Delete forever and Empty Trash: deletes each of these for good, the ones the person was asked about. One put back
- * elsewhere since stays, one deleted already is nothing to do, and the rest go on. Says so when some stayed.
+ * elsewhere since stays, one deleted already is nothing to do, and the rest go on, also past one that fails. Says so when some
+ * stayed, and throws with the names of all that failed: "unsure" where an answer was lost, so that an app hears them too
+ * (`told`), else as the first. Signed out, none of the rest is tried.
  */
 export async function purgeFiles(list: TrashFile[]): Promise<void> {
   const kept: TrashFile[] = [];
+  const left: NotDeleted<TrashFile> = { still: [], unsure: [] };
+  let refused: unknown;
   try {
     for (const t of list) {
+      const online = navigator.onLine;
       try {
         await purge(t);
       } catch (e) {
         const code = e instanceof CloudError || e instanceof SessionError ? e.code : undefined;
         if (code === "not-in-trash" || code === "trashed-again") kept.push(t);
-        else if (code !== "no-actor" && code !== "no-session") throw e;
+        else if (code === "signed-out") throw e;
+        else if (code !== "no-actor" && code !== "no-session") {
+          if (list.length === 1) throw e;
+          // "try-again": a session's, of no answer.
+          if (lostAnswer(e) || (online && (code === "unreachable" || code === "try-again"))) left.unsure.push(t);
+          else left.still.push(t), (refused ??= e);
+        }
       }
     }
   } finally {
@@ -151,4 +180,8 @@ export async function purgeFiles(list: TrashFile[]): Promise<void> {
   }
   // A problem when nothing of what was asked happened.
   if (kept.length) say(kept.length === 1 ? `${kept[0]!.title} was put back elsewhere, so it wasn't deleted.` : `${kept.length} items were put back elsewhere, so they weren't deleted.`, kept.length === list.length);
+  const text = notDeleted(left, refused instanceof Error ? refused.message : undefined);
+  if (!text) return;
+  if (left.unsure.length) throw new CloudError("unsure", text, {}, false, true);
+  throw refused instanceof CloudError ? new CloudError(refused.code, text, refused.details, refused.final) : new Error(text);
 }

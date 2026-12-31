@@ -12,7 +12,10 @@ interface TransactResult {
    * runs transact() again, on the file as it is by then.
    */
   ops: Op[];
+  /** Without the `set`s of a group's fit, but for a group the batch resized: run through transact() too, it is fitted again, to its layers as they are by then. */
   inverse: Op[];
+  /** With those too: on a file nobody else has changed since, this puts back all there was. */
+  whole: Op[];
 }
 
 /** Positions for the children of an auto layout frame, in order along its direction. */
@@ -69,18 +72,21 @@ function fitGroupOps(doc: Doc, groupId: string): Op[] {
 export function transact(doc: Doc, ops: readonly Op[]): TransactResult {
   let current = apply(doc, ops);
   const all: Op[] = [...ops];
-  let inverse = current.inverse;
-  const run = (more: Op[]) => {
+  let { inverse } = current;
+  let whole = inverse;
+  const run = (more: Op[], fit = false) => {
     if (more.length === 0) return;
     const next = apply(current.doc, more);
     all.push(...more);
-    inverse = [...next.inverse, ...inverse];
+    inverse = [...next.inverse.filter((op) => !fit || op.type !== "set"), ...inverse];
+    whole = [...next.inverse, ...whole];
     current = next;
   };
+  const sized = new Set(ops.flatMap((op) => (op.type === "set" && (op.props.width ?? op.props.height) !== undefined ? [op.id] : [])));
   const groups = Object.values(current.doc.nodes)
     .filter((n) => n.type === "group")
     .sort((a, b) => depthOf(current.doc, b.id) - depthOf(current.doc, a.id));
-  for (const group of groups) run(fitGroupOps(current.doc, group.id));
+  for (const group of groups) run(fitGroupOps(current.doc, group.id), !sized.has(group.id));
   for (const node of Object.values(current.doc.nodes)) if (node.type === "frame") run(layoutFrameOps(current.doc, node));
-  return { doc: current.doc, ops: all, inverse };
+  return { doc: current.doc, ops: all, inverse, whole };
 }

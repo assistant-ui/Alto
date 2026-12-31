@@ -8,7 +8,10 @@ import { alto, type LiveWorker } from "@alto-os/sdk";
 import { fromTracehub } from "@assistant-ui/trajectory/convert";
 import { TrajectoryTranscript } from "@assistant-ui/trajectory/react";
 import { Boundary } from "alto-ui/boundary";
+import { shortDayTime } from "alto-ui/by-day";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
+import { Notice } from "alto-ui/kit/notice";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -46,10 +49,14 @@ const usePlace = () =>
   );
 const go = (...parts: string[]) => (location.hash = parts.length ? `/${parts.map(encodeURIComponent).join("/")}` : "");
 
-async function read<T>(worker: LiveWorker, path: string, init?: RequestInit): Promise<T> {
+/** The host's answer. A refusal throws what the host says of it. */
+async function answer(worker: LiveWorker, path: string, init?: RequestInit): Promise<Response> {
   const res = await worker.fetch(`api${path}`, init);
   if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `The host answered ${res.status}.`);
-  return (await res.json()) as T;
+  return res;
+}
+async function read<T>(worker: LiveWorker, path: string, init?: RequestInit): Promise<T> {
+  return (await (await answer(worker, path, init)).json()) as T;
 }
 
 let githubAsked: Promise<unknown> | undefined;
@@ -66,7 +73,7 @@ async function hostOf(worker: LiveWorker): Promise<HostSummary> {
   return read<HostSummary>(worker, "/host");
 }
 
-const when = (at: string) => new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(at));
+const when = (at: string) => shortDayTime(Date.parse(at));
 const nameOf = (people: Person[], id: string) => people.find((p) => p.id === id)?.name ?? "Someone";
 const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
@@ -116,6 +123,7 @@ function Repos({ host, line }: { host: HostSummary; line?: string | null }) {
 function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostSummary; owner: string; repo: string }) {
   const [traces, setTraces] = useState<TraceListItem[]>();
   const [problem, setProblem] = useState<string>();
+  const [tries, setTries] = useState(0);
   /** The owner's delete waiting for a yes: one trace, or "all" of the repository's. */
   const [asked, setAsked] = useState<TraceListItem | "all">();
   const [deleteProblem, setDeleteProblem] = useState<string>();
@@ -123,8 +131,13 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
   async function remove(which: TraceListItem | "all") {
     setDeleteProblem(undefined);
     try {
-      await read(worker, `/repos/${owner}/${repo}/traces${which === "all" ? "" : `/${which.traceId}`}`, { method: "DELETE" });
-      setTraces((t) => (which === "all" ? [] : t?.filter((x) => x.traceId !== which.traceId)));
+      if (which === "all") {
+        // Those the question counted. One uploaded since stays, and the list read again shows it.
+        await read(worker, `/repos/${owner}/${repo}/traces`, { method: "DELETE", body: JSON.stringify({ traces: traces?.map((t) => t.traceId) }) });
+        return setTries((n) => n + 1);
+      }
+      await read(worker, `/repos/${owner}/${repo}/traces/${which.traceId}`, { method: "DELETE" });
+      setTraces((t) => t?.filter((x) => x.traceId !== which.traceId));
     } catch (e) {
       setDeleteProblem(errorText(e));
     }
@@ -140,8 +153,8 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
     return () => {
       live = false;
     };
-  }, [worker, owner, repo]);
-  if (problem) return <p className="py-6 text-destructive">{problem}</p>;
+  }, [worker, owner, repo, tries]);
+  if (problem) return <div className="py-6"><Notice tone="problem" title="Couldn't read these traces" action={{ label: "Try again", run: () => setTries(tries + 1) }}>{problem}</Notice></div>;
   if (!traces) return null;
   return (
     <>
@@ -155,7 +168,7 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
           </Button>
         </div>
       )}
-      {deleteProblem && <p className="py-2.5 text-destructive">{deleteProblem}</p>}
+      {deleteProblem && <ErrorLine className="py-2.5">{deleteProblem}</ErrorLine>}
       {traces.map((t) => (
         <div key={t.traceId} className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2 border-b px-2 hover:bg-foreground/[0.03]">
           <button className="min-w-0 flex-1 py-2.5 text-left" onClick={() => go(owner, repo, t.traceId)}>
@@ -205,14 +218,13 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
 }
 
 /** A trace's document, built here from its sessions (each read on its own: a request through Alto carries 1 MB). */
-async function traceOf(worker: LiveWorker, owner: string, repo: string, traceId: string): Promise<{ doc: TraceDocument; unread: string[] }> {
+async function traceOf(worker: LiveWorker, owner: string, repo: string, traceId: string): Promise<{ doc: TraceDocument; unread: string[]; why?: string }> {
   const { names } = await read<{ names: string[] }>(worker, `/repos/${owner}/${repo}/traces/${traceId}`);
   // No rows at all: never uploaded, or its owner deleted it. A retraction keeps tombstones, so it has names.
   if (!names.length) throw new Error("This trace isn't here. It may have been deleted.");
   const reads = await Promise.allSettled(
     names.map(async (name) => {
-      const res = await worker.fetch(`api/repos/${owner}/${repo}/traces/${traceId}/sessions/${encodeURIComponent(name)}`);
-      if (!res.ok) throw new Error(`The host answered ${res.status} for ${name}.`);
+      const res = await answer(worker, `/repos/${owner}/${repo}/traces/${traceId}/sessions/${encodeURIComponent(name)}`);
       return JSON.parse((await gunzip(new Uint8Array(await res.arrayBuffer())))!) as StoredTrace;
     }),
   );
@@ -221,7 +233,7 @@ async function traceOf(worker: LiveWorker, owner: string, repo: string, traceId:
   const failed = reads.find((r) => r.status === "rejected");
   if (failed && !sessions.length) throw failed.reason;
   const latest = sessions.map((s) => ("retractedAt" in s ? (s.retractedAt as string) : s.uploadedAt)).sort().at(-1) ?? new Date().toISOString();
-  return { doc: traceDocument({ owner, repo }, traceId, sessions, new Date(latest)), unread: names.filter((_, i) => reads[i]!.status === "rejected") };
+  return { doc: traceDocument({ owner, repo }, traceId, sessions, new Date(latest)), unread: names.filter((_, i) => reads[i]!.status === "rejected"), why: failed && errorText(failed.reason) };
 }
 
 /** A session's transcript, made and drawn here so that a Boundary round it has both. */
@@ -249,23 +261,24 @@ function SessionView({ session, people }: { session: TraceSession; people: Perso
 }
 
 function Trace({ worker, host, owner, repo, trace }: { worker: LiveWorker; host: HostSummary; owner: string; repo: string; trace: string }) {
-  const [found, setFound] = useState<{ doc: TraceDocument; unread: string[] }>();
+  const [found, setFound] = useState<{ doc: TraceDocument; unread: string[]; why?: string }>();
   const [problem, setProblem] = useState<string>();
+  const [tries, setTries] = useState(0);
   useEffect(() => {
-    // A read for a trace the page has since left is dropped: only the current one's answer shows.
+    // A read since asked for again is dropped. What was read stays on the page while it is.
     let live = true;
-    setFound(undefined);
     setProblem(undefined);
     traceOf(worker, owner, repo, trace).then(
-      (r) => live && (r.doc.sessions.length || r.unread.length ? setFound(r) : setProblem("Its author retracted this trace.")),
+      (r) => live && setFound(r),
       (e) => live && setProblem(errorText(e)),
     );
     return () => {
       live = false;
     };
-  }, [worker, owner, repo, trace]);
-  if (problem) return <p className="mx-auto max-w-3xl px-gutter py-6 text-destructive">{problem}</p>;
+  }, [worker, owner, repo, trace, tries]);
+  if (problem && !found) return <div className="mx-auto max-w-3xl px-gutter py-6"><Notice tone="problem" title="Couldn't read this trace" action={{ label: "Try again", run: () => setTries(tries + 1) }}>{problem}</Notice></div>;
   if (!found) return <p className={`py-10 text-center ${MUTED}`}>Reading the trace…</p>;
+  if (!found.doc.sessions.length && !found.unread.length) return <ErrorLine className="mx-auto max-w-3xl px-gutter py-6">Its author retracted this trace.</ErrorLine>;
   return (
     <div className="mx-auto flex max-w-4xl min-w-0 flex-col px-gutter pt-5">
       {found.doc.sessions.map((s) => (
@@ -273,11 +286,14 @@ function Trace({ worker, host, owner, repo, trace }: { worker: LiveWorker; host:
           <SessionView session={s} people={host.people} />
         </Boundary>
       ))}
-      {found.unread.map((name) => (
-        <p key={name} className={`pb-8 text-meta ${MUTED}`}>
-          The session {name} couldn't be read. Reload to try again.
-        </p>
-      ))}
+      {found.unread.length > 0 && (
+        <div className="pb-8">
+          <Notice tone="problem" title={found.unread.length > 1 ? `${found.unread.length} sessions couldn't be read` : "A session couldn't be read"} action={{ label: "Try again", run: () => setTries(tries + 1) }}>
+            {found.unread.join(", ")}
+            <p>{problem ?? found.why}</p>
+          </Notice>
+        </div>
+      )}
     </div>
   );
 }
@@ -289,6 +305,7 @@ function Host({ worker }: { worker: LiveWorker }) {
   const login = useCliLogin(worker, "tracehub", ["setup", "--host"]);
   const line = login && login.line;
   const [problem, setProblem] = useState<string>();
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     // Only the latest read answers: an older one landing late changes nothing. One that works clears the last failure.
     let latest = true;
@@ -303,7 +320,7 @@ function Host({ worker }: { worker: LiveWorker }) {
     return () => {
       latest = false;
     };
-  }, [worker, owner, repo]);
+  }, [worker, owner, repo, tries]);
   return (
     <div className="flex h-dvh flex-col text-body">
       <header className="flex h-bar shrink-0 items-center gap-2 border-b bg-background px-gutter">
@@ -330,10 +347,12 @@ function Host({ worker }: { worker: LiveWorker }) {
       </header>
       {/* A failed refresh over a host already read keeps showing it. */}
       {problem && !host ? (
-        <p className="mx-auto max-w-3xl px-gutter py-6 text-destructive">{problem}</p>
+        <div className="mx-auto w-full max-w-3xl px-gutter py-6">
+          <Notice tone="problem" title="Couldn't read this host" action={{ label: "Try again", run: () => setTries(tries + 1) }}>{problem}</Notice>
+        </div>
       ) : !host ? null : owner && repo && trace ? (
         <main className="min-h-0 flex-1 overflow-auto">
-          <Trace worker={worker} host={host} owner={owner} repo={repo} trace={trace} />
+          <Trace key={`${owner}/${repo}/${trace}`} worker={worker} host={host} owner={owner} repo={repo} trace={trace} />
         </main>
       ) : (
         <main className="mx-auto w-full max-w-3xl flex-1 overflow-auto px-gutter">

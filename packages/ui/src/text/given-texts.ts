@@ -21,9 +21,13 @@ export class GivenTexts {
     sql(`CREATE TABLE IF NOT EXISTS given (n INTEGER PRIMARY KEY AUTOINCREMENT, version TEXT NOT NULL UNIQUE, ${column} TEXT NOT NULL)`);
   }
 
-  /** Keeps a text an agent has now. */
+  /** Keeps a text an agent has now. Without room for it, the agent still has it: what it writes from it goes until the text changes. */
   give({ version, text }: Given) {
-    this.#sql(`INSERT OR REPLACE INTO given (version, ${this.#column}) VALUES (?, ?)`, version, text);
+    try {
+      this.#sql(`INSERT OR REPLACE INTO given (version, ${this.#column}) VALUES (?, ?)`, version, text);
+    } catch (e) {
+      if (!String(e).includes("storage-full")) throw e;
+    }
     this.#sql(`DELETE FROM given WHERE n <= (SELECT MAX(n) FROM given) - ?`, MAX_GIVEN);
   }
 

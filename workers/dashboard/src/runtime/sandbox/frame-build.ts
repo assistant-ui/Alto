@@ -12,7 +12,7 @@ type Hold = () => () => void;
 export async function keepOnBuild(
   target: InstalledApp,
   start: (app: InstalledApp, grants: Grants, hold: Hold) => Running,
-  on: { hold?: Hold; gone(): void; failed(error: unknown): void; placeGone?(name: string): void; shows: boolean },
+  on: { current?(app: InstalledApp): boolean; changed?(): void; hold?: Hold; gone(): void; failed(error: unknown): void; placeGone?(name: string): void; shows: boolean },
 ): Promise<() => void> {
   let work = 0;
   const counted = () => {
@@ -49,10 +49,20 @@ export async function keepOnBuild(
     stop();
     on.gone();
   };
+  const check = (app: InstalledApp | undefined) => {
+    if (!on.current || (app && on.current(app))) return true;
+    on.changed?.();
+    return false;
+  };
   const run = async (next: InstalledApp) => {
+    if (!check(next)) return;
     const mine = revision;
     const grants = await grantsOf(next.bundleId);
-    if (ended) return;
+    if (ended || !check(next)) return;
+    if (import.meta.env.VITE_APP_SCREENS === "1" && on.current) {
+      const here = await getApp(next.id);
+      if (ended || !check(here) || !check(next)) return;
+    }
     target = next;
     running = start(next, grants, counted);
     if (revision !== mine) changed();
@@ -69,6 +79,7 @@ export async function keepOnBuild(
       if (mine !== revision || !running) return;
       waiting?.();
       waiting = undefined;
+      if (!check(next)) return;
       if (!next || next.hash === target.hash || next.bundleId !== target.bundleId) return;
       waiting = whenQuiet({
         ...use,

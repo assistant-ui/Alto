@@ -1,5 +1,6 @@
 import { Check, Copy, ImageDown, X } from "lucide-react";
 import { Button } from "alto-ui";
+import { ErrorLine } from "alto-ui/kit/error-line";
 
 /** Shown in the header while points are selected: copy them as Markdown (also Ctrl/Cmd+C), export them as an image, or clear the selection. */
 export function SelectionBar({
@@ -29,9 +30,9 @@ export function SelectionBar({
         <span className="max-sm:sr-only"> point{count === 1 ? "" : "s"} selected</span>
       </span>
       {error && (
-        <span role="alert" className="ml-1 truncate text-xs text-destructive" title={error}>
+        <ErrorLine className="ml-1 truncate text-xs" title={error}>
           {error}
-        </span>
+        </ErrorLine>
       )}
       <Button
         variant="ghost"

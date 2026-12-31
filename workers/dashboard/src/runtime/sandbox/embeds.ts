@@ -37,6 +37,9 @@
 // which passes in what differs (EmbedShell): how it finds an app, how it starts a page's frame, how it cleans words that
 // are shown to people, and where a page that didn't show is reported.
 
+declare const __ALTO_APP_SCREENS__: boolean;
+const slots = typeof __ALTO_APP_SCREENS__ === "undefined" || __ALTO_APP_SCREENS__;
+
 /** A path in an app: one leading "/" (isPath). */
 type Path = `/${string}`;
 /** What is selected in an app, as it hands it over (alto.setSelection). */
@@ -58,11 +61,21 @@ export type EmbedOf = {
   by: { did: string; name: string };
   selection: { get(): EmbeddedSelection | null; subscribe(fn: () => void): () => void };
   onSize(height: number): void;
+  /** This file needs its first open in its own tab. */
+  onNeedsStart?(why: string): void;
   /**
-   * "viewer": a file's frame (alto.embedFile), which runs as a viewer at most, whatever the person's role: the shell
+   * "viewer": a shown file, a view screen or a locked screen, which runs as a viewer at most, whatever the person's role: the shell
    * caps its calls (x-alto-role-cap), tells it so in its hello, and changes nothing for it.
    */
   role?: "viewer";
+  screen?: {
+    hello(): unknown;
+    message(data: Record<string, unknown>, post: (msg: unknown) => void, pressed: boolean): void;
+    type: string;
+    action: string;
+    changed(): void;
+    current(): boolean;
+  };
 };
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -131,6 +144,8 @@ function readAddress(v: unknown): string | undefined {
   return typeof v === "string" && v && v.length <= MAX_ADDRESS && !/[\u0000-\u001f\u007f]/.test(v) ? v : undefined;
 }
 
+type FileTab = { open(): void; title(): Promise<string | undefined>; whenStarted?(signal: AbortSignal): Promise<void> };
+
 /** What a shell gives serveEmbeds. */
 export type EmbedShell<App extends { embeddable?: string[] }> = {
   /** The app with this DID, with its alto.embeddable; null when this shell has none to show. */
@@ -145,15 +160,23 @@ export type EmbedShell<App extends { embeddable?: string[] }> = {
    * it, for the person here, and starts that app's frame on it only when that app lets its files be shown
    * (alto.embeddableFiles) and they may open it, read-only (`embed.role`) whatever their access to it.
    * `refuse(why)` when it won't (nothing there, not shared with them, signed out, an app that doesn't allow it): the
-   * box says so, in words for the person. `none()` when a picture can't be drawn: its slot stays as it is. Answers how to stop it. A shell without it shows no files: each one is
+   * box says so, in words for the person. `needsStart(why, tab)` includes a button to open the file in its app.
+   * `loaded(true, tab)` gives a shown file the same button on focus.
+   * `none()` when a picture can't be drawn: its slot stays as it is. Answers how to stop it. A shell without it shows no files: each one is
    * refused.
    */
   openFile?(
     box: HTMLDivElement,
     address: string,
     embed: EmbedOf,
-    on: { loaded(on: boolean): void; fail(why: string): void; refuse(why: string): void; none(): void },
+    on: { loaded(on: boolean, tab?: FileTab): void; fail(why: string): void; refuse(why: string): void; needsStart(why: string, tab: FileTab): void; none(): void },
   ): Promise<() => void> | (() => void);
+  /** An app screen whose content comes by a separate message. A shell without this ignores both. */
+  slot?(box: HTMLDivElement, by: EmbedOf["by"], post: (msg: Record<string, unknown>) => void): {
+    receive(message: Record<string, unknown>): void;
+    placed(seen: Rect | null, y: number): void;
+    stop(): void;
+  };
   /** The files (`is`, by their address) that are small pictures: at most `most` at once, counted apart, so they never take a page's place. */
   pictures?: { is(address: string): boolean; /** Those behind the app's page, not over it: seen where the page is clear, so what the page has there is over them. */ under(address: string): boolean; most: number };
   /** `text` on one line, without characters that draw nothing, at most `max` long; undefined when nothing is left. */
@@ -197,7 +220,7 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
   };
 
   /** A page (`app`, `path`) or a file (`address`). */
-  type Shown = { box: HTMLDivElement; app: string; path: string; address?: string; stop?: () => void };
+  type Shown = { box: HTMLDivElement; app: string; path: string; address?: string; slot?: ReturnType<NonNullable<typeof shell.slot>>; stop?: () => void };
   const shown = new Map<string, Shown>();
   // Moved, not laid out anew: it follows a page that scrolls, and the browser would count each step as this page jumping.
   // To whole pixels of the screen, as layout does: text between two is blurred.
@@ -217,8 +240,35 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
     s.stop?.();
     s.box.remove();
   };
+  const openButton = (tab: FileTab, inCard: boolean) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "pill is-words";
+    if (inCard) {
+      Object.assign(button.style, {
+        flex: "none", alignSelf: "flex-start", maxWidth: "100%", height: "28px", marginTop: "4px", padding: "0 12px",
+        border: "1px solid currentColor", borderRadius: "99px", background: "Canvas", color: "CanvasText", font: "inherit",
+        whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", cursor: "pointer",
+      });
+    } else {
+      button.className += " absolute top-2 left-2 z-10 max-w-[calc(100%-1rem)] pointer-events-none opacity-0 focus:pointer-events-auto focus:opacity-100";
+      // Keep the button focused through the click in Safari.
+      button.onmousedown = (event) => event.preventDefault();
+    }
+    button.onclick = (event) => {
+      if (event.isTrusted) tab.open();
+    };
+    const label = document.createElement("span");
+    label.textContent = "Open this file";
+    button.append(label);
+    void tab.title().then((title) => {
+      const name = title && shell.cleanText(title, MAX_LABEL);
+      if (name) label.textContent = `Open ${name}`;
+    }, () => {});
+    return button;
+  };
   // A file that won't open: its box says so, and the showing app hears nothing of it.
-  const refused = (id: string, s: Shown, why: string) => {
+  const refused = (id: string, s: Shown, why: string, tab?: FileTab) => {
     if (shown.get(id) !== s) return;
     s.stop?.();
     s.stop = undefined;
@@ -232,7 +282,7 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
       display: "flex",
       flexDirection: "column",
       justifyContent: "center",
-      padding: "12px 16px",
+      padding: tab ? "2px 12px" : "12px 16px",
       border: "1px dashed color-mix(in srgb, currentColor 30%, transparent)",
       borderRadius: "8px",
       background: "Canvas",
@@ -244,7 +294,11 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
     const words = document.createElement("div");
     words.textContent = why;
     Object.assign(words.style, { opacity: "0.7", marginTop: "2px" });
-    card.append(title, words);
+    const text = document.createElement("div");
+    text.style.overflow = "hidden";
+    text.append(title, words);
+    card.append(text);
+    if (tab) card.append(openButton(tab, true));
     s.box.replaceChildren(card);
     s.box.style.visibility = "visible";
   };
@@ -258,7 +312,11 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
     if (shown.get(id) === s) end(id);
   };
 
-  const start = async (id: string, s: Shown) => {
+  const show = (id: string, s: Shown, canRetry = true) => {
+    shown.set(id, s);
+    void start(id, s, canRetry).catch((e: unknown) => failed(id, s, e instanceof Error ? e.message : String(e)));
+  };
+  const start = async (id: string, s: Shown, canRetry: boolean) => {
     const fail = (why: string) => failed(id, s, why);
     // A file's slot keeps its size (above).
     const onSize = (height: number) => void (shown.get(id) === s && s.address === undefined && post({ type: "alto:embed-size", id, height }));
@@ -266,16 +324,36 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
       if (shown.get(id) === s && s.address !== undefined && shell.pictures?.is(s.address)) post({ type: "alto:picture", address: s.address, state });
     };
     const shows = (on: boolean) => {
+      if (shown.get(id) !== s) return;
       s.box.style.visibility = on ? "visible" : "hidden";
       s.box.classList.toggle("loaded", on);
     };
-    const loaded = (on: boolean) => (shows(on), pictured(on ? "shown" : "waiting"));
+    const loaded = (on: boolean, tab?: FileTab) => {
+      shows(on);
+      pictured(on ? "shown" : "waiting");
+      if (!on || !tab || shown.get(id) !== s || s.box.querySelector("button, .app-embed-refused")) return;
+      s.box.append(openButton(tab, false));
+    };
     const none = () => (shows(false), pictured("none"));
     if (s.address !== undefined) {
       if (!shell.openFile) return refused(id, s, "Files don't open inside apps here.");
-      // Read-only: nothing clicked in the slot changes the file, but for the shell's own app (above).
-      const stop = await shell.openFile(s.box, s.address, { by, selection: selected, onSize, role: "viewer" }, { loaded, fail, refuse: (why) => refused(id, s, why), none });
-      if (shown.get(id) !== s) return stop();
+      const needsStart = (why: string, tab: FileTab) => {
+        if (shown.get(id) !== s) return;
+        refused(id, s, why, tab);
+        // Try this slot once more when the app starts in its own tab.
+        if (!canRetry || !tab.whenStarted) return;
+        const wait = new AbortController();
+        s.stop = () => wait.abort();
+        void tab.whenStarted(wait.signal).then(() => {
+          if (wait.signal.aborted) return;
+          wait.abort();
+          shows(false);
+          s.box.replaceChildren();
+          show(id, { ...s, stop: undefined }, false);
+        }, () => wait.abort());
+      };
+      const stop = await shell.openFile(s.box, s.address, { by, selection: selected, onSize, role: "viewer" }, { loaded, fail, refuse: (why) => refused(id, s, why), needsStart, none });
+      if (shown.get(id) !== s || s.stop) return stop();
       s.stop = stop;
       return;
     }
@@ -302,16 +380,22 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
       const id = typeof data.id === "string" && data.id.length <= 64 ? data.id : undefined;
       if (!id) return;
       if (data.type === "alto:embed-end") return end(id);
+      if (slots && data.type !== "alto:embed") return shown.get(id)?.slot?.receive(data);
       const rect = readRect(data.rect);
       const seen = readRect(data.seen);
       const address = data.address === undefined ? undefined : readAddress(data.address);
-      const app = address === undefined ? data.app : "";
-      const path = address === undefined ? data.path : "";
+      const slot = slots && !!shell.slot && data.app === undefined && data.path === undefined && address === undefined;
+      const app = address === undefined && !slot ? data.app : "";
+      const path = address === undefined && !slot ? data.path : "";
       if ((data.address !== undefined && address === undefined) || typeof app !== "string" || typeof path !== "string" || !rect) return;
       const had = shown.get(id);
-      if (had && (had.app !== app || had.path !== path || had.address !== address)) end(id);
+      if (had && ((slots && !!had.slot !== slot) || had.app !== app || had.path !== path || had.address !== address)) end(id);
       const now = shown.get(id);
-      if (now) return void place(now.box, rect, seen);
+      if (now) {
+        place(now.box, rect, seen);
+        if (slots) now.slot?.placed(seen, rect.y);
+        return;
+      }
       const picture = (at: string | undefined) => at !== undefined && !!shell.pictures?.is(at);
       const few = picture(address);
       if ([...shown.values()].filter((s) => picture(s.address) === few).length >= (few ? shell.pictures!.most : MAX_EMBEDS)) return;
@@ -322,8 +406,16 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
       place(box, rect, seen);
       (behind && address !== undefined && shell.pictures!.under(address) ? behind : layer).append(box);
       const s: Shown = { box, app, path, ...(address !== undefined && { address }) };
-      shown.set(id, s);
-      void start(id, s).catch((e: unknown) => failed(id, s, e instanceof Error ? e.message : String(e)));
+      if (slot) {
+        shown.set(id, s);
+        s.slot = shell.slot!(box, by, (msg) => {
+          if (shown.get(id) === s) post({ ...msg, id });
+        });
+        s.slot.placed(seen, rect.y);
+        s.stop = s.slot.stop;
+        return;
+      }
+      show(id, s);
     },
     /** The frame's document went (a reload, another page): its pages and its selection go with it. */
     reset() {
