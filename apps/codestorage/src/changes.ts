@@ -288,12 +288,18 @@ let edits = 0;
 export const countEdit = () => ++edits;
 
 /**
+ * Whether another window or device changed `p` since the person saw `seen` there (undefined: no change). Asked in the same
+ * step as what would replace it: their change may come in at every wait.
+ */
+export const changedSince = (p: string, seen: Uint8Array | null | undefined) => changes.has(p) && !same(changes.get(p), seen);
+
+/**
  * Deletes `p`, whose change the person saw is `seen` (undefined: none). False: another window or device changed it since,
  * and that stays. `at`, here and in stageText: the commit the page was drawn from. The page may be going to another by now.
  */
 export async function stageDelete(at: string | undefined, p: string, seen: Uint8Array | null | undefined): Promise<boolean> {
   const [committedFile, was] = [await isCommitted(p), await oidAt(at, p)];
-  if (changes.has(p) && !same(changes.get(p), seen)) return false;
+  if (changedSince(p, seen)) return false;
   if (committedFile) put(p, null, was);
   else changes.delete(p);
   draftSoon();
