@@ -1538,15 +1538,16 @@ export class AppRunner extends DurableObject<Env> {
     if (isGuest(this.#meta()?.owner ?? "")) await this.#tellStored({ again: true });
   }
 
-  /** When its guest last opened it, and whether a page has it open now, not forgotten; null when it is gone or isn't a guest's. Starts nothing: with no facet running, nothing is open. */
-  async platformGuestUse(): Promise<{ opened: number; open: boolean } | null> {
+  /** When its guest last opened it, when it was last changed, if it was used at all, and whether a page has it open now, not forgotten; null when it is gone or isn't a guest's. Starts nothing: with no facet running, nothing is open. */
+  async platformGuestUse(): Promise<{ opened: number; open: boolean; changed?: number } | null> {
     await this.#notRestoring();
     const meta = this.#meta();
     if (!meta || meta.purging || !isGuest(meta.owner)) return null;
-    const forgotten = Date.now() - (this.#kv.get<number>("guest-anew") ?? 0) > GUEST.tabMs;
+    const changed = this.#kv.get<number>("guest-anew");
+    const forgotten = Date.now() - (changed ?? 0) > GUEST.tabMs;
     const a = this.#guestAccount();
     const open = !forgotten && (this.#open.size > 0 || (!!a?.facet?.sockets && (a.paid ?? 0) > Date.now()));
-    return { opened: this.#kv.get<number>("guest-opened") ?? 0, open };
+    return { opened: this.#kv.get<number>("guest-opened") ?? 0, open, changed };
   }
 
   /**
