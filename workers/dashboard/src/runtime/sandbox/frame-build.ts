@@ -12,7 +12,7 @@ type Hold = () => () => void;
 export async function keepOnBuild(
   target: InstalledApp,
   start: (app: InstalledApp, grants: Grants, hold: Hold) => Running,
-  on: { hold?: Hold; gone(): void; failed(error: unknown): void; placeGone?(name: string): void; shows: boolean },
+  on: { current?(app: InstalledApp): boolean; hold?: Hold; gone(): void; failed(error: unknown): void; placeGone?(name: string): void; shows: boolean },
 ): Promise<() => void> {
   let work = 0;
   const counted = () => {
@@ -53,6 +53,11 @@ export async function keepOnBuild(
     const mine = revision;
     const grants = await grantsOf(next.bundleId);
     if (ended) return;
+    if (import.meta.env.VITE_DATA_VIEWS === "1" && on.current) {
+      const here = await getApp(next.id);
+      if (ended) return;
+      if (!here || !on.current(here) || !on.current(next)) throw new Error("The view changed.");
+    }
     target = next;
     running = start(next, grants, counted);
     if (revision !== mine) changed();

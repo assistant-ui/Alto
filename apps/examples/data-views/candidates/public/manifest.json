@@ -1,0 +1,14 @@
+{
+  "name": "Candidates",
+  "start_url": "/",
+  "alto": {
+    "home": true,
+    "actors": { "People": { "main": "../people.js" } },
+    "views": [{
+      "path": "/",
+      "title": "Candidate",
+      "opens": { "kind": "alto-os.com/candidate", "schema": "candidate.json" },
+      "gives": { "kind": "alto-os.com/hiring-step", "schema": "step.json", "says": "says" }
+    }]
+  }
+}

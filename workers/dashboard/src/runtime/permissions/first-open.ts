@@ -137,12 +137,13 @@ export interface FramePresses {
   /** The last one, however long ago. */
   latest(): Press | undefined;
   /**
-   * Whether the frame, whose page told of a press a moment ago (alto:pressed), may well have had it: a press counts now, and
-   * none was in Alto. For where pressedIn can't tell: on a touch screen Safari gives a tapped frame no focus, and with another
+   * Whether the frame, whose page told of a press a moment ago (alto:pressed), may well have had it. A view answer needs
+   * focus and a report since the last press in Alto. Otherwise a press must count now and none may have been in Alto.
+   * For where pressedIn can't tell: on a touch screen Safari gives a tapped frame no focus, and with another
    * app in sight nothing else says which it was. The frame's page can make it up, so only a question may follow, for
    * one of Alto's own apps the assistant's panel, open or closed (sandbox.ts frameOffers), or for Alto's own assistant the turn it begins (forTurn).
    */
-  mayBePressed(): boolean;
+  mayBePressed(forWhat?: "view-answer"): boolean;
   /**
    * For the assistant's `begin` alone, called as that message arrives: the press it may come from, where the browser doesn't
    * tell (TurnPress). None where it does: there only a Press counts.
@@ -185,9 +186,12 @@ export function framePresses(iframe: HTMLIFrameElement): FramePresses {
   const stop = TELLS_PRESS ? undefined : watch(iframe, pressed);
   /** When the frame's page last told of a press (alto:pressed). */
   let told = -Infinity;
-  const mayBePressed = () => {
+  const mayBePressed = (forWhat?: "view-answer") => {
     const at = performance.now();
-    return !!activation?.isActive && at - told <= TOLD_MS && at - shellInput > ACTIVATION_MS;
+    if (!activation?.isActive || at - told > TOLD_MS) return false;
+    // A frame can fake this while the unlock press counts, acceptable only for answer content awaiting the person's Send.
+    if (forWhat === "view-answer" && import.meta.env.VITE_DATA_VIEWS === "1") return document.activeElement === iframe && told > shellInput;
+    return at - shellInput > ACTIVATION_MS;
   };
   let turnPress: TurnPress | undefined;
   return {

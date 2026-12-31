@@ -100,7 +100,11 @@ async function pages(watch: (path: string) => void): Promise<Content> {
   const api = join(gallery, "api");
   const reference = Object.fromEntries(readdirSync(api, { recursive: true, encoding: "utf8" })
     .filter((file) => file.endsWith(".md") && file !== "web-sandbox.md")
-    .map((file) => [apiPagePath(file), read(join(api, file))]));
+    .map((file) => {
+      // The shell ships the reference as JS. Leave experimental messages out of builds without them.
+      const text = read(join(api, file));
+      return [apiPagePath(file), process.env.VITE_DATA_VIEWS === "1" ? text : text.replace(/<!-- data-views -->[\s\S]*?<!-- \/data-views -->\n*/g, "")];
+    }));
   for (const page of docPages(reference, assets).grouped) {
     all.push({ ...page, category: "api", group: page.group!, text: reference[page.file] });
   }

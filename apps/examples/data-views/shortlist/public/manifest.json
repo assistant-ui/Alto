@@ -1,0 +1,13 @@
+{
+  "name": "Shortlist",
+  "start_url": "/",
+  "alto": {
+    "home": true,
+    "actors": { "People": { "main": "../people.js" } },
+    "views": [{
+      "path": "/",
+      "title": "Candidate",
+      "opens": { "kind": "alto-os.com/candidate", "schema": "candidate.json" }
+    }]
+  }
+}

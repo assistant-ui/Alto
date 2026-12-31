@@ -17,6 +17,8 @@ const root = join(import.meta.dirname, "..");
 export default defineConfig({
   root,
   publicDir: false,
+  // The landing page reads manifests but never runs a view.
+  define: { __ALTO_DATA_VIEWS__: "false" },
   plugins: [fileRetry(), scopedCss, react(), storeApps(true), docs(), legal(), mac()],
   build: {
     outDir: "dist",

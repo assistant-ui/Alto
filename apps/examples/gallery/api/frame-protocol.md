@@ -27,6 +27,7 @@ A website embed provides fewer services than Alto. For example, `@alto-os/shell`
 | `alto:hello` | Request startup context. The sandbox can make a preliminary request, which says with `secrets` that its page passes a frame’s `dbat.secret` on to the broker. An SDK can flag that it acknowledges deleted files. |
 | `alto:hello:reply` | Return the checked identity and available context. This can include version, build, the active file (`grain`), removed file IDs, space reserved for the shell and embed details. A site can include `data` (experimental, at most 64 KB of JSON). |
 | `alto:data` | Experimental. The frame sends just the type, without an ID, once it’s listening. If the JSON text has changed since the hello, the parent sends `{ type: "alto:data", data }`. It sends the whole value again on each change. |
+| `alto:answer` | Experimental. The frame sends `{ type: "alto:answer", data }` with user activation, without an ID or reply. Only its immediate parent handles it. The parent checks the frame, origin, recent press or key and JSON size (at most 64 KB in UTF-8) before calling `onAnswer(data)`. Each answer replaces the last. |
 | `alto:removed-done` | Acknowledge IDs after the app has cleaned up removed local files. |
 | `alto:painted` | The frame reports its initial paint. A shell can have a fallback if the signal never arrives. |
 | `alto:unseen` | The parent says that it keeps the frame out of sight until `alto:painted`. A browser may not report a paint there, so the frame then sends `alto:painted` once it has text or a loaded image to show. With `load: true` it does so when its page has loaded, even if the page is still empty. |
@@ -134,6 +135,16 @@ An app needs the appropriate declaration and access to the file. Use [`alto.agen
 ## Embeds and shell UI
 
 `alto:embed` identifies a target, a rectangle and an embed ID. `alto:embed-size` reports content height. `alto:embed-end` removes the frame. `alto:selection` lets the shell pass the current selection to an embedded page. A selection is a hint about what to show. It doesn’t authorize a write. [Embed a page or file](#/app-sdk/embed-a-page-or-file).
+
+<!-- data-views -->
+
+Experimental, not available yet. For an installed data view, `alto:embed` carries just the slot ID and geometry. The showing app sends `alto:embed-data` with `{ id, kind, app?, data, revision }` once and on updates. For now Alto takes it only from Inbox. The view gets data in its hello and over `alto:data`. On the unlocking press the shell sends `alto:view-press` with `{ x, y }` to the viewer frame, which replies with the same type and `{ control: boolean }`. The shell relays excess vertical scroll distance as `alto:embed-scroll` with `{ id, dy }`.
+
+`alto:embed-size` carries the panel height or the reported page height plus Alto’s line. The showing app may recognize the chosen app by its height. A null height restores the original slot size when the page reports none.
+
+Only an unlocked view with a declared output and a recent press can send an answer. The shell forwards it as `alto:embed-answer` with `{ id, revision, data, kind, app: { did, name }, says }`. The revision ties it to the current data. The field named by `gives.says` must be a string of 1 to 120 characters after cleaning. The shell sends the cleaned words as `says` alongside the unchanged data. Quote them with the app’s name, never as the person’s words.
+
+<!-- /data-views -->
 
 A page given `data` also sends `{ type: "alto:embed-size", height }` to its parent, without an ID. The parent passes the height in CSS pixels to `onHeight`.
 
