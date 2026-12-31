@@ -1341,7 +1341,8 @@ function calculate(cells: Cells, previous?: Calculation): Calculation {
     if (!g) return yield* walk(read(cells[key]!.input));
     for (const [r, c] of withFormulas.in(g)) {
       spend(run);
-      yield addr(r, c);
+      // A formula that has its value needs no second visit. With a running total in every row, that is most of them.
+      if (known[r * MAX_COLS + c] === undefined) yield addr(r, c);
     }
   }
 
