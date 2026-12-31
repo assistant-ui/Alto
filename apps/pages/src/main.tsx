@@ -2607,7 +2607,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
                   />
                 )}
               </Pop>
-              <Pop label="Link" side="bottom" focus="auto" refocus={() => (editor!.back(), root.current)} onOpenChange={(open) => (setBusy(open), open && listed.reload())} trigger={<IconButton icon={Link02Icon} label="Link" shortcut={whole ? undefined : "mod+k"} on={!!chosen!.href} data-link />}>
+              <Pop label="Link" side="bottom" focus="auto" onOpenChange={(open) => (setBusy(open), open && listed.reload())} trigger={<IconButton icon={Link02Icon} label="Link" shortcut={whole ? undefined : "mod+k"} on={!!chosen!.href} data-link />}>
                 {(close) => <LinkForm href={chosen!.href} pages={(listed.pages ?? []).filter((p) => p.file.actor !== file)} onSet={(href) => (close(), editor!.link(href))} />}
               </Pop>
               {chosen!.href && <IconButton icon={Unlink02Icon} label="Remove link" onClick={() => editor!.link(undefined)} />}
