@@ -17,6 +17,7 @@ import { alto } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AppName } from "alto-ui/app-name";
 import { errorText } from "alto-ui/error-text";
+import { Notice } from "alto-ui/kit/notice";
 import { Offline } from "alto-ui/live";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -27,7 +28,7 @@ import { Header, liveWorker, Page, plural, Quiet, reportSelection, Row, Screen, 
 import { ReviewScreen } from "./review-detail";
 import { ReviewRow, ReviewsScreen } from "./review-list";
 import type { Listed, Shown, Summary } from "./routes";
-import { currentShown, initKept, onShown, openRoutes, refresh } from "./state";
+import { currentShown, initKept, onShown, openRoutes, refresh, show } from "./state";
 
 /** A change's tag in a list: what kind of decision it asks for (an edit, the common case, has none). */
 function tagOf(p: Summary): string | undefined {
@@ -175,12 +176,16 @@ function screenOf(s: Shown) {
     case "review":
       return <ReviewScreen key={s.shown.review.id} data={s} />;
     case "problem":
-      return <Problem text={s.text} back={s.back} />;
+      return (
+        <Screen header={<Header title={<AppName />} back={s.back} />}>
+          <Notice tone="problem" title="Couldn't read this page" action={{ label: "Try again", run: show }}>{s.text}</Notice>
+        </Screen>
+      );
   }
 }
 
-const Problem = ({ text, back }: { text: string; back?: string }) => (
-  <Screen header={<Header title={<AppName />} back={back} />}>
+const Problem = ({ text }: { text: string }) => (
+  <Screen header={<Header title={<AppName />} />}>
     <Quiet>{text}</Quiet>
   </Screen>
 );
