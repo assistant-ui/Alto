@@ -77,6 +77,8 @@ export type Block = {
   checked?: true;
   /** How far in a list's row is set, from 1. Left out at the edge. */
   indent?: number;
+  /** The number a list starts at where this row is its first (number). Left out where that is 1. A row after the first counts on, whatever it has. */
+  start?: number;
   /**
    * A callout's look: the color of its ground (color), the color of its words and its mark (ink), and its icon, one
    * emoji or a glyph as a page's. Each is left out for the plain one: the sunken ground, the page's ink, a note's mark.
@@ -436,6 +438,22 @@ export function gridRows(text: string): Cell[][] {
 /** A grid's text from its rows: how the page keeps it, with no empty row. A name is one line, with no backtick, as a fence says it in Markdown (src/clip.ts). */
 export const gridText = (rows: readonly (readonly Cell[])[]): string => JSON.stringify(rows.filter((row) => row.length).map((row) => row.map((c) => [gridName(c.name).slice(0, GRID.name), c.html])));
 
+/** A list's first number as its block keeps it: 0 to 999,999,999. None for 1, and for what is no such number. */
+export const startOf = (n: unknown): number | undefined => (Number.isInteger(n) && (n as number) >= 0 && (n as number) < 1e9 && n !== 1 ? (n as number) : undefined);
+/** The number each numbered row shows (`n`), and the one its list starts at (`from`). Rows count on until a block that is no list's row, a row less far in, or one of another kind at their depth. */
+export function numbered(blocks: readonly Omit<Block, "id">[]): ({ n: number; from: number } | undefined)[] {
+  /** The last number at each depth, in the lists that are open. */
+  const open: ({ n: number; from: number } | undefined)[] = [];
+  return blocks.map((b) => {
+    const depth = b.indent ?? 0;
+    open.length = LISTS.includes(b.kind) ? Math.min(open.length, b.kind === "number" ? depth + 1 : depth) : 0;
+    if (b.kind !== "number") return undefined;
+    const last = open[depth];
+    const from = last?.from ?? b.start ?? 1;
+    return (open[depth] = { n: last ? last.n + 1 : from, from });
+  });
+}
+
 /** A block as the page keeps it, from what a caller sent: only what its kind holds, so two that look alike are alike. */
 export function block(input: unknown): Block {
   const b = (typeof input === "object" && input ? input : {}) as { [K in keyof Block]?: unknown };
@@ -451,10 +469,12 @@ export function block(input: unknown): Block {
   // What is kept can be longer than what was sent: JSON's quotes and escapes.
   if (text.length > MAX.text) throw new Error(`A block holds at most ${MAX.text.toLocaleString("en-US")} characters.`);
   const indent = LISTS.includes(kind) && Number.isInteger(b.indent) ? Math.min(Math.max(b.indent as number, 0), MAX.indent) : 0;
+  const start = kind === "number" ? startOf(b.start) : undefined;
+  if (kind === "number" && typeof b.start === "number" && b.start !== 1 && start === undefined) throw new Error("A list starts at a whole number from 0 to 999,999,999.");
   const color = kind === "callout" ? COLORS.find((c) => c === b.color) : undefined;
   const ink = kind === "callout" ? COLORS.find((c) => c === b.ink) : undefined;
   const icon = kind === "callout" && typeof b.icon === "string" && (EMOJI.test(b.icon) || GLYPH.test(b.icon)) ? b.icon : undefined;
-  return { id: id(b.id), kind, text, ...(kind === "todo" && b.checked === true && { checked: true as const }), ...(indent > 0 && { indent }), ...(color && { color }), ...(ink && { ink }), ...(icon && { icon }) };
+  return { id: id(b.id), kind, text, ...(kind === "todo" && b.checked === true && { checked: true as const }), ...(indent > 0 && { indent }), ...(start !== undefined && { start }), ...(color && { color }), ...(ink && { ink }), ...(icon && { icon }) };
 }
 
 /** A block kept by an older page, also when sent back as the base of an edit. */
@@ -504,7 +524,7 @@ export function revsOf(page: Pick<Page, "blocks" | "files">, edit: Edit): { revs
 }
 
 /** Whether two blocks hold the same. */
-export const same = (a: Block | undefined, b: Block | undefined): boolean => a === b || (!!a && !!b && a.id === b.id && a.kind === b.kind && a.text === b.text && a.checked === b.checked && a.indent === b.indent && sameLook(a, b));
+export const same = (a: Block | undefined, b: Block | undefined): boolean => a === b || (!!a && !!b && a.id === b.id && a.kind === b.kind && a.text === b.text && a.checked === b.checked && a.indent === b.indent && a.start === b.start && sameLook(a, b));
 
 /** What changes in how a page is set, read from what a caller sent. false is as good as null: the plain one. */
 function readLook(input: unknown): NonNullable<Edit["look"]> {

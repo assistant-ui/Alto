@@ -116,7 +116,7 @@ import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, us
 import { useStatewire, type Statewire } from "statewire";
 import { useFirstContent } from "../../shared/first-content";
 import type { SandboxFile } from "../../shared/sandbox/files";
-import { addComment, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, gridText, MAX, mediaText, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
+import { addComment, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, gridText, MAX, mediaText, numbered, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
 import type { Commands, State } from "../backend/src/host";
 import { isSeen, type Named, type Seen } from "../shared/named";
 import { GLYPHS } from "../shared/glyphs";
@@ -718,8 +718,8 @@ function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit
  * the picture is what picking it gives. Only to look at.
  */
 function TemplateLook({ template }: { template: Template }) {
-  /** The number the next numbered row gets, for each depth, as the editor counts them. */
-  const counts: number[] = [];
+  const blocks = templateBlocks(template);
+  const rows = numbered(blocks);
   return (
     <span className="template-look" aria-hidden>
       <span className="template-sheet">
@@ -732,12 +732,8 @@ function TemplateLook({ template }: { template: Template }) {
           </span>
         )}
         <span className="doc">
-          {templateBlocks(template).map((b, i) => {
+          {blocks.map((b, i) => {
             const depth = b.indent ?? 0;
-            if (b.kind === "number") {
-              counts[depth] = (counts[depth] ?? 0) + 1;
-              counts.length = depth + 1;
-            } else counts.length = b.kind === "bullet" || b.kind === "todo" ? Math.min(counts.length, depth) : 0;
             // A table, small: its rows of cells, with no way to type in them. A grid is one of its boxes' names.
             if (b.kind === "table" || b.kind === "grid")
               return (
@@ -767,7 +763,7 @@ function TemplateLook({ template }: { template: Template }) {
                 </span>
               );
             return (
-              <span key={i} className="blk" data-kind={b.kind} data-indent={depth || undefined} data-checked={b.checked ? "" : undefined} data-n={b.kind === "number" ? counts[depth] : undefined}>
+              <span key={i} className="blk" data-kind={b.kind} data-indent={depth || undefined} data-checked={b.checked ? "" : undefined} data-n={rows[i]?.n}>
                 {(CODES.includes(b.kind) ? b.text : plain(fromMarkdown(b.text))) || "\u200b"}
               </span>
             );

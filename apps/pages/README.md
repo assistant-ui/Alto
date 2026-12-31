@@ -92,7 +92,17 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   If the list starts partway in or skips levels, Pages limits the gap so
   Markdown readers keep the rows separate and out of code blocks. A direct
   child of a numbered item gets a leading tab, which Pages reads as one level.
+  Under a number of three digits or more, spaces follow the tab, up to the
+  item's text.
   HTML on the clipboard and in web page downloads keeps each row's exact depth.
+- **List numbers.** Importing Markdown, and pasting several lines of it or an
+  HTML list, keep the number a numbered list starts at, also where it goes on
+  after code or a paragraph (`2. Start it.`). The list's first row holds it as
+  `start`, and has none where that is 1. It stays with that row through edits;
+  where another row of the list is before it, it doesn't show, and the row
+  counts on. A list typed in Pages starts at 1, also when it is begun with
+  `5. `. Markdown copies and downloads put a blank line before a list that
+  starts at another number than 1 under a row, so other readers keep them apart.
 - **Markdown code blocks.** On import or multiline plain-text paste, three or
   more backticks at the start of a line can open a code block only if the
   rest of that line contains no backticks. The closing line needs at least

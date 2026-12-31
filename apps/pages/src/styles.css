@@ -1330,6 +1330,10 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
 }
 .blk[data-kind="number"]::before {
   content: attr(data-n) ".";
+  /* A long one grows away from the words. */
+  right: calc(100% - var(--in, 0px) - 22px);
+  left: auto;
+  width: max-content;
 }
 /* A to-do's box is Base's checkbox, drawn on the row itself (its words are the editor's, so it can hold no button):
    16px with a 5px corner in a 24px line, its ground and edge turning ink over 150ms, and a little smaller while it is
