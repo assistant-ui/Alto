@@ -1,7 +1,7 @@
 import { CloudError } from "@alto-os/sdk";
 import { confirm } from "alto-ui";
 import { onPageAway } from "alto-ui/on-page-away";
-import { type Author, type Entry } from "../shared/git";
+import { type Author, type Entry, plainIdent } from "../shared/git";
 import { ownKept, type Own } from "alto-ui/own-kept";
 import { channel } from "./store";
 import { together } from "./there";
@@ -355,7 +355,7 @@ export let committing = false;
 export async function commit(at: string, typed?: { name: HTMLInputElement; email: HTMLInputElement }) {
   if (committing) return;
   if (going !== at) return say(`Not committed: you went to ${going} meanwhile.`);
-  const author = typed ? { name: typed.name.value.trim(), email: typed.email.value.trim() } : readAuthor();
+  const author = typed ? { name: plainIdent(typed.name.value.trim()), email: plainIdent(typed.email.value.trim()) } : readAuthor();
   if (!author?.name || !author.email) {
     (author?.name ? typed?.email : typed?.name)?.focus();
     return say("Add your name and email: git records them with each commit.");
