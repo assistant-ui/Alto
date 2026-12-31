@@ -170,23 +170,27 @@ const UNNAMED = "Agent session";
 const READ_MS = 10_000;
 /** And while something is on its way, such as an agent that starts, or waits for a yes on its computer. */
 const SOON_MS = 3_000;
-/** What `read` answers (the session client's, whose reads end by themselves, also after sleep), read again every READ_MS, or SOON_MS while `isSoon` says so, and at once when `onChange` calls. A read that fails leaves the last answer (undefined before the first) and says why in `error`. */
+/** What `read` answers (the session client's, whose reads end by themselves, also after sleep), read again every READ_MS, or SOON_MS while `isSoon` says so, and at once when `onChange` calls. A read that fails leaves the last answer (undefined before the first) and says why in `error`. A read that ends after a later one is ignored. */
 function useRead<T>(read: () => Promise<T>, isSoon: (now: T) => boolean = () => false, onChange?: (load: () => void) => () => void): { now?: T; error?: string; code?: string } {
   const [state, setState] = useState<{ now?: T; error?: string; code?: string }>({});
   useEffect(() => {
     let dead = false;
     let next: ReturnType<typeof setTimeout> | undefined;
+    let begun = 0;
+    let ended = 0;
     const load = async () => {
-      let soon = false;
+      const mine = ++begun;
+      let result: { now: T } | { error: string; code?: string };
       try {
-        const now = await read();
-        soon = isSoon(now);
-        if (!dead) setState({ now });
+        result = { now: await read() };
       } catch (e) {
-        if (!dead) setState((was) => ({ ...was, error: (e as Error).message, code: (e as { code?: string }).code }));
+        result = { error: (e as Error).message, code: (e as { code?: string }).code };
       }
+      if (dead || mine < ended) return;
+      ended = mine;
+      setState("now" in result ? result : (was) => ({ ...was, ...result }));
       clearTimeout(next);
-      if (!dead) next = setTimeout(load, soon ? SOON_MS : READ_MS);
+      next = setTimeout(load, "now" in result && isSoon(result.now) ? SOON_MS : READ_MS);
     };
     void load();
     const off = onChange?.(() => void load());
@@ -336,6 +340,13 @@ function GetMacApp({ mayAdd = false }: { mayAdd?: boolean }) {
   );
 }
 
+const AnotherMac = () => (
+  <section className="agents-get my-4 mx-0 p-5 rounded-lg bg-subtle text-ui leading-ui [&_h2]:m-0 [&_h2]:text-[length:15px] [&_h2]:font-book [&_p]:m-0" aria-labelledby="another-mac">
+    <h2 id="another-mac">Another Mac</h2>
+    <p className="mt-1! text-muted-foreground">To run agents on it, open alto-os.com/mac there, get Alto for Mac and sign in.</p>
+  </section>
+);
+
 /** How a Linux server becomes a host: one line, which asks for the rest there (Alto Agent Host's installer, at /linux). */
 const SetUpServer = () => (
   <section className="agents-get my-4 mx-0 p-5 rounded-lg bg-subtle text-ui leading-ui [&_h2]:m-0 [&_h2]:text-[length:15px] [&_h2]:font-book [&_p]:m-0" aria-labelledby="set-up-server">
@@ -348,22 +359,22 @@ const SetUpServer = () => (
 /**
  * Agents in Alto Desktop: the person's computers as tabs, this Mac first. What is under its tab the app draws itself
  * (ThisMacPlace), so nothing of it is said here too; the others are as everywhere, and sessions on no host have a tab
- * of their own while there are any.
+ * of their own while there are any. Whoever may add a computer gets a last tab for another Mac or a Linux server.
  */
 function DesktopAgents({ host }: { host: string | undefined }) {
   const navigate = useNavigate();
   const { now, error, code } = useRead(async () => {
-    const [hosts, live, info] = await Promise.all([listHosts(), listSessions(), altoDesktop()!.info()]);
-    return { hosts, live, own: info.host?.id };
+    const [{ hosts, mayAdd }, live, info] = await Promise.all([readHosts(), listSessions(), altoDesktop()!.info()]);
+    return { hosts, mayAdd, live, own: info.host?.id };
   });
   const placed = placements(now?.hosts);
   const loose = now ? now.live.sessions.filter((v) => !placed.has(v.id)) : [];
   const looseUnread = now ? now.live.unread.filter((u) => !placed.has(u)) : [];
   const own = now?.hosts.find((h) => h.id === now.own);
   const others = now?.hosts.filter((h) => h.id !== now.own) ?? [];
-  const [onNone, setOnNone] = useState(false);
+  const [extra, setExtra] = useState<typeof NO_HOST | typeof ADD>();
   const some = loose.length + looseUnread.length > 0;
-  const at = host !== undefined && host !== now?.own ? host : onNone && some ? NO_HOST : THIS_MAC;
+  const at = host !== undefined && host !== now?.own ? host : extra === NO_HOST && some ? NO_HOST : extra === ADD && now?.mayAdd ? ADD : THIS_MAC;
   // This Mac by its own address, which its sessions link to: the app draws its part at the tab's alone.
   const isOwn = host !== undefined && host === now?.own;
   useEffect(() => {
@@ -386,18 +397,27 @@ function DesktopAgents({ host }: { host: string | undefined }) {
           { value: THIS_MAC, label: tab("This Mac", !!own?.online) },
           ...others.map((h) => ({ value: h.id, label: tab(<Name>{h.name}</Name>, h.online) })),
           ...(some ? [{ value: NO_HOST, label: "On no host" }] : []),
+          ...(now?.mayAdd ? [{ value: ADD, label: "Add a computer" }] : []),
         ]}
         value={at}
         onChange={(next) => {
-          setOnNone(next === NO_HOST);
-          navigate(next === THIS_MAC || next === NO_HOST ? THIS_MAC_PATH : `/agents/hosts/${next}`);
+          const picked = next === NO_HOST || next === ADD ? next : undefined;
+          setExtra(picked);
+          navigate(next === THIS_MAC || picked ? THIS_MAC_PATH : `/agents/hosts/${next}`);
         }}
         panelClass="flex-1 min-h-0 flex flex-col"
       >
         {at === THIS_MAC ? (
           !isOwn && <ThisMacPlace />
         ) : (
-          <div className={`${homeLook} px-6! flex-1 overflow-y-auto [&_.agents-crumbs]:hidden`}>{at === NO_HOST ? <LooseSessions loose={loose} unread={looseUnread} /> : <HostPage key={at} id={at} />}</div>
+          <div className={`${homeLook} px-6! flex-1 overflow-y-auto [&_.agents-crumbs]:hidden`}>
+            {at === ADD ? (
+              <>
+                <AnotherMac />
+                <SetUpServer />
+              </>
+            ) : at === NO_HOST ? <LooseSessions loose={loose} unread={looseUnread} /> : <HostPage key={at} id={at} />}
+          </div>
         )}
       </Tabs>
       <ReadError error={error} code={code} className="mx-6" />
@@ -406,6 +426,7 @@ function DesktopAgents({ host }: { host: string | undefined }) {
 }
 const THIS_MAC = "this";
 const NO_HOST = "none";
+const ADD = "add";
 
 /** What lies over a page: menus, dialogs, the chat, notices, tooltips. */
 const OVER = ':popover-open, dialog[open], [role="dialog"], [role="menu"], [role="listbox"], [role="tooltip"], [role="status"], [role="alert"], [aria-label="Chat"]';
@@ -470,7 +491,7 @@ function HostList() {
   const placed = placements(hosts);
   const loose = now ? now.sessions.filter((v) => !placed.has(v.id)) : [];
   const looseUnread = now ? now.unread.filter((u) => !placed.has(u)) : [];
-  // How to get the Mac app, under the hosts.
+  // How to add a computer, above the hosts.
   const [adding, setAdding] = useState(false);
   const mac = useMacApp();
   return (
@@ -479,12 +500,12 @@ function HostList() {
         <h1>Agents</h1>
         <p className={agentsHint}>
           Your hosts are machines of yours that run coding agents for you. Open one to start an agent there; follow and message it here, and open files and connections in its session: they are its tools, and their events reach it.
-          {hosts && hosts.length > 0 && !adding && (altoDesktop() ? now?.mayAdd : mac) && (
+          {hosts && hosts.length > 0 && !adding && (now?.mayAdd || (!altoDesktop() && mac)) && (
             <>
               {" "}
-              {altoDesktop() || now?.mayAdd ? (
+              {now?.mayAdd ? (
                 <button className={linkButton} onClick={() => setAdding(true)}>
-                  {altoDesktop() ? "Set up this Mac" : "Set up a Mac"}
+                  Add a computer
                 </button>
               ) : (
                 <Link className={linkButton} to={MAC_PAGE}>
@@ -496,7 +517,7 @@ function HostList() {
         </p>
       </AgentsHead>
       {hosts && (hosts.length === 0 || adding) && <GetMacApp mayAdd={now?.mayAdd} />}
-      {hosts && (hosts.length === 0 || adding) && now?.mayAdd && !altoDesktop() && <SetUpServer />}
+      {hosts && (hosts.length === 0 || adding) && now?.mayAdd && <SetUpServer />}
       {hosts && hosts.length > 0 && (
         <ul className={agentsList}>
           {hosts.map((h) => {
