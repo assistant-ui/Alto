@@ -309,6 +309,7 @@ const COMMANDS: { name: string; rows: { label: string; keys?: string; type?: str
       { label: "Code", keys: "mod+e", type: "`code`" },
       { label: "Highlight", keys: "mod+shift+h", type: "==highlight==" },
       { label: "Link", keys: "mod+k" },
+      { label: "Go to the bar over selected words", keys: "alt+F10" },
     ],
   },
   {
@@ -1553,6 +1554,13 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   // viewer's words never have the keyboard, so their ⌘A would take the buttons too, and the tables ahead of the words.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      // Tab sets a list's row in, so it can't lead to the bar over the words there.
+      if (e.key === "F10" && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+        const first = document.querySelector<HTMLElement>(".marks button");
+        if (!first) return;
+        e.preventDefault();
+        return first.focus();
+      }
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
       if (e.key === "/") setCommands((open) => !open);
       else if (shortcutKey(e) === "d" && !e.repeat) setDark(!isDark());
@@ -2543,7 +2551,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
 
       <Float show={marking}>
         {() => (
-        <div ref={sized} className="pill floats marks" role="toolbar" aria-label={whole ? "Selected blocks" : "Selected text"} style={over(box!, 32)}>
+        <div ref={sized} className="pill floats marks" role="toolbar" aria-label={whole ? "Selected blocks" : "Selected text"} style={over(box!, 32)} onKeyDown={(e) => e.key === "Escape" && e.currentTarget.contains(e.target as Node) && root.current?.focus({ preventScroll: true })}>
           <button type="button" className="tb" onMouseDown={keep} onClick={askAbout}>
             <Icon name={AltoLogo} />
             <span>Ask AI</span>
