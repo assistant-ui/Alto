@@ -73,10 +73,9 @@ export class Calendar extends DurableObject {
     const google = this.#google();
     try {
       const { occurrenceId, ...invite } = await getInvite(google, id, at);
-      if (invite.state === "cancelled") return { ...invite, events: [], more: false };
-      const { event } = invite;
       // A moved invite needs a new window from the browser. Don't send the old day's calendar along with it.
-      if (event && !event.allDay) {
+      if (invite.state === "found" && !invite.event.allDay) {
+        const { event } = invite;
         const begins = Date.parse(event.start);
         const ends = event.endTimeUnspecified ? begins : Date.parse(event.end);
         if (begins >= to || (begins < from && ends <= from)) return { ...invite, events: [], more: false };

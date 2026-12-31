@@ -38,16 +38,29 @@ async function readDay(entry: Entry): Promise<InviteDay | null> {
   });
   const days = daysOf(proposal(entry));
   const day = await read(days);
-  if (!day) return null;
+  if (day?.state !== "found") return day;
+  // Google may have moved it to another local day since the entry was written.
+  const actual = daysOf(day.event);
+  return actual.first === days.first && actual.after === days.after ? day : read(actual);
+}
+
+function statusOf(day: InviteDay, entry: Entry): { message?: string; canAnswer: boolean } {
   switch (day.state) {
+    case "no-id":
+      return { canAnswer: true };
+    case "invalid-id":
+      return { message: "Couldn’t look up this invite.", canAnswer: true };
     case "missing":
-    case "cancelled":
-      return day;
-    case "found": {
-      // Google may have moved it to another local day since the entry was written.
-      const actual = daysOf(day.event);
-      return actual.first === days.first && actual.after === days.after ? day : read(actual);
-    }
+      return { message: "Not in your calendar yet", canAnswer: true };
+    case "removed":
+      return { message: "This is no longer in your calendar.", canAnswer: true };
+    case "found":
+      if (!timeChanged(day.event, entry)) return { canAnswer: true };
+      // The event moved, or the series has no occurrence at this time.
+    case "changed":
+      return { message: "The time has changed since this invite.", canAnswer: false };
+    default:
+      return day satisfies never;
   }
 }
 
@@ -76,12 +89,12 @@ function Screen({ entry }: { entry: Entry }) {
   }, [entry]);
 
   const day = result === "failed" ? undefined : result;
-  if (entry.state === "cancelled" || day?.state === "cancelled") {
+  if (entry.state === "cancelled") {
     return <main><InviteDetails event={proposal(entry)}><p>This invite was cancelled.</p></InviteDetails></main>;
   }
-  const event = day?.event ?? proposal(entry);
+  const event = day?.state === "found" ? day.event : proposal(entry);
   const title = words(entry.title)?.trim();
-  const moved = day?.state === "found" && timeChanged(day.event, entry);
+  const status = day && statusOf(day, entry);
   const send = (answer: "accepted" | "tentative" | "declined") => alto.answer({ start: entry.start, answer });
   const reading = result === undefined;
   if (words(entry.id) && reading) {
@@ -91,12 +104,11 @@ function Screen({ entry }: { entry: Entry }) {
     <main>
       <InviteDetails event={event} day={day ?? undefined}>
         {title && title !== event.summary.trim() && <p>The entry calls this invite “{showMarks(title)}”.</p>}
-        {day?.state === "missing" && words(entry.id) && <p>Not in your calendar yet</p>}
+        {status?.message && <p>{status.message}</p>}
         {day === null && <p>Press Calendar above to sign in to Google.</p>}
         {result === "failed" && <ErrorLine>Couldn’t read your calendar. Press Calendar above to try again.</ErrorLine>}
-        {moved && <p>The time has changed since this invite.</p>}
       </InviteDetails>
-      {respond && !reading && !moved && (
+      {respond && !reading && status?.canAnswer !== false && (
         <div className="invite-actions">
           <button className="solid-btn" onClick={() => send("accepted")}>Accept</button>
           <button className="muted-btn" onClick={() => send("tentative")}>Maybe</button>

@@ -32,10 +32,14 @@ export interface CalendarEvent {
 
 type GoogleEvent = Record<string, any>;
 export type DayEvent = Pick<CalendarEvent, "summary" | "start" | "end" | "allDay"> & { free?: true; endTimeUnspecified?: true };
-type Invite =
-  | { state: "found"; event: DayEvent & Pick<CalendarEvent, "location" | "description"> & { who?: string } }
-  | { state: "missing"; event: null }
-  | { state: "cancelled"; event: null };
+type Lookup<T> =
+  | { state: "found"; event: T }
+  | { state: "no-id" }
+  | { state: "invalid-id" }
+  | { state: "missing" }
+  | { state: "removed" }
+  | { state: "changed" };
+type Invite = Lookup<DayEvent & Pick<CalendarEvent, "location" | "description"> & { who?: string }>;
 export type InviteDay = Invite & { events: DayEvent[]; more: boolean };
 
 /** An RFC 3339 time, as Google takes timeMin and timeMax. */
@@ -83,30 +87,55 @@ async function list(google: GoogleAccount, from: unknown, to: unknown) {
   return { items: items.filter((e) => e && e.status !== "cancelled"), more: typeof page.nextPageToken === "string" && !!page.nextPageToken };
 }
 
+// Google calls a deleted copy "cancelled", even for a single occurrence.
+function identify(event: GoogleEvent): Lookup<GoogleEvent> {
+  if (event.status === "cancelled") return { state: "removed" };
+  if (typeof event.id !== "string") throw new GoogleError("google", "Google's answer had no event in it.");
+  return { state: "found", event };
+}
+
+async function occurrence(google: GoogleAccount, path: string, at: string, allDay: boolean): Promise<Lookup<GoogleEvent>> {
+  const originalStart = allDay ? at.slice(0, 10) : at;
+  const time = Date.parse(originalStart);
+  const matches = (start: GoogleEvent | undefined) => allDay
+    ? start?.date === originalStart
+    : typeof start?.dateTime === "string" && Date.parse(start.dateTime) === time;
+  const instances = async (query: Record<string, string>): Promise<GoogleEvent[]> => {
+    const { items } = await google.get(`${path}/instances?${new URLSearchParams(query)}`);
+    if (items === undefined) return [];
+    if (!Array.isArray(items)) throw new GoogleError("google", "Google's answer had no list of events.");
+    return items;
+  };
+
+  // Prefer the original slot, even if Google moved or removed it.
+  const original = await instances({ originalStart, showDeleted: "true" });
+  const match = original.find((e) => matches(e?.originalStartTime));
+  if (match) return identify(match);
+
+  // The entry may already give the new start. Google's window tests overlap, so check the start too.
+  // A date can start on either side of UTC midnight in the calendar's zone.
+  const margin = allDay ? 24 * 60 * 60_000 : 1000;
+  const current = await instances({
+    timeMin: new Date(time - margin).toISOString(),
+    timeMax: new Date(time + margin).toISOString(),
+    showDeleted: "false",
+  });
+  const moved = current.find((e) => e?.status !== "cancelled" && matches(e?.start));
+  return moved ? identify(moved) : { state: "changed" };
+}
+
 /** Never let an entry's id change the Google path, including when looking up an occurrence. */
-async function get(google: GoogleAccount, id: string, at?: string): Promise<GoogleEvent | null> {
-  if (!ID.test(id) || id === "." || id === "..") return null;
+async function get(google: GoogleAccount, id: unknown, at?: string): Promise<Lookup<GoogleEvent>> {
+  if (id === undefined) return { state: "no-id" };
+  if (typeof id !== "string" || !ID.test(id) || id === "." || id === "..") return { state: "invalid-id" };
   const path = `/calendars/primary/events/${encodeURIComponent(id)}`;
   try {
-    const event: GoogleEvent = await google.get(path);
-    if (event.status === "cancelled") return event;
-    if (typeof event.id !== "string") throw new GoogleError("google", "Google's answer had no event in it.");
-    if (!at || !Array.isArray(event.recurrence)) return event;
-
-    // The original start identifies even a moved or deleted instance. All-day series use a calendar date.
-    const originalStart = event.start?.date ? at.slice(0, 10) : at;
-    const q = new URLSearchParams({ originalStart, showDeleted: "true" });
-    const { items } = await google.get(`${path}/instances?${q}`);
-    if (!Array.isArray(items)) return null;
-    return items.find((item) => {
-      const original = item?.originalStartTime;
-      return event.start?.date
-        ? original?.date === originalStart
-        : typeof original?.dateTime === "string" && Date.parse(original.dateTime) === Date.parse(at);
-    }) ?? null;
+    const result = identify(await google.get(path));
+    if (result.state !== "found" || !at || !Array.isArray(result.event.recurrence)) return result;
+    return await occurrence(google, path, at, !!result.event.start?.date);
   } catch (e) {
-    if (e instanceof GoogleError && e.code === "not-found") return null;
-    if (at && e instanceof GoogleError && e.code === "gone") return { status: "cancelled" };
+    if (e instanceof GoogleError && e.code === "not-found") return { state: "missing" };
+    if (at && e instanceof GoogleError && e.code === "gone") return { state: "removed" };
     throw e;
   }
 }
@@ -118,8 +147,8 @@ export async function listEvents(google: GoogleAccount, from: unknown, to: unkno
 
 export async function getEvent(google: GoogleAccount, id: unknown) {
   if (typeof id !== "string" || !ID.test(id)) throw new GoogleError("invalid", "Name an event.");
-  const event = await get(google, id);
-  return event && event.status !== "cancelled" ? toEvent(event) : null;
+  const result = await get(google, id);
+  return result.state === "found" ? toEvent(result.event) : null;
 }
 
 const onDay = (e: GoogleEvent): DayEvent => ({
@@ -136,9 +165,9 @@ export async function listDay(google: GoogleAccount, from: string, to: string, i
 }
 
 export async function getInvite(google: GoogleAccount, id: unknown, at: string): Promise<Invite & { occurrenceId?: string }> {
-  const e = typeof id === "string" ? await get(google, id, at) : null;
-  if (!e) return { state: "missing", event: null };
-  if (e.status === "cancelled") return { state: "cancelled", event: null };
+  const result = await get(google, id, at);
+  if (result.state !== "found") return result;
+  const e = result.event;
   const who = e.organizer?.self ? "You" : e.organizer?.displayName || e.organizer?.email;
   const event = { ...onDay(e), ...details(e), ...(typeof who === "string" && { who }) };
   return { state: "found", event, occurrenceId: e.id };
