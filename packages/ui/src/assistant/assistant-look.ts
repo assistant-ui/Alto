@@ -5,6 +5,7 @@ import type { LogoMark } from "../kit/icons";
 import { ClaudeIconLogo, GeminiLogo, OpenaiLogo } from "../kit/logos";
 import { CLAUDE, GPT, modelNow } from "./models";
 import { change, kept } from "../storage/kept";
+import { KEPT } from "../storage/kept-names";
 
 /**
  * The models it offers, by who makes them. Claude is Alto's own to call (CLAUDE).
@@ -57,9 +58,19 @@ export type AssistantLook = {
 };
 const KEY = "ask-alto";
 // `asks`: from when it could be set to change nothing. Whoever set that is asked about each change.
-const { asks, ...was } = kept<Partial<AssistantLook> & { asks?: boolean }>(KEY) ?? {};
-let look: AssistantLook = { ...was, model: MODELS.find((m) => m.id === modelNow(was.model ?? ""))?.id ?? "claude-sonnet-5-6", permission: was.permission ?? (asks ? "ask" : "safe") };
+function lookKept(): AssistantLook {
+  const { asks, ...was } = kept<Partial<AssistantLook> & { asks?: boolean }>(KEY) ?? {};
+  return { ...was, model: MODELS.find((m) => m.id === modelNow(was.model ?? ""))?.id ?? "claude-sonnet-5-6", permission: was.permission ?? (asks ? "ask" : "safe") };
+}
+let look = lookKept();
 const hear = new Set<() => void>();
+// Set in another window, it holds here too, for the next change of an answer that is under way. Where the card is stays each window's.
+addEventListener("storage", (e) => {
+  if (e.key !== KEPT + KEY || e.newValue === null) return;
+  const { model, thinking, permission } = lookKept();
+  look = { ...look, model, thinking, permission };
+  for (const fn of [...hear]) fn();
+});
 
 export const assistantLook = (): AssistantLook => look;
 export function setAssistantLook(to: Partial<AssistantLook>) {
