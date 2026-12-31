@@ -5,7 +5,7 @@ import { staticApp } from "../static-app.vite.ts";
 
 export default staticApp(import.meta.dirname, 10055, {
   screens: [
-    { html: "invite.html", type: "calendar-invite", action: "respond" },
-    { html: "view.html", type: "calendar-invite", action: "view" },
+    { html: "invite.html", type: "calendar-invite", action: "respond", calls: ["invite"] },
+    { html: "view.html", type: "calendar-invite", action: "view", calls: ["invite"] },
   ],
 });
