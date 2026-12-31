@@ -62,11 +62,11 @@ export const readSoon = <T>(path: string, then = "Reload the page to try again."
   limited("read", () => new CloudError("unreachable", `The Alto cloud didn't answer. ${then}`), async (signal, heard) => {
     const res = await cloudFetch(path, { signal });
     heard();
-    return cloudAnswer<T>(res);
+    return cloudAnswer<T>(res, false);
   });
 
 /** The JSON of `res`, or its refusal, thrown. `changes`: whether the call changes anything, so that no word of what became of it is a lost answer. */
-export async function cloudAnswer<T>(res: Response, changes = false): Promise<T> {
+export async function cloudAnswer<T>(res: Response, changes: boolean): Promise<T> {
   const type = res.headers.get("content-type") ?? "";
   // A page where JSON should be: no cloud on this shell ("unavailable"), or with a server error, one that is down.
   if (!type.includes("json")) throw new CloudError(res.status >= 500 ? "unreachable" : "unavailable", `The Alto cloud didn't answer as expected (${res.status}). Try again.`, {}, false, changes && brokeOff(res.status, null));

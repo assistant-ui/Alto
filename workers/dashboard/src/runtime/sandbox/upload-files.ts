@@ -152,7 +152,9 @@ export async function uploadFile({ upload, file, host, folder }: UploadAsk): Pro
         // Gone already, by a try whose answer was lost.
         if (!(left instanceof CloudError && left.code === "no-actor")) throw new CloudError("left-behind", `${name} wasn't uploaded, but the part that was sent couldn't be deleted. Look for it in Library or in Trash, and delete it there.`);
       }
-      throw stop.signal.aborted ? new CloudError("cancelled", "Stopped.") : e;
+      if (stop.signal.aborted) throw new CloudError("cancelled", "Stopped.");
+      // It is gone, whatever became of the call whose answer was lost.
+      throw e instanceof CloudError && e.lost ? new CloudError("unreachable", `${name} wasn't uploaded. Try again.`) : e;
     }
     // In the cloud, its save said so (driveChange).
     if (!inCloud) notifyLiveFilesChanged();
