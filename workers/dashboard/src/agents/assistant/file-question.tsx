@@ -67,7 +67,6 @@ export function FileQuestionDialog({ question: { id, file, yes, always, viewer, 
   return (
     <Dialog onClose={() => answer()} heading={heading} icon={file ? <AppIcon name={file.app} icon={file.icon} appKey={file.appKey} /> : <AltoFace size={20} />} description={file && <p>{file.app}. {file.publisher}</p>}>
       <p className={noticeLine}>
-        {/* One element: the row would set each name on its own. */}
         <span>
           {words.filter(Boolean).map((sentence, i) => (
             <Fragment key={i}>

@@ -16,7 +16,7 @@ import { Name } from "../../components/file-name";
 /** A line of the files in a folder that is deleted. */
 const folderRow = "flex items-center gap-2.5 min-h-8 cursor-pointer";
 /** As the kit's Confirm is. */
-const confirm = "[--dialog-width:400px] [--dialog-gutter:20px] rounded-[20px] text-ui leading-ui [&_h2]:text-[length:15px] [&_h2]:leading-5 [&_h2]:font-medium [&_.notice]:mt-2 [&_button]:outline-none!";
+const confirm = "[--dialog-width:400px] [--dialog-gutter:20px] rounded-[20px] text-ui leading-ui [&_h2]:text-[length:15px] [&_h2]:leading-5 [&_h2]:font-medium [&_.notice-line]:mt-2 [&_button]:outline-none!";
 
 /**
  * "Delete Plan?": an app deletes a file (alto.files.delete: the Files app any file, another app one of its own). Alto

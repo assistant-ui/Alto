@@ -25,7 +25,7 @@ export const settingsHint = "settings-hint [.settings-head>&]:col-span-full [.se
 
 export const settingsHead = "settings-head grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 items-center mt-0 mx-0 mb-5 [&>h2]:col-[1] [&>:not(h2,_.settings-hint)]:col-[2] [&>:not(h2,_.settings-hint)]:row-[1] [.settings_&_h2]:m-0 [.settings_&_h2]:text-[length:15px] [.settings_&_h2]:font-medium [.settings_&_h2]:leading-[20px]";
 
-export const noticeLine = "notice mt-4 mx-0 mb-0 text-muted-foreground [.connection-key_&]:m-0";
+export const noticeLine = "notice-line mt-4 mx-0 mb-0 text-muted-foreground [.connection-key_&]:m-0";
 
 /** A few choices in a row on one pill (the account menu's theme, Customize's): its ground, and the fill and edge of the picked one, which each draws in its own way. */
 export const choicePill = "flex gap-0.5 p-0.5 rounded-full bg-muted [--choice-fill:var(--popover)] [--choice-edge:0_0_0_1px_var(--line),0_1px_2px_rgb(0_0_0_/_0.06)]";
