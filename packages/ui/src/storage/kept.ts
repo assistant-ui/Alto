@@ -21,8 +21,10 @@ type Change = (was: unknown, there: unknown) => unknown;
  * `changes`: what `change` made of it here that storage doesn't have yet. They are made again as it is written, of what
  * is there by then, so nothing another window wrote meanwhile goes. `base`: what they were last made of, for where
  * storage has nothing: cleared from outside, the page's own comes back with them. What another window dropped doesn't.
+ * `alone`: as `change`'s. `stale`: `value` is from before the last change, and is made as somebody asks for it (made).
  */
-const here = new Map<string, { value: unknown; timer?: ReturnType<typeof setTimeout>; refused?: true; changes?: Change[]; base?: unknown }>();
+type Here = { value: unknown; timer?: ReturnType<typeof setTimeout>; refused?: true; changes?: Change[]; base?: unknown; alone?: () => unknown; stale?: true };
+const here = new Map<string, Here>();
 const waits = (own: { timer?: unknown; refused?: true }) => own.timer !== undefined || !!own.refused;
 
 /** What storage has under `key` now; undefined where it has nothing, or can't be read. */
@@ -35,27 +37,42 @@ function read(key: string): unknown {
   }
 }
 
+/** What this page has under `key`, with all that waits in it. */
+function made(key: string, own: Here): unknown {
+  if (own.stale) {
+    const base = read(key) ?? own.base;
+    own.value = own.changes!.reduce((was, to) => to(was, base), base);
+    delete own.stale;
+  }
+  return own.value;
+}
+
 /** Writes what waits under `key`, now. */
 function write(key: string) {
   const own = here.get(key);
   if (!own) return;
   clearTimeout(own.timer);
-  const { changes } = own;
+  const { changes, alone } = own;
   const base = changes && (read(key) ?? own.base);
   const value = changes ? changes.reduce((was, to) => to(was, base), base) : own.value;
   if (value === undefined) return keep(key, undefined);
-  try {
-    localStorage.setItem(KEPT + key, JSON.stringify({ value, at: Date.now() }));
-    here.set(key, { value });
-  } catch {
-    here.set(key, { value, refused: true, changes, base });
+  for (const make of [() => value, alone]) {
+    try {
+      const one = make?.();
+      if (one === undefined) continue;
+      localStorage.setItem(KEPT + key, JSON.stringify({ value: one, at: Date.now() }));
+      return void here.set(key, { value: one });
+    } catch {
+      /* no room, or storage blocked */
+    }
   }
+  here.set(key, { value, refused: true, changes, base, alone });
 }
 
 /** What is kept under `key`, or undefined. */
 export function kept<T>(key: string): T | undefined {
   const own = here.get(key);
-  if (own && waits(own)) return own.value as T;
+  if (own && waits(own)) return made(key, own) as T;
   // Another window may have written since.
   const value = read(key);
   if (value === undefined) return own?.value as T | undefined;
@@ -86,24 +103,29 @@ export function keep(key: string, value: unknown, now?: "now") {
  * Keeps what `to` makes of what is kept under `key`, where several windows each add their own to one list. `to` runs again
  * as it is written, and after a write that was refused: `was` has what is stored by then, another window's too, with this
  * page's changes that aren't stored yet. `there` is what is stored alone, for a change that joins all the page has with
- * it. undefined drops it. `now` as `keep`'s.
+ * it. undefined drops it. `now` as `keep`'s. `alone`: what is written over what is there, where storage has no room for
+ * that with the changes; without it, they are refused.
+ *
+ * The same `to` again, before it is stored, goes last in place of the one that waits, and nothing is read or made for it
+ * until it is written or asked for: one that puts in what the page has by then may be given for each word of an answer.
  */
-export function change<T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now") {
+export function change<T>(key: string, to: (was: T | undefined, there: T | undefined) => T | undefined, now?: "now", alone?: () => T | undefined) {
   const own = here.get(key);
   clearTimeout(own?.timer);
   const waiting = own && waits(own) ? own : undefined;
-  const base = read(key) ?? (waiting ? waiting.base : own?.value);
+  const again = waiting?.changes?.includes(to as Change);
+  const base = again ? waiting!.base : (read(key) ?? (waiting ? waiting.base : own?.value));
   // A whole value that waits is this page's first change: it is over what is there, as it was to be.
-  const changes = [...(waiting ? (waiting.changes ?? [() => waiting.value]) : []), to as Change];
-  const value = changes.reduce((was, next) => next(was, base), base);
-  if (value === undefined) return keep(key, undefined);
-  here.set(key, { value, changes, base, timer: setTimeout(() => write(key), WAIT_MS) });
+  const changes = [...(waiting ? (waiting.changes ?? [() => waiting.value]) : []).filter((one) => one !== to), to as Change];
+  const value = again ? waiting!.value : changes.reduce((was, next) => next(was, base), base);
+  if (!again && value === undefined) return keep(key, undefined);
+  here.set(key, { value, changes, base, alone: alone ?? waiting?.alone, ...(again && { stale: true }), timer: setTimeout(() => write(key), WAIT_MS) });
   if (now) write(key);
 }
 
 /** The keys that start with `prefix` and have something kept under them, without it. */
 export function keysOf(prefix: string): string[] {
-  const all = [...here].flatMap(([key, { value }]) => (value === undefined ? [] : [key]));
+  const all = [...here].flatMap(([key, own]) => (made(key, own) === undefined ? [] : [key]));
   try {
     for (const key of Object.keys(localStorage)) if (key.startsWith(KEPT)) all.push(key.slice(KEPT.length));
   } catch {
