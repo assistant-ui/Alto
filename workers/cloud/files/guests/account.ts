@@ -46,7 +46,7 @@ interface GuestFacet {
   writes: number;
   heard: number;
   billed: number;
-  /** The ms its sockets' events ran, and when it last said so. */
+  /** `busy` counts elapsed ms for socket events plus the estimated ms for each KB of message data. `said` marks the end of the period covered by the last report. */
   busy?: number;
   said?: number;
   /** The sockets pages have open on it, as it says (#tellOpen). */

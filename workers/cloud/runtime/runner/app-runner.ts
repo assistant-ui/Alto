@@ -1500,7 +1500,13 @@ export class AppRunner extends DurableObject<Env> {
     this.ctx.waitUntil(this.ctx.exports.Guest.getByName(meta.owner).seen(this.#id(meta), now).catch(() => {}));
   }
 
-  /** What the facet `nth` counted since it started: the rows it changed, the messages it heard, the rows Cloudflare bills, and the ms its sockets' events ran. It says so on more than one way: one that comes late adds nothing, nor does one of a facet before. Whether it is the one that is counted. */
+  /**
+   * The facet `nth` reports cumulative counts of rows changed, messages heard and rows billed by Cloudflare.
+   * `busy` counts elapsed ms for socket events plus the estimated ms for each KB of message data.
+   * The runner adds the per-message estimate separately with `guestMessagesMs`.
+   * Reports can arrive by several routes. Late reports and reports from earlier facets add nothing.
+   * Returns whether `nth` is the facet being counted.
+   */
   #guestWrote(nth: unknown, writes = 0, heard = 0, billed = 0, busy?: number, running?: number): boolean {
     const meta = this.#meta();
     const a = this.#guestAccount();
