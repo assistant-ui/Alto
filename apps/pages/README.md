@@ -102,6 +102,7 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   Each line of the code loses as much indentation as the opening line has, so
   code set in under a list item keeps only its own. A fence can also open on
   the item's own line, as in "1. ```bash": it comes in as the code alone.
+  Where it doesn't close before that item ends, the line is words.
 - **Markdown math.** Inside a math block, Pages writes a line containing only
   `$$` as `\$$` and a literal `\$$` as `\\$$`. Import and plain-text paste
   remove one backslash and keep the spaces around the line.

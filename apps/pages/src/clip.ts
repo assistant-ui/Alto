@@ -370,10 +370,12 @@ export function fromText(text: string, inLines = false): Loose[] {
     }
     const row = ROW.exec(line);
     // On a list item's own line ("1. ```bash") it is read as one of its own set in as far, without the marker.
-    const inItem = row && !row[4] && FENCE.test(row[5]!) && " ".repeat(columns(line.slice(0, -row[5]!.length))) + row[5]!;
-    if (inItem || FENCE.test(line)) {
-      const fence = fenceAt(inItem ? lines.with(i, inItem) : lines, i);
-      if (fence) {
+    const depth = row && !row[4] && FENCE.test(row[5]!) ? columns(line.slice(0, -row[5]!.length)) : 0;
+    if (depth || FENCE.test(line)) {
+      const fence = fenceAt(depth ? lines.with(i, " ".repeat(depth) + row![5]!) : lines, i);
+      // The item ends at a line less far in that starts a block or comes after a blank one: a fence that closes only there or later isn't its own.
+      const ends = (l: string, k: number) => l.trim() && columns(/^\s*/.exec(l)![0]) < depth && (!lines[i + k]!.trim() || (i + 1 + k < fence!.end && startsBlock(l)));
+      if (fence && !(depth && lines.slice(i + 1, fence.end + 1).some(ends))) {
         add(fence.block, i);
         i = fence.end;
         continue;
