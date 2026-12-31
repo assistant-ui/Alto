@@ -39,8 +39,17 @@ export interface AssistantTool {
    */
   writes?: "nothing" | "words";
 }
-/** What the tool does with `input`, which nobody checked: its answer, as JSON. `signal`: the person stopped it. */
-export type OfferedTool = AssistantTool & { execute(input: any, how: { signal: AbortSignal }): unknown };
+/** What a call would take away of what people wrote. `title`: what it does, in a line, as "Remove 3 blocks". `lines`: the words that go (`was`) and those that come (`now`). */
+export interface Loss {
+  title: string;
+  lines?: { was?: string; now?: string }[];
+}
+export type OfferedTool = AssistantTool & {
+  /** What the tool does with `input`, which nobody checked: its answer, as JSON. `signal`: the person stopped it. */
+  execute(input: any, how: { signal: AbortSignal }): unknown;
+  /** Looked at right before a call runs: where it answers something, Alto shows the person that, and the call runs only once they allow it. They may take a while, so `execute` checks again that what it changes is as it was read. */
+  loses?(input: any, how: { /** The same for all calls of one answer of the assistant's, for what they take away together. */ turn: string }): Loss | undefined;
+};
 export interface Offer {
   tools?: OfferedTool[];
   /** A few things to ask first, a line each. A press puts one in the assistant's box, and sends nothing. */
@@ -48,10 +57,10 @@ export interface Offer {
 }
 
 type Refusal = { code: string; message: string };
-/** An app's page to Alto. `offer` null: nothing any more. `answer`: what call `id` came to. `open`: the person pressed for the panel, "toggle" to close it again where it is open. `listen`: it waits for `ready`. */
-export type FromOffering = { offer: { tools: AssistantTool[]; starters: string[] } | null } | { answer: string; output?: unknown; error?: string } | { open: true | "toggle" } | { listen: true };
-/** Alto to an app's page: a call of one of its tools, or that one is over. `ready`: whether the person's assistant works with what this page offers. */
-export type ToOffering = { call: string; tool: string; input: unknown } | { stop: string } | { ready: boolean };
+/** An app's page to Alto. `offer` null: nothing any more. `answer`: what call `id` came to. `losing`: call `id` waits for the person to allow what it takes away. `open`: the person pressed for the panel, "toggle" to close it again where it is open. `listen`: it waits for `ready`. */
+export type FromOffering = { offer: { tools: AssistantTool[]; starters: string[] } | null } | { answer: string; output?: unknown; error?: string } | { losing: string; loss: Loss } | { open: true | "toggle" } | { listen: true };
+/** Alto to an app's page: a call of one of its tools (`turn`: the same for all calls of one answer), or that one is over. `allowed`: the person allows what call `allowed` takes away. `ready`: whether the person's assistant works with what this page offers. */
+export type ToOffering = { call: string; tool: string; input: unknown; turn?: string } | { stop: string } | { allowed: string } | { ready: boolean };
 /** What Alto tells the assistant's page is in front. `id` is Alto's own, one for as long as the app's page runs on its file: what is offered there may change under it. `app`, `file`: their names, of the same tab as the rest. `key`: which file it is, for this person alone: the same each time it is open, and neither its address nor a way to it. */
 export type OfferInFront = { id: string; key: string; app: string; file?: string; tools: AssistantTool[]; starters: string[] };
 /** The assistant's page to Alto. */
@@ -83,6 +92,8 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
   /** What Alto was last told, so that saying the same again tells it nothing. */
   let told = "null";
   const running = new Map<string, AbortController>();
+  /** The calls that wait for the person to allow what they take away. */
+  const allowed = new Map<string, () => void>();
   const watchers = new Set<(offer: FrontOffer | null) => void>();
   const asked = new Map<string, { resolve(output: unknown): void; reject(e: Error): void }>();
   const beginning = new Map<string, (ok: boolean) => void>();
@@ -99,12 +110,20 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
     told = now;
     line.say({ offer: JSON.parse(now) });
   };
-  const run = async (id: string, name: string, input: unknown) => {
+  const run = async (id: string, name: string, input: unknown, turn = "") => {
     const stop = new AbortController();
     running.set(id, stop);
     try {
       const tool = offered?.tools?.find((t) => t.name === name);
       if (!tool) throw new Error(`There is no tool ${name} here any more.`);
+      const loss = tool.loses?.(input, { turn });
+      if (loss) {
+        await new Promise<void>((go, no) => {
+          const over = onAbort(stop.signal, () => no(stop.signal.reason));
+          allowed.set(id, () => (over(), go()));
+          line.say({ losing: id, loss: { title: loss.title, ...(loss.lines && { lines: loss.lines.map(({ was, now }) => ({ was, now })) }) } });
+        });
+      }
       const output = await tool.execute(input, { signal: stop.signal });
       // As JSON, whatever it is: what can't be sent fails here, in words.
       line.say({ answer: id, output: JSON.parse(JSON.stringify(output ?? null)) });
@@ -112,6 +131,7 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
       line.say({ answer: id, error: words(e) });
     } finally {
       running.delete(id);
+      allowed.delete(id);
     }
   };
   /** Asks Alto one thing, which `say` puts in words with the id its answer comes back under. */
@@ -166,8 +186,9 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
     if (hearing) return;
     hearing = true;
     line.hear((m) => {
-      if ("call" in m) void run(m.call, m.tool, m.input);
+      if ("call" in m) void run(m.call, m.tool, m.input, m.turn);
       else if ("stop" in m) running.get(m.stop)?.abort();
+      else if ("allowed" in m) allowed.get(m.allowed)?.();
       else if ("ready" in m) {
         if (m.ready === ready) return;
         ready = m.ready;
