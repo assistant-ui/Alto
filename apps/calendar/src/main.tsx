@@ -35,6 +35,15 @@ const rangeOf = (from: Date, to: Date): Range => ({ from: from.getTime(), to: to
 const within = (e: CalendarEvent, r: Range) =>
   e.allDay ? e.end.slice(0, 10) > r.first && e.start.slice(0, 10) < r.end : new Date(e.end).getTime() > r.from && new Date(e.start).getTime() < r.to;
 
+/** A row's time. A timed event that began before `today`, the list's Today, says until when it runs: its start time
+ * would read as today's. */
+function rowTime(e: CalendarEvent, today: string): string {
+  if (e.allDay) return "All day";
+  if (eventDay(e) >= today) return time(e.start);
+  const end = new Date(e.end);
+  return `Until ${dayKey(end) === today ? time(e.end) : end.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+}
+
 /** The events that overlap the days read, in the order they're shown: by the day they start on here, then by time. One
  * rule for a list read and an event read again, so opening an event moves nothing else (an all-day event's dates are its
  * calendar's, which Google may count in another time zone than this one). */
@@ -57,7 +66,7 @@ function dayTitle(key: string): string {
 type OnRead = (id: string) => (event: CalendarEvent | null) => void;
 
 /** One event; opened, it reads the event again, whole, and `onRead` puts that in the list in place of the one listed. */
-function EventRow({ worker, event, onRead }: { worker: LiveWorker; event: CalendarEvent; onRead: OnRead }) {
+function EventRow({ worker, event, today, onRead }: { worker: LiveWorker; event: CalendarEvent; today: string; onRead: OnRead }) {
   const [open, setOpen] = useState(false);
   const [fetched, setFetched] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -82,7 +91,7 @@ function EventRow({ worker, event, onRead }: { worker: LiveWorker; event: Calend
   return (
     <div data-event={event.id}>
       <button type="button" className="calendar-event" aria-expanded={open} onClick={() => void toggle()}>
-        <span>{event.allDay ? "All day" : time(event.start)}</span>
+        <span>{rowTime(event, today)}</span>
         <span>{showMarks(event.summary)}</span>
       </button>
       <Fold open={open}>
@@ -185,7 +194,8 @@ function Events({ worker }: { worker: LiveWorker }) {
       </div>
     );
   if (!events) return <div className="spin" role="status" aria-label="Reading your calendar" />;
-  const today = dayKey(startOfToday());
+  // The list's own Today: past midnight, it stays the day it was read for until it's read again.
+  const today = range.current!.first;
   const byDay = new Map<string, CalendarEvent[]>([[today, []]]);
   for (const e of events) {
     // An event that began before today and runs on (a trip) is today's.
@@ -199,7 +209,7 @@ function Events({ worker }: { worker: LiveWorker }) {
           <h2>{dayTitle(key)}</h2>
           {list.length ? (
             <div className="card">
-              {list.map((e) => <EventRow key={e.id} worker={worker} event={e} onRead={onRead} />)}
+              {list.map((e) => <EventRow key={e.id} worker={worker} event={e} today={today} onRead={onRead} />)}
             </div>
           ) : <p>Nothing on.</p>}
         </section>
