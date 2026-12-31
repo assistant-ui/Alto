@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { extensionOf } from "alto-ui/file-kinds";
 import { encodingOf } from "alto-ui/file-text";
 import { typedNumber } from "alto-ui/typed-number";
+import { separatorOf } from "../../../shared/separator";
 import { Tools, useWhole, type ViewerProps } from "../viewer";
 
 const ROW = 32;
@@ -51,12 +52,6 @@ export function parse(text: string, by: string): string[][] {
   }
   if (row.length) rows.push(row);
   return rows;
-}
-
-/** Which mark parts the cells: the one the first line has most of. */
-function separatorOf(text: string): string {
-  const line = text.slice(0, text.search(/[\r\n]|$/));
-  return [",", ";", "\t", "|"].map((by) => ({ by, n: line.split(by).length })).sort((a, b) => b.n - a.n)[0]!.by;
 }
 
 const numberOf = (cell: string) => (/^\s*[-+]?[$€£]?[\d,]*\.?\d+(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£,%\s]/g, "")) : undefined);
