@@ -1,4 +1,4 @@
-import { decodeHTMLStrict } from "entities/decode";
+import { named } from "../../shared/named";
 import { cut } from "../../../packages/protocol/src/cut";
 import { parts, vector, type Shape } from "./vector";
 import { bytes, checkCapacity, checkSize, layerId, layers, limits, make, picture, tokenNames, tokenValue, usage, type Design, type Kind, type Layer, type Op, type Style } from "./model";
@@ -72,7 +72,7 @@ function parseJsx(input: string, resources: Resources = {}): Layer[] {
         resources[attr] = styles();
       } else if (attr === "style" && brace) style = styles();
       else if (attr === "style") fail();
-      else attrs[attr] = brace ? quoted() : decodeHTMLStrict(quoted());
+      else attrs[attr] = brace ? quoted() : named(quoted());
       if (brace) expect("}");
       space();
     }
@@ -144,7 +144,7 @@ function parseJsx(input: string, resources: Resources = {}): Layer[] {
           if (!chunk) fail();
           const raw = chunk.replace(/^[ \t]*\r?\n[ \t]*/, "").replace(/\r?\n[ \t]*$/, "");
           if (style.whiteSpace === "pre" && !chunk.trim() && /\n[ \t]+\n/.test(chunk)) text += " ";
-          else if (raw.trim() || !chunk.includes("\n")) text += decodeHTMLStrict(raw);
+          else if (raw.trim() || !chunk.includes("\n")) text += named(raw);
         }
       }
       expect("</" + tag + ">");
