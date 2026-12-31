@@ -75,6 +75,23 @@ export type Unread = {
   /** Why, where the app knows more of it. */
   why?: string;
 };
+/** The rev of each of a thing's texts, by its key. */
+export const revsOfParts = (parts: Readonly<Record<string, string>>): Record<string, string> => Object.fromEntries(Object.entries(parts).map(([key, text]) => [key, markOf(text)]));
+/**
+ * Of a thing's texts (`there`, by key), those a call would write over (`to`; null takes one away) unread. `revs`: the rev of each as the
+ * call names it. The call has to bring them: what the page remembers of its own answers is no receipt.
+ */
+export function unreadParts(there: Readonly<Record<string, string>>, to: Readonly<Record<string, string | null>>, revs: unknown, what: (key: string) => string): Unread[] {
+  const named = (typeof revs === "object" && revs ? revs : {}) as Record<string, unknown>;
+  return Object.entries(to).flatMap(([key, now]): Unread[] => {
+    const rev = Object.hasOwn(named, key) ? named[key] : undefined;
+    // It was there as it was read: put there now, what somebody has deleted would be back.
+    if (!Object.hasOwn(there, key)) return now !== null && rev !== undefined ? [{ what: what(key), named: rev, text: "", gone: true }] : [];
+    const text = there[key]!;
+    const is = markOf(text);
+    return mayGo({ text, rev: is }, rev, now ?? undefined) ? [] : [{ what: what(key), named: rev, now: is, text }];
+  });
+}
 /** The most characters of words one refusal shows, and the most things it shows with theirs. */
 export const SHOWN = 8000;
 const FEW = 5;
