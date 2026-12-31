@@ -1,17 +1,17 @@
 /**
- * `alto board …`: the Board's tools, over MCP (runSpan), through the person's Board workspace attached here
- * (inbox.json): its own server at `<workspace>/mcp`, and the boards it links (its `boards` tool), each at `<board>/mcp`.
- * A task key names its board (`alto board show AUI-12`), `--board <PREFIX>` names one, a tool that lists across boards
- * (`tasks`) runs on each. No workspace here: the boards attached here (boards.json).
+ * `alto board …`: Inbox's tools, over MCP (runSpan), through the person's Inbox workspace attached here
+ * (inbox.json): its own server at `<workspace>/mcp`, and the inboxes it links (its `boards` tool), each at `<board>/mcp`.
+ * A task key names its inbox (`alto board show AUI-12`), `--board <PREFIX>` names one, a tool that lists across inboxes
+ * (`tasks`) runs on each. No workspace here: the inboxes attached here (boards.json).
  *
- * What isn't a tool yet runs in the Board module as before: the commands it has itself (its LOCAL: stream,
+ * What isn't a tool yet runs in the Inbox module as before: the commands it has itself (its LOCAL: stream,
  * hook, session, thread, triage, agent, …) and `add --message`, told from their words alone, so they
  * never touch the network to be routed. While the workspace can't be reached (kept a minute, spanToolNames) the inboxes
  * attached here are asked directly. `alto inbox` alone lists the tools.
  *
- * Until those are tools, three things the module did around a board's command are done here too: a named date given to
- * `--until` (the workspace's), an agent's ending that names another board's task, and a
- * task the board filed into its person's session (the tool's `_meta["board/session"]`, as the module's session line).
+ * Until those are tools, three things the module did around an inbox's command are done here too: a named date given to
+ * `--until` (the workspace's), an agent's ending that names another inbox's task, and a
+ * task the inbox filed into its person's session (the tool's `_meta["board/session"]`, as the module's session line).
  */
 import { BOOLEANS, Usage, flag, parseArgs } from "../args.ts";
 import { NONE, sameBoardUrl, type Attached } from "../boards.ts";
@@ -56,7 +56,7 @@ const attachedFirst = (part: Span["parts"][number]): Span["parts"][number] => {
   return here && !sameBoardUrl(here.url, part.url) ? partOf(part.name, here) : part;
 };
 
-/** A file as the module's client takes it: a board's on this machine signs in as the workspace's member does. */
+/** A file as the module's client takes it: an inbox's on this machine signs in as the workspace's member does. */
 function entryOf(file: McpFile): BoardEntry {
   const dev = file.dev ?? (isLoopback(file.url) ? personalTriage()?.dev : undefined);
   return { url: file.url, name: file.command, ...(dev !== undefined && { dev }) };
@@ -115,7 +115,7 @@ function noteReply(prefix: string, id: string, args: Record<string, unknown>, fo
   notePosted(prefix, id, { task, text: typeof args.text === "string" ? args.text : "", replyTo: typeof args.replyTo === "string" ? args.replyTo : target, files });
 }
 
-/** A task the board filed goes into its person's session only if it belongs to that board. */
+/** A task the inbox filed goes into its person's session only if it belongs to that inbox. */
 const after: NonNullable<SpanOptions["after"]> = async (file, result, io) => {
   const asked = result._meta?.["board/session"];
   const workspace = personalTriage();
@@ -177,7 +177,7 @@ function unbeaten(argv: readonly string[]): string | undefined {
 }
 
 /**
- * Whether a command line is the module's whatever the Board's files serve: one of its own commands (LOCAL: hook,
+ * Whether a command line is the module's whatever Inbox's files serve: one of its own commands (LOCAL: hook,
  * stream, session, thread, attachment get, …), `add --message` (addFromSession), help.
  * Told from the words alone, so those commands never touch the network to be routed.
  */
@@ -224,7 +224,7 @@ export async function inboxCommands(io: Out): Promise<void> {
 }
 
 /**
- * One of the inboxes' tools for a command of the module's. `on`: at that attached board's own address alone, `filed`
+ * One of the inboxes' tools for a command of the module's. `on`: at that attached inbox's own address alone, `filed`
  * hearing the task it asks to be put in a session, in place of `after`.
  */
 export async function inboxTool(argv: string[], io: Out, on?: { board: Attached; filed: (key: string) => void }): Promise<number> {
@@ -245,7 +245,7 @@ export async function inboxTool(argv: string[], io: Out, on?: { board: Attached;
   });
 }
 
-/** `alto board …`: a tool over MCP, or the Board module's command. */
+/** `alto board …`: a tool over MCP, or the Inbox module's command. */
 export async function boardCommand(line: string[], io: Out): Promise<number> {
   // A dotted name is the inbox's own tool, but this one: the CLI's command checks a signed file's bytes.
   // A settings command alone shows them.

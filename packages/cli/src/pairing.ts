@@ -2,8 +2,8 @@
  * Pairing the owner's devices with this machine (AUI-465, AUI-738): `board pair <code>`, `board attach <url> --pair
  * <code>`, `board devices [remove <code>]`. A device's page registers its public key on the board (`device.register`)
  * and shows its pairing code. The trust is harness-launcher's (`/etc/harness-launcher/paired-keys.json`, root's alone;
- * AUI-869, harnessd's before it), so this CLI pairs nothing itself: it reads the keys the attached boards list for its
- * person (`GET devices`), hashes each one itself, keeps only the key whose hash gives the code typed (a board can list
+ * AUI-869, harnessd's before it), so this CLI pairs nothing itself: it reads the keys the attached inboxes list for its
+ * person (`GET devices`), hashes each one itself, keeps only the key whose hash gives the code typed (an inbox can list
  * any key it likes, and none of them is trusted for being listed) and prints the command its owner runs: `sudo <node>
  * <harness-launcher's bin.js> run pair <code> --key <key> --name <name>`, by absolute paths, only when root alone can
  * change what they name (asRoot). harness-launcher checks the key against the code again, and asks its owner yes or no
@@ -23,7 +23,7 @@ import { configDir, readJson, writeJson } from "./config.ts";
 import { when } from "./when.ts";
 
 /**
- * Pairing is the owner's, at their own terminal (AUI-465 review: a hacked board could send an event whose `next` has the
+ * Pairing is the owner's, at their own terminal (AUI-465 review: a hacked inbox could send an event whose `next` has the
  * agent run `board pair <its own code>`). So it is refused in an agent's session (any of these set).
  */
 const AGENT_ENV = ["BOARD_AGENT", "BOARD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDECODE", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"];
@@ -57,7 +57,7 @@ async function isKey(key: string): Promise<boolean> {
 
 export const CODE_USAGE = "A pairing code is 12 characters, like K7Q2-9MXP-3RTW: Inbox shows its device's code in its menu, under This device.";
 
-/** A device a board lists for this person whose key gives the code typed. */
+/** A device an inbox lists for this person whose key gives the code typed. */
 export type Found = { code: string; key: string; name: string; at?: string; boards: string[]; paired: boolean };
 
 /**
@@ -173,7 +173,7 @@ function takeOutCommand(code: string, file: string, env: NodeJS.ProcessEnv = pro
 }
 
 /**
- * The device whose code is `typed`, from the boards that list it for this person. Refuses a code no board lists (the
+ * The device whose code is `typed`, from the inboxes that list it for this person. Refuses a code no inbox lists (the
  * device's page wasn't opened on one of them yet), saying so.
  */
 export async function findDevice(typed: string, boards: readonly Attached[], options: { name?: string } = {}): Promise<Found> {
@@ -207,7 +207,7 @@ export function pairText(d: Found): string {
 }
 
 /**
- * The devices the boards list that are paired here, told to those boards (`device.paired`), only so each device's
+ * The devices the inboxes list that are paired here, told to those inboxes (`device.paired`), only so each device's
  * page can say it is paired; the trust itself is the paired list.
  */
 export async function tellPaired(boards: readonly Attached[], keys: readonly PairedKey[] = pairedKeys()): Promise<void> {
@@ -219,14 +219,14 @@ export async function tellPaired(boards: readonly Attached[], keys: readonly Pai
   );
 }
 
-/** How often a board is told again which of its devices are paired here, the list unchanged (a device registered since). */
+/** How often an inbox is told again which of its devices are paired here, the list unchanged (a device registered since). */
 export const PAIRED_SHOWN_MS = 10 * 60_000;
 const pairedShownFile = () => join(configDir(), "paired-shown.json");
 
 /**
- * Keeps each board's page showing whether its device is paired here (AUI-1085), as an agent's stream follows `board`:
- * tellPaired when the paired list changed since this machine last told that board, or PAIRED_SHOWN_MS after. Without
- * it a board heard only of a device `board pair` found already paired, so a device paired by harness-launcher's own
+ * Keeps each inbox's page showing whether its device is paired here (AUI-1085), as an agent's stream follows `board`:
+ * tellPaired when the paired list changed since this machine last told that inbox, or PAIRED_SHOWN_MS after. Without
+ * it an inbox heard only of a device `board pair` found already paired, so a device paired by harness-launcher's own
  * command, as the page says to, read "isn't paired" on its page for good. One record for the machine (every agent's
  * stream runs this): the first stream past the time tells, the others find it told. Never throws.
  */

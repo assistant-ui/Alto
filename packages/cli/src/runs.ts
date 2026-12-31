@@ -1,15 +1,15 @@
 /**
- * What a hook reads and decides on a board, run by the plugin's hooks (hooks.ts) and by the board's own hook tools
- * (apps/inbox/src/statewire/mcp.ts hookTools), which run this same code inside the board for the Alto CLI's hooks, so
- * the two never disagree. No Node here: the board's bundle imports it. An agent's run on a task (bindRun: the step it
- * goes on, a step of its own, or a note on a finished task), the agent as the board holds it (agentIn), its owner's
+ * What a hook reads and decides on an inbox, run by the plugin's hooks (hooks.ts) and by the inbox's own hook tools
+ * (apps/inbox/src/statewire/mcp.ts hookTools), which run this same code inside the inbox for the Alto CLI's hooks, so
+ * the two never disagree. No Node here: the inbox's bundle imports it. An agent's run on a task (bindRun: the step it
+ * goes on, a step of its own, or a note on a finished task), the agent as the inbox holds it (agentIn), its owner's
  * live agents' looks (liveLooks), and the runs given agents have going (openRuns).
  */
 import { cmd } from "./edition.ts";
 import { clip } from "./text.ts";
 import type { Agent, CommandResult, DocumentResponse, Task } from "./protocol.ts";
 
-/** The agent `id` as the board's document holds it (its owner the viewer), else as it was registered. */
+/** The agent `id` as the inbox's document holds it (its owner the viewer), else as it was registered. */
 export const agentIn = (doc: DocumentResponse, id: string, args: Record<string, unknown>): Agent =>
   doc.agents.find((a) => a.id === id && a.owner === doc.viewer.member) ?? ({ ...args, owner: doc.viewer.member, connectedAt: "", lastSeenAt: "" } as Agent);
 

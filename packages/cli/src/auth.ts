@@ -1,5 +1,5 @@
 /**
- * Sign-in. A board lives on a host, and the board's URL names it: the CLI signs in with that host and nobody else.
+ * Sign-in. An inbox lives on a host, and the inbox's URL names it: the CLI signs in with that host and nobody else.
  * Every Alto host serves the same door for a CLI:
  * - the device grant (`/api/auth/device/*`) on the host's own origin, so the person approves the code where the host
  *   says (`aui-auth/cli` with the host's origin as client and app, and as audience, except on a personal host: `auth`);
@@ -11,15 +11,15 @@
  * each request carries a proof signed for it (`deviceHeaders`), and the cloud refuses that token without one, so a
  * copied token alone is no sign-in. A personal host binds them the same way (its own provider:
  * singleUserAuth, from host kit 28). A login kept from before keys stays unbound until the next `login`.
- * app tokens last an hour, so one is cached per board and replaced five minutes before it expires. The device access
+ * app tokens last an hour, so one is cached per inbox and replaced five minutes before it expires. The device access
  * token lasts ten minutes and is renewed with the refresh token, which rotates on every use; `guardRefresh` keeps a
  * renewal from ending a login it shouldn't.
  *
- * A board on this machine takes no sign-in: the entry names the member to act as.
+ * An inbox on this machine takes no sign-in: the entry names the member to act as.
  *
- * One module for every CLI that signs in with an Alto host: this one, the harvest CLI and the Board
+ * One module for every CLI that signs in with an Alto host: this one, the harvest CLI and Inbox
  * CLI (assistant-ui/inbox, which keeps an older copy). Change it here. It needs
- * nothing of its CLI but the config's folder, its JSON files and a board's entry (`configDir`, `readJson`, `writeJson`,
+ * nothing of its CLI but the config's folder, its JSON files and an inbox's entry (`configDir`, `readJson`, `writeJson`,
  * `BoardEntry`).
  */
 import { existsSync, readdirSync } from "node:fs";
@@ -56,13 +56,13 @@ export const isLoopback = (url: string) => {
   return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
 };
 
-/** A host's origin from a board's URL, or from the host's own URL. */
+/** A host's origin from an inbox's URL, or from the host's own URL. */
 export const hostOf = (url: string) => new URL(url).origin;
 
-/** The Board's app in Alto. */
+/** Inbox's app in Alto. */
 export const BOARD_APP = "did:web:assistant-ui.com:apps:board";
 
-/** The app a URL names: an actor's CLI URL's (`…/api/cloud/cli/app/<DID>/…`) or a page's (`/a/<DID>/…`); else the Board. */
+/** The app a URL names: an actor's CLI URL's (`…/api/cloud/cli/app/<DID>/…`) or a page's (`/a/<DID>/…`); else Inbox. */
 function appIn(url: string): string {
   const path = new URL(url).pathname;
   const named = /\/api\/cloud\/cli\/app\/([^/]+)/.exec(path) ?? /^\/a\/([^/]+)\//.exec(path);
@@ -70,12 +70,12 @@ function appIn(url: string): string {
     const did = named ? decodeURIComponent(named[1]!) : "";
     if (did.startsWith("did:")) return did;
   } catch {
-    // Not a DID: the Board's.
+    // Not a DID: Inbox's.
   }
   return BOARD_APP;
 }
 
-/** Where a device access token becomes an app token: the CLI door beside the board's URL, else at the host's root. */
+/** Where a device access token becomes an app token: the CLI door beside the inbox's URL, else at the host's root. */
 export function tokenRoute(url: string): string {
   const at = url.indexOf(CLI_PATH);
   return `${at >= 0 ? url.slice(0, at) : hostOf(url)}${CLI_PATH}token`;
@@ -255,7 +255,7 @@ export function keptSignIn(options: Parameters<typeof cli>[0]): ReturnType<typeo
  * keeps one sign-in per app and names the app as the grant's resource, which the host's approve page shows. The one
  * sign-in kept for such a host before still answers for an app that has none of its own, until it gets one (the host
  * refuses it for any app but its own: `bearer`). Signing out ends the sign-in that answers for the app; for the host
- * itself (the Board's), the one kept for the whole host before too, since `signIns` names both by the host.
+ * itself (Inbox's), the one kept for the whole host before too, since `signIns` names both by the host.
  */
 export async function auth(url: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>, notice?: (line: string) => void) {
   const host = hostOf(url);
@@ -288,7 +288,7 @@ export const userName = (user: unknown) => {
 /**
  * Signs in with the host of a URL, for the app it names (`auth`): the host's issuer is looked up again, then the device
  * grant runs on the host's origin, and `say` gets the link and the code to approve, a line for each poll that got no
- * answer (`guardSignIn`: the same code is polled again until it expires), then who signed in. The board
+ * answer (`guardSignIn`: the same code is polled again until it expires), then who signed in. The inbox
  * command's `board login` and the harvest CLI's `harvest login` (Alto's) both run this.
  */
 export async function signIn(url: string, say: (line: string) => void): Promise<void> {
@@ -303,7 +303,7 @@ export async function signIn(url: string, say: (line: string) => void): Promise<
 
 /**
  * What to sign in at for a URL (`board login <it>`): its host, where one sign-in serves every app (a host that names
- * another provider) or for the Board; else, on a personal host, the CLI URL of the app the sign-in is for.
+ * another provider) or for Inbox; else, on a personal host, the CLI URL of the app the sign-in is for.
  */
 export function signInAt(url: string): string {
   const host = hostOf(url);
@@ -406,7 +406,7 @@ export async function deviceHeaders(url: string, method: string, to: string | UR
   return headers;
 }
 
-/** The Authorization header's value for a board. */
+/** The Authorization header's value for an inbox. */
 export async function bearer(entry: BoardEntry, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>): Promise<string> {
   if (entry.dev !== undefined) {
     if (!isLoopback(entry.url)) throw new Error("A development sign-in only works for an inbox on this machine.");

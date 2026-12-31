@@ -1,7 +1,7 @@
 /**
  * The places a command that takes one thing by its id asks: `--board TRIAGE` the workspace alone, `--board <PREFIX>`
- * that board alone (attached here, else linked in the workspace). With neither, `board attachment get` looks in the
- * workspace, then the boards attached here, then the others the workspace links; `board redact` refuses.
+ * that inbox alone (attached here, else linked in the workspace). With neither, `board attachment get` looks in the
+ * workspace, then the inboxes attached here, then the others the workspace links; `board redact` refuses.
  */
 import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
@@ -15,7 +15,7 @@ import { isUpdateRequired } from "./update.ts";
 
 export const NO_WORKSPACE = `No workspace of yours is attached here. Run: ${cmd("workspace")} attach <url>   (its URL, from the Inbox page's Your workspace)`;
 
-/** The places to ask, in order, for `--board` (or none): the workspace as `own`, each board as `asBoard` makes it. */
+/** The places to ask, in order, for `--board` (or none): the workspace as `own`, each inbox as `asBoard` makes it. */
 function placesFor<P>(wanted: string | undefined, boards: Attached[], own: P | undefined, asBoard: (board: Attached) => P): P[] {
   const upper = wanted?.toUpperCase();
   if (upper && isTriage(upper, boards.map((b) => b.prefix))) {
@@ -56,11 +56,11 @@ async function firstPlace<P, T>(
   return { missing, failed };
 }
 
-/** The boards the workspace links, as clients (mcp/board-app.ts linkedInboxes); the one of `prefix` alone, when given. */
+/** The inboxes the workspace links, as clients (mcp/board-app.ts linkedInboxes); the one of `prefix` alone, when given. */
 export type Linked = (prefix?: string) => Promise<Attached[]>;
 type Asked<P, T> = Awaited<ReturnType<typeof firstPlace<P, T>>>;
 
-/** The places to ask before the workspace's links: the one `wanted` names, else the workspace and every board attached here. */
+/** The places to ask before the workspace's links: the one `wanted` names, else the workspace and every inbox attached here. */
 export async function placesNamed<P>(wanted: string | undefined, own: P | undefined, asBoard: (board: Attached) => P, linked: Linked, boards = attached(identityOf())): Promise<P[]> {
   const prefix = wanted?.toUpperCase();
   if (prefix === "TRIAGE") return placesFor(prefix, [], own, asBoard);

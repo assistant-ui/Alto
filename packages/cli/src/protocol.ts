@@ -1,12 +1,12 @@
 /**
  * The parts of the `board` protocol this client reads and writes (the target schema: tasks, steps, agents, events,
- * commands, refusals). Only target-schema shapes: nothing here reads the older card shape.
+ * commands, refusals). Only target-schema shapes: nothing here reads the older task shape.
  */
 export const BOARD_PROTOCOL = { name: "board", version: "2026-11-22" } as const;
 
 /**
- * The CLI contract this CLI speaks (x-board-cli-contract): a board refuses a CLI below its own, and nothing else locks a
- * CLI out. The board's copy, and when to bump it (both together): CLI_CONTRACT in packages/inbox-engine's
+ * The CLI contract this CLI speaks (x-board-cli-contract): an inbox refuses a CLI below its own, and nothing else locks a
+ * CLI out. The inbox's copy, and when to bump it (both together): CLI_CONTRACT in packages/inbox-engine's
  * protocol/inbox.ts. Keep them the same; update.ts reads this line from dist/protocol.js on disk.
  */
 export const CLI_CONTRACT = 2;
@@ -20,7 +20,7 @@ export type AgentId = string;
 export type Time = string;
 export type By = "board" | { member: MemberId; agent?: AgentId; session?: string };
 export type Role = "owner" | "member" | "viewer";
-/** The harnesses the board names. */
+/** The harnesses the inbox names. */
 export type Harness = "claude-code" | "codex" | "antigravity" | "other";
 export type Phase = "backlog" | "in_progress" | "final_review" | "completed";
 
@@ -42,7 +42,7 @@ export type Agent = {
   lastSeenAt: Time;
   /** Its stream closed with no goodbye and none opened again within 20 s: disconnected until one opens. */
   droppedAt?: Time;
-  /** Set once the board has given the agent up (its session ended, or no heartbeat for 15 minutes). */
+  /** Set once the inbox has given the agent up (its session ended, or no heartbeat for 15 minutes). */
   goneAt?: Time;
 };
 export type Run = { agent: string; parent?: AgentId; summary: string; startedAt: Time; endedAt?: Time; result?: string; endedBy?: "agent" | "bosun" | "board"; lastActiveAt?: Time };
@@ -79,7 +79,7 @@ export type Task = {
 /** A lane: a category of tasks (`Settings.lanes`, in order). */
 export type Lane = { id: string; name: string };
 export type Settings = Record<string, unknown> & { lanes?: Lane[] };
-/** The main document: the same for everyone on the board. It names no caller. */
+/** The main document: the same for everyone on the inbox. It names no caller. */
 export type BoardDocument = {
   board: Board | null;
   members: Member[];
@@ -88,7 +88,7 @@ export type BoardDocument = {
   tasks: Task[];
 };
 /**
- * Whose turn an open task is now, as the board has it (TaskTurn, AUI-515): its status, the step its waits end on (`at`:
+ * Whose turn an open task is now, as the inbox has it (TaskTurn, AUI-515): its status, the step its waits end on (`at`:
  * "TEAM-12:2"; `far`: through another task's step; none: every step settled), the steps that can move, and whether a run
  * is at work on it. The CLI prints it and never works a turn out from the steps itself.
  */
@@ -102,9 +102,9 @@ export type TaskTurn = {
 /** What `GET document` answers: the main document with the caller as `viewer`, in one read; `turns`: each open task's turn. */
 export type DocumentResponse = BoardDocument & { viewer: { member: MemberId; role: Role }; turns?: Record<string, TaskTurn> };
 export type LogEntry = { seq: number; at: Time; by: By; type: string; step?: string; via?: string; data: Record<string, unknown> };
-/** `sig`: its author's device signature (signing.ts), as the board handed it over: nothing until trust.ts checks it. */
+/** `sig`: its author's device signature (signing.ts), as the inbox handed it over: nothing until trust.ts checks it. */
 export type Message = { id: string; task: string; by: By; at: Time; kind: string; text: string; replyTo?: string; dictated?: true; attachments?: { id: string; name: string; type: string; size: number }[]; placed?: { at: Time; agent?: string }; step?: { id: string; title: string }; mode?: MessageMode; redacted?: Time; edited?: Time; deleted?: Time; sig?: unknown };
-/** A member's device as a board lists it (`GET devices`): what its page registered. Never trusted as it is (trust.ts). */
+/** A member's device as an inbox lists it (`GET devices`): what its page registered. Never trusted as it is (trust.ts). */
 export type BoardDevice = { id: string; key: string; name: string; at: Time; pairedAt?: Time };
 /** How a message's author asked to be answered, picked next to Send (absent: Auto, the agent decides). */
 export type MessageMode = "listen" | "suggest" | "build";
@@ -113,9 +113,3 @@ export type BoardEvent = { seq: number; member: MemberId; agent?: AgentId; type:
 export type Refusal = { code: string; status: number; message: string; data?: Record<string, unknown> };
 export type CommandResult<T = unknown> = { value: T; undoToken?: string };
 
-/** An agent with no heartbeat for this long shows as offline. */
-const OFFLINE_MS = 150_000;
-/** After this long without a heartbeat the board gives the agent up and its tasks need a decision. */
-export const DANGLING_MS = 15 * 60_000;
-
-export const isOffline = (agent: Agent, now: number) => agent.goneAt !== undefined || agent.droppedAt !== undefined || now - Date.parse(agent.lastSeenAt) > OFFLINE_MS;

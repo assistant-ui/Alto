@@ -3,8 +3,8 @@
  *   - `mcp`: the platform answers for a build that declares `alto.mcp`: the file's MCP
  *     server, which this CLI calls at `<file>/mcp` with its sign-in (the file's CLI URL, which its app token covers).
  *   - `cli`: the app answers itself: its commands at `cli` (a URL relative to the file's, or one on its origin), run as
- *     `command`. The Board's (its Board module, cli.ts).
- * The files attached here that aren't boards (boards.json, the Board module's) are in `files.json`, by command.
+ *     `command`. Inbox's (its Inbox module, cli.ts).
+ * The files attached here that aren't inboxes (boards.json, the Inbox module's) are in `files.json`, by command.
  */
 import { BOARD_APP, addressOf } from "./address.ts";
 import { Usage } from "./args.ts";
@@ -16,7 +16,7 @@ export type Surface =
   | { surface: "mcp"; mcp: string }
   | { surface: "cli"; cli: string; command?: string };
 
-/** A file attached here that isn't a board: its CLI URL, its app, the command it runs as and how. */
+/** A file attached here that isn't an inbox: its CLI URL, its app, the command it runs as and how. */
 export type FileEntry = {
   url: string;
   app: string;
@@ -76,7 +76,7 @@ export async function lookupFile(raw: string): Promise<{ url: string; app: strin
   return make(file.app, file.id);
 }
 
-/** Whether a file is the Board's (its Board module attaches it, as `board attach` did). */
+/** Whether a file is Inbox's (its Inbox module attaches it, as `board attach` did). */
 export const isBoard = (app: string) => app === BOARD_APP;
 
 /** An endpoint the answer names, as this CLI reaches it: on the file's own origin, relative to the file's URL. */

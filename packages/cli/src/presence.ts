@@ -3,15 +3,15 @@
  * graceful disconnect"). Connected is its `board stream` open (the plugin's monitor, for the session's whole life);
  * beats are for its runs. It disconnects three ways, the first one counting:
  *
- * 1. Its goodbye, `agent.gone` (`reason`: `exit` or `leave`) on each attached board and in its owner's workspace: it
+ * 1. Its goodbye, `agent.gone` (`reason`: `exit` or `leave`) on each attached inbox and in its owner's workspace: it
  *    shows as gone at once, and his sessions go to another agent of his. The SessionEnd hook says it (hooks.ts), and so
  *    does `board leave` for an agent that wants out mid-session (its hooks and its stream go quiet: `leftAt`).
  * 2. `board agent`, the parent of Claude Code, says it for each session it started once claude exits for any reason
  *    (goodbyeLaunch: a crash, a kill, a hook that ran out of time), unless that session said it already.
- * 3. A crash or a lost network: its stream closes, and the board and the workspace count it gone 20 s later unless it
+ * 3. A crash or a lost network: its stream closes, and the inbox and the workspace count it gone 20 s later unless it
  *    opens again (a reconnect within that is no flicker).
  *
- * `board rename '<name>'`: the agent's own name on every attached board (`agent.update`), kept for its next sessions.
+ * `board rename '<name>'`: the agent's own name on every attached inbox (`agent.update`), kept for its next sessions.
  */
 import { cmd } from "./edition.ts";
 import { readdirSync } from "node:fs";
@@ -24,14 +24,14 @@ import { dropJoined, renameNamed } from "./join.ts";
 
 type GoodbyeReason = "exit" | "leave";
 
-/** How long a goodbye waits for a board that doesn't answer: a harness's end never hangs on one. */
+/** How long a goodbye waits for an inbox that doesn't answer: a harness's end never hangs on one. */
 const GOODBYE_MS = 2_000;
 /** `board leave`: how long it lets a beat already on its way land before its goodbye (the stream looks every second). */
 const SETTLE_MS = 300;
 
 /**
- * Says goodbye as the identity's agent on the given boards (each attached one) and in its owner's workspace. Refusals and
- * boards that don't answer are let be (the stream's close says it anyway). Answers how many took it.
+ * Says goodbye as the identity's agent on the given inboxes (each attached one) and in its owner's workspace. Refusals and
+ * inboxes that don't answer are let be (the stream's close says it anyway). Answers how many took it.
  */
 export async function goodbye(identity: Identity, reason: GoodbyeReason, boards: Attached[] = attached(identity), triage: TriageClient | null | undefined = triageClient(identity)): Promise<number> {
   const agent = identity.agent;
@@ -61,15 +61,15 @@ export async function leave(session: string | undefined, identity: Identity): Pr
     updateSessionState(session, (now) => ({ ...(now ?? state), leftAt: Date.now() }));
     await new Promise((r) => setTimeout(r, SETTLE_MS));
   }
-  // It leaves the board (AUI-489): dormant again, its resumes too, until it joins again (board connect).
+  // It leaves the inbox (AUI-489): dormant again, its resumes too, until it joins again (board connect).
   if (session) dropJoined(session);
   const took = await goodbye(identity, "leave", boards);
   return { agent, boards: took };
 }
 
 /**
- * A session that joined the boards by itself, and whose reason is gone (join.ts joinedOf, AUI-767), leaves them once,
- * at the first hook that finds it dormant (AUI-769): its goodbye (reason `leave`) on each attached board, so none keeps
+ * A session that joined the inboxes by itself, and whose reason is gone (join.ts joinedOf, AUI-767), leaves them once,
+ * at the first hook that finds it dormant (AUI-769): its goodbye (reason `leave`) on each attached inbox, so none keeps
  * it as an agent that should hear it, and it goes quiet (`leftAt`). Its owner's workspace is not told: a session agent
  * harness-launcher runs still answers in its session there.
  */
@@ -107,9 +107,9 @@ export async function goodbyeLaunch(launch: string): Promise<string[]> {
 }
 
 /**
- * `board rename '<name>'`: the identity's agent is called `name` on every attached board (`agent.update`), and its
+ * `board rename '<name>'`: the identity's agent is called `name` on every attached inbox (`agent.update`), and its
  * sessions from now on: a session agent's state, a named agent's entry in named.json (every one of its id, or one of
- * its own). Answers the boards that took it.
+ * its own). Answers the inboxes that took it.
  */
 export async function rename(session: string | undefined, identity: Identity, name: string): Promise<{ agent: string; boards: string[]; refused: string[] }> {
   const agent = identity.agent;
@@ -126,7 +126,7 @@ export async function rename(session: string | undefined, identity: Identity, na
       else throw error;
     }
   }
-  // Kept here only once a board took it: a name every board refused would be sent again at the next start.
+  // Kept here only once an inbox took it: a name every inbox refused would be sent again at the next start.
   if (boards.length && !took.length) return { agent, boards: took, refused };
   const state = session ? sessionState(session) : undefined;
   if (session && state) updateSessionState(session, (now) => ({ ...(now ?? state), name }));

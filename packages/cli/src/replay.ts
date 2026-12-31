@@ -8,8 +8,8 @@
  *     that it is alive, so the next one knows when it stopped.
  *   - The missed events: what came while it was down (after its position), up to MISSED_MAX, each marked missed.
  *   - Back pressure: past MISSED_MAX they aren't printed. A recap file (recapPath) has how long the stream was down,
- *     what still waits, then each missed event as its stream line, by board, oldest first, up to RECAP_MAX (past that,
- *     a count per board), and one line says where it is. The position moves to the newest event once it is written.
+ *     what still waits, then each missed event as its stream line, by inbox, oldest first, up to RECAP_MAX (past that,
+ *     a count per inbox), and one line says where it is. The position moves to the newest event once it is written.
  *     Recaps go after RECAPS_KEPT_MS.
  * Nothing here closes what waits: that is the agent inbox's (agent-inbox.ts).
  */
@@ -108,14 +108,14 @@ export const recapLine = (downMs: number, count: number, path: string) =>
   `Your stream was down ${span(downMs)} and ${count} events came in. What you missed: ${path}. Read it, then run "alto inbox" to check you're caught up.`;
 
 /**
- * Writes the recap of one board's lane: how long the stream was down, what still waits, then each missed event's
+ * Writes the recap of one inbox's lane: how long the stream was down, what still waits, then each missed event's
  * stream line, oldest first, at most RECAP_MAX (past that, a count). Its path.
  */
 export function writeRecap(session: string, recap: { downMs: number; waiting: string[]; board: string; missed: string[] }, now = Date.now()): string {
   const dir = recapDir();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   pruneIn(dir, RECAPS_KEPT_MS, now);
-  // The board in the name: each board's lane writes its own recap, and two can in the same millisecond.
+  // The inbox in the name: each inbox's lane writes its own recap, and two can in the same millisecond.
   const path = join(dir, `${safe(session)}-${safe(recap.board)}-${new Date(now).toISOString().replace(/[:.]/g, "-")}.md`);
   const shown = recap.missed.slice(0, RECAP_MAX);
   const out = [

@@ -1,8 +1,8 @@
 /**
- * Where `board attachment get <id>` finds a file (AUI-270). A board serves its messages' files; the person's workspace
+ * Where `board attachment get <id>` finds a file (AUI-270). An inbox serves its messages' files; the person's workspace
  * serves its session thread's (`GET /api/triage/attachments/<id>`, as the page
- * fetches them). `--board <PREFIX>` asks that board alone, `--board TRIAGE` the workspace alone; without it, the
- * workspace first (a session file is found in one request), then the boards attached here, then the others it links.
+ * fetches them). `--board <PREFIX>` asks that inbox alone, `--board TRIAGE` the workspace alone; without it, the
+ * workspace first (a session file is found in one request), then the inboxes attached here, then the others it links.
  */
 import { Refused, refusedByCaller, type BoardClient } from "./client.ts";
 import { identityOf } from "./identity.ts";
@@ -10,12 +10,12 @@ import { combinedFailure, failures, findPlace, placeName, type Linked } from "./
 import { TRIAGE_LANE, triageClient } from "./triage.ts";
 
 export type AttachmentFile = Awaited<ReturnType<BoardClient["attachment"]>>;
-/** A place a file may be: a board by its prefix, or the workspace (INBOX). */
+/** A place a file may be: an inbox by its prefix, or the workspace (INBOX). */
 export type FilePlace = { prefix: string; client: Pick<BoardClient, "attachment"> };
 
 /** No such file there. */
 const notFound = (error: unknown) => error instanceof Refused && error.status === 404 && error.code === "not_found";
-/** Only a final, coded reply confirms that the file is missing or the board keeps no files. */
+/** Only a final, coded reply confirms that the file is missing or the inbox keeps no files. */
 const absent = (error: unknown) =>
   error instanceof Refused &&
   refusedByCaller(error) &&

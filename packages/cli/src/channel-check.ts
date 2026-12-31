@@ -1,5 +1,5 @@
 /**
- * Whether a `board agent --channels` session hears its boards (AUI-474). Two ways it silently didn't, in the trial
+ * Whether a `board agent --channels` session hears its inboxes (AUI-474). Two ways it silently didn't, in the trial
  * (AUI-455), with the session looking healthy:
  *
  * - The channel plugin runs `board channel` from the PATH claude gets, which may be another CLI than this one (a checkout
@@ -11,8 +11,8 @@
  * So, before claude starts, the `board` on that PATH is asked whether it has the command (channelPreflight). After, the
  * channel server notes in a file of the launch's (INBOX_CHANNEL_STATUS, board agent sets it) when Claude Code started it,
  * when it pushed its first message, and whether that message reached the session's transcript. The plugin's monitor,
- * asleep while the channel follows the board, watches that file (channelWatch): a server that never started, or a
- * message that never arrived, and it says why, in words the session reads, and follows the board itself.
+ * asleep while the channel follows the inbox, watches that file (channelWatch): a server that never started, or a
+ * message that never arrived, and it says why, in words the session reads, and follows the inbox itself.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -201,7 +201,7 @@ export const DROPPED_ALLOWLISTED = [
 const droppedText = (env: NodeJS.ProcessEnv = process.env) => (env.INBOX_CHANNEL_ROUTE === "allowlist" ? DROPPED_ALLOWLISTED : DROPPED);
 
 /**
- * What board agent says in the terminal once claude has exited (`ranMs`: how long it ran): the channel wasn't heard. A
+ * What inbox agent says in the terminal once claude has exited (`ranMs`: how long it ran): the channel wasn't heard. A
  * session too short for the server to have started says nothing.
  */
 export function channelAfter(s: ChannelStatus, ranMs: number, env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -215,7 +215,7 @@ export function channelAfter(s: ChannelStatus, ranMs: number, env: NodeJS.Proces
 }
 
 /**
- * The plugin's monitor while the channel follows the board: resolves with what to tell the session once the channel
+ * The plugin's monitor while the channel follows the inbox: resolves with what to tell the session once the channel
  * isn't heard (its server not started SERVER_WAIT_MS after this starts, or its first message dropped); otherwise never.
  */
 export function channelWatch(file: string, options: { env?: NodeJS.ProcessEnv; waitMs?: number; pollMs?: number } = {}): Promise<string> {

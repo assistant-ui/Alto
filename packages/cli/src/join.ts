@@ -1,5 +1,5 @@
 /**
- * Whether a session follows the attached boards. With the alto plugin every session does, from its start (autoJoin says
+ * Whether a session follows the attached inboxes. With the alto plugin every session does, from its start (autoJoin says
  * "alto"), but one the Board CLI runs (boardCliSession). `joined/<session>.json` in the CLI's own config directory, keyed
  * by the harness's session id, says since when and why: by itself, or by choice (`alto connect`, a registration of its
  * own). A session that said goodbye (`alto leave`) is quiet until it registers again.
@@ -7,7 +7,7 @@
  * `plugins/<session>.json`: that the plugin's hooks run in the session (its SessionStart says so), the harness, and when
  * the plugin's monitor starts (its monitors.json `when`), as the session loaded it at its start. Claude Code reads a
  * plugin's monitors and skills once, as the session starts, so a later hook reads this, never the plugin's files again:
- * they may be a newer copy by then (AUI-498). `alto connect` reads it to say how the session hears the board.
+ * they may be a newer copy by then (AUI-498). `alto connect` reads it to say how the session hears the inbox.
  */
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -45,7 +45,7 @@ const pluginFile = (session: string) => join(configDir(), "plugins", `${safe(ses
 
 /**
  * A named agent's session that whoever starts it gave to the Alto CLI: ALTO_AGENT names the same agent as BOARD_AGENT.
- * Its hooks register and act for that agent, and it hears every board attached here, from its start.
+ * Its hooks register and act for that agent, and it hears every inbox attached here, from its start.
  */
 const altosNamed = (env: NodeJS.ProcessEnv) => !!env.BOARD_AGENT && env.ALTO_AGENT === env.BOARD_AGENT;
 
@@ -72,7 +72,7 @@ export function markJoined(session: string, by: JoinedBy): void {
 export const dropJoined = (session: string) => rmSync(joinedFile(session), { force: true });
 
 /**
- * Whether the session is on the board, and why: it joined by choice, or by itself (undefined: a Board CLI session's,
+ * Whether the session is on the inbox, and why: it joined by choice, or by itself (undefined: a Board CLI session's,
  * asked at each hook). `here`: where the session is now; its folder is the one it started in (startedIn).
  */
 export function joinedOf(session: string, env: NodeJS.ProcessEnv, here: string): "joined" | "alto" | undefined {
@@ -81,7 +81,7 @@ export function joinedOf(session: string, env: NodeJS.ProcessEnv, here: string):
 }
 
 /**
- * The board plugin in a session, as its SessionStart hook found it. `monitor`: when its monitor starts ("always",
+ * The inbox plugin in a session, as its SessionStart hook found it. `monitor`: when its monitor starts ("always",
  * "on-skill-invoke:<skill>"). `cwd`: the folder the session started in.
  */
 export type PluginHere = { at: number; harness: string; monitor?: string; cwd?: string };
@@ -91,13 +91,13 @@ export const dropPlugin = (session: string) => rmSync(pluginFile(session), { for
 
 /**
  * The folder a session is asked about for a standing agent's (autoJoin's "folder"): the one it started in, as its
- * SessionStart noted it, else where it is now (a session the plugin's hooks never started: `board codex`, `board
+ * SessionStart noted it, else where it is now (a session the plugin's hooks never started: `board codex`, `inbox
  * antigravity listen`). A cd moves no join (AUI-767): a standing agent's session in a subfolder is still that agent, and
  * one that moves into a standing agent's folder doesn't become it.
  */
 export const startedIn = (session: string, here: string): string => pluginOf(session)?.cwd ?? here;
 
-/** The monitor that brings a session the board's events, by its names in the plugin's monitors.json: `alto-events`, or `appos-events` in a copy installed before the Alto rename. */
+/** The monitor that brings a session the inbox's events, by its names in the plugin's monitors.json: `alto-events`, or `appos-events` in a copy installed before the Alto rename. */
 export const monitorNames = (): readonly string[] => ["alto-events", "appos-events"];
 
 /**

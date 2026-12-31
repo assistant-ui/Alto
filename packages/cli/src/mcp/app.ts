@@ -7,7 +7,7 @@
  *
  * One command may span several files of one app (`Span`): a root file whose server lists the others with a tool marked
  * `_meta["alto/files"]` (its answer: `structuredContent.files`, each `{ name, url }`), and those files, each with its own
- * MCP server. `alto board` is a person's Board workspace and the boards it links. A tool goes to:
+ * MCP server. `alto board` is a person's Inbox workspace and the inboxes it links. A tool goes to:
  *   1. the file `--<flag>` names (the flag is the `alto/files` value: `--board AUI`), taken out before the tool sees it;
  *   2. the root, for a tool only the root has;
  *   3. for a tool marked `alto/routeBy: "<arg>"`, the file whose name prefixes that argument's value (`AUI-12`: AUI);
@@ -455,7 +455,7 @@ async function spanTools(span: Span, o: SpanOptions, fresh = false): Promise<{ t
     const hints = partTools.find((part) => part.name === t.name)?._meta;
     return hints ? { ...t, _meta: { ...t._meta, ...hints } } : t;
   });
-  // A hook's tools (`alto/hook`: the Board module's hooks call them) are no command of the app's.
+  // A hook's tools (`alto/hook`: the Inbox module's hooks call them) are no command of the app's.
   const tools = [...roots, ...partTools.filter((t) => !names.has(t.name))].filter((t) => t._meta?.["alto/hook"] === undefined);
   return { tools, rootTools: names, parts, ...(flag && { flag }), ...(instructions !== undefined && { instructions }) };
 }

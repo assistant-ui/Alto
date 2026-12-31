@@ -1,9 +1,9 @@
 /**
- * `board channel` (AUI-455, a trial): the board's events pushed into a Claude Code session through Claude Code's
+ * `board channel` (AUI-455, a trial): the inbox's events pushed into a Claude Code session through Claude Code's
  * channels (a research preview: https://code.claude.com/docs/en/channels-reference). A stdio MCP server that declares
  * the experimental `claude/channel` capability, follows what is attached here as the agent's own `board stream` does
  * (stream.ts: its position in positions/, reconnects, beats, marks, the workspace's lane) and sends each event as a
- * `notifications/claude/channel`: its text as the content, and as meta its board, seq, type, task, session, message,
+ * `notifications/claude/channel`: its text as the content, and as meta its inbox, seq, type, task, session, message,
  * step, from, next, for an unverified answer why (`unverified`), and `owner` on the owner's own words. Claude Code puts
  * each one in front of the model as `<channel source="…" board="…" …>text</channel>` and starts a turn when the session
  * is idle.
@@ -17,11 +17,11 @@
  * waits in Claude Code's queue), the other events wait here and the owner's go straight in, so theirs reach the agent
  * ahead of them; the rest follow in order once it isn't busy. Events handed over together come owner's first too.
  *
- * Where the rows come from: the board, or the Alto session of the agent (BOARD_SESSION_LANES, session-lane.ts).
+ * Where the rows come from: the inbox, or the Alto session of the agent (BOARD_SESSION_LANES, session-lane.ts).
  *
  * Opt-in. The alto plugin declares it (plugin/hooks/channel.sh, which starts this only with INBOX_CHANNEL=on); `alto agent --channels` names it to
  * Claude Code as a channel (agent.ts) and sets INBOX_CHANNEL=on and BOARD_MONITOR=off, so the session hears the
- * board only through it. Without INBOX_CHANNEL=on it follows nothing: Claude Code drops channel messages of a server it
+ * inbox only through it. Without INBOX_CHANNEL=on it follows nothing: Claude Code drops channel messages of a server it
  * didn't register as a channel without a word, and the position would move past events nobody heard.
  */
 import { cmd } from "./edition.ts";
@@ -137,7 +137,7 @@ export async function reply(args: Record<string, unknown>, identity: Identity): 
   const board = boardFor({ key: task! }, identity);
   const replyTo = typeof args.reply_to === "string" && args.reply_to.trim() ? args.reply_to.trim() : undefined;
   const { value } = await board.client.command<Message>("message.post", { task, text, ...(replyTo && { replyTo }) });
-  // Posted here (AUI-465): an agent on this machine reading it later knows it came from a CLI here, not the board.
+  // Posted here (AUI-465): an agent on this machine reading it later knows it came from a CLI here, not the inbox.
   if (value?.id) notePosted(board.prefix, value.id, { task: task!, text, replyTo });
   return `Replied on ${task} (${value.id}).`;
 }
@@ -200,14 +200,14 @@ function relayOf(options: { identity: () => Identity | undefined; lastTask: () =
           continue;
         }
         const behavior = s.outcome.kind === "done" ? "allow" : "deny";
-        // A yes is for the question this machine asked, never the board's copy of it: a board that showed the owner
+        // A yes is for the question this machine asked, never the inbox's copy of it: an inbox that showed the owner
         // another one gets no allow for this request.
         if (behavior === "allow" && (s.data.summary !== p.summary || (s.data.detail ?? undefined) !== p.detail)) {
           await close(p, "The approval's question changed after it was asked: the terminal answers it.");
           continue;
         }
         // With devices paired here, a yes counts only signed by one of them on this step for that question, as every
-        // answer the board relays does (stream.ts): a board that says the owner allowed it must show it. A no needs no
+        // answer the inbox relays does (stream.ts): an inbox that says the owner allowed it must show it. A no needs no
         // proof.
         if (behavior === "allow" && checking()) {
           const asked = { ...s, data: { ...s.data, summary: p.summary, detail: p.detail } };
@@ -246,7 +246,7 @@ export type ChannelServer = {
  * INBOX_CHANNEL_STATUS=<file> (board agent --channels sets it, AUI-474): it notes there when Claude Code started it and when
  * it pushed its first message, then, DELIVERY_WAIT_MS later, whether that message reached the session's transcript. One
  * that didn't (Claude Code drops a channel not on its allowlist without a word): it stops following, and the plugin's
- * monitor says why and follows the board instead (channel-check.ts).
+ * monitor says why and follows the inbox instead (channel-check.ts).
  */
 export function channelServer(options: { version: string; send: (message: Out) => void; takeOver?: (needed: number) => void }): ChannelServer {
   const env = process.env;
@@ -314,8 +314,8 @@ export function channelServer(options: { version: string; send: (message: Out) =
       }
     });
   };
-  // A board that needs a newer CLI than this process: the one on disk takes over (serveChannel), once per contract. Until
-  // then the session hears nothing of that board, which it is told when no newer CLI comes.
+  // An inbox that needs a newer CLI than this process: the one on disk takes over (serveChannel), once per contract. Until
+  // then the session hears nothing of that inbox, which it is told when no newer CLI comes.
   let needed = 0;
   const late: { timer: ReturnType<typeof setTimeout>; say: (then: string) => void }[] = [];
   const deaf = (board: string, why: string) => {
@@ -421,7 +421,7 @@ export function channelServer(options: { version: string; send: (message: Out) =
   };
 }
 
-/** How long a channel its board refuses waits for a newer CLI before it says that it hears nothing. */
+/** How long a channel its inbox refuses waits for a newer CLI before it says that it hears nothing. */
 const TAKE_OVER_MS = 30_000;
 /** How long after the client's `initialized` the stream starts (Claude Code registers its channel listener after it). Start-up only. */
 const START_MS = 1500;

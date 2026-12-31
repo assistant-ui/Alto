@@ -7,7 +7,7 @@ import { BoardClient, agentSays, type Identity } from "./client.ts";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import type { SessionLaneEvent } from "./session.ts";
 
-/** The workspace over HTTP under `/api/triage/`: the same requests, sign-in and retries as a board's. */
+/** The workspace over HTTP under `/api/triage/`: the same requests, sign-in and retries as an inbox's. */
 export class TriageClient extends BoardClient {
   protected override readonly area: string = "triage";
   protected override readonly mcpArea: string = "workspace";
@@ -28,7 +28,7 @@ export function triageClient(identity: Identity): TriageClient | undefined {
   return entry && new TriageClient(entry, identity);
 }
 
-/** The workspace's lane under this name in `board stream` (its positions too): no board has a task prefix of it. */
+/** The workspace's lane under this name in `board stream` (its positions too): no inbox has a task prefix of it. */
 export const TRIAGE_LANE = "INBOX";
 
 /** What the workspace's lane says: its sessions' news (session.ts); any other row moves only the place in the lane. */

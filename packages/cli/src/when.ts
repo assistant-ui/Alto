@@ -3,7 +3,7 @@
  * "2026-12-02 14:57 PST" (or "… GMT+1" where the zone has no short name). Never a bare time: one printed in UTC with
  * no mark was read as local and written down eight hours off. `--json` output keeps the ISO time (with its Z).
  *
- * `tz`: the zone to print in, for a board that runs the command for a CLI elsewhere (the zone that CLI sent with it);
+ * `tz`: the zone to print in, for an inbox that runs the command for a CLI elsewhere (the zone that CLI sent with it);
  * left out, or no zone this runtime knows, it is the zone of the machine this runs on.
  */
 const formats = new Map<string, Intl.DateTimeFormat>();

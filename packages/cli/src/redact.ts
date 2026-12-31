@@ -1,6 +1,6 @@
 /**
  * `board redact <message id> --text-file <path | ->` (AUI-374): a secret pasted into a message by mistake, out of every
- * copy the board (or the workspace, for a session's message) keeps. The secret is read from a file or stdin, never the
+ * copy the inbox (or the workspace, for a session's message) keeps. The secret is read from a file or stdin, never the
  * command line (argv is in the shell's history and every process listing), and is never printed: what comes back is
  * where, and how many copies went.
  *
@@ -16,11 +16,11 @@ import { TRIAGE_LANE } from "./triage.ts";
 import { placeName, placesNamed, type Linked } from "./places.ts";
 import type { WorkspaceClient } from "./workspace.ts";
 
-/** The shortest and longest secret a board takes out (board-threads lib/redact.ts MIN_SECRET, MAX_SECRET). */
+/** The shortest and longest secret an inbox takes out (board-threads lib/redact.ts MIN_SECRET, MAX_SECRET). */
 const MIN_SECRET = 8;
 const MAX_SECRET = 4096;
 
-/** A place a message may be: a board (message.redact) or the workspace (session.redact). */
+/** A place a message may be: an inbox (message.redact) or the workspace (session.redact). */
 type RedactPlace =
   | { kind: "board"; prefix: string; client: Pick<Attached["client"], "command"> }
   | { kind: "workspace"; prefix: typeof TRIAGE_LANE; client: Pick<WorkspaceClient, "sessionCommand"> };
@@ -29,7 +29,7 @@ export type Redacted = { place: string; message: string; task?: string; session?
 
 /**
  * The secret, from `path` (`-`: stdin): one trailing line break dropped (a file's, an `echo`'s). Checked for length
- * here so a wrong file is refused before anything is sent; the board checks again.
+ * here so a wrong file is refused before anything is sent; the inbox checks again.
  */
 export function readSecret(path: string, read: (path: string | 0) => string = (p) => readFileSync(p, "utf8")): string {
   let text: string;
@@ -44,7 +44,7 @@ export function readSecret(path: string, read: (path: string | 0) => string = (p
   return secret;
 }
 
-/** Not there: no such message (a board's not_found, a workspace's no-message). */
+/** Not there: no such message (an inbox's not_found, a workspace's no-message). */
 const notThere = (error: unknown) => error instanceof Refused && (error.code === "not_found" || error.code === "no-message");
 
 /** Takes the secret out of the message in the inbox `wanted` names; the answer gives the counts, never the secret. */

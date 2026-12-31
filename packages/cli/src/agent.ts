@@ -1,24 +1,24 @@
 /**
- * `board agent [--claude | --codex | --antigravity] [--channels] [<agent arguments>]`: a coding agent on the board. In a
+ * `board agent [--claude | --codex | --antigravity] [--channels] [<agent arguments>]`: a coding agent on the inbox. In a
  * terminal with no flag it asks which (AUI-488, @clack/prompts): Claude Code, Codex or Antigravity, each marked installed or not, the last one
  * picked here first (coding-agents.ts). A missing one it offers to install, showing the command, and runs it only on a
  * yes. Outside a terminal, or with a flag, it asks nothing: the last one picked, else Claude Code.
  *
- * Claude Code runs with the board plugin this package ships loaded for that run only (`--plugin-dir`; it stands in for
+ * Claude Code runs with the inbox plugin this package ships loaded for that run only (`--plugin-dir`; it stands in for
  * an installed board@agentbase of the same name): `board agent` never turns the plugin on for the user or a project. It
- * adds no system prompt (AUI-468): the plugin's SessionStart hook gives the session the board's one text, at a start, a
- * resume and after a compaction. Nobody tells the agent to check its board: the board's monitor starts with what
+ * adds no system prompt (AUI-468): the plugin's SessionStart hook gives the session the inbox's one text, at a start, a
+ * resume and after a compaction. Nobody tells the agent to check its inbox: the inbox's monitor starts with what
  * already waits on it (AUI-451). Once claude exits, for any reason, each session it ran that didn't say its goodbye says it now (AUI-447,
  * presence.ts): its agent disconnects at once. Codex runs as `board codex` runs it (codex-wake.ts:
- * its TUI on an app server of this CLI's, the session registered, the board's events put into its thread), and
- * Antigravity as `board antigravity` runs it (antigravity-wake.ts: agy told to start the board's listener first).
+ * its TUI on an app server of this CLI's, the session registered, the inbox's events put into its thread), and
+ * Antigravity as `board antigravity` runs it (antigravity-wake.ts: agy told to start the inbox's listener first).
  *
  * Every other argument goes to the agent as it is (`board agent -c`, `board agent 'Fix the login'`), the agent has the
  * terminal, and `board agent` exits with its code.
  *
- * Before the agent starts, a board is attached here and its host has a sign-in (AUI-432, Simon: "calling board agent
+ * Before the agent starts, an inbox is attached here and its host has a sign-in (AUI-432, Simon: "calling board agent
  * should verify you're attached or otherwise prompt you for it"). In a terminal it asks for what is missing in the same
- * form: the board's URL, then `board attach <url>`; or a sign-in, `board login`. Outside a terminal, or with
+ * form: the inbox's URL, then `board attach <url>`; or a sign-in, `board login`. Outside a terminal, or with
  * --print-command, it asks nothing and says what to run.
  *
  * `board agent <subcommand>` (AGENT_SUBCOMMANDS) stays the CLI's own; `board agent -- list` sends "list" to the agent.
@@ -50,7 +50,7 @@ export const AGENT_SUBCOMMANDS = ["register", "list", "beat", "idle", "gone", "a
 export const PLUGIN_DIR = join(CLI_DIR, "plugin");
 
 /**
- * `board agent --channels` (AUI-455, a trial): the board's events through a Claude Code channel (channel.ts) instead of
+ * `board agent --channels` (AUI-455, a trial): the inbox's events through a Claude Code channel (channel.ts) instead of
  * the plugin's monitor. The alto plugin declares its server (`alto channel`), which serves nothing without
  * INBOX_CHANNEL=on. Two ways to load it (channelRoute):
  *
@@ -60,7 +60,7 @@ export const PLUGIN_DIR = join(CLI_DIR, "plugin");
  * - "development", otherwise: this CLI's own copy, loaded by `--plugin-dir` (so `alto@inline`, which no allowlist entry
  *   lets in), named to the development flag (Claude Code confirms it at each start, and ignores it with -p).
  *
- * INBOX_CHANNEL=on lets the server follow the board and keeps the plugin's monitor from following it too, so each event
+ * INBOX_CHANNEL=on lets the server follow the inbox and keeps the plugin's monitor from following it too, so each event
  * comes once: the monitor sleeps (an ended monitor is news Claude Code hands the model, a turn at each start);
  * BOARD_MONITOR=off as well. Each list flag (`--channels`, the development flag) takes every value up to the next
  * option, so an option follows it: a prompt after it stays a prompt.
@@ -97,7 +97,7 @@ export type Launch = {
   args: string[];
   /** --print-command: print the command instead of running it. */
   print: boolean;
-  /** --channels: the board's events through the channel (CHANNEL_ENV added to claude's environment). */
+  /** --channels: the inbox's events through the channel (CHANNEL_ENV added to claude's environment). */
   channels?: boolean;
   /** With --channels: how the channel is loaded (channelRoute). */
   route?: ChannelRoute;
@@ -126,7 +126,7 @@ export function agentArgs(rest: string[]): AgentArgs {
 
 /**
  * What `board agent <rest>` runs as Claude Code: the plugin, or its channel with --channels, then the agent's arguments (agentArgs). It adds no prompt: what waits on the agent comes as the first
- * events of the board's monitor (stream.ts `open`, AUI-451). With --channels that monitor waits quietly while the
+ * events of the inbox's monitor (stream.ts `open`, AUI-451). With --channels that monitor waits quietly while the
  * channel brings the events, and watches that the channel is heard (cli.ts `board stream`).
  */
 export function claudeCommand(rest: string[], options: { env: NodeJS.ProcessEnv; route?: ChannelRoute }): Launch {
@@ -159,8 +159,8 @@ export type Setup = { attach: (url: string, io: Out, pair?: string) => Promise<n
 type Readiness = { none: boolean; signedOut: string[] };
 
 /**
- * What stands between `board agent` and Claude Code: no board attached here (`none`; boards.json, as `board boards`
- * lists them), and the hosts of attached boards with no sign-in on this machine (`signedOut`; a board on this machine
+ * What stands between `board agent` and Claude Code: no inbox attached here (`none`; boards.json, as `board boards`
+ * lists them), and the hosts of attached inboxes with no sign-in on this machine (`signedOut`; an inbox on this machine
  * takes none). Read from this machine's files, so a ready start stays immediate (a host's issuer is looked up once).
  */
 async function readiness(): Promise<Readiness> {
@@ -179,7 +179,7 @@ function missingLine(ready: Readiness): string {
 }
 
 /**
- * The form's answer: the board's URL, alone or in the dialog's whole Run line pasted (`alto attach '<url>' --pair <code>
+ * The form's answer: the inbox's URL, alone or in the dialog's whole Run line pasted (`alto attach '<url>' --pair <code>
  * && alto agent`, an older one's `board attach <url> && board agent`), out of its quotes, and that line's pairing code.
  */
 function answered(value: string | undefined): { url: string; pair?: string } {
@@ -192,7 +192,7 @@ function answered(value: string | undefined): { url: string; pair?: string } {
   return { url: quoted ? quoted[2]!.replaceAll(`'\\''`, "'") : word, pair };
 }
 
-/** What the URL field says of an answer that can't be a board's URL; nothing for one that can (attach checks the rest). */
+/** What the URL field says of an answer that can't be an inbox's URL; nothing for one that can (attach checks the rest). */
 function urlProblem(value: string | undefined): string | undefined {
   const text = answered(value).url;
   if (!text) return "Paste the URL from the dialog.";
@@ -206,7 +206,7 @@ function urlProblem(value: string | undefined): string | undefined {
   return undefined;
 }
 
-/** The form's question when no board is attached. */
+/** The form's question when no inbox is attached. */
 export const URL_QUESTION = `Paste your inbox's URL from Inbox's "Connect an agent" dialog`;
 
 /** The picker's question (AUI-488). */
@@ -299,7 +299,7 @@ async function offerInstall(agent: CodingAgent, form: Form, how: { tty: boolean;
 }
 
 /**
- * The part of the form before the agent can start: the board's URL when none is attached, attached as `board attach`
+ * The part of the form before the agent can start: the inbox's URL when none is attached, attached as `board attach`
  * does (it signs in when needed); else a sign-in with each host that has none. Answers nothing when the agent may
  * start, else the code to exit with: 0 when the person cancels, the command's own when attaching or signing in failed.
  */
@@ -357,7 +357,7 @@ export type AgentOptions = {
  * Runs `board agent <rest>`: the coding agent in this terminal until it exits, answering its exit code (Claude Code:
  * 128 + the signal's number when a signal ended it). Ctrl-C is the agent's: the terminal sends it to both, and this
  * process waits for it. In a terminal: the picker with none of --claude, --codex and --antigravity, an install of a missing
- * agent, and, with nothing attached or a host without a sign-in, the board's part (`setup`); else one line and its code.
+ * agent, and, with nothing attached or a host without a sign-in, the inbox's part (`setup`); else one line and its code.
  */
 export async function runAgent(rest: string[], io: Out, options: AgentOptions): Promise<number> {
   // Run inside a session with the channel, the agent has none of that session's: only its own (launch.env).
@@ -413,7 +413,7 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
   const ready = await readiness();
   if (ready.none || ready.signedOut.length) {
     if (own.print || !tty) {
-      // --print-command still prints the command, for whoever runs it once the board is attached.
+      // --print-command still prints the command, for whoever runs it once the inbox is attached.
       if (!own.print) return fail(2, missingLine(ready));
       io.err(missingLine(ready));
     } else {

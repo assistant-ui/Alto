@@ -7,7 +7,7 @@ Dec 3, 2026, against the Antigravity CLI (`agy`) 1.5.24, run with a stand-in mod
 - **The inbox plugin for Antigravity** (`antigravity-plugin/`, installed by `alto setup --antigravity`). Its hooks register a conversation that joins, give it the inbox's guide, beat while it works, and hand it the inbox's news as each turn ends.
 - **`board antigravity listen`.** The agent starts it as a background command. It puts each of the agent's inbox events into the conversation, which wakes the agent when it is idle.
 
-`board antigravity` (and `board agent --antigravity`) starts `agy` told to start the listener first. The agent reads and writes tasks with the `board` CLI as every agent does. The plugin also adds `board mcp`: its `tasks` tool works, but its `events` tool doesn't (below).
+`board antigravity` (and `board agent --antigravity`) starts `agy` told to start the listener first. The agent reads and writes tasks with the `board` CLI as every agent does.
 
 | | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
@@ -57,7 +57,6 @@ With the real `agy` 1.5.24, never signed in. A stand-in Gemini server on this ma
   - stopping `board` ended `agy` and the listener, and the agent showed gone.
 - **Terminal UI.** `board antigravity` under a terminal did the same: registered, listener started, woken by a task, note landed, gone on exit.
 - **Busy agent.** A message sent while the agent was in a turn reached it in that turn.
-- **MCP.** `tasks` works. `events` refuses with "no agent": Antigravity starts the MCP server with no conversation in its environment, so it can't tell which agent reads. Use `board events` instead.
 
 Not checked:
 

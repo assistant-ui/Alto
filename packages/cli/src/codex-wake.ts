@@ -1,13 +1,13 @@
 /**
- * `board codex`: Codex, with the board's events put into its thread, so an idle Codex agent hears the board the way a
+ * `board codex`: Codex, with the inbox's events put into its thread, so an idle Codex agent hears the inbox the way a
  * Claude Code session hears it from the plugin's monitor. A prototype (AUI-256), beside the Codex plugin, which it
- * doesn't change: the agentdoc way (assistant-ui/agentdoc's `codex app-server` attachment), done for the board.
+ * doesn't change: the agentdoc way (assistant-ui/agentdoc's `codex app-server` attachment), done for the inbox.
  *
  * 1. It runs `codex app-server` itself, on a loopback WebSocket that only a holder of a fresh capability token may open
  *    (`--ws-auth capability-token --ws-token-sha256`), and connects to it (codex-app-server.ts).
  * 2. Codex's TUI runs on that server (`codex --remote <url> --remote-auth-token-env …`), in this terminal. With
- *    `--headless` there is no TUI: board starts the thread itself (HEADLESS_THREAD), and prints what the agent says.
- * 3. When the thread starts (`thread/started`), the session is registered on the attached boards as the plugin's
+ *    `--headless` there is no TUI: inbox starts the thread itself (HEADLESS_THREAD), and prints what the agent says.
+ * 3. When the thread starts (`thread/started`), the session is registered on the attached inboxes as the plugin's
  *    SessionStart hook registers it (the same code: a named agent for its folder or BOARD_AGENT, else the thread's own
  *    session agent), and the guide is its first turn.
  * 4. The agent's `board stream` runs in this process (stream.ts: its position, its beats, its mark, and first what
@@ -37,12 +37,12 @@ import { triageClient } from "./triage.ts";
 import { stream } from "./stream.ts";
 import { NOT_REGISTERED, aborted, ended, eventsInto, serial, stop, withoutOtherSessions, type Ended } from "./wake.ts";
 
-/** What each delivered line starts with: the session's start the board serves for wake "app-server" tells the agent so. */
+/** What each delivered line starts with: the session's start the inbox serves for wake "app-server" tells the agent so. */
 export const EVENTS_LEAD = `Inbox events (from ${cmd("codex")}). Act on each one (its "next" is the command to run):`;
 const TOKEN_ENV = "BOARD_CODEX_REMOTE_TOKEN";
 /**
  * A headless thread has nobody to approve anything, so it asks for nothing ("never"), and it needs the network: its
- * `board` commands reach the board. Codex's default sandbox has none (codex-cli 0.142.5: every `board` write hung), and
+ * `board` commands reach the inbox. Codex's default sandbox has none (codex-cli 0.142.5: every `board` write hung), and
  * the app server's own `-c` doesn't reach a thread it starts. So: its folder writable, the network on.
  */
 const HEADLESS_THREAD = { approvalPolicy: "never", sandbox: "workspace-write", config: { sandbox_workspace_write: { network_access: true } } };
@@ -81,7 +81,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
   const bin = findCodex(env);
   const cwd = options.cwd ?? process.cwd();
   const extra = options.extra ?? [];
-  // With a TUI the terminal is its: what board has to say waits until it exits.
+  // With a TUI the terminal is its: what inbox has to say waits until it exits.
   const held: string[] = [];
   const say = (line: string) => (options.headless ? options.err(line) : held.push(line));
 
@@ -129,7 +129,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
   }
   if (!server || !appServer || !appServerGone) throw new Usage("codex app-server didn't start.");
 
-  // 2. The board side: the session on the boards, its stream, its presence, the events into the thread.
+  // 2. The inbox side: the session on the inboxes, its stream, its presence, the events into the thread.
   const send = (text: string, what: string) => {
     const target = threadId;
     if (!target) return;
@@ -163,7 +163,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
     }
     if (start.stdout) send(start.stdout, "the inbox's guide");
     const abort = new AbortController();
-    // As `board stream` runs for the plugin's monitor: every attached board, and the person's own workspace when attached;
+    // As `board stream` runs for the plugin's monitor: every attached inbox, and the person's own workspace when attached;
     // it starts with what already waits on the agent (AUI-451).
     const identity = { agent: state.agent, session };
     const triage = triageClient(identity);
@@ -179,7 +179,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
   function notified(method: string, params: unknown) {
     if (method === "thread/started") {
       const thread = (params as { thread?: ThreadInfo } | undefined)?.thread;
-      // The headless thread is board's own (set when thread/start answers); with a TUI, the newest top-level one.
+      // The headless thread is inbox's own (set when thread/start answers); with a TUI, the newest top-level one.
       if (options.headless || !isTopLevel(thread) || thread.id === threadId) return;
       const previous = threadId;
       threadId = thread.id;
@@ -203,7 +203,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
     }
   }
   // Codex asks the thread's subscriber to approve: with a TUI that is the TUI (its person answers, whoever started the
-  // turn); headless it is board, with nobody to ask, so it declines (the thread asks for none: HEADLESS_THREAD).
+  // turn); headless it is inbox, with nobody to ask, so it declines (the thread asks for none: HEADLESS_THREAD).
   function answer(method: string): unknown {
     if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
       say(`${cmd("codex")}: declined ${method} (no one to ask with --headless)`);
@@ -211,7 +211,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
     }
     return undefined;
   }
-  /** A step of the board side that may fail (a board that doesn't answer): said, and the run goes on. */
+  /** A step of the inbox side that may fail (an inbox that doesn't answer): said, and the run goes on. */
   async function settle(step: () => Promise<void>) {
     try {
       await step();
@@ -223,7 +223,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
     if (!finished) say(`${cmd("codex")}: the connection to codex app-server closed.`);
   }
 
-  // 3. The thread: board's own (headless), or the TUI's.
+  // 3. The thread: inbox's own (headless), or the TUI's.
   let tui: ChildProcess | undefined;
   let tuiGone: Promise<Ended> | undefined;
   const ignoreSigint = () => {};

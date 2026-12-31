@@ -1,5 +1,5 @@
 /**
- * Whether an open step's reason already went away, read before a task moves to another board (AUI-118: a review ask on
+ * Whether an open step's reason already went away, read before a task moves to another inbox (AUI-118: a review ask on
  * a PR closed 12 hours before was carried over, and read as new there). Only a step that is about one PR: a pr step, or
  * a person's ask or choice that names exactly one PR (a pull request URL or `owner/repo#n`), or a review of one (its
  * `of.ref` the PR's URL; a check after a release, which names its merged PR, is not). Its PR's state is

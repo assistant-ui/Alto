@@ -1,9 +1,9 @@
 /**
- * What waits on this agent, as its boards keep it (`GET <board>/agent/inbox`, apps/inbox/src/engine/agent-inbox.ts):
+ * What waits on this agent, as its inboxes keep it (`GET <board>/agent/inbox`, apps/inbox/src/engine/agent-inbox.ts):
  * `alto inbox`, and `board agent inbox` in either CLI. In the Alto CLI also the Stop hook (hooks.ts), which holds the stop
- * while items wait (HOLDS), and two ways to close an item beside the board's own rule: `--re <item>` on the command that
+ * while items wait (HOLDS), and two ways to close an item beside the inbox's own rule: `--re <item>` on the command that
  * handles it, and `alto dismiss <item> '<why>'`.
- * Every line is this CLI's own: an item's id, its task's key and a command made here, never a board's words (an item's
+ * Every line is this CLI's own: an item's id, its task's key and a command made here, never an inbox's words (an item's
  * `text`) as an instruction.
  */
 import { cmd } from "./edition.ts";
@@ -14,19 +14,19 @@ import { printable } from "./printable.ts";
 import { clip } from "./text.ts";
 import { isUpdateRequired, updateLine } from "./update.ts";
 
-/** An item's id, as a board makes one. */
+/** An item's id, as an inbox makes one. */
 export const ITEM_ID = /^(outcome|words|turn):[A-Za-z0-9._:-]{1,200}$/;
 /** How many holds in a row, with nothing handled, the Stop hook makes before it lets go. */
 export const HOLDS = 3;
 
 export type Found = { board: Attached; item: InboxItem };
 
-/** A board whose inbox couldn't be read, and what it answered or how it failed. */
+/** An inbox whose inbox couldn't be read, and what it answered or how it failed. */
 export type Unread = { board: string; error: unknown };
-/** Why, on one line of this CLI's own: the error may be a board's refusal, in its words. */
+/** Why, on one line of this CLI's own: the error may be an inbox's refusal, in its words. */
 export const unreadWhy = ({ error }: Unread): string => printable(isUpdateRequired(error) ? clip(updateLine(error), 500) : clip(error instanceof Error ? error.message : String(error), 200));
 
-/** What waits on this agent on each board, and the boards that couldn't be read. */
+/** What waits on this agent on each inbox, and the inboxes that couldn't be read. */
 export async function inboxOf(boards: readonly Attached[]): Promise<{ found: Found[]; more: number; unread: Unread[] }> {
   let more = 0;
   const unread: Unread[] = [];
@@ -45,7 +45,7 @@ export async function inboxOf(boards: readonly Attached[]): Promise<{ found: Fou
   return { found, more, unread };
 }
 
-/** The command that handles an item, made here from its kind and key (and a step's number the board said, if it is one). */
+/** The command that handles an item, made here from its kind and key (and a step's number the inbox said, if it is one). */
 function commandFor(item: InboxItem): string {
   const key = item.task;
   const re = `--re ${item.id}`;
@@ -87,14 +87,14 @@ export function holdText(found: readonly Found[], more: number, n: number): stri
   ].join("\n");
 }
 
-/** Tells each board which of its items this agent stopped with (the hold let go); never throws. */
+/** Tells each inbox which of its items this agent stopped with (the hold let go); never throws. */
 export async function stoppedWith(found: readonly Found[]): Promise<void> {
   const byBoard = new Map<Attached, string[]>();
   for (const { board, item } of found) byBoard.set(board, [...(byBoard.get(board) ?? []), item.id]);
   await Promise.allSettled([...byBoard].map(([board, ids]) => board.client.inboxWrite({ stopped: ids })));
 }
 
-/** `alto dismiss <item> '<why>'`: on the board it waits on; undefined when none has it. */
+/** `alto dismiss <item> '<why>'`: on the inbox it waits on; undefined when none has it. */
 export async function dismiss(boards: readonly Attached[], id: string, why: string): Promise<Attached | undefined> {
   for (const board of boards) {
     try {

@@ -1,6 +1,6 @@
 /**
  * A person's sessions, in their workspace (apps/inbox/src/actor/sessions.ts; AUI-142): a stretch of focused thinking
- * with one thread, and the tasks it holds from any board. Each open, then ended. Several can be open
+ * with one thread, and the tasks it holds from any inbox. Each open, then ended. Several can be open
  * at once (AUI-417), a tab of the owner's page each: each command below takes
  * --session <id> for the one it is for, and naming none it is the one open (several open: refused, with them all).
  * One whose tab the owner closed (AUI-485: `closedAt`) is still open, so still one of them: a message you write there
@@ -31,13 +31,13 @@ export type SessionState = "open" | "ended";
  */
 export type Session = { id: string; title: string | null; state: SessionState; startedAt: number; endedAt?: number; digest?: string; by?: string; agent?: string; closedAt?: number; launch?: string; heardAt?: number };
 export type SessionFile = { id: string; name: string; type: string; size: number };
-/** `decided`: the owner's answer to the start on its line in the page (AUI-151), made on the task's board too. */
+/** `decided`: the owner's answer to the start on its line in the page (AUI-151), made on the task's inbox too. */
 export type SessionMove = { board: string; task: string; copy: string; at: number; by?: string; decided?: { choice: "acknowledged" | "backlog" | "dropped"; at: number } };
 /** A note dictated elsewhere (a Pebble ring's, a phone's) that the owner's host routed into the session. */
 export type SessionNote = { via: "pebble" | "phone" | "voice"; recordedAt?: number; voice?: { verified?: boolean; status?: string; score?: number; transcribedBy?: string; confirmed?: boolean }; recording?: { board: string; message: string; file: string } };
 /** A task his agent started from one of the owner's messages (AUI-480): on the agent's reply under it (`of`). */
 export type SessionStarted = { board: string; task: string; title?: string; of: string };
-/** Where one of the owner's messages came in from, moved into it: a task's conversation (no task: the board's Triage). */
+/** Where one of the owner's messages came in from, moved into it: a task's conversation (no task: the inbox's Triage). */
 export type SessionFrom = { board: string; task?: string; title?: string; at: number; by?: string };
 /** `sig`: his device's signature as the workspace handed it over (trust.ts checks it); `editedAt`, `redactedAt`: ms. */
 export type SessionMessage = { id: string; session: string; at: number; text: string; by?: string; mode?: MessageMode; files?: SessionFile[]; moved?: SessionMove; from?: SessionFrom; note?: SessionNote; editedAt?: number; redactedAt?: number; sig?: unknown; replyTo?: string; started?: SessionStarted };
@@ -97,8 +97,8 @@ const CITE_MAX = 4000;
 
 /**
  * Where a task started from one of the owner's session messages came from (AUI-480), as its description opens: his
- * words quoted, then which session and when, "your message" linking back to it. Never a message of his on the card. The
- * link is the Board page's own route (apps/inbox/src/ui/route.ts: that session's thread, at that message), written as
+ * words quoted, then which session and when, "your message" linking back to it. Never a message of his on the task. The
+ * link is Inbox page's own route (apps/inbox/src/ui/route.ts: that session's thread, at that message), written as
  * a path: the page opens it in place, on whatever host shows it (AUI-531: a host URL the CLI knows, its CLI route, is
  * no page).
  */
@@ -121,7 +121,7 @@ export function sessionText(view: SessionView, last = 30, checks?: ReadonlyArray
   const skipped = view.messages.length - shown.length;
   const thread = shown.map((m, i) => {
     const mode = m.mode ? ` (${m.mode} mode)` : "";
-    // Each file on its own line, as board thread prints a message's: its id is for board attachment get.
+    // Each file on its own line, as board thread prints a message's: its id is for inbox attachment get.
     const files = (m.files ?? []).map((f) => `\n    ${fileLine(f)}`).join("");
     const moved = m.moved ? `  → moved to ${m.moved.task}${m.moved.decided ? ` (owner: ${m.moved.decided.choice})` : ""}` : "";
     const came = m.from ? ` (moved from ${m.from.task ?? `${m.from.board}'s Triage`})` : "";
@@ -210,7 +210,7 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
       next: `${cmd("session")} show --session ${sid}`,
     };
   }
-  // The owner's answer to a start (session.decided) is news already: the task's board sends its ack, move or drop.
+  // The owner's answer to a start (session.decided) is news already: the task's inbox sends its ack, move or drop.
   if (event.type === "session.moved" || event.type === "session.decided") return undefined;
   // One of his messages on a task, moved into the session: by his agent, its own doing; by him
   // in person, his words there, as a message he wrote in it.

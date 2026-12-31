@@ -1,10 +1,10 @@
 /**
- * A board's routing rule: which new work it takes. The templates a new board can start from (`board attach` and `board
- * setup --routing-template <name>`), and each attached board's rule as `board
- * routing` shows it. The guide that tells an agent how to read the rules is the board's own (apps/inbox/src/prompts.ts).
+ * An inbox's routing rule: which new work it takes. The templates a new inbox can start from (`board attach` and `inbox
+ * setup --routing-template <name>`), and each attached board's rule as `inbox
+ * routing` shows it. The guide that tells an agent how to read the rules is the inbox's own (apps/inbox/src/prompts.ts).
  */
 
-/** Routing rule templates a new board can start from. The owner edits the text. */
+/** Routing rule templates a new inbox can start from. The owner edits the text. */
 export const ROUTING_TEMPLATES: Record<string, string> = {
   personal: "File here: everything of mine that no other inbox's rule takes. Private; nobody else reads it.",
   "assistant-ui": [

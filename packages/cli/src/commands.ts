@@ -51,14 +51,14 @@ export function groupHelp(group: HelpGroup): string {
 
 /**
  * `alto headers <name>`: what signs another program here in to a file's MCP server (its app token, and this agent under
- * the host's sign-in agent where it has one), as one JSON object. `board`: the Board module's mcp-headers (the
- * workspace, or `--board <PREFIX>`'s board).
+ * the host's sign-in agent where it has one), as one JSON object. `board`: the Inbox module's mcp-headers (the
+ * workspace, or `--board <PREFIX>`'s inbox).
  */
 async function headersCommand(argv: string[], io: Out): Promise<number> {
   const parsed = parseArgs(argv);
   const name = parsed._[0];
   if (!name) throw new Usage("Usage: alto headers <name> [--board <PREFIX>] (alto files lists the names; board: your inboxes).");
-  // Every word but the name, flags before it too (--board AUI board): the name is the first word no flag takes as its value.
+  // Every word but the name, flags before it too (--board AUI inbox): the name is the first word no flag takes as its value.
   const at = argv.findIndex((word, i) => word === name && !(i > 0 && argv[i - 1] === "--board"));
   if (APPS.has(name)) return board(["mcp-headers", ...argv.filter((_, i) => i !== at)], io);
   const file = fileNamed(name);
@@ -80,8 +80,8 @@ function listFiles(argv: string[], io: Out): number {
 }
 
 /**
- * `alto board agent inbox`: one answer for both, also where a board can't be read. `agent` is this CLI's own command (cli.ts
- * LOCAL), so its lines are made here; the board's tool of that name would answer with what people wrote.
+ * `alto board agent inbox`: one answer for both, also where an inbox can't be read. `agent` is this CLI's own command (cli.ts
+ * LOCAL), so its lines are made here; the inbox's tool of that name would answer with what people wrote.
  */
 function inboxCommand(rest: string[], io: Out): Promise<number> {
   return boardCommand(["agent", "inbox", ...rest], io);

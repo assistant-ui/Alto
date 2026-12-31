@@ -1,5 +1,5 @@
 /**
- * `alto setup --codex`: the board plugin in Codex, on and with its hooks trusted, in one command that needs no screen.
+ * `alto setup --codex`: the inbox plugin in Codex, on and with its hooks trusted, in one command that needs no screen.
  * Codex runs a plugin's hooks only once a person trusts them, and the only place to do that is `/hooks` in its TUI, so a
  * harness that drives Codex headless (`codex app-server`) never ran them. This does what `/hooks` does:
  *

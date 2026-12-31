@@ -1,23 +1,23 @@
 /**
- * A lane's rows through its agent's Alto session (AUI-1204), for the channel (channel.ts): instead of asking the board
- * for them with this machine's sign-in, it hears them from a session that has the board open, as the agent its owner
+ * A lane's rows through its agent's Alto session (AUI-1204), for the channel (channel.ts): instead of asking the inbox
+ * for them with this machine's sign-in, it hears them from a session that has the inbox open, as the agent its owner
  * named the session. Only where the rows come from changes: what they say, the check of the owner's signature against
  * the keys paired here (trust.ts), the marks, the order and the place kept in positions/ are the stream's, as before.
  *
  * `BOARD_SESSION_LANES` in the channel's environment turns it on, for that run alone: a JSON list of sessions, each
  * `{ url, headersCommand, compare? }`: its MCP URL and the command that prints its headers (`alto session headers …`).
- * What is attached here on a session's host goes through it, anything else is read as before. A row is a board's when
- * the session says it comes from that board's file (`alto/source`).
+ * What is attached here on a session's host goes through it, anything else is read as before. A row is an inbox's when
+ * the session says it comes from that inbox's file (`alto/source`).
  *
  * A session can lose a row without a word, and bring the ones after it: a row too large for it, one event type's stream
  * down, its name taken back, more than it keeps while nobody listened. So what it brings never moves the lane's place.
- * Only the board does: as each connection of the lane starts (about once a minute), it is asked what came since the
+ * Only the inbox does: as each connection of the lane starts (about once a minute), it is asked what came since the
  * place, as a copy that doesn't count as hearing, and the place moves to the last row it showed. A row the session
  * should have brought and didn't within GRACE_MS is handed over from there, said once (`say`), and the lane is read from
- * the board until the session brings rows again. Each row is handed over once, whichever way it came first; after a
+ * the inbox until the session brings rows again. Each row is handed over once, whichever way it came first; after a
  * restart those since the place come again.
  *
- * `compare`: the lane is read from the board as ever, and the session's rows are only compared with it, each difference
+ * `compare`: the lane is read from the inbox as ever, and the session's rows are only compared with it, each difference
  * counted (session-compare.ts).
  */
 import { execFile } from "node:child_process";
@@ -51,7 +51,7 @@ const FILE_EVENT = "file.event";
 const NOT_ROWS = new Set(["owner.words", "lane"]);
 /** Rows of different types come on streams of their own: held this long, they go on in the lane's order. */
 const SETTLE_MS = 250;
-/** How long the session has to bring a row the board already has. */
+/** How long the session has to bring a row the inbox already has. */
 const GRACE_MS = 5_000;
 /** How long a session has to answer as the lane first asks. */
 const READY_MS = 15_000;
@@ -65,9 +65,9 @@ class Feed {
   #rows: LaneRow[] = [];
   /** Handed over, past `#checked`. */
   readonly #handed = new Set<number>();
-  /** The last row the board itself showed: it and all before it are handed over. */
+  /** The last row the inbox itself showed: it and all before it are handed over. */
   #checked = -1;
-  /** The session didn't bring a row it should have: the lane is read from the board, until a row comes again. */
+  /** The session didn't bring a row it should have: the lane is read from the inbox, until a row comes again. */
   out = false;
   onRow: (() => void) | undefined;
   /** Compared only: each row goes here, and none is kept. */
@@ -84,7 +84,7 @@ class Feed {
   has(seq: number): boolean {
     return seq <= this.#checked || this.#handed.has(seq) || this.#rows.some((r) => r.seq === seq);
   }
-  /** Hands over what the session brought, and `shown` of the board's own, in the lane's order. */
+  /** Hands over what the session brought, and `shown` of the inbox's own, in the lane's order. */
   drain(handlers: LaneHandlers, shown: LaneRow[] = []) {
     const rows = [...this.#rows.splice(0), ...shown].sort((a, b) => a.seq - b.seq);
     for (const row of rows) {
@@ -214,7 +214,7 @@ export type SessionLaneOptions = {
 const prefixOf = (client: BoardClient) => (client instanceof TriageClient ? TRIAGE_LANE : Object.entries(boards()).find(([, e]) => e.url === client.entry.url)?.[0]);
 
 /**
- * What the board has for the agent after `from`, read as a copy, and how its lane starts there. A pause ends it, so it
+ * What the inbox has for the agent after `from`, read as a copy, and how its lane starts there. A pause ends it, so it
  * may be only the first of them: the next connection reads on from its last.
  */
 async function fromBoard(client: BoardClient, from: number | "now", open: boolean, signal: AbortSignal): Promise<{ start: LaneStart; rows: LaneRow[] }> {
@@ -272,7 +272,7 @@ export function sessionLaneFollower(lanes: Record<string, SessionLane>, o: Sessi
       started = true;
       handlers.onStart?.(start);
     };
-    /** From the board itself, counting as hearing; each row still once. */
+    /** From the inbox itself, counting as hearing; each row still once. */
     const direct = (at: number | "now", why: string) => {
       if (!off.has(prefix!)) {
         off.add(prefix!);
@@ -285,7 +285,7 @@ export function sessionLaneFollower(lanes: Record<string, SessionLane>, o: Sessi
     const { start, rows } = await fromBoard(client, from, open, signal);
     if (signal.aborted) return;
     onStart(start);
-    // Those from before the session was listening come from the board; the session is to bring the others.
+    // Those from before the session was listening come from the inbox; the session is to bring the others.
     const due = () => rows.some((row) => !feed.has(row.seq) && expected(row, since()));
     for (const until = Date.now() + GRACE_MS; due() && Date.now() < until && !signal.aborted; ) await new Promise((r) => setTimeout(r, 50));
     const missed = due();

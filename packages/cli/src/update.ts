@@ -1,8 +1,8 @@
 /**
- * Whether this CLI is current enough for a board. It says the CLI contract it speaks on every request
- * (x-board-cli-contract, protocol.ts CLI_CONTRACT); a board refuses one below its own with 426 update-required, which
+ * Whether this CLI is current enough for an inbox. It says the CLI contract it speaks on every request
+ * (x-board-cli-contract, protocol.ts CLI_CONTRACT); an inbox refuses one below its own with 426 update-required, which
  * prints one line with the command that updates this CLI, and `board stream` waits for the CLI on disk to speak the
- * board's contract, then starts again as it. Nothing else refuses a CLI. It updates itself from the Alto site (self-update.ts).
+ * inbox's contract, then starts again as it. Nothing else refuses a CLI. It updates itself from the Alto site (self-update.ts).
  */
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -81,17 +81,17 @@ export function reinstallCommand(cliDir = CLI_DIR): string {
   return basename(install.prefix) === "alto-cli" ? `rm -rf ${quoted(install.prefix)} && ${ALTO_INSTALL}` : "npm i -g --allow-remote=all 'https://alto-os.com/alto-cli.tgz'";
 }
 
-/** The board's 426 body, as a Refused carries it (apps/inbox/src/actor/client-gate.ts UpdateRequired). */
+/** The inbox's 426 body, as a Refused carries it (apps/inbox/src/actor/client-gate.ts UpdateRequired). */
 export type UpdateRequiredData = { board?: { build?: number; version?: string; contract?: number; cli?: number; cliVersion?: string }; client?: { contract?: number; build?: number } };
 
 /** A refusal (client.ts Refused) that says update required. */
 type Refusal = { code: string; data?: Record<string, unknown> };
 export const isUpdateRequired = (e: unknown): e is Refusal => e instanceof Error && (e as Partial<Refusal>).code === "update-required";
 
-/** The one line a refusal prints: what the board needs, what this CLI is, and the command that updates it. */
+/** The one line a refusal prints: what the inbox needs, what this CLI is, and the command that updates it. */
 export function updateLine(e: Refusal, cliDir = CLI_DIR): string {
   const board = ((e.data ?? {}) as UpdateRequiredData).board;
-  // The line ends in a command to run: of the board's words only what has a version's and a number's shape is in it.
+  // The line ends in a command to run: of the inbox's words only what has a version's and a number's shape is in it.
   const which = typeof board?.version === "string" && /^\d+\.\d+\.\d+[\w.+-]{0,30}$/.test(board.version) ? `Inbox ${board.version}` : "this inbox";
   const needs = Number.isSafeInteger(board?.contract) ? ` (contract ${board!.contract}; this one, ${CLI_VERSION}, speaks ${CLI_CONTRACT})` : "";
   return `alto: update required: ${which} needs a newer Alto CLI${needs}. Update it: ${updateCommand(cliDir)}`;

@@ -2,22 +2,22 @@
  * What the client keeps on this machine, under `~/.config/board` (`BOARD_CONFIG_DIR` moves it); the Alto CLI's under
  * `~/.config/alto` (`ALTO_CONFIG_DIR`, edition.ts; `~/.config/appos` before the Alto rename), which its first command
  * copies from `~/.config/board`:
- * - `boards.json`: the boards attached here, prefix → actor URL (its CLI URL, by its id: a rename or a move of its file
- *   doesn't change it; never its address, address.ts). The client's own list; no board stores another's address.
- * - `positions/`: how far each agent has read each board's events lane, a file each. The client owns its position.
- * - `opened.json`: which session's stream last started with what already waited on its agent on each board (stream.ts).
+ * - `boards.json`: the inboxes attached here, prefix → actor URL (its CLI URL, by its id: a rename or a move of its file
+ *   doesn't change it; never its address, address.ts). The client's own list; no inbox stores another's address.
+ * - `positions/`: how far each agent has read each inbox's events lane, a file each. The client owns its position.
+ * - `opened.json`: which session's stream last started with what already waited on its agent on each inbox (stream.ts).
  * - `sessions/<session>.json`: which agent a harness session is (a session agent is itself; a named agent keeps its id).
- * - `joined/<session>.json`, `plugins/<session>.json`: a session that joined the board, and one whose SessionStart ran
- *   the board plugin's hooks (join.ts, AUI-489: a session with the plugin is dormant until it joins).
+ * - `joined/<session>.json`, `plugins/<session>.json`: a session that joined the inbox, and one whose SessionStart ran
+ *   the inbox plugin's hooks (join.ts, AUI-489: a session with the plugin is dormant until it joins).
  * - `tokens.json`: cached app tokens (0600, auth.ts).
  * - `hosts.json`: the issuer each host named at its last sign-in (auth.ts).
- * - `update-check.json`, `update-news.json`, `update.lock`: when this CLI last checked its boards for a newer one, what
+ * - `update-check.json`, `update-news.json`, `update.lock`: when this CLI last checked its inboxes for a newer one, what
  *   the background update left to say, and the lock that keeps it to one at a time (self-update.ts).
  * - `devices.json`, `nonces/`, `delivered/`, `signed-files.json`: the devices paired here before AUI-738 (only whether
  *   the check is on: the keys are harness-launcher's), the signatures seen (a file each), what each agent was handed as it
  *   came, and the hashes signed messages gave their files (trust.ts, AUI-465).
  * - `coding-agent.json`: the coding agent last picked in `board agent`'s picker, its default next time (AUI-488).
- * - `cwd-sessions.json` (below), `inbox.json` (triage.ts), `named.json` (join.ts), `posted/` (trust.ts), `streams/`
+ * - `inbox.json` (triage.ts), `named.json` (join.ts), `posted/` (trust.ts), `streams/`
  *   (listening.ts) and `replay/` (replay.ts): each described where it is read.
  * The Alto CLI keeps its own beside these: `files.json`, `files/` and `setup.json` (its surface.ts, setup.ts).
  * A key missing from one of these files was removed, never just not yet written: a token or grant dropped at sign-out
@@ -55,10 +55,10 @@ export function writeJson(file: string, value: unknown, mode = 0o600): void {
 }
 
 export type BoardEntry = {
-  /** The actor's base URL; the board's routes are under `<url>/api/board/`. */
+  /** The actor's base URL; the inbox's routes are under `<url>/api/board/`. */
   url: string;
   name: string;
-  /** A local development board: the member id to act as. Only for loopback URLs. */
+  /** A local development inbox: the member id to act as. Only for loopback URLs. */
   dev?: string;
 };
 type BoardsFile = { boards: Record<string, BoardEntry> };
@@ -70,7 +70,7 @@ export const boards = (): Record<string, BoardEntry> => readJson<BoardsFile>(boa
 export const saveBoards = (all: Record<string, BoardEntry>) => writeJson(boardsFile(), { boards: all });
 
 /**
- * `positions/<board>:<agent>.json`: one small file per board and agent, so the streams of several sessions (each its own
+ * `positions/<board>:<agent>.json`: one small file per inbox and agent, so the streams of several sessions (each its own
  * process) never write back each other's older value, and a session long gone is pruned with its marks (join.ts).
  * A `positions.json` from before is split into them once.
  */
@@ -97,7 +97,7 @@ export function savePosition(prefix: string, agent: string, seq: number): void {
 
 /**
  * A prefix detached: where each agent read its lane to, and which sessions started with what waited there, are forgotten,
- * so a board attached later under the same prefix starts at its own head, never at the old board's seq.
+ * so an inbox attached later under the same prefix starts at its own head, never at the old board's seq.
  */
 export function forgetPositions(prefix: string): void {
   splitPositions();
@@ -108,7 +108,7 @@ export function forgetPositions(prefix: string): void {
   if (Object.keys(kept).length !== Object.keys(opened).length) writeJson(openedFile(), kept);
 }
 
-/** `opened.json`: per board and agent, the latest harness sessions whose stream started with what waited on it (stream.ts `open`). */
+/** `opened.json`: per inbox and agent, the latest harness sessions whose stream started with what waited on it (stream.ts `open`). */
 const openedFile = () => join(configDir(), "opened.json");
 const OPENED_KEPT = 20;
 export const openedIn = (prefix: string, agent: string, session: string): boolean => (readJson<Record<string, string[]>>(openedFile(), {})[`${prefix}:${agent}`] ?? []).includes(session);
@@ -121,7 +121,7 @@ export function saveOpenedIn(prefix: string, agent: string, session: string): vo
 
 type SessionIdentity = { agent: string; name: string; kind: "session" | "named"; harness: Harness; bosun?: true };
 /**
- * `icon`, `color`: the look its first registration picked (names.ts), the same on every board. `launch`: the `board
+ * `icon`, `color`: the look its first registration picked (names.ts), the same on every inbox. `launch`: the `inbox
  * agent` that started its harness (BOARD_LAUNCH), which says its goodbye once the harness exits. `leftAt`: it said
  * goodbye (`board leave`): its hooks and its stream are quiet until it registers again.
  */
@@ -174,20 +174,6 @@ function withLock<T>(file: string, fn: () => T): T {
   }
 }
 export const dropSessionState = (session: string) => rmSync(sessionFile(session), { force: true });
-
-/**
- * The newest harness session started in each working directory (its SessionStart): an MCP server the harness starts
- * there without the session in its environment (Codex) reads as that session's agent (#181).
- */
-const cwdSessionsFile = () => join(configDir(), "cwd-sessions.json");
-export const cwdSession = (cwd: string): string | undefined => readJson<Record<string, { session: string; at: number }>>(cwdSessionsFile(), {})[cwd]?.session;
-export function saveCwdSession(cwd: string, session: string | undefined, only?: string): void {
-  const all = readJson<Record<string, { session: string; at: number }>>(cwdSessionsFile(), {});
-  if (session) all[cwd] = { session, at: Date.now() };
-  else if (!only || all[cwd]?.session === only) delete all[cwd];
-  else return;
-  writeJson(cwdSessionsFile(), all);
-}
 
 const codingAgentFile = () => join(configDir(), "coding-agent.json");
 /** The coding agent last picked in `board agent`'s picker here (coding-agents.ts), as it was saved. */

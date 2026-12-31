@@ -1,15 +1,15 @@
 /**
- * Antigravity (Google's agent IDE and its CLI, `agy`) on the board (AUI-668). Checked against Antigravity CLI 1.5.24
+ * Antigravity (Google's agent IDE and its CLI, `agy`) on the inbox (AUI-668). Checked against Antigravity CLI 1.5.24
  * with a stand-in model (docs/antigravity-integration.md). Three pieces, as for Codex:
  *
- * - The board plugin for Antigravity (`antigravity-plugin/`, installed by `alto setup --antigravity` with `agy plugin
+ * - The inbox plugin for Antigravity (`antigravity-plugin/`, installed by `alto setup --antigravity` with `agy plugin
  *   install`): its hooks run `board hook <Event> --harness antigravity`, which this file turns into the plugin's own
- *   hooks (hooks.ts) and back. SessionStart registers a joined conversation and gives it the board's start;
- *   PreInvocation at a turn's first model call is UserPromptSubmit ("Card: KEY", a board attached later, a beat);
+ *   hooks (hooks.ts) and back. SessionStart registers a joined conversation and gives it the inbox's start;
+ *   PreInvocation at a turn's first model call is UserPromptSubmit ("Card: KEY", an inbox attached later, a beat);
  *   PostToolUse beats; Stop says idle and hands the conversation its news while no listener runs. Antigravity has no
- *   hook for a session's end, for sub-agents or for a permission prompt: none of those reach the board from the plugin.
+ *   hook for a session's end, for sub-agents or for a permission prompt: none of those reach the inbox from the plugin.
  * - `board antigravity listen` (antigravity-wake.ts): run by the agent itself as a background command, it follows the
- *   agent's board events and puts each into the conversation with Antigravity's `agentapi send-message`, which wakes it
+ *   agent's inbox events and puts each into the conversation with Antigravity's `agentapi send-message`, which wakes it
  *   when idle and reaches a running turn. Only a command the conversation runs can do that: agentapi needs the
  *   language server's address and token, which Antigravity gives a run_command and no other process (not its hooks).
  * - `board antigravity` (and `board agent --antigravity`): agy in this terminal, or `--headless`, told to start the
@@ -49,7 +49,7 @@ export function findAgy(env: NodeJS.ProcessEnv = process.env): string {
   return bin;
 }
 
-/** Antigravity's hook input (camelCase), as much of it as the board reads. */
+/** Antigravity's hook input (camelCase), as much of it as the inbox reads. */
 export type AgyHookInput = {
   conversationId?: string;
   cwd?: string;
@@ -62,10 +62,10 @@ export type AgyHookInput = {
 };
 
 /**
- * The board hook an Antigravity hook is, with its input: undefined for one the board doesn't use. PreInvocation is a
+ * The board hook an Antigravity hook is, with its input: undefined for one the inbox doesn't use. PreInvocation is a
  * new turn's only at its first model call (invocationNum 0; a wake by agentapi starts one too, with the same last
- * prompt, which binds nothing new). A Stop after the board held the turn open is a continuation: Antigravity 1.5.24
- * says so in executionNum (its continuationActive stayed false), and the board hands it nothing more.
+ * prompt, which binds nothing new). A Stop after the inbox held the turn open is a continuation: Antigravity 1.5.24
+ * says so in executionNum (its continuationActive stayed false), and the inbox hands it nothing more.
  */
 export function boardHookOf(event: string, raw: AgyHookInput, env: NodeJS.ProcessEnv = process.env): { event: string; input: HookInput } | undefined {
   // A conversation with no workspace (agy's terminal UI in a folder it doesn't trust yet) says no folder: the one
@@ -89,7 +89,7 @@ export function boardHookOf(event: string, raw: AgyHookInput, env: NodeJS.Proces
 const inject = (text: string) => JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] });
 
 /**
- * What Antigravity reads from the board's answer, as JSON (it reads every hook's stdout as JSON): a start or a late
+ * What Antigravity reads from the inbox's answer, as JSON (it reads every hook's stdout as JSON): a start or a late
  * registration's start as a system message; a Stop's block as `continue` with the news as its reason; else `{}`.
  */
 export function antigravityOutput(event: string, result: HookResult): string {
@@ -108,7 +108,7 @@ export function antigravityOutput(event: string, result: HookResult): string {
 export const LISTEN_COMMAND = `${cmd("antigravity")} listen`;
 
 /**
- * How an Antigravity conversation hears the board (the start's last part, in place of the board's line on how events
+ * How an Antigravity conversation hears the inbox (the start's last part, in place of the inbox's line on how events
  * arrive): the listener, once it runs (`listening`), else how to start it.
  */
 export function antigravityHearing(listening: boolean, head = "## Hearing the inbox (from the inbox CLI on this machine)"): string {
@@ -122,7 +122,7 @@ export function antigravityHearing(listening: boolean, head = "## Hearing the in
   ].join("\n");
 }
 
-/** The first prompt `board antigravity` gives agy: start the listener, then wait for the board. */
+/** The first prompt `board antigravity` gives agy: start the listener, then wait for the inbox. */
 export const LAUNCH_PROMPT = `You are in the inbox as your owner's agent. First, run \`${LISTEN_COMMAND}\` with your run_command tool as a daemon (IsDaemon: true): it puts the inbox's events into this conversation. Then act on each event it brings, as the inbox's guide says, and otherwise wait.`;
 
 /** How a headless agent writes a text into a command: in double quotes, a backtick or a $ would be refused. */
@@ -130,7 +130,7 @@ export const QUOTE_TEXT = String.raw`Put text in a command in single quotes, a '
 
 type Listed = { name?: string; enabled?: boolean; version?: string; path?: string; hooks?: unknown[]; mcpServers?: unknown[]; skills?: unknown[] };
 
-/** The board plugin as `agy plugin list --json` lists it, or nothing when it isn't installed. */
+/** The inbox plugin as `agy plugin list --json` lists it, or nothing when it isn't installed. */
 async function installedPlugin(bin: string, env: NodeJS.ProcessEnv, name = ANTIGRAVITY_PLUGIN): Promise<Listed | undefined> {
   const listed = await run(bin, ["plugin", "list", "--json"], env);
   if (listed.code !== 0) throw new AntigravityError(`agy plugin list failed: ${(listed.err || listed.out).trim()}`);
@@ -146,12 +146,12 @@ type AntigravityInstall = { bin: string; path?: string; version?: string };
 const HOOK_FILES = ["hooks.json", "run.sh"];
 
 /**
- * `alto setup --antigravity`: the board plugin in Antigravity, on. `agy plugin install <folder>` copies the plugin into
+ * `alto setup --antigravity`: the inbox plugin in Antigravity, on. `agy plugin install <folder>` copies the plugin into
  * `~/.gemini/config/plugins/board` (shared by the Antigravity app, IDE and CLI), so it runs again after an update.
  * Then, in this order: the installed copy's hooks are checked against `root`'s (Antigravity asks no one to trust a
  * hook), and only when they are the same does `agy plugin enable` turn it on, in case it was off. A plugin of that name
  * from elsewhere whose hooks differ is never turned on: it is turned off, and refused. `agy plugin list` must then list
- * it enabled. `plugin`: the plugin's name in `root`'s plugin.json (the board's, `board`; the Alto CLI's, `alto`).
+ * it enabled. `plugin`: the plugin's name in `root`'s plugin.json (the inbox's, `board`; the Alto CLI's, `alto`).
  */
 export async function installAntigravity(options: { env?: NodeJS.ProcessEnv; root?: string; plugin?: string } = {}): Promise<AntigravityInstall> {
   const name = options.plugin ?? ANTIGRAVITY_PLUGIN;

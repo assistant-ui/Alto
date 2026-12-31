@@ -7,7 +7,7 @@
  *     marketplace is this package's folder, so Claude Code loads the plugin in place from <package>/plugin: a package
  *     update reaches it at the next session start or /reload-plugins. The plugin is only shims that run `alto hook`
  *     and `alto stream`.
- *   - The shim: a `board` command beside `alto` that runs `alto board …`, so `board …` and the Board's texts keep
+ *   - The shim: a `board` command beside `alto` that runs `alto board …`, so `board …` and Inbox's texts keep
  *     working. Only when no `board` is on the PATH (the Board CLI installed, say): a taken name is never replaced.
  *   - The board plugin (board@agentbase), once `board` is this shim: its hooks
  *     run `board hook`, which would then be alto a second time in every session, so setup takes it out of Claude Code.
@@ -48,7 +48,7 @@ const NOT_COPIED = new Set(["streams", "update.lock", "update-check.json", "upda
 
 /**
  * The first alto command on a machine copies the Board CLI's config folder (`~/.config/board`) to its own: the
- * boards attached, the sign-in's app tokens, the sessions. The old
+ * inboxes attached, the sign-in's app tokens, the sessions. The old
  * folder stays as it was. Only for the default folder (ALTO_CONFIG_DIR unset), and only while alto has none of its
  * own yet; never again after. Undefined when nothing was copied, else the folder copied from. It stays while people
  * switch from the Board CLI installed with npm (README.md, Install): it has no end date.

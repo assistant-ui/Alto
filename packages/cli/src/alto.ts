@@ -1,6 +1,6 @@
 /**
  * `alto`: the Alto CLI's front door (README.md). The commands every app shares are the CLI's own; an app's
- * commands go by the app's command name: `alto board …` is the Board's tools over MCP through your workspace
+ * commands go by the app's command name: `alto board …` is Inbox's tools over MCP through your workspace
  * (mcp/board-app.ts), and what isn't a tool yet runs in its built-in module (cli.ts, the Board CLI's commands as they were),
  * which the `board` shim also runs; `alto <command> …` of a file attached here on MCP calls its tools
  * (surface.ts, mcp/app.ts).
@@ -27,8 +27,8 @@ import { shellWord } from "./shell.ts";
 import { DEV_COMMANDS, DEV_HELP, runDevTool } from "./dev-tool.ts";
 import { callDirect, callTool, followOverMcp, readLane } from "./mcp/lane.ts";
 
-// The boards' and the workspace's events lanes over their MCP servers (mcp/lane.ts), and the writes their tools send
-// (a secret taken out, a routing rule, the agent's own and the hooks' board calls, the read of what a
+// The inboxes' and the workspace's events lanes over their MCP servers (mcp/lane.ts), and the writes their tools send
+// (a secret taken out, a routing rule, the agent's own and the hooks' inbox calls, the read of what a
 // restarted stream missed), where they serve them; as before elsewhere.
 followLanesWith(followOverMcp);
 callToolsWith({ call: callTool, direct: callDirect, read: readLane });
@@ -120,10 +120,10 @@ export function takeRe(argv: string[]): { argv: string[]; re?: string } {
 }
 
 /** Run by a harness, or for as long as a session: no update starts beside them, and nothing is said (bin/alto.js QUIET has these and the quiet commands too). */
-const UNATTENDED = new Set(["hook", "stream", "monitor", "events", "mcp", "channel"]);
+const UNATTENDED = new Set(["hook", "stream", "monitor", "events", "channel"]);
 
 /**
- * What every command does beside its own work, the Board's too, here alone (self-update.ts): starts the CLI's update when
+ * What every command does beside its own work, Inbox's too, here alone (self-update.ts): starts the CLI's update when
  * a check is due, at most once an hour and never waited for, and says on stderr what the last one did.
  */
 function besideCommand(argv: readonly string[], io: Out): void {
@@ -156,7 +156,7 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
   // `alto inbox <command>` is `alto board <command>` by the app's new name. Alone, or with flags, it is what waits.
   if (argv[0] === "inbox" && argv[1] && !argv[1].startsWith("-")) argv = ["board", ...argv.slice(1)];
   const [command = "help", ...rest] = argv;
-  if (copied && command !== "hook" && command !== "stream" && command !== "monitor") io.err(`alto: copied the Inbox CLI's settings from ${copied} (it stays as it was).`);
+  if (copied && command !== "hook" && command !== "stream" && command !== "monitor") io.err(`alto: copied the old board CLI's settings from ${copied} (it stays as it was).`);
   // `alto <command> --help` prints that command's part of the help and runs nothing: agents probe with it. An attached
   // file's name (its tools) and alto board answer --help themselves. alto agent passes its arguments on to the coding
   // agent, so only its first one asks this. A -h after -- is an argument, not a question.
@@ -248,8 +248,8 @@ async function afterAttach(code: number, io: Out, command = "attach"): Promise<n
 const TAKEN = new Set([...OWN, ...APPS, ...DEV_COMMANDS.keys(), ...COMMANDS.keys(), "help", "version", "setup"]);
 
 /**
- * `alto attach <url>` for a file that isn't a board: its surface (GET <file>/agent), kept in files.json by its
- * command. A board, or a URL this can't tell is anything else: undefined, and the Board module attaches it as before.
+ * `alto attach <url>` for a file that isn't an inbox: its surface (GET <file>/agent), kept in files.json by its
+ * command. An inbox, or a URL this can't tell is anything else: undefined, and the Inbox module attaches it as before.
  */
 async function attachFile(argv: string[], io: Out): Promise<number | undefined> {
   const parsed = parseArgs(argv);
@@ -257,7 +257,7 @@ async function attachFile(argv: string[], io: Out): Promise<number | undefined> 
   if (!url || !/^https?:\/\//.test(url)) return undefined;
   const named = flag(parsed, "as");
   if (has(parsed, "as") && !named) throw new Usage("--as takes a name: alto attach <url> --as <name>.");
-  // Signed out of the file's host (on a personal host, for its app): the Board module's sign-in (alto login <url>), then
+  // Signed out of the file's host (on a personal host, for its app): the Inbox module's sign-in (alto login <url>), then
   // once more.
   const signedIn = async <T>(at: string, work: () => Promise<T>): Promise<T> => {
     try {
@@ -268,7 +268,7 @@ async function attachFile(argv: string[], io: Out): Promise<number | undefined> 
       return work();
     }
   };
-  // Not one this can look up (a dev board, a host from before the lookup): the Board module's attach says what it is.
+  // Not one this can look up (a dev inbox, a host from before the lookup): the Inbox module's attach says what it is.
   const found = await signedIn(url, () => lookupFile(url)).catch((error: unknown) => {
     if (error instanceof SignedOut) throw error;
     return undefined;

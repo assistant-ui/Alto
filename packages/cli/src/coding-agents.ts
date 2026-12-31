@@ -1,5 +1,5 @@
 /**
- * The coding agents `board agent` starts (AUI-488): Claude Code (the board plugin for that run, agent.ts), Codex (as
+ * The coding agents `board agent` starts (AUI-488): Claude Code (the inbox plugin for that run, agent.ts), Codex (as
  * `board codex` runs it, codex-wake.ts) or Antigravity's CLI (as `board antigravity` runs it, antigravity-wake.ts). In
  * a terminal it asks which, each marked installed or not, and offers to install a missing one instead of failing. Each
  * is found as its launch finds it: claude is BOARD_CLAUDE, else `claude` on the PATH; codex is BOARD_CODEX, else

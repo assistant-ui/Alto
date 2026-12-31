@@ -1,10 +1,10 @@
 import { cmd } from "./edition.ts";
 /**
  * A client of `codex app-server` over its WebSocket (JSON-RPC 2.0 without the "jsonrpc" field, one message per frame),
- * the protocol Codex's own TUI speaks to it with `--remote`. Board uses it for one thing: to put the board's events into
+ * the protocol Codex's own TUI speaks to it with `--remote`. Inbox uses it for one thing: to put the inbox's events into
  * a Codex thread as a new turn when the thread is idle, or into its running turn when it is working (`deliver`). The
  * same as agentdoc's Codex attachment (assistant-ui/agentdoc packages/agentdoc/src/codex-app-server.ts), cut to what
- * the board needs.
+ * the inbox needs.
  *
  * Checked against codex-cli 0.142.5 (Codex.app's): `initialize` then `initialized`; `thread/start` (headless);
  * `thread/started` notifications reach every connection, so a second client learns the TUI's thread; `thread/read`
@@ -87,7 +87,7 @@ export function connectAppServer(url: string, options: AppServerOptions = {}): P
         return;
       }
       if (message.method && message.id !== undefined) {
-        // Approvals go to the thread's subscribers (the connection that started or resumed it: the TUI, or board's own
+        // Approvals go to the thread's subscribers (the connection that started or resumed it: the TUI, or inbox's own
         // headless thread), not to whoever started the turn. Unanswered, the turn would wait.
         let result: unknown;
         try {

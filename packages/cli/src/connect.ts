@@ -1,8 +1,8 @@
 /**
  * `board connect` (AUI-487; Simon: "paste a prompt and convert their currently running thread into a board agent"): a
- * coding agent's session that is already running joins the board as it is, with no restart and no plugin. Its owner
- * pastes one line (connectPrompt); the command attaches the board, registers the session, prints its start and then
- * how this session keeps hearing the board, by harness (listening):
+ * coding agent's session that is already running joins the inbox as it is, with no restart and no plugin. Its owner
+ * pastes one line (connectPrompt); the command attaches the inbox, registers the session, prints its start and then
+ * how this session keeps hearing the inbox, by harness (listening):
  *
  * - Claude Code: its Monitor tool on `board stream --for 29m`. A monitor wakes an idle session and reaches a running
  *   turn at its next model call (measured in AUI-455). The tool caps a watch at 30 minutes, so the stream ends itself
@@ -10,10 +10,10 @@
  *   (pausedLine): re-arming is a concrete event, never a guess, and the position the stream keeps means nothing is lost.
  * - Codex and other agents: no background watch, so nothing wakes them while idle; they look at each turn's end.
  *
- * What a pasted prompt can't give stays with the plugin and its hooks (approvals relayed to the Board, an unattended
- * start), and the text says so in one line. Nothing here imports Node: the Board's Connect dialog shows connectPrompt.
+ * What a pasted prompt can't give stays with the plugin and its hooks (approvals relayed to Inbox, an unattended
+ * start), and the text says so in one line. Nothing here imports Node: Inbox's Connect dialog shows connectPrompt.
  *
- * With the board plugin in the session (AUI-489: it is on for every session and dormant until one joins, join.ts),
+ * With the inbox plugin in the session (AUI-489: it is on for every session and dormant until one joins, join.ts),
  * `board connect` is how a session joins, and the plugin brings its events: in Claude Code its monitor, which the
  * installed plugin starts with its `board:connect` skill (the skill runs `board connect --monitor`); in Codex its Stop
  * hook, as each turn ends. The plugin's hooks relay its approvals once it has joined.
@@ -28,12 +28,12 @@ export const STREAM_FOR = "29m";
 export const MONITOR_TIMEOUT_MS = 1_800_000;
 
 /**
- * The CLI's install line, which the Board's Connect dialog shows too: npm's @alto-os/cli starts the release the Alto
+ * The CLI's install line, which Inbox's Connect dialog shows too: npm's @alto-os/cli starts the release the Alto
  * site serves. npm refuses it (EEXIST) where alto was installed from the site's own URL, which is the same CLI.
  */
 export const ALTO_INSTALL = "npm i -g @alto-os/cli";
 
-/** The command that connects a session: to this board (its URL, always in quotes, as the Board's connect.ts has it), or to what is attached already. */
+/** The command that connects a session: to this inbox (its URL, always in quotes, as Inbox's connect.ts has it), or to what is attached already. */
 const connectCommand = (url?: string) => `${cmd("connect")}${url ? ` ${quoted(url)}` : ""}`;
 
 /**
@@ -51,11 +51,11 @@ export function durationMs(text: string): number | undefined {
   return n > 0 ? n : undefined;
 }
 
-/** The command a stream goes on with: the same one (its board, if it named one), which reads on from the position it kept. */
+/** The command a stream goes on with: the same one (its inbox, if it named one), which reads on from the position it kept. */
 const streamCommand = (forText: string, board?: string) => `${cmd("stream")}${board ? ` ${shellFlag("board", board)}` : ""} --for ${shellWord(forText)}`;
 
 /**
- * How a session hears the board already, so `board connect` starts nothing: the plugin's (its monitor, or the Codex
+ * How a session hears the inbox already, so `board connect` starts nothing: the plugin's (its monitor, or the Codex
  * plugin's Stop hook: `turn-end`), a host's, a stream running.
  */
 export type Hearing = "monitor" | "channel" | "app-server" | "host" | "stream" | "turn-end";
@@ -69,20 +69,20 @@ const ALREADY: Record<Hearing, string> = {
   "turn-end": `This session hears the inbox already: the inbox plugin's Stop hook hands you the inbox's news as each of your turns ends (nothing wakes you while idle). Don't run \`${cmd("stream")}\` or \`${cmd("events")} --save\` yourself.`,
 };
 
-/** The board plugin in the session, as its SessionStart hook noted it (join.ts PluginHere): its harness and when its monitor starts. */
+/** The inbox plugin in the session, as its SessionStart hook noted it (join.ts PluginHere): its harness and when its monitor starts. */
 type PluginSeen = { harness: string; monitor?: string };
 
 /** The skill that starts the plugin's monitor ("board:connect"), when its monitor waits for one. */
 export const skillOf = (monitor: string | undefined) => (monitor?.startsWith("on-skill-invoke:") ? monitor.slice("on-skill-invoke:".length) : undefined);
 
 /**
- * How this session hears the board (`board connect`'s one choice, by harness and what already brings the board in):
+ * How this session hears the inbox (`board connect`'s one choice, by harness and what already brings the inbox in):
  * `already`, a way that runs already, so nothing new is started and the session's wake stays as it was; else the wake
  * its start is asked with and kept under: Claude Code runs its own stream (`stream`), and an agent with no watch looks
  * at its turns' ends, its start listing its open tasks and outcomes as for the Codex plugin's Stop hook (`mcp`).
  * `streaming`: a stream of this session's runs on this machine (listening.ts streamAlive); `wake`: its state's.
  *
- * With the board plugin in the session (`plugin`, AUI-489), its monitor or Stop hook brings the events instead:
+ * With the inbox plugin in the session (`plugin`, AUI-489), its monitor or Stop hook brings the events instead:
  * - Claude Code, its monitor runs (`pluginStream`), starts with the session (the alto plugin's; BOARD_MONITOR=on,
  *   as `board agent` sets it), or this is its skill starting it (`fromSkill`, `board connect --monitor`):
  *   `already` "monitor".
@@ -106,7 +106,7 @@ export function hearingOf(o: { harness: string; env: Record<string, string | und
 }
 
 /**
- * How a session with the board plugin starts hearing it when the plugin's monitor waits for its skill (AUI-489): invoke
+ * How a session with the inbox plugin starts hearing it when the plugin's monitor waits for its skill (AUI-489): invoke
  * the skill. `board connect` says it, and so does a joined session's start (hooks.ts pluginHook) until the monitor runs.
  */
 export function joinListening(skill: string, head = "## Hearing the inbox (from the inbox CLI on this machine)"): string {
@@ -126,7 +126,7 @@ export function joinListening(skill: string, head = "## Hearing the inbox (from 
 export const joinReminder = (skill: string) =>
   `(The inbox CLI on this machine: this session is in the inbox, but the inbox plugin's monitor, which brings it the inbox's events, runs only once you invoke the skill \`${skill}\`. Invoke it now, before you answer.)`;
 
-/** What `board connect --monitor` (the plugin's skill) says when the session is on the board already: one line, not its start again. */
+/** What `board connect --monitor` (the plugin's skill) says when the session is on the inbox already: one line, not its start again. */
 export const SKILL_STARTED =
   `This session is in the inbox already, and this skill started the inbox plugin's monitor: nothing more to run. Its events come to you as they happen, each line a list of inbox events, starting with what already waits on you. Act on each one (its \`next\` is the command to run). Don't start \`${cmd("stream")}\` yourself.`;
 
@@ -135,7 +135,7 @@ const PLUGIN_ONLY = `Not through this: your permission prompts reaching Inbox, a
 const PLUGIN_ONLY_CODEX = `Not through this: being woken while idle, your permission prompts reaching Inbox, and a session that starts in the inbox by itself. \`${cmd("codex")}\` (Codex with the inbox's events in its thread) or the inbox plugin (\`alto setup --codex\`) gives those.`;
 
 /**
- * How this session keeps hearing the board, the CLI's own words (no board serves them): what `board connect` prints in
+ * How this session keeps hearing the inbox, the CLI's own words (no inbox serves them): what `board connect` prints in
  * place of the start's line on how events arrive. `already`: the session hears it another way, so nothing is started.
  */
 export function listening(harness: string, already?: Hearing, forText = STREAM_FOR, skill?: string): string {
@@ -182,13 +182,13 @@ export function pausedLine(options: { why: "time" | "stopped" | "failed"; forTex
   });
 }
 
-/** When `--for` is given in a session that hears the board another way: one line, and no stream (re-arming would loop). */
+/** When `--for` is given in a session that hears the inbox another way: one line, and no stream (re-arming would loop). */
 export const NOT_NEEDED = JSON.stringify({ kind: "not-needed", text: `This session hears the inbox another way (its host, the inbox channel or the inbox plugin's monitor brings the events): no ${cmd("stream")} is needed here. Don't start it again.` });
 
 /**
- * The session's start as `board connect` prints it: what the boards serve (`board skill`'s text), with its line on how
+ * The session's start as `board connect` prints it: what the inboxes serve (`board skill`'s text), with its line on how
  * events arrive (the part "wake") replaced by how this session hears them (`hearing`, listening's), then this CLI's own
- * rule about its owner's words, last as ever. No board answering: the CLI's own guide with the same two after it.
+ * rule about its owner's words, last as ever. No inbox answering: the CLI's own guide with the same two after it.
  */
 export function connectStart(served: (Served | undefined)[], hearing: string): string {
   const answered = served.filter((s): s is Served => !!s);
