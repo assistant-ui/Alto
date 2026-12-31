@@ -2,10 +2,10 @@ import { personNow } from "../../account/session";
 import { deviceStore } from "../../platform/storage/device-store";
 import type { AppSummary } from "./model";
 
-// One choice per account, showing app and kind. A reinstall, even with the same DID, needs consent again.
+// One choice per account, showing app, type and opened action. A reinstall, even with the same DID, needs consent again.
 const KEY = "alto:screen-choices";
 const choices = deviceStore<Record<string, string>>(KEY, (v) => v && typeof v === "object" ? v as Record<string, string> : {});
-export const choiceKey = (did: string, kind: string) => JSON.stringify([personNow(), did, kind]);
+export const choiceKey = (did: string, type: string, action: string) => JSON.stringify([personNow(), did, type, action]);
 export const installKey = (a: AppSummary) => JSON.stringify([a.bundleId, a.id, a.install ?? a.addedAt]);
 export const chosen = (key: string) => choices.read()[key];
 

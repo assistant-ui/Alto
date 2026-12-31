@@ -61,9 +61,9 @@ export interface AltoPluginOptions {
    */
   manifest?: boolean;
   /**
-   * Pages relative to the Vite root, with Standard Schemas that provide JSON Schema (e.g. Zod 4).
-   * The plugin builds each page and writes alto.screens. A kind lets Inbox match the screen. With an
-   * output and a kind, answers have that kind plus "-answer". The title defaults to the page's name.
+   * Pages relative to the Vite root. Give a registered type and an action (default view), or
+   * input and optional output as Standard Schemas with JSON Schema (e.g. Zod 4).
+   * The plugin builds each page and writes alto.screens. The title defaults to the page's name.
    */
   screens?: readonly ViteScreen[];
   /**

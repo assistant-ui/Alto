@@ -8,9 +8,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
-- Experimental. `alto({ screens })` in the Vite config builds each screen’s HTML page and bundles its input and
-  optional output as JSON Schema. A `kind` lets Inbox match the screen. Answers use that kind with `-answer` appended.
-  The answer’s optional `says` field supplies a sentence to quote with the app’s name.
+- Experimental. `alto({ screens })` in the Vite config builds pages for `candidate`, `calendar-invite` and `mail`.
+  A screen can `view` (the default), `edit` or, for types with an answer, `respond`. Use `alto.onData<"mail">` to
+  type the page’s input. For custom data, the plugin bundles input and optional output as JSON Schema.
+  `alto.embedData` asks for a type and action. Answers include the installed screen’s type, action and app.
+  The registry takes the ID from the entry and words the response. The host validates edits against the data schema.
 - Experimental. `alto.answer(data)` sends up to 64 KB of JSON to the page embedding the app after a click, tap or key.
   Each answer replaces the last.
 - Experimental. `alto.onData(fn)` gives the app the JSON the page embedding it supplies, now and each time it changes.

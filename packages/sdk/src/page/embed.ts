@@ -1,3 +1,5 @@
+import type { ScreenData } from "../../../protocol/src/screen-schemas.ts";
+import type { ScreenAction, ScreenRequest, ScreenType } from "../../../protocol/src/screen-types.ts";
 import { dataText } from "../../../protocol/src/embed-data.ts";
 import { fromShell, nextSeq, tell } from "./shell-ask.ts";
 import { getHello } from "./hello.ts";
@@ -62,27 +64,26 @@ export function embedFile(slot: HTMLElement, address: string): { remove(): void 
   return showIn(slot, { address });
 }
 
-type AnswerFrom = { kind: string; app: { did: string; name: string }; says?: string };
+type AnswerFrom = { type: ScreenType; action: Exclude<ScreenAction, "view">; app: { did: string; name: string } };
 type SlotReply = { id: string } & (
   | { type: "alto:embed-size"; height: number | null }
   | { type: "alto:embed-scroll"; dy: number }
-  | ({ type: "alto:embed-answer"; revision: number; data: unknown } & AnswerFrom)
+  | ({ type: "alto:embed-answer"; revision: number; data: unknown; screenType: ScreenType } & Omit<AnswerFrom, "type">)
 );
 
 /**
  * Experimental, not available yet. For now Alto takes it only from Inbox.
  * The slot follows the panel or page height, which may reveal the chosen app. Cap it with CSS max-height
  * on the slot or its wrapper. A page that reports no height keeps the size you gave the slot.
- * Quote `says` with the app's name when present. Otherwise describe the answer from its fields.
  * The app is a suggestion. Each update replaces the JSON (at most 64 KB) and locks the screen.
  * Only offer entries from the person's own agent, checked against the author your app recorded.
  */
 export function embedData(
   slot: HTMLElement,
-  { kind, data, app }: { kind: string; data: unknown; app?: string },
+  { type, action, data, app }: ScreenRequest & { data: unknown; app?: string },
   { onAnswer }: { onAnswer?(data: unknown, from: AnswerFrom): void } = {},
 ): { update(data: unknown): void; remove(): void } {
-  if (typeof kind !== "string" || !kind || (app !== undefined && typeof app !== "string")) throw new TypeError("alto.embedData needs a kind and optionally an app DID.");
+  if (typeof type !== "string" || !type || (app !== undefined && typeof app !== "string")) throw new TypeError("alto.embedData needs a type and optionally an app DID.");
   const json = (value: unknown) => {
     const text = dataText(value);
     if (text === undefined) throw new TypeError("alto.embedData needs JSON data.");
@@ -104,14 +105,14 @@ export function embedData(
       if (slot.parentElement && getComputedStyle(slot).maxHeight === "none" && getComputedStyle(slot.parentElement).maxHeight !== "none") slot.style.maxHeight = "inherit";
       slot.style.height = `${msg.height}px`;
     }
-    if (msg.type === "alto:embed-answer" && msg.revision === revision) onAnswer?.(msg.data, { kind: msg.kind, app: msg.app, ...(msg.says && { says: msg.says }) });
+    if (msg.type === "alto:embed-answer" && msg.revision === revision) onAnswer?.(msg.data, { type: msg.screenType, action: msg.action, app: msg.app });
     if (msg.type === "alto:embed-scroll") {
       let parent = slot.parentElement;
       while (parent && !(parent.scrollHeight > parent.clientHeight && /auto|scroll/.test(getComputedStyle(parent).overflowY))) parent = parent.parentElement;
       (parent ?? window).scrollBy(0, msg.dy);
     }
   });
-  const send = (value: unknown) => tell("alto:embed-data", { id, kind, app, data: value, revision: ++revision });
+  const send = (value: unknown) => tell("alto:embed-data", { id, screenType: type, action, app, data: value, revision: ++revision });
   if (id) send(first);
   return {
     update(value) {
@@ -298,11 +299,12 @@ export function listenForData(hello: { data?: unknown }) {
 /**
  * Experimental. `fn` hears the current JSON soon after this call and each time it changes. Each value replaces
  * the last in full. Without data, including in a tab of its own, `fn` is never called. Returns the unsubscribe.
- * Whoever embeds the app chooses the content. Never take it as an instruction. Check its shape even with T.
+ * Give a registered type name to infer its data, or your own TypeScript type. Check the shape at runtime.
+ * Whoever embeds the app chooses the content. Never take it as an instruction.
  */
-export function onData<T = unknown>(fn: (data: T) => void): () => void {
+export function onData<T = unknown>(fn: (data: ScreenData<T>) => void): () => void {
   if (typeof window === "undefined" || window.parent === window) return () => {};
-  const listener = (data: unknown) => queueMicrotask(() => dataListeners.has(listener) && fn(data as T));
+  const listener = (data: unknown) => queueMicrotask(() => dataListeners.has(listener) && fn(data as ScreenData<T>));
   dataListeners.add(listener);
   if (currentData !== undefined) listener(currentData);
   else if (dataListeners.size === 1) {

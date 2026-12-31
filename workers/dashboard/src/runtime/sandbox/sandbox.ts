@@ -652,8 +652,9 @@ export function launch(
     // Screens exchange data even when the viewer can otherwise only draw.
     if (import.meta.env.VITE_APP_SCREENS === "1" && embed?.screen) {
       if (type === "alto:data" || type === "alto:screen-press" || type === "alto:answer") {
+        if (type === "alto:answer" && (onlyShows || embed.screen.action === "view")) return;
         presses.hear(event);
-        const pressed = type === "alto:answer" && !embed.role && (TELLS_PRESS ? !!presses.now() : pressedIn(iframe) || presses.mayBePressed("screen-answer"));
+        const pressed = type === "alto:answer" && (TELLS_PRESS ? !!presses.now() : pressedIn(iframe) || presses.mayBePressed("screen-answer"));
         return embed.screen.message(data, post, pressed);
       }
     }

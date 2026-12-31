@@ -35,6 +35,7 @@
 // such a file to a host (workers/dashboard/src/files/move-to-host.ts moveToHost). Without it the file stays on the device.
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
 import { bootManifestInfo, findManifestAt, findWbnManifest, type BootManifestInfo, type ManifestJson } from "./boot-manifest.ts";
+import { actionsFor, screenType, type ScreenAction, type ScreenType } from "../../../protocol/src/screen-types.ts";
 import { parseRoles, type RoleName } from "../app-roles.ts";
 import { platformFields } from "./platform-key.ts";
 import { mcpListingError, mcpListingPath } from "./mcp-listing.ts";
@@ -96,7 +97,7 @@ export interface ManifestInfo extends BootManifestInfo {
   permissions?: FramePermission[];
   /** alto.embeddable: the pages of the app other apps may show inside theirs (alto.embed), by path. */
   embeddable?: string[];
-  /** Pages and their schemas. A kind lets the person choose this app for matching data. Independent of alto.embeddable. */
+  /** Pages for registered types and actions or custom schemas. Independent of alto.embeddable. */
   screens?: AppScreen[];
   /**
    * alto.startPage: true, a file-based app draws its own start page: opened without a file it runs, and lists its
@@ -230,18 +231,15 @@ function parseEmbeddable(v: unknown): string[] | undefined {
 declare const __ALTO_APP_SCREENS__: boolean;
 
 export const MAX_SCREENS = 16;
-type ScreenKind = { kind?: string; schema: string };
-export type AppScreen = { path: string; title: string; opens: ScreenKind; gives?: ScreenKind };
+type NamedScreen = { type: ScreenType; action: ScreenAction };
+export type AppScreen = { path: string; title: string } & (NamedScreen | { input: string; output?: string });
 
-export function validScreenKind(kind: unknown): kind is string {
-  return typeof kind === "string" && HOST.test(kind.split("/")[0]!) && /^[^/]+\/[a-z0-9-]{1,64}$/.test(kind);
-}
-
-function screenKind(value: unknown): ScreenKind | undefined {
-  const { kind, schema } = (value ?? {}) as Record<string, unknown>;
-  if (kind !== undefined && !validScreenKind(kind)) return;
-  const file = mcpListingPath(schema);
-  if (file) return kind === undefined ? { schema: file } : { kind, schema: file };
+/** Only entries from outside Alto accept legacy names. Manifests and configs use the registry spelling. */
+export function namedScreen(type: unknown, action: unknown = "view"): NamedScreen | undefined {
+  const name = screenType(type);
+  if (!name || name !== type) return;
+  const known = actionsFor(name).find(a => a === action);
+  if (known) return { type: name, action: known };
 }
 
 export function screenPathError(path: string): string | undefined {
@@ -254,19 +252,30 @@ export function screenPathError(path: string): string | undefined {
   }
 }
 
-function parseScreens(value: unknown): AppScreen[] | undefined {
-  if (!Array.isArray(value)) return;
-  const screens: AppScreen[] = [];
-  for (const v of value) {
-    const { path, title, opens, gives } = v ?? {};
-    if (typeof title !== "string" || !title.trim() || typeof path !== "string" || screenPathError(path)) continue;
-    const input = screenKind(opens);
-    const output = screenKind(gives);
-    if (!input || (gives !== undefined && !output)) continue;
-    screens.push({ path, title: title.trim().slice(0, 64), opens: input, ...(output && { gives: output }) });
-    if (screens.length === MAX_SCREENS) break;
+function readScreen(value: unknown): AppScreen | undefined {
+  const { path, title, type, action, input, output } = (value ?? {}) as Record<string, unknown>;
+  if (typeof title !== "string" || !title.trim() || typeof path !== "string" || screenPathError(path)) return;
+  const page = { path, title: title.trim().slice(0, 64) };
+  if (type !== undefined) {
+    const named = namedScreen(type, action);
+    if (named && input === undefined && output === undefined) return { ...page, ...named };
+    return;
   }
-  return screens.length ? screens : undefined;
+  const file = mcpListingPath(input);
+  const result = mcpListingPath(output);
+  if (!file || (output !== undefined && !result) || action !== undefined) return;
+  return { ...page, input: file, ...(result && { output: result }) };
+}
+
+export function screenConflict(entries: readonly unknown[]) {
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    const screen = readScreen(entry);
+    if (!screen || !("type" in screen)) continue;
+    const key = screen.type + "/" + screen.action;
+    if (seen.has(key)) return `Two screens declare ${key}. Only one screen per type and action is allowed.`;
+    seen.add(key);
+  }
 }
 
 /** Something a new file can start from: picked on the app's start page, a new file opens at `path`, where the app fills it in. */
@@ -518,8 +527,10 @@ export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
     const embeddable = parseEmbeddable(fields.embeddable);
     if (embeddable) out.embeddable = embeddable;
     if (typeof __ALTO_APP_SCREENS__ === "undefined" || __ALTO_APP_SCREENS__) {
-      const screens = parseScreens(fields.screens);
-      if (screens) out.screens = screens;
+      if (Array.isArray(fields.screens)) {
+        const screens = fields.screens.map(readScreen).filter(s => s !== undefined);
+        if (screens.length) out.screens = screens.slice(0, MAX_SCREENS);
+      }
     }
     if (fields.embeddableFiles === true) out.embeddableFiles = true;
     if (fields.movesIn === true) out.movesIn = true;
@@ -559,9 +570,11 @@ export function packedBundleError(reader: WbnReader): string | undefined {
   if (missing) return `${missing.field} names ${missing.main}, and the bundle has no ${missing.main}. Build it into the folder first, or correct "main" in the manifest.`;
   const screens = platformFields(found?.manifest)?.screens;
   if (Array.isArray(screens)) {
-    for (const screen of screens) for (const part of [screen?.opens, screen?.gives]) {
-      if (part?.schema === undefined) continue;
-      const path = mcpListingPath(part.schema);
+    const conflict = screenConflict(screens);
+    if (conflict) return conflict;
+    for (const screen of screens) for (const schema of [screen?.input, screen?.output]) {
+      if (schema === undefined) continue;
+      const path = mcpListingPath(schema);
       if (!path) return "alto.screens needs a path to a .json file in the bundle for each schema.";
       const text = read("/" + path);
       if (text === undefined) return `alto.screens names ${path}, and the bundle has no ${path}.`;

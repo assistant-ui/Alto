@@ -2,9 +2,9 @@
 
 Experimental, not available yet.
 
-A screen is a page of an app. Its path identifies it. Give each screen its own HTML file. Candidates starts at `/` with a list of people and their hiring steps. It opens a candidate at `/candidate.html` and a role at `/role.html`. Shortlist has its own start page and a read-only `/candidate.html` screen.
+A screen is a page of an app. Its path identifies it. Give each screen its own HTML file. Candidates starts at `/` with a list of people and their hiring steps. It opens a candidate at `/candidate.html` and a draft at `/mail.html`. Shortlist has its own start page and a `view` action on its `/candidate.html` screen.
 
-[Candidates](candidates/vite.config.ts) and [Shortlist](shortlist/vite.config.ts) declare their pages and Zod schemas in `alto({ screens })`. The plugin adds the pages to the build, links the manifest from `index.html` and packs the pages and schemas into one bundle.
+[Candidates](candidates/vite.config.ts) and [Shortlist](shortlist/vite.config.ts) declare their pages, types and actions in `alto({ screens })`. The plugin adds the pages to the build, links the manifest from `index.html` and packs the pages into one bundle.
 
 Build from the repository root with the workspace SDK.
 
@@ -18,8 +18,8 @@ Alto ignores `embedData` from Entries by default. To try it locally, add the DID
 
 Sign in and add each folder’s `dist/app.wbn`. Open Candidates and Shortlist once each to create their separate home files. Open Entries.
 
-1. Choose Candidates. The first record says Iris Bell even though the entry says “Wrong name”. Press once to unlock, then press **Interview**. Each candidate has a separate answer line. Use **Open with…** to try Shortlist.
-2. Press **Next entries**. The missing ID shows “Not found”. Choose Candidates for the role. Unlock it and press **Pause role**. The list shrinks to one line. The answer says “Paused: Engineer”.
+1. Choose Shortlist for the first candidate. It stays a viewer and shows Iris Bell even though the entry says “Wrong name”. Choose Candidates beside it. Press once to unlock, then press **Interview**.
+2. Press **Next entries**. The missing ID shows “Not found”. Choose Candidates to edit the note. Unlock it, change the text and press **Use draft**. The screen shrinks and Entries shows the edited draft. Nothing is sent.
 3. Press **Next entries** again. The other author’s entry stays text only.
 
 The author and agent IDs are fixtures. In an inbox, check the recorded author against the signed-in person’s own agent before calling `embedData` or `update`.
