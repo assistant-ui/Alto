@@ -13,12 +13,12 @@
  * `--until` (the workspace's), an agent's ending that names another board's task, and a
  * task the board filed into its person's session (the tool's `_meta["board/session"]`, as the module's session line).
  */
-import { BOOLEANS, parseArgs } from "../args.ts";
-import { boards } from "../config.ts";
+import { BOOLEANS, flag, parseArgs } from "../args.ts";
+import { boards, sessionState } from "../config.ts";
 import { BoardClient } from "../client.ts";
 import { main as boardModule, LOCAL } from "../cli.ts";
 import { withNamedDates } from "../dates.ts";
-import { identityOf } from "../identity.ts";
+import { envSession, identityOf } from "../identity.ts";
 import { personalTriage } from "../triage.ts";
 import { runSpan, spanToolNames, toolNamed, type McpFile, type Span, type SpanOptions } from "./app.ts";
 import { movedEndingRefusal } from "../moved-ending.ts";
@@ -110,6 +110,21 @@ const OPTIONS: SpanOptions = { caller: { name: "alto-cli", version: CLI_VERSION 
 /** The session's commands that are its workspace's tools; `session`, `session show`, `list` and `move` are the module's. */
 const SESSION_TOOLS = new Set(["start", "say", "rename", "doc", "attach", "detach", "wrap", "reopen", "end"]);
 
+/** The agent commands that are the inboxes' tools; the others are this machine's own agent, and `agent <words>` starts one. */
+const AGENT_TOOLS = new Set(["list", "assign"]);
+
+/**
+ * A run started by hand (`run start … --run <id>`) under an id no sub-agent of this session has goes unbeaten, as only
+ * their tool use beats one (the plugin's hooks): said, since only this machine knows them (AUI-125).
+ */
+function unbeaten(argv: readonly string[]): string | undefined {
+  const id = argv[0] === "run" && argv[1] === "start" ? flag(parseArgs([...argv]), "run") : undefined;
+  const session = envSession();
+  const state = session ? sessionState(session) : undefined;
+  if (!id || !state || id === session || state.seen?.includes(id) || state.runs?.[id]) return undefined;
+  return `Note: ${id} is no sub-agent of this session, so its tool activity won't beat this run: beat it yourself, or bind the sub-agent by its own id (--run <agent id>).`;
+}
+
 /**
  * Whether a command line is the module's whatever the Board's files serve: one of its own commands (LOCAL: hook,
  * stream, session, thread, reply, …; but `attachment get`, a tool now, without --temp), `add --message` (addFromSession), help.
@@ -120,6 +135,7 @@ function moduleOnly(argv: readonly string[]): boolean {
   if (first === "help") return true;
   if (!first || first.startsWith("-")) return false;
   if (first === "session" && second && SESSION_TOOLS.has(second)) return false;
+  if (first === "agent" && second && AGENT_TOOLS.has(second)) return false;
   if (LOCAL.has(first)) return !(first === "attachment" && second === "get") || argv.includes("--temp");
   return first === "add" && argv.some((a) => a === "--message" || a.startsWith("--message="));
 }
@@ -160,5 +176,8 @@ export async function boardCommand(argv: string[], io: Out): Promise<number> {
       }
     }
   }
-  return runSpan(COMMAND, span, given, io, OPTIONS);
+  const code = await runSpan(COMMAND, span, given, io, OPTIONS);
+  const note = code === 0 ? unbeaten(given) : undefined;
+  if (note) io.err(note);
+  return code;
 }

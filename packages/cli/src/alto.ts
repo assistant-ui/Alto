@@ -205,6 +205,7 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
     if (local) return await local.run(rest, io);
     if (DEV_COMMANDS.has(command)) return await runDevTool(argv, io);
     if (APPS.has(command)) return await boardCommand(rest, io);
+    if (command === "agent" && (rest[0] === "list" || rest[0] === "assign")) return await boardCommand(argv, io);
     if (command === "attach") {
       const attached = await attachFile(rest, io);
       if (attached !== undefined) return await afterAttach(attached, io);

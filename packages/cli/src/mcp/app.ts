@@ -12,7 +12,7 @@
  *   2. the root, for a tool only the root has;
  *   3. for a tool marked `alto/routeBy: "<arg>"`, the file whose name prefixes that argument's value (`AUI-12`: AUI);
  *   4. for one marked `alto/across`, every file: `merge` (their answers a blank line apart, --json one object, arrays
- *      joined), `lines` (one after another), `first` (the root, then each file, until one answers);
+ *      joined), `lines` (one after another, --json one list), `first` (the root, then each file, until one answers);
  *   5. the only file; with several, none: a usage error naming them.
  * A result's file, a link (`resource_link` on the answering file's origin) or a small one's bytes (`resource.blob`), is
  * written to a file here (this CLI's `--out` and `--force` say where, SAVE_FLAGS), never printed. Only by a command
@@ -262,8 +262,11 @@ function joined(how: "merge" | "lines", answers: { name: string; result?: Result
       }
     }
     text = JSON.stringify({ ...merged, ...(unread.length && { unread }) });
+  } else if (json) {
+    // Each file's own answer, as one list.
+    text = JSON.stringify(answers.map((a) => (a.result && !a.result.isError ? (objectOf(textOf(a.result)) ?? textOf(a.result)) : { board: a.name, error: why(a) })));
   } else {
-    const rows = answers.map((a) => (a.result && !a.result.isError ? textOf(a.result) : json ? JSON.stringify({ board: a.name, error: why(a) }) : `${a.name}: not read. ${why(a)}`));
+    const rows = answers.map((a) => (a.result && !a.result.isError ? textOf(a.result) : `${a.name}: not read. ${why(a)}`));
     text = how === "lines" ? rows.filter(Boolean).join("\n") : rows.join("\n\n");
   }
   return toolResult({ content: [{ type: "text", text }], ...(failed && { isError: true }), _meta: { ...(json && { "toolport/json": true }), ...(warnings.length && { "toolport/warnings": warnings }), ...(failed && { "toolport/error": "execution_failed" }) } });
