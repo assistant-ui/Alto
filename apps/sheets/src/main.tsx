@@ -33,6 +33,7 @@ import { useHere } from "alto-ui/here";
 import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { cx, Icon, IconButton, Item, Menu, Toasts, useNarrow, Waiting } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
+import { keepScroll } from "alto-ui/places";
 import {
   memo,
   useEffect,
@@ -419,6 +420,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const rectOf = (g: Range) => ({ left: lefts[g.c1]!, top: HEAD_H + g.r1 * ROW_H, width: lefts[g.c2 + 1]! - lefts[g.c1]!, height: (g.r2 - g.r1 + 1) * ROW_H });
   const first = clamp(Math.floor(view.top / ROW_H) - OVERSCAN, 0, MAX_ROWS - 1);
   const last = clamp(Math.ceil((view.top + view.height) / ROW_H) + OVERSCAN, 0, MAX_ROWS - 1);
+
+  useLayoutEffect(() => (state ? keepScroll(worker.id, scroller.current!) : undefined), [!state]);
 
   // The rows in view follow the scroll and the grid's size.
   useEffect(() => {

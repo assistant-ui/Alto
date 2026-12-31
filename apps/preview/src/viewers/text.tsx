@@ -5,8 +5,9 @@ import { errorText } from "alto-ui/error-text";
 import { IconButton, Segments } from "alto-ui/kit";
 import { Code } from "alto-ui/kit/code";
 import { CopyButton } from "alto-ui/kit/copy-button";
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { extensionOf } from "alto-ui/file-kinds";
+import { keepScroll } from "alto-ui/places";
 import { encodingOf, wordsOf } from "alto-ui/file-text";
 import { NotUtf8, Tools, type ViewerProps } from "../viewer";
 
@@ -45,10 +46,12 @@ export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
     );
     return () => void (here = false);
   }, [reader, size, markdown]);
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => (text === undefined ? undefined : keepScroll(reader.original.id, scroller.current!)), [reader, text === undefined]);
   const reading = !!Document && view === "read";
   return (
     <div className="text">
-      <div className="text-scroll" data-wrap={wrap || reading || undefined}>
+      <div ref={scroller} className="text-scroll" data-wrap={wrap || reading || undefined}>
         {text !== undefined && (Document && reading ? <Document text={text} /> : <Code bare code={text} language={size <= COLORED ? language : ""} title={name} />)}
         {size > MOST && <p className="quiet">This is its first 2 MB. Download it for the rest.</p>}
       </div>

@@ -8,6 +8,7 @@ import { alto } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
 import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { Icon, IconButton, Pop } from "alto-ui/kit";
+import { keepScroll } from "alto-ui/places";
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { EventBus, PDFFindController, PDFLinkService, PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
@@ -48,6 +49,7 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
 
   useEffect(() => {
     let here = true;
+    let stopKeeping: (() => void) | undefined;
     const container = scroller.current!;
     const bus = new EventBus();
     const links = new PDFLinkService({ eventBus: bus });
@@ -57,6 +59,7 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
     shown.current = { viewer, bus, links };
     bus.on("pagesinit", () => {
       viewer.currentScaleValue = "auto";
+      stopKeeping = keepScroll(reader.original.id, container);
       tell.current.onReady();
     });
     bus.on("pagechanging", (e: { pageNumber: number }) => setPage(e.pageNumber));
@@ -96,6 +99,7 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
     return () => {
       here = false;
       sizes.disconnect();
+      stopKeeping?.();
       viewer.cleanup();
       void task.destroy();
     };

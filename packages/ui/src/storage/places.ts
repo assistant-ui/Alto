@@ -125,18 +125,19 @@ export function keepPlaces({ key, page, scroller }: Where): Places {
 }
 
 /**
- * How far `box` is scrolled, for a page with one address: an update of its app or a reload draws it anew, and it goes
+ * How far `box` is scrolled, down and across, for a page with one address: an update of its app or a reload draws it anew, and it goes
  * there again. Called once what `box` holds is drawn; `key` names the file. What comes later (a picture, a preview)
  * may make it long enough only then: till that, or until the person moves it, it goes on. Kept for the tab. Answers how to stop.
  */
 export function keepScroll(key: string, box: Element = document.scrollingElement!): () => void {
   const name = `scroll:${key}`;
   const target = box === document.scrollingElement ? window : box;
-  let to = 0;
-  let at = 0;
+  /** From the left and the top, until it is there. */
+  let to: [number, number] | undefined;
+  let at = [0, 0];
   let soon: ReturnType<typeof setTimeout> | undefined;
   try {
-    to = Number(sessionStorage.getItem(name));
+    to = (JSON.parse(sessionStorage.getItem(name) ?? "null") as [number, number] | null) ?? undefined;
   } catch {
     // Storage blocked: it opens at its top.
   }
@@ -144,7 +145,7 @@ export function keepScroll(key: string, box: Element = document.scrollingElement
     clearTimeout(soon);
     soon = undefined;
     try {
-      sessionStorage.setItem(name, String(at));
+      sessionStorage.setItem(name, JSON.stringify(at));
     } catch {
       // As above.
     }
@@ -152,17 +153,18 @@ export function keepScroll(key: string, box: Element = document.scrollingElement
   const scrolled = () => {
     // On its way there, or in a frame that is hidden, which says 0.
     if (to || !box.clientHeight) return;
-    at = box.scrollTop;
+    at = [box.scrollLeft, box.scrollTop];
     soon ??= setTimeout(save, 100);
   };
   const go = () => {
     if (!to) return;
-    box.scrollTo({ top: to, behavior: "instant" });
-    if (box.scrollTop >= to - 1) arrived();
+    const [left, top] = to;
+    box.scrollTo({ left, top, behavior: "instant" });
+    if (box.scrollLeft >= left - 1 && box.scrollTop >= top - 1) arrived();
   };
   const grown = new ResizeObserver(go);
   const arrived = () => {
-    to = 0;
+    to = undefined;
     grown.disconnect();
   };
   const moves = ["wheel", "pointerdown", "keydown"];

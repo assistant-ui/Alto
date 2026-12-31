@@ -9,6 +9,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { extensionOf } from "alto-ui/file-kinds";
 import { encodingOf, wordsOf } from "alto-ui/file-text";
+import { keepScroll } from "alto-ui/places";
 import { decimalSignOf, decimalSignsOf } from "../../../shared/decimal-sign";
 import { formatRows } from "../../../shared/format-rows";
 import { separatorOf } from "../../../shared/separator";
@@ -127,6 +128,8 @@ export default function Table(props: ViewerProps) {
       sizes.disconnect();
     };
   }, []);
+
+  useLayoutEffect(() => (rows ? keepScroll(props.reader.original.id, scroller.current!) : undefined), [props.reader, !rows]);
 
   const columns = useMemo(() => {
     if (!rows) return [];
