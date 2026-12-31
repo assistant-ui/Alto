@@ -365,4 +365,5 @@ export async function answer({ chat, turn, messages, model, work, front, file, s
     if (work.made) void alto.drafts.logs(work.made.id).catch(() => {});
   });
   if (full) throw new CloudError("cut", "The answer ran out of room before it was done.");
+  if (!now.some((p) => (p.type === "text" ? p.text.trim() : p.error === undefined))) throw new CloudError("empty", "The model ended without an answer.");
 }
