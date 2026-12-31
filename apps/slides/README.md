@@ -11,7 +11,8 @@ or an image in the heading or subtitle keeps the slide left-aligned.
 - **The page** (`src/main.tsx`) marks a thumbnail "Too long" if its content is too wide or too tall. Edit shows the Markdown
   beside the slide the caret is in; Present, one slide filling the frame (arrows, Space, Page Up and Down, Home, End,
   Escape; a tap on the left third goes back), asking the browser to keep the screen on. Slides are alto-ui's Markdown,
-  sized to the slide's width (`cqw`), so a thumbnail and the full frame show the same slide. Thumbnail labels,
+  sized to the slide's width (`cqw`), so a thumbnail and the full frame show the same slide. HTML comments
+  (`<!-- … -->`) outside code are left out of drawn slides and titles and kept in the deck's text. Thumbnail labels,
   screen reader announcements in Present and the titles agents get from `read` use the first heading's text.
   They keep a link’s label even when the length limit falls inside its address or quoted title.
   They read `Caf&eacute;` as Café. In code spans, punctuation, character references and short examples

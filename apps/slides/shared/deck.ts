@@ -38,6 +38,8 @@ const ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?=[^ ])| |$)/;
 const RULE = /^ {0,3}([-*_])(?: *\1){2,} *$/;
 const CLOSE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const BREAK = /^---[ \t]*$/;
+/** A comment's end with nothing after it on its line: the arrow in `A --> B` isn't one. */
+const CLOSES = /-->[ \t]*$/my;
 
 /** `line` with its tabs as spaces: Markdown counts indentation in columns, including the space after a list marker. */
 const expandTabs = (line: string) =>
@@ -107,9 +109,18 @@ function read(deck: string): { slides: Slide[]; open: boolean } {
   let closes: boolean | undefined;
   let blank = true;
   let at = from;
+  /** Where the last HTML comment block ends: its lines, up to that one, are neither breaks nor fences. */
+  let note = -1;
+  /** The last `-->` found, kept so that a deck of openers isn't searched to its end for each. */
+  let end = 0;
   const all = deck.slice(from).split("\n");
   for (const [i, line] of all.entries()) {
     const next = Math.min(at + line.length + 1, deck.length);
+    if (at <= note) {
+      blank = false;
+      at = next;
+      continue;
+    }
     if (line.trim()) {
       const text = expandTabs(line);
       const start = text.search(/[^ ]/);
@@ -126,6 +137,14 @@ function read(deck: string): { slides: Slide[]; open: boolean } {
             items.push(indent);
           }
         }
+      }
+      // One that isn't closed so, or meets another's opening first, hides nothing from the slides after it.
+      if (!fence && /^ {0,3}<!--/.test(text.slice(items.at(-1) ?? 0))) {
+        const opened = at + line.indexOf("<!--");
+        if (end >= 0 && end < opened + 2) end = deck.indexOf("-->", opened + 2);
+        const other = deck.indexOf("<!--", opened + 4);
+        CLOSES.lastIndex = end;
+        note = end >= 0 && (other < 0 || other > end) && CLOSES.test(deck) ? end : -1;
       }
       fence = fenceAfter(fence, text, items.at(-1));
     }
@@ -203,9 +222,14 @@ export function titleOf(slide: string): string | undefined {
   const { reader, blocks } = blocksOf(slide);
   const heading = blocks.find((block): block is Tokens.Heading => block.type === "heading" && !!block.text);
   if (!heading) return undefined;
-  const title = headingWords(reader, heading.text);
+  // A comment isn't part of the title; one in a code span is.
+  const words = heading.text.replace(/\\.|(`+)[\s\S]*?\1|<!--(?:-?>|[\s\S]*?-->)/g, (match) => (match.startsWith("<!--") ? "" : match));
+  const title = headingWords(reader, words);
   return cut(title, 500) || undefined;
 }
+
+/** An HTML comment, including an unclosed one that runs to the end of a slide. */
+export const HTML_COMMENT = /<!--(?:-?>|[\s\S]*?(?:-->|$))/g;
 
 /**
  * A title slide: an h1, then at most two more lines of plain text (a subtitle, a name, a date), and nothing else. The
@@ -214,7 +238,9 @@ export function titleOf(slide: string): string | undefined {
 export function isTitle(slide: string): boolean {
   if (/^ {0,3}\[\^[^\s[\]]+\]:/m.test(slide)) return false;
   const { reader, blocks } = blocksOf(slide);
-  const [heading, ...body] = blocks.filter((block) => block.type !== "space" && block.type !== "def");
+  const [heading, ...body] = blocks.filter(
+    (block) => block.type !== "space" && block.type !== "def" && !(block.type === "html" && !block.raw.replace(HTML_COMMENT, "").trim()),
+  );
   if (heading?.type !== "heading" || heading.depth !== 1 || !heading.text) return false;
   const hasImage = (token: Token): boolean => token.type === "image" || ("tokens" in token && !!token.tokens?.some(hasImage));
   const hasInlineImage = (text: string) => text.includes("![") && (!isQuick(text) || reader.inlineTokens(text).some(hasImage));
