@@ -140,16 +140,20 @@ export function createPinsController(deps: PinsControllerDeps) {
     deps.redraw();
   }
 
+  const cantSend = (n: number | undefined, text: string) => {
+    if (!draft || draft.n !== n) return deps.say(text);
+    deps.say("");
+    draft = { ...draft, problem: text };
+    deps.redraw();
+  };
+
   async function send(comment: string) {
     const registry = deps.getRegistry();
     if (!pending || !comment.trim() || sending) return;
-    if (!registry?.feedback) {
-      if (draft) draft = { ...draft, problem: "This source takes no comments, so your words stay here." };
-      return deps.redraw();
-    }
+    if (!registry?.feedback) return cantSend(draft?.n, "This source takes no comments, so your words stay here.");
     const spot = pending;
     // The words stay when another source opens, and its scenes can have the same names.
-    if (spot.source !== deps.getSource()) return deps.say("This comment is about another source. Click its spot here first.");
+    if (spot.source !== deps.getSource()) return cantSend(draft?.n, "This comment is about another source. Click its spot here first.");
     const { frame: f, x, y } = spot;
     // A retry of the same words (its answer was lost) keeps the pin's id, so the source keeps it once.
     const id = spot.sent?.comment === comment.trim() ? spot.sent.id : newPinId();
@@ -157,6 +161,7 @@ export function createPinsController(deps: PinsControllerDeps) {
     sending = true;
     // The person may have started another comment meanwhile: only this one's box closes.
     const sentDraft = draft?.n;
+    if (draft) draft = { ...draft, problem: undefined };
     deps.say("Reading the spot…");
     try {
       // Read when the pin was placed; now only if its page hadn't loaded by then.
@@ -180,7 +185,7 @@ export function createPinsController(deps: PinsControllerDeps) {
       drawPins();
       deps.say(`Sent to ${registry.name}${report.crop ? ", with a crop" : ""}.`);
     } catch (e) {
-      deps.say(`Couldn't send: ${errorText(e)}`);
+      cantSend(sentDraft, `Couldn't send: ${errorText(e)}`);
     } finally {
       sending = false;
       deps.redraw();
@@ -193,7 +198,7 @@ export function createPinsController(deps: PinsControllerDeps) {
     isPanelOpen: () => panelOpen,
     hasDraft: () => !!draft,
     refresh: refreshPins,
-    /** Another source is open: these pins, and what is still being read of them, are not its. Comment and Pins end where it takes none; words already typed stay. */
+    /** A source has opened, or the same again: these pins, what is still being read of them and what was said of a comment are from before it. Comment and Pins end where it takes none; words already typed stay. */
     forget() {
       if (draft) draft = { ...draft, problem: undefined };
       pins = [];

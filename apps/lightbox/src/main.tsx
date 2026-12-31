@@ -156,10 +156,9 @@ async function load(src: Source) {
     return;
   }
   if (n !== loads) return;
-  const changed = current?.url !== holder.url;
   current = Object.assign(holder, { registry });
   title = registry.name;
-  if (changed) pinsController.forget();
+  pinsController.forget();
   void alto.setTitle(registry.name).catch(() => {});
   say(registry.scenes.length ? "" : "This source has no scenes.");
   draw(true);
