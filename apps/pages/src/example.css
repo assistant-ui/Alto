@@ -68,7 +68,8 @@
 .sheet.is-project {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(40px, 1fr) minmax(0, 720px) minmax(40px, 1fr);
+  --gutter: 40px;
+  grid-template-columns: minmax(var(--gutter), 1fr) minmax(0, var(--column)) minmax(var(--gutter), 1fr);
   align-content: start;
   box-sizing: border-box;
   max-width: none;
@@ -76,12 +77,6 @@
   padding: 0 0 40vh;
   border-top: 1px solid var(--line);
   background: var(--surface);
-}
-/* Wider than 720px only: under that the gutters are 16px, which this would outrank. */
-@media screen and (min-width: 721px) {
-  .page:is([data-width="wide"], [data-width="full"]) .sheet.is-project {
-    grid-template-columns: 40px minmax(0, 1fr) 40px;
-  }
 }
 .sheet.is-project > * {
   grid-column: 2;
@@ -144,16 +139,12 @@
 }
 @media (max-width: 720px) {
   .sheet.is-project {
-    grid-template-columns: 16px minmax(0, 1fr) 16px;
+    --gutter: 16px;
   }
 }
 /* On paper the gutters would narrow the column, and more lines would pass the height the shell printed. */
 @media print {
   .sheet.is-project {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 720px) minmax(0, 1fr);
-  }
-  /* A Wide or Full sheet is as wide as its column was on screen (styles.css): all of it is the column's. */
-  .page:is([data-width="wide"], [data-width="full"]) .sheet.is-project {
-    grid-template-columns: 0 minmax(0, 1fr) 0;
+    --gutter: 0px;
   }
 }

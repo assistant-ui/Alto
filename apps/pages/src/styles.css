@@ -40,7 +40,9 @@
 }
 /* Beside the column there is room for a block's grip. */
 .sheet {
-  max-width: 800px;
+  /* The words' column, for every page: a plain page's sheet is it and its 40px sides, a project page's the window. */
+  --column: 720px;
+  max-width: calc(var(--column) + 80px);
   margin: 0 auto;
   padding: 0 40px;
 }
@@ -949,13 +951,13 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
   --doc-line: 28px;
 }
 .page[data-width="narrow"] .sheet {
-  max-width: 640px;
+  --column: 560px;
 }
 .page[data-width="wide"] .sheet {
-  max-width: 1080px;
+  --column: 1000px;
 }
 .page[data-width="full"] .sheet {
-  max-width: none;
+  --column: 100%;
 }
 /* And how the page is set, for everyone on it (shared/doc.ts PageLook): its letters, the room between its lines and
    its blocks, the color it stands on, what is in the middle, and its headings' numbers. */
