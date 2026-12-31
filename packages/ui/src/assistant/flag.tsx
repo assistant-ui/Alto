@@ -15,11 +15,11 @@ const BAR = 48;
 
 /**
  * `els`: what stands changed, on the page as it is now. `over`: what else floats at the page's foot, as a selector: the pill
- * stays above it, as above the chat. `onAsk`: what to change instead, in the person's words. `onProblem`: why dictation is over.
+ * stays above it, as above the chat. `onAsk`: what to change instead, in the person's words; without it that isn't offered. `onProblem`: why dictation is over.
  * `mayRestart`: the app's word on what is only on its page, before it starts again for the microphone.
  * `onRestart`: the page starts again to have the microphone, and this is gone after it: the app keeps those words.
  */
-export function Flag({ els, over, onUndo, onAsk, onAccept, onProblem, mayRestart, onRestart }: { els: () => (Element | null | undefined)[]; over?: string; onUndo: () => void; onAsk: (words: string) => void; onAccept: () => void; onProblem: (why: string) => void; mayRestart: MayRestart; onRestart: (words: string) => void }) {
+export function Flag({ els, over, onUndo, onAsk, onAccept, onProblem, mayRestart, onRestart }: { els: () => (Element | null | undefined)[]; over?: string; onUndo: () => void; onAsk?: (words: string) => void; onAccept: () => void; onProblem: (why: string) => void; mayRestart: MayRestart; onRestart: (words: string) => void }) {
   const [asking, setAsking] = useState(false);
   const [at, setAt] = useState<{ x: number; top: number }>();
   /** Under the lowest of what is in sight, or at the window's foot where that goes on past it. */
@@ -29,7 +29,7 @@ export function Flag({ els, over, onUndo, onAsk, onAccept, onProblem, mayRestart
     if (!low) return setAt(undefined);
     const x = Math.round(low.left + low.width / 2);
     let foot = innerHeight;
-    for (const el of document.querySelectorAll([".chat", ".chat-bubble", over].filter(Boolean).join())) {
+    for (const el of document.querySelectorAll([".chat", ".chat-bubble", ".alto-eyes", over].filter(Boolean).join())) {
       const b = el.getBoundingClientRect();
       // Half its own width, and a little: what stands beside it isn't in its way.
       if (b.height && b.left < x + 170 && b.right > x - 170) foot = Math.min(foot, b.top);
@@ -50,17 +50,19 @@ export function Flag({ els, over, onUndo, onAsk, onAccept, onProblem, mayRestart
   });
   if (!at) return null;
   const style = { "--x": `${at.x}px`, top: at.top } as CSSProperties;
-  if (asking) return <AskField label="What should change?" busy={false} style={style} onAsk={(words) => (setAsking(false), onAsk(words))} onClose={() => setAsking(false)} onProblem={onProblem} mayRestart={mayRestart} onRestart={onRestart} />;
+  if (asking && onAsk) return <AskField label="What should change?" busy={false} style={style} onAsk={(words) => (setAsking(false), onAsk(words))} onClose={() => setAsking(false)} onProblem={onProblem} mayRestart={mayRestart} onRestart={onRestart} />;
   return (
     <div className="pill floats flag" role="group" aria-label="What the assistant changed" style={style}>
       <button type="button" className="tb" onMouseDown={keep} onClick={onUndo}>
         <Icon name={UndoIcon} />
         Undo
       </button>
-      <button type="button" className="tb" onMouseDown={keep} onClick={() => setAsking(true)}>
-        <Icon name={CursorRectangleSelection01Icon} />
-        Ask for change
-      </button>
+      {onAsk && (
+        <button type="button" className="tb" onMouseDown={keep} onClick={() => setAsking(true)}>
+          <Icon name={CursorRectangleSelection01Icon} />
+          Ask for change
+        </button>
+      )}
       <button type="button" className="tb is-accept" onMouseDown={keep} onClick={onAccept}>
         <Icon name={Tick02Icon} />
         Accept

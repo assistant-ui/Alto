@@ -74,11 +74,11 @@
 
 /* Ask Alto (alto-ui/ask-alto.css) steps aside for the panel at the page's right. How wide each side's is, is on the document (main.tsx). */
 @media (min-width: 721px) {
-  .page[data-panel] ~ :is(.chat, .chat-bubble) {
+  .page[data-panel] ~ :is(.chat, .chat-bubble, .alto-eyes) {
     --chat-aside: calc(var(--side-width) + 8px);
   }
   /* While a panel's edge is dragged, what makes room for it keeps up, with no easing between. */
-  :root:has(.panel-size:active) :is(.page, .app-btn, .chat, .chat-bubble) {
+  :root:has(.panel-size:active) :is(.page, .app-btn, .chat, .chat-bubble, .alto-eyes) {
     transition: none;
   }
 }
