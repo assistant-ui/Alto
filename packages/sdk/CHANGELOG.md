@@ -22,6 +22,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   companion page's data too, and an app that deleted its databases starts again, as in Chrome and Safari. Firefox's
   network log lists these pages with a 404, and they open all the same. This holds for every app, whatever version it
   is built with, and needs no new build.
+- In a private Safari window, an app opens however often it was closed. Before, an app that was closed for some seconds
+  opened again the first time, but the second time Alto, or the site that embeds it, said that this browser window isn't
+  keeping the app's files. This holds for every app, whatever version it is built with, and needs no new build.
 
 ## 0.0.17
 
