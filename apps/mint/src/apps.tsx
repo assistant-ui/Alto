@@ -7,6 +7,7 @@ import { copyText } from "alto-ui/clipboard";
 import { errorText } from "alto-ui/error-text";
 import { Badge, Confirm, Fold, Icon, IconButton, Item, Menu, Notice, Skeleton, SkeletonReveal } from "alto-ui/kit";
 import { isRetryable } from "alto-ui/retry";
+import { useMinute } from "alto-ui/use-minute";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppTile, huesOf } from "./app-tile";
 import { day, type App, type Ask, type Deployment, type Detail } from "./store";
@@ -19,6 +20,7 @@ const FEW = 5;
 
 /** `down`: Alto took the app down, so its builds don't open. `change`: what its button says; none for the live build and one with the same contents. */
 function Build({ d, state, again, down, change, onChange, say }: { d: Deployment; state?: "live" | "last"; again?: boolean; down?: boolean; change?: string; onChange: () => void; say: Say }) {
+  useMinute();
   const { open } = d.links;
   return (
     <li className="build" aria-label={`Build ${d.build}`}>

@@ -8,6 +8,7 @@ import { BACKGROUNDS, bgColors, bgGradient } from "alto-ui/kit/bg-colors";
 import { AltoLogo } from "alto-ui/kit/logos";
 import { useDark } from "alto-ui/kit/theme";
 import { useSharedDraft, type Kept } from "alto-ui/shared-draft";
+import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import type { State } from "../backend/src/host";
 import type { useMoves } from "./moves";
@@ -89,6 +90,7 @@ type Does = {
 };
 
 export function NoteCard({ note, by, flagged, canEdit, onChange, onPicture, onLook, onRemove, moves }: { note: Note } & Does) {
+  useMinute();
   const draft = useSharedDraft(note.text, onChange, { required: !note.picture });
   const give = (e: ClipboardEvent | DragEvent) => {
     if (!canEdit) return;

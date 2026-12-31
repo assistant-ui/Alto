@@ -20,6 +20,7 @@ import { escapes } from "alto-ui/keys";
 import { nameMatch } from "alto-ui/find";
 import { each } from "alto-ui/named";
 import { chooses, choosesAll, useMarquee } from "alto-ui/marquee";
+import { useMinute } from "alto-ui/use-minute";
 import { asQueued, isDevBuild, type InstalledApp } from "../records/model";
 import { getApp, onAppsChanged } from "../records/store";
 import { loadOwnFiles, ownFolders, startLists, type Own, type OwnFiles } from "../../files/app-scope";
@@ -122,6 +123,7 @@ const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
  * have their files' names in place of the files, which would each run.
  */
 export function StartPane({ id, active, side, drawn, onPick }: { id: string; active: boolean; side?: boolean; drawn?: boolean; onPick?: (file: string) => void }) {
+  useMinute();
   const appId = startAppId(id);
   const [app, setApp] = useState<InstalledApp | null | undefined>(undefined);
   const [own, setOwn] = useState<Own[] | undefined>(undefined);

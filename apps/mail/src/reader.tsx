@@ -5,6 +5,7 @@ import { shortDay } from "alto-ui/by-day";
 import { Boundary } from "alto-ui/boundary";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
+import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { callDirect } from "../../shared/direct";
 import type { InnerMessage, Kept, Late, MailBody, MailMessage, MailPart } from "../backend/src/index";
@@ -220,6 +221,7 @@ function useMessage(worker: LiveWorker, id: string | undefined) {
 }
 
 export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id: string; onOpen: (id: string) => void; onBack: () => void }) {
+  useMinute();
   const { message: shown, problem } = useMessage(worker, id);
   const m = shown?.message;
   const page = useRef<HTMLElement>(null);

@@ -13,6 +13,7 @@ import { openGoogleApp } from "../../shared/google/sign-in";
 import { gmail } from "../../shared/google/clients";
 import { callDirect, problemOf, type Problem } from "../../shared/direct";
 import { ago } from "alto-ui/ago";
+import { useMinute } from "alto-ui/use-minute";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -47,6 +48,7 @@ function Row({ m, open, onOpen }: { m: MailSummary; open: boolean; onOpen: (row:
 }
 
 function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: Status; onSettings: () => void }) {
+  useMinute();
   const [folders, setFolders] = useState<MailFolder[]>([]);
   const [query, setQuery] = useState("in:inbox");
   const [typed, setTyped] = useState("");

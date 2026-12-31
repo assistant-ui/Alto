@@ -19,6 +19,7 @@ import { errorText } from "alto-ui/error-text";
 import { Toasts } from "alto-ui/kit/toasts";
 import { useCanWrite, Waiting } from "alto-ui/live";
 import { useOnce } from "alto-ui/once";
+import { useMinute } from "alto-ui/use-minute";
 import { ChevronLeft, RotateCcw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -35,6 +36,7 @@ const NAME = manifest.name;
 document.title = NAME;
 
 function Runs({ client, runs, canEdit }: { client: Client; runs: Run[]; canEdit: boolean }) {
+  useMinute();
   return (
     <div className="mx-auto max-w-3xl">
       {canEdit && <NewRun client={client} />}

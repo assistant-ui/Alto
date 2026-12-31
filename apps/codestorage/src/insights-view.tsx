@@ -1,10 +1,9 @@
 import { cn, PANEL } from "alto-ui";
 import { type ReactNode } from "react";
 import { CommitsChart, ContributorsList, LanguageBar } from "./insights";
-import { ago } from "alto-ui/ago";
 import { Boundary } from "alto-ui/boundary";
 import { showMarks } from "alto-ui/hidden-marks";
-import { dayOf, fullDate, isTime } from "./ui";
+import { dayOf, fullDate, isTime, When } from "./ui";
 import { BranchPicker } from "./branch-picker";
 import { head } from "./committed";
 import { repo } from "./repository";
@@ -31,7 +30,7 @@ export async function insightsView(): Promise<ReactNode> {
     );
   const [act, langs] = await Promise.all([repo.activity(head), repo.languages(head)]);
   const { first, last } = act;
-  const tile = (label: string, value: string, note?: ReactNode) => (
+  const tile = (label: string, value: ReactNode, note?: ReactNode) => (
     <div className={cn(PANEL, "grid gap-0.5")}>
       <span className="text-meta font-medium text-muted-foreground">{label}</span>
       <span className="text-heading">{value}</span>
@@ -44,8 +43,8 @@ export async function insightsView(): Promise<ReactNode> {
       <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
         {tile("Commits", `${act.commits.toLocaleString("en")}${act.more ? "+" : ""}`, showMarks(`on ${branch}`))}
         {tile("Contributors", act.contributors.length.toLocaleString("en"), "by email")}
-        {tile("First commit", first ? dayOf(first.there) : "–", isTime(first?.time) ? ago(first.time) : "")}
-        {tile("Latest commit", isTime(last?.time) ? ago(last.time) : "–", last ? fullDate(last.there, "UTC") : "")}
+        {tile("First commit", first ? dayOf(first.there) : "–", isTime(first?.time) ? <When ms={first.time} /> : "")}
+        {tile("Latest commit", isTime(last?.time) ? <When ms={last.time} /> : "–", last ? fullDate(last.there, "UTC") : "")}
       </div>
       <Box head={<strong className="font-medium">Commits over time</strong>}>
         <div className={BOX_BODY}>

@@ -61,6 +61,7 @@
     "./too-long": "./src/text/too-long.ts",
     "./typed-number": "./src/text/typed-number.ts",
     "./unsaved": "./src/storage/unsaved.tsx",
+    "./use-minute": "./src/text/use-minute.ts",
     "./use-within": "./src/markdown/use-within.ts",
     "./use-foot": "./src/input/use-foot.ts",
     "./use-copy": "./src/input/use-copy.ts",

@@ -110,6 +110,7 @@ import { saveName } from "alto-ui/save-name";
 import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
 import { useTemplateAsked } from "alto-ui/templates";
+import { useMinute } from "alto-ui/use-minute";
 import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useSyncExternalStore } from "react";
 import { useStatewire, type Statewire } from "statewire";
 import { useFirstContent } from "../../shared/first-content";
@@ -3043,6 +3044,7 @@ export function TemplatePage({ template, onSettled }: { template: Template; onSe
  * covered: on a narrow window the line says "Offline copy", and its More shows the rest. `onAgain`: asks the file again.
  */
 export function KeptPage({ file, copy, onAgain, onSettled }: { file: string; copy: Copy<State>; onAgain: () => void; onSettled: () => void }) {
+  useMinute();
   const editor = useRef<Editor>(undefined);
   useEffect(onSettled, [onSettled]);
   const [whole, setWhole] = useState(false);

@@ -2,6 +2,7 @@ import { ArrowLeft01Icon, BotIcon, BubbleChatIcon, CheckmarkCircle02Icon, Delete
 import { ago } from "alto-ui/ago";
 import { IconButton, Item, Menu, Pop, useNarrow } from "alto-ui/kit";
 import { usePanels } from "alto-ui/kit/panels";
+import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useRef, useState } from "react";
 import { quoted, type Channel, type Message, type Thread } from "../shared/community";
 import { replies, TagList } from "./forum";
@@ -87,6 +88,7 @@ export const ThreadStart = ({ thread, tags }: { thread: Thread; tags: string[] }
 
 /** The main header: the open channel's name (an admin's menu) and its topic; its threads, pins, Members and Share across from them. */
 export function Bar({ channel, pins, pinned, threads, unreadThread, onThread, inThread, onMembers, nameOf, onPinned, isAdmin, viewOnly, onEdit, onAgent, onDelete, onShare }: { channel: Channel; pins: string[]; pinned: () => Promise<Message[]>; threads: Thread[]; unreadThread: (t: Thread) => boolean; onThread: (id: string) => void; inThread: boolean; onMembers: () => void; nameOf: (id: string) => string; onPinned: (id: string) => void; isAdmin: boolean; viewOnly: boolean; onEdit: () => void; onAgent?: () => void; onDelete: () => void; onShare: () => void }) {
+  useMinute();
   const { toggle, isOpen } = usePanels();
   const narrow = useNarrow();
   const name = (

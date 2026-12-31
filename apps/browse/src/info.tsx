@@ -6,6 +6,7 @@ import { folderPicture } from "alto-ui/folder";
 import { usePanels } from "alto-ui/kit/panels";
 import { type ReactNode } from "react";
 import { canMove, canShare, daysLeft, formatSize, isDraft, pathTo } from "alto-ui/files";
+import { useMinute } from "alto-ui/use-minute";
 import { appFiles, authorOf, roleOf, ROLES, sharingOf, sharingUnknown } from "./facets";
 import { appAwaited, appsOf, appUnlisted, awaited, backTo, changedAt, opensInTrash, countIn, countOf, dropWord, dropWordOf, entryOf, pinsIn, folderId, hostOf, isCounted, items, keepsLooks, seenAt, movesAppsHome, moveTargets, onHome, takesOffHome, peopleIn, placeName, placeOf, accountOn, saysTools, says, type Entry } from "./files";
 import { FilePreview } from "./file-preview";
@@ -105,6 +106,7 @@ type NotApp = Exclude<Entry, { kind: "app" }>;
 
 /** The same of an app: the panel Alto has beside Explore too (alto-ui/app-info). */
 function InfoOfApp({ entry }: { entry: Extract<Entry, { kind: "app" }> }) {
+  useMinute();
   const b = useBrowse();
   const { closeSheet } = usePanels();
   const index = b.index!;
@@ -217,6 +219,7 @@ const thingsOf = (index: FileIndex, entries: Entry[], onPress: (entry: Entry) =>
 
 /** Info about several things: how many, which, and what takes them all away. */
 function SeveralInfo({ entries }: { entries: Entry[] }) {
+  useMinute();
   const b = useBrowse();
   const drop = dropWordOf(b.index!, entries);
   return (

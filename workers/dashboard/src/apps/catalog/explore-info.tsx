@@ -16,6 +16,7 @@ import { formatSize } from "alto-ui/files";
 import { SkeletonReveal } from "alto-ui/kit";
 import { fromTable } from "alto-ui/from-table";
 import { typedDollars } from "alto-ui/typed-number";
+import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
 import type { App } from "../../../explore/app-details";
 import { picture } from "../../../explore/picture";
@@ -217,6 +218,7 @@ function AskDialog({ ask, onClose }: { ask: Asked; onClose: () => void }) {
 
 /** `add` and `adding`: as its button in the list. `onShow`: another app's info, here. */
 export function ExploreInfo({ shown: { did, app: listed }, add, adding, onShow }: { shown: Shown; add: (app: App) => void; adding: (app: App) => boolean; onShow: (to: Shown) => void }) {
+  useMinute();
   const signedIn = useAccount().status === "signed-in";
   const pictureOf = usePictureOf();
   const { row, setRow, read } = useRow(did);

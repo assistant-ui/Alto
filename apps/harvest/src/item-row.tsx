@@ -3,6 +3,7 @@ import { escapes } from "alto-ui/keys";
 import { tooLong } from "alto-ui/too-long";
 import { Button, cn, Input } from "alto-ui";
 import { ErrorLine } from "alto-ui/kit/error-line";
+import { useMinute } from "alto-ui/use-minute";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { Facts, Item, Mark, State, Step } from "../backend/src/model";
 import { LINK_CHARS, NOTE_CHARS, noteLength } from "../shared/limits";
@@ -177,6 +178,7 @@ export function ItemRow({
   onSend: (item: Item, to: State, note: string) => void;
   onCancelAsking: () => void;
 }) {
+  useMinute();
   // Its whole text only while it is open (opening reads it again), and only while it is the text the list has now (an
   // older read, from before a post replaced it, isn't: the post's time tells, even past the preview): otherwise the
   // row says what the list says.

@@ -7,6 +7,7 @@ import { type LucideIcon } from "lucide-react";
 import { memo, useState, type ReactNode } from "react";
 import { type Commit } from "../shared/history";
 import { Boundary } from "alto-ui/boundary";
+import { useMinute } from "alto-ui/use-minute";
 import { type Status } from "./state";
 
 function hash(text: string): number {
@@ -47,6 +48,7 @@ const zoneOf = (min: number) => {
 };
 /** A relative time with the exact one on hover: for a commit, by the clock where it was made (`there`, madeThere), with its zone. */
 export function When({ ms, there }: { ms?: number; there?: number }) {
+  useMinute();
   if (!isTime(ms)) return <span className="whitespace-nowrap">{UNKNOWN}</span>;
   return (
     <time dateTime={new Date(ms).toISOString()} title={there === undefined ? fullDate(ms) : `${fullDate(there, "UTC")} ${zoneOf((there - ms) / 60_000)}`} className="whitespace-nowrap">

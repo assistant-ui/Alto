@@ -3,6 +3,7 @@
 import { Clock01Icon, FlashIcon, SquareLock01Icon } from "@hugeicons/core-free-icons";
 import { Icon, Segments, TooLong } from "alto-ui/kit";
 import { ago } from "alto-ui/ago";
+import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useRef, useState } from "react";
 import { LIMITS, sameWords, type Channel, type PostWords, type Thread } from "../shared/community";
 import { FormDialog, TagPicker } from "./form";
@@ -29,6 +30,7 @@ export function ForumView({ channel, posts, open, read, marks, me, unread, nameO
   /** The person has the list in view, its newest post's first message `id`. */
   onSeen: (m: { id: string; n: number }) => void;
 }) {
+  useMinute();
   const [sort, setSort] = useState<Sort>("active");
   const [picked, setPicked] = useState<string[]>([]);
   const tags = picked.filter((t) => channel.tags.includes(t));

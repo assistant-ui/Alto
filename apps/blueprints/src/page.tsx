@@ -4,6 +4,7 @@
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { Button, cn } from "alto-ui";
 import { shortDay } from "alto-ui/by-day";
+import { useMinute } from "alto-ui/use-minute";
 import { ChevronLeft } from "lucide-react";
 import { createContext, use, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -76,11 +77,14 @@ function when(at: number): string {
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   return shortDay(at);
 }
-export const Time = ({ at }: { at: number }) => (
-  <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}>
-    {when(at)}
-  </time>
-);
+export const Time = ({ at }: { at: number }) => {
+  useMinute();
+  return (
+    <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}>
+      {when(at)}
+    </time>
+  );
+};
 
 let markSpace = 0;
 /** The shell's chrome over the header's start (alto.markSpace()), which the header keeps clear of. */

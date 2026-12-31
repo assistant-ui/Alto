@@ -6,6 +6,7 @@ import { ago } from "alto-ui/ago";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { formatSize } from "alto-ui/files";
+import { useMinute } from "alto-ui/use-minute";
 import { AppWindow, Bot, CircleStop, Clock, Cloud, Cpu, FileCode, FlaskConical, FolderGit2, Gamepad2, Gauge, Globe, Hammer, Laptop, LoaderCircle, MessageSquare, Play as PlayIcon, Server, SquareTerminal, Trash2 } from "lucide-react";
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { MODES, PLACES, type Place as RunsOn } from "../shared/craft";
@@ -57,6 +58,7 @@ const PLACE_ICONS: Record<RunsOn, typeof Bot> = { local: Laptop, cloud: Cloud };
 
 /** A run's facts in a row: its status, agent (a craft run: Craft Anything, its mode and where it runs), runner, time taken and age. */
 function Facts({ run }: { run: Run }) {
+  useMinute();
   // A running run's time is in its status.
   const end = run.finished;
   const fact = "inline-flex items-center gap-1 [&_svg]:size-3.5 [&_svg]:shrink-0";

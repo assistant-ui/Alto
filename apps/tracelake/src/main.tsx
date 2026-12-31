@@ -25,6 +25,7 @@ import { ago } from "alto-ui/ago";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { Waiting } from "alto-ui/live";
+import { useMinute } from "alto-ui/use-minute";
 import { newestFirst } from "../shared/read";
 import { agentName, count, projectOf, size, tokens } from "../shared/words";
 
@@ -106,6 +107,7 @@ const usePlace = (): Place => usePlaceAt(placeOf);
 
 
 function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
+  useMinute();
   const [shown, setShown] = useState(200);
   const [room, setMost, reloadRoom] = useRoom(worker);
   const sessions = newestFirst(state.sessions);
