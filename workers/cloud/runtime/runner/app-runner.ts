@@ -262,7 +262,7 @@ const GUEST_PAY_ROWS = 3;
 /** How long a draft's facet has for saying what it counted, or whether it is open, before it is ended. */
 const GUEST_ANSWER_MS = 5_000;
 const today = () => Math.floor(Date.now() / 86_400_000);
-/** What a draft's facet answers as it is attached: what it counted (nth, rows changed, messages, rows billed, ms its sockets' events ran, since when one runs that isn't in them), and what the one before left, whoever ended it (`overran`: the rows it was billed as it ended itself). */
+/** What a draft's facet answers as it is attached: what it counted (nth, rows changed, messages, rows billed, `busy` (GuestFacet), since when an event runs that isn't in it), and what the one before left, whoever ended it (`overran`: the rows it was billed as it ended itself). */
 type GuestAttached = { counts: [number, number, number, number, number?, number?]; overran?: number; ended?: { busy?: unknown; since?: unknown; nth?: unknown; rows?: unknown; writes?: unknown; heard?: unknown } };
 /** A guest's use of their draft is written down this often at most. */
 const GUEST_SEEN_MS = 10 * 60_000;
@@ -1502,8 +1502,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * The facet `nth` reports cumulative counts of rows changed, messages heard and rows billed by Cloudflare.
-   * `busy` counts elapsed ms for socket events plus the estimated ms for each KB of message data.
-   * The runner adds the per-message estimate separately with `guestMessagesMs`.
+   * `busy` is GuestFacet's; the runner adds the per-message estimate separately with `guestMessagesMs`.
    * Reports can arrive by several routes. Late reports and reports from earlier facets add nothing.
    * Returns whether `nth` is the facet being counted.
    */
