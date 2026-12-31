@@ -13,16 +13,17 @@ function unknownIn(schema: any, sent: unknown, at = ""): string[] {
 }
 
 const typeOf = (v: unknown) => (Array.isArray(v) ? "array" : typeof v);
-/** Why a call with `sent` isn't what its schema takes, for the model; undefined where it is. Besides unknown names, what is left out or of another type at its top. A null is left out, as some models send it. */
+/** Why a call with `sent` isn't what its schema takes, for the model; undefined where it is. Besides unknown names, what is left out, of another type or not among the choices at its top. A null is left out, as some models send it. */
 export function misfit(schema: any, sent: unknown): string | undefined {
   const given = (sent ?? {}) as Record<string, unknown>;
   const wrong = [
     ...unknownIn(schema, given),
-    ...Object.entries<{ type?: string | string[] }>(schema.properties ?? {}).flatMap(([name, { type }]) => {
+    ...Object.entries<{ type?: string | string[]; enum?: unknown[] }>(schema.properties ?? {}).flatMap(([name, { type, enum: choices }]) => {
       const one = given[name] ?? undefined;
       if (one === undefined) return schema.required?.includes(name) ? [`missing required argument "${name}"`] : [];
       const is = [typeOf(one), ...(Number.isInteger(one) ? ["integer"] : [])];
-      return type && ![type].flat().some((t) => is.includes(t)) ? [`"${name}" expected ${type}, got ${typeOf(one)}`] : [];
+      if (type && ![type].flat().some((t) => is.includes(t))) return [`"${name}" expected ${type}, got ${typeOf(one)}`];
+      return choices && !choices.includes(one) ? [`"${name}" must be one of ${choices.join(", ")}`] : [];
     }),
   ];
   return wrong.length ? [...wrong, "nothing was done"].join("; ") : undefined;
