@@ -92,8 +92,8 @@ function keptBack(e: unknown): MintError {
   return status === 503 ? new MintError(code, message, status, { cause }) : new MintError("refused", `Mint signed it, but it wouldn't run: ${message}`, 400);
 }
 
-/** Which of sections.ts SIGNED_LINES Mint signs `did`'s builds under: the Alto name, and the Board's the first one until the other apps are out under it. */
-const signedLine = (did: string) => SIGNED_LINES[did === "did:web:assistant-ui.com:apps:board" ? 0 : 1];
+/** What Mint's signatures sign before the build hash: the Alto name (sections.ts SIGNED_LINES). */
+const SIGNED_LINE = SIGNED_LINES[1];
 
 /** Infers PublicKey from stored raw bytes: 49-byte compressed SEC1 P-384, or 32-byte legacy Ed25519. */
 function storedPublicKey(raw: Uint8Array): PublicKey {
@@ -348,7 +348,7 @@ export class MintStore extends DurableObject<MintEnv> {
     else sql.exec(`INSERT INTO apps (slug, name, description, created, next_build, town, once) VALUES (?, ?, ?, ?, ?, ?, ?)`, slug, stamped.name, stamped.description ?? null, now, build + 1, town, once);
     let hash: string;
     try {
-      const signed = await signBundle(stamped.wbn, urls.did, [await this.#signer(slug)], signedLine(urls.did));
+      const signed = await signBundle(stamped.wbn, urls.did, [await this.#signer(slug)], SIGNED_LINE);
       hash = (await this.#keep(urls.did, signed, user)).bundleHash;
     } catch (e) {
       // A refused first deploy leaves no app behind, unless another deploy took a build number since.
@@ -750,7 +750,7 @@ export class MintStore extends DurableObject<MintEnv> {
   async #heldSign(user: string, did: string, wbn: Uint8Array): Promise<Signed> {
     const h = this.#held(user, did);
     const { key, raw } = await this.#heldKey(h);
-    const bundle = await signBundle(wbn, did, [webCryptoSigner(key, raw)], signedLine(did));
+    const bundle = await signBundle(wbn, did, [webCryptoSigner(key, raw)], SIGNED_LINE);
     // The checks Alto and the App Store run, against the DID document as it is now: only a build that would run goes back.
     let hash: string;
     try {
@@ -847,7 +847,7 @@ export class MintStore extends DurableObject<MintEnv> {
       const named = bootManifestInfo(app.manifest).did;
       if (named !== did) throw new MintError("no-did", `The bundle's manifest names ${named ?? "no app"} (alto.did), not ${did}: Mint signs as the app its manifest names.`);
       const { key, raw } = await this.#heldKey(h);
-      const [pair] = await signatures(app.buildHash, [webCryptoSigner(key, raw)], signedLine(did));
+      const [pair] = await signatures(app.buildHash, [webCryptoSigner(key, raw)], SIGNED_LINE);
       let layout: ReturnType<typeof resignedLayout>;
       try {
         layout = resignedLayout(headBytes, size, [pair!]);
@@ -971,7 +971,7 @@ export class MintStore extends DurableObject<MintEnv> {
     if (!kept) throw new MintError("gone", `The cloud no longer keeps build ${target.build}, so Mint can't go back to it.`, 410);
     const old = innerBundle(new Uint8Array(await kept.arrayBuffer()));
     const stamped = restamp(old, { did: urls.did, build, feed: urls.feed });
-    const signed = await signBundle(stamped.wbn, urls.did, [await this.#signer(target.app)], signedLine(urls.did));
+    const signed = await signBundle(stamped.wbn, urls.did, [await this.#signer(target.app)], SIGNED_LINE);
     const record = await this.#keep(urls.did, signed, user);
     const d: Deployment = { id: newDeploymentId(), app: target.app, build, version: target.version, hash: record.bundleHash, created: Date.now(), by: user, rollbackOf: target.rollbackOf ?? target.id };
     if (target.note) d.note = target.note;
