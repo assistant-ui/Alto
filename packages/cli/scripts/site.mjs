@@ -164,8 +164,8 @@ async function pack() {
 }
 
 /**
- * The live site's release of `file` (alto-cli.json, or appos-cli.json beside it), or undefined when there's none to read.
- * ALTO_CLI_LIVE, when set, is what the deploy runner knows of both ({ "alto-cli": …, "appos-cli": … }): it packs a new
+ * The live site's release of `file` (its .json there), or undefined when there's none to read.
+ * ALTO_CLI_LIVE, when set, is what the deploy runner knows of all three (alto-cli, appos-cli, alto-agent-host): it packs a new
  * release twice and compares, and for some seconds after a deploy the site still answers with the release before.
  */
 async function liveRelease(file) {
@@ -222,7 +222,8 @@ async function packHost(out) {
   if (JSON.parse(inside("package.json").toString()).version !== pin.version) throw new Error(`The file agent-host.json names isn't Alto Agent Host ${pin.version}.`);
   sameKeys(inside("install.sh"));
   writeFileSync(join(out, `${HOST}.sh`), inside("install.sh"));
-  const was = await liveHost();
+  const was = await liveRelease(HOST);
+  if (was === undefined && (live || process.env.ALTO_CLI_LIVE)) console.log(`::warning::Couldn't read which Alto Agent Host the site serves: not checked that agent-host.json's isn't older, or another file under the same version.`);
   // Never an older one than the site serves: a fresh server would get it.
   if (was?.name === HOST && typeof was.version === "string" && olderThan(pin.version, was.version)) throw new Error(`agent-host.json names Alto Agent Host ${pin.version}, older than the ${was.version} the site serves.`);
   // Nor another file under the same version: a server that has it keeps the files it has, and says all is well.
@@ -276,25 +277,6 @@ function sameKeys(installer) {
   const line = /^KEYS="([^"\n]*)"$/m.exec(installer.toString("utf8"))?.[1];
   const theirs = line?.split(" ").filter(Boolean).sort() ?? [];
   if (JSON.stringify(theirs) !== JSON.stringify([...RELEASE_KEYS].sort())) throw new Error(`Alto Agent Host's installer trusts other release keys than this CLI (its KEYS line, against src/release.ts RELEASE_KEYS): ${theirs.length ? theirs.join(" ") : "none found"}. Pin a release packed with the same keys (docs/release-keys.md).`);
-}
-
-/**
- * The live site's Alto Agent Host release, or undefined when it serves none: read from the site itself (the runner's
- * ALTO_CLI_LIVE knows the CLI's alone). A site that doesn't answer doesn't stop the deploy, which may be what mends it,
- * and the log says what wasn't checked.
- */
-async function liveHost() {
-  const live = process.env.ALTO_CLI_LIVE_URL;
-  if (!live) return undefined;
-  try {
-    const res = await fetch(new URL(`${HOST}.json`, live), { cache: "no-store", signal: AbortSignal.timeout(5000) });
-    if (res.ok) return await res.json();
-    if (res.status === 404) return undefined;
-    throw new Error(`it answered ${res.status}`);
-  } catch (error) {
-    console.log(`::warning::Couldn't read which Alto Agent Host the site serves (${error.message}): not checked that agent-host.json's isn't older, or another file under the same version.`);
-    return undefined;
-  }
 }
 
 const buildOf = (env) => {
