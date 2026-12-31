@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { isBuiltinId } from "./tab-ids";
 import { activeAppId } from "./navigation/addresses";
 import { stepNow } from "./navigation/history";
-import { appUrl } from "./navigation/location";
+import { appUrl, withParam } from "./navigation/location";
 import { isAwake } from "./tabs";
 import { asked } from "../../platform/telemetry/timing-watch";
 
@@ -106,16 +106,17 @@ export type OpenAt = { id: string; path?: string };
  * Opens a file: `navigate` to its tab runs once its app is ready, or SLOW_MS from now. A file that doesn't wait (its
  * frame is already awake, a built-in) goes at once. One open at a time: an earlier one still waiting is dropped.
  * With `path`, at that page of its app: a frame that starts for the open starts there (openingPath), and the address
- * names it for any other, which AppView sends there. The file in front already, as a link to the page one is on: its step
- * is replaced by itself, so Forward stays.
+ * names it for any other, which AppView sends there. The file in front already, on that page where the open names one, as a
+ * link to the page one is on: its step is replaced by itself, so Forward stays.
  */
 export function openAt({ id, path }: OpenAt, navigate: (to: string, how?: { replace: true; state: unknown }) => void) {
   asked(id);
   const go = () => {
-    if (path !== undefined) return navigate(appUrl(id, path));
-    if (activeAppId(window.location.pathname) !== id) return navigate(`/apps/${id}`);
     const { pathname, search, hash, state } = stepNow();
-    navigate(pathname + search + hash, { replace: true, state });
+    const to = path === undefined ? `/apps/${id}` : appUrl(id, path);
+    const shows = path === undefined ? activeAppId(pathname) === id : pathname + withParam(search, "side", undefined) + hash === to;
+    if (shows) navigate(pathname + search + hash, { replace: true, state });
+    else navigate(to);
   };
   for (const [other, o] of openings) if (other !== id && o.go) abandon(other);
   if (!waits(id)) {
