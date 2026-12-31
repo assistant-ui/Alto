@@ -121,6 +121,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
 
   const shown = list?.query === query ? list : undefined;
   const after = shown?.after;
+  const count = shown?.messages.length;
   return (
     <div className="flex h-dvh flex-col text-body">
       <header className="flex h-bar shrink-0 items-center gap-2 border-b bg-background px-gutter">
@@ -172,8 +173,9 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
             </p>
           ))}
           {shown?.messages.map((m) => <Row key={m.id} m={m} open={m.id === open} onOpen={(pressed) => ((row.current = pressed), setOpen(m.id))} />)}
-          {shown && !shown.messages.length && <p className="py-6 text-center text-muted-foreground">Nothing here.</p>}
-          {!shown && !problem && <p className="py-6 text-center text-muted-foreground">Loading…</p>}
+          <p role="status" className={count || (!shown && problem) ? "sr-only" : "py-6 text-center text-muted-foreground"}>
+            {shown ? (count ? `${count}${after ? " or more" : ""} ${count === 1 ? "message" : "messages"}` : "Nothing here.") : !problem && "Loading…"}
+          </p>
           {after && (
             <div className="p-3 text-center">
               <Button variant="ghost" size="sm" disabled={loading || moreLoading} onClick={() => showMore(query, after)}>
