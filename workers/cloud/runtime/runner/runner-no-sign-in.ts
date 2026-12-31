@@ -24,6 +24,8 @@ interface WebFile {
   deliverSessionEvents(): Promise<void>;
   /** The app's fetch(); Unreached for what never got to it. */
   fetch(request: () => Request): Promise<Response>;
+  /** The same for a webhook delivery, which an update waits for a moment. */
+  deliver(request: () => Request): Promise<Response>;
   webAnswer(res: Response, at: number, until?: number): Response;
   measure(): Promise<void>;
   streamIn(request: Request, limit: number): Promise<BodyStream | null | "over">;
@@ -91,7 +93,7 @@ export class RunnerNoSignIn {
     const started = Date.now();
     let res: Response;
     try {
-      res = await this.#file.fetch(() =>
+      res = await this.#file.deliver(() =>
         new Request(`https://actor.invalid/_webhook${new URL(request.url).search}`, { method: "POST", headers, body, redirect: "manual" }),
       );
     } catch (thrown) {
