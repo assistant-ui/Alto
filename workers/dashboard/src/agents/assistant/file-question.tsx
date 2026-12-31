@@ -27,15 +27,25 @@ function Names({ all, unnamed }: { all: string[]; unnamed?: true }) {
   ));
 }
 
-export function FileQuestionDialog({ question: { id, file, yes, always, viewer, shared, both, from, unnamed, sends, code } }: { question: FileQuestion }) {
+/** Somebody's words, under whose or what they are. */
+const Said = ({ by, children }: { by: string; children: ReactNode }) => (
+  <div className="not-first:mt-2">
+    <div className="text-ui text-muted-foreground">{by}</div>
+    {children}
+  </div>
+);
+
+export function FileQuestionDialog({ question: { id, file, yes, always, viewer, shared, both, from, unnamed, sends, loss, code } }: { question: FileQuestion }) {
   const armed = useArmed();
   const answer = (how?: Answer) => (!how || armed) && answerFileQuestion(id, how);
   const read = from.length > 0 && <Names all={from} unnamed={unnamed} />;
   const name = file && <QuotedName>{file.name}</QuotedName>;
-  const heading = !file ? <>Let Alto make an app from {read}?</> : sends ? <>Let Alto do this in {name}?</> : both ? <>Let Alto work in {name} and in {read} together?</> : yes ? <>Let Alto work in {name}?</> : <>Let Alto go on in {name}?</>;
+  const heading = !file ? <>Let Alto make an app from {read}?</> : sends || loss ? <>Let Alto do this in {name}?</> : both ? <>Let Alto work in {name} and in {read} together?</> : yes ? <>Let Alto work in {name}?</> : <>Let Alto go on in {name}?</>;
   // Each flag has its own sentence, so that none drops another's: four at most.
   const words: ReactNode[] = !file
     ? ["An app can send what is in it anywhere."]
+    : loss
+      ? ["It replaces or takes away something that is there."]
     : sends
       ? ["It can't be taken back, or goes beyond this file."]
       : [
@@ -53,7 +63,7 @@ export function FileQuestionDialog({ question: { id, file, yes, always, viewer, 
           code && "It can write code there, and code can send what is in it anywhere.",
           both && <>What others write in {name} can influence what Alto does in {read}.</>,
         ];
-  const two = !!file && !!both && !sends;
+  const two = !!file && !!both && !sends && !loss;
   return (
     <Dialog onClose={() => answer()} heading={heading} icon={file ? <AppIcon name={file.app} icon={file.icon} appKey={file.appKey} /> : <AltoFace size={20} />} description={file && <p>{file.app}. {file.publisher}</p>}>
       <p className={noticeLine}>
@@ -68,7 +78,20 @@ export function FileQuestionDialog({ question: { id, file, yes, always, viewer, 
         </span>
       </p>
       {sends && <blockquote className="m-0 mt-2 px-3 py-2 rounded-md bg-muted max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]" tabIndex={0}>{sends.tool}{"\n"}{sends.what}</blockquote>}
-      <div className={two || (always && !sends) ? dialogActionsMany : dialogActions}>
+      {loss && (
+        <blockquote className="m-0 mt-2 px-3 py-2 rounded-md bg-muted max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]" tabIndex={0}>
+          {/* Whose words each are: the file's may read like the app's, or like Alto's. */}
+          <Said by={`${file!.app} says`}>{loss.title}</Said>
+          {loss.lines?.map(({ was, now }, i) => (
+            <Fragment key={i}>
+              {was && <Said by="Goes"><del className="text-muted-foreground">{was}</del></Said>}
+              {now && <Said by="New"><ins className="no-underline">{now}</ins></Said>}
+            </Fragment>
+          ))}
+        </blockquote>
+      )}
+      {loss && <p className="mt-2 text-ui text-muted-foreground">{loss.more && "There is more than fits here. "}Allow for this message covers everything taken away in this file until this answer ends.</p>}
+      <div className={two || loss || (always && !sends) ? dialogActionsMany : dialogActions}>
         <button type="button" className="ghost" autoFocus onClick={() => answer()}>
           Not now
         </button>
@@ -78,6 +101,11 @@ export function FileQuestionDialog({ question: { id, file, yes, always, viewer, 
         {two && (
           <button type="button" className="ghost" disabled={!armed} onClick={() => answer("both")}>
             Work in both
+          </button>
+        )}
+        {loss && (
+          <button type="button" className="ghost" disabled={!armed} onClick={() => answer("always")}>
+            Allow for this message
           </button>
         )}
         {always && !sends && (

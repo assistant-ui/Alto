@@ -182,6 +182,12 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
   const next = at >= 0 ? (nextOf(rows, rows, p.id) ?? nextOf(waiting, waiting, p.id)) : undefined;
   const fresh = p.base === 0 && p.status === "pending" && p.kind !== "constraint";
   const conflict = front.conflict && !fresh;
+  const decides = isOwner() && p.status === "pending";
+  // A constraint's proposal conflicts only once that constraint is gone.
+  const conflictLine =
+    p.kind === "constraint"
+      ? `The constraint it changes is gone.${decides ? " Reject it." : ""}`
+      : `Written against version ${p.base}, and a newer version changed the same lines. ${decides ? "Send it back for a rewrite." : "It needs a rewrite first."}`;
   const { add, del } = tally(lines);
   const hunks = lines.filter((l) => l.kind === "hunk").length;
   const said = front.notes.filter((n) => n.kind === "comment" || n.kind === "reply" || (n.kind === "revised" && n.revision > 1));
@@ -243,7 +249,7 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
           </p>
         )}
         {!front.since && p.edit && front.seen > 0 && front.seen < p.revision && <p className="mt-1.5 text-sm">{`Revision ${p.revision}: only what it changed since it was sent back.`}</p>}
-        {conflict && <p className="mt-1.5 text-sm text-destructive">{`Written against version ${p.base}, and a newer version changed the same lines. ${isOwner() ? "Send it back for a rewrite." : "It needs a rewrite first."}`}</p>}
+        {conflict && <p className="mt-1.5 text-sm text-destructive">{conflictLine}</p>}
         {said.slice(-3).map((n, i) => (
           <p key={i} className="mt-1.5 text-muted-foreground">
             <span className="font-medium text-foreground">{n.who === "owner" && isOwner() ? "You" : n.by}</span>

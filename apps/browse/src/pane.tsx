@@ -5,7 +5,7 @@
 import { Menu as MenuRoot, MenuContent, MenuContextTrigger } from "@ui-sdk/react/menu";
 import { SkeletonReveal } from "alto-ui/kit";
 import { useMarquee } from "alto-ui/marquee";
-import { useRef, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { trashUnread, items, placeName } from "./files";
 import { useBrowse } from "./browse-context";
@@ -47,8 +47,61 @@ function optionFrom(from: HTMLElement, key: string): HTMLElement | undefined {
   return row.findLast((one) => one.offsetLeft <= middle) ?? row[0];
 }
 
+/**
+ * Where the selected thing with the keyboard goes from the list (deleted, moved, put back), the one nearest its place has
+ * it: of what is still selected, or else of all, which is selected then. The next one, or with none after it the last.
+ */
+function useKeptPlace() {
+  const b = useBrowse();
+  /** What had the keyboard last on this page, where that is a thing in the list. */
+  const on = useRef<HTMLElement>(null);
+  const list = JSON.stringify([b.place, b.query, b.view]);
+  /** The things drawn, and the order of all in the list: as they are drawn, between those on the pages before and after. */
+  const draw = () => {
+    const all = new Map([...document.querySelectorAll<HTMLElement>(".pane [role=option]")].map((one) => [one.dataset.id!, one]));
+    const listed = b.entries.map((e) => e.id);
+    const from = listed.findIndex((id) => all.has(id));
+    const rest = (ids: string[]) => ids.filter((id) => !all.has(id));
+    return { list, all, order: [...rest(listed.slice(0, from)), ...all.keys(), ...rest(listed.slice(from))] };
+  };
+  /** The list it was last in. */
+  const drawn = useRef<ReturnType<typeof draw>>(undefined);
+  useLayoutEffect(() => {
+    const [was, thing] = [drawn.current, on.current];
+    if (!thing) return;
+    const now = (drawn.current = draw());
+    if (thing.isConnected) return;
+    on.current = null;
+    const id = thing.dataset.id!;
+    if (thing.ariaSelected !== "true" || now.order.includes(id) || was?.list !== list || document.activeElement !== document.body) return;
+    const left = b.entries.some((e) => b.markedIds.has(e.id));
+    const at = was.order.indexOf(id);
+    const can = (id: string) => now.all.has(id) && (!left || b.markedIds.has(id));
+    const next = was.order.slice(at).find(can) ?? was.order.slice(0, at).findLast(can);
+    if (next === undefined) return;
+    on.current = now.all.get(next)!;
+    // While Alto asks, over the page, the keyboard isn't the page's to give.
+    if (document.hasFocus()) on.current.focus();
+    if (!left) b.select(next);
+  });
+  const latest = useRef(draw);
+  latest.current = draw;
+  useEffect(() => {
+    const focused = ({ target }: Event) => {
+      if (target instanceof Element) {
+        on.current = target.closest<HTMLElement>(".pane [role=option]");
+        if (on.current) drawn.current = latest.current();
+        // The page has the keyboard back, which Alto's question took from it.
+      } else if (document.activeElement === document.body && on.current?.ariaSelected === "true") on.current.focus({ preventScroll: true });
+    };
+    addEventListener("focus", focused, true);
+    return () => removeEventListener("focus", focused, true);
+  }, []);
+}
+
 export function Pane() {
   const b = useBrowse();
+  useKeptPlace();
   // With nothing to show yet but the locations, a host not heard from isn't empty.
   const waiting = !b.index || (!b.entries.some((e) => e.kind !== "location") && b.short === "waiting");
   useDoublePress();

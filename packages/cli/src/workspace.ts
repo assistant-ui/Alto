@@ -29,7 +29,7 @@ export type WorkspaceInfo = { kind: string; protocol: string; boards: LinkedBoar
 /** Its owner's own settings (apps/board/src/actor/workspace.ts WorkspaceMe). */
 export type WorkspaceMe = { github?: string | null; agentName?: string };
 
-/** The workspace over HTTP: its own routes under `/api/workspace/` (its Triage's, under `/api/inbox/`, are TriageClient's). */
+/** The workspace over HTTP: its own routes under `/api/workspace/` (its Triage's, under `/api/triage/`, are TriageClient's). */
 export class WorkspaceClient extends BoardClient {
   protected override readonly area: string = "workspace";
   protected override readonly mcpArea: string = "workspace";

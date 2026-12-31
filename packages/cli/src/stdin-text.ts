@@ -4,7 +4,7 @@
  * quoting. One trailing line break is dropped (a file's, an `echo`'s). Empty stdin is refused before anything is sent:
  * a pipe that carried nothing (the command before it failed) never writes an empty note or a "-".
  *
- * Only an argument that is `-` alone, before any `--`; at most one. A file flag's `-` (`--set-file -`, `--text-file -`,
+ * Only an argument that is `-` alone, before any `--`; at most one. A file flag's `-` (`--text-file -`,
  * `--file -`, the Alto CLI's `--<any text>-file -`) is left to its command, which reads stdin itself.
  */
 import { cmd } from "./edition.ts";

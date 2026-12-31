@@ -319,13 +319,13 @@ import { ownUndo } from 'alto-ui/own-undo';
     if (places) window.getSelection()?.setBaseAndExtent(words, places[0]!, words, places[1]!);
     undo.current?.heard();
   };
-  /* Another kind of block is another element: what is written into the old one goes on in the new one, with the caret where it was. */
+  /* Another kind of block is another element, but not under a word being composed, which would break. What is written into the old one goes on in the new one, with the caret where it was. */
   const held = useRef<[number, number] | null>(null);
   const tag = useRef(as);
+  const now = composing.current ? tag.current : as;
   useLayoutEffect(() => {
-    const at = tag.current === as ? null : held.current;
-    if (tag.current !== as) composing.current = false;
-    tag.current = as;
+    const at = tag.current === now ? null : held.current;
+    tag.current = now;
     held.current = null;
     const was = shown.current;
     show();
@@ -334,9 +334,10 @@ import { ownUndo } from 'alto-ui/own-undo';
     el.focus({ preventScroll: true });
     const words = el.firstChild ?? el;
     window.getSelection()?.setBaseAndExtent(words, carried(was, value, at[0]), words, carried(was, value, at[1]));
-  }, [value, as, again]);
+  }, [value, now, again]);
 `,
     ],
+    ["return createElement(as, {", "return createElement(now, {"],
     ["onInput: (event: { currentTarget: HTMLElement }) => {", "onInput: (event: { currentTarget: HTMLElement; nativeEvent: InputEvent }) => {"],
     ["const text = el.textContent ?? '';", "const text = wordsIn(el);"],
     [
@@ -353,7 +354,7 @@ import { ownUndo } from 'alto-ui/own-undo';
     onCompositionEnd: () => {
       composing.current = false;
       /* Firefox tells of the last of it only after this, by an input event. */
-      if (ref.current && wordsIn(ref.current) === shown.current) show();
+      if (ref.current && wordsIn(ref.current) === shown.current) as === now ? show() : showAgain((n) => n + 1);
     },
 `,
     ],

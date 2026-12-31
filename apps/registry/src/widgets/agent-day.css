@@ -18,8 +18,10 @@
   justify-items: center;
   gap: 6px;
 }
-.agent-day-talk > .bubbles {
+.agent-day-talk > .bubbles-log {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   justify-content: end;
   min-height: 0;
   overflow: hidden;

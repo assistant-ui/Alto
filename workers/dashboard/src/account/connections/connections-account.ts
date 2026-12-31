@@ -96,9 +96,9 @@ export async function finishConnect(provider: ProviderCapability, code: string, 
 
 /** Disconnect: the account asks the provider to end Alto's authorization, and forgets the token either way. Resolves with whether the provider confirmed it. */
 export async function disconnect(provider: ProviderCapability): Promise<boolean> {
-  // Read again after a failure too: it may be gone all the same.
-  const answer = await connections.call<{ unconfirmed?: true }>("repeatable", `/${provider}`, { method: "DELETE" }).finally(() => loadCloudConnections(true));
-  return !answer.unconfirmed;
+  const answer = await connections.change<{ unconfirmed?: true }>(`/${provider}`, { method: "DELETE" }, (now) => !now.providers[provider]?.connected);
+  // Gone, with the answer lost: nobody heard what the provider said.
+  return !!answer && !answer.unconfirmed;
 }
 
 /**
@@ -153,9 +153,8 @@ export async function connectionList(did: string, declared: ConnectionsInfo | un
 
 /** Removes a custom connection: from Settings, any of the person's, or one somebody else added for a file of theirs; from an app's page (`app`), one added for that app. */
 export async function removeConnection(id: string, app?: string): Promise<boolean> {
-  // Read again after a failure too: it may be gone all the same.
-  const { removed } = await connections.call<{ removed: boolean }>("repeatable", `/custom/${encodeURIComponent(id)}${app ? `?app=${encodeURIComponent(app)}` : ""}`, { method: "DELETE" }).finally(() => loadCloudConnections(true));
-  return removed;
+  const answer = await connections.change<{ removed: boolean }>(`/custom/${encodeURIComponent(id)}${app ? `?app=${encodeURIComponent(app)}` : ""}`, { method: "DELETE" }, (now) => ![...now.custom, ...now.shared].some((c) => c.id === id));
+  return !answer || answer.removed;
 }
 
 // --- Adding a custom connection: Alto's own dialog (ConnectionDialog).

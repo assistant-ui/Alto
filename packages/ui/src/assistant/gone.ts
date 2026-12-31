@@ -1,0 +1,68 @@
+// What the assistant takes away of what people wrote: in one change, and in an answer's many that each lose little. Then the person is asked.
+import type { OfferedTool } from "../../../sdk/src/experimental-assistant";
+import type { Change, OwnTool } from "./assistant";
+import { misfit } from "./tool-input";
+
+/** How many words one answer may take away before that. */
+const MOST = 100;
+const words = new Intl.Segmenter(undefined, { granularity: "word" });
+
+export function wordList(text: string): string[] {
+  const list: string[] = [];
+  for (const part of words.segment(text)) if (part.isWordLike) list.push(part.segment);
+  return list;
+}
+
+/** A text's lines, or the words of one that is a single line. */
+const piecesOf = (text: string, single: boolean): string[] => (single ? wordList(text) : text.split("\n").filter((l) => l.trim()));
+/** Whether words somebody wrote (a file, a block, a title) are lost, from what is there to what will be: all of it, more than half its length, or more than half of its lines. */
+export function losing(was: string | undefined, now: string | undefined): boolean {
+  if (was === undefined || was === now) return false;
+  if (now === undefined || now.length < was.length / 2) return true;
+  const single = !was.trim().includes("\n");
+  const old = piecesOf(was, single);
+  const left = new Map<string, number>();
+  for (const one of piecesOf(now, single)) left.set(one, (left.get(one) ?? 0) + 1);
+  let gone = 0;
+  for (const one of old) left.get(one) ? left.set(one, left.get(one)! - 1) : gone++;
+  return gone > old.length / 2;
+}
+
+/** How many words of what is there a change takes away: what its lines have before it, and not after. */
+const goneIn = (lines: Change["lines"] = []): number =>
+  lines.reduce((sum, { was = "", now = "" }) => {
+    const left = new Map<string, number>();
+    for (const word of wordList(now)) left.set(word, (left.get(word) ?? 0) + 1);
+    return sum + wordList(was).filter((word) => !left.get(word) || !left.set(word, left.get(word)! - 1)).length;
+  }, 0);
+
+/**
+ * An app's own tools (tooling) as Alto's assistant is offered them: `offered(tool)` has what a tool takes and does, and `loses` from what it
+ * says of its changes. All of one offer by the same `offered`, as an answer's small losses add up over them.
+ */
+export function offering(): (tool: OwnTool) => Pick<OfferedTool, "inputSchema" | "execute" | "loses"> {
+  /** The words an answer took away since the person was asked, and with the call that is being made. */
+  let gone = { turn: "", words: 0, after: 0 };
+  return ({ inputSchema, execute, change }) => ({
+    inputSchema: inputSchema as Record<string, unknown>,
+    ...(change && {
+      loses(input, { turn }) {
+        if (gone.turn !== turn) gone = { turn, words: 0, after: 0 };
+        // What its schema refuses isn't asked about.
+        const made = misfit(inputSchema, input) ? undefined : change(input);
+        if (!made) return undefined;
+        const { title, lines, loses } = made;
+        const words = gone.words + goneIn(lines);
+        const many = words > MOST;
+        // Asked, it counts from there again.
+        gone.after = loses || many ? 0 : words;
+        return loses ? { title, lines } : many ? { title: `${title}. That makes ${words} words taken away bit by bit`, lines } : undefined;
+      },
+    }),
+    async execute(input) {
+      const answer = await execute(input as never);
+      gone.words = gone.after;
+      return answer;
+    },
+  });
+}

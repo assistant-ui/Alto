@@ -203,6 +203,15 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   changes is marked on the page (`src/flagged.tsx`, `alto-ui/flag`), to undo, have
   changed again or accept. Its card is
   dragged anywhere, by its edges to another size, or is a panel at the right.
+- **Alto's own assistant** stands in its place where Alto says that it works in
+  the file (`alto-ui/alto-eyes`), with the same tools (`src/offer.ts`). Alto asks
+  before it first works there, and before an edit takes away what somebody wrote.
+  An edit that plainly shows a picture or anything else from another site is
+  refused. Nothing on a page reaches one by itself before a person presses Run.
+  After that, code it wrote can do what any code there can, other sites too. What is
+  selected comes with its reading of the page: Pages doesn't tell Alto of it
+  otherwise (`alto.setSelection`), as the pages it shows of other apps would hear
+  that too.
 - **Find.** The bar's search button opens out to a field (`src/find.tsx`) that goes
   through the words as they are drawn, and marks them where they stand.
   Find ignores case and keeps accents distinct. It finds `Café` whether

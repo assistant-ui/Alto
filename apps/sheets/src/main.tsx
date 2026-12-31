@@ -72,6 +72,8 @@ import {
   MIN_WIDTH,
   movesSince,
   movingRows,
+  CURRENCIES,
+  currencies,
   NUMBER,
   parseAddr,
   picksRows,
@@ -79,6 +81,7 @@ import {
   rangeAfter,
   rangeText,
   Refused,
+  pickedAfter,
   rowAfter,
   sameCell,
   SheetError,
@@ -97,8 +100,8 @@ import {
   type Moves,
   type Plan,
   type Range,
-  type RowMove,
   type Snapshot,
+  type Signs,
   type Values,
 } from "../shared/sheet";
 import { asInput, asText, fromCommas, inputsOf, pastedRows } from "./csv";
@@ -201,8 +204,11 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
   // first. (A count that included the page's own unanswered move meant somebody else's move to the file.)
   let plan: Plan;
   try {
-    if (command.method === "write") plan = writing(draft, ...command.params);
-    else if (command.method === "clear") plan = clearingRange(draft, ...command.params);
+    if (command.method === "write") {
+      const [changes, expected, seen] = command.params;
+      // Not counted: reading every cell of a draft makes a draft of each. The file counts.
+      plan = writing(draft, changes, expected, seen, false);
+    } else if (command.method === "clear") plan = clearingRange(draft, ...command.params);
     else return;
   } catch (e) {
     // The file will refuse it with the same sentence.
@@ -216,7 +222,7 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
 function numberWidths(weight: number) {
   const sample = document.createElement("span");
   sample.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font-size:13px;font-variant-numeric:tabular-nums;font-weight:${weight}`;
-  const chars = [..."0123456789.,$%+-eE…"].map((char) => {
+  const chars = [...`0123456789.,${CURRENCIES}%+-eE…`].map((char) => {
     const span = document.createElement("span");
     span.textContent = char;
     sample.append(span);
@@ -233,7 +239,7 @@ function fitNumber(text: string, width: number, widths: Record<string, number>) 
   const room = width - 11; // 4px left, 6px right and the right border.
   const fits = (part: string) => [...part].reduce((sum, char) => sum + (widths[char] ?? 13), 0) <= room;
   if (fits(text)) return text;
-  const [, sign, dollar, mantissa, power, percent] = NUMBER.exec(text) ?? [];
+  const [, sign, currency, mantissa, power, percent] = NUMBER.exec(text) ?? [];
   if (!mantissa) return "###";
   if (power) {
     // Read as text: 1e310% is a number, and 1e310 is past the largest there is.
@@ -244,10 +250,10 @@ function fitNumber(text: string, width: number, widths: Record<string, number>) 
       // 9.96 becomes 10.0, which is one power more.
       const [short, more] = Number(`${digits[0]}.${digits.slice(1)}`).toExponential(n).split("e");
       const to = first + BigInt(more!);
-      const shorter = `${sign}${dollar}${short}e${to < 0n ? "" : "+"}${to}${percent}`;
+      const shorter = `${sign}${currency}${short}e${to < 0n ? "" : "+"}${to}${percent}`;
       if (fits(shorter)) return shorter;
     }
-    const zero = `${sign}${dollar}0${percent}`;
+    const zero = `${sign}${currency}0${percent}`;
     return !digits && fits(zero) ? zero : "###";
   }
   // The styles cut decimals, with an ellipsis. Whole digits and a % at the end can't go.
@@ -259,7 +265,7 @@ function fitNumber(text: string, width: number, widths: Record<string, number>) 
  * The rows in view: each cell's text as it shows, a number to the right, an error in red with why in the footer; the row
  * numbers of the selected rows (`on`, first and last) lit.
  */
-const Rows = memo(function Rows({ first, last, cells, values, lefts, on }: { first: number; last: number; cells: Cells; values: Values; lefts: number[]; on: [number, number] }) {
+const Rows = memo(function Rows({ first, last, cells, values, signOf, lefts, on }: { first: number; last: number; cells: Cells; values: Values; signOf: Signs; lefts: number[]; on: [number, number] }) {
   const [widths, setWidths] = useState<Record<string, number>[]>();
   useLayoutEffect(() => {
     const measure = () => setWidths([numberWidths(400), numberWidths(500)]);
@@ -278,7 +284,7 @@ const Rows = memo(function Rows({ first, last, cells, values, lefts, on }: { fir
       }
       const v = values(key);
       const error = v instanceof SheetError;
-      const text = display(cell, v);
+      const text = display(cell, v, signOf(key));
       tds.push(
         <td
           key={c}
@@ -317,6 +323,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const moves = state?.moves ?? NO_MOVES;
   const [calculate] = useState(calculator);
   const values = useMemo(() => calculate(cells), [calculate, cells]);
+  const signOf = useMemo(() => currencies(cells), [cells]);
   /** Refusals that the panel for trying numbers shows. */
   const saidInPanel = useRef(new WeakSet<object>());
   /** The numbers being tried (try.tsx), and the sheet with them in it: what is drawn. Changes, undo and the file go by `cells`. */
@@ -455,16 +462,10 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const since = movesSince(moves, from);
     followed.current = moves.n;
     if (!since?.length) return;
-    const e = editingRef.current;
-    if (e) {
-      // From where the edit was right, not from the last move: an edit whose row was deleted stays without a cell
-      // when another row moves after, and finds its cell again if the delete is undone.
-      const fromEdit = movesSince(moves, e.seen);
-      const key = fromEdit && addrAfter(e.key, fromEdit);
-      if (key) followRows(e, fromEdit, key);
-    }
-    setActive((a) => ({ ...a, r: rowAfter(a.r, since) ?? a.r }));
-    followCorner((a) => ({ ...a, r: rowAfter(a.r, since) ?? a.r }));
+    followRows();
+    const [r1, r2] = pickedAfter(sel.r1, sel.r2, since);
+    setActive({ ...active, r: active.r === sel.r1 ? r1 : r2 });
+    followCorner({ ...corner, r: corner.r === sel.r2 ? r2 : r1 });
   }, [moves.n]);
 
   const { waits, hold, forget, sendRows, sendSort, dropped } = useRowMoves({
@@ -489,10 +490,16 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (at[1] === input.value.length) input.scrollTop = input.scrollHeight;
   }, [editing]);
 
-  /** Moves the open edit `e` to `key`, and its formula's references with the rows moved `since` it was there. */
-  function followRows(e: Editing, since: RowMove[], key: string) {
-    // A composition would end if its field changed under it.
-    if (composition.current || barComposing.current) return setEditing({ ...e, key, seen: moves.n }, true);
+  /** Moves the open edit, and its formula's references, with the rows moved since it was right. */
+  function followRows() {
+    const e = editingRef.current;
+    // A composition would end if its field changed under it: the edit follows once it ends (composedIn).
+    if (!e || composition.current || barComposing.current) return;
+    // From where the edit was right, not from the last move: an edit whose row was deleted stays without a cell
+    // when another row moves after, and finds its cell again if the delete is undone.
+    const since = movesSince(moves, e.seen);
+    const key = since && addrAfter(e.key, since);
+    if (!key) return;
     const typed = typedEdit.current!;
     const fromTyped = movesSince(moves, typed.seen);
     // Typed longer ago than moves are kept: from what it shows, which is then the edit to follow from.
@@ -508,6 +515,14 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const anchor = g && first?.g ? { r: first.anchor.r === first.g.r1 ? g.r1 : g.r2, c: first.anchor.c } : p?.anchor;
     const pointing = p && anchor && { at, length: end - at, g, anchor };
     setEditing({ ...e, key, seen: moves.n, initial: inputAfter(was.initial, from), text: next.text, pointing }, !!fromTyped);
+  }
+
+  /** A composition in the open edit has ended with `text` in its field: the edit follows the rows moved meanwhile. */
+  function composedIn(text: string) {
+    const e = editingRef.current;
+    if (!e || e.seen === moves.n) return;
+    if (e.text !== text) setEditing({ ...e, text, pointing: undefined });
+    followRows();
   }
 
   /** The open edit to save: with every reference where its cell is now, also one that waited for the caret or a composition (followRows). */
@@ -641,6 +656,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       addText(text);
     } // Cancelled: the edit it opened goes too, or leaving the cell would empty it.
     else if (opened && editingRef.current?.from === "cell" && !text) setEditing(undefined);
+    else composedIn(text);
   }
 
   /** Ends a composition before a click moves the selection, as leaving a text box does: its text stays in its cell. */
@@ -782,7 +798,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const cell = cells[key];
     if (!cell) return "";
     const v = values(key);
-    const text = display(cell, v);
+    const text = display(cell, v, signOf(key));
     return typeof v === "string" ? asText(text) : text;
   }
 
@@ -1238,7 +1254,6 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const activeValue = trial.values(activeKey);
   const activeError = activeValue instanceof SheetError ? activeValue : undefined;
   const activeFormat: Format | "auto" = activeCell?.format ?? "auto";
-  const toSort = sortArea(cells, sel, active.c, header);
   /** The rows selected, which the rows menu inserts as many of. */
   const picked = sel.r2 - sel.r1 + 1;
   /** The cells with something in them, all of which go with every row: also those outside a column that is selected. */
@@ -1340,13 +1355,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                   </button>
                 }
               >
-                <div className="menu-label">{toSort ? sortLabel(toSort.g, toSort.totals, active.c) : header ? "Nothing to sort under row 1 yet" : "Nothing to sort yet"}</div>
-                <Item disabled={!toSort} onSelect={() => sort(false)}>
-                  A to Z, smallest first
-                </Item>
-                <Item disabled={!toSort} onSelect={() => sort(true)}>
-                  Z to A, largest first
-                </Item>
+                <SortItems cells={cells} sel={sel} col={active.c} header={header} onSort={sort} />
                 {!picksRows(sel) && (
                   <Item checked={header} keepOpen onSelect={() => setHeader(!header)}>
                     Row 1 is a header
@@ -1412,7 +1421,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             onChange={(e) => setEditing({ ...(editingRef.current ?? activeEdit("bar")), text: e.target.value, pointing: undefined })}
             onKeyDown={(e) => composes(e) || editKey(e)}
             onCompositionStart={() => (barComposing.current = true)}
-            onCompositionEnd={() => (barComposing.current = false)}
+            onCompositionEnd={(e) => ((barComposing.current = false), composedIn(e.currentTarget.value))}
             onBlur={() => editingRef.current?.from === "bar" && commit()}
           />
         </div>
@@ -1461,7 +1470,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                 ))}
               </tr>
             </thead>
-            <Rows first={first} last={last} cells={trial.cells} values={trial.values} lefts={lefts} on={rowsOn} />
+            <Rows first={first} last={last} cells={trial.cells} values={trial.values} signOf={trial.signOf} lefts={lefts} on={rowsOn} />
           </table>
           {(sel.r1 !== sel.r2 || sel.c1 !== sel.c2) && <div className="sheet-sel" style={rectOf(sel)} />}
           <div className="sheet-active" style={rectOf({ r1: active.r, c1: active.c, r2: active.r, c2: active.c })} />
@@ -1490,7 +1499,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       </div>
 
       <p id="sheet-at" className="sr-only" aria-live="polite">
-        {activeKey} {activeCell ? display(activeCell, activeValue) : "empty"}
+        {activeKey} {activeCell ? display(activeCell, activeValue, trial.signOf(activeKey)) : "empty"}
       </p>
       {problem ? (
         <footer className="sheet-status">
@@ -1519,6 +1528,22 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
 /** The rows the rows menu acts on: "Row 3", "Rows 3–5". */
 const rowsText = (g: Range) => (g.r1 === g.r2 ? `Row ${g.r1 + 1}` : `Rows ${g.r1 + 1}–${g.r2 + 1}`);
+
+/** What the sort menu would move, and the two ways: worked out from every cell, so only here, which is drawn while the menu is open. */
+function SortItems({ cells, sel, col, header, onSort }: { cells: Cells; sel: Range; col: number; header: boolean; onSort: (descending: boolean) => void }) {
+  const area = sortArea(cells, sel, col, header);
+  return (
+    <>
+      <div className="menu-label">{area ? sortLabel(area.g, area.totals, col) : header ? "Nothing to sort under row 1 yet" : "Nothing to sort yet"}</div>
+      <Item disabled={!area} onSelect={() => onSort(false)}>
+        A to Z, smallest first
+      </Item>
+      <Item disabled={!area} onSelect={() => onSort(true)}>
+        Z to A, largest first
+      </Item>
+    </>
+  );
+}
 
 /** What the sort menu says it moves: "A2:C5, by column B", and the totals it leaves ("; the total in row 6 stays"). */
 function sortLabel(g: Range, totals: number, col: number): string {

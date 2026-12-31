@@ -1,4 +1,5 @@
 import { alto, CloudError } from "@alto-os/sdk";
+import { todayIs } from "alto-ui/by-day";
 import { z } from "zod";
 import { MAX_INPUT, MAX_ITEMS, type Shortcut } from "../shared/model.ts";
 import { extract, links, splitCommas, unchecked, withoutMarkers } from "./extract";
@@ -57,7 +58,7 @@ async function ask(items: string[], instruction: string, signal: AbortSignal): P
   if (!instruction.trim()) throw new RunError("Ask AI needs an instruction, like “Group by aisle”.");
   let text: string;
   try {
-    const session = await alto.LanguageModel.create({ initialPrompts: [{ role: "system", content: SYSTEM }], signal });
+    const session = await alto.LanguageModel.create({ initialPrompts: [{ role: "system", content: `${SYSTEM}\n${todayIs()}` }], signal });
     try {
       text = await session.prompt(JSON.stringify({ instruction: instruction.trim(), items }), { responseConstraint: LIST, maxOutputTokens: AI_TOKENS, signal });
     } finally {

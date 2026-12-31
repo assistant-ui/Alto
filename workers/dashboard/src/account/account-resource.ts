@@ -128,6 +128,17 @@ export function accountResource<T>(prefix: string) {
     /** A call there, limited unless it brings its own signal: its JSON, or a RefusalError in Alto's words. Nothing here hands out a bare fetch. */
     call: <A = unknown>(again: Again, path: string, init?: RequestInit): Promise<A> =>
       init?.signal ? answeredJson<A>(again, send(path, init)) : limited(init?.method ? "change" : "read", () => new RefusalError("unavailable", noAnswer(again)), (signal, heard) => answeredJson<A>(again, send(path, { ...init, signal }).then((res) => (heard(), res)))),
+    /**
+     * A change that may be sent again, then a new read. One that got no answer is done all the same where that read says
+     * so (`done`): it resolves with undefined. Else it throws as call() does.
+     */
+    async change<A = unknown>(path: string, init: RequestInit, done: (now: T) => boolean): Promise<A | undefined> {
+      const [sent] = await Promise.allSettled([resource.call<A>("repeatable", path, init)]);
+      const now = await resource.load(true);
+      if (sent.status === "fulfilled") return sent.value;
+      const refused = sent.reason instanceof RefusalError && sent.reason.answered;
+      if (refused || !now || !done(now)) throw sent.reason;
+    },
     /** call(), with the ok answer's body still to read. */
     open: (again: Again, path: string, init?: RequestInit): Promise<Response> => answered(again, send(path, init)),
     onChanged(fn: () => void): () => void {

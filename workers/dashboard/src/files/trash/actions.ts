@@ -151,8 +151,8 @@ async function purge(t: TrashFile): Promise<void> {
 /**
  * Delete forever and Empty Trash: deletes each of these for good, the ones the person was asked about. One put back
  * elsewhere since stays, one deleted already is nothing to do, and the rest go on, also past one that fails. Says so when some
- * stayed, and throws with the names of all that failed: "unsure" where an answer was lost, so that an app hears them too
- * (`told`), else as the first. Signed out, none of the rest is tried.
+ * stayed, and throws with the names of all that failed: "unsure" where an answer was lost, else "still-there", so that an
+ * app hears them too (`told`). Signed out, none of the rest is tried.
  */
 export async function purgeFiles(list: TrashFile[]): Promise<void> {
   const kept: TrashFile[] = [];
@@ -180,6 +180,5 @@ export async function purgeFiles(list: TrashFile[]): Promise<void> {
   if (kept.length) say(kept.length === 1 ? `${kept[0]!.title} was put back elsewhere, so it wasn't deleted.` : `${kept.length} items were put back elsewhere, so they weren't deleted.`, kept.length === list.length);
   const text = notDeleted(left, refused instanceof Error ? refused.message : undefined);
   if (!text) return;
-  if (left.unsure.length) throw new CloudError("unsure", text, {}, false, true);
-  throw refused instanceof CloudError ? new CloudError(refused.code, text, refused.details, refused.final) : new Error(text);
+  throw left.unsure.length ? new CloudError("unsure", text, {}, false, true) : new CloudError("still-there", text);
 }

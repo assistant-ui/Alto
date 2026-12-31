@@ -28,45 +28,48 @@ export const GUEST = {
   perAddress: { hour: 120, day: 150 },
   perBlock: { hour: 120, day: 150 },
   /** Guests' drafts there may be in all, and from how many on we hear of it. */
-  live: 5000,
-  alarmAt: 3000,
+  live: 1000,
+  alarmAt: 600,
   /** From then on one network has this many at most: whoever means to take every place needs hundreds. */
   perNetworkTight: 10,
   /** So many new ones within an hour, and we hear of it. */
-  hourAlarm: 1000,
+  hourAlarm: 300,
 } as const;
 
 /**
- * What guests' drafts may cost us in a day (UTC), all together: under $50, held by the code. In millionths of a dollar, by
+ * What guests' drafts may cost us in a day (UTC), all together: under $10, held by the code. In millionths of a dollar, by
  * Cloudflare's prices, read on Dec 27, 2026, a little too high rather than too low:
  *   developers.cloudflare.com/durable-objects/platform/pricing   requests $0.15 a million, 20 WebSocket messages as one;
  *     awake $12.50 a million GB-s, at 128 MB; rows written $1 a million, each index's too; rows read $0.001 a million; kept
  *     $0.20 a GB-month
  *   developers.cloudflare.com/workers/platform/pricing           requests $0.30 a million, CPU $0.02 a million ms
  *   developers.cloudflare.com/dynamic-workers/pricing            $0.002 for each started in a day
- * Not in it, as next to nothing: rows read, and what drafts keep (25 GB at most: $0.17 a day).
+ * Not in it, as next to nothing: rows read, and what drafts keep (5 GB at most: $0.03 a day).
  *
- * An app's computing is counted by the clock, so waiting counts as computing: a socket's events where they run (platform.ts
- * #ran), and a request from its call to its answer (app-runner.ts #guestTimed). One that ended with nothing said costs what
- * it held, or all the time since it last said anything, if that is more (account.ts guestUnsaidCpu).
+ * An app's computing has a price for each message and request (`messageMs` and the rest), and what a clock sees is added:
+ * a socket's events where they run (platform.ts #ran), and a request from its call to its answer
+ * (app-runner.ts #guestTimed), where waiting counts as computing. Afterwards Cloudflare says what it was (Tail): what was
+ * paid too little is paid then, and we hear of it. One that ended with nothing said costs what it held, or all the time
+ * since it last said anything, if that is more (account.ts guestUnsaidCpu).
  *
  * A draft spends only what it was given: GuestCount gives, and counts it at once; a draft (app-runner.ts #guestSpend) holds
  * enough for the largest command on its board and asks for more in time; what it still has as it goes to rest it gives back.
  * At `day` nothing more is given: no draft is made, and one that has used up what it holds is only read, until the next day
  * or until others give enough back, for `read` more in all, and can be claimed always. A draft that had `draft` itself, or whose network had its share, stops the same
- * way, alone. So a day costs at worst `day`, and for each of GUEST.live drafts a `start` and a `read`: 29 + 5,000 x 0.004 = $49. Were our own app to fail
- * as it starts, the last such start before a draft closes isn't counted either (account.ts GUEST_READ_MOST): $4 more.
+ * way, alone. So a day costs at worst `day`, and for each of GUEST.live drafts a `start` and a `read`: 6 + 1,000 x 0.003 = $9. Were our own app to fail
+ * as it starts, the last such start before a draft closes isn't counted either (account.ts GUEST_READ_MOST): $1 more.
+ * These are the amounts for the first days.
  */
 export const GUEST_COST = {
-  day: 29_000_000,
+  day: 6_000_000,
   alarmAt: 0.6,
-  /** Of one network (an IPv4 address, or an IPv6 /48): 5 %. Ten busy minutes are some 6,000: 200 people can draw that long. */
-  share: 1_450_000,
-  /** Of that, what one may have from when `tight` of the day is spent, 3 %: a class of 30 for 45 minutes, also one that had begun. Spending it all takes 20 networks. */
+  /** Of one network (an IPv4 address, or an IPv6 /48): 10 %. Ten busy minutes are some 8,000: 75 people can draw that long. */
+  share: 600_000,
+  /** Of that, what one may have from when `tight` of the day is spent, 5 %: a class of 30 for ten minutes, also one that had begun. Spending it all takes ten networks. */
   tight: 0.5,
-  shareTight: 870_000,
+  shareTight: 300_000,
   draft: 100_000,
-  read: 2_000,
+  read: 1_000,
   /** Given at a time, over what a draft has to hold. */
   batch: 1_000,
   /** What a draft holds: this, and `perItem` for each thing on its board (a change of one is four rows and the page's own). */
@@ -96,12 +99,24 @@ export const GUEST_COST = {
   row: 1.1,
   /** A request: two Workers' and up to four objects' ($1.20 a million), 90 ms of CPU, and the row that keeps this account. */
   request: 4,
-  /** A WebSocket message: a twentieth of an object's request, and half a ms of CPU. */
-  message: 0.02,
-  /** A ms of computing over what a request (`requestMs`) and a message (`messageMs`) have in them. */
+  /** A WebSocket message: a twentieth of an object's request. Its computing is `messageMs` and the rest below. */
+  message: 0.01,
+  /** A ms of computing. A request has `requestMs` in it. */
   cpu: 0.02,
   requestMs: 90,
-  messageMs: 0.5,
+  /**
+   * What a WebSocket message is taken to compute: this, `thingsMs` for each 1,000 things on the board, `kbMs` for each KB
+   * of it, and `rowMs` for each row it writes; a request, over what it has in it, the last two. Paid by the message, as no
+   * clock can say: Cloudflare's stands still while code runs. Twice what cursors, changes and notes took on Dec 31, 2026 by
+   * Cloudflare's own count, on boards of 20 to 2,000 things. What it says a draft really computed is held against this
+   * (account.ts guestShort).
+   */
+  messageMs: 2.5,
+  thingsMs: 1.5,
+  kbMs: 1.2,
+  rowMs: 1.3,
+  /** Hearing from Cloudflare what it computed: a call to its runner, and the row that keeps it. */
+  told: 1.3,
 } as const;
 
 /** An open draft's time awake is paid for so far ahead, again and again (app-runner.ts #guestPays). */

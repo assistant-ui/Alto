@@ -453,6 +453,8 @@ function saidIn(turns: readonly Turn[]): LanguageModelMessage[] {
   return messages.reverse().flat();
 }
 
+/** A tool of an app's own, with what it says of a change before it makes it. */
+export type OwnTool = LanguageModelTool & { change?: (input: any) => Change | undefined };
 /**
  * Makes a tool of `act`, which says what it did and answers the model (`seen`: the person read this change before it, and approved it). Whatever that is, no more of it than WHOLE goes. `less`: how to ask for less.
  * A call its schema refuses is stopped before anything else.
@@ -461,8 +463,9 @@ function saidIn(turns: readonly Turn[]): LanguageModelMessage[] {
  */
 export const tooling =
   (did: (part: Part) => void, less: string, may?: (change: Change) => Promise<May>) =>
-  ({ act, change, ...about }: Omit<LanguageModelTool, "execute"> & { act: (input: any, seen: boolean) => Did | Promise<Did>; change?: (input: any) => Change | undefined }): LanguageModelTool => ({
+  ({ act, change, ...about }: Omit<LanguageModelTool, "execute"> & { act: (input: any, seen: boolean) => Did | Promise<Did>; change?: (input: any) => Change | undefined }): OwnTool => ({
     ...about,
+    ...(change && { change }),
     execute: async (input: unknown) => {
       const wrong = misfit(about.inputSchema, input);
       if (wrong) throw new Error(wrong);

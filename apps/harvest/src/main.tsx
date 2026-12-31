@@ -40,6 +40,7 @@ type Field = Omit<Asking, "note">;
 /** What is typed under an item: a reason, and Fixed's link. */
 type Typed = { reason?: string; link?: string };
 const listsOf = ({ open, back, parked }: Dashboard) => [open, back, parked];
+const placeIn = (list: Item[], id: string) => list.findIndex((item) => item.id === id);
 const fieldOf = (to: State) => (to === "fixed" ? "link" : "reason");
 
 function Harvest({ startProblem }: { startProblem?: string }) {
@@ -68,11 +69,11 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   /** Items whose triage is on its way: one at a time each, so a later choice never lands before an earlier one. */
   const sending = useRef(new Set<string>());
   const [, setSent] = useState(0);
-  /** The lists on screen as last read, and whose field is open: for a read that answers later. */
-  const drawn = useRef<{ readFor?: string; lists: Item[][]; id?: string }>({ lists: [] });
-  drawn.current = { readFor, lists: readFor?.endsWith(" overview") ? (board ? listsOf(board) : []) : page ? [page.items] : [], id: asking?.id };
-  /** The item whose row is there only for its field (stay). */
-  const stayed = useRef<string>(undefined);
+  /** The item whose field is open: for a read that answers later. */
+  const askedOf = useRef<string>(undefined);
+  askedOf.current = asking?.id;
+  /** That item as last listed, and its place in each list of `of`, -1 where it had none as the field opened (rowStays). */
+  const row = useRef<{ id: string; of: string; item: Item; at: number[] }>(undefined);
   // Without a file (opening failed) no items load, so no row asks.
   const canEdit = useCanWrite(worker);
 
@@ -89,40 +90,46 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   /** A state's items of a source: most severe first for errors and perf, newest first for review. */
   const itemsPath = (s: Source, state: State, before?: number) => `/items?state=${state}&source=${s}${s === "review" ? "" : "&sort=severity"}${before !== undefined ? `&before=${before}` : ""}`;
 
-  /** An item that left the lists while a reason is typed under it keeps its row, as it is by now, until its field closes. */
-  async function stay(readFor: string, lists: Item[][]) {
-    const { id, ...was } = drawn.current;
-    const its = (item: Item) => item.id === id;
-    const from = was.lists.findIndex((list) => list.some(its));
-    if (was.readFor !== readFor || from < 0 || lists.some((list) => list.some(its))) return;
-    const at = was.lists[from]!.findIndex(its);
-    const item = await call<Item>(`/items/${encodeURIComponent(id!)}`).catch(() => was.lists[from]![at]!);
-    lists[from]!.splice(at, 0, item);
-    stayed.current = id;
+  /** The lists as they are drawn: an item's row stays where it is while its field is open, so that what is being typed keeps its field, whatever its lists are by now. */
+  function rowStays(lists: Item[][]): Item[][] {
+    const of = `${source} ${view}`;
+    const id = asking?.id;
+    if (row.current?.id !== id || row.current?.of !== of) row.current = undefined;
+    if (!id || readFor !== of) return lists;
+    const now = lists.map((list) => placeIn(list, id));
+    const listed = lists.flat().find((item) => item.id === id);
+    if (!row.current && !listed) return lists;
+    const was = (row.current ??= { id, of, item: listed!, at: now });
+    if (listed) was.item = listed;
+    was.at = was.at.map((at, i) => (at < 0 || now[i]! < 0 ? at : now[i]!));
+    const item = listed ?? whole.get(id) ?? was.item;
+    return lists.map((list, i) => (was.at[i]! < 0 ? list.filter((it) => it.id !== id) : now[i]! < 0 ? list.toSpliced(was.at[i]!, 0, item) : list));
   }
 
   /** Reads the tab again, every page wanted. Only this clears `problem`: then all that shows is as it is now. */
   async function load(s: Source, v: View) {
     const n = ++loads.current;
+    let lists: Item[][];
     if (v === "overview") {
       const d = await call<Dashboard>(`/dashboard?source=${s}`);
-      await stay(`${s} ${v}`, listsOf(d));
       if (n !== loads.current || shown.current.source !== s || shown.current.view !== v) return;
       setBoard(d);
+      lists = listsOf(d);
     } else {
       let p = { ...(await call<Page>(itemsPath(s, v))), read: 1 };
       while (p.read < pages.current && p.next !== undefined) {
         const more = await call<Page>(itemsPath(s, v, p.next));
         p = { ...more, items: [...p.items, ...more.items], read: p.read + 1 };
       }
-      await stay(`${s} ${v}`, [p.items]);
       if (n !== loads.current || shown.current.source !== s || shown.current.view !== v) return;
       setPage(p);
+      lists = [p.items];
     }
     setReadFor(`${s} ${v}`);
     setProblem(undefined);
-    // An item open stays whole as it changes: its history grows.
-    for (const id of open) void loadWhole(id);
+    // An item open stays whole as it changes: its history grows. One that is in no list any more, with its field open, is read too.
+    const asked = askedOf.current;
+    for (const id of new Set(asked && lists.every((list) => placeIn(list, asked) < 0) ? [...open, asked] : open)) void loadWhole(id);
   }
 
   async function show(s: Source, v: View) {
@@ -143,11 +150,6 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   }, []);
 
   const reload = () => void load(shown.current.source, shown.current.view).catch((e: unknown) => setProblem(errorText(e)));
-  useEffect(() => {
-    if (!stayed.current || stayed.current === asking?.id) return;
-    stayed.current = undefined;
-    reload();
-  }, [asking?.id]);
 
   async function older() {
     if (page?.next === undefined || view === "overview") return;
@@ -258,11 +260,14 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   const note = (text: ReactNode) => <p className="py-6 text-center text-muted-foreground">{text}</p>;
   let body: ReactNode = null;
   if (problem && readFor !== `${source} ${view}`) body = note(problem);
-  else if (view === "overview" && board) body = <Overview dashboard={board} onShow={(s, v) => void show(s, v)} renderItem={renderItem} />;
-  else if (view !== "overview" && page) {
+  else if (view === "overview" && board) {
+    const [open, back, parked] = rowStays(listsOf(board)) as [Item[], Item[], Item[]];
+    body = <Overview dashboard={{ ...board, open, back, parked }} onShow={(s, v) => void show(s, v)} renderItem={renderItem} />;
+  } else if (view !== "overview" && page) {
+    const items = rowStays([page.items])[0]!;
     body = (
       <>
-        {page.items.length ? page.items.map(renderItem) : note(FILTERS.find((f) => f.state === view)!.empty)}
+        {items.length ? items.map(renderItem) : note(FILTERS.find((f) => f.state === view)!.empty)}
         {page.next !== undefined && readFor === `${source} ${view}` && (
           <Button variant="link" className="mx-auto mt-4 flex" onClick={() => void older()}>
             Older

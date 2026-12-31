@@ -1,7 +1,8 @@
 // Whether the person's assistant may work in the file in front, with what its app offers (offers.ts). What they said is kept in their
 // account, which decides (workers/cloud/agents/assistant-files.ts); here Alto asks them, in its own words and once for each message at most, whether for a call in a file or for an app made from what was read (offers.ts Said).
+// Before a call takes away what people wrote it asks as well, each time, or once for all of the message. That is kept nowhere.
 // In doubt it is a no.
-import type { AssistantTool } from "../../../../../packages/sdk/src/experimental-assistant";
+import type { AssistantTool, Loss } from "../../../../../packages/sdk/src/experimental-assistant";
 import type { AssistantAsk, AssistantGrants, AssistantMay } from "../../../../cloud/agents/assistant-files";
 import { accountResource } from "../../account/account-resource";
 import { getLiveFile } from "../../files/livefile/records";
@@ -16,7 +17,7 @@ const kept = accountResource<AssistantGrants>("assistant-files");
 export const loadFileGrants = kept.load;
 export const onFileGrantsChanged = kept.onChanged;
 /** Takes a yes back: for a file by its id, or for an app by its DID. */
-export const forgetFileGrant = (what: { file: string } | { app: string }): Promise<unknown> => kept.call("repeatable", "", { method: "DELETE", body: JSON.stringify(what) }).finally(() => kept.load(true));
+export const forgetFileGrant = (what: { file: string } | { app: string }): Promise<unknown> => kept.change("", { method: "DELETE", body: JSON.stringify(what) }, (now) => !("file" in what ? now.files[what.file] : now.apps[what.app]));
 
 export const CANT_CHECK = "Alto can't check right now whether the person allows this. They can try again in a moment.";
 const SAID_NO = "The person said no. Don't try again before their next message.";
@@ -25,6 +26,8 @@ const OUTSIDE_NEXT = "The person let you work in this file. This step goes beyon
 
 /** What the person pressed: this file, always in its app, or this file and the way back to those read before. */
 export type Answer = "file" | "always" | "both";
+/** What a call would take away, as it is shown. `more`: not all of it fits. */
+export type ShownLoss = Loss & { more?: true };
 /** The question on screen (file-question.tsx). `file`: none for the first app a conversation makes. `sends`: what the tool sends out of the file, whole; a yes to that is for this one call and kept nowhere. */
 export interface FileQuestion extends AssistantAsk {
   id: number;
@@ -32,6 +35,8 @@ export interface FileQuestion extends AssistantAsk {
   code?: true;
   file?: { name: string; app: string; icon?: string; appKey: string; publisher: string };
   sends?: { tool: string; what: string };
+  /** What a call would take away in the file, in the app's words. "always" is for the rest of the message. */
+  loss?: ShownLoss;
   answer: (how: Answer | undefined) => void;
 }
 const questions = promptQueue<FileQuestion>();
@@ -92,6 +97,17 @@ export async function mayWorkIn({ app, file, tools }: AppOffer, turn: Turn, tool
   } catch {
     return CANT_CHECK;
   }
+}
+
+/** Why the assistant may not take away what `loss` says in the file of `offer`; undefined where it may. */
+export async function mayLose({ id, app, file }: AppOffer, { said }: Turn, loss: ShownLoss, signal: AbortSignal): Promise<string | undefined> {
+  if (said.no) return SAID_NO;
+  if (said.loses === id) return undefined;
+  const name = plainName(liveFileTitle((await getLiveFile(file!.id)) ?? file!, app), 200);
+  const how = await ask({ yes: false, always: false, from: [], named: [], viewer: false, shared: false, file: { name, app: shownName(app.name, app.bundleId), icon: app.icon, appKey: app.key, publisher: authorLine(app) }, loss }, signal);
+  if (!how) return refused(said, signal);
+  if (how === "always") said.loses = id;
+  return undefined;
 }
 
 /** Why conversation `chat` may not make or change an app now; undefined where it may. */

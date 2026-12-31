@@ -34,6 +34,7 @@ import { accessChange, linkAccess, linkToCopy, type LinkAccess, type ShareLinkRo
 import { AGENT_VIA, type AgentVia } from "../../../../../packages/protocol/src/agent-scopes";
 import { Avatar } from "../../components/avatar";
 import { Dialog, dialogActions } from "../../components/dialog";
+import { say } from "../../shell/panels/say";
 import { HandOverDialog } from "./hand-over-dialogs";
 import { ConfirmDialog } from "../../components/home-sheets";
 import { Icon } from "../../components/icon";
@@ -146,6 +147,9 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
   /** The person the owner is about to hand it over to. */
   const [handing, setHanding] = useState<string>();
   const whoField = useRef<HTMLInputElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  /** What went wrong once the sheet is closed: the shell says it, and of which file. */
+  const sayAfter = (e: unknown) => say(`${title ? `${title}: ` : ""}${(e as Error).message}`, true);
 
   // The change made last: what an earlier one reads afterwards shows no more.
   const turn = useRef(0);
@@ -156,6 +160,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
   /** Before something else is said: nothing of what was done earlier shows now, or once the file is read. */
   const unsay = () => {
     setError("");
+    setInviteError("");
     setNote("");
     owed.current = undefined;
   };
@@ -241,17 +246,19 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
   /**
    * Makes one change, then reads the file again and shows it as it is, whatever came of it: one that got no answer may be
    * done all the same, and is then said to be. What went wrong shows at once (`fail`), before that read, and another try
-   * needn't wait for it. A read that fails is said too: the sheet is from before.
+   * needn't wait for it. A read that fails is said too: the sheet is from before. With the sheet closed by then, only a
+   * change that isn't seen to be done is said, after that read.
    */
   const run = (change: Change, fail: (say: (was: string) => string) => void = setError) => (busy ? undefined : (last.current = makeAndRead(change, fail)));
   const makeAndRead = async ({ make, done, said }: Change, fail: (say: (was: string) => string) => void) => {
     const mine = ++turn.current;
     setBusy(true);
     unsay();
-    setInviteError("");
     let failed = false;
+    let unheard = () => {};
     const show = (now: State) => {
       setState(now);
+      if (failed && !done(now)) unheard();
       if (failed && !done(now)) return fail((was) => was.replace(` ${FROM_BEFORE}`, ""));
       setError("");
       fail(() => "");
@@ -261,6 +268,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
       await make(await fileApp(app));
     } catch (e) {
       failed = true;
+      if (!dialog.current?.open) unheard = () => sayAfter(e);
       fail(() => (e as Error).message);
       setBusy(false);
     }
@@ -271,6 +279,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
     } catch {
       if (mine !== turn.current) return;
       owed.current = show;
+      unheard();
       if (failed) fail((was) => was && `${was} ${FROM_BEFORE}`);
       else setError(`${said()} ${FROM_BEFORE}`.trim());
     } finally {
@@ -399,6 +408,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
       await deleteLiveWorkerLiveFiles(liveWorker, eraseAppData);
       onClose();
     } catch (e) {
+      if (!dialog.current?.open) return sayAfter(e);
       setError((e as Error).message);
       setBusy(false);
     }
@@ -408,7 +418,10 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
   async function asked(name: string) {
     if (!busy) unsay();
     alsoSay(`Asked ${name}. The file stays yours until a day after they accept.`);
-    await last.current;
+    const before = last.current;
+    await before;
+    // A change made since then reads the file too.
+    if (last.current !== before) return;
     turn.current++;
     await refresh().catch(() => {
       const show = owed.current ?? setState;
@@ -461,6 +474,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
     // The Share sheet, like the New and Open dialogs: the file's name, invite, the people with their roles, who the
     // link lets in, then Done. Its menus open inside it.
     <Dialog
+      ref={dialog}
       dismissOnBackdrop
       onClose={onClose}
       className={`sharing-sheet [--dialog-width:500px] open:flex open:flex-col open:gap-4.5 [&_h2]:min-w-0 [&_h2]:overflow-hidden [&_h2]:text-ellipsis [&_h2]:whitespace-nowrap [&_h3]:m-0 [&_h3]:text-ui [&_h3]:font-normal [&_h3]:text-muted-foreground [&_.avatar]:text-caption [&_.avatar]:font-book [&_.avatar]:tracking-[0.02em] [&_.avatar]:text-muted-foreground ${state?.isOwner ? " owner" : ""}`}

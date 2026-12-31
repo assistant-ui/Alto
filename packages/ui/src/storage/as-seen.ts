@@ -57,7 +57,7 @@ export function markOf(what: unknown): string {
 export const mayGo = (there: { text: string; rev: string; more?: boolean }, rev: unknown, kept?: string): boolean => (!there.text && !there.more) || there.text === kept || there.rev === rev;
 
 // A rev is a receipt for having read: it goes out only with all that it covers, in what a tool reads, in the answer to a
-// change and in a refusal. An agent that has it may replace or delete the thing, whatever it was shown.
+// change and in a refusal, and after it: what is cut short on the way has lost the rev first. An agent that has it may replace or delete the thing, whatever it was shown.
 
 /** One thing an agent's call would have changed unread. */
 export type Unread = {
@@ -79,7 +79,8 @@ export type Unread = {
 export const revsOfParts = (parts: Readonly<Record<string, string>>): Record<string, string> => Object.fromEntries(Object.entries(parts).map(([key, text]) => [key, markOf(text)]));
 /**
  * Of a thing's texts (`there`, by key), those a call would write over (`to`; null takes one away) unread. `revs`: the rev of each as the
- * call names it. The call has to bring them: what the page remembers of its own answers is no receipt.
+ * call names it. The call has to bring them: what the page remembers of its own answers is no receipt. A text has to have all that the call
+ * writes over: where that is a thing's place, its place.
  */
 export function unreadParts(there: Readonly<Record<string, string>>, to: Readonly<Record<string, string | null>>, revs: unknown, what: (key: string) => string): Unread[] {
   const named = (typeof revs === "object" && revs ? revs : {}) as Record<string, unknown>;
@@ -109,7 +110,7 @@ export function notDone(...all: readonly Unread[]): string {
     if (!text) return `${why} Read it again first.`;
     if (text.length > room) return `${why} Read it again first: it is too long to show here.`;
     room -= text.length;
-    return now === undefined ? `${why} Read it again first. It says now:\n\n${text}` : `${why} It has ${by} ${now} now, and says:\n\n${text}`;
+    return now === undefined ? `${why} Read it again first. It says now:\n\n${text}` : `${why} It says now:\n\n${text}\n\nThat is ${by} ${now}.`;
   });
   const rest = all.slice(FEW, FEW + 50).map((one) => one.what);
   const uncounted = all.length - said.length - rest.length;

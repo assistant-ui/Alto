@@ -16,6 +16,7 @@ import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
 import { driveChange, dropCloudTreeCache } from "../../files/listing/cloud-cache";
 import { notifyLiveFilesChanged } from "../../files/livefile/records";
 import { discardByDid } from "../live-workers/calls";
+import { holdPage } from "../../shell/tabs/work";
 import type { UploadAsk } from "./upload-ask";
 import { keptForm, wholeCharacters } from "../../../../../packages/protocol/src/file-names";
 
@@ -29,6 +30,8 @@ const JSON_BYTES = 1024 * 1024 - 1024;
 const PART = 1024 * 1024;
 const PREVIEW_BYTES = 500 * PART;
 const AT_ONCE = 4;
+/** How long the page is held on after a file: Library sends several one after another, and asks for the next only then. */
+const NEXT_MS = 2000;
 /** The longest name a file has. A longer one loses its start, not its extension. */
 const MAX_NAME = 120;
 
@@ -129,6 +132,7 @@ export async function uploadFile({ upload, file, host, folder }: UploadAsk): Pro
   const stop = new AbortController();
   const now = { share: 0, stop };
   going.set(upload, now);
+  const letGo = holdPage();
   try {
     const { app: of, name, fill } = await filling(file);
     const app = await appHere(of);
@@ -167,6 +171,7 @@ export async function uploadFile({ upload, file, host, folder }: UploadAsk): Pro
     return { key: id };
   } finally {
     going.delete(upload);
+    setTimeout(letGo, NEXT_MS);
     dropCloudTreeCache();
   }
 }

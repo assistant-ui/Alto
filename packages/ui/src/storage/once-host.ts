@@ -57,6 +57,12 @@ export class Once {
     return typeof id === "string" ? this.#sql(`SELECT made FROM once_made WHERE id = ?`, id).map((r) => JSON.parse(String(r.made)) as T) : [];
   }
 
+  /** What was answered for `id`, if it was done. */
+  answer<T>(id: string): T | undefined {
+    const [had] = this.#sql(`SELECT answer FROM once_done WHERE id = ?`, id);
+    return had && (JSON.parse(String(had.answer)) as T);
+  }
+
   /**
    * Does `work` for `id`, once, and answers what it answered then. `sent` is what was asked for: an id that comes back
    * with something else is `changed`'s, which says so, or does that instead and answers for it. No id (an agent's call, a

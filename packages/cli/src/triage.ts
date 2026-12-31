@@ -33,7 +33,7 @@ export type TriageFile = { id: string; name: string; type: string; size: number 
  * `replyTo`: the Triage message it follows up (written in that message's view on the page): it goes where that one goes.
  */
 export type TriageEntry = { id: string; text: string; at: number; source: string; from?: { board: string; task?: string }; files?: TriageFile[]; mode?: MessageMode; replyTo?: string; placement?: TriagePlacement };
-/** What the workspace's inbox.place answers (apps/board/src/actor/workspace.ts placeEntry). */
+/** What the workspace's triage.place answers (apps/board/src/actor/workspace.ts placeEntry). */
 export type PlaceToolAnswer = { entry: TriageEntry; board: string; task: string; copy: string; changed: boolean; redacted?: true; kept?: number };
 type TriageInfo = { kind: string; protocol: string; head: number; unplaced: number };
 
@@ -76,9 +76,9 @@ export function followPersonal(entry: BoardEntry, to: { url?: string }): BoardEn
   return next;
 }
 
-/** Triage over HTTP: the same requests, sign-in and retries as a board's, under `/api/inbox/`. */
+/** Triage over HTTP: the same requests, sign-in and retries as a board's, under `/api/triage/`. */
 export class TriageClient extends BoardClient {
-  protected override readonly area: string = "inbox";
+  protected override readonly area: string = "triage";
   protected override readonly mcpArea: string = "workspace";
   protected override says() {
     return agentSays(this.identity.agent);
@@ -97,7 +97,7 @@ export class TriageClient extends BoardClient {
    */
   placeTool = async (args: { id: string; key?: string; new?: true; board?: string; title?: string; text?: string; url: string }): Promise<PlaceToolAnswer | { unreached: string; made?: string } | undefined> => {
     try {
-      return await this.viaTool("inbox.place", args, async () => undefined, (value) => value as PlaceToolAnswer);
+      return await this.viaTool("triage.place", args, async () => undefined, (value) => value as PlaceToolAnswer);
     } catch (error) {
       if (!(error instanceof Refused) || error.code !== "unreached") throw error;
       return { unreached: error.message, ...(typeof error.data?.made === "string" && { made: error.data.made }) };

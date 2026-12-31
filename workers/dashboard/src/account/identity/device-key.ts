@@ -1,18 +1,15 @@
 // This browser's key for starting agents, and what it signs. A computer starts an agent only when a device its
-// person added there signed the start, or once that person said yes to it on the computer itself (a host that `asksNew`:
-// harness-sdk's harness-launcher; one without refuses it, its
-// agentbase), so what passes the start on can't make or change one. The key is the shell's own (shellKey), one per person
+// person added there signed the start, or once that person said yes to it on the computer itself (harness-sdk's
+// harness-launcher), so what passes the start on can't make or change one. The key is the shell's own (shellKey), one per person
 // and browser, and can't be read out; no app gets it. An app has a start signed only through Alto's start sheet, and its person's words
 // for a file of its own. The host knows it by its code, which the person types there.
 //
 // Signed (@statewire/signature, event `session.start`): the session's id, made here, the provider, the folder, the
-// first message, the model and the effort, for that one host. What opens in the session, its name and later messages aren't.
-// So a host that asks for this runs no start, unasked, that no browser of its person's made. That isn't proof against the cloud,
-// which serves this page: one taken over could have it sign. A host that asks its person
-// (`confirms`) can stop that one, unless the browser is on its list and the folder allowed: that it runs unasked. One without
-// `confirms` has no question, and runs every start whose signature checks out. Nor does
-// this signature cover an agent that runs: what its files say reaches it through the cloud unsigned, and so does what the
-// person writes to it in an app that doesn't have their words signed. A start with no first message is signed as such, and that agent hears everything it is told that way.
+// first message, the model and the effort, for that one host. The session's name isn't. What the person sends the agent later
+// is signed too, each word by itself (agents/sessions/agent-commands.ts).
+// So a host runs no start, unasked, that no browser of its person's made. That isn't proof against the cloud,
+// which serves this page: one taken over could have it sign. A host asks its person, unless the browser is on its list
+// and the folder allowed: that it runs unasked. Nor does this signature cover what the files an agent opens say: that reaches it through the cloud.
 import { limited } from "../../platform/cloud/answer-limit";
 import { formatCode, pairingCode, sign, signedBytes } from "@statewire/signature";
 import type { HostResume, HostStart } from "../../../../cloud/agents/sessions/protocol";

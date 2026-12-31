@@ -1,7 +1,7 @@
 import { decimalSignsOf } from "../../shared/decimal-sign";
 import { cellsOf, nextBar } from "../../shared/markdown-table";
 import { separatorOf } from "../../shared/separator";
-import { parseNumber } from "../shared/sheet";
+import { CURRENCIES, parseNumber } from "../shared/sheet";
 
 // A leading quote on the clipboard is literal unless the first unescaped quote after it ends the field.
 function isQuotedTsvField(text: string, start: number): boolean {
@@ -88,9 +88,11 @@ const FORMULA_LIKE = /^'*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
 /** Protect formula-like text on copy and export. Numbers such as -5 bypass this helper. */
 export const asText = (text: string) => (FORMULA_LIKE.test(text) ? `'${text}` : text);
 
+const NEGATIVE = new RegExp(String.raw`^([${CURRENCIES}]?)\s*\((.*)\)$`);
+const SPACED = new RegExp(String.raw`^(-?[${CURRENCIES}])\s+`);
 /** A number in an accounting format as Sheets spells it: " $ (1,234.50) " is -$1,234.50, " $ 5.00 " is $5.00. Undefined for other text. */
 function accounting(field: string): string | undefined {
-  const plain = field.trim().replace(/^(\$?)\s*\((.*)\)$/, "-$1$2").replace(/^(-?\$)\s+/, "$1");
+  const plain = field.trim().replace(NEGATIVE, "-$1$2").replace(SPACED, "$1");
   return plain !== field.trim() && parseNumber(plain) !== undefined ? plain : undefined;
 }
 

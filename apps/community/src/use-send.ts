@@ -18,6 +18,7 @@ export function useSend({
   state,
   send,
   me,
+  canPostIn,
   problem,
   onNotice,
   onStreamDeleted,
@@ -26,6 +27,8 @@ export function useSend({
   state: State;
   send: Send;
   me?: string;
+  /** Whether the person may post in a channel or thread now. */
+  canPostIn: (stream: string) => boolean;
   problem: (e: unknown) => void;
   onNotice: (text: string) => void;
   onStreamDeleted: (id: string) => void;
@@ -95,7 +98,7 @@ export function useSend({
     streams.current = now;
   }, [state.channels, state.threads]);
   const uploads = useUploads(worker, (id) => send.discard(id), problem);
-  const held = uploads.uploads.length > 0 || lost.length > 0;
+  const held = uploads.uploads.some((u) => canPostIn(u.stream)) || lost.length > 0;
   useEffect(() => void (unsent.held = held), [held]);
 
   const sendMessage = (channelId: string, streamId: string, text: string, replyTo?: Answered) => {

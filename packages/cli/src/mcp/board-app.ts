@@ -24,6 +24,8 @@ import { runSpan, spanToolNames, type McpFile, type Span, type SpanOptions } fro
 import { movedEndingRefusal } from "../moved-ending.ts";
 import { sessionName } from "../session.ts";
 import { textFromStdin } from "../stdin-text.ts";
+import { NO_WORKSPACE } from "../places.ts";
+import { NEXT } from "../text.ts";
 import { shellFlag, shellWord } from "../shell.ts";
 import { signedFileHash } from "../trust.ts";
 import { CLI_VERSION } from "../update.ts";
@@ -32,7 +34,7 @@ import { isLoopback } from "../auth.ts";
 import type { BoardEntry } from "../config.ts";
 import type { Out } from "../host.ts";
 
-const COMMAND = "board";
+const COMMAND = "inbox";
 const endpointOf = (url: string) => `${url.replace(/\/+$/, "")}/mcp`;
 
 /** The Board's files here: the workspace (which lists its boards), else the boards attached here. */
@@ -48,10 +50,18 @@ function entryOf(file: McpFile): BoardEntry {
   return { url: file.url, name: file.command, ...(dev !== undefined && { dev }) };
 }
 
-/** Who calls on a file: this session's agent (under the host's sign-in agent, as the module names it there), its session, the item it handles. */
-function headersOf(file: McpFile): Record<string, string> {
-  const { agent, session } = new BoardClient(entryOf(file), identityOf()).identity;
-  return { ...(agent && { "x-board-agent": agent }), ...(session && { "x-board-session": session }), ...(process.env.ALTO_RE && { "alto-re": process.env.ALTO_RE }) };
+/**
+ * How a file's MCP requests go out: as every other request of this CLI to it (BoardClient.mcp): its sign-in, a refused
+ * token renewed once, this session's agent under the name the host's sign-in gives it, a workspace that moved followed.
+ */
+function sendTo(file: McpFile): typeof fetch {
+  const workspace = personalTriage();
+  const client = workspace && file.url === workspace.url ? new WorkspaceClient(workspace, identityOf()) : new BoardClient(entryOf(file), identityOf());
+  return async (_url, init) => {
+    // Only calls: the server streams nothing to this command outside their answers.
+    if (init?.method !== "POST" || typeof init.body !== "string") return new Response(null, { status: 405 });
+    return client.mcp(JSON.parse(init.body), Object.fromEntries(new Headers(init.headers)), init.signal ?? undefined);
+  };
 }
 
 /** A task the board filed, into its person's session (the module's attachToSession): the board's own task only. */
@@ -91,7 +101,10 @@ async function checkFile(meta: Record<string, unknown> | undefined, sha256: stri
   return `refused (file_changed): ${id}'s bytes are not the ones its message was signed with: the file changed on the board since. Nothing was written. Ask your owner for it again.`;
 }
 
-const OPTIONS: SpanOptions = { caller: { name: "alto-cli", version: CLI_VERSION }, headers: headersOf, after: intoSession, checkFile };
+const OPTIONS: SpanOptions = { caller: { name: "alto-cli", version: CLI_VERSION }, send: sendTo, after: intoSession, checkFile, hint: (code) => (Object.hasOwn(NEXT, code) && !NEXT[code]!.includes("KEY") ? NEXT[code] : undefined) };
+
+/** The session's commands that are its workspace's tools; `session`, `session show`, `list` and `move` are the module's. */
+const SESSION_TOOLS = new Set(["start", "say", "rename", "doc", "attach", "detach", "wrap", "reopen", "end"]);
 
 /**
  * Whether a command line is the module's whatever the Board's files serve: one of its own commands (LOCAL: hook,
@@ -102,6 +115,7 @@ function moduleOnly(argv: readonly string[]): boolean {
   const [first, second] = argv;
   if (first === "help") return true;
   if (!first || first.startsWith("-")) return false;
+  if (first === "session" && second && SESSION_TOOLS.has(second)) return false;
   if (LOCAL.has(first)) return !(first === "attachment" && second === "get") || argv.includes("--temp");
   return first === "add" && argv.some((a) => a === "--message" || a.startsWith("--message="));
 }
@@ -122,6 +136,13 @@ export async function boardCommand(argv: string[], io: Out): Promise<number> {
   const listing = !argv.length || (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h"));
   if (moduleOnly(argv)) return boardModule(argv, io);
   const span = boardSpan();
+  if (argv[0] === "session") {
+    if (!span.root) {
+      io.err(NO_WORKSPACE);
+      return 2;
+    }
+    return runSpan(COMMAND, span, textFromStdin(argv), io, OPTIONS);
+  }
   if (!span.root && !span.parts.length) return boardModule(argv, io);
   const tools = await spanToolNames(span, OPTIONS);
   // No MCP here yet (a Board build from before alto.mcp), or not reachable: the module, as before.

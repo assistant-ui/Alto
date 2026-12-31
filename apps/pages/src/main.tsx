@@ -78,6 +78,7 @@ import { cloudTransport } from "@alto-os/sdk/statewire";
 import { ago } from "alto-ui/ago";
 import { useAppName } from "alto-ui/app-name";
 import { listRow } from "alto-ui/in-time";
+import { AltoEyes, EarlierChats, useAltoReady } from "alto-ui/alto-eyes";
 import { AskAlto, PANEL as CHAT, useDocked } from "alto-ui/ask-alto";
 import "alto-ui/caret-in-sight";
 import { useSharedDraft } from "alto-ui/shared-draft";
@@ -116,8 +117,9 @@ import { addComment, apply, CODES, COMMENTS, diff, editComment, emptyPage, files
 import type { Commands, State } from "../backend/src/host";
 import { isSeen, type Named, type Seen } from "../shared/named";
 import { GLYPHS } from "../shared/glyphs";
-import { wordList } from "./words";
+import { wordList } from "alto-ui/gone";
 import { assistantOf } from "./assistant";
+import { offerPage } from "./offer";
 import { blockWords, filesOf, fromText, gridIn, mediaIn, rowsOf, skillIn, toDocument, toPlain, toText } from "./clip";
 import { Editor } from "./editor";
 import { drawn, GLYPH, glyphOf, PageIcon, PageMark } from "./glyphs";
@@ -309,6 +311,7 @@ const COMMANDS: { name: string; rows: { label: string; keys?: string; type?: str
       { label: "Code", keys: "mod+e", type: "`code`" },
       { label: "Highlight", keys: "mod+shift+h", type: "==highlight==" },
       { label: "Link", keys: "mod+k" },
+      { label: "Go to the bar over selected words", keys: "alt+F10" },
     ],
   },
   {
@@ -1408,7 +1411,11 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   }, [tight, left, side]);
   /** Ask Alto is a panel at the right too, where it was put there: another one opened takes its place, and it theirs. */
   const assistant = assistantOf(file);
-  const docked = useDocked(assistant, !tight);
+  const answering = useAssistant(assistant, (a) => a.turns.some(isBusy));
+  /** Alto's own assistant works in this file, and Pages' has no answer to end: the page shows Alto's, and Pages' own is gone. */
+  const ready = useAltoReady();
+  const altos = ready && !answering;
+  const docked = useDocked(assistant, !tight) && !altos;
   useEffect(() => {
     if (docked) setSide(undefined);
   }, [docked]);
@@ -1444,8 +1451,9 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const [about, setAbout] = useState<Quoted>();
   /** What is being asked about, in the one line where the marks' pill was (alto-ui/ask-field). */
   const [asking, setAsking] = useState<Asked & { first?: string }>();
-  const answering = useAssistant(assistant, (a) => a.turns.some(isBusy));
   const askAbout = () => {
+    // It reads what is selected with the page (offer.ts).
+    if (altos) return alto.experimental.assistant.open();
     const selection = getSelection();
     const range = !whole && selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : undefined;
     setAsking({ quote: (whole ? blockWords(picked) : (selection?.toString() ?? "")).trim(), ids: chosen!.ids, range });
@@ -1553,6 +1561,13 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   // viewer's words never have the keyboard, so their ⌘A would take the buttons too, and the tables ahead of the words.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      // Tab sets a list's row in, so it can't lead to the bar over the words there.
+      if (e.key === "F10" && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+        const first = document.querySelector<HTMLElement>(".marks button");
+        if (!first) return;
+        e.preventDefault();
+        return first.focus();
+      }
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
       if (e.key === "/") setCommands((open) => !open);
       else if (shortcutKey(e) === "d" && !e.repeat) setDark(!isDark());
@@ -1653,7 +1668,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   // An app's page can't be picked here yet: an agent's edit makes one, or an app fence in pasted Markdown.
   // A sandbox page's components are rows of it, each an example that starts with its name.
   const components = slash && project ? componentsOf(files).map(({ name, path }) => ({ kind: "example" as const, label: name, icon: ComponentIcon, about: `From ${path}`, group: "Components" as const, find: "example component", text: `<${name} />` })) : [];
-  const offered = [...components, ...KINDS, ...DOES.map((d) => (d.kind === "assistant" ? { ...d, label: `${d.label} ${name}`.trim() } : d))].sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
+  const offered = [...components, ...KINDS, ...DOES.map((d) => (d.kind === "assistant" ? { ...d, label: `${d.label} ${altos ? "Alto" : name}`.trim() } : d))].sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
   type Offer = ((typeof DOES)[number] | (typeof KINDS)[number] | Tag) & { text?: string; href?: string };
   const typed = slash?.sign === "@" ? slash.query.trim().toLowerCase() : undefined;
   /** What outside Pages there is to link to, by name. `ask`: Alto may ask the person now. */
@@ -1697,7 +1712,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       setAbout({ block: line, quote: plain(fromMarkdown(words)).replace(/\s+/g, " ").trim().slice(0, COMMENTS.quote) });
     } else if (k.kind === "templates") setTemplates("here");
     else if (k.kind === "link") (listed.reload(), setLinking(true));
-    else if (k.kind === "assistant") assistant.show();
+    else if (k.kind === "assistant") altos ? alto.experimental.assistant.open() : assistant.show();
     else onMake({ parent: file });
   };
   const at = Math.min(row, found.length - 1);
@@ -1950,6 +1965,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const everyone = [...people, ...away];
   // The page's assistant works on the page as it is now, with what this person has selected in it.
   assistant.desk = { page: state, editor, canEdit, at: chosen?.ids ?? [], caret: !!chosen?.collapsed && !chosen.whole, members };
+  // Alto's works on the same.
+  useEffect(() => (ready ? offerPage(() => assistant.desk, canEdit) : undefined), [ready, canEdit, assistant]);
   /**
    * A file of Markdown or plain text from the person's computer, as a page's writing: this page's while it is empty, or
    * a new page's (`fresh`, as the menu's New page asks). Its first heading, or its name, is the title of a page with none.
@@ -2345,13 +2362,17 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           </button>
         </Tip>
       )}
-      <AskAlto
-        assistant={assistant}
-        placeholder={canEdit ? "Work with this page" : "Ask about this page"}
-        useOffers={offers}
-        more={more}
-        mayRestart={mayRestart}
-      />
+      {altos ? (
+        <AltoEyes />
+      ) : (
+        <AskAlto
+          assistant={assistant}
+          placeholder={canEdit ? "Work with this page" : "Ask about this page"}
+          useOffers={offers}
+          more={more}
+          mayRestart={mayRestart}
+        />
+      )}
       <header className="bar">
         <div className="bar-side">
           {/* The panel of the person's pages, at the left. Its icon says what a press does, and it is tinted while the panel is open, as a button that is on. */}
@@ -2477,6 +2498,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
               {seeking ? find : <div className="pill">{searching}</div>}
             </div>
           )}
+          {altos && <EarlierChats assistant={assistant} app={name} />}
           {canEdit ? (
             <>
               {/* The kit's LikeButton with a pin, as Alto's own pin is: it fills with a pop as it is pinned. */}
@@ -2543,7 +2565,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
 
       <Float show={marking}>
         {() => (
-        <div ref={sized} className="pill floats marks" role="toolbar" aria-label={whole ? "Selected blocks" : "Selected text"} style={over(box!, 32)}>
+        <div ref={sized} className="pill floats marks" role="toolbar" aria-label={whole ? "Selected blocks" : "Selected text"} style={over(box!, 32)} onKeyDown={(e) => e.key === "Escape" && e.currentTarget.contains(e.target as Node) && root.current?.focus({ preventScroll: true })}>
           <button type="button" className="tb" onMouseDown={keep} onClick={askAbout}>
             <Icon name={AltoLogo} />
             <span>Ask AI</span>
@@ -2614,7 +2636,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           }}
           onUndo={() => editor!.refuse()}
           onAccept={() => editor!.accept()}
-          onAsk={(words) => ask(words, changed())}
+          onAsk={altos ? undefined : (words) => ask(words, changed())}
           mayRestart={mayRestart}
           onRestart={(words) => assistant.draft(words, [quoted(changed())])}
           onProblem={(why) => say(why, true)}

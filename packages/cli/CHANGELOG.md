@@ -5,6 +5,15 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 
 ## 0.1.6, built from Dec 27, 2026
 
+- `alto inbox session start`, `say`, `rename`, `doc`, `attach`, `detach`, `wrap`, `reopen` and `end` are tools of your
+  workspace, as the board's commands are: `--help` on each says what it takes. The notes are written with
+  `--text-file <path|->` or `--text` (they were `--set-file` and `--set`), and `rename` names a session with
+  `--session` alone. They no longer ask any board, so one that is down doesn't stop them.
+- Your workspace's tool that places a Triage entry on a task is called `triage.place` (it was `inbox.place`). If you
+  switched `inbox.place` off for an agent session, switch `triage.place` off there.
+- A command line that a tool doesn't take is answered with that tool's help, for every attached app.
+- A file whose host restarts is asked again for a few seconds, and a write whose answer was lost says that it may have
+  happened.
 - `alto inbox <command>` runs what `alto board <command>` does. `alto inbox` alone still lists what waits on the agent.
 - What came in and is on no task yet is called Triage: `alto board triage` lists it, and `alto board thread TRIAGE` shows
   the board's, and `--board TRIAGE` names your workspace. It was called Inbox; `alto board inbox` and `INBOX` go on working.

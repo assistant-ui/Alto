@@ -6,7 +6,7 @@ import { lay, type Kept } from "alto-ui/lay";
 import { rebase } from "alto-ui/rebase";
 import { useRemovedWords } from "alto-ui/removed-words";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { MAX_CHARS, type Item } from "../shared/board";
+import { MAX_CHARS, MAX_SIDE, type Item } from "../shared/board";
 import type { ById } from "../shared/geometry";
 import type { Send } from "./board";
 import type { Drawing } from "./draw";
@@ -195,13 +195,23 @@ export function useBoardWords({
   /**
    * An item's words came to another height than it has: a text is as tall as its words, a note at least. It grows on
    * any page that can write, and comes down only on the one that changed it, so two pages that measure a pixel apart
-   * never take turns.
+   * never take turns. Those of one draw are measured together once all their words are in, and go as one change: measured
+   * each by itself, every one lays out the page again, and each change works out the whole board again.
    */
-  const onFit = useEvent((item: Item, need: number) => {
-    // Not one that is being drawn, that anyone has in hand, or that is on its way (Stage): only as the board has it.
-    if (!canEdit || holding() || drawingParts.has(item.id) || real.get(item.id) !== item) return;
-    if (Math.abs(need - item.h) < 1 || begun?.() === false) return;
-    if (need > item.h || (item.kind === "text" && history.wasTouched(item.id))) send.change([{ id: item.id, h: need }]).catch(() => {});
+  const fits = useRef<[Item, () => number][]>([]);
+  const fitAll = useEvent(() => {
+    const change = fits.current.splice(0).flatMap(([item, need]) => {
+      // Not one that is being drawn, that anyone has in hand, or that is on its way (Stage): only as the board has it.
+      if (!canEdit || holding() || drawingParts.has(item.id) || real.get(item.id) !== item) return [];
+      const h = need();
+      // The board refuses a taller one, and all that goes with it.
+      if (Math.abs(h - item.h) < 1 || h > MAX_SIDE || begun?.() === false) return [];
+      return h > item.h || (item.kind === "text" && history.wasTouched(item.id)) ? [{ id: item.id, h }] : [];
+    });
+    if (change.length) send.change(change).catch(() => {});
+  });
+  const onFit = useEvent((item: Item, need: () => number) => {
+    if (fits.current.push([item, need]) === 1) queueMicrotask(fitAll);
   });
 
   return { editing, setEditing, onText, onFit, removed, lost };

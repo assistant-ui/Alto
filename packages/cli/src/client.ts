@@ -194,7 +194,7 @@ function toolOf(command: string, args: Record<string, unknown>): [string, Record
   return undefined;
 }
 /** The workspace's tools that tell its boards themselves (apps/board/src/statewire/workspace-mcp.ts): no protocol command's. */
-const WORKSPACE_TOOLS = new Set(["dates.set", "dates.remove", "inbox.place"]);
+const WORKSPACE_TOOLS = new Set(["dates.set", "dates.remove", "triage.place"]);
 /** The board's hook tools that write (apps/board/src/statewire/mcp.ts hookTools): each takes its `once` key. */
 const HOOK_WRITES = new Set(["hook.register", "hook.run", "hook.run.end", "hook.run.beat", "agent.inbox.handle"]);
 /** The protocol commands of an agent's own that are the board's tools as they are (its MCP server's agentTools). */
@@ -302,7 +302,7 @@ export class BoardClient {
     };
   }
 
-  /** Where the actor's routes are: `/api/board/` (a person's Triage: `/api/inbox/`, triage.ts). */
+  /** Where the actor's routes are: `/api/board/` (a person's Triage: `/api/triage/`, triage.ts). */
   protected readonly area: string = "board";
   /** Where its MCP server is, under `/api/`: the board's (a person's workspace: `workspace`, triage.ts). */
   protected readonly mcpArea: string = "board";

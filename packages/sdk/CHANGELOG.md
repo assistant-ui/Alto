@@ -8,6 +8,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- `alto.experimental.assistant` (experimental: it may change or go at any time): a tool may say with `loses(input, { turn })`
+  what a call takes away of what people wrote. Alto shows the person that and asks before the call runs. `turn` is the same
+  for all calls of one answer, to add up many small losses.
 - `alto.connections.connect("atproto")` asks for the person's Atmosphere account without a request: the same prompts
   a first call gets, then `{ did, handle, url }`.
 - `connections.fetch` takes a `Blob`, `ArrayBuffer` or typed array as a body, for an Atmosphere account's

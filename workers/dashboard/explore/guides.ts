@@ -171,7 +171,7 @@ function llms(pages: Doc[]) {
     "- [Statewire](https://alto-os.com/explore/docs/statewire-api.md)",
     "- [Embed an app](https://alto-os.com/explore/docs/shell-api.md)",
     "- [Use the CLI](https://alto-os.com/explore/docs/cli.md)",
-    "- [Board HTTP routes](https://alto-os.com/explore/docs/board-contract.md)",
+    "- [Inbox HTTP routes](https://alto-os.com/explore/docs/board-contract.md)",
     "",
     ...sections(pages).flatMap(({ title, items }) => [`## ${title}`, "", ...items.map((p) => `- [${p.title}](${SITE}${markdownPath(p)}) ${p.summary}`), ""]),
   ].join("\n");

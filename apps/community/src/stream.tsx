@@ -9,7 +9,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { happened, type Agent, type Member, type Message, type State, type Thread } from "../shared/community";
 import { answering } from "./agents";
 import { Composer, type Pending, type Place } from "./composer";
-import { MessageFiles, type Upload } from "./files";
+import { MessageFiles, UploadTray, type Upload } from "./files";
 import { useStream, type Documents } from "./history";
 import type { Send } from "./main";
 import { type Mentionable } from "./mentions";
@@ -402,17 +402,17 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                       onReply={() => setReplying(m)}
                       onEdit={() => {
                         const { text, over, sent } = typed.current;
-                        // One is changed at a time: what was typed over another is for the person to copy.
-                        if (text?.trim() && text !== over?.message.text && !sent) onLost("Your other edit was closed.", text);
+                        // One is changed at a time: what was typed over another is for the person to copy, what isn't in its save on the way.
+                        if (text?.trim() && text !== over?.message.text && text !== sent) onLost("Your other edit was closed.", text);
                         typed.current = { over: { message: m, at: version() } };
                         unsent.type(place.id, typed.current);
                         setEditing({ id: m.id, at: version() });
                       }}
                       onEdited={async (text) => {
                         const [mine, was] = [typed.current, typed.current.text];
-                        mine.sent = true;
+                        mine.sent = text;
                         const saved = await onEdit(m, text, editing?.at);
-                        delete mine.sent;
+                        if (mine.sent === text) delete mine.sent;
                         // Its field closed since, or the stream was left: another one open by now stays as it is, and what was sent and refused has no other place.
                         if (!scroller.current || typed.current !== mine) {
                           if (mine.text === was) unsent.edited(place.id, mine);
@@ -459,6 +459,12 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
           onSend(text, replying);
           setReplying(undefined);
         }} />
+      ) : uploads.length ? (
+        // Attached before they couldn't post any more: still here to take off.
+        <div className="composer">
+          <UploadTray uploads={uploads} onRetry={onRetryUpload} onRemove={onRemoveUpload} />
+          <p className="composer-note">{cannotPost ?? "You can't post here any more."}</p>
+        </div>
       ) : (
         cannotPost && <p className="composer-note">{cannotPost}</p>
       )}

@@ -20,7 +20,7 @@ import { channelWatch } from "./channel-check.ts";
 import { AGENT_SUBCOMMANDS, launches, mistaken, runAgent, type Setup } from "./agent.ts";
 import { inboxOf, inboxText as waitingText, unreadWhy } from "./agent-inbox.ts";
 import { leave, rename } from "./presence.ts";
-import { addressOf, keepByCliUrl, pageCliUrl, resolveAddress } from "./address.ts";
+import { addressOf, bareUrl, keepByCliUrl, pageCliUrl, resolveAddress } from "./address.ts";
 import { AntigravityError, antigravityHearing, installAntigravity } from "./antigravity.ts";
 import { runAntigravity, runListen } from "./antigravity-wake.ts";
 import { CodexError, installCodex, type CodexInstall } from "./codex.ts";
@@ -31,7 +31,7 @@ import { TRIAGE_LANE, TriageClient, copyId, entriesText, triageClient, personalT
 import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type ProjectRef, type WorkspaceInfo } from "./workspace.ts";
 import { compareWorkspaces, exportWorkspace, importWorkspace, markMoved, moveClient } from "./workspace-move.ts";
 import { datesText, startOf as dayStart, withNamedDates, type Moved } from "./dates.ts";
-import { STAYS_IN_SESSION, citeQuote, docHeader, replacedLines, sessionName, sessionText, sessionsText, severalOpen, withSection, type GoneLine, type OpenSession, type Session, type SessionDoc, type SessionMessage, type SessionView } from "./session.ts";
+import { STAYS_IN_SESSION, citeQuote, sessionName, sessionText, sessionsText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
 import { VIEW_HELP, checkViewSize, isView, viewArgs, viewCheck, viewRefusal } from "./view.ts";
 import { filePlaces, findAttachment } from "./attachment.ts";
 import { NO_WORKSPACE } from "./places.ts";
@@ -49,7 +49,6 @@ import { OneBoard, printable, runAcross, runOnBoard, saidLine, type Effects } fr
 import { CLI_VERSION, forgetHeard, isUpdateRequired, movedLine, nudgeLine, updateLine, waitForUpdate } from "./update.ts";
 import { autoUpdate, cliName, newsLine, selfUpdate } from "./self-update.ts";
 import { INBOX, NEXT, UNVERIFIED_ASK, clip, inTriage, triageText, isGone, isTriage, memberName, projectPath, resolveProject, stepText, taskLine, threadText, type Check } from "./text.ts";
-import { clock } from "./when.ts";
 import { plainPasted } from "./pasted.ts";
 import { CODE_USAGE, commandText, devicesText, findDevice, pairCommand, pairText, tellPaired, unpairCommand } from "./pairing.ts";
 import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, inPerson, pairedKeys, notePosted, signedFileHash, unverified } from "./trust.ts";
@@ -184,37 +183,10 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    Every command below takes --session <id>, the session it is for (a session.message
                                    event names it). Without it: the one open; with several open it is refused, listing
                                    them, and nothing is written.
-  board session start ['title'] [--minutes N]
-                                   Open one, beside any open; --minutes: its time box (nothing ends it on time).
-  board session say <text> [--session <id>] [--reply-to <message id>]
-                                   A message in its thread: as an agent, your answer to its owner. Answer in the session
-                                   the message came from: --session <its id>. --reply-to: under that message of it (its
-                                   session, naming none).
-  board session rename '<title>' [--session <id>]
-                                   Its title (an empty title: untitled); --session (or --id) names an ended one too.
-  board session doc [--session <id>] [--rev <n>] | --set-file <path>|- --base <rev> | --set '<notes>' --base <rev> | --edit-section '<heading>' --text-file <path>|- [--base <rev>]
-                                   Its notes: one short Markdown page you write and its owner reads (## Goals, ## Current
-                                   bets, ## Ruled out, ## Unverified; each line saying how it's known: tested, read or
-                                   guessed). Keep it short and current: rewrite it, never append a log. Alone: prints it
-                                   (its revision on stderr). --set-file replaces it whole over the revision you read
-                                   (--base; 0 for none yet): changed since (another agent's write), it's refused with the
-                                   notes as they are now. --set: the same, with the notes in
-                                   the command. --edit-section: one section's lines (a new heading goes at the
-                                   end; an empty file: out); refused while a code block lacks its end. A replaced line
-                                   that looks like a heading as high is named, with the commands that show and restore
-                                   the revision before (--json: replaced). Empty stdin is refused. Their owner's Update
-                                   arrives as session.doc.asked on board stream.
-  board session attach|detach <KEY>… [--session <id>]
-                                   Tasks into the session or out of it. board add puts what it files in the one
-                                   --session names, else in your owner's current session: the one he wrote in last,
-                                   if within the hour (none: no session). --no-session: none. A task can be in several.
-  board session wrap [--session <id>]
-                                   Start the close: the rounds follow in its thread (a digest, then each loose end).
-  board session reopen [--session <id>]
-                                   Back from wrapping up: it is open again (the page's Keep going). An ended one
-                                   --session names: open again, its tab back on the owner's page.
-  board session end [--digest <text>] [--session <id>]
-                                   It ends (only it: others stay open); the digest (what the close settled) stays with it.
+                                   Its writes (start, say, rename, doc, attach, detach, wrap, reopen, end) are the
+                                   workspace's tools: board session <word> --help describes each. board add puts what
+                                   it files in the session --session names, else in your owner's current one: the one he
+                                   wrote in last, if within the hour (none: no session). --no-session: none.
   board attachment get <id> [--out <path>] [--force] | [--temp] [--board <PREFIX> | --board TRIAGE]
                                    Download a message's file by its id (board thread lists a task's, board session your
                                    session thread's): to its own name here, or to --out (a file, or a folder to put it
@@ -480,15 +452,6 @@ const FLAGS: Record<string, readonly string[]> = {
   "project unlink": [],
   "project links": [],
   "session show": ["id", "session"],
-  "session start": ["minutes"],
-  "session say": ["session", "reply-to"],
-  "session rename": ["id", "session"],
-  "session doc": ["id", "session", "rev", "set", "set-file", "base", "edit-section", "text-file"],
-  "session attach": ["session"],
-  "session detach": ["session"],
-  "session wrap": ["session"],
-  "session reopen": ["session"],
-  "session end": ["digest", "session"],
   "session move": ["new", "board", "text", "session"],
   "session list": [],
   "attachment get": ["out", "force", "temp", "board"],
@@ -639,7 +602,7 @@ async function attach(io: Out, args: Args, human = true, closing = true): Promis
   // The board's file address (`<host>/<handle>/<folders>/<name>`) is looked up as its CLI URL, signed in, and the CLI
   // URL is what's kept: a rename or a move changes the address, never the CLI URL (address.ts). The board page's own
   // URL (`<host>/a/<DID>/<id>`, the address bar's) is its CLI URL at once.
-  const given = pageCliUrl(parsed) ?? raw.replace(/\/(api\/board\/?)?$/, "");
+  const given = pageCliUrl(parsed) ?? bareUrl(raw);
   const named = addressOf(parsed) ? await signingIn(io, parsed.origin, () => resolveAddress(parsed), human) : given;
   // Attached here already, by the site's other address too: it stays at the URL it has, with that sign-in.
   const url = Object.values(boards()).find((b) => sameBoardUrl(b.url, named))?.url ?? named;
@@ -752,7 +715,7 @@ async function triageCommand(io: Out, args: Args): Promise<number> {
     throw new Usage(`"${raw}" is not a URL.`);
   }
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback(raw))) throw new Usage("A Triage's URL is https (http only on this machine).");
-  const url = raw.replace(/\/(api\/inbox\/?)?$/, "");
+  const url = bareUrl(raw);
   const local = isLoopback(url) && !parsed.pathname.startsWith("/api/cloud/cli/");
   const dev = flag(args, "dev-user") ?? (local ? devUser() : undefined);
   const entry = { url, name: "Inbox", ...(dev !== undefined && { dev }) };
@@ -788,7 +751,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
       throw new Usage(`"${raw}" is not a URL.`);
     }
     if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback(raw))) throw new Usage("A workspace's URL is https (http only on this machine).");
-    const url = raw.replace(/\/(api\/(workspace|inbox)\/?)?$/, "");
+    const url = bareUrl(raw);
     const local = isLoopback(url) && !parsed.pathname.startsWith("/api/cloud/cli/");
     const dev = flag(args, "dev-user") ?? kept?.dev ?? (local ? devUser() : undefined);
     const entry = { url, name: "Workspace", ...(dev !== undefined && { dev }) };
@@ -1105,7 +1068,7 @@ function sessionFlag(args: Args): string | undefined {
 
 /** A session's id as the workspace makes them (s_ and hex), and the subcommands that take no words of their own. */
 const SESSION_ID = /^s_[A-Za-z0-9_]+$/;
-const NO_WORDS = new Set(["show", "doc", "wrap", "reopen", "end"]);
+const NO_WORDS = new Set(["show"]);
 
 /**
  * `board session show s_…` (AUI-492): a session's id given bare, where the subcommand takes no words (or with none, as
@@ -1308,7 +1271,6 @@ async function sessionCommand(io: Out, given: Args): Promise<number> {
   const client = sessionClient();
   // The session it is for (AUI-417): --session (a show's or a rename's --id too), else the one open.
   const named = sessionFlag(args);
-  const target = named ? { session: named } : {};
   if (sub === "show") {
     const view = await sessionView(client, named ?? flag(args, "id"));
     const checks = await sessionChecks(view);
@@ -1320,159 +1282,13 @@ async function sessionCommand(io: Out, given: Args): Promise<number> {
     print(io, args, { sessions }, () => sessionsText(sessions));
     return 0;
   }
-  if (sub === "start") {
-    const minutes = flag(args, "minutes");
-    if (minutes !== undefined && !/^\d+$/.test(minutes)) throw new Usage("--minutes is a whole number of minutes.");
-    const title = rest.join(" ").trim();
-    const r = await client.sessionCommand("session.start", { ...(title && { title }), ...(minutes && { minutes: Number(minutes) }) });
-    print(io, args, r, () => `Started the session ${sessionName(r.session!)} (${r.session!.id})${r.session!.endsAt ? `, until ${clock(r.session!.endsAt)}` : ""}.`);
-    return 0;
-  }
-  if (sub === "say") {
-    // The message it answers (AUI-480): the reply goes under it, in its session (naming none, that message's).
-    const replyTo = flag(args, "reply-to");
-    if (has(args, "reply-to") && !replyTo) throw new Usage(`--reply-to takes the id of the session's message you answer (${cmd("session")} lists them).`);
-    const text = need(rest.join(" ").trim() || undefined, "the message's text");
-    const r = await client.sessionCommand("session.say", { text, ...target, ...(replyTo && { replyTo }) });
-    print(io, args, r, () => `Said in the session ${sessionName(r.session!)} (${r.message!.id}).`);
-    return 0;
-  }
-  if (sub === "rename") {
-    if (!rest.length) throw new Usage(`Usage: ${cmd("session")} rename '<title>' [--session <id>]   (an empty title: untitled)`);
-    const id = named ?? flag(args, "id");
-    const r = await client.sessionCommand("session.rename", { title: rest.join(" ").trim(), ...(id && { id }) });
-    print(io, args, r, () => `The session ${r.session!.id} is ${sessionName(r.session!)} ${r.changed ? "now" : "already"}.`);
-    return 0;
-  }
-  if (sub === "doc") return sessionDoc(io, args, client);
-  if (sub === "attach" || sub === "detach") {
-    const keys = rest.map((k) => k.toUpperCase());
-    need(keys[0], "a task key");
-    const r = await client.sessionCommand(`session.${sub}`, { keys, ...target });
-    const same = keys.filter((k) => !r.keys?.includes(k));
-    print(io, args, r, () =>
-      [r.keys?.length ? `${sub === "attach" ? "Attached" : "Detached"} ${r.keys.join(", ")} ${sub === "attach" ? "to" : "from"} the session ${sessionName(r.session!)}.` : "", same.length ? `${same.join(", ")}: ${sub === "attach" ? "in it already" : "not in it"}.` : ""].filter(Boolean).join(" "),
-    );
-    return 0;
-  }
   if (sub === "move") {
     // The owner's words in a session stay there (AUI-480): nothing is moved, and it says what to do instead.
     const id = need(rest[0], `a message of the session (${cmd("session")} lists their ids)`);
     const found = await sessionMessage(client, id, named).catch(() => undefined);
     throw new Usage(STAYS_IN_SESSION(id, found?.session.id ?? named));
   }
-  if (sub === "wrap") {
-    const r = await client.sessionCommand("session.wrap", target);
-    print(io, args, r, () => (r.changed ? `Wrapping up the session ${sessionName(r.session!)}: run the close in its thread, then ${cmd("session")} end.` : `The session ${sessionName(r.session!)} is wrapping up already.`));
-    return 0;
-  }
-  if (sub === "reopen") {
-    const r = await client.sessionCommand("session.reopen", target);
-    print(io, args, r, () => (r.changed ? `The session ${sessionName(r.session!)} is open again (not wrapping up).` : `The session ${sessionName(r.session!)} is open already.`));
-    return 0;
-  }
-  if (sub === "end") {
-    const digest = flag(args, "digest");
-    const r = await client.sessionCommand("session.end", { ...(digest && { digest }), ...target });
-    print(io, args, r, () => (r.changed ? `Ended the session ${sessionName(r.session!)}.` : r.session ? `The session ${sessionName(r.session)} has ended already.` : "No session is open."));
-    return 0;
-  }
-  throw new Usage(`Usage: ${cmd("session")} [show | list | start ['title'] [--minutes N] | say <text> [--reply-to <message id>] | rename '<title>' | doc | attach <KEY>… | detach <KEY>… | wrap | reopen | end [--digest <text>]] [--session <id>]`);
-}
-
-/** A whole number flag (`--base`, `--rev`), or the usage that says so. */
-function count(args: Args, name: string): number | undefined {
-  const raw = flag(args, name);
-  if (raw === undefined && args.flags[name] === undefined) return undefined;
-  if (raw === undefined || !/^\d{1,9}$/.test(raw)) throw new Usage(`--${name} is a revision of the notes: a whole number (${cmd("session")} doc prints the latest; 0 when there are none yet).`);
-  return Number(raw);
-}
-
-/**
- * `board session doc` (AUI-389): the session's notes. Alone it prints them (stdout: the notes alone; the line saying
- * which revision, on stderr). --set-file replaces them whole over the revision read (--base), --edit-section one section
- * over the ones it reads (or --base), saying which lines like headings it replaced (replacedLines). A write over a
- * revision that isn't the latest is refused, with the notes as they are now: one agent's write never overwrites
- * another's. The owner only reads them.
- */
-async function sessionDoc(io: Out, args: Args, client: WorkspaceClient): Promise<number> {
-  if (args._.length > 1) throw new Usage(`${cmd("session")} doc takes the notes on stdin (--set-file -), from a file (--set-file <path>) or as one text (--set '<notes>'), each with --base <rev>. Nothing was written.`);
-  // The session it is for (AUI-417): --session (or --id), else the one open (several: refused).
-  const id = sessionFlag(args) ?? flag(args, "id");
-  const base = count(args, "base");
-  const fileOf = (name: string) => flag(args, name) ?? (args.flags[name] === true ? "-" : undefined);
-  const setFile = fileOf("set-file");
-  const given = flag(args, "set");
-  if (args.flags.set === true || given?.trim() === "") throw new Usage("--set takes the notes, whole: --set '<notes>' --base <rev>. To clear them on purpose: --set-file /dev/null. Nothing was written.");
-  const section = flag(args, "edit-section");
-  if (args.flags["edit-section"] === true) throw new Usage("Name the section: --edit-section '<heading>' (Goals, Current bets, Ruled out, Unverified…).");
-  if ([setFile, given, section].filter((v) => v !== undefined).length > 1) throw new Usage("One of --set-file or --set (the notes whole) and --edit-section (one section), not more. Nothing was written.");
-  if (setFile === undefined && given === undefined && section === undefined) {
-    if (has(args, "text-file")) throw new Usage("--text-file goes with --edit-section '<heading>'. To replace the notes whole: --set-file <path>|- --base <rev>.");
-    if (has(args, "base")) throw new Usage("--base goes with a write: --set-file <path>|- --base <rev>.");
-    const view = await sessionView(client, id, count(args, "rev"));
-    if (!view.session) throw new Usage(`No session is open (--session <id> names another: ${cmd("session")} list).`);
-    if (has(args, "json")) {
-      io.out(JSON.stringify({ session: view.session, ...(view.doc && { doc: view.doc }) }));
-      return 0;
-    }
-    io.err(docHeader(view.session, view.doc));
-    if (view.doc?.text) io.out(view.doc.text);
-    return 0;
-  }
-  if (has(args, "rev")) throw new Usage("--rev reads an older revision; a write goes over the latest (--base).");
-  const read = (path: string) => {
-    let text: string;
-    try {
-      text = readFileSync(path === "-" ? 0 : path, "utf8");
-    } catch (error) {
-      throw new Usage(`Can't read ${path === "-" ? "stdin" : path}: ${(error as NodeJS.ErrnoException).code === "ENOENT" ? "no such file" : (error as Error).message}. Nothing was written.`);
-    }
-    // Empty stdin is a pipe that carried nothing, never a wish to clear them: that takes an empty file.
-    if (path === "-" && !text.trim()) throw new Usage(`Nothing came on stdin, so nothing was written. To clear ${section === undefined ? "the notes" : "the section"} on purpose, give an empty file: ${section === undefined ? "--set-file" : "--text-file"} /dev/null`);
-    return text;
-  };
-  let text: string;
-  let over: number;
-  let session: Session;
-  let gone: GoneLine[] = [];
-  if (section === undefined) {
-    if (base === undefined) throw new Usage(`Say which revision you rewrote: --base <rev> (${cmd("session")} doc prints it; 0 when there are none yet). Another agent may have written them since. Nothing was written.`);
-    text = given ?? read(setFile!);
-    over = base;
-    session = (await sessionView(client, id)).session ?? notOpen();
-  } else {
-    const body = fileOf("text-file");
-    if (body === undefined) throw new Usage(`Give the section's lines on stdin or in a file: ${cmd("session")} doc ${shellFlag("edit-section", section)} --text-file -   (an empty file: the section goes). Nothing was written.`);
-    const words = read(body);
-    const view = await sessionView(client, id);
-    session = view.session ?? notOpen();
-    // Over the revision named, or the one just read: the section goes into the notes as they are.
-    over = base ?? view.doc?.rev ?? 0;
-    if (base !== undefined && base !== (view.doc?.rev ?? 0)) return stale(io, args, `The notes changed since revision ${base}: they are at revision ${view.doc?.rev ?? 0} now (by ${view.doc?.by ?? "the owner"}). Nothing was written: merge your change into them and write again over revision ${view.doc?.rev ?? 0}.`, view.doc);
-    ({ text, gone } = withSection(view.doc?.text ?? "", section, words));
-  }
-  try {
-    const r = await client.sessionCommand("session.doc", { text, base: over, id: session.id });
-    const what = section === undefined ? "the notes" : `the "${section.replace(/^#+\s*/, "").trim()}" section of the notes`;
-    const replaced = r.changed && gone.length ? replacedLines(session, gone, over, r.doc!.rev) : undefined;
-    print(io, args, { ...r, ...(replaced && { replaced }) }, () => (r.changed ? `Wrote ${what} of the session ${sessionName(session)}: revision ${r.doc!.rev}${r.doc!.text ? ` (${r.doc!.text.length} characters)` : ", cleared"}.${replaced ? `\n${replaced.text}` : ""}` : `The notes of the session ${sessionName(session)} are that already (revision ${r.doc?.rev ?? 0}).`));
-    return 0;
-  } catch (error) {
-    if (error instanceof Refused && error.code === "stale") return stale(io, args, error.message, (error.data as { doc?: SessionDoc } | undefined)?.doc);
-    throw error;
-  }
-}
-
-const notOpen = (): never => {
-  throw new Usage(`No session is open (--session <id> names another: ${cmd("session")} list). Nothing was written.`);
-};
-
-/** A write over notes that changed since: refused, and the notes as they are now, to merge into. */
-function stale(io: Out, args: Args, message: string, doc: SessionDoc | undefined): number {
-  if (has(args, "json")) io.out(JSON.stringify({ ok: false, code: "stale", message, data: { ...(doc && { doc }) } }));
-  else io.err(`refused (stale): ${message}\n${doc?.text ? `The notes now (revision ${doc.rev}, by ${doc.by ?? "the owner"}):\n${doc.text}` : `The notes are empty now (revision ${doc?.rev ?? 0}).`}`);
-  return 2;
+  throw new Usage(`Usage: ${cmd("session")} [show [<id>] | list | <a session tool>]. ${cmd("--help")} lists the tools.`);
 }
 
 const notAttached = (): never => {
@@ -1504,9 +1320,9 @@ async function placeEntry(io: Out, args: Args, triage: TriageClient, entry: Tria
   let key = target && fullKey(target, board);
   const placed = entry.placement;
   const title = key ? undefined : need(flag(args, "new") ?? (plainPasted(entry.text).split("\n").find((l) => l.trim()) ?? "").trim().slice(0, 120), "a title");
-  // A task made for it (--new), here or by the workspace's inbox.place: taken back off if the copy is elsewhere.
+  // A task made for it (--new), here or by the workspace's triage.place: taken back off if the copy is elsewhere.
   let made: string | undefined;
-  // Where the workspace reaches the board itself (its inbox.place, AUI-1140), it copies and posts; a board it can't
+  // Where the workspace reaches the board itself (its triage.place, AUI-1140), it copies and posts; a board it can't
   // call (or no such tool), from here as before, on the task it made meanwhile if it made one.
   if (!placed) {
     const done = await triage.placeTool({ id: entry.id, ...(key ? { key } : { new: true as const, board: board.prefix, title }), ...(text !== undefined && { text }), url: board.entry.url });
@@ -2077,7 +1893,7 @@ function attachedAt(raw: string): boolean {
   } catch {
     return false;
   }
-  const given = pageCliUrl(parsed) ?? raw.replace(/\/(api\/board\/?)?$/, "");
+  const given = pageCliUrl(parsed) ?? bareUrl(raw);
   return Object.values(boards()).some((entry) => sameBoardUrl(entry.url, given));
 }
 

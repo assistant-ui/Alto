@@ -151,7 +151,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
             </button>
           ))}
         </nav>
-        <section aria-label="Messages" className={`min-w-0 overflow-y-auto border-r md:w-96 md:shrink-0 ${open ? "hidden md:block" : "flex-1 md:flex-none"}`}>
+        <section aria-label="Messages" className={`relative min-w-0 overflow-y-auto border-r md:w-96 md:shrink-0 ${open ? "hidden md:block" : "flex-1 md:flex-none"}`}>
           <div className="flex gap-1 overflow-x-auto border-b px-gutter py-1.5 lg:hidden">
             {folders.map((f) => (
               <Button key={f.id} variant={f.query === query ? "secondary" : "ghost"} size="sm" onClick={() => (setQuery(f.query), setTyped(""), setOpen(undefined))}>

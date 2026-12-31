@@ -4,7 +4,7 @@
 // through the cloud too (cloudModel), so both paths spend one key against
 // one limit per app; signed out, the shell calls the provider with the key
 // on this device and meters locally.
-import { loadAccount } from "../../account/session";
+import { loadAccount, personNow } from "../../account/session";
 import { RefusalError, answeredBody } from "../../platform/cloud/refusal";
 import { accountResource, decisionPut, type Clicked } from "../../account/account-resource";
 import { moveSignedOutGrants } from "../permissions/permissions";
@@ -39,13 +39,14 @@ export async function dropKeyCopy(): Promise<void> {
 
 /** Saves the key in the account (encrypted there), and nowhere on this device. Throws the cloud's refusal. */
 export async function saveCloudKey(key: string): Promise<void> {
-  await ai.call("repeatable", "/key", { method: "PUT", body: JSON.stringify({ key }) }).finally(() => loadCloudAi(true));
+  const is = await keyId(personNow() ?? "", key);
+  await ai.change("/key", { method: "PUT", body: JSON.stringify({ key }) }, (now) => now.key.is === is);
   await dropKeyCopy().catch(() => {});
 }
 
 /** Takes the key out of the account. Throws the cloud's refusal. */
 export async function removeCloudKey(): Promise<void> {
-  await ai.call("repeatable", "/key", { method: "DELETE" }).finally(() => loadCloudAi(true));
+  await ai.change("/key", { method: "DELETE" }, (now) => !now.key.saved);
 }
 
 /**
@@ -99,7 +100,7 @@ export const loadInstead = (did: string): Promise<{ question: OtherProvider; ans
 
 /** Lets the provider `use` answer the app where its own has no key, or not. Throws the cloud's refusal. */
 export async function putInstead(did: string, { use, name }: Pick<OtherProvider, "use" | "name">, ok: boolean): Promise<void> {
-  await ai.call("repeatable", "/instead", { method: "PUT", body: JSON.stringify({ app: did, use, name, ok }) }).finally(() => loadCloudAi(true));
+  await ai.change("/instead", { method: "PUT", body: JSON.stringify({ app: did, use, name, ok }) }, (now) => now.apps[did]?.instead?.[use]?.ok === ok);
 }
 
 const CODES: Record<string, CapabilityError["code"]> = {

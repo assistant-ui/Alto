@@ -101,7 +101,7 @@ export function helpFor(command: string): string {
   const lines: string[] = [];
   let take = false;
   for (const line of HELP.split("\n")) {
-    take = line.startsWith("  alto ") ? named.test(line) : take && /^ {10,}\S/.test(line);
+    take = line.startsWith("  alto ") ? named.test(line) : take && /^ {2,}[^\s…]/.test(line);
     if (take) lines.push(line);
   }
   return lines.join("\n") || HELP;

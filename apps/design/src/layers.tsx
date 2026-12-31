@@ -2,7 +2,7 @@ import { cut } from "../../../packages/protocol/src/cut";
 import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, ArtboardIcon, File01Icon, Image01Icon, Layers01Icon, MoreHorizontalIcon, Search01Icon, SquareIcon, SquareLock01Icon, SquareUnlock01Icon, TextFontIcon, ViewIcon, ViewOffIcon } from "@hugeicons/core-free-icons";
 import { nameMatch } from "alto-ui/find";
 import { Confirm, Dialog, Item, Menu, Icon, IconButton, Panel, Segments, TextField, useNarrow } from "alto-ui/kit";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Sheet, PageEdit } from "../backend/src/store";
 import { VectorPreview } from "./render";
 import { container, layers, make, moveTo, shownText, type Design, type Layer, type Op } from "../shared/model";
@@ -95,13 +95,47 @@ type Props = PagesProps & {
   insert: (node: Layer) => void;
 };
 
+type Side = "before" | "after" | "inside";
+type RowActions = {
+  toggle: (id: string) => void;
+  set: (id: string, fields: { locked?: boolean; hidden?: boolean }) => void;
+  pick: (id: string, extend: boolean) => void;
+  drag: (id?: string) => void;
+  over: (id: string, e: React.DragEvent) => void;
+  drop: (id: string, e: React.DragEvent) => void;
+};
+
+/** A layer's row. Every edit makes all the layers anew, so it takes what it shows and not the layer: only rows that look different are drawn again. */
+const Row = memo(function Row({ id, name, label, icon, depth, foldable, closed, chosen, drop, locked, held, hidden, canEdit, on }: {
+  id: string; name: string; label: string; icon: typeof SquareIcon; depth: number; foldable: boolean; closed: boolean; chosen: boolean; drop?: Side;
+  /** `held`: a layer around it is locked. */
+  locked: boolean; held: boolean; hidden: boolean; canEdit: boolean; on: React.RefObject<RowActions>;
+}) {
+  return <div className="design-branch" data-drop={drop} onDragOver={(e) => on.current.over(id, e)} onDrop={(e) => on.current.drop(id, e)}
+    data-chosen={chosen || undefined} data-muted={hidden || undefined} style={{ paddingLeft: Math.min(7, depth) * 12 }}>
+    {foldable
+      ? <IconButton label={(closed ? "Expand " : "Collapse ") + label} icon={closed ? ArrowRight01Icon : ArrowDown01Icon} onClick={() => on.current.toggle(id)} />
+      : <span className="design-indent" />}
+    <button type="button" className="design-row" draggable={canEdit && !held && !locked}
+      onDragStart={(e) => { on.current.drag(id); e.dataTransfer.setData("text/plain", name); e.dataTransfer.effectAllowed = "move"; }}
+      onDragEnd={() => on.current.drag()}
+      aria-pressed={chosen} onClick={(e) => on.current.pick(id, e.shiftKey || e.metaKey || e.ctrlKey)}>
+      <Icon name={icon} /><span>{label}</span>
+    </button>
+    {canEdit && <div className="design-row-tools" data-active={locked || hidden || undefined}>
+      <IconButton icon={locked ? SquareLock01Icon : SquareUnlock01Icon} label={(locked ? "Unlock " : "Lock ") + label} disabled={held} onClick={() => on.current.set(id, { locked: !locked })} />
+      <IconButton icon={hidden ? ViewOffIcon : ViewIcon} label={(hidden ? "Show " : "Hide ") + label} disabled={held || locked} onClick={() => on.current.set(id, { hidden: !hidden })} />
+    </div>}
+  </div>;
+});
+
 export function LayerList({ doc, chosen, width, size, pick, close, edit, library, insert, ...pages }: Props) {
   const [tab, setTab] = useState("Layers");
   const [query, search] = useState("");
   const [choices, fold] = useState<Map<string, boolean>>(() => new Map());
   const [multi, chooseMany] = useState(false);
   const dragging = useRef<string>(undefined);
-  const [drop, setDrop] = useState<{ id: string; side: "before" | "after" | "inside" }>();
+  const [drop, setDrop] = useState<{ id: string; side: Side }>();
   const tree = useRef<HTMLUListElement>(null);
   const narrow = useNarrow();
   const needle = query.trim();
@@ -154,10 +188,6 @@ export function LayerList({ doc, chosen, width, size, pick, close, edit, library
     return () => cancelAnimationFrame(frame);
   }, [active, tab, needle]);
 
-  function toggle(n: Layer) {
-    fold(new Map(choices).set(n.id, !isClosed(n.id)));
-  }
-
   function rows(nodes: Layer[], depth: number, locked = false): React.ReactNode[] {
     return nodes.flatMap((n): React.ReactNode[] => {
       const closed = !needle && isClosed(n.id);
@@ -165,47 +195,43 @@ export function LayerList({ doc, chosen, width, size, pick, close, edit, library
       if (needle && !matches(n) && !children.length) return [];
       const icon = n.kind === "text" ? TextFontIcon : n.kind === "image" ? Image01Icon : n.frame ? ArtboardIcon : n.component || n.source ? Layers01Icon : SquareIcon;
       const label = n.kind === "text" && n.name === "Text" ? shownText(doc, n) || n.name : n.name;
-      const set = (fields: { locked?: boolean; hidden?: boolean }) => void edit?.([{ type: "set", id: n.id, fields }]);
       return [<li key={n.id}>
-        <div className="design-branch" data-drop={drop?.id === n.id ? drop.side : undefined}
-          onDragOver={(e) => {
-            if (!dragging.current) return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            const ratio = (e.clientY - rect.top) / rect.height;
-            const side = container(n) && ratio > 0.25 && ratio < 0.75 ? "inside" : ratio < 0.5 ? "before" : "after";
-            if (!moveTo(doc, dragging.current, n.id, side)) return setDrop(undefined);
-            e.preventDefault();
-            setDrop({ id: n.id, side });
-          }}
-          onDrop={(e) => {
-            if (dragging.current && drop?.id === n.id && edit) {
-              e.preventDefault();
-              const op = moveTo(doc, dragging.current, n.id, drop.side);
-              if (op) void edit([op]);
-            }
-            setDrop(undefined);
-            dragging.current = undefined;
-          }}
-          data-chosen={chosen.includes(n.id) || undefined} data-muted={n.hidden || undefined} style={{ paddingLeft: Math.min(7, depth) * 12 }}>
-          {n.children.length > 0 && !needle
-            ? <IconButton label={(closed ? "Expand " : "Collapse ") + label} icon={closed ? ArrowRight01Icon : ArrowDown01Icon} onClick={() => toggle(n)} />
-            : <span className="design-indent" />}
-          <button type="button" className="design-row" draggable={!!edit && !locked && !n.locked}
-            onDragStart={(e) => { dragging.current = n.id; e.dataTransfer.setData("text/plain", n.name); e.dataTransfer.effectAllowed = "move"; }}
-            onDragEnd={() => { dragging.current = undefined; setDrop(undefined); }}
-            aria-pressed={chosen.includes(n.id)} onClick={(e) => pick(n.id, e.shiftKey || e.metaKey || e.ctrlKey || multi)}>
-            <Icon name={icon} /><span>{label}</span>
-          </button>
-          {edit && <div className="design-row-tools" data-active={n.locked || n.hidden || undefined}>
-            <IconButton icon={n.locked ? SquareLock01Icon : SquareUnlock01Icon} label={(n.locked ? "Unlock " : "Lock ") + label} disabled={locked} onClick={() => set({ locked: !n.locked })} />
-            <IconButton icon={n.hidden ? ViewOffIcon : ViewIcon} label={(n.hidden ? "Show " : "Hide ") + label} disabled={locked || n.locked} onClick={() => set({ hidden: !n.hidden })} />
-          </div>}
-        </div>
+        <Row id={n.id} name={n.name} label={label} icon={icon} depth={depth} foldable={n.children.length > 0 && !needle} closed={closed}
+          chosen={chosen.includes(n.id)} drop={drop?.id === n.id ? drop.side : undefined} locked={!!n.locked} held={!!locked} hidden={!!n.hidden} canEdit={!!edit} on={on} />
         {children.length > 0 && <ul>{children}</ul>}
       </li>];
     });
   }
 
+  const now: RowActions = {
+    toggle: (id) => fold(new Map(choices).set(id, !isClosed(id))),
+    set: (id, fields) => void edit?.([{ type: "set", id, fields }]),
+    pick: (id, extend) => pick(id, extend || multi),
+    drag(id) {
+      dragging.current = id;
+      if (!id) setDrop(undefined);
+    },
+    over(id, e) {
+      if (!dragging.current) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const ratio = (e.clientY - rect.top) / rect.height;
+      const side = container(all.find((n) => n.id === id)!) && ratio > 0.25 && ratio < 0.75 ? "inside" : ratio < 0.5 ? "before" : "after";
+      if (!moveTo(doc, dragging.current, id, side)) return setDrop(undefined);
+      e.preventDefault();
+      setDrop({ id, side });
+    },
+    drop(id, e) {
+      if (dragging.current && drop?.id === id && edit) {
+        e.preventDefault();
+        const op = moveTo(doc, dragging.current, id, drop.side);
+        if (op) void edit([op]);
+      }
+      setDrop(undefined);
+      dragging.current = undefined;
+    },
+  };
+  const on = useRef(now);
+  useLayoutEffect(() => { on.current = now; });
   const list = tab === "Layers" ? rows(doc.boards, 0) : [];
   return <Panel name="Layers" left width={width} onWidth={narrow ? undefined : size} onClose={close}
     actions={tab === "Layers" && edit && <button type="button" className="tb" aria-pressed={multi} onClick={() => chooseMany(!multi)}>{multi ? "Done" : "Select"}</button>}>

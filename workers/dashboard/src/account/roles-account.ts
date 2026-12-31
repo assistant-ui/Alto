@@ -18,12 +18,10 @@ export function onRolesChanged(fn: () => void): () => void {
   return roles.onChanged(fn);
 }
 
-async function put(path: string, body: unknown): Promise<void> {
-  await roles.call("repeatable", path, { method: "PUT", body: JSON.stringify(body) }).finally(() => roles.load(true));
-}
-
 /** Gives `role` to the app `did`, or with null back to Alto's own. Throws the cloud's refusal. */
-export const setRoleHolder = (role: RoleName, did: string | null) => put("", { role, app: did });
+export async function setRoleHolder(role: RoleName, did: string | null): Promise<void> {
+  await roles.change("", { method: "PUT", body: JSON.stringify({ role, app: did }) }, (now) => (now.holders[role] ?? null) === did);
+}
 
 /**
  * Tells whether an app holds the AI gateway role, now and as that may have changed, until the function it answers is

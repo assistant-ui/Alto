@@ -14,6 +14,14 @@ export function onPageAway(save: () => void, leave = save, first = false): () =>
   };
 }
 
+/**
+ * For a page that sent its last words behind a save with no answer yet, as it left: brought back whole (the browser's Back),
+ * it can't tell which of the two the file has. It starts again, from the file.
+ */
+export function restartIfBack(): void {
+  window.addEventListener("pageshow", (e) => e.persisted && location.reload(), { once: true });
+}
+
 /** How long an app waits for a save already on its way as Alto asks (alto.onRestart): a tab closing has a second for the whole answer. */
 const SETTLE_MS = 500;
 

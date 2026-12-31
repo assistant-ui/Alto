@@ -7,14 +7,14 @@ import { errorText } from "alto-ui/error-text";
 import { canRename as canRenameFile, goesForGood, isDraft, pathTo } from "alto-ui/files";
 import { folderChange, folderPicture } from "alto-ui/folder";
 import { Icon } from "alto-ui/kit";
-import { named } from "alto-ui/named";
+import { cancelled, each, named } from "alto-ui/named";
 import { typedDollars } from "alto-ui/typed-number";
 import { useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { type Ask } from "./asking";
 import { placeIcon, type Browse } from "./browse-context";
 import { addsLocations, appsOf, backTo, dropWord, dropWordOf, folderId, holderOf, items, keepsLooks, moveTargets, opensInTrash, samePlace, sharedTargets, withPin, type Entry, type FileEntry, type Host, type Made, type Place } from "./files";
 import { type Dragged } from "./pane";
-import { cancelled, each, leaving, type Say } from "./use-browse-index";
+import { leaving, type Say } from "./use-browse-index";
 
 let asked = 0;
 

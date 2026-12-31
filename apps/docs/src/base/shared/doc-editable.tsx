@@ -1,5 +1,5 @@
 import { createElement, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type Ref } from 'react';
-import { carried, lay } from 'alto-ui/lay';
+import { carriedSelection, lay } from 'alto-ui/lay';
 import { ownUndo } from 'alto-ui/own-undo';
 
 export interface DocEditableProps {
@@ -90,20 +90,21 @@ export function DocEditable({ as = 'div', value, onChange, placeholder, readOnly
     const was = wordsIn(el);
     shown.current = value;
     if (was === value) return;
-    const places = caretIn(el)?.map((at) => carried(was, value, at));
+    const at = caretIn(el);
+    const places = at && carriedSelection(was, value, ...at);
     putWords(el, value);
     /* The caret stays where it is in the words. */
     const words = el.firstChild ?? el;
-    if (places) window.getSelection()?.setBaseAndExtent(words, places[0]!, words, places[1]!);
+    if (places) window.getSelection()?.setBaseAndExtent(words, places[0], words, places[1]);
     undo.current?.heard();
   };
-  /* Another kind of block is another element: what is written into the old one goes on in the new one, with the caret where it was. */
+  /* Another kind of block is another element, but not under a word being composed, which would break. What is written into the old one goes on in the new one, with the caret where it was. */
   const held = useRef<[number, number] | null>(null);
   const tag = useRef(as);
+  const now = composing.current ? tag.current : as;
   useLayoutEffect(() => {
-    const at = tag.current === as ? null : held.current;
-    if (tag.current !== as) composing.current = false;
-    tag.current = as;
+    const at = tag.current === now ? null : held.current;
+    tag.current = now;
     held.current = null;
     const was = shown.current;
     show();
@@ -111,10 +112,11 @@ export function DocEditable({ as = 'div', value, onChange, placeholder, readOnly
     if (!at || !el) return;
     el.focus({ preventScroll: true });
     const words = el.firstChild ?? el;
-    window.getSelection()?.setBaseAndExtent(words, carried(was, value, at[0]), words, carried(was, value, at[1]));
-  }, [value, as, again]);
+    const [start, end] = carriedSelection(was, value, ...at);
+    window.getSelection()?.setBaseAndExtent(words, start, words, end);
+  }, [value, now, again]);
 
-  return createElement(as, {
+  return createElement(now, {
     ref: (el: HTMLElement | null) => {
       if (!el) held.current = ref.current && document.activeElement === ref.current ? caretIn(ref.current) : null;
       ref.current = el;
@@ -145,7 +147,7 @@ export function DocEditable({ as = 'div', value, onChange, placeholder, readOnly
     onCompositionEnd: () => {
       composing.current = false;
       /* Firefox tells of the last of it only after this, by an input event. */
-      if (ref.current && wordsIn(ref.current) === shown.current) show();
+      if (ref.current && wordsIn(ref.current) === shown.current) as === now ? show() : showAgain((n) => n + 1);
     },
     onKeyDown,
     onFocus: (event: FocusEvent<HTMLElement>) => {

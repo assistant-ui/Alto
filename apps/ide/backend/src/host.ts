@@ -8,8 +8,8 @@
 //   Events  changed   a file written, renamed or removed, from the page or an agent
 //
 // A write says which version of the text it changed. When that isn't the file's any more, nothing is replaced unseen: an
-// agent's is merged with what changed since, line by line (alto-ui/given-texts), or refused with the text there is now
-// when both changed the same lines. An edit names the text it replaces, so it needs no version. The page's is refused as `stale` with that text, and the page merges: it has the text
+// agent's is merged with what changed since, line by line (alto-ui/given-texts), or refused when
+// both changed the same lines. An edit names the text it replaces, so it needs no version. The page's is refused as `stale` with the text there is now, and the page merges: it has the text
 // it began from, which would double what it sends.
 //
 // The page names a file by its id, which it makes, so a file added twice is added once and a rename keeps its tab. An
@@ -202,7 +202,7 @@ const IdeHost = resource((project: Project) => {
   const mcp = useMcpServer({
     name: "ide",
     instructions:
-      "A project of text files, each at a path such as src/main.ts. list answers the paths, read one file's text and its version, write makes a file or replaces its whole text, edit changes one piece of it, rename moves one and remove removes one, at the version you know. A folder is only the part of a path before a slash: writing src/main.ts makes src. People and other agents write here too, so a write to a file that is there names the version its text was changed from: changes to other lines are merged in, and one to the same lines is refused with the text there is now. wait_for_events waits for changed, a file written, renamed or removed on the page or by another agent.",
+      "A project of text files, each at a path such as src/main.ts. list answers the paths, read one file's text and its version, write makes a file or replaces its whole text, edit changes one piece of it, rename moves one and remove removes one, at the version you know. A folder is only the part of a path before a slash: writing src/main.ts makes src. People and other agents write here too, so a write to a file that is there names the version its text was changed from: changes to other lines are merged in, and one to the same lines is refused. wait_for_events waits for changed, a file written, renamed or removed on the page or by another agent.",
     tools: {
       list: tool({
         description: "The project's files by path, A to Z, each with its length in characters. read answers the version that write and remove ask for.",
@@ -222,7 +222,7 @@ const IdeHost = resource((project: Project) => {
         },
       }),
       write: tool({
-        description: `Makes the file at a path, or replaces the whole text of the one there. \`version\`: the one read or write answered for the text you changed; a new file has none. Lines changed since then by someone else are kept, and the answer is then \`merged\`, with the \`text\` the file has now. Refused, with the file's text and version, when they changed the same lines as you: make your change in that text and write again. Up to ${MAX_CHARS} characters, ${MAX_FILES} files. Answers its path and new version.`,
+        description: `Makes the file at a path, or replaces the whole text of the one there. \`version\`: the one read or write answered for the text you changed; a new file has none. Lines changed since then by someone else are kept, and the answer is then \`merged\`, with the \`text\` the file has now. Refused when they changed the same lines as you, with the file's text and version, or told to read it where it is long: make your change in that text and write again. Up to ${MAX_CHARS} characters, ${MAX_FILES} files. Answers its path and new version.`,
         parameters: { type: "object", properties: { path: { type: "string" }, text: { type: "string" }, version: { type: "string" } }, required: ["path", "text"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: async ({ path, text, version }, { caller }) => {
@@ -235,20 +235,12 @@ const IdeHost = resource((project: Project) => {
             return { path: made.path, version: made.version };
           }
           // What isn't text is the command's to refuse.
-          const made = typeof text === "string" ? project.files.given.merge(text, version, file) : { text };
-          if ("refused" in made) {
-            const why = {
-              "no-version": `${file.path} is here already, and this write doesn't say which version of it was changed.`,
-              unknown: `${file.path} has changed, and version ${version} isn't one kept here.`,
-              "same-lines": `Someone else changed the same lines of ${file.path} since version ${version}.`,
-            }[made.refused];
-            // With the text to make it in: in the words, as not every agent sees more of an error.
-            throw new StatewireReject(`${why} Nothing was written. Make your change in the text below and write it with version ${file.version}.\n\n${file.text}`, { code: "stale", payload: { version: file.version } });
-          }
+          const made = typeof text === "string" ? project.files.given.merge(file.path, text, version, file) : { text };
+          if ("refused" in made) throw new StatewireReject(made.refused, { code: "stale" });
           const next = made.text;
           const written = await commands.as(caller).write(file.id, next, file.version);
           project.files.given.give({ version: written.version, text: next });
-          return { path: written.path, version: written.version, ...(next !== text && { merged: true, text: next }) };
+          return { path: written.path, ...(next !== text && { merged: true, text: next }), version: written.version };
         },
       }),
       edit: tool({

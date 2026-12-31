@@ -61,7 +61,7 @@ const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
  * task is worked with, as the guide and each event's `next` name them (`board …`; in the Alto CLI `alto board …` or `alto inbox …`, and
  * `alto …` for the ones it has at its top level). Everything else asks, so headless it is denied: a new command or flag
  * too, until it is added here. What a command takes only from stdin or a file has a form that takes it as text, which
- * BOARD_PLAIN_COMMANDS has the events name (text.ts plainCommands): a session's notes (`--set`). A file comes only with
+ * BOARD_PLAIN_COMMANDS has the events name (text.ts plainCommands): a session's notes (`--text`). A file comes only with
  * --temp, never into the agent's folder under its sender's name.
  *
  * The rule is the whole command line, not its first words (agy matches a `regex:` rule against all of it): one of these
@@ -75,7 +75,7 @@ const headlessSettings = () => {
     `${board} (?:--help|(?:triage|inbox|session)${LISTING})`,
     // The categories, read alone: its other words (set, rename, assign, clear) change the board's settings.
     `${board} lanes(?: show)?(?: --json| --board[ =]\\w+)*`,
-    `${board} session doc(?: s_\\w+)?(?: --json| --(?:session|base|rev)[ =]\\w+| --set[ =]${TEXT})*`,
+    `${board} session doc(?: s_\\w+)?(?: --json| --(?:session|base|rev)[ =]\\w+| --text[ =]${TEXT})*`,
     `${board} session end --session \\w+ --digest ${TEXT}`,
     `${board} attachment get \\w+ --temp(?: --board \\w+)?`,
     `${board} antigravity listen`,

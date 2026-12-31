@@ -1,7 +1,7 @@
 // Live deck editing state: rebase over remote edits, SentSaves tracking, caret preservation, and conflict/agent restore.
 import { errorText } from "alto-ui/error-text";
 import { heardWaiting, lay, typedWaiting, type Waiting } from "alto-ui/lay";
-import { onPageAway } from "alto-ui/on-page-away";
+import { onPageAway, restartIfBack } from "alto-ui/on-page-away";
 import { BOX, ownUndo } from "alto-ui/own-undo";
 import { kept } from "alto-ui/rebase";
 import { SentSaves } from "alto-ui/saves";
@@ -61,8 +61,8 @@ export function useDeckEditor({
   const base = useRef({ text: "", rev: 0 });
   /** The draft as a ref, so a save its timer runs and a merge see it as it is then. */
   const mine = useRef<string>(undefined);
-  /** The save in flight: its text, so its own echo isn't merged as someone else's change. One at a time. */
-  const sending = useRef<string>(undefined);
+  /** The save in flight: its text, so its own echo isn't merged as someone else's change, over which revision, and its number. One at a time. */
+  const sending = useRef<{ text: string; rev: number; n: number }>(undefined);
   /** A save waits: for the one in flight to land, or for the newer deck that made its revision stale. */
   const again = useRef(false);
   /** Where a merge into the draft moves the caret, for the effect that keeps it on its text. */
@@ -172,12 +172,12 @@ export function useDeckEditor({
     }
     again.current = false;
     const { rev, text: over } = base.current;
-    sending.current = value;
+    const n = saves.send(value);
+    sending.current = { text: value, rev, n };
     // Only the lines of the others' that this typing still replaces: the ones it left as they were stay theirs.
     const pending = replacing.current && { revs: [...replacing.current.revs], ranges: [...replacing.current.ranges] };
     const hunks = pending ? conflicts(over, value, pending.ranges) : [];
     let landed = false;
-    const n = saves.send(value);
     commands
       .write(value, rev, hunks.length ? { revs: pending!.revs, hunks } : undefined, saves.page, n)
       .then(
@@ -219,6 +219,15 @@ export function useDeckEditor({
 
   function flush() {
     if (timer.current) save();
+  }
+
+  /** The page goes: no answer comes in time, so what was typed since the save on its way goes right behind it. */
+  function leave() {
+    const [value, on] = [mine.current, sending.current];
+    if (!on || value === undefined || value === on.text) return flush();
+    sending.current = { text: value, rev: on.rev, n: saves.send(value) };
+    commands.write(value, on.rev, undefined, saves.page, sending.current.n, on.n).catch(() => {});
+    restartIfBack();
   }
 
   function onInput(e: ChangeEvent<HTMLTextAreaElement>) {
@@ -330,7 +339,7 @@ export function useDeckEditor({
     track();
   }
 
-  useEffect(() => onPageAway(flush));
+  useEffect(() => onPageAway(flush, leave));
 
   // This person's edit, replaced by someone else's typing over the same lines at the same time: say so, and offer it back.
   // The replacing save names the revisions whose lines it replaced; one kept from before names where its typing began,

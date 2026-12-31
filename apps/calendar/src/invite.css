@@ -1,0 +1,62 @@
+.invite {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.invite h2 {
+  font: 500 15px/20px var(--font);
+}
+.invite-facts {
+  display: grid;
+  gap: 6px;
+  color: var(--ink-2);
+}
+.invite-facts p,
+.invite-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.invite-facts svg {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 1px;
+}
+.invite-note {
+  white-space: pre-wrap;
+  font: 400 14px/20px var(--font);
+}
+.invite-day {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: 4px;
+}
+.invite-day h3 {
+  font-weight: 500;
+  margin-bottom: 4px;
+}
+.invite-row {
+  padding: 5px 0;
+}
+.invite-day p,
+.invite-row > span:first-child {
+  color: var(--ink-2);
+}
+.invite-row > span:first-child {
+  flex: 0 0 min(40%, 124px);
+  font: 400 12px/16px var(--font);
+  font-variant-numeric: tabular-nums;
+  text-wrap: balance;
+}
+.invite-row > span:nth-child(2) {
+  flex: 1;
+}
+.invite-day .tb {
+  margin: 4px 0 0 -10px;
+  color: var(--ink-2);
+}
+.invite-day .tb[aria-expanded="true"] svg {
+  rotate: 180deg;
+}

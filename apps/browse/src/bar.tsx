@@ -1,7 +1,8 @@
 import { Add01Icon, FilterIcon, Search01Icon } from "@hugeicons/core-free-icons";
 import { composing, escapes } from "alto-ui/keys";
 import { cx, Icon, IconButton, Menu, Skeleton } from "alto-ui/kit";
-import { type RefObject } from "react";
+import { startTransition, useOptimistic, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { TRASH_ABOUT } from "alto-ui/files";
 import { filters } from "./facets";
 import { folderId, placeName, type Place } from "./files";
@@ -15,6 +16,11 @@ import { filterOn, NewItems, ShowItems } from "./view-menus";
 /** The field, always open: `/` goes to it (App). */
 function Search({ box }: { box: RefObject<HTMLInputElement | null> }) {
   const { typed: query, find, focusSoon } = useBrowse();
+  // The letters show at once, though of many files what they find takes a while to draw.
+  const [typed, show] = useOptimistic(query);
+  const type = (text: string) => startTransition(() => (show(text), find(text)));
+  /** Draws what is found now, for a key that goes to it. */
+  const settle = () => void (typed !== query && flushSync(() => find(typed)));
   return (
     <div className="pill search">
       <Icon name={Search01Icon} />
@@ -26,23 +32,24 @@ function Search({ box }: { box: RefObject<HTMLInputElement | null> }) {
         autoComplete="off"
         spellCheck={false}
         enterKeyHint="search"
-        value={query}
-        onChange={(e) => find(e.target.value)}
+        value={typed}
+        onChange={(e) => type(e.target.value)}
         onKeyDown={(e) => {
           // While an input method is choosing a word, its keys are its own.
           if (composing(e)) return;
           if (escapes(e)) {
             e.preventDefault();
-            if (query) find("");
+            if (typed) type("");
             else e.currentTarget.blur();
           } else if (e.key === "ArrowDown" || e.key === "Enter") {
             // Down to what it found.
             e.preventDefault();
+            settle();
             focusSoon();
-          }
+          } else if (e.key === "Tab") settle();
         }}
       />
-      {query && <IconButton icon="close" label="Clear search" size={14} onClick={() => (find(""), box.current?.focus())} />}
+      {typed && <IconButton icon="close" label="Clear search" size={14} onClick={() => (type(""), box.current?.focus())} />}
     </div>
   );
 }

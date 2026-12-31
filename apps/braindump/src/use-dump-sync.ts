@@ -2,7 +2,7 @@
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { forget } from "alto-ui/kept";
 import { lay } from "alto-ui/lay";
-import { onPageAway } from "alto-ui/on-page-away";
+import { onPageAway, restartIfBack } from "alto-ui/on-page-away";
 import { ownKept } from "alto-ui/own-kept";
 import { useCallback, useEffect, useRef, useState, type CompositionEvent } from "react";
 import type { State, Wrote } from "../backend/src/host";
@@ -53,6 +53,8 @@ export function useDumpSync({
   const base = useRef<{ text: string; rev?: number }>({ text: "" });
   /** The save on its way. One at a time: until it is answered, whose text the file has can't be told. */
   const saving = useRef<Promise<void>>(undefined);
+  /** What it sent, over which revision, and its number. */
+  const going = useRef<{ sent: string; rev?: number; n: number }>(undefined);
   /** This page's id for the file, and how many saves it has sent: a save sent again goes in once (Commands.write). */
   const [page] = useState(() => crypto.randomUUID());
   const count = useRef(0);
@@ -156,6 +158,7 @@ export function useDumpSync({
     const { sent, over, n } = unsure.current ?? { sent: latest.current, over: base.current, n: ++count.current };
     const had = newest.current?.rev;
     let again = false;
+    going.current = { sent, rev: over.rev, n };
     saving.current = commands.write(sent, over.rev, page, n).then(
       (answer) => {
         const { rev, text: theirs } = answer as Partial<Wrote>;
@@ -184,8 +187,19 @@ export function useDumpSync({
 
   // What was typed in the last moment goes with the page, or as it is hidden: a phone ends such a page without a word.
   useEffect(() => {
-    // No time to ask about one without an answer first: over the text it was written on, as it is.
-    const leave = () => void (unsure.current && !saving.current ? commands.write(latest.current, base.current.rev, page, ++count.current).catch(() => {}) : saveNow.current());
+    const leave = () => {
+      const on = saving.current && going.current;
+      if (on) {
+        // No answer comes in time: what was typed since goes right behind it.
+        if (latest.current === on.sent || latest.current.length > MAX_CHARS) return;
+        going.current = { sent: latest.current, rev: on.rev, n: ++count.current };
+        commands.write(latest.current, on.rev, page, count.current, on.n).catch(() => {});
+        restartIfBack();
+      }
+      // No time to ask about one without an answer first: over the text it was written on, as it is.
+      else if (unsure.current) commands.write(latest.current, base.current.rev, page, ++count.current).catch(() => {});
+      else void saveNow.current();
+    };
     return onPageAway(() => void saveNow.current(), leave);
   }, [commands, page]);
 

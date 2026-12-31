@@ -26,7 +26,8 @@ export type State = Wire & { page: string; doc: Design };
 export type Commands = {
   open(page: string): void;
   readPage(page: string, revision: number): Design;
-  edit(revision: number, changes: Change, request: string, generated?: boolean, page?: string): Receipt;
+  /** `after`: the page's write before this one, for one made before that was answered (store.ts save). */
+  edit(revision: number | null, changes: Change, request: string, generated?: boolean, page?: string, after?: string): Receipt;
   captured(ticket: string, png: string): boolean;
 };
 
@@ -106,11 +107,11 @@ const host = resource((store: Store) => {
       if (state.revision !== revision) throw reject("The file changed. Download it again.");
       return doc(id);
     },
-    edit(revision: number, changes: Change, request: string, generated?: boolean, page?: string) {
+    edit(revision: number | null, changes: Change, request: string, generated?: boolean, page?: string, after?: string) {
       if (!canWrite(this)) throw new StatewireReject("Only owners and editors can change a design.", { code: "forbidden" });
       if (typeof request !== "string" || !/^[\w-]{1,80}$/.test(request)) throw reject("Send an edit ID.");
       try {
-        const { saved, receipt } = store.save(this.caller.auth!, request, revision, changes, state, page);
+        const { saved, receipt } = store.save(this.caller.auth!, request, revision, changes, state, page, after);
         if (saved) {
           Object.assign(state, saved, { drawing: generated && Array.isArray(changes) ? { page: receipt.page, ...drawing(request, changes) } : null });
           refresh();

@@ -16,7 +16,7 @@ import { baseOf, bytesOf, changes, countEdit, put, stageDelete, stageText, undo 
 import { baseName, committed, head, parentDir, statusOf } from "./committed";
 import { Crumbs } from "./crumbs";
 import { download } from "./import-export";
-import { began, type Began, keepEdit, keptEdit } from "./kept-edits";
+import { began, type Began, keepEdit, leftEdit, takeOther } from "./kept-edits";
 import { LatestLine } from "./latest-line";
 import { isMarkdown, Markdown } from "./markdown-view";
 import { openPath } from "./navigation";
@@ -157,8 +157,8 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
   /** The branch this editor is of: another may be picked while it is still there. */
   const on = branch;
   // An edit left open when Alto put the tab to sleep (or the page went): its editor again, with what was typed.
-  const left = keptEdit(p);
-  if (text !== undefined && left && canWrite) setEditing(true);
+  const { left, other } = canWrite ? await leftEdit(on, p) : {};
+  if (text !== undefined && left && branch === on) setEditing(true);
   if (text !== undefined && editing) {
     let area: HTMLTextAreaElement | null = null;
     const opened: Began = left ? { was: left.was, base: left.base } : { was: text.replace(/\r\n?/g, "\n"), base };
@@ -288,6 +288,14 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
       }
     >
       {link}
+      {text !== undefined && other && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-foreground/[0.06] px-4 py-2">
+          <span className={NOTE}>{other === "open" ? "Another window has an unfinished edit of this file." : "There is another unfinished edit of this file."}</span>
+          <Button variant="outline" size="sm" onClick={() => void takeOther(on, p).then((took) => (took && setEditing(true), render())).catch(fail)}>
+            Open it
+          </Button>
+        </div>
+      )}
       {show && hasMarks(text!) && (!md || source) && <Marks />}
       <Boundary of={body}>{body}</Boundary>
     </Box>

@@ -205,31 +205,32 @@ function LimitEditor({ did, value, label, onDone }: { did: string; value: SpendL
 }
 
 /**
- * Whether the app used its limit up, as the account or this device has it now; else its last call was refused because it
- * could go over. Undefined while that is read.
+ * What the app has of its limit now, as the account or this device has it: "used-up"; "partly" or "unspent" where its
+ * last call was refused because it could go over. Undefined while that is read.
  */
-function useUsedUp(did: string): boolean | undefined {
+function useUse(did: string): "used-up" | "partly" | "unspent" | undefined {
   const limit = useLimit(did);
   const spent = useSpent(did);
   if (limit === undefined || spent === undefined) return undefined;
-  return limit !== "unread" && spent !== "unread" && limitUsedUp(limit, spent);
+  if (limit === "unread" || spent === "unread" || !spent) return "unspent";
+  return limitUsedUp(limit, spent) ? "used-up" : "partly";
 }
 
 /** When limits reset, midnight UTC (utcDay), by the clock here. */
 const resetsAt = () => new Date(new Date().setUTCHours(24, 0, 0, 0)).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
-/** "Draw reached its daily AI spend limit. It resets at 4:00 PM.", or that a request of its could go over it, bottom of the screen, with "Raise limit". */
+/** "Draw reached its daily AI spend limit. It resets at 4:00 PM.", or that a request of its could go over it, with when it resets if it spent some of it today, bottom of the screen, with "Raise limit". */
 export function LimitNoticeBar({ notice }: { notice: LimitNotice }) {
   const [raising, setRaising] = useState(false);
   return raising ? <RaiseDialog notice={notice} onClose={dismissLimitNotice} /> : <LimitBar notice={notice} onRaise={() => setRaising(true)} />;
 }
 
 function LimitBar({ notice, onRaise }: { notice: LimitNotice; onRaise: () => void }) {
-  const usedUp = useUsedUp(notice.did);
-  if (usedUp === undefined) return null;
+  const use = useUse(notice.did);
+  if (use === undefined) return null;
   return (
     <div className="ai-limit-notice fixed left-1/2 [transform:translateX(-50%)] z-50 flex items-center gap-2 w-max max-w-[calc(100vw_-_32px)] py-2 pr-2 pl-3.5 border border-border rounded-md bg-background text-foreground text-ui [box-shadow:0_4px_16px_rgb(0_0_0_/_0.12)] bottom-[calc(16px_+_var(--safe-bottom))] [&_span]:flex-1 [&_span]:min-w-0" role="status">
-      <span>{usedUp ? `${notice.appName} reached its daily AI spend limit. It resets at ${resetsAt()}.` : `A request could take ${notice.appName} over its AI spend limit.`}</span>
+      <span>{`${use === "used-up" ? `${notice.appName} reached its daily AI spend limit.` : `A request could take ${notice.appName} over its AI spend limit.`}${use === "unspent" ? "" : ` It resets at ${resetsAt()}.`}`}</span>
       <button type="button" className={ghostButton} onClick={dismissLimitNotice}>
         Dismiss
       </button>
@@ -243,8 +244,8 @@ function LimitBar({ notice, onRaise }: { notice: LimitNotice; onRaise: () => voi
 function RaiseDialog({ notice, onClose }: { notice: LimitNotice; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const value = useLimit(notice.did);
-  const usedUp = useUsedUp(notice.did);
-  if (value === undefined || usedUp === undefined) return null;
+  const use = useUse(notice.did);
+  if (value === undefined || use === undefined) return null;
   return (
     <Dialog
       ref={ref}
@@ -263,7 +264,7 @@ function RaiseDialog({ notice, onClose }: { notice: LimitNotice; onClose: () => 
         </>
       ) : (
         <>
-          <p className={noticeLine}>{usedUp ? `It reached ${formatLimit(value)}. A higher limit lets it keep going; limits reset at midnight UTC, ${resetsAt()} here.` : `Its last request could go over ${formatLimit(value)}. A higher limit can make room for it.`}</p>
+          <p className={noticeLine}>{`${use === "used-up" ? `It reached ${formatLimit(value)}. A higher limit lets it keep going` : `Its last request could go over ${formatLimit(value)}. A higher limit can make room for it`}${use === "unspent" ? "." : `; limits reset at midnight UTC, ${resetsAt()} here.`}`}</p>
           <LimitEditor did={notice.did} value={value === null ? null : nextUp(value)} label="New limit" onDone={() => ref.current?.close()} />
         </>
       )}
