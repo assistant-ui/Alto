@@ -1,9 +1,9 @@
 // What an agent's change would take away unread. It reads, thinks and writes, minutes later perhaps, over what somebody
 // typed there meanwhile. So its write says what was in each cell that it replaces (`was`), and its clear and delete_rows
-// carry the `rev` of a read of the same range. What it doesn't name, or names as it isn't any more, is refused with what
+// carry the `rev` of each read that showed those cells. What it doesn't name, or names as it isn't any more, is refused with what
 // is there now (alto-ui/as-seen).
 import { markOf, type Unread } from "alto-ui/as-seen";
-import { addr, cellsAfter, movesSince, parseAddr, type Cells, type Changes, type Sheet } from "../../shared/sheet";
+import { addr, bounds, cellsAfter, inRange, movesSince, parseAddr, rangeAfter, rangeOf, rangeText, type Cells, type Changes, type Range, type Sheet } from "../../shared/sheet";
 
 /** What an agent's call says it saw. The page's commands, which know what they show, carry none. */
 export type Saw = { was?: unknown; rev?: unknown };
@@ -33,23 +33,42 @@ export function unreadCells(sheet: Sheet, changes: Changes, was: unknown, seen: 
   });
 }
 
-/** The inputs in `cells` with their places in them, so the same cells have the same rev after rows moved above them. */
-function inputsOf(cells: Cells): { key: string; input: string; at: [number, number] }[] {
-  const all = Object.entries(cells).flatMap(([key, { input }]) => {
-    const p = input ? parseAddr(key) : undefined;
-    return p ? [{ key, input, ...p }] : [];
-  });
-  all.sort((a, b) => a.r - b.r || a.c - b.c);
-  return all.map(({ key, input, r, c }) => ({ key, input, at: [r - all[0]!.r, c] }));
+/** What is in the cells of `g`, each by its place there: the same after rows moved above them. */
+const markIn = (cells: Cells, g: Range): string =>
+  markOf(
+    Object.entries(cells)
+      .flatMap(([key, { input }]) => {
+        const p = input ? parseAddr(key) : undefined;
+        return p && inRange(g, p.r, p.c) ? [[p.r - g.r1, p.c, input] as const] : [];
+      })
+      .sort((a, b) => a[0] - b[0] || a[1] - b[1]),
+  );
+
+/** The receipt for having read all of `g`: where that was, after how many row moves, and a mark of what was in it. */
+export const revOf = (sheet: Sheet, g: Range): string => `${rangeText(g)}~${sheet.moves.n}~${markIn(sheet.cells, g)}`;
+
+/** Where the cells are now that `rev` stands for, if they are as they were read. */
+function shownBy(sheet: Sheet, rev: string): Range | undefined {
+  const [at, moves, mark] = rev.split("~");
+  const since = movesSince(sheet.moves, Number(moves));
+  let g: Range | undefined;
+  try {
+    g = since && rangeAfter(rangeOf(at), since);
+  } catch {
+    // No rev of a read.
+  }
+  return g && markIn(sheet.cells, g) === mark ? g : undefined;
 }
 
-/** The receipt for having read all of `cells`. */
-export const revOf = (cells: Cells): string => markOf(inputsOf(cells).map(({ at, input }) => [...at, input]));
-
-/** Whether an agent's call may take all of `cells` away: nothing if so, or what it hasn't read. `moved`: rows moved since, and its formulas may read them elsewhere now. */
-export function unreadBlock(what: string, cells: Cells, rev: unknown, moved: boolean): Unread[] {
-  const there = inputsOf(cells);
-  const now = revOf(cells);
-  const why = moved && rev !== undefined ? `${what} isn't as you read it: rows have moved since, and somebody may have changed it.` : undefined;
-  return !there.length || rev === now ? [] : [{ what, named: rev, now, ...(why && { why }), text: there.map(({ key, input }) => `${key}: ${input}`).join("\n") }];
+/** Whether an agent's call may empty the cells at `keys`: nothing if the reads that `revs` names, with spaces between, showed them all as they are. */
+export function unreadBlock(sheet: Sheet, what: string, keys: string[], revs: unknown): Unread[] {
+  const filled = keys.filter((key) => sheet.cells[key]?.input);
+  const shown = typeof revs === "string" ? revs.split(/\s+/).flatMap((rev) => shownBy(sheet, rev) ?? []) : [];
+  const isShown = (key: string) => {
+    const p = parseAddr(key);
+    return !!p && shown.some((g) => inRange(g, p.r, p.c));
+  };
+  if (filled.every(isShown)) return [];
+  const why = revs === undefined ? undefined : `Some of ${what} isn't as you read it, or no \`rev\` you named stands for it.`;
+  return [{ what, named: revs, now: revOf(sheet, bounds(filled)!), ...(why && { why }), text: filled.map((key) => `${key}: ${sheet.cells[key]!.input}`).join("\n") }];
 }
