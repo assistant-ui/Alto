@@ -30,13 +30,14 @@ export function textHeight(content: string, fontSize: number): number {
 const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff01-\uff60]/g;
 
 /**
- * Rough width without a DOM: 0.55 em per character, 0.7 for a capital or in a mono font, twice that for a wide one. The canvas replaces it
- * with a real measurement; this keeps the model usable on its own.
+ * Rough width without a DOM: 0.6 em per character (twice that for a wide one), 0.7 for a capital, 0.4 more for an M or W,
+ * small or capital, and 0.7 for all in a mono font. Chosen so that common labels fit, bold ones too. The canvas replaces
+ * it with a real measurement; this keeps the model usable on its own.
  */
 export function estimateTextWidth({ content, fontFamily, fontSize }: Pick<TextNode, "content" | "fontFamily" | "fontSize">): number {
   const em = (line: string) => {
     const { length } = line.replace(WIDE, "xx");
-    return fontFamily === "mono" ? length * 0.7 : length * 0.55 + (line.match(/\p{Lu}/gu)?.length ?? 0) * 0.15;
+    return fontFamily === "mono" ? length * 0.7 : length * 0.6 + (line.match(/\p{Lu}/gu)?.length ?? 0) * 0.1 + (line.match(/[MW]/gi)?.length ?? 0) * 0.4;
   };
   return Math.max(...textLines(content).map(em)) * fontSize;
 }
