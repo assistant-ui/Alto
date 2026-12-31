@@ -65,6 +65,7 @@ type Look = Partial<AssistantLook> & { approvals?: Record<string, AssistantLook[
 const own = ownKept({
   left: () => over(),
   known() {
+    coming = false;
     const chosen = early;
     over();
     if (chosen) setAssistantLook({ permission: chosen });
@@ -72,19 +73,23 @@ const own = ownKept({
 });
 /** What was chosen here before it was known who it is: it is theirs once it is. */
 let early: AssistantLook["permission"] | undefined;
-/** Who is signed in, as a mark; undefined for nobody, and until it is known. */
-const chooser = (who = own.who()): string | undefined => (who === undefined || who === "nobody" ? undefined : markOf(who));
+/** Somebody signed in to a page that was nobody's, and it isn't known yet who. */
+let coming = false;
+/** Who is signed in, as a mark; null for nobody, undefined until it is known. */
+const chooser = (who = own.who()): string | null | undefined => (coming || who === undefined ? undefined : who === "nobody" ? null : markOf(who));
 function lookKept(): AssistantLook {
   const { asks, approvals, permission = asks ? "ask" : "safe", ...was } = kept<Look>(KEY) ?? {};
   const mark = chooser();
   // A word this build doesn't know asks.
   const known = (word: unknown) => PERMISSIONS.find((p) => p.value === word)?.value ?? "ask";
+  // Not known yet, they may be anybody who chose here.
+  const strict = known(permission) === "ask" || (mark === undefined && Object.values(approvals ?? {}).some((word) => known(word) === "ask"));
   return {
     ...was,
     model: MODELS.find((m) => m.id === modelNow(was.model ?? ""))?.id ?? "claude-sonnet-5-6",
     // A word this build doesn't know: it thinks as long as it does by itself.
     thinking: THINKING.find((t) => t.value === was.thinking)?.value,
-    permission: known(permission) === "ask" ? "ask" : known((mark && approvals?.[mark]) ?? "safe"),
+    permission: strict ? "ask" : known((mark && approvals?.[mark]) ?? "safe"),
   };
 }
 let look = lookKept();
@@ -98,13 +103,17 @@ function again() {
 const over = () => ((early = undefined), again());
 addEventListener("storage", (e: StorageEvent) => void (e.key === KEPT + KEY && e.newValue !== null && again()));
 // What was chosen signed out ends as somebody signs in, before it is known who.
-addEventListener("message", (e: MessageEvent) => void (e.data?.type === "alto:signed-in" && over()));
+addEventListener("message", (e: MessageEvent) => {
+  if (e.data?.type !== "alto:signed-in") return;
+  coming = own.who() === "nobody";
+  over();
+});
 
 export const assistantLook = (): AssistantLook => look;
 export function setAssistantLook(to: Partial<AssistantLook>) {
   look = { ...look, ...to };
   // Only what was set here: another window may have set the rest since.
-  if (to.permission && own.who() === undefined) early = to.permission;
+  if (to.permission && chooser() === undefined) early = to.permission;
   const mark = to.permission && chooser();
   change<Look>(KEY, (was) => ({ ...was, ...to, ...(mark && { permission: undefined, asks: undefined, approvals: { ...was?.approvals, [mark]: to.permission! } }) }));
   for (const fn of [...hear]) fn();
