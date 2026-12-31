@@ -71,7 +71,7 @@
   content: attr(data-words);
   visibility: hidden;
 }
-.cells-text > textarea,
+.cells-text > *,
 .cells-text::after {
   grid-area: 1 / 1;
   min-width: 0;

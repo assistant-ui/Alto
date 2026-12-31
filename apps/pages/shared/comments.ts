@@ -27,7 +27,8 @@ export function applyWithComments(page: Page & { comments: Comment[] }, edit: Ed
     const touched = apply(page, edit);
     if (!page.blocks[to.id]) return touched;
     for (const comment of page.comments) {
-      const at = comment.block === from.id && comment.quote ? (nearestQuote(was, comment.quote, comment.from)?.index ?? comment.from) : undefined;
+      // Words over several blocks aren't in this one whole: they begin at `from`.
+      const at = comment.block === from.id && comment.quote ? (nearestQuote(was, comment.quote, comment.from)?.index ?? comment.from ?? 0) : undefined;
       if (at === undefined || at < from.at) continue;
       comment.block = to.id;
       const now = at - from.at + to.at;

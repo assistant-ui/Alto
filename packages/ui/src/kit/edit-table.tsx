@@ -14,16 +14,20 @@ import "./edit-table.css";
 
 type At = { r: number; c: number };
 
-/** Whether the caret is in the cell's first line (`up`) or its last, wrapped ones too: a cell is as high as its `data-words`. */
+/** Whether the caret is in the cell's first line (`up`) or its last, wrapped ones too: a field tells no lines, so its words are laid out once more under it. */
 function atEdge(field: HTMLTextAreaElement, up: boolean) {
-  const cell = field.parentElement!;
-  const words = cell.dataset.words!;
-  if (up) cell.dataset.words = "\u200b";
-  const edge = cell.offsetHeight;
-  cell.dataset.words = field.value.slice(0, field.selectionStart) + "\u200b";
-  const height = cell.offsetHeight;
-  cell.dataset.words = words;
-  return height === edge;
+  const under = document.createElement("div");
+  under.textContent = `${field.value}\u200b`;
+  field.parentElement!.append(under);
+  const range = document.createRange();
+  const line = (at: number) => {
+    range.setStart(under.firstChild!, at);
+    range.setEnd(under.firstChild!, at + 1);
+    return range.getClientRects()[0]?.bottom;
+  };
+  const edge = line(field.selectionStart) === line(up ? 0 : field.value.length);
+  under.remove();
+  return edge;
 }
 
 /** `rows`: its cells, as many in each, the first row its headings. Without `onChange` it is only read. The row and the column the keyboard is in have a grip, whose menu inserts, moves and deletes, and Tab past the last cell makes a row. `focus`: the keyboard starts in its first cell. `onChange` answers false for rows it doesn't take. Someone else may change `rows` while the keyboard is in a cell: the caret stays in its words, also when their cell is somewhere else by then. `onUndo`: Undo, or with `again` Redo, is the page's own, which knows the rows and columns too; it answers whether it changed these rows, and the keyboard stays in them then. Without it, it is the browser's. `onLeave`: Up on the first line of the first row or Down on the last line of the last row leaves the table. */
