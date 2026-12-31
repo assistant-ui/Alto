@@ -189,11 +189,18 @@ export function createPinsController(deps: PinsControllerDeps) {
     isPanelOpen: () => panelOpen,
     hasDraft: () => !!draft,
     refresh: refreshPins,
-    /** Another source is open: these pins, and what is still being read of them, are not its. */
+    /** Another source is open: these pins, and what is still being read of them, are not its. Comment and Pins end where it takes none; words already typed stay. */
     forget() {
       pins = [];
       pinsFailed = false;
       pinsShown = pinsAnswered = pinsRead;
+      const registry = deps.getRegistry();
+      if (!registry?.pins) panelOpen = false;
+      if (!registry?.feedback) {
+        commenting = false;
+        document.body.classList.remove("commenting");
+        if (!keepDraft()) closeDraft();
+      }
     },
     draw: drawPins,
     showPanel,
