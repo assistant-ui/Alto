@@ -1549,12 +1549,14 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     if (state.parent) listed.reload();
   }, [state.parent, listed.reload]);
   const trail = ancestors(listed.pages, state.parent, file);
-  // From anywhere on the page, in its words too: the list of commands opens, and the theme turns to the other one.
+  // From anywhere on the page, in its words too: the list of commands opens, and the theme turns to the other one. A
+  // viewer's words never have the keyboard, so their ⌘A would take the buttons too, and the tables ahead of the words.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
       if (e.key === "/") setCommands((open) => !open);
       else if (shortcutKey(e) === "d" && !e.repeat) setDark(!isDark());
+      else if (shortcutKey(e) === "a" && root.current!.contentEditable === "false" && root.current!.checkVisibility() && !(e.target as Element).closest("input, textarea, [contenteditable='true'], [role='dialog']")) getSelection()!.selectAllChildren(root.current!);
       else return;
       e.preventDefault();
     };
