@@ -5,6 +5,7 @@ import { Skeleton, SkeletonReveal } from "alto-ui/kit";
 import { escapes } from "alto-ui/keys";
 import { Base, lay, type Kept, type Save } from "alto-ui/lay";
 import { onPageAway } from "alto-ui/on-page-away";
+import { ownUndo } from "alto-ui/own-undo";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { MAX_CHARS, type Color, type Dash, type Fill, type Font, type Item, type LineItem, type NoteItem, type PenItem, type ShapeItem, type TextItem } from "../shared/board";
 import { arrowPath, linePath, shapePath, strokePath, type Pt } from "../shared/geometry";
@@ -65,6 +66,9 @@ function selectionIn(el: HTMLElement): [number, number] | undefined {
   const r = s.getRangeAt(0);
   return [place(r.startContainer, r.startOffset), place(r.endContainer, r.endOffset)];
 }
+function wordsIn(el: HTMLElement) {
+  return el.innerText.replace(/\n$/, "");
+}
 /** Puts words into an element that is being written in, and the selection where it is to be in them. */
 function setWords(el: HTMLElement, text: string, [start, end]: [number, number]) {
   // A line break that ends them has no line of its own to show without another.
@@ -72,6 +76,14 @@ function setWords(el: HTMLElement, text: string, [start, end]: [number, number])
   el.replaceChildren(words);
   getSelection()?.setBaseAndExtent(words, Math.min(start, text.length), words, Math.min(end, text.length));
 }
+
+/** How Undo reads and writes the words (alto-ui/own-undo). */
+const WORDS = {
+  read: wordsIn,
+  caret: (el: HTMLElement) => selectionIn(el)?.[1] ?? wordsIn(el).length,
+  editable: (el: HTMLElement) => el.isContentEditable,
+  write: (el: HTMLElement, text: string, caret: number) => setWords(el, text, [caret, caret]),
+};
 
 /**
  * An item's words, written where they are. While `editing`, what was typed is given to `onText`, with the height the words
@@ -82,6 +94,8 @@ function setWords(el: HTMLElement, text: string, [start, end]: [number, number])
  */
 function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; editing: boolean; ready: boolean; onText: (text: string | undefined, need: number, how: Given, from: string, caret: number) => Promise<Kept>; onLong: OnLong; onFit: (item: Item, need: () => number) => void }) {
   const node = useRef<HTMLDivElement>(null);
+  /** The page's Undo while these words are written in. */
+  const undo = useRef<ReturnType<typeof ownUndo<HTMLElement>>>(undefined);
   /** The height the item needs to hold its words: a text is as tall as they are, a note has its margins around them. */
   const need = () => (item.kind === "text" ? node.current!.parentElement!.offsetHeight : node.current!.offsetHeight + 32);
   /** `given`: the words as the board last got them from here, or had them; undefined when it didn't take them. `typed`: something was, since the caret came. `fits`: the words as they last were within MAX_CHARS. */
@@ -95,7 +109,7 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
     if (!editing && ready && item.kind !== "shape") onFit(item, need);
   }, [item, editing, ready]);
   const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const written = () => node.current!.innerText.replace(/\n$/, "");
+  const written = () => wordsIn(node.current!);
   /** Lays what somebody else wrote since together with what is here. */
   const hear = () => {
     const el = node.current;
@@ -112,6 +126,7 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
     const [to, till] = [both.move(start), both.move(end)];
     // Words picked that somebody changed are picked no more: typing would take out what isn't seen yet.
     setWords(el, both.text, [both.text.slice(to, till) === mine.slice(start, end) ? to : till, till]);
+    undo.current?.heard();
     at.caret = till;
   };
   /** What the board didn't take, once this is drawn without it: until then `item` still has those words, as if the board did. */
@@ -120,7 +135,10 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
       if (!at.base.failed(sent, at.board) || !node.current) continue;
       // The board's words were heard without them, and so these are too by now.
       const again = lay(sent.from, sent.text, written());
-      if (again.text !== at.text) setWords(node.current, (at.text = at.fits = again.text), [again.text.length, again.text.length]);
+      if (again.text !== at.text) {
+        setWords(node.current, (at.text = at.fits = again.text), [again.text.length, again.text.length]);
+        undo.current?.heard();
+      }
     }
     if (at.base.begins) return;
     // What came while the first words were on their way.
@@ -134,6 +152,7 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
     const text = written();
     if (text.length <= MAX_CHARS || text.length <= at.fits.length) return void (at.fits = text);
     setWords(node.current!, (at.text = at.fits), [at.caret, at.caret]);
+    undo.current?.heard();
     onLong(item.id);
   };
   useLayoutEffect(() => settle());
@@ -189,7 +208,10 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
     getSelection()?.removeAllRanges();
     getSelection()?.addRange(all);
     if (resume !== undefined) setWords(el, at.text, [resume, resume]);
+    undo.current = ownUndo(el, WORDS);
     return () => {
+      // The board's own Undo has these words from here on.
+      undo.current?.forget();
       clearTimeout(pause.current);
       offAway();
       // Gone from the board while it was written in: its words are given all the same (keepWords).
@@ -255,7 +277,8 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
       onKeyDown={
         editing
           ? (e) => {
-              e.stopPropagation();
+              // Undo is heard on the window (own-undo). The board leaves keys pressed in words alone (board.tsx).
+              if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
               // The Enter that opened them, still held: all the words are selected, and it would take their place.
               if (e.key === "Enter" && e.repeat && !at.typed) e.preventDefault();
               // Escape leaves the words as typed; the board has the next one.
