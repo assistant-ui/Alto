@@ -10,7 +10,7 @@ import { cmd } from "./edition.ts";
 import type { Attached } from "./boards.ts";
 import { Refused, type InboxItem } from "./client.ts";
 import { TASK_KEY_PATTERN } from "./protocol.ts";
-import { printable } from "./remote.ts";
+import { printable } from "./printable.ts";
 import { clip } from "./text.ts";
 import { isUpdateRequired, updateLine } from "./update.ts";
 

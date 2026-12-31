@@ -42,7 +42,7 @@ import { lostPluginClaim, markStream, pluginKey, unmarkStream } from "./listenin
 import { ALIVE_MS, MISSED_MAX, alive, logLine, recapLine, startLog, writeRecap } from "./replay.ts";
 import { inboxOf, itemLine, unreadWhy } from "./agent-inbox.ts";
 import { showPaired } from "./pairing.ts";
-import { printable } from "./remote.ts";
+import { printable } from "./printable.ts";
 import { shellWord } from "./shell.ts";
 
 const DEBOUNCE_MS = 200;

@@ -6,15 +6,14 @@ import { plainName, savedName, sentAs } from "./file-name.ts";
 import { BOOLEANS, Usage, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
 import { textFromStdin } from "./stdin-text.ts";
 import { SignedOut, auth, bearer, hostOf, isLoopback, loginCommand, saveToken, signIn, signIns, signInAt, userName } from "./auth.ts";
-import { NONE, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, severalAttached, type Attached } from "./boards.ts";
+import { NONE, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, type Attached } from "./boards.ts";
 import { BoardClient, Refused, agentAt, agentSays, refusedByCaller, type TaskRead } from "./client.ts";
 import { boards, configDir, dropSessionState, forgetPositions, position, readJson, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
 import { register, registerWith, runHook } from "./hooks.ts";
 import { shellFlag, shellWord } from "./shell.ts";
 import { envHarness, envSession, identityOf } from "./identity.ts";
-import { movedEndingRefusal } from "./moved-ending.ts";
 import { NotFound } from "./mcp/app.ts";
-import { linkedInboxes, messageAt } from "./mcp/board-app.ts";
+import { inboxCommands, inboxTool, linkedInboxes, messageAt } from "./mcp/board-app.ts";
 import { serveMcp } from "./mcp.ts";
 import { serveChannel } from "./channel.ts";
 import { channelWatch } from "./channel-check.ts";
@@ -29,13 +28,12 @@ import { runCodexWake } from "./codex-wake.ts";
 import { settledSteps } from "./settled.ts";
 import { TRIAGE_LANE, triageClient, personalTriage, savePersonalTriage } from "./triage.ts";
 import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type WorkspaceInfo } from "./workspace.ts";
-import { datesText, startOf as dayStart, withNamedDates, type Moved } from "./dates.ts";
+import { datesText, startOf as dayStart, type Moved } from "./dates.ts";
 import { STAYS_IN_SESSION, citeQuote, sessionName, sessionText, sessionsText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
-import { viewArgs } from "./view.ts";
 import { findAttachment } from "./attachment.ts";
 import { NO_WORKSPACE } from "./places.ts";
 import { readSecret, redact, redactedText } from "./redact.ts";
-import { COMMAND_KEY, TASK_KEY_PATTERN, type Agent, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
+import { TASK_KEY_PATTERN, type Agent, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
 import { DEFAULT_ROUTING, ROUTING_TEMPLATES } from "./routing.ts";
 import { startOf } from "./prompts.ts";
 import { newEvents, stream } from "./stream.ts";
@@ -44,7 +42,7 @@ import { NOT_NEEDED, SKILL_STARTED, connectPrompt, connectStart, durationMs, hea
 import { claimPluginStream, pluginStreamAlive, streamAlive } from "./listening.ts";
 import { cmd } from "./edition.ts";
 import { joinedOf, markJoined, pluginOf, saveNamed } from "./join.ts";
-import { OneBoard, printable, runAcross, runOnBoard, saidLine, type Effects } from "./remote.ts";
+import { printable, saidLine } from "./printable.ts";
 import { CLI_VERSION, isUpdateRequired, updateLine, waitForUpdate } from "./update.ts";
 import { cliName, selfUpdate, startUpdate } from "./self-update.ts";
 import { INBOX, NEXT, UNVERIFIED_ASK, clip, inTriage, triageText, isTriage, memberName, stepText, threadText, type Check } from "./text.ts";
@@ -301,11 +299,10 @@ Other
   board hook <Event>               What the plugins' hooks call (hook input on stdin).
 
 Every command takes --json where it prints a board, a task or an answer. A flag a command doesn't take is refused
-with its usage, and nothing is sent. A command not listed here goes to the board it is for (--board, a key's prefix,
-or the only one attached), which runs it if it is one of the board's own commands, as you (in an agent's session, as
-your agent). Named no board with several attached, it goes to each: one that lists (board tasks) lists each board's, and
-one for a single board is refused before anything runs. board help lists the board's own commands after these, from
-the board (--board <PREFIX>: that one's; else the first attached).
+with its usage, and nothing is sent. board help lists the boards' own commands after these. Each goes to the board it
+is for (--board, a key's prefix, or the only one attached), which runs it as you (in an agent's session, as your
+agent). Named no board with several attached, one that lists (board tasks) lists each board's, and one for a single
+board is refused before anything runs.
 
 A text given as - is read from stdin: board note <KEY> - < note.txt, board step done <KEY> 2 --result -.
 Empty stdin is refused, and nothing is written. A write is safe to wait on: sent again while the board
@@ -375,15 +372,8 @@ const FLAGS: Record<string, readonly string[]> = {
 };
 const ALIASES: Record<string, string> = { "--help": "help", "-h": "help", "--version": "version" };
 const WITH_SUBCOMMANDS = new Set(["agent", "attachment", "session", "dates"]);
-/** The commands this CLI has (run's cases), whose --help is HELP. Any other goes to the board (remote.ts). */
+/** The commands this CLI has (run's cases), whose --help is HELP. Any other is an inbox's tool (mcp/board-app.ts). */
 export const LOCAL = new Set([...Object.keys(FLAGS).map((name) => name.split(" ")[0]!), ...WITH_SUBCOMMANDS, ...Object.keys(ALIASES), "hook"]);
-
-/**
- * The board's half of a command this CLI has too: `board move <KEY> <phase>` (move --to is this CLI's: it carries the
- * task between two boards). It goes to
- * the board as any command this CLI doesn't have, its --help too.
- */
-const boardHalf = (command: string, args: Args) => (command === "move" && flag(args, "to") === undefined);
 
 /** The help's lines for a command: each entry whose first line names it, with the lines that go on under it. */
 const usageOf = (name: string): string => usageIn(HELP, name);
@@ -393,7 +383,7 @@ const DEFAULT_SUB: Record<string, string> = { session: "show", dates: "list" };
 
 /** Refuses a flag the command doesn't take, with the command's usage. A command or subcommand it doesn't know is run()'s to refuse. */
 function checkFlags(command: string, given: Args): void {
-  if (command === "hook" || boardHalf(command, given)) return;
+  if (command === "hook") return;
   const base = ALIASES[command] ?? command;
   // `board session s_…` is `board session show --session s_…` (bareSession), checked as that.
   const args = base === "session" ? bareSession(given) : given;
@@ -732,30 +722,6 @@ function sessionClient(): WorkspaceClient {
   return new WorkspaceClient(personalTriage() ?? noWorkspace(), identityOf());
 }
 
-/**
- * A task just filed, into its session (session.ts): the one `named` (board add --session), else its owner's current
- * session, the one he wrote in last within the hour (the workspace's session.join, AUI-722). None lately: it joins none.
- * No workspace here, or one that can't be reached: the task is filed all the same.
- */
-async function attachToSession(io: Out, key: string, named?: string): Promise<void> {
-  const entry = personalTriage();
-  if (!entry) return;
-  try {
-    const client = new WorkspaceClient(entry, identityOf());
-    if (!named) {
-      const r = await client.sessionCommand("session.join", { keys: [key] });
-      if (r.session) io.err(`${key} is in your owner's current session ${sessionName(r.session)} (${cmd("session")} detach ${shellWord(key)} ${shellFlag("session", r.session.id)} takes it out).`);
-      return;
-    }
-    const session = (await client.session(named)).session;
-    if (!session || session.state === "ended") return void io.err(`${key} is in no session: ${named} has ended.`);
-    await client.sessionCommand("session.attach", { keys: [key], session: named });
-    io.err(`${key} is attached to the session ${sessionName(session)} (${cmd("session")} detach ${shellWord(key)} ${shellFlag("session", named)} takes it out).`);
-  } catch {
-    // No workspace reachable: nothing to attach to.
-  }
-}
-
 /** `--session <id>`: the session a command is for (AUI-417); none given: the workspace's one open. */
 function sessionFlag(args: Args): string | undefined {
   const v = args.flags.session;
@@ -868,14 +834,14 @@ async function addFromSession(io: Out, args: Args, argv: string[]): Promise<numb
   // The board files it into the session itself (its --session effect): here, it's the agent's reply under his message.
   const [, ...rest] = withoutFlags(argv, ["message", "session", "description"]);
   let filed: string | undefined;
-  const code = await runOnBoard(board.client, "add", [...rest, "--description", description, "--session", session.id], io, {
-    effects: {
-      attach: async (key) => {
-        if (TASK_KEY_PATTERN.test(key) && key.startsWith(`${board.prefix}-`)) filed = key;
-      },
+  // Called at the address attached here: his words go to no other inbox a workspace links under its prefix. The flags
+  // come first, as what follows a `--` is the title's.
+  const code = await inboxTool(["add", "--description", description, "--session", session.id, ...withoutFlags(rest, ["board"])], io, {
+    board,
+    filed: (key) => {
+      if (TASK_KEY_PATTERN.test(key) && key.startsWith(`${board.prefix}-`)) filed = key;
     },
   });
-  if (code === undefined) throw new Usage(`${board.prefix} runs a build with no ${cmd("add")} of its own.`);
   if (code !== 0 || !filed) return code;
   const title = (await board.client.task(filed).catch(() => undefined))?.task.title ?? args._.join(" ");
   const r = await client.sessionCommand("session.started", { id: m.id, board: board.prefix, task: filed, title }).catch((error: unknown) => {
@@ -1445,87 +1411,13 @@ async function agentCommand(io: Out, args: Args): Promise<number | void> {
   throw new Usage(`Unknown: ${cmd(`agent ${sub}`)}. See: ${cmd("help")}`);
 }
 
-/** What a board's own command asks of this machine (remote.ts): a task it filed, into your session here (board add). */
-const effectsOn = (io: Out, board: Attached): Effects => ({
-  // Only that board's own task: a board never puts another board's task into the session.
-  attach: async (key, session) => {
-    if (TASK_KEY_PATTERN.test(key) && key.startsWith(`${board.prefix}-`)) await attachToSession(io, key, session);
-  },
-});
-
-/**
- * A command this CLI doesn't have, on the board it is for (remote.ts): `--board`, else its task key's prefix,
- * else the only board attached. With several attached and none named, each of them (runAcross): a command that lists
- * across boards (board tasks) lists each one's, and one for a single board is refused before anything runs. The board
- * knows where its command names a task (board step add <KEY>: after the subcommand), and says the key: then it runs on
- * that key's board; naming none, it is said here as boardFor says it. --help and views use the first attached unless
- * one is named. Undefined when the board has no such command, or no board is attached.
- */
-async function onBoard(given: string[], args: Args, io: Out): Promise<number | undefined> {
-  // `--until <name>`: a named date of the workspace's (dates.ts), sent as its time and its name.
-  const argv = has(args, "help") ? given : await withNamedDates(given, () => sessionClient().dates());
-  const [command = "help", ...words] = argv;
-  const rest = command === "views" ? viewArgs(args, words) : words;
-  // A task's key names its board, for a command that takes one where it does (COMMAND_KEY): nothing else's argument is
-  // read as a key, so `board name Q4-2026` is a name.
-  const at = Object.hasOwn(COMMAND_KEY, command) ? COMMAND_KEY[command] : undefined;
-  const key = at !== undefined && args._[at] && TASK_KEY_PATTERN.test(args._[at].toUpperCase()) ? args._[at] : undefined;
-  const all = attached();
-  // An agent's ending that names another board's task is a move: Same as the new card (moved-ending.ts).
-  const moved = !has(args, "help") && identityOf().agent ? movedEndingRefusal(command, args, all.map((b) => b.prefix)) : undefined;
-  if (moved) throw new Usage(moved);
-  const named = flag(args, "board");
-  const on = async (board: Attached) => {
-    const exit = await runOnBoard(board.client, command, rest, io, { effects: effectsOn(io, board) });
-    if (command === "name" && exit === 0 && args._.length) await keepBoardName(board);
-    return exit;
-  };
-  if (named !== undefined || key) return on(boardFor({ key, board: named }));
-  if (!all.length) return undefined;
-  if (all.length === 1 || has(args, "help") || command === "views") return on(all[0]!);
-  try {
-    return await runAcross(all.map((b) => ({ prefix: b.prefix, name: b.entry.name, client: b.client })), command, rest, io, { json: has(args, "json") });
-  } catch (error) {
-    if (!(error instanceof OneBoard)) throw error;
-    if (error.key) return on(boardFor({ key: error.key }));
-    throw new Usage(severalAttached(all));
-  }
-}
-
-/**
- * After `board name` renamed a board: the name this machine keeps for it (board boards), as the board has it now.
- * Failing leaves the old label, and the board renamed. A workspace shows every board by its own name, so it has none to
- * change (apps/inbox/src/actor/workspace.ts LinkedBoard).
- */
-async function keepBoardName(board: Attached): Promise<void> {
-  const name = (await board.client.document().catch(() => undefined))?.board?.name;
-  if (!name || name === board.entry.name) return;
-  const all = boards();
-  if (all[board.prefix] && sameBoardUrl(all[board.prefix]!.url, board.entry.url)) saveBoards({ ...all, [board.prefix]: { ...all[board.prefix]!, name } });
-}
-
-/** The board's own commands' help, after this CLI's (board help): the board named, else the first attached. */
-async function boardHelp(io: Out, args: Args): Promise<void> {
-  const board = flag(args, "board") !== undefined ? boardFor({ board: flag(args, "board") }) : attached()[0];
-  if (!board) {
-    io.out(`\nA board's own commands are listed here once a board is attached: ${cmd("attach")} <url>`);
-    return;
-  }
-  io.out("");
-  try {
-    if ((await runOnBoard(board.client, "help", [], io)) === undefined) io.out(`${board.prefix} runs a build with no commands of its own yet.`);
-  } catch (error) {
-    io.err(`board: ${board.prefix} didn't list its own commands: ${error instanceof Error ? error.message : String(error)}`);
-  }
-}
-
 async function run(command: string, args: Args, io: Out, argv: string[]): Promise<number> {
   switch (command) {
     case "help":
     case "--help":
     case "-h":
       io.out(HELP);
-      await boardHelp(io, args);
+      if (attached().length || personalTriage()) await inboxCommands(io);
       return 0;
     case "version":
     case "--version":
@@ -1706,8 +1598,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       return 0;
     }
     case "move": {
-      // board move KEY --to PREFIX: to another board. Into a phase (board move KEY <phase>), the board's own command.
-      if (boardHalf(command, args)) return await onBoardOrUnknown(command, argv, args, io);
+      // board move KEY --to PREFIX: to another board. Into a phase (board move KEY <phase>), the inbox's tool (mcp/board-app.ts).
       const from = boardFor({ key: args._[0], board: flag(args, "board") });
       const keys = args._.map((k) => fullKey(k, from));
       need(keys[0], "a task key");
@@ -1900,40 +1791,15 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       return runHook(need(args._[0], "a hook event"), args);
     case "update":
       return updateCli(io, args);
+    case "add": {
+      // board add --message <one of the owner's session messages> (AUI-480): cited, never moved. Any other add is the inbox's alone.
+      return (await addFromSession(io, args, argv)) ?? (await inboxTool(argv, io));
+    }
     default: {
-      // board add --message <one of the owner's session messages> (AUI-480): cited, never moved; the board's own add
-      // files it. Any other add (its --help too) is the board's alone.
-      const cited = command === "add" && has(args, "message") && !has(args, "help") ? await addFromSession(io, args, argv) : undefined;
-      return cited ?? onBoardOrUnknown(command, argv, args, io);
+      const meant = ({ task: `${cmd("show")} <KEY>`, list: cmd("tasks") } as Record<string, string | undefined>)[command];
+      throw new Usage(`Unknown command "${command}".${meant ? ` Did you mean: ${meant}?` : ""} See: ${cmd("help")}${attached().length ? "" : `. No board is attached here to run it: ${cmd("attach <url>")}`}`);
     }
   }
-}
-
-/**
- * What agents guess for reading a task (AUI-492): `board task <KEY>` and `board task show <KEY>` are board show <KEY>.
- * Only where no attached board has the command, so a board's own `task` would run first.
- */
-function guessed(argv: string[]): string[] | undefined {
-  const [command, ...rest] = argv;
-  if (command !== "task") return undefined;
-  const words = ["show", "view", "get"].includes(rest[0] ?? "") ? rest.slice(1) : rest;
-  return words[0] && TASK_KEY_PATTERN.test(words[0].toUpperCase()) ? ["show", ...words] : undefined;
-}
-
-/** The command meant, for one no board has (AUI-492): said with the unknown one. */
-const DID_YOU_MEAN: Record<string, string> = { task: `${cmd("show")} <KEY>`, list: `${cmd("tasks")}` };
-
-/** A command for the board (onBoard); one no board has is unknown here. */
-async function onBoardOrUnknown(command: string, argv: string[], args: Args, io: Out): Promise<number> {
-  const code = await onBoard(argv, args, io);
-  if (code !== undefined) return code;
-  const guess = guessed(argv);
-  if (guess) {
-    const again = await onBoard(guess, parseArgs(guess.slice(1), BOOLEANS), io);
-    if (again !== undefined) return again;
-  }
-  const meant = DID_YOU_MEAN[command];
-  throw new Usage(`Unknown command "${command}".${meant ? ` Did you mean: ${meant}?` : ""} See: ${cmd("help")}${attached().length ? "" : `. No board is attached here to run it: ${cmd("attach <url>")}`}`);
 }
 
 /**
@@ -2108,18 +1974,11 @@ export async function main(given: string[], io: Out = std): Promise<number> {
   }
   const [command = "help", ...rest] = argv;
   const args = parseArgs(rest, BOOLEANS);
-  if (has(args, "help") && LOCAL.has(command) && !boardHalf(command, args)) {
+  if (has(args, "help")) {
     io.out(HELP);
     return 0;
   }
   try {
-    // --help of a command this CLI doesn't have is the board's, when the board has the command; else HELP. It never
-    // runs a command of this CLI's.
-    if (has(args, "help")) {
-      const code = await onBoard(argv, args, io);
-      if (code === undefined) io.out(HELP);
-      return code ?? 0;
-    }
     checkFlags(command, args);
     // A board kept here by its address is kept by its CLI URL from now on (address.ts); with none, this is one read.
     await keepByCliUrl();

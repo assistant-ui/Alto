@@ -29,7 +29,7 @@ import { SKEW_MS, verify as verifySignature, type StatewireSignature } from "@st
 import { boards, configDir, readJson, writeJson } from "./config.ts";
 import { personalTriage } from "./triage.ts";
 import type { By, Message, Step } from "./protocol.ts";
-import { printable } from "./remote.ts";
+import { printable } from "./printable.ts";
 import type { SessionMessage } from "./session.ts";
 import { clipPasted, plainPasted } from "./pasted.ts";
 import { WORDS_EVENT, askedOf, isLegacy, placeOf, samePlace, signedText, signedWordsOf, wordsAudience, type Signature } from "./signing.ts";

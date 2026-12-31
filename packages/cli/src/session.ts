@@ -18,7 +18,7 @@ import { cmd } from "./edition.ts";
 import type { MessageMode } from "./protocol.ts";
 import { when } from "./when.ts";
 import { clipPasted } from "./pasted.ts";
-import { saidLine } from "./remote.ts";
+import { saidLine } from "./printable.ts";
 import { shellFlag } from "./shell.ts";
 import { DICTATED, UNVERIFIED_ASK, UNVERIFIED_LINE, fileLine, getFile, modeAsk, word, type Check } from "./text.ts";
 

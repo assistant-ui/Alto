@@ -136,6 +136,10 @@ export type SpanOptions = {
   send?: (file: McpFile) => typeof fetch;
   /** No answer's file is saved: the caller has a command of its own for that. */
   noFiles?: true;
+  /** The file a name of the root's list means, where the caller knows it by another address. */
+  part?: (part: Span["parts"][number]) => Span["parts"][number];
+  /** The one file a call goes to that names none and is never asked of several: its name, or it throws. Undefined for any other call. */
+  alone?: (tool: string, args: Record<string, unknown>) => string | undefined;
   /** What to do about a refusal of this code, for one that doesn't say (`next`). */
   hint?: (code: string) => string | undefined;
   /** Files are uploaded to the one file before the call so it takes their ids in `uploaded`. */
@@ -241,7 +245,7 @@ async function partsOf(root: McpFile, tools: Tool[], o: SpanOptions, fresh = fal
   }
   // A file on this machine (a dev server's) signs in as the root's member does.
   const local = (url: string) => root.dev !== undefined && isLoopback(url) && new URL(url).origin === new URL(root.url).origin;
-  return { flag, error, parts: files.map((f) => ({ name: f.name, url: f.url, command: root.command, endpoint: `${f.url.replace(/\/+$/, "")}/mcp`, ...(local(f.url) && { dev: root.dev }) })) };
+  return { flag, error, parts: files.map((f): Span["parts"][number] => ({ name: f.name, url: f.url, command: root.command, endpoint: `${f.url.replace(/\/+$/, "")}/mcp`, ...(local(f.url) && { dev: root.dev }) })).map((p) => o.part?.(p) ?? p) };
 }
 
 /** Read the current links without asking any of the linked files for its tools. */
@@ -571,6 +575,17 @@ async function runTools(command: string, span: Span, given: readonly string[], i
 
   const route = async (t: Tool, args: Record<string, unknown>): Promise<{ one: McpFile & { name?: string } } | { across: "merge" | "lines" | "first" }> => {
     if (named !== undefined) return { one: root ? span.root! : (await byName(named))! };
+    let only: string | undefined;
+    try {
+      only = o.alone?.(t.name, args);
+    } catch (error) {
+      throw error instanceof Usage ? new ToolError(error.message, "invalid_args") : error;
+    }
+    if (only !== undefined) {
+      const part = await byName(only);
+      if (!part) throw new ToolError(`${only} isn't one of your ${flag ?? "file"}s here (${parts.map((p) => p.name).join(", ") || "none"}).`, "invalid_args");
+      return { one: part };
+    }
     const declared = t._meta?.["alto/across"];
     // A write is never tried at one file after another: its answer lost, it may have happened at the first.
     const across = declared === "first" && t.annotations?.readOnlyHint !== true ? undefined : declared;

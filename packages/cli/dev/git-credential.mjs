@@ -7,7 +7,7 @@ import { ReadStream, isatty } from "node:tty";
 import { unstoppable } from "../src/auth.ts";
 import { configDir } from "../src/config.ts";
 import { DEFAULT_SITE, OLD_SITE } from "../src/site.ts";
-import { printable } from "../src/remote.ts";
+import { printable } from "../src/printable.ts";
 import { shellWord } from "../src/shell.ts";
 import { LOOPBACK_HOSTS, canOpenBrowser, openInBrowser, sameSecret } from "./loopback.mjs";
 import { mkdirPrivate, readJson, writePrivate } from "./private-files.mjs";

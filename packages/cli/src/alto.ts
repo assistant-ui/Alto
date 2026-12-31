@@ -13,7 +13,7 @@ import { SignedOut } from "./auth.ts";
 import { sameBoardUrl } from "./boards.ts";
 import { callToolsWith, followLanesWith } from "./client.ts";
 import { main as board } from "./cli.ts";
-import { printable } from "./remote.ts";
+import { printable } from "./printable.ts";
 import { boardCommand } from "./mcp/board-app.ts";
 import { runMcp } from "./mcp/app.ts";
 import { ITEM_ID } from "./agent-inbox.ts";

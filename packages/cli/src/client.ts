@@ -455,47 +455,6 @@ export class BoardClient {
   }
 
   /**
-   * One of the board's own commands (docs/contract.md, "The board's own commands"): `POST <url>/cli { command, args,
-   * cwd, across? }`, with the headers every request has: this sign-in's person, and this client's agent and session
-   * (x-board-agent, x-board-session), as whom the board runs it. Its answer, application/x-ndjson as the command runs
-   * (remote.ts prints it); undefined when the board has no such command (404 unknown-command). It carries one
-   * `Idempotency-Key` for all its tries (`key`: the one a caller's own further try reuses, remote.ts) and is sent until the board answers
-   * (#untilAnswered; one that never reached a server fails at once): the board keys each write the command makes by
-   * it, so a command sent again writes nothing twice.
-   * `across`: it goes to every attached board, none named (remote.ts). `tz`: this machine's time zone, in which the
-   * board reads a time typed with no zone (--until 2026-11-27T09:00), as this CLI read it when it ran the command here.
-   */
-  async cli(command: string, args: string[], cwd: string, options: { across?: boolean; key?: string } = {}, retried = false): Promise<Response | undefined> {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const key = options.key ?? crypto.randomUUID();
-    // Most of these commands only read: a board that can't be reached at all says so at once, as a read does.
-    const response = await this.#untilAnswered(
-      async () =>
-        this.fetcher(`${this.entry.url.replace(/\/$/, "")}/cli`, {
-          method: "POST",
-          headers: await this.headers({ "content-type": "application/json", accept: "application/x-ndjson", "idempotency-key": key }),
-          body: JSON.stringify({ command, args, cwd, ...(options.across && { across: true }), ...(tz && { tz }) }),
-        }),
-      true,
-    );
-    if (response.status === 401 && !retried && this.entry.dev === undefined) {
-      await response.body?.cancel().catch(() => {});
-      forgetToken(this.entry);
-      return this.cli(command, args, cwd, { ...options, key }, true);
-    }
-    if (!response.ok || !response.body) {
-      const text = await response.text();
-      const parsed = parseJson(text) as { code?: unknown; error?: unknown } | undefined;
-      const code = parsed?.code ?? parsed?.error;
-      if (response.status === 404 && code === "unknown-command") return undefined;
-      const refused = refusedOf(response.status, parsed, text);
-      if (!retried && this.learnSignIn(refused)) return this.cli(command, args, cwd, { ...options, key }, true);
-      throw refused;
-    }
-    return response;
-  }
-
-  /**
    * What this board's agent reads (GET prompts, AUI-443): the session's start for this client's agent and the hooks'
    * words, as the board's build has them (prompts.ts). `wake`: how the session's events reach it; `cwd`: where it runs.
    * Given up after `timeoutMs`, so a board that doesn't answer never holds a start up.

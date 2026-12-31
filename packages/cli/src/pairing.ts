@@ -16,7 +16,7 @@ import { executable } from "./proc.ts";
 import { shellWord } from "./shell.ts";
 import { Usage } from "./args.ts";
 import type { Attached } from "./boards.ts";
-import { printable } from "./remote.ts";
+import { printable } from "./printable.ts";
 import { KEY_ALGORITHM, fromB64url, normalCode, pairingCode } from "./signing.ts";
 import { HARNESSD_PAIRED_KEYS, checking, pairedFile, pairedKeys, pairedProblem, type PairedKey } from "./trust.ts";
 import { configDir, readJson, writeJson } from "./config.ts";

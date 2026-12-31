@@ -35,7 +35,7 @@ import { sessionLaneFollower, sessionLanes } from "./session-lane.ts";
 import { triageClient, personalTriage } from "./triage.ts";
 import type { Message } from "./protocol.ts";
 import { stream, type Lanes } from "./stream.ts";
-import { printable } from "./remote.ts";
+import { printable } from "./printable.ts";
 import { clip, INBOX, isTriage, type Brief } from "./text.ts";
 import { WorkspaceClient } from "./workspace.ts";
 import { checking, notePosted, verifyAnswer } from "./trust.ts";

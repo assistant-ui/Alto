@@ -40,7 +40,7 @@ import { LOOPBACK_HOSTS, canOpenBrowser, openInBrowser } from "./loopback.mjs";
 import { readJson, writePrivate } from "./private-files.mjs";
 import { coalesce, devServer } from "./server.mjs";
 import { installedDir } from "../src/edition.ts";
-import { printable } from "../src/remote.ts";
+import { printable } from "../src/printable.ts";
 import { quoted, shellWord } from "../src/shell.ts";
 import { DEFAULT_SITE, OLD_SITE, siteOf } from "../src/site.ts";
 import { isDisplayVersion, MAX_BUILD } from "../../app-bundle/src/swbn/release.ts";
