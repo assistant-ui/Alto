@@ -134,6 +134,16 @@ function cellText(cell: HTMLTableCellElement) {
   return text.replace(/ +/g, " ").replace(/ *\n */g, "\n").trim();
 }
 
+/** Struck words as Markdown is drawn (<del>), and as old pages have them. Of the elements for it, Lexical reads only <s>. */
+const struck = () => ({ conversion: () => ({ node: null, forChild: (child: LexicalNode) => ($isTextNode(child) && !child.hasFormat("strikethrough") ? child.toggleFormat("strikethrough") : child) }) });
+
+/** A list whose every item starts with a checkbox is one of to-dos. Lexical takes it for one by GitHub's classes or by this attribute, and the Markdown app, for one, has neither. */
+function markTodos(list: HTMLElement) {
+  const boxes = [...list.children].map((li) => li.querySelector(":scope > input[type=checkbox]:first-child, :scope > p:first-child > input[type=checkbox]:first-child"));
+  if (boxes.every(Boolean)) boxes.forEach((box, i) => list.children[i]!.setAttribute("aria-checked", String(box!.hasAttribute("checked"))));
+  return null;
+}
+
 /** An HTML table as a table block; one with too many rows or columns has no text (#pasted). One that only lays out a page is Lexical's, which reads its words. */
 function readTable(table: HTMLTableElement) {
   if (table.parentElement?.closest("table") || table.querySelector(":is(td, th) :is(h1, h2, h3, h4, h5, h6, ul, ol, dl, img, table)")) return null;
@@ -731,6 +741,7 @@ export class Editor {
       nodes: [HeadingNode, QuoteNode, CalloutNode, ListNode, ListItemNode, LinkNode, CodeNode, HorizontalRuleNode, TableNode],
       // Underline and strike are classes on Lexical's spans; bold, italic and code are elements of their own.
       theme: { text: { underline: "u", strikethrough: "s", underlineStrikethrough: "u s" } },
+      html: { import: { del: struck, strike: struck, ul: markTodos } },
       onError: (e) => console.error(e),
     }));
     const stop = new AbortController();
