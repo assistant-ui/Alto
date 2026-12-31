@@ -34,7 +34,7 @@ import { Refused, type BoardClient, type Identity } from "./client.ts";
 import { openedIn, position, saveOpenedIn, savePosition, sessionState } from "./config.ts";
 import type { BoardEvent, By, Message, Task } from "./protocol.ts";
 import { brief, clip, namesOf, repeated, stepText, type Brief, type MessageContext, type Names } from "./text.ts";
-import { answerOf, approvalReason, byAgent, checkAgentMessage, checkAnswer, checkEcho, checkForward, checkMessage, checkOf, checkSessionMessage, checking, delivered, inPerson, isYes, signedAnswers } from "./trust.ts";
+import { answerOf, approvalReason, byAgent, checkAgentMessage, checkAnswer, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, delivered, inPerson, isYes, signedAnswers } from "./trust.ts";
 import { isUpdateRequired, updateLine, type UpdateRequiredData } from "./update.ts";
 import { isSessionEvent, sessionBrief } from "./session.ts";
 import { TRIAGE_LANE, TriageClient, type TriageLaneEvent } from "./triage.ts";
@@ -168,10 +168,9 @@ function repliesOf(board: Attached, reads: Reads) {
       // The owner's words, checked against the devices paired here (AUI-465), once anything was ever paired here.
       const checks = checking();
       const now = checks ? Date.now() : undefined;
-      const agent = board.client.identity.agent;
       const messages = (key: string) => () => reads.conversation(key).then((c) => c.messages, () => undefined);
       const again = (what: string) => (now !== undefined ? delivered(`${board.prefix}|${what}`) : undefined);
-      const data = (event.data ?? {}) as { step?: string; outcome?: { by?: By }; message?: Message; teammate?: unknown; forwarded?: { at?: unknown; text?: unknown; sig?: unknown } };
+      const data = (event.data ?? {}) as { step?: string; outcome?: { by?: By }; message?: Message; teammate?: unknown };
       // An outcome (an answer, a reply, a merge): which step it came in on, by number, and what that step asked.
       if (event.type === "step.outcome" && event.task) {
         const id = data.step;
@@ -219,11 +218,8 @@ function repliesOf(board: Attached, reads: Reads) {
           ? checkAgentMessage({ ...m, task: key }, board.prefix)
           : undefined;
       const check = verdict && checkOf(verdict);
-      // A forward: the owner's act and words, signed for this message and this agent.
-      const fwd = data.forwarded;
-      const forward = checks && fwd ? checkOf(await checkForward(fwd, key, m.id, agent ?? "", board.prefix, now)) : undefined;
-      const repeat = verdict?.ok ? again(`message|${m.id}`) : forward?.signed ? again(`forward|${m.id}|${String(fwd?.at)}`) : undefined;
-      const extra = { ...(check && { check }), ...(forward && { forward }), ...(repeat && { repeat }) };
+      const repeat = verdict?.ok ? again(`message|${m.id}`) : undefined;
+      const extra = { ...(check && { check }), ...(repeat && { repeat }) };
       if (!m.replyTo && !m.step) return Object.keys(extra).length ? extra : undefined;
       let step: MessageContext["step"];
       if (m.step) {

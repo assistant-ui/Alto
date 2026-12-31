@@ -16,8 +16,7 @@
  *   `<its URL>/api/workspace/mcp` for a session's. Every file of an Alto host shares its origin, so a signature names
  *   the file (AUI-596): a host can't move the words to another board. `event`: `owner.words`. `to`: where the words
  *   went: `{ board, task }` (a task's
- *   conversation), `{ board, task, step }` (an answer on a step), `{ board: "workspace", session }` (a session's thread),
- *   `{ board, task, forward, agent }` (a message of that task handed to the owner's agent).
+ *   conversation), `{ board, task, step }` (an answer on a step), `{ board: "workspace", session }` (a session's thread).
  * - `data`: the words as the agent reads them (`text`, signedText, what was pasted marked: pasted.ts), each file on them (`files`: id, size and, when the
  *   page hashed it, its SHA-256), and what changes what they mean, when they have it: `mode` (listen, suggest, build),
  *   `replyTo` (the message they answer), `quotes` (the step they quote), `asked` (what that step, or the step answered,
@@ -36,7 +35,7 @@ export type WordsFile = { id: string; size: number; sha256?: string };
 /** The owner's words as signed: the signed event's `data`. */
 export type Words = { text: string; files?: WordsFile[]; mode?: string; replyTo?: string; quotes?: string; asked?: string };
 /** Where words went: the signed event's `to`. */
-export type Place = { board: string; task?: string; step?: string; session?: string; forward?: string; agent?: string };
+export type Place = { board: string; task?: string; step?: string; session?: string };
 /** A signature as the board keeps it and hands it back. */
 export type SignedWords = { data: Words; signature: StatewireSignature.Signature };
 /** A signature of the first format (AUI-465), which this CLI no longer checks. */
@@ -95,12 +94,10 @@ export function normalCode(typed: string): string | undefined {
   return code && formatCode(code);
 }
 
-/** Where `target` is (a task's key, `<KEY>#<step>`, `SESSION:<id>`, `<KEY>#forward:<message>:<agent>`) on `board`. */
+/** Where `target` is (a task's key, `<KEY>#<step>`, `SESSION:<id>`) on `board`. */
 export function placeOf(board: string, target: string): Place | undefined {
   const session = /^SESSION:(.+)$/.exec(target);
   if (session) return board === "workspace" ? { board, session: session[1]! } : undefined;
-  const forward = /^([^#]+)#forward:([^:]+):(.+)$/.exec(target);
-  if (forward) return { board, task: forward[1]!, forward: forward[2]!, agent: forward[3]! };
   const step = /^([^#]+)#(.+)$/.exec(target);
   if (step) return { board, task: step[1]!, step: step[2]! };
   return target ? { board, task: target } : undefined;

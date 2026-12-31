@@ -393,15 +393,6 @@ export function checkSessionMessage(m: SessionMessage, live?: number): Promise<V
   return verify(m.sig, { board: "workspace", targets: [`SESSION:${m.session}`], text: m.text, files: m.files ?? [], at: m.editedAt ?? m.at, id: m.id, redacted: m.redactedAt !== undefined, ...(m.mode && { mode: m.mode }), ...(live !== undefined && { live }) });
 }
 
-/**
- * A forward (`message.forward`): the owner handed message `message` of `key` to their agent `agent`, with their own words
- * (`text`), signed for that message and that agent. What was forwarded is its author's (a teammate's: information).
- */
-export function checkForward(f: { at?: unknown; text?: unknown; sig?: unknown }, key: string, message: string, agent: string, board: string, live?: number): Promise<Verdict> {
-  const at = typeof f.at === "string" ? Date.parse(f.at) : NaN;
-  return verify(f.sig, { board, targets: [`${key}#forward:${message}:${agent}`], text: typeof f.text === "string" ? f.text : "", at, id: `${key}#forward:${message}:${agent}:${f.at}`, ...(live !== undefined && { live }) });
-}
-
 /** A step as the answer checks read it. */
 type AnswerStep = Pick<Step, "id" | "type" | "state" | "data" | "outcome">;
 

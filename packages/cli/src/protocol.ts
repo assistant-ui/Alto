@@ -108,9 +108,8 @@ export type TaskTurn = {
 /** What `GET document` answers: the main document with the caller as `viewer`, in one read; `turns`: each open task's turn. */
 export type DocumentResponse = BoardDocument & { viewer: { member: MemberId; role: Role }; turns?: Record<string, TaskTurn> };
 export type LogEntry = { seq: number; at: Time; by: By; type: string; step?: string; via?: string; data: Record<string, unknown> };
-export type MessageForward = { by: MemberId; agent: AgentId; at: Time; text?: string };
 /** `sig`: its author's device signature (signing.ts), as the board handed it over: nothing until trust.ts checks it. */
-export type Message = { id: string; task: string; by: By; at: Time; kind: string; text: string; replyTo?: string; dictated?: true; attachments?: { id: string; name: string; type: string; size: number }[]; forwarded?: MessageForward[]; placed?: { at: Time; agent?: string }; step?: { id: string; title: string }; mode?: MessageMode; redacted?: Time; edited?: Time; deleted?: Time; sig?: unknown };
+export type Message = { id: string; task: string; by: By; at: Time; kind: string; text: string; replyTo?: string; dictated?: true; attachments?: { id: string; name: string; type: string; size: number }[]; placed?: { at: Time; agent?: string }; step?: { id: string; title: string }; mode?: MessageMode; redacted?: Time; edited?: Time; deleted?: Time; sig?: unknown };
 /** A member's device as a board lists it (`GET devices`): what its page registered. Never trusted as it is (trust.ts). */
 export type BoardDevice = { id: string; key: string; name: string; at: Time; pairedAt?: Time };
 /** How a message's author asked to be answered, picked next to Send (absent: Auto, the agent decides). */
