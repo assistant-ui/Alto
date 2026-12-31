@@ -1,4 +1,5 @@
 @import "../reading.css";
+@import "../forced-colors.css";
 /*
  * The kit's tokens Alto's shell draws with too (its header's bars and menus, Home's picked apps and their toolbar, and
  * the kit's Toasts; the tips' light bulb, lit), under --kit-* so they never clash with the shell's own names. The base kit takes its

@@ -1,0 +1,30 @@
+/*
+ * A contrast theme (Windows') takes away every ground and shadow, and with them what the kit says by one: what the keyboard
+ * is on, what is picked, a switch. An edge says it there, last what the keyboard is on. A radio nobody sees has its label's.
+ */
+@media (forced-colors: active) {
+  :where([role="switch"], .checkbox) {
+    outline: 1px solid !important;
+  }
+  :where(
+    [aria-pressed="true"],
+    [data-pressed],
+    [aria-selected="true"],
+    [role="menuitemradio"][aria-checked="true"],
+    [role="radio"][aria-checked="true"],
+    label:has(> input.opacity-0:checked),
+    .calendar td[data-selected] > span
+  ) {
+    outline: 2px solid !important;
+    outline-offset: -2px !important;
+  }
+  :where(:focus-visible:not([contenteditable]), [data-highlighted], label:has(> input.opacity-0:focus-visible)) {
+    outline: 3px solid Highlight !important;
+    outline-offset: -3px !important;
+  }
+  .switch::after,
+  .os-switch-thumb,
+  [data-slot="switch-thumb"] {
+    background: ButtonText !important;
+  }
+}

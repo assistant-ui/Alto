@@ -9,6 +9,7 @@
 @import "./radix.css";
 @import "./fonts.css";
 @import "./reading.css";
+@import "./forced-colors.css";
 @source "./";
 
 @custom-variant dark (@media (prefers-color-scheme: dark));
