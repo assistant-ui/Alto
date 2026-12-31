@@ -10,11 +10,11 @@ import { resolveBoards } from "../shared/output";
 import { Content } from "./render";
 
 type Point = { x: number; y: number };
-type Drag = Point & { view: Viewport; revision: number; id?: string; resize?: boolean; free?: { x: number; y: number; width: number; height: number }; frame?: Frame; distance?: number };
+type Drag = Point & { view: Viewport; revision: number; id?: string; resize?: boolean; free?: { x: number; y: number; width: number; height: number }; frame?: Frame; distance?: number; before?: string[] };
 type Drop = { op: Op; box: DOMRect };
 type Props = {
   views: Map<string, Viewport>; state: State; selected?: Layer; people: HerePerson[]; canEdit: boolean; focus?: { id: string };
-  select: (id?: string, multi?: boolean) => void; extra: string[]; hand: boolean; edit: (ops: Op[], revision?: number) => Promise<boolean>;
+  select: (id?: string, multi?: boolean) => void; restore: (ids: string[]) => void; extra: string[]; hand: boolean; edit: (ops: Op[], revision?: number) => Promise<boolean>;
   inspect: () => void; left: number; right: number;
 };
 
@@ -29,7 +29,7 @@ const hit = (target: EventTarget | null) => (target as Element | null)?.closest<
 const where = (rect: DOMRect) => ({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
 const pinch = ([a, b]: Point[]) => ({ x: (a!.x + b!.x) / 2, y: (a!.y + b!.y) / 2, distance: Math.hypot(a!.x - b!.x, a!.y - b!.y) || 1 });
 
-export function Canvas({ views, state, selected, edit, select, canEdit, people, inspect, focus, left, right, extra, hand }: Props) {
+export function Canvas({ views, state, selected, edit, select, restore, canEdit, people, inspect, focus, left, right, extra, hand }: Props) {
   const { doc, revision } = state;
   const canvas = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<Viewport>(() => views.get(state.page) ?? { x: 0, y: 0, zoom: 1 });
@@ -147,6 +147,8 @@ export function Canvas({ views, state, selected, edit, select, canEdit, people, 
     pointers.set(e.pointerId, point);
     if (pointers.size > 1) {
       previewOp(undefined);
+      // The first finger was half of a pinch: what it picked goes back.
+      if (drag.current?.before) restore(drag.current.before);
       drag.current = { ...pinch([...pointers.values()]), view, revision };
       setFrame(undefined);
       setDrop(undefined);
@@ -165,7 +167,7 @@ export function Canvas({ views, state, selected, edit, select, canEdit, people, 
       y: el.offsetTop ?? (el.getBoundingClientRect().top - el.parentElement!.getBoundingClientRect().top) / view.zoom,
       width: el.offsetWidth ?? el.clientWidth, height: el.offsetHeight ?? el.clientHeight,
     } : undefined;
-    drag.current = { ...point, id: n?.id, frame: n?.frame, free, view, revision, resize };
+    drag.current = { ...point, id: n?.id, frame: n?.frame, free, view, revision, resize, before: id ? [...(selected ? [selected.id] : []), ...extra] : undefined };
   }
 
   const latest = useRef(down);
