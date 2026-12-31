@@ -33,16 +33,12 @@ async function contentsOf(id: string) {
 export async function deleteFolder(id: string, ask: AskFolder, erase: Parameters<typeof deleteFile>[1]): Promise<void> {
   // Its host says whether it is empty: that needs no app's store to answer.
   try {
-    await driveChange({ op: "rmdir", id });
-    return notifyLiveFilesChanged();
+    return void (await driveChange({ op: "rmdir", id }));
   } catch (e) {
     if (!(e instanceof CloudError && e.code === "not-empty")) throw e;
   }
   const { folder, going, inside, files, own } = await contentsOf(id);
-  const gone = async () => {
-    await driveChange({ op: "rmdir", id, all: true });
-    notifyLiveFilesChanged();
-  };
+  const gone = async () => void (await driveChange({ op: "rmdir", id, all: true }));
   if (!files.length && going.length === 1) return gone();
 
   const up = own.find((d) => d.id === folder.parent);

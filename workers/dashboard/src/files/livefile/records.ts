@@ -15,6 +15,7 @@ import { signingIn } from "../../account/sign-in/sign-in";
 import { tabMemo } from "../../shell/tabs/tab-memo";
 import { getTabPath } from "../../shell/tabs/tabs";
 import { listingCurrent } from "../../runtime/live-workers/cache";
+import { DRIVE_CHANGED } from "../listing/cloud-cache";
 import { cloudTree, WHOLE } from "../listing/cloud-tree";
 
 export interface LiveFile {
@@ -97,6 +98,8 @@ export const notifyLiveFilesChanged = liveFilesMemo.notify;
 
 /** Calls `fn` whenever live files or Home change, in any shell tab. */
 export const onLiveFilesChanged = liveFilesMemo.onChange;
+// A change to the person's cloud files, by whoever asked for it: no caller of driveChange tells the lists itself.
+if (typeof window !== "undefined") window.addEventListener(DRIVE_CHANGED, (e) => (e as CustomEvent).detail && notifyLiveFilesChanged());
 
 /** Every live file on this device, whoever's: for what is done to the device. What is shown is listLiveFiles. */
 export const allLiveFiles = liveFilesMemo.get;

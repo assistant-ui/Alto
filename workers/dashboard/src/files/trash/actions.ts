@@ -1,3 +1,4 @@
+import { named } from "alto-ui/named";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
 import { liveWorkerHosts } from "../../runtime/live-workers/hosts";
 import { getApp } from "../../apps/records/store";
@@ -65,7 +66,7 @@ export async function deleteFiles(files: HomeFile[], erase: Eraser, before = () 
 }
 /** What is said of them; nothing when all went. */
 export function notDeleted({ still, unsure }: NotDeleted): string {
-  const names = (files: HomeFile[]) => files.map((f) => f.title).join(", ");
+  const names = (files: HomeFile[]) => named(files.map((f) => f.title));
   return [still.length && `Still there: ${names(still)}.`, unsure.length && `No answer came for ${names(unsure)}: ${unsure.length === 1 ? "it" : "they"} may be deleted all the same.`].filter(Boolean).join(" ");
 }
 

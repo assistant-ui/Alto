@@ -13,6 +13,7 @@ import { addedByPerson } from "../permissions/first-open";
 import { classesOf } from "../../files/picker/picker";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
 import { driveChange, dropCloudTreeCache } from "../../files/listing/cloud-cache";
+import { notifyLiveFilesChanged } from "../../files/livefile/records";
 import { discardByDid } from "../live-workers/calls";
 import type { UploadAsk } from "./upload-ask";
 import { keptForm, wholeCharacters } from "../../../../../packages/protocol/src/file-names";
@@ -153,6 +154,8 @@ export async function uploadFile({ upload, file, host, folder }: UploadAsk): Pro
       }
       throw stop.signal.aborted ? new CloudError("cancelled", "Stopped.") : e;
     }
+    // In the cloud, its save said so (driveChange).
+    if (!inCloud) notifyLiveFilesChanged();
     return { key: id };
   } finally {
     going.delete(upload);
