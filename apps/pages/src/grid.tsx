@@ -4,6 +4,7 @@
 import { Add01Icon, ArrowAllDirectionIcon, ArrowDown02Icon, ArrowLeft02Icon, ArrowRight02Icon, ArrowUp02Icon, Copy01Icon, Delete02Icon, InsertColumnLeftIcon, InsertColumnRightIcon, InsertRowDownIcon, InsertRowUpIcon, MoreHorizontalIcon, PlayIcon, StopIcon } from "@hugeicons/core-free-icons";
 import { Icon, IconButton, Item, Line, Menu, Sub } from "alto-ui/kit";
 import kit from "alto-ui/kit/all.css?inline";
+import { themed } from "alto-ui/kit/theme";
 import { useRefusedCaret } from "alto-ui/refused-caret";
 import { useCodeText } from "alto-ui/use-code-text";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -16,9 +17,9 @@ import { Tabs } from "./sandbox";
 import "./grid.css";
 
 /** What stands around a cell's HTML: the kit, in the page's own light or dark whatever the system's is, and its pieces in the middle. */
-const head = (dark: boolean) =>
-  `<style>${kit.replace(/\(prefers-color-scheme:\s*(light|dark)\)/g, (_, theme) => ((theme === "dark") === dark ? "(min-width: 0px)" : "(max-width: 0px)"))}</style><style>body { display: flex; flex-wrap: wrap; place-content: safe center; align-items: center; gap: 8px; box-sizing: border-box; min-height: 100%; height: auto; margin: 0; padding: 16px; background: none; } html { height: 100%; overflow: auto; background: none; }</style>`;
-const HEADS = { light: head(false), dark: head(true) };
+const head = (theme: "light" | "dark") =>
+  `<style>${themed(kit, theme)}</style><style>body { display: flex; flex-wrap: wrap; place-content: safe center; align-items: center; gap: 8px; box-sizing: border-box; min-height: 100%; height: auto; margin: 0; padding: 16px; background: none; } html { height: 100%; overflow: auto; background: none; }</style>`;
+const HEADS = { light: head("light"), dark: head("dark") };
 
 const EMPTY: Cell = { name: "", html: "" };
 /** A list with `gone` of it at `at` taken out, and these put there. */

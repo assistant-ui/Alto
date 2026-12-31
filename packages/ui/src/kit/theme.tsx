@@ -17,6 +17,10 @@ const kept = (() => {
 })();
 let chosen = kept === "light" || kept === "dark" ? kept : undefined;
 
+/** CSS whose prefers-color-scheme answers as `theme`, and on paper, which has no `update`, as light. */
+export const themed = (css: string, theme: "light" | "dark") =>
+  css.replace(/\(prefers-color-scheme:\s*(light|dark)\)/g, (_, of) => (theme === "dark" ? (of === "dark" ? "(update)" : "(not (update))") : of === "light" ? "(min-width: 0px)" : "(max-width: 0px)"));
+
 /** What each rule about the system's theme said before this changed it. */
 const said = new WeakMap<CSSMediaRule, string>();
 /** Every prefers-color-scheme in the page's CSS answers as what was chosen, so an app's CSS needs nothing for the toggle. */
@@ -28,7 +32,7 @@ function apply() {
         const text = said.get(rule) ?? rule.media.mediaText;
         if (text.includes("prefers-color-scheme")) {
           said.set(rule, text);
-          const next = chosen ? text.replace(/\(prefers-color-scheme:\s*(light|dark)\)/g, (_, theme) => (theme === chosen ? "(min-width: 0px)" : "(max-width: 0px)")) : text;
+          const next = chosen ? themed(text, chosen) : text;
           if (rule.media.mediaText !== next) rule.media.mediaText = next;
         }
       }
