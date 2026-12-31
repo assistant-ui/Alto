@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { EMOJI } from "./emoji";
 import { Dialog, dialogActions, useHeld } from "./dialog";
 import { Icon } from "./icon";
+import { failed } from "../shell/panels/say";
 import { appFieldError, createAppGrid, nameField, sheetLook } from "./looks";
 
 /**
@@ -27,7 +28,7 @@ export function RenameDialog({ name, onClose, onRename }: { name: string; onClos
   const held = useHeld(busy);
   const [error, setError] = useState<string>();
   return (
-    <Dialog ref={dialog} className={sheetLook} dismissOnBackdrop busy={held} onClose={onClose} heading="Rename">
+    <Dialog ref={dialog} className={sheetLook} dismissOnBackdrop busy={held} running={busy} onClose={onClose} heading="Rename">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -39,7 +40,11 @@ export function RenameDialog({ name, onClose, onRename }: { name: string; onClos
           setError(undefined);
           onRename(next).then(
             () => dialog.current?.open && onClose(),
-            (e: unknown) => (setError(e instanceof Error ? e.message : String(e)), setBusy(false)),
+            (e: unknown) => {
+              if (!dialog.current?.open) return failed(e);
+              setError(e instanceof Error ? e.message : String(e));
+              setBusy(false);
+            },
           );
         }}
       >

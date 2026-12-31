@@ -37,7 +37,7 @@ import { optimistic, setOptimisticSelf } from "./optimistic";
 import { clock, drawn, now, saw, version } from "./saw";
 import { ChannelList, CommunityMenu } from "./sidebar";
 import { StreamView } from "./stream";
-import { keepDrafts, openDrafts, unsent, type Answered } from "./unsent";
+import { openDrafts, unsent, type Answered } from "./unsent";
 import { useMentions } from "./use-mentions";
 import { useSend } from "./use-send";
 
@@ -166,20 +166,23 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
   const sendOnce = useOnce(outbox);
   // What went wrong before is over once it is tried again.
   const once: typeof sendOnce = (key, send, how) => (setToasts([]), sendOnce(key, send, how));
-  const { pending, returned, lost, uploads, hasUnsent, post, sendMessage, arrived, keepLost, dismissLost } = useSend({
+  const canPostIn = (stream: string) => {
+    const inThread = state.threads.find((t) => t.id === stream);
+    const at = state.channels.find((c) => c.id === (inThread?.channel ?? stream));
+    return canEdit && (isAdmin || !(at?.adminsOnly || inThread?.locked));
+  };
+  const { pending, returned, lost, uploads, post, sendMessage, arrived, keepLost, dismissLost } = useSend({
     worker,
     state,
     send,
     me,
+    canPostIn,
     problem,
     onNotice: (text) => setToasts([{ id: Date.now(), text, problem: true }]),
     onStreamDeleted: (id) => setEditing((e) => (e?.what === "post" && e.channel.id === id ? undefined : e)),
   });
-  // Alto wants to restart the page. Only the page has a message the file hasn't taken, the files attached to one not
-  // sent, and words whose place is gone, till their notice is closed; drafts are kept in this browser. For what else is open, a message being changed, say, Alto looks for itself.
-  const onlyHere = useRef(false);
-  onlyHere.current = hasUnsent;
-  useEffect(() => alto.onRestart(() => (onlyHere.current || !keepDrafts() ? false : undefined)), []);
+  // Alto wants to restart the page. For what else is open, a new channel's name, say, Alto looks for itself.
+  useEffect(() => alto.onRestart(() => (unsent.onlyHere() ? false : undefined)), []);
   /** Says what is going on while it takes long, and then what went wrong, if anything did. */
   function busy(text: string, work: Promise<unknown>) {
     const id = Date.now();
@@ -205,9 +208,8 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
   const agents = state.agents.filter((a) => a.endedAt === undefined);
   const working = agents.filter((a) => sessions.get(a.id)?.state === "working");
   const addAgent = isAdmin && agents.length < LIMITS.agents ? (channel: string) => setEditing({ what: "agent", channel }) : undefined;
-  const cannotPost = !canEdit ? undefined : channel?.adminsOnly && !isAdmin ? `Only the owner and admins post in #${channel.name}.` : undefined;
-  const canPost = canEdit && !cannotPost;
-  const locked = !!thread?.locked && !isAdmin;
+  const canPost = !!channel && canPostIn(channel.id);
+  const cannotPost = canEdit && channel && !canPost ? `Only the owner and admins post in #${channel.name}.` : undefined;
   const threads = state.threads.filter((t) => t.channel === channel?.id);
   const openThread = (id: string) => setOpened({ id });
   const openChannel = (id: string, message?: string) => {
@@ -235,8 +237,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
   const dropping = useFileDrop(
     (over) => {
       const at = over.closest<HTMLElement>("[data-stream]")?.dataset.stream ?? channel?.id;
-      if (!canPost || !at) return undefined;
-      return at === thread?.id ? (locked ? undefined : at) : channel?.forum ? undefined : at;
+      return at && canPostIn(at) && (at === thread?.id || !channel?.forum) ? at : undefined;
     },
     (stream, files) => uploads.add(stream, files),
   );
@@ -333,8 +334,8 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
             {...both(thread.id)}
             place={{ id: thread.id, label: thread.title, hint: channel.forum ? "Reply to this post" : "Message this thread", slow: { channel: channel.id, seconds: isAdmin ? 0 : channel.slow } }}
             start={<ThreadStart thread={thread} tags={channel.tags} />}
-            canPost={canPost && !locked}
-            cannotPost={cannotPost ?? (canEdit && locked ? (channel.forum ? "This post is locked." : "This thread is locked.") : undefined)}
+            canPost={canPostIn(thread.id)}
+            cannotPost={cannotPost ?? (canEdit && !canPostIn(thread.id) ? (channel.forum ? "This post is locked." : "This thread is locked.") : undefined)}
             pinned={NONE}
             goTo={opened?.goTo}
             firstRun={false}

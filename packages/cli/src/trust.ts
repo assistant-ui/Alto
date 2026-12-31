@@ -27,7 +27,7 @@ import { closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdir
 import { dirname, join } from "node:path";
 import { SKEW_MS, verify as verifySignature, type StatewireSignature } from "@statewire/signature";
 import { boards, configDir, readJson, writeJson } from "./config.ts";
-import { personalInbox } from "./inbox.ts";
+import { personalTriage } from "./triage.ts";
 import type { By, Message, Step } from "./protocol.ts";
 import { printable } from "./remote.ts";
 import type { SessionMessage } from "./session.ts";
@@ -304,7 +304,7 @@ const no = (why: Why): Verdict => ({ ok: false, why });
 
 /** What the words of `board` (a prefix, or `workspace`) are signed for: the MCP server of its file as attached here. */
 function audOf(board: string): string | undefined {
-  const url = board === "workspace" ? personalInbox()?.url : boards()[board]?.url;
+  const url = board === "workspace" ? personalTriage()?.url : boards()[board]?.url;
   // Words are signed for an http(s) URL only: the check throws on any other.
   return url && URL.canParse(url) && /^https?:$/.test(new URL(url).protocol) ? wordsAudience(url, board) : undefined;
 }

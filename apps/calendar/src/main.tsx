@@ -15,27 +15,14 @@ import { callDirect, problemOf, type Problem } from "../../shared/direct";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CalendarEvent } from "../backend/src/index";
+import { dayKey, daysAfter, localDate, startOfToday, time, when } from "./dates";
 
 type Status = { account?: string };
 
 const DAYS = 14;
 
-const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const startOfToday = () => {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d;
-};
 /** The days a read starting now is for, both ends as instants: a time zone change can move either. */
 const daysKey = () => `${startOfToday().toISOString()} ${daysAfter(startOfToday(), DAYS).toISOString()}`;
-/** Local midnight `days` days after `d`'s: by calendar date, so a day of 23 or 25 hours (a clock change) counts as one. */
-const daysAfter = (d: Date, days: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
-
-/** A date as written (2026-01-10), at its local midnight. */
-const localDate = (key: string) => {
-  const [y, m, d] = key.slice(0, 10).split("-").map(Number) as [number, number, number];
-  return new Date(y, m - 1, d);
-};
 
 /** The day an event starts on, here: an all-day event's date as written, a timed one's in local time. */
 const eventDay = (e: CalendarEvent) => (e.allDay ? e.start.slice(0, 10) : dayKey(new Date(e.start)));
@@ -64,19 +51,10 @@ function dayTitle(key: string): string {
   return localDate(key).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
 }
 
-const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-const date = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-
-/** When the event runs: with dates when it crosses midnight (a night shift that ended this morning isn't tonight's), an
- * all-day one through its last day (its end date is the day after). Nothing for a one-day all-day event. */
+/** The row already says "All day" for a one-day event. */
 function span(e: CalendarEvent): string | undefined {
-  if (e.allDay) {
-    const first = localDate(e.start);
-    const last = daysAfter(localDate(e.end), -1);
-    return last > first ? `${date(first)} – ${date(last)}` : undefined;
-  }
-  const [s, end] = [new Date(e.start), new Date(e.end)];
-  return dayKey(s) === dayKey(end) ? `${time(e.start)} – ${time(e.end)}` : `${date(s)}, ${time(e.start)} – ${date(end)}, ${time(e.end)}`;
+  if (e.allDay && daysAfter(localDate(e.end), -1) <= localDate(e.start)) return;
+  return when(e, false);
 }
 
 /** Puts event `id` read again in the list: called when its read starts, it answers what to do with the read's answer

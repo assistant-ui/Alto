@@ -4,7 +4,7 @@ import { initials } from "alto-ui/first-letter";
 import { showMarks, MARKS_NOTE } from "alto-ui/hidden-marks";
 import { Button, cn, PANEL } from "alto-ui";
 import { type LucideIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { type Commit } from "../shared/history";
 import { Boundary } from "alto-ui/boundary";
 import { type Status } from "./state";
@@ -121,7 +121,7 @@ export const Box = ({ head, children, label, className }: { head?: ReactNode; ch
 /** How many rows of a list are drawn at first, and with each press for more: a repository may hold any number of files. */
 const ROWS = 1000;
 /** Calls `row` where a Boundary round it is in time: one that throws in the list's own drawing takes the list with it. */
-const Drawn = ({ row }: { row: () => ReactNode }) => row();
+const Drawn = memo(({ one, row }: { one: unknown; row: (one: never) => ReactNode }) => row(one as never));
 /** `of` as `row` draws each, ROWS at a time; one that can't be drawn says so in its own place. */
 export function Rows<T>({ of, name, row, more }: { of: readonly T[]; name: (one: T) => string; row: (one: T) => ReactNode; more: (button: ReactNode) => ReactNode }) {
   const [n, setN] = useState(ROWS);
@@ -130,7 +130,7 @@ export function Rows<T>({ of, name, row, more }: { of: readonly T[]; name: (one:
     <>
       {of.slice(0, n).map((one) => (
         <Boundary key={name(one)} of={one}>
-          <Drawn row={() => row(one)} />
+          <Drawn one={one} row={row} />
         </Boundary>
       ))}
       {left > 0 &&

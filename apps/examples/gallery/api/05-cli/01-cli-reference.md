@@ -7,7 +7,7 @@ alto --version
 alto --help
 ```
 
-Use `alto dev --help` for the [app and release commands](02-release-commands.md). Use `alto board help` for [Board commands and agent setup](03-agent-commands.md). The commands a file adds depend on its app.
+Use `alto dev --help` for the [app and release commands](02-release-commands.md). Use `alto inbox help` for [Inbox commands and agent setup](03-agent-commands.md). The commands a file adds depend on its app.
 
 ## Sign in
 
@@ -22,16 +22,16 @@ Check the host, account and requested access before approving. A CLI sign-in can
 
 ## Attach a file
 
-`alto attach <url> [--as <name>]` reads the app’s available tools and gives that file a local command. Use **Copy file address** on a file in Library. A Board file has [its own commands](03-agent-commands.md#attach-a-board).
+`alto attach <url> [--as <name>]` reads the app’s available tools and gives that file a local command. Use **Copy file address** on a file in Library. An inbox has [its own commands](03-agent-commands.md#attach-an-inbox).
 
 **The first attach in a terminal asks about agent setup.** Choose whether to install the Claude Code plugin and a `board` command. The CLI remembers your answer. In a script it only attaches the file. Run `alto setup` to install them later. See [agent setup](03-agent-commands.md#choose-an-agent).
 
 ```sh
 alto files --json
-alto board boards --json
+alto inbox boards --json
 ```
 
-These list the files and boards attached on this machine. A new name starts with a lowercase letter, is at most 32 characters long and can include lowercase letters, digits and hyphens. If an app’s name is in use, add `--as` with a different name.
+These list the files and inboxes attached on this machine. A new name starts with a lowercase letter, is at most 32 characters long and can include lowercase letters, digits and hyphens. If an app’s name is in use, add `--as` with a different name.
 
 After attaching [a Markdown file as `trip`](#/cli/read-a-file-from-the-terminal), try the following.
 
@@ -85,7 +85,7 @@ For a bundle, supply a signed `.wbn` file, a bundle URL or an install link. Conf
 | `ALTO_AUTO_UPDATE=0` | Disable automatic CLI updates. Otherwise the CLI checks at most once an hour. |
 | `ALTO_NO_BROWSER=1` | Use manual browser handoff for [Git sign-in](02-release-commands.md#git). |
 
-Keep your config folder private. On first use, an existing AppOS or Board CLI configuration can carry over. Selecting a different config directory doesn’t isolate changes to Git or agent settings.
+Keep your config folder private. On first use, an existing AppOS or `board` CLI configuration can carry over. Selecting a different config directory doesn’t isolate changes to Git or agent settings.
 
 `alto update` explicitly checks the selected site and installs a newer signed CLI when available. From inside an Alto source checkout the development commands can run the checkout’s own code. Check the help from your app directory if it differs.
 

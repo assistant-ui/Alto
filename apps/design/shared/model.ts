@@ -364,14 +364,13 @@ export const fillOf = (n: Layer) => Object.keys(n.style).findLast((key) => key =
 const isPart = (key: string, whole: string) => whole === "borderRadius" ? /^border.+Radius$/.test(key)
   : key.startsWith(whole) && /^(padding(Inline|Block)|flex(Grow|Shrink)|border(Top|Right|Bottom|Left)(Width|Style|Color)?)$/.test(key);
 
-/** An instance's own styles over its component's. A whole value that only the instance has goes under the component's parts of it: those stay until it has its own. */
+/** An instance's own styles over its component's. A whole value that only the instance has goes under the component's parts of it: those stay until it has its own, which goes in the same place. */
 export function styleOver(component: Style, own: Style): Style {
   const style: Style = {};
   for (const [key, value] of Object.entries(component)) {
-    const wholes = Object.entries(own).filter(([whole]) => !(whole in component) && isPart(key, whole));
     // With both its own, they are drawn in its own order.
-    if (wholes.length && key in own) continue;
-    Object.assign(style, Object.fromEntries(wholes), { [key]: value });
+    const its = Object.entries(own).filter(([name]) => name === key || (!(name in component) && isPart(key, name)));
+    Object.assign(style, Object.fromEntries(its), !(key in own) && { [key]: value });
   }
   return Object.assign(style, own);
 }

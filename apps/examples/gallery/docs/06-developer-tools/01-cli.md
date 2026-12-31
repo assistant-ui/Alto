@@ -77,10 +77,10 @@ alto session end SESSION_ID
 
 ## More commands
 
-Browse the [CLI reference](#/cli-reference), [build and release flags](#/release-commands) or [agent and Board commands](#/agent-commands).
+Browse the [CLI reference](#/cli-reference), [build and release flags](#/release-commands) or [agent and Inbox commands](#/agent-commands).
 
 - `alto drive ls` lists your cloud files. `alto drive ls --all` also shows Trash.
-- `alto board help` covers the Board app’s separate commands. `alto board boards` lists attached boards.
+- `alto inbox help` covers Inbox’s own commands. `alto inbox boards` lists attached inboxes.
 - `alto sign` makes a signed bundle. `alto publish` also writes an update feed. [Choose an identity](03-distribute.md#choose-an-identity) before distributing the first copy.
 - `alto update` checks for a newer CLI. Set `ALTO_AUTO_UPDATE=0` to disable automatic checks.
 

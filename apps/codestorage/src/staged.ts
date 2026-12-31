@@ -136,9 +136,11 @@ export const movedOut = (repo: string, at: string, along: Kept): Promise<void> =
 /** Under which a page keeps them that doesn't know yet who it is. It holds a lock of that name while it is open. */
 export const DOUBT = "?";
 export const pageLock = (page: string) => `codestorage:page:${page}`;
+/** The pageLock of each page that is open. */
+export const openPages = async (): Promise<ReadonlySet<string | undefined>> => new Set(((await navigator.locks?.query())?.held ?? []).map((l) => l.name));
 /** Those of the repository that no person's name is on, but the ones of pages that are open: they may know soon. */
 async function free(repo: string): Promise<(id: string) => boolean> {
-  const open = new Set(((await navigator.locks?.query())?.held ?? []).map((l) => l.name));
+  const open = await openPages();
   return (part) => {
     const [id] = part.split(PARTING) as [string];
     return id === repo || id === `${repo}\nnobody` || (id.startsWith(`${repo}\n${DOUBT}`) && !open.has(pageLock(id.slice(repo.length + 2))));

@@ -50,7 +50,7 @@ let draftTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Whose changes the page has (own.who). None: it isn't known, or nobody is signed in. A repository on this device has the device's. */
 let whose: string | undefined;
-const THIS_PAGE = crypto.randomUUID();
+export const THIS_PAGE = crypto.randomUUID();
 void navigator.locks?.request(pageLock(THIS_PAGE), () => new Promise(() => {}));
 /** Where they are kept (staged.ts). */
 export const slot = () => (local ? id : `${id}\n${whose ?? DOUBT + THIS_PAGE}`);
@@ -287,12 +287,23 @@ export async function movedUnder(tip: string | undefined, of = changes, was = ba
 let edits = 0;
 export const countEdit = () => ++edits;
 
-/** `at`, here and in stageText: the commit the page was drawn from. The page may be going to another by now. */
-export async function stage(at: string | undefined, p: string, data: Uint8Array | null) {
-  const committedFile = await isCommitted(p);
-  if (data === null && !committedFile) changes.delete(p);
-  else put(p, data, await oidAt(at, p));
+/**
+ * Whether another window or device changed `p` since the person saw `seen` there (undefined: no change). Asked in the same
+ * step as what would replace it: their change may come in at every wait.
+ */
+export const changedSince = (p: string, seen: Uint8Array | null | undefined) => changes.has(p) && !same(changes.get(p), seen);
+
+/**
+ * Deletes `p`, whose change the person saw is `seen` (undefined: none). False: another window or device changed it since,
+ * and that stays. `at`, here and in stageText: the commit the page was drawn from. The page may be going to another by now.
+ */
+export async function stageDelete(at: string | undefined, p: string, seen: Uint8Array | null | undefined): Promise<boolean> {
+  const [committedFile, was] = [await isCommitted(p), await oidAt(at, p)];
+  if (changedSince(p, seen)) return false;
+  if (committedFile) put(p, null, was);
+  else changes.delete(p);
   draftSoon();
+  return true;
 }
 
 /**

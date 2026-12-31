@@ -55,8 +55,8 @@ machine. Each address has its own sign-in.
 The plugin (`plugin/`) is hooks plus one monitor, `command -v alto >/dev/null && exec alto stream || exit 0`, on for
 every session: a session follows the attached boards from its start, with no join step. A session the Board CLI runs
 is left alone, so none registers twice or runs two streams: a named agent's (`BOARD_AGENT` or `BOARD_JOIN=on`, or a folder a
-standing agent registered in) and one the Board CLI's `board agent` started (`src/join.ts` boardCliSession). Named agents stay
-on the Board CLI until they come to alto.
+standing agent registered in) and one the Board CLI's `board agent` started (`src/join.ts` boardCliSession). A named agent
+whose environment has its name in `ALTO_AGENT` too is alto's: it follows the boards like any other session.
 
 Codex and Antigravity get the same plugin: `alto setup --codex [--codex-home <dir>]` adds this package as Codex's
 marketplace (`.agents/plugins/marketplace.json`), turns alto@alto on and trusts its hooks

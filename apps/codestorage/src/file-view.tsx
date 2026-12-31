@@ -12,16 +12,16 @@ import { shortcutKey } from "alto-ui/keys";
 import { codeKey } from "alto-ui/use-code-text";
 import { plural } from "./ui";
 import { BranchPicker } from "./branch-picker";
-import { baseOf, bytesOf, changes, countEdit, put, stage, stageText, undo } from "./changes";
+import { baseOf, bytesOf, changes, countEdit, put, stageDelete, stageText, undo } from "./changes";
 import { baseName, committed, head, parentDir, statusOf } from "./committed";
 import { Crumbs } from "./crumbs";
 import { download } from "./import-export";
-import { began, type Began, keepEdit, keptEdit } from "./kept-edits";
+import { began, type Began, keepEdit, leftEdit, takeEdit } from "./kept-edits";
 import { LatestLine } from "./latest-line";
 import { isMarkdown, Markdown } from "./markdown-view";
 import { openPath } from "./navigation";
 import { render } from "./render";
-import { copy, fail } from "./say";
+import { copy, fail, say } from "./say";
 import { branch, canWrite, editing, raw, setEditing, setRaw, setSource, source, type Status } from "./state";
 import { BADGE, Box, BOX_BODY, Dot, Empty, Grow, IconButton, Marks, META, NOTE, PAGE, STATUS_BADGE, TOOLBAR } from "./ui";
 
@@ -157,8 +157,8 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
   /** The branch this editor is of: another may be picked while it is still there. */
   const on = branch;
   // An edit left open when Alto put the tab to sleep (or the page went): its editor again, with what was typed.
-  const left = keptEdit(p);
-  if (text !== undefined && left && canWrite) setEditing(true);
+  const { left, other } = canWrite ? await leftEdit(on, p) : {};
+  if (text !== undefined && left && branch === on) setEditing(true);
   if (text !== undefined && editing) {
     let area: HTMLTextAreaElement | null = null;
     const opened: Began = left ? { was: left.was, base: left.base } : { was: text.replace(/\r\n?/g, "\n"), base };
@@ -221,10 +221,11 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
   const lines = text ? codeLines(text) : [];
   const loc = lines.filter((l) => l.trim()).length;
   const remove = async () => {
+    const seen = changes.get(p);
     // Restore brings back what is committed, not these.
-    if (changes.has(p) && !(await confirm({ title: `Delete ${showMarks(baseName(p))}?`, text: "It has changes you haven't committed. Those can't be brought back.", action: "Delete" }))) return;
-    await stage(at, p, null);
-    if (st === "added") return openPath(parentDir(p), false);
+    if (seen !== undefined && !(await confirm({ title: `Delete ${showMarks(baseName(p))}?`, text: "It has changes you haven't committed. Those can't be brought back.", action: "Delete" }))) return;
+    if (!(await stageDelete(at, p, seen))) say(`Not deleted: ${baseName(p)} was changed in another window meanwhile.`);
+    else if (st === "added") return openPath(parentDir(p), false);
     await render();
   };
   let body: ReactNode;
@@ -287,6 +288,14 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
       }
     >
       {link}
+      {text !== undefined && other && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-foreground/[0.06] px-4 py-2">
+          <span className={NOTE}>{other.isOpen ? "Another window has an unfinished edit of this file." : "There is another unfinished edit of this file."}</span>
+          <Button variant="outline" size="sm" onClick={() => (takeEdit(other.edit, other.isOpen), setEditing(true), void render())}>
+            Open it
+          </Button>
+        </div>
+      )}
       {show && hasMarks(text!) && (!md || source) && <Marks />}
       <Boundary of={body}>{body}</Boundary>
     </Box>

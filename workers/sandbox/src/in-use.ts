@@ -66,8 +66,8 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
   on(["keydown", "input", "paste", "drop"], (e) => (inSheet(e) ? touch() : act()));
   on(["pointerdown"], (e) => (inSheet(e) ? touch() : act(), (down = true)));
   on(["pointerup", "pointercancel"], (e) => (inSheet(e) ? touch() : act(), (down = false)));
-  // A press let go outside the frame.
-  on(["pointermove"], (e) => (e as PointerEvent).buttons === 0 && (down = false));
+  // A press let go outside the frame, or a drag of something that left the page meanwhile: that ends with no dragend here.
+  on(["pointermove"], (e) => (e as PointerEvent).buttons === 0 && (down = dragging = false));
   on(["dragstart"], () => (dragging = true));
   on(["dragend"], () => (act(), (dragging = down = false)));
   on(["compositionstart"], () => (composing = true));
@@ -329,6 +329,8 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
   // stream: frames name its lease, the attach its client id.
   const clients = new Map<string, ReturnType<typeof commandsOf>>();
   const leases = new Map<string, ReturnType<typeof commandsOf>>();
+  /** A frame too large for one request goes in parts (@alto-os/sdk's inParts): those before its last, for each page's latest try. */
+  const parts = new Map<string, { attempt: string | null; bodies: BufferSource[] }>();
   /** The stream as it is, each chunk handed on at once; its lines are read only while a command waits for its answer. */
   const readAnswers = (res: Response, commands: ReturnType<typeof commandsOf>): Response => {
     let decoder = new TextDecoder();
@@ -473,11 +475,24 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
         const counts = method !== "GET" && method !== "HEAD" && !stream;
         // Its frames are carried by their commands' answers, never by the call's own.
         const frames = url.pathname.endsWith("/sw/frames");
-        const arrived = counts && !frames ? carries(init?.body) : undefined;
+        const part = url.pathname.endsWith("/sw/part");
+        const arrived = counts && !frames && !part ? carries(init?.body) : undefined;
         const id = headers.get("Statewire-Client-Id") ?? "";
         const commands = stream ? (clients.get(id) ?? commandsOf()) : frames ? leases.get(headers.get("Statewire-Lease") ?? "") : undefined;
-        const body = commands && init?.body;
-        commands?.sent(body instanceof ArrayBuffer || ArrayBuffer.isView(body) ? new TextDecoder().decode(body as BufferSource) : body);
+        const body = init?.body;
+        const page = url.searchParams.get("page") ?? "";
+        const attempt = url.searchParams.get("try");
+        const its = parts.get(page);
+        const before = its?.attempt === attempt ? its.bodies : [];
+        if (part && (body instanceof ArrayBuffer || ArrayBuffer.isView(body))) {
+          before[Number(url.searchParams.get("n"))] = body as BufferSource;
+          parts.set(page, { attempt, bodies: before });
+        } else if (commands) {
+          parts.delete(page);
+          const decoder = new TextDecoder();
+          const start = before.map((bytes) => decoder.decode(bytes, { stream: true })).join("");
+          commands.sent(body instanceof ArrayBuffer || ArrayBuffer.isView(body) ? start + decoder.decode(body as BufferSource) : body);
+        }
         if (counts) calls.add(load);
         answer.then(
           (res) => {

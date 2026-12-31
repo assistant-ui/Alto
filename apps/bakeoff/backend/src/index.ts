@@ -15,6 +15,7 @@ import { Once } from "alto-ui/once-host";
 import { bakeoffHost, type Blobs } from "./host";
 import { imageKey, imageType } from "../../shared/craft";
 import { Store, appKey } from "./store";
+import type { Run } from "../../shared/runs";
 
 type Env = { alto?: { instance: { name: string }; blobs?: Blobs & { get(key: string): Promise<{ size: number; body: ReadableStream } | null> }; caller(): { roles: string[] } | undefined } };
 
@@ -24,22 +25,27 @@ export class Bakeoff extends DurableObject<Env> {
   #events = fileEvents(this.ctx.storage.sql);
   #host: ((request: Request) => Promise<Response>) | undefined;
 
-  /** A duplicate has this file's rows and none of its runners: a run going when it was made would show as running for good. */
-  #duplicated(): void {
+  /**
+   * A duplicate has this file's rows and none of its runners: a run going when it was made would show as running for good.
+   * Once in a duplicate, those are failed, and answered.
+   */
+  #duplicated(): Run[] {
     const { kv } = this.ctx.storage;
     const [was, file] = [kv.get<string>("file"), this.env.alto?.instance.name];
-    if (!file || was === file) return;
-    try {
-      if (was) this.#runs.leave();
-      kv.put("file", file);
-    } catch {
-      // The storage is full. The file opens all the same, for runs to be removed; a later start does this.
-    }
+    if (!file || was === file) return [];
+    const left = was ? this.#runs.leave() : [];
+    kv.put("file", file);
+    return left;
   }
 
   #serve(request: Request): Promise<Response> {
-    if (!this.#host) this.#duplicated();
-    this.#host ??= bakeoffHost({ runs: this.#runs, once: this.#once, events: this.#events, blobs: () => this.env.alto?.blobs, atomic: (work) => this.ctx.storage.transactionSync(work) }, this.env, this.ctx.storage.sql);
+    if (!this.#host)
+      try {
+        this.ctx.storage.transactionSync(() => this.#duplicated());
+      } catch {
+        // The storage is full. The file opens all the same, for runs to be removed; the first claim does this.
+      }
+    this.#host ??= bakeoffHost({ duplicated: () => this.#duplicated(), runs: this.#runs, once: this.#once, events: this.#events, blobs: () => this.env.alto?.blobs, atomic: (work) => this.ctx.storage.transactionSync(work) }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 

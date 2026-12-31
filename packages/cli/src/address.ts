@@ -28,6 +28,9 @@ export function addressOf(url: URL): string | undefined {
   return url.pathname.split("/").filter(Boolean).length >= 2 ? url.pathname : undefined;
 }
 
+/** A file's CLI URL as it was pasted, without the slash or the API path of its app (`…/api/board/`) after it. */
+export const bareUrl = (raw: string): string => raw.replace(/\/(api\/[a-z]+\/?)?$/, "").replace(/\/+$/, "");
+
 /** The app's DID and the LiveWorker's id in the address bar of a file Alto opened: `/a/<DID>/<id>`. */
 const pageOf = (url: URL) => /^\/a\/([^/]+)\/([^/]+)\/?$/.exec(url.pathname);
 

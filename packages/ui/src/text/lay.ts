@@ -198,7 +198,7 @@ export function layOn(base: string, sent: string, mine: string, theirs: string):
 const linesOf = (text: string) => `\n${text.split("\n").map((line) => line.trimEnd()).join("\n").replace(/^\n+|\n+$/g, "")}\n`;
 
 /** Whether `own` has `text` already, as lines of its own: "no" isn't in "I know". */
-const has = (own: string, text: string) => linesOf(own).includes(linesOf(text));
+export const has = (own: string, text: string) => linesOf(own).includes(linesOf(text));
 
 /** Whether the file has a save. "below": they were the first words of their writer in an empty text, and somebody else's stood there by then, above them (lay). */
 export type Kept = boolean | "below";
@@ -338,14 +338,4 @@ export function layInto(field: HTMLInputElement | HTMLTextAreaElement, from: str
   field.value = both.text;
   if (document.activeElement === field) field.setSelectionRange(picked ? start : end, end);
   return both.text;
-}
-
-/**
- * What is kept of a draft that several windows write, `was`, once `said` in this window became `now`: the lines this window didn't have, another
- * window's not sent yet, stay under it.
- */
-export function beside(was: string, said: string, now: string): string {
-  const mine = new Set(`${said}\n${now}`.split("\n"));
-  const theirs = was.split("\n").filter((line) => !line || !mine.has(line)).join("\n").replace(/^\n+|\n+$/g, "");
-  return now && theirs ? `${now}\n${theirs}` : now || theirs;
 }

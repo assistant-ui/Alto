@@ -2,7 +2,7 @@
   "name": "alto-ui",
   "private": true,
   "version": "0.0.1",
-  "description": "Alto's look for apps: nomOS's and the Board's tokens (light and dark), Geist, and their components, on React, Radix and Tailwind v4",
+  "description": "Alto's look for apps: nomOS's and Inbox's tokens (light and dark), Geist, and their components, on React, Radix and Tailwind v4",
   "type": "module",
   "sideEffects": [
     "**/*.css",
@@ -102,6 +102,7 @@
     "./device-db": "./src/storage/device-db.ts",
     "./leaving": "./src/storage/leaving.ts",
     "./own-kept": "./src/storage/own-kept.ts",
+    "./window-texts": "./src/storage/window-texts.ts",
     "./own-undo": "./src/input/own-undo.ts",
     "./shared-draft": "./src/storage/shared-draft.ts",
     "./removed-words": "./src/storage/removed-words.ts",

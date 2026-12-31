@@ -151,10 +151,10 @@ export const asChange = (cell: Cell | undefined | null): Change => ({ input: cel
 /**
  * `raw` as changes, or every problem with it. A change is { input?, bold?, format? }; agents may write a cell as its
  * input alone: a string, a number, true or false, or null for none. Checked against `cells`, the sheet it goes on, for
- * the limit on all the inputs together. Undo and redo also name the values they saw. A change in flight
+ * the limit on all the inputs together, unless not `counted`. Undo and redo also name the values they saw. A change in flight
  * must not replace somebody else's work that the page hasn't seen yet.
  */
-export function checkChanges(cells: Cells, raw: unknown, expected?: Snapshot): { changes: Changes; problems: string[] } {
+export function checkChanges(cells: Cells, raw: unknown, expected?: Snapshot, counted = true): { changes: Changes; problems: string[] } {
   const changes: Changes = {};
   const problems: string[] = [];
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -220,6 +220,7 @@ export function checkChanges(cells: Cells, raw: unknown, expected?: Snapshot): {
     }
     changes[at] = { ...changes[at], ...change };
   }
+  if (!counted) return { changes, problems };
   // Each code point takes at least one UTF-16 unit. Most writes needn't scan the text already on the sheet.
   const kept = Object.keys(cells).filter((key) => changes[key]?.input === undefined);
   if (kept.reduce((size, key) => size + cells[key]!.input.length, total) > MAX_CHARS) {
@@ -290,10 +291,16 @@ function percentage(mantissa: string, exponent?: string): number {
   return Number(`${mantissa}e${BigInt(exponent?.slice(1) ?? 0) - 2n}`);
 }
 
-/** How a number is spelled, typed or shown: its sign, $, digits, power of ten and %. */
-export const NUMBER = /^([+-]?)(\$?)(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?(%?)$/;
+/** The currency signs an amount can have before it. */
+export const CURRENCIES = "$₩€£¥";
 
-/** A number as people type it: 12, -1.5, 1,234.5, 1e3, 12%, $5. Undefined for text that isn't one. */
+/** How a number is spelled, typed or shown: its sign, currency, digits, power of ten and %. */
+export const NUMBER = new RegExp(String.raw`^([+-]?)([${CURRENCIES}]?)(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?(%?)$`);
+
+/** The currency sign a number is typed with, or "". */
+export const currencyOf = (input: string) => NUMBER.exec(input.trim())?.[2] ?? "";
+
+/** A number as people type it: 12, -1.5, 1,234.5, 1e3, 12%, $5, €5. Undefined for text that isn't one. */
 export function parseNumber(text: string): number | undefined {
   const m = NUMBER.exec(text.trim());
   if (!m) return undefined;
@@ -342,19 +349,15 @@ function grouped(n: number, digits: number, shift = 0): string {
   return n < 0 && /[1-9]/.test(text) ? `-${text}` : text;
 }
 
-/** A number in a format: 1,234.50 (number), 12.50% (percent), $1,234.50 (currency). */
-export function formatNumber(n: number, format: Format): string {
+/** A number in a format: 1,234.50 (number), 12.50% (percent), $1,234.50 (currency, in `sign`). */
+export function formatNumber(n: number, format: Format, sign = "$"): string {
   if (format === "percent") {
     if (!Number.isFinite(n)) return `${n}%`;
-    if (Math.abs(n) > Number.MAX_VALUE / 100) {
-      const [mantissa, exponent] = general(n).split("e");
-      return `${mantissa}e+${Number(exponent) + 2}%`;
-    }
     return `${grouped(n, 2, 2)}%`;
   }
   if (format === "currency") {
     const text = grouped(n, 2);
-    return text.startsWith("-") ? `-$${text.slice(1)}` : `$${text}`;
+    return text.startsWith("-") ? `-${sign}${text.slice(1)}` : `${sign}${text}`;
   }
   return grouped(n, 2);
 }
@@ -364,11 +367,11 @@ export function textOf(v: Exclude<Value, SheetError>): string {
   return v === null ? "" : typeof v === "number" ? general(v) : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : v;
 }
 
-/** The full text before fitting it to the column. An unformatted number keeps its spelling as typed. */
-export function display(cell: Cell | undefined, value: Value): string {
+/** The full text before fitting it to the column. An unformatted number keeps its spelling as typed. `sign`: what the Currency format shows (currencies), dollars when left out. */
+export function display(cell: Cell | undefined, value: Value, sign?: string): string {
   if (value instanceof SheetError) return value.code;
   if (typeof value === "number") {
-    if (cell?.format) return formatNumber(value, cell.format);
+    if (cell?.format) return formatNumber(value, cell.format, currencyOf(cell.input) || sign);
     return cell && !isFormula(cell.input) ? cell.input.trim() : general(value);
   }
   return textOf(value);
@@ -398,8 +401,8 @@ function end(m: RegExpExecArray, withRow: boolean): End {
   return { c: colIndex(m[2]!), ac: m[1] === "$", ...(withRow ? { r: Number(m[4]) - 1, ar: m[3] === "$" } : { ar: false }) };
 }
 
-/** A formula's tokens, from after its =. Each knows where it is in the text (s to e), for shift() to rewrite it. */
-function tokenize(src: string): Token[] {
+/** A formula's tokens, from after its =. Each knows where it is in the text (s to e), for shift() to rewrite it. `typing`: a text in quotes may still be open, and goes to the end. */
+function tokenize(src: string, typing = false): Token[] {
   const out: Token[] = [];
   let i = 0;
   while (i < src.length) {
@@ -428,6 +431,7 @@ function tokenize(src: string): Token[] {
       let j = i + 1;
       let v = "";
       for (;;) {
+        if (j >= src.length && typing) break;
         if (j >= src.length) throw new ReadError("A text in quotes isn't closed: add its closing \".");
         if (src[j] === '"') {
           if (src[j + 1] === '"') {
@@ -679,13 +683,14 @@ type Edge = "lo" | "hi";
  * -count rows from `at` deleted: each reference follows the cells it names, $ or not, as in other spreadsheets. A
  * range takes in rows inserted inside it and loses the deleted ones; a reference to a cell deleted, or a range
  * deleted whole, becomes #REF!, and so does a cell pushed off the sheet (a range's end stops at its last row).
+ * One whose last text in quotes isn't closed yet, as while it is typed, is followed too.
  * `only`: just these rows follow (fixedRows), each as the end of its range that it was, and the others stay as written.
  */
 function rowsMoved(input: string, at: number, count: number, only?: Map<number, Edge>): string {
   if (!isFormula(input) || !count) return input;
   let toks: Token[];
   try {
-    toks = tokenize(input.slice(1));
+    toks = tokenize(input.slice(1), true);
   } catch {
     return input;
   }
@@ -951,7 +956,7 @@ function fixedRows(input: string, since: RowMove[], by: number, own?: Range, ove
  */
 export function typingAfter(shown: string, moved: string, at: number[]): { text: string; at: number[] } {
   if (shown === moved) return { text: shown, at };
-  const [was, now] = [tokenize(shown.slice(1)), tokenize(moved.slice(1))];
+  const [was, now] = [tokenize(shown.slice(1), true), tokenize(moved.slice(1), true)];
   let text = "=";
   let from = 1;
   const to = [...at];
@@ -1242,6 +1247,61 @@ export function evaluate(cells: Cells): Values {
 }
 
 type Calculation = { byKey: Values; inputs: (string | undefined)[]; count: number };
+
+/** The sign each cell shows in the Currency format, by address. */
+export type Signs = (key: string) => string | undefined;
+
+/**
+ * The sign the Currency format shows in a cell: the one its amount is typed with, and in a formula the one of the cells
+ * it reads, through other formulas too. "" where those have different ones, and undefined where none has one: then it is
+ * dollars. A number without a sign in the Currency format is dollars as well. Past MAX_WORK it stops: "" from there on.
+ */
+export function currencies(cells: Cells): Signs {
+  /** By cell, and by range (A1:B9), so a range many formulas read is gone through once. */
+  const known = new Map<string, string | undefined>();
+  /** The ranges read, by name. One may reach past the sheet, where there are no cells. */
+  const ranges = new Map<string, Range>();
+  let columns: Columns | undefined;
+  let work = 0;
+  const own = ({ input, format }: Cell) => currencyOf(input) || (format === "currency" && typeof literal(input) === "number" ? "$" : undefined);
+  /** What a formula or a range reads; undefined for any other cell. */
+  const readBy = (name: string): string[] | undefined => {
+    const range = ranges.get(name);
+    if (range) return Array.from((columns ??= new Columns(Object.keys(cells))).in(range), ([r, c]) => addr(r, c));
+    if (!cells[name] || !isFormula(cells[name].input)) return undefined;
+    return reads(cells[name].input).map(({ g }) => {
+      const part = rangeText(g);
+      if (part.includes(":")) ranges.set(part, g);
+      return part;
+    });
+  };
+  return (key) => {
+    if (cells[key]?.format !== "currency") return undefined;
+    // Not by recursion: formulas can read each other in long chains.
+    const pending = [key];
+    const reading = new Map<string, string[]>();
+    while (pending.length) {
+      const name = pending.at(-1)!;
+      const parts = reading.get(name) ?? (known.has(name) ? undefined : readBy(name));
+      if (parts && !reading.has(name)) {
+        if ((work += 1 + parts.length) > MAX_WORK) return "";
+        reading.set(name, parts);
+        for (const part of parts) if (!known.has(part) && !reading.has(part)) pending.push(part);
+        continue;
+      }
+      pending.pop();
+      if (known.has(name)) continue;
+      const cell = cells[name];
+      if (!parts) {
+        known.set(name, cell && own(cell));
+        continue;
+      }
+      const signs = new Set(parts.map((part) => known.get(part)).filter((sign) => sign !== undefined));
+      known.set(name, signs.size > 1 ? "" : signs.size ? [...signs][0] : cell?.format === "currency" ? "$" : undefined);
+    }
+    return known.get(key);
+  };
+}
 
 /** Reuse the result of the last set of inputs. A blank formatted cell still counts toward range work. */
 export function calculator() {
@@ -2171,8 +2231,8 @@ function rowsOf(row: unknown, count: unknown, del: boolean): [number, number] {
 }
 
 /** The plan's changes, checked as any write's (each cell, and the sheet's size with them). */
-function checked(sheet: Sheet, raw: unknown, expected?: Snapshot): Changes {
-  const { changes, problems } = checkChanges(sheet.cells, raw, expected);
+function checked(sheet: Sheet, raw: unknown, expected?: Snapshot, counted?: boolean): Changes {
+  const { changes, problems } = checkChanges(sheet.cells, raw, expected, counted);
   if (problems.length) refuse(problems.length === 1 ? problems[0]! : `${problems.length} problems: ${problems.slice(0, 5).join(" ")}${problems.length > 5 ? " …" : ""}`);
   return changes;
 }
@@ -2196,14 +2256,14 @@ function sameRows(cells: Cells, g: Range, expected: Record<string, unknown>): bo
 /** A cell as a write takes it whole, from one a page sent back (a deleted row's, a sort's): checkChanges says what's wrong with it. */
 const whole = (cell: unknown): unknown => (isRecord(cell) ? { input: cell.input ?? "", bold: cell.bold ?? false, format: cell.format ?? null } : cell === null ? asChange(null) : cell);
 
-/** Changes cells by address; with `expected`, only while each is still as it says. */
-export function writing(sheet: Sheet, raw: unknown, expected: Snapshot | null | undefined, seen: unknown): Plan {
+/** Changes cells by address; with `expected`, only while each is still as it says. `counted` as in checkChanges. */
+export function writing(sheet: Sheet, raw: unknown, expected: Snapshot | null | undefined, seen: unknown, counted?: boolean): Plan {
   const since = sinceSeen(sheet, seen);
   const now = isRecord(raw) ? cellsAfter(raw, since) : raw;
   // A page that checks nothing leaves `expected` out, and the wire carries that as null between two arguments.
   const expectedNow = expected ? cellsAfter(expected, since) : undefined;
   if (now === undefined || (expected && !expectedNow)) return refuse(MOVED, "moved");
-  return { changes: checked(sheet, now, expectedNow) };
+  return { changes: checked(sheet, now, expectedNow, counted) };
 }
 
 /** Empties the cells in `range`. */

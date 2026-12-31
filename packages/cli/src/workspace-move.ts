@@ -16,6 +16,7 @@
  * <dir>: meta.json, tables/<name>.jsonl (a row a line, `[rowid, …cells]` in `columns`' order), files/<blob>. The
  * workspace without --from: the one attached here.
  */
+import { bareUrl } from "./address.ts";
 import { cmd } from "./edition.ts";
 import { createHash } from "node:crypto";
 import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
@@ -329,7 +330,6 @@ export async function markMoved(from: MoveClient, to: string | undefined, say: (
 
 /** A workspace by its URL, signed in as a board at that URL would be (a dev server's: as `dev`). */
 export function moveClient(url: string, identity: Identity, dev: string | undefined): MoveClient {
-  const clean = url.replace(/\/(api\/(workspace|inbox)\/?)?$/, "").replace(/\/+$/, "");
-  const entry: BoardEntry = { url: clean, name: "Workspace", ...(dev !== undefined && { dev }) };
+  const entry: BoardEntry = { url: bareUrl(url), name: "Workspace", ...(dev !== undefined && { dev }) };
   return new MoveClient(entry, identity);
 }

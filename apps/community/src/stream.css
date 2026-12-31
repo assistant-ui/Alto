@@ -403,6 +403,10 @@
   font-size: 12px;
   text-align: center;
 }
+/* Under the files that were attached before the person couldn't post any more. */
+.composer > .composer-note {
+  position: static;
+}
 
 /* The right header with a thread open: the way back to the members, its title and its menu. */
 .thread-head {

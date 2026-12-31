@@ -3,6 +3,15 @@ import { StatewireReject, type StatewireHost } from "statewire/host";
 import type { Atomic } from "./statewire-app";
 
 /**
+ * The platform's refusal for want of room, as people read it; undefined for any other error. For a change that went back
+ * whole: nobody has to look whether it was saved.
+ */
+export function notSaved(e: unknown): StatewireReject | undefined {
+  const [, full] = /^storage-full: (.+)/s.exec(e instanceof Error ? e.message : "") ?? [];
+  return full ? new StatewireReject(`This change wasn't saved. ${full}`, { code: "storage-full" }) : undefined;
+}
+
+/**
  * A file's commands, each kept whole or not at all. The host refuses a write there is no room for wherever a command is
  * by then: its rows from before that go back (`atomic`), and so does the state, so whoever sends it again starts from
  * what the file has. Its events never go out (statewire/mcp). `back`: what the host shows beside the state is read again.
@@ -28,9 +37,7 @@ export function wholeCommands<T extends Statewire.Commands>(file: { atomic: Atom
       } catch (e) {
         if (ctl.snapshot() !== before) ctl.apply([{ op: "replace", path: [], value: before }]);
         back?.();
-        // The platform says why, for people. All of it went back, so nobody has to look whether it was saved.
-        const [, full] = /^storage-full: (.+)/s.exec(e instanceof Error ? e.message : "") ?? [];
-        throw full ? new StatewireReject(`This change wasn't saved. ${full}`, { code: "storage-full" }) : e;
+        throw notSaved(e) ?? e;
       }
       if (refused) throw refused;
       return out;

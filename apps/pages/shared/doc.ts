@@ -25,7 +25,7 @@ import { markOf, revsOfParts, unreadParts, type Unread } from "alto-ui/as-seen";
 import { REACTIONS, TABLE } from "alto-ui/file-rules";
 import { lay, layLine } from "alto-ui/lay";
 import { isOneLine, oneLine } from "alto-ui/one-line";
-import { bothCells, eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
+import { bothCells, cellsApart, eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
 import { hunksOf, lineHunks, type Hunk } from "alto-ui/line-hunks";
 import { rebase, stretch, wordsOf } from "alto-ui/rebase";
 import { BIT, colorOf, fromMarkdown, isTag, MARKS, plain, toMarkdown, type Run } from "./inline";
@@ -868,6 +868,13 @@ function both(kind: Kind, from: string, mine: string, now: string): string | und
     default:
       return kind satisfies never;
   }
+}
+
+/** The table `mine`, changed from `from`, without what can't stand beside `now` (cellsApart). Undefined where one of them is no table, or both changed its shape. */
+export function tableApart(from: Block | undefined, mine: Block, now: Block): Block | undefined {
+  if (!from || [from, mine, now].some((b) => b.kind !== "table")) return undefined;
+  const cells = cellsApart(tableRows(from.text), tableRows(mine.text), tableRows(now.text));
+  return cells && { ...mine, text: tableText(cells) };
 }
 
 /** How two people's changes to one block are laid together (alto-ui/lay-blocks). */

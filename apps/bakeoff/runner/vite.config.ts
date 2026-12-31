@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { mergeConfig, type Plugin } from "vite";
 import { bundleCli } from "../../../packages/cli/scripts/cli-bundle.ts";
+import { articles } from "../../examples/gallery/articles.vite.ts";
 import { staticCli } from "../../static-cli.vite.ts";
 
 /** virtual:bakeoff-kit-cli: Alto's CLI as one file with its dependencies in it (bundleCli), as text: the kit has nothing installed. */
@@ -18,6 +19,7 @@ function kitCli(): Plugin {
 
 export default mergeConfig(staticCli(import.meta.dirname, "bakeoff-runner", "bin.ts"), {
   plugins: [
+    articles,
     kitCli(),
     {
       // kit.ts ships Alto's SDK built (packages/sdk/dist), so it's built fresh before kit.ts reads it.

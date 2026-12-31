@@ -18,7 +18,7 @@ import { ago } from "alto-ui/ago";
 import { Strip } from "alto-ui/kit/strip";
 import { escapes } from "alto-ui/keys";
 import { nameMatch } from "alto-ui/find";
-import { named } from "alto-ui/named";
+import { each } from "alto-ui/named";
 import { chooses, choosesAll, useMarquee } from "alto-ui/marquee";
 import { asQueued, isDevBuild, type InstalledApp } from "../records/model";
 import { getApp, onAppsChanged } from "../records/store";
@@ -412,7 +412,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
   const change = (o: Own, op: "rename" | "move" | "delete" | "share", more: Record<string, unknown> = {}) => changeFile(o.file, op, more);
   const act = (jobs: Promise<unknown>) => {
     setFailed(null);
-    void jobs.catch((e: unknown) => setFailed(why(e))).then(() => setRelist((n) => n + 1));
+    return jobs.catch((e: unknown) => setFailed(why(e))).then(() => setRelist((n) => n + 1));
   };
   // Only what is there to see: nothing is moved or deleted with the others that Search or Filter has put out of sight.
   const chosen = shown.filter((o) => picked.has(o.entry.address));
@@ -440,18 +440,10 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [active, side]);
-  /** These files, one after another, the rest though one fails. The first failure says why, with the names of all that failed: they alone stay selected. */
-  const each = async (files: Own[], job: (o: Own) => Promise<unknown>) => {
-    const undone: Own[] = [];
-    let first: unknown;
+  /** These files, one after another, the rest though one fails: those that did alone stay selected, unless something else was selected meanwhile. */
+  const changeAll = (files: Own[], job: (o: Own) => Promise<unknown>) => {
     changing.current = true;
-    for (const o of files) await job(o).catch((e: unknown) => (undone.push(o), (first ??= e)));
-    changing.current = false;
-    if (!undone.length) return;
-    if (files.length === 1) throw first;
-    // Unless something else was selected meanwhile.
-    setPicked((now) => (now === picked ? new Set(undone.map((o) => o.entry.address)) : now));
-    throw new Error(`Failed for: ${named(undone.map((o) => o.entry.name))}. ${why(first)}`);
+    return each(files, (o) => o.entry.name, job, (undone) => setPicked((now) => (now === picked ? new Set(undone.map((o) => o.entry.address)) : now))).finally(() => (changing.current = false));
   };
   const openOne = (a: InstalledApp) =>
     run(async () => {
@@ -855,19 +847,12 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
                     {...deleteAsk(deleting.map((o) => o.file))}
                     busy="Deleting…"
                     onClose={() => setDeleting(null)}
-                    onConfirm={() =>
-                      each(deleting, (o) => change(o, "delete", deleteGuards(o.file)))
-                        .catch((e: unknown) => setFailed(why(e)))
-                        .then(() => {
-                          setDeleting((now) => (now === deleting ? null : now));
-                          setRelist((n) => n + 1);
-                        })
-                    }
+                    onConfirm={() => act(changeAll(deleting, (o) => change(o, "delete", deleteGuards(o.file)))).then(() => setDeleting((now) => (now === deleting ? null : now)))}
                   />
                 )}
                 {menu && !menu.file && (
                   <Menu label="Move to folder" anchor={menu.anchor} onClose={() => setMenu(null)}>
-                    {places((folder) => act(each(chosen, (o) => change(o, "move", { folder }))))}
+                    {places((folder) => act(changeAll(chosen, (o) => change(o, "move", { folder }))))}
                   </Menu>
                 )}
               </section>

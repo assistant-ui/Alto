@@ -5,6 +5,21 @@ import { fromTable } from "alto-ui/from-table";
 /** A page's file, relative to gallery/docs or gallery/api: [<nn>-<folder>/]<nn>-<slug>.md, its slug its route (#/<slug>). */
 export const PAGE_FILE = /^(?:([\w-]+)\/)?\d+-([\w-]+)\.md$/;
 
+/** Leave out the parts about opening screens in Inbox until they're public. */
+export function publicMarkdown(text: string, file: string): string {
+  let visible = "";
+  let start = 0;
+  let hidden = false;
+  for (const marker of text.matchAll(/<!-- (\/?)app-screens -->\n*/g)) {
+    if (Boolean(marker[1]) !== hidden) throw new Error(`docs: ${file} has an unmatched app-screens marker`);
+    if (!hidden) visible += text.slice(start, marker.index);
+    hidden = !hidden;
+    start = marker.index + marker[0].length;
+  }
+  if (hidden) throw new Error(`docs: ${file} is missing <!-- /app-screens -->`);
+  return visible + text.slice(start);
+}
+
 export function docTitle(source: string, file: string): string {
   const title = /^# (.+)$/m.exec(source)?.[1];
   if (!title) throw new Error(`docs: ${file} has no "# " title`);

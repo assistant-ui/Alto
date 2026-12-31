@@ -1,7 +1,8 @@
 import { bundleHash } from "../../../../../packages/app-bundle/src/swbn/verify";
 import { uploadParts } from "../../../../../packages/app-bundle/src/swbn/parts";
 import { startWork } from "../../shell/tabs/work";
-import { HttpRangeSource } from "../../../../../packages/app-bundle/src/swbn/range";
+import { HttpRangeSource, outage } from "../../../../../packages/app-bundle/src/swbn/range";
+import { askHost } from "../bundles/bytes";
 import { BUNDLE_MAX_BYTES } from "../../../../../packages/app-bundle/src/swbn/updates";
 import { bundleUrl } from "../../../../../packages/protocol/src/bundle-url";
 import { CloudError, cloudJson, cloudAnswer } from "../../platform/cloud/request";
@@ -37,15 +38,15 @@ export interface LazyBundle {
 /**
  * Sends the bundle at `url` to the cloud in parts if it is over 32 MB, read by range a part
  * at a time; the cloud checks it whole against its signature. False for a smaller one, or a host that doesn't say the
- * size by range: that one goes whole.
+ * size by range: that one goes whole. One that doesn't answer throws.
  */
 async function uploadBig(base: string, url: string, hash: string): Promise<boolean> {
-  const probe = await fetch(url, { headers: { range: "bytes=0-0" }, credentials: "omit" }).catch(() => undefined);
-  // A server that ignores Range is already sending the whole bundle. We only need its headers here.
-  void probe?.body?.cancel().catch(() => {});
-  const size = Number(/\/(\d+)$/.exec((probe?.status === 206 && probe.headers.get("content-range")) || "")?.[1]);
+  const probe = await askHost(url, { headers: { range: "bytes=0-0" }, credentials: "omit" }).catch((e: unknown) => {
+    if (outage(e)) throw e;
+  });
+  const size = Number(/\/(\d+)$/.exec(probe?.headers.get("content-range") ?? "")?.[1]);
   if (!(size > BUNDLE_MAX_BYTES)) return false;
-  const source = new HttpRangeSource(url);
+  const source = new HttpRangeSource(url, (_, init) => askHost(url, init));
   const out = await uploadParts<{ hash: string }>(
     (method, query, body) => cloudJson(`${base}/parts?${query}`, { method, body: body as BodyInit }),
     (start, end) => source.read(start, end),

@@ -1278,7 +1278,7 @@ function SessionLogins({ where, s, logins, act }: { where: string; s: AgentSessi
         </div>
         {adding && (
           <Menu label="Add a sign-in" anchor={button.current} align="end" onClose={() => setAdding(false)}>
-            {others.length > 0 && <MenuWords>Everyone in this session acts under the name you gave it on your boards.</MenuWords>}
+            {others.length > 0 && <MenuWords>Everyone in this session acts under the name you gave it in your inboxes.</MenuWords>}
             {others.map((l) => (
               <MenuItem key={l.id} onClick={() => (setAdding(false), void act(() => setSessionLogin(where, s.id, l.id, true)))}>
                 {l.agent} · {loginOf(l)}

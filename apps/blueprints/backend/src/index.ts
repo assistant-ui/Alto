@@ -70,6 +70,7 @@ import { unified } from "./diff";
 import { Reviews } from "./reviews";
 import { UNWRITTEN } from "./reviews-schema";
 import { lineOf, principleKey } from "./reviews-validate";
+import { notSaved } from "../../../shared/whole-commands";
 
 interface Env {
   alto: {
@@ -201,6 +202,8 @@ export class Blueprints extends DurableObject<Env> {
       return await this.#route(request, url, path, who);
     } catch (e) {
       if (e instanceof Refusal) return fail(e.status, e.code, e.message);
+      const full = notSaved(e);
+      if (full) return fail(507, "storage-full", full.message);
       throw e;
     }
   }

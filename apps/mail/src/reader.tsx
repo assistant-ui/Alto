@@ -222,10 +222,16 @@ function useMessage(worker: LiveWorker, id: string | undefined) {
 export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id: string; onOpen: (id: string) => void; onBack: () => void }) {
   const { message: shown, problem } = useMessage(worker, id);
   const m = shown?.message;
+  const page = useRef<HTMLElement>(null);
+  // What was pressed to open it is gone: a row of the list, where there is room for one of the two, or of the thread before.
+  useLayoutEffect(() => {
+    const at = document.activeElement;
+    if (at === document.body || !at?.checkVisibility()) page.current!.focus();
+  }, [id]);
   // Nothing at all came: what is shown is this browser's copy.
   const late = shown?.late ?? (problem ? { why: problem } : undefined);
   return (
-    <article className="min-w-0 flex-1 overflow-y-auto px-gutter pb-10 [overflow-wrap:anywhere]">
+    <article ref={page} tabIndex={-1} aria-label="Message" className="min-w-0 flex-1 overflow-y-auto px-gutter pb-10 outline-none [overflow-wrap:anywhere]">
       <div className="sticky top-0 z-[1] flex items-center gap-2 bg-background py-2 md:hidden">
         <Button variant="ghost" size="sm" onClick={onBack}>
           Back

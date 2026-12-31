@@ -26,7 +26,7 @@ export function offerNotes(desk: () => Desk, canEdit: boolean): () => void {
           const { notes } = desk();
           let room = ROOM;
           const shown = [...notes].reverse().filter(({ text }) => (room -= text.length) >= 0);
-          return { notes: shown.map(({ id, text, picture }) => ({ id, rev: readings.give(id, text), text, ...(picture !== undefined && { picture: true }) })), ...(shown.length < notes.length && { left: `${notes.length - shown.length} more didn't fit here.` }), ...(!canEdit && { note: "The person can read these and not change them." }) };
+          return { notes: shown.map(({ id, text, picture }) => ({ id, text, rev: readings.give(id, text), ...(picture !== undefined && { picture: true }) })), ...(shown.length < notes.length && { left: `${notes.length - shown.length} more didn't fit here.` }), ...(!canEdit && { note: "The person can read these and not change them." }) };
         },
       },
       ...(canEdit ? toolsOf(desk, readings, () => {}).map(({ name, inputSchema, execute }) => ({ ...WRITES[name]!, writes: "words" as const, inputSchema: inputSchema as Record<string, unknown>, execute })) : []),

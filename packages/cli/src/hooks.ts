@@ -72,7 +72,7 @@ import { connectStart, joinListening, joinReminder, skillOf } from "./connect.ts
 import { autoJoin, dropPlugin, joinedOf, markJoined, namedByEnv, namedFor, pluginMonitor, pluginOf, pruneMarks, savePlugin, startedIn } from "./join.ts";
 import { alto, cmd } from "./edition.ts";
 import { envHarness, envSession } from "./identity.ts";
-import { INBOX_LANE, inboxClient } from "./inbox.ts";
+import { TRIAGE_LANE, triageClient } from "./triage.ts";
 import { TASK_KEYS_IN_TEXT, type Agent, type Harness, type Message, type Step } from "./protocol.ts";
 import { HOOKS, NO_BOARD, OUTCOME, OWNER_WORDS_LINE, fill, hookTexts, startOf, unhandled, type HookTexts, type Served, type Wake } from "./prompts.ts";
 import { pluginKey, streamAlive } from "./listening.ts";
@@ -445,7 +445,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       // A session that hears the board only as its turns end (the Codex plugin) is handed its news here, read as this
       // session's own agent; its positions move once the news is on its way (moves).
       const moves: (() => void)[] = [];
-      const news = state.wake === "mcp" && !streamAlive([agent, session]) ? await newEvents(boards, { waitMs: 0, inbox: inboxClient({ agent, session }), later: moves }).then((news) => news.events, () => []) : [];
+      const news = state.wake === "mcp" && !streamAlive([agent, session]) ? await newEvents(boards, { waitMs: 0, triage: triageClient({ agent, session }), later: moves }).then((news) => news.events, () => []) : [];
       // Each outcome's line is this CLI's own (AUI-465): a board serves only the lead over them, never a line's words, so
       // no board can leave the mark out or say "do it".
       const open: string[] = [];
@@ -590,8 +590,8 @@ export async function register(session: string, state: SessionState | undefined,
   const hooks = registered.find((r) => r.served)?.served?.hooks;
   // Its owner's workspace too (their Triage, their session): a first registration reads that lane from here on, so
   // what they write before its first look (board stream, board events, the Stop hook) still reaches it.
-  const inbox = inboxClient({ agent: id, session });
-  if (inbox && position(INBOX_LANE, id) === undefined) await newEvents([], { waitMs: 0, inbox });
+  const triage = triageClient({ agent: id, session });
+  if (triage && position(TRIAGE_LANE, id) === undefined) await newEvents([], { waitMs: 0, triage });
   const tried = [...new Set([...(state?.boards ?? []), ...boards.map((b) => b.prefix)])];
   // Registered again after a goodbye (`board leave`, then a resume): here again (no leftAt). Its `board agent`, for its goodbye.
   const launch = options.env?.BOARD_LAUNCH ?? process.env.BOARD_LAUNCH ?? state?.launch;

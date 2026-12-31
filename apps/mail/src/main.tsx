@@ -14,6 +14,7 @@ import { gmail } from "../../shared/google/clients";
 import { callDirect, problemOf, type Problem } from "../../shared/direct";
 import { ago } from "alto-ui/ago";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Kept, MailFolder, MailList, MailSummary, Status } from "../backend/src/index";
 import { keptClear, keptGet, keptPut } from "./kept";
@@ -28,10 +29,10 @@ const LABEL_NAMES: Record<string, string> = { IMPORTANT: "Important", STARRED: "
 
 // ---- The list
 
-function Row({ m, open, onOpen }: { m: MailSummary; open: boolean; onOpen: () => void }) {
+function Row({ m, open, onOpen }: { m: MailSummary; open: boolean; onOpen: (row: HTMLElement) => void }) {
   const labels = (m.labels ?? []).map((l) => LABEL_NAMES[l]).filter(Boolean);
   return (
-    <button type="button" onClick={onOpen} aria-current={open} className={`block w-full border-b px-gutter py-2.5 text-left ${open ? "bg-muted" : "hover:bg-muted/60"}`}>
+    <button type="button" onClick={(e) => onOpen(e.currentTarget)} aria-current={open} className={`block w-full border-b px-gutter py-2.5 text-left ${open ? "bg-muted" : "hover:bg-muted/60"}`}>
       <span className="flex items-baseline gap-2">
         <span className={`min-w-0 flex-1 truncate ${m.unread ? "font-semibold" : ""}`}>{nameOf(m.from)}</span>
         <span className="shrink-0 text-meta text-muted-foreground">{shortDate(m.date)}</span>
@@ -54,6 +55,8 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   /** Bumped by Sign in / Try again: the list is read again through the effect, so a later read cancels it. */
   const [again, setAgain] = useState(0);
   const [open, setOpen] = useState<string>();
+  /** The row pressed last, to go back to. */
+  const row = useRef<HTMLElement>(null);
   const [loading, setLoading] = useState(false);
   /** Show more's read in flight, by number: a new list read drops it, so it can't touch another folder's list. */
   const [moreLoading, setMoreLoading] = useState(false);
@@ -118,6 +121,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
 
   const shown = list?.query === query ? list : undefined;
   const after = shown?.after;
+  const count = shown?.messages.length;
   return (
     <div className="flex h-dvh flex-col text-body">
       <header className="flex h-bar shrink-0 items-center gap-2 border-b bg-background px-gutter">
@@ -147,7 +151,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
             </button>
           ))}
         </nav>
-        <section aria-label="Messages" className={`min-w-0 overflow-y-auto border-r md:w-96 md:shrink-0 ${open ? "hidden md:block" : "flex-1 md:flex-none"}`}>
+        <section aria-label="Messages" className={`relative min-w-0 overflow-y-auto border-r md:w-96 md:shrink-0 ${open ? "hidden md:block" : "flex-1 md:flex-none"}`}>
           <div className="flex gap-1 overflow-x-auto border-b px-gutter py-1.5 lg:hidden">
             {folders.map((f) => (
               <Button key={f.id} variant={f.query === query ? "secondary" : "ghost"} size="sm" onClick={() => (setQuery(f.query), setTyped(""), setOpen(undefined))}>
@@ -168,9 +172,10 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
               {s.account}: {s.error}
             </p>
           ))}
-          {shown?.messages.map((m) => <Row key={m.id} m={m} open={m.id === open} onOpen={() => setOpen(m.id)} />)}
-          {shown && !shown.messages.length && <p className="py-6 text-center text-muted-foreground">Nothing here.</p>}
-          {!shown && !problem && <p className="py-6 text-center text-muted-foreground">Loading…</p>}
+          {shown?.messages.map((m) => <Row key={m.id} m={m} open={m.id === open} onOpen={(pressed) => ((row.current = pressed), setOpen(m.id))} />)}
+          <p role="status" className={count || (!shown && problem) ? "sr-only" : "py-6 text-center text-muted-foreground"}>
+            {shown ? (count ? `${count}${after ? " or more" : ""} ${count === 1 ? "message" : "messages"}` : "Nothing here.") : !problem && "Loading…"}
+          </p>
           {after && (
             <div className="p-3 text-center">
               <Button variant="ghost" size="sm" disabled={loading || moreLoading} onClick={() => showMore(query, after)}>
@@ -182,7 +187,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
             {`${status.accounts?.[0]?.account ?? "Gmail"}, read-only.`}
           </p>
         </section>
-        {open ? <Reader worker={worker} id={open} onOpen={setOpen} onBack={() => setOpen(undefined)} /> : <div className="hidden flex-1 items-center justify-center text-muted-foreground md:flex">Pick a message.</div>}
+        {open ? <Reader worker={worker} id={open} onOpen={setOpen} onBack={() => (flushSync(() => setOpen(undefined)), row.current?.focus())} /> : <div className="hidden flex-1 items-center justify-center text-muted-foreground md:flex">Pick a message.</div>}
       </div>
     </div>
   );

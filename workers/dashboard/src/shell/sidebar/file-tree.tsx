@@ -21,6 +21,8 @@ const FolderDialog = lazy(() => import("../../components/folder-dialog").then((m
 
 /** How many files a folder shows until all are asked for. */
 const FILES = 30;
+/** Marks a drag of one of these rows. One whose row left the page meanwhile ends without a dragend here, and a file from the computer may come next. */
+const ROW = "application/x-alto-row";
 /** How long something dragged rests on a folded folder before that opens. */
 const OPENS_MS = 600;
 /** The top of the tree, where a drop is in no folder. */
@@ -120,9 +122,11 @@ export function FileTree({ files, folders, coming, filtered, sort, changed, open
   const dragged = useRef<{ file?: HomeFile; folder?: HostFolder }>(undefined);
   const opens = useRef<{ key: string; timer: ReturnType<typeof setTimeout> }>(undefined);
   const [over, setOver] = useState<string>();
+  /** The row that is dragged here now. */
+  const held = (e: DragEvent) => (e.dataTransfer.types.includes(ROW) ? dragged.current : undefined);
   /** The folder a drop here is in, by its key, TOP for none; undefined where it can't go, or is already. */
   const place = (e: DragEvent): string | undefined => {
-    const it = dragged.current;
+    const it = held(e);
     if (!it) return undefined;
     const to = (e.target as Element).closest<HTMLElement>("[data-folder]")?.dataset.folder ?? TOP;
     const folder = folders.find((d) => folderKey(d) === to);
@@ -211,12 +215,13 @@ export function FileTree({ files, folders, coming, filtered, sort, changed, open
         if (!folder && !file) return;
         dragged.current = { folder, file };
         e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData(ROW, name!);
         e.dataTransfer.setData("text/plain", folder?.name ?? file!.title);
       }}
       onDragOver={(e) => {
         const to = place(e);
         setOver(to);
-        const on = dragged.current && (e.target as Element).closest<HTMLElement>("[data-folder]")?.dataset.folder;
+        const on = held(e) && (e.target as Element).closest<HTMLElement>("[data-folder]")?.dataset.folder;
         rest(on && !open.includes(on) ? on : undefined);
         if (to === undefined) return;
         e.preventDefault();
@@ -229,7 +234,7 @@ export function FileTree({ files, folders, coming, filtered, sort, changed, open
       }}
       onDrop={(e) => {
         const to = place(e);
-        const { file, folder } = dragged.current ?? {};
+        const { file, folder } = held(e) ?? {};
         end();
         if (to === undefined) return;
         e.preventDefault();

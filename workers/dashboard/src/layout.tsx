@@ -65,7 +65,7 @@ import { storeRole } from "./apps/catalog/store-role";
 import { AppHost } from "./shell/tabs/app-host";
 import { markOpened } from "./files/opening/pane-record";
 import { activeAppId } from "./shell/tabs/navigation/addresses";
-import { withParam } from "./shell/tabs/navigation/location";
+import { showSideInUrl } from "./shell/tabs/navigation/history";
 import { abandonOpenings, cancelPreload, hover, openAt, preload, unhover } from "./shell/tabs/opening";
 import { going, pageShown } from "./platform/telemetry/timing-watch";
 import { barButton, barFocus, barInPanel, floatBar, glass, appMessage, pageWait } from "./components/looks";
@@ -196,11 +196,10 @@ export function Layout() {
   useEffect(() => {
     const beside = side ?? draftBeside;
     if ((new URLSearchParams(location.search).get("side") ?? undefined) === beside) return;
-    // Already on the way elsewhere (Close all, the app's next page): this would lead back. It runs again there.
+    // Already on the way elsewhere (Close all, the app's next page): what is beside there isn't known yet. It runs again there.
     const now = window.location;
     if (now.pathname + now.search + now.hash !== location.pathname + location.search + location.hash) return;
-    // The app's own params stay as they were.
-    navigate({ pathname: location.pathname, search: withParam(location.search, "side", beside), hash: location.hash }, { replace: true });
+    showSideInUrl(beside, navigate);
   }, [side, draftBeside, location, navigate]);
   // An app opened another file (alto.newLiveFile(), alto.files.openInApp(), a
   // page's new window): beside it on a wide screen, else in its place, where
