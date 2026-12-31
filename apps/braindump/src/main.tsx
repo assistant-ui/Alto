@@ -95,7 +95,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
   /** Format and Clear, as one: whichever is pressed last wins. */
   const once = useOnce(outbox);
   /** The last result Format made and couldn't keep: Format again with the same text and shape keeps it, no new AI call. */
-  const unkept = useRef<{ kind: Kind; text: string; made: Awaited<ReturnType<typeof format>> }>(undefined);
+  const [unkept, setUnkept] = useState<{ kind: Kind; text: string; made: Awaited<ReturnType<typeof format>> }>();
 
   const sync = useDumpSync({ file, state, commands, onProblem: setProblem });
   const voice = useVoice({ onPhrase: sync.appendPhrase, onProblem: setProblem });
@@ -117,12 +117,11 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
     const saw = newest.current?.outputs.map((o) => o.id) ?? [];
     try {
       const text = sync.latest.current.trim();
-      const kept = unkept.current;
-      const made = kept && kept.kind === kind && kept.text === text ? kept.made : await format(kind, text);
-      unkept.current = { kind, text, made };
+      const made = unkept?.kind === kind && unkept.text === text ? unkept.made : await format(kind, text);
+      setUnkept({ kind, text, made });
       // One result at a time: the new one takes the old one's place, also one of a try nobody answered.
       await once("result", (id, n) => commands.add(kind, made.title, made.items, true, id, n, saw), { lastWins: true });
-      unkept.current = undefined;
+      setUnkept(undefined);
       setNote(made.note);
     } catch (e) {
       setProblem(errorText(e));
@@ -148,6 +147,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
       return setProblem((now) => now ?? why);
     }
     setCleared((before) => [...before, ...saw]);
+    setUnkept(undefined);
     voice.stop();
     sync.fill("forget", "");
     voice.clearPartial();
@@ -161,8 +161,8 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
   }
 
   const long = tooLong(sync.text.length, MAX_CHARS, "save it");
-  // Text too long is saved nowhere, and what Format is making stops with the page: Alto keeps it.
-  const onlyHere = !!long || busy;
+  // Text too long is saved nowhere, and what Format is making, or made and couldn't keep, goes with the page: Alto keeps it.
+  const onlyHere = !!long || busy || (unkept?.kind === kind && unkept.text === sync.text.trim());
   useEffect(() => (onlyHere ? alto.onRestart(() => false) : undefined), [onlyHere]);
   const result = leftOf(state?.outputs ?? [], cleared)[0];
 
