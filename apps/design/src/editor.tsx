@@ -294,7 +294,8 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
         const pressed = tabbed.current && (event.target as Element).matches('button:not(.design-row[aria-pressed="true"])');
         if (event.key === "Enter" && selected && !pressed) return inspect(true);
         if (canEdit && !lock) {
-          if (k === "t") return insertItem(1);
+          // The key itself isn't typed in the field that takes the focus.
+          if (k === "t") { event.preventDefault(); return insertItem(1); }
           if (k === "f") return insertItem(0);
           if (k === "r") return shape(0);
           if (k === "o") return shape(1);
