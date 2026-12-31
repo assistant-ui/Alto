@@ -284,8 +284,9 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
 
   /** Shows a message (one a reply answers, or a pinned one), reading older history until it is here. */
   async function jump(id: string) {
-    // An earlier jump's scroll stops here. Its last frame is still to come, and would count as the person's; the press
-    // that asked for this one says stayHere too, once it is through.
+    // An earlier jump ends here, and its scroll stops. The scroll's last frame is still to come, and would count as the
+    // person's; the press that asked for this one says stayHere too, once it is through.
+    stayHere();
     if (scroller.current) scrollTo(scroller.current, scroller.current.scrollTop);
     await new Promise(requestAnimationFrame);
     stayHere();
