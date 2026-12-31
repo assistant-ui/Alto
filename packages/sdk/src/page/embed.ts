@@ -267,7 +267,6 @@ function reportHeight() {
       if (!asked) quiet = window.setTimeout(() => ((asked = true), tell("alto:embed-size", { height })), 100);
       return;
     }
-    asked = false;
     tell("alto:embed-size", { height });
   };
   const watch = () => {
