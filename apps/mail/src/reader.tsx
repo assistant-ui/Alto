@@ -4,6 +4,7 @@ import { ago } from "alto-ui/ago";
 import { shortDay } from "alto-ui/by-day";
 import { Boundary } from "alto-ui/boundary";
 import { errorText } from "alto-ui/error-text";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { callDirect } from "../../shared/direct";
 import type { InnerMessage, Kept, Late, MailBody, MailMessage, MailPart } from "../backend/src/index";
@@ -250,13 +251,13 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
                 </>
               )}
             </p>
-            {shown.stale && <p className="text-destructive">Last updated {ago(shown.at)}. {shown.stale}</p>}
+            {shown.stale && <ErrorLine>Last updated {ago(shown.at)}. {shown.stale}</ErrorLine>}
           </div>
           <MessageBody key={m.id} message={m} />
           {(m.thread.length > 1 || late) && (
             <section className="pt-6">
               <h3 className="pb-1 text-meta font-medium text-muted-foreground">This thread{m.thread.length > 1 && ` (${m.thread.length})`}</h3>
-              {late && <p className="text-meta text-destructive">{late.at ? `Last updated ${ago(late.at)}. ` : "It may have more messages. "}{late.why}</p>}
+              {late && <ErrorLine className="text-meta">{late.at ? `Last updated ${ago(late.at)}. ` : "It may have more messages. "}{late.why}</ErrorLine>}
               {m.thread.length > 1 && m.thread.map((t) => (
                 <button
                   key={t.id}
