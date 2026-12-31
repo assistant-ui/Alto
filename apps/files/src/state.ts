@@ -33,6 +33,8 @@ const keep = (k: string, v: string) => {
 
 let index: FileIndex | undefined;
 let trash: TrashedFile[] = [];
+/** Trash is being read, so an empty list says nothing yet. */
+let trashReading = false;
 let view: View = { level: "hosts" };
 let layout: "grid" | "list" = pref("layout", "grid") === "list" ? "list" : "grid";
 let sort: SortBy = pref("sort", "name") === "date" ? "date" : "name";
@@ -52,7 +54,7 @@ let asking: (Ask & { answer: (value: string | null) => void; back?: HTMLElement 
 let over = "";
 
 /** What the page shows. A new object on every change, which redraws it. */
-const snapshot = () => ({ index, trash, view, layout, sort, selected, status, menu, asking, over, query });
+const snapshot = () => ({ index, trash, trashReading, view, layout, sort, selected, status, menu, asking, over, query });
 export type Snapshot = ReturnType<typeof snapshot>;
 
 let shown = snapshot();
@@ -334,9 +336,11 @@ export const hasTrashStatus = () => Boolean(trashStatus);
 
 export async function loadTrash() {
   const n = ++trashReads;
+  trashReading = true;
   try {
     const listed = await alto.files.trash();
     if (n !== trashReads) return;
+    trashReading = false;
     trash = listed;
     // What the shell couldn't read of it (on the array itself, in no SDK type yet): the files show all the same.
     const unread = (listed as { sessionsUnread?: string }).sessionsUnread;
@@ -347,8 +351,10 @@ export async function loadTrash() {
     if (index) index = withoutTrashed(index, trash);
   } catch (e) {
     if (n !== trashReads) return;
+    trashReading = false;
     trash = [];
-    status = `Couldn't read Trash: ${errorText(e)}`;
+    // Kept as the read's own words: no "Trash is empty" under them, and the next read that works takes them away.
+    status = trashStatus = `Couldn't read Trash: ${errorText(e)}`;
   }
   redraw();
 }

@@ -128,7 +128,7 @@ function Host({ v, view }: { v: Snapshot; view: Extract<View, { level: "host" }>
 
 function Trash({ v }: { v: Snapshot }) {
   useMinute();
-  if (!v.trash.length) return hasTrashStatus() ? null : <Empty>Trash is empty.</Empty>;
+  if (!v.trash.length) return v.trashReading ? <Empty>Loading…</Empty> : hasTrashStatus() ? null : <Empty>Trash is empty.</Empty>;
   return v.trash.map((t) => {
     // The shell says who gets in again, in no SDK type.
     const again = sharesAgain([t as BackTo]);
