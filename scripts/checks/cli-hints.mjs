@@ -7,16 +7,15 @@
 import { readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
-import { COMMAND_KEY } from "../../packages/cli/src/protocol.ts";
 
 const src = join(import.meta.dirname, "../../packages/cli/src");
 // Oxc's parser, as Vite's rolldown carries it: TypeScript to an ESTree, with each node's offsets.
 const { parseAst } = createRequire(realpathSync(join(import.meta.dirname, "../../node_modules/vite/package.json")))("rolldown/parseAst");
 const fix = process.argv.includes("--fix");
 
-// A command may be named through cmd() in a different file. Collect those names, the dispatch cases and the
-// commands routed by task key before checking any strings.
-const COMMANDS = new Set(Object.keys(COMMAND_KEY));
+// A command may be named through cmd() in a different file. Collect those names and the dispatch cases before checking
+// any strings. These are the inboxes' tools, which the CLI's code doesn't list.
+const COMMANDS = new Set("show log thread note start finish claim ack watch unwatch move edit ending snooze rank step run".split(" "));
 const NAMED = /(?<![\w$.@/-]|alto )board ([a-z][a-z-]*)\b(?!'s|-)/g;
 // Some commands are nouns too: "the board channel", "a list of board events" are words, not commands. Those count only
 // in backticks, or as a line's own name before a colon (board channel: …).

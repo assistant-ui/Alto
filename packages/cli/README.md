@@ -158,7 +158,7 @@ package is where they are changed. `docs/contract.md` says what it needs from a 
 `pnpm -C packages/cli sync:pasted <an inbox checkout>` (`pasted.json` records it, and the pre-push hook refuses an edit
 made here). A line the code prints names a Board command through `cmd()` (`src/edition.ts`): `cmd("log")` prints as
 `alto board log`. The pre-push check takes command names from the cases in `src/cli.ts`, calls to `cmd()` under `src`,
-and the keys of `COMMAND_KEY` in `src/protocol.ts`. Run `node scripts/checks/cli-hints.mjs --fix` from the repo root
+and its own list of the inboxes' tools. Run `node scripts/checks/cli-hints.mjs --fix` from the repo root
 to rewrite bare commands in hints.
 
 ## Develop

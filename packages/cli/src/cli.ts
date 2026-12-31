@@ -322,7 +322,7 @@ const std: Out = {
  * hook never fails its harness.
  */
 const FLAGS: Record<string, readonly string[]> = {
-  help: ["board"],
+  help: [],
   version: [],
   login: ["board"],
   logout: ["board"],
@@ -1944,7 +1944,7 @@ export const agentSetup: Setup = {
 };
 
 /** The commands that read stdin themselves (a hook's input, a server's messages): a `-` among their arguments is theirs. */
-const OWN_STDIN = new Set(["hook", "mcp", "channel", "views"]);
+const OWN_STDIN = new Set(["hook", "mcp", "channel"]);
 
 /** The words after `board agent` that name a command, this CLI's or the board's own (HELP's). */
 const AGENT_MISTAKES = new Set([...LOCAL, ...HELP.matchAll(/^ {2}board ([a-z][a-z-]*)/gm)].map((c) => (typeof c === "string" ? c : c[1]!)));

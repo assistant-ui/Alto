@@ -13,6 +13,7 @@
  * `--until` (the workspace's), an agent's ending that names another board's task, and a
  * task the board filed into its person's session (the tool's `_meta["board/session"]`, as the module's session line).
  */
+import { readFileSync } from "node:fs";
 import { BOOLEANS, Usage, flag, parseArgs } from "../args.ts";
 import { NONE, sameBoardUrl, type Attached } from "../boards.ts";
 import { boards, sessionState } from "../config.ts";
@@ -105,6 +106,16 @@ function sendTo(file: McpFile): typeof fetch {
 }
 
 const upload: NonNullable<SpanOptions["upload"]> = async (file, files) => clientFor(file).withUploads(files, async (ids) => ids);
+
+/** The key in a call's arguments given as JSON (`--input <object|@file>`); what isn't an object is the call's to refuse. */
+function keyIn(input: string | undefined): string | undefined {
+  try {
+    const { key } = JSON.parse(input?.startsWith("@") ? readFileSync(input.slice(1), "utf8") : input!) as { key?: unknown };
+    return typeof key === "string" ? key : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Only a message id leaves the task for the inbox to tell us. */
 function noteReply(prefix: string, id: string, args: Record<string, unknown>, found?: string): void {
@@ -290,7 +301,7 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
     // The tool takes the rule alone: an inbox's prefix before it would become its first word.
     if (name.name === "routing.set" && Object.hasOwn(boards(), parsed._[1]?.toUpperCase() ?? "")) throw new Usage(`Name the inbox with --board: ${cmd("routing")} set '<text>' ${shellFlag("board", parsed._[1]!.toUpperCase())}. Nothing was sent.`);
     // A message's id names no inbox (onlyInbox); the one it goes to says first which task has it.
-    const message = command === "reply" ? (flag(parsed, "key") ?? parsed._[0]) : undefined;
+    const message = command === "reply" ? (flag(parsed, "key") ?? parsed._[0] ?? keyIn(flag(parsed, "input"))) : undefined;
     if (message?.startsWith("m_")) task = (await messageAt(message, flag(parsed, "board") ?? onlyInbox())).task;
     if (identityOf().agent) {
       const prefixes = span.root ? Object.keys(boards()) : span.parts.map((p) => p.name);
