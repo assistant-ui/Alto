@@ -132,7 +132,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   // AI, words, gestures, and presence
 
   const ai = useAiBoard({ items, real, canEdit, history, moves, setSel, setToasts, flash, top, full, rect, toBoard, viewOf, glide });
-  const { editing, setEditing, onText, onFit, removed, lost } = useBoardWords({ real, canEdit, send, root, history, holding: () => gestures.holding(), drawingParts: ai.drawing.parts, top, setSel: takeSel, setToasts, movingOut, begun });
+  const { editing, setEditing, onText, onFit, removed, lost } = useBoardWords({ real, canEdit, send, history, holding: () => gestures.holding(), drawingParts: ai.drawing.parts, top, setSel: takeSel, setToasts, movingOut, begun });
   useLayoutEffect(() => void acts.current++, [editing]);
   useCaretInSight(root, !!editing, view, setView);
   const gestures = useBoardGestures({ items, real, byId: () => byId, sel, setSel, look, tool, setTool, shape, canEdit, space, view, setView, editing, setEditing, run: change, full });
