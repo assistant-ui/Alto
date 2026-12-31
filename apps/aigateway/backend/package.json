@@ -9,7 +9,7 @@
     "@ai-sdk/google": "4.0.147",
     "@ai-sdk/openai": "4.0.142",
     "@modelcontextprotocol/server": "2.6.0",
-    "statewire": "0.38.8"
+    "statewire": "0.38.11"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": ">=4"
