@@ -35,7 +35,7 @@ import { glance } from "./render";
 import { Stage, useStage } from "./stage";
 import { TemplateArt, templateNamed, type Template } from "./templates";
 import { ToolDock } from "./tool-dock";
-import { editsOf, optimistic, shownOf } from "./wire";
+import { editsOf, optimistic } from "./wire";
 
 // Inside another page (a widget on Home, a card in Library) it is the picture alone (:root[data-shown]).
 alto.onSelection(() => document.documentElement.setAttribute("data-shown", ""));
@@ -111,7 +111,7 @@ function Images({ worker }: { worker: LiveWorker }) {
   // What is kept, each a step to go back
 
   const wire = { getState, commands };
-  const { changeLook, paint, unpaint, mark, changeMark, unmark, toOriginal, swapped } = editsOf(wire, history);
+  const { changeLook, paint, unpaint, mark, changeMark, unmark, toOriginal, show, swapped } = editsOf(wire, history);
   const done = () => {
     if (draft) void run(() => changeLook(draft));
     leave();
@@ -322,7 +322,7 @@ function Images({ worker }: { worker: LiveWorker }) {
         onPins={tools.setPins}
         onReplace={() => picker.current?.click()}
         onOriginal={() => (leave(), void run(toOriginal))}
-        onVersion={(id) => (leave(), void run(async () => (await shownOf(wire, own).to(id), swapped(own, picture!.id, id))))}
+        onVersion={(id) => (leave(), void run(() => show(own, id)))}
         onForget={(saw) => void run(async () => (await commands.forget(saw), history.clear()))}
         run={run}
         say={say}
