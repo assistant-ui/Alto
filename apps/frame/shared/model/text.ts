@@ -41,22 +41,35 @@ export function estimateTextWidth(content: string, fontSize: number): number {
  * `ops` with room for the words where a set gives a text other ones, or another size, and no width or height: an agent
  * has no browser to measure them in, and auto layout places the next layer by the box. As high as the lines are; the
  * width only grows, by about as much as the words do: a box may be wide on purpose, for a line centered in it.
+ * Size each text once a batch, as a long text takes long to measure.
  */
 export function withTextBoxes<T extends Op>(nodes: Readonly<Record<string, SceneNode>>, ops: readonly T[]): T[] {
-  const now: Record<string, SceneNode | undefined> = { ...nodes };
-  return ops.map((op) => {
-    if (op.type === "create") now[op.node.id] = op.node;
-    const was = op.type === "set" ? now[op.id] : undefined;
-    if (op.type !== "set" || was?.type !== "text") return op;
-    const node = { ...was, ...op.props } as TextNode;
-    now[op.id] = node;
-    if ((node.content === was.content && node.fontSize === was.fontSize) || op.props.width !== undefined || op.props.height !== undefined) return op;
+  const made = new Map<string, SceneNode>();
+  const texts = new Map<string, { was: TextNode; given: Partial<TextNode>; at: number }>();
+  ops.forEach((op, i) => {
+    if (op.type === "create") { made.set(op.node.id, op.node); texts.delete(op.node.id); }
+    if (op.type !== "set") return;
+    const was = texts.get(op.id)?.was ?? made.get(op.id) ?? nodes[op.id];
+    if (was?.type !== "text") return;
+    const text = texts.get(op.id) ?? { was, given: {}, at: i };
+    texts.set(op.id, text);
+    Object.assign(text.given, op.props);
+    if (op.props.content !== undefined || op.props.fontSize !== undefined) text.at = i;
+  });
+
+  const boxes = new Map<number, { x?: number; width: number; height: number }>();
+  for (const { was, given, at } of texts.values()) {
+    const node = { ...was, ...given };
+    if ((node.content === was.content && node.fontSize === was.fontSize) || given.width !== undefined || given.height !== undefined) continue;
     const [high, wide] = [textHeight(node.content, node.fontSize), estimateTextWidth(node.content, node.fontSize)];
     const width = Math.max(was.width, Math.ceil(Math.min(wide, (was.width * wide) / (estimateTextWidth(was.content, was.fontSize) || 1))));
     const height = Math.max(high, was.height + high - textHeight(was.content, was.fontSize));
     // From where its lines are aligned, so they stay where they were.
-    const box = { x: was.x - (width - was.width) * { left: 0, center: 0.5, right: 1 }[node.align], width, height };
-    now[op.id] = { ...node, ...box, ...op.props } as TextNode;
-    return { ...op, props: { ...box, ...op.props } };
+    const x = was.x - (width - was.width) * { left: 0, center: 0.5, right: 1 }[node.align];
+    boxes.set(at, given.x === undefined ? { x, width, height } : { width, height });
+  }
+  return ops.map((op, i) => {
+    const box = boxes.get(i);
+    return box && op.type === "set" ? { ...op, props: { ...box, ...op.props } } : op;
   });
 }

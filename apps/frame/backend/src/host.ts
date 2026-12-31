@@ -121,6 +121,12 @@ export class Store {
 
 const invalid = (message: string) => new StatewireReject(message, { code: "invalid" });
 
+/** Whether a batch is looked at at all: asked before anything is worked out for it, by the command and by the tool. */
+function admit(may: boolean, ops: unknown) {
+  if (!may) throw new StatewireReject("Only the file's owner and editors change the design.", { code: "forbidden" });
+  if (Array.isArray(ops) && ops.length > MAX_OPS) throw new StatewireReject(`It's too big: a change is at most ${MAX_OPS} ops. Change fewer layers at a time.`, { code: "too-many" });
+}
+
 /** Whether a layer is as it was, but for rounding. */
 function sameNode(a: SceneNode | undefined, b: SceneNode | undefined): boolean {
   if (!a || !b) return a === b;
@@ -140,7 +146,6 @@ function sameNode(a: SceneNode | undefined, b: SceneNode | undefined): boolean {
  * for one that went, and what the batch found otherwise than its sender did, or throws the reject.
  */
 function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, ops: unknown): { changed: Record<string, SceneNode | null>; kept: string[]; gone: string[] } {
-  if (Array.isArray(ops) && ops.length > MAX_OPS) throw new StatewireReject(`It's too big: a change is at most ${MAX_OPS} ops. Change fewer layers at a time.`, { code: "too-many" });
   const parsed = parseOps(ops);
   // The detail stays in the message: an agent's apply (the MCP tool) needs it to fix its ops.
   if (!parsed.ok) throw invalid(`It isn't a valid change (${parsed.error}).`);
@@ -199,7 +204,7 @@ const FrameHost = resource((file: FrameFile) => {
 
   const commands = useStatewireCommands(wholeCommands(file, ctl, {
     apply(ops: Op[]) {
-      if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors change the design.", { code: "forbidden" });
+      admit(canWrite(this), ops);
       const { changed, kept, gone } = checkedBatch(nodes.all(), nodes.size, ops);
       nodes.write(changed);
       if (Object.keys(changed).length > REPLACE_AT) state.nodes = { ...nodes.all() };
@@ -245,6 +250,7 @@ const FrameHost = resource((file: FrameFile) => {
         parameters: { type: "object", properties: { ops: { type: "array", items: { type: "object", additionalProperties: true } } }, required: ["ops"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ ops }, { caller }) => {
+          admit(canWrite((caller.claims as AltoClaims).roles), ops);
           // What is no batch is the command's to say.
           const parsed = parseOps(ops);
           const sent = ops as (Op & { rev?: unknown })[];
