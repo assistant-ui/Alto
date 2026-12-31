@@ -7,6 +7,7 @@ import { channel } from "./store";
 import { together } from "./there";
 import { blobId, claim, DOUBT, isNothing, movedOut, nothing, notTheirs, pageLock, part, since, unclaimed, write, type Kept, type Staged } from "./staged";
 import { same } from "../shared/versions";
+import { withEnds } from "alto-ui/line-hunks";
 import { named } from "alto-ui/named";
 import { plural } from "./ui";
 import { baseName, committed, going, head, isCommitted, oidAt, parentDir, show, showAt, treeAt } from "./committed";
@@ -293,14 +294,12 @@ export async function stage(at: string | undefined, p: string, data: Uint8Array 
 
 /**
  * Stages `text`, typed over `from` (the bytes edited), written as `from` was: a text box gives back LF line endings
- * and no byte order mark, so a file whose lines all end in CRLF keeps them, and one with a mark keeps it.
+ * and no byte order mark, so the lines that weren't changed keep their CRLF, and a file with a mark keeps it.
  */
 export async function stageText(at: string | undefined, p: string, text: string, from: Uint8Array): Promise<boolean> {
   const mine = ++edits;
-  const was = new TextDecoder().decode(from);
-  const crlf = was.includes("\r\n") && !/(^|[^\r])\n/.test(was);
   const bom = from[0] === 0xef && from[1] === 0xbb && from[2] === 0xbf;
-  const bytes = enc((bom ? "\uFEFF" : "") + (crlf ? text.replace(/\r?\n/g, "\r\n") : text));
+  const bytes = enc((bom ? "\uFEFF" : "") + withEnds(new TextDecoder().decode(from), text));
   const on = head;
   const baseOid = await oidAt(at, p);
   // The file as it was is no change only where the head has it so, too, and is still the head once that is read.
