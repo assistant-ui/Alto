@@ -7,7 +7,7 @@ import { frameAt } from "../../model/hit";
 import { worldToScreen, type Vec } from "../../../../shared/viewport";
 import type { Editor } from "../../state/editor";
 import { normalizeRect } from "../handles";
-import { newTextNode, startTextEdit, worldToParent } from "../tools";
+import { newLayer, newTextNode, placeOf, startTextEdit, worldToParent } from "../tools";
 import { ANGLE_STEP, CLICK_SIZE, distance, DRAG_THRESHOLD_PX, PEN_CLOSE_PX, toWorld, type DrawType, type Gesture } from "./types";
 
 export function startDrawGesture(editor: Editor, type: DrawType, screen: Vec, world: Vec): Extract<Gesture, { kind: "draw" }> {
@@ -40,7 +40,8 @@ export function updateDraw(editor: Editor, g: Extract<Gesture, { kind: "draw" }>
 }
 
 export function endDraw(editor: Editor, g: Extract<Gesture, { kind: "draw" }>, e: PointerEvent, screen: Vec) {
-  const node = g.moved ? g.node : drawnNode(g, e, toWorld(editor, screen));
+  const drawn = g.moved ? g.node : drawnNode(g, e, toWorld(editor, screen));
+  const node = newLayer(editor.getState().doc, { node: drawn, place: placeOf(g.startDoc, drawn) });
   editor.commit([{ type: "create", node }], [node.id]);
   editor.setTool("move");
 }

@@ -59,17 +59,20 @@ export function selectTool(editor: Editor, tool: Tool) {
 const NAME_CHARS = 40;
 const namedBy = ({ made, node: was }: { made: boolean; node: TextNode }, now: TextNode, text: string) => (made && now.name === cut(was.content, NAME_CHARS) ? { name: cut(text, NAME_CHARS) } : {});
 type Written = NonNullable<ReturnType<Editor["getState"]>["textEdit"]>;
-const placeOf = (doc: Doc, node: TextNode) => ({ world: worldMatrix(doc, node), ancestors: ancestorsOf(doc, node.id).map((a) => a.id) });
+/** Where a layer is on screen, in `doc` or as it would be there, and its frames from the nearest out. */
+export const placeOf = (all: Doc, node: SceneNode) => {
+  const doc = { ...all, nodes: { ...all.nodes, [node.id]: node } };
+  return { world: worldMatrix(doc, node), ancestors: ancestorsOf(doc, node.id).map((a) => a.id) };
+};
 
-const adrift = (doc: Doc, { parentId }: TextNode) => parentId !== null && !doc.nodes[parentId];
-/** The new layer being written, as it would go in `doc` now: its frame may be deleted meanwhile, and be back later. */
-export const newText = (doc: Doc, edit: Written) => (adrift(doc, edit.node) ? housed(doc, edit) : edit.node);
+const adrift = (doc: Doc, { parentId }: SceneNode) => parentId !== null && !doc.nodes[parentId];
+/** The new layer being written or drawn, as it would go in `doc` now: its frame may be deleted meanwhile, and be back later. */
+export const newLayer = <T extends SceneNode>(doc: Doc, edit: { node: T; place?: Written["place"] }) => (adrift(doc, edit.node) ? housed(doc, edit) : edit.node);
 
 /** Starts editing a text node; a new one (not yet in the document) is created when the edit commits. A viewer can select a text without opening it. */
 export function startTextEdit(editor: Editor, node: TextNode, isNew: boolean) {
   const { doc, readOnly } = editor.getState();
-  const place = placeOf({ ...doc, nodes: { ...doc.nodes, [node.id]: node } }, node);
-  editor.set({ textEdit: readOnly ? null : { node, isNew, from: node.content, made: isNew, goes: { text: node.content }, place }, selection: isNew ? [] : [node.id] });
+  editor.set({ textEdit: readOnly ? null : { node, isNew, from: node.content, made: isNew, goes: { text: node.content }, place: placeOf(doc, node) }, selection: isNew ? [] : [node.id] });
 }
 
 /** A new text node at a world point, inside the frame there. */
@@ -122,7 +125,7 @@ export function commitTextEdit(editor: Editor, content?: string) {
     textEdit.goes.kept = true;
     return;
   }
-  const node = isNew ? newText(doc, textEdit) : (current as TextNode);
+  const node = isNew ? newLayer(doc, textEdit) : (current as TextNode);
   // What someone else wrote in it meanwhile is measured with it.
   const both = isNew ? text : lay(textEdit.node.content, text, node.content).text;
   const size = measureText({ ...node, content: both });
@@ -164,10 +167,10 @@ export function step(editor: Editor, way: "undo" | "redo") {
 }
 
 /**
- * The layer being written, to go in `doc` as a new one: in its own frame where it was in it, even if the frame moved;
- * that frame deleted by someone else, where it was on screen, in the nearest of its frames still there.
+ * The layer being written or drawn, to go in `doc` as a new one: in its own frame where it was in it, even if the frame
+ * moved; that frame deleted by someone else, where it was on screen, in the nearest of its frames still there.
  */
-function housed(doc: Doc, { node: was, place }: Written): TextNode {
+function housed<T extends SceneNode>(doc: Doc, { node: was, place }: { node: T; place?: Written["place"] }): T {
   const own = was.parentId;
   const parentId = own !== null && doc.nodes[own] ? own : (place?.ancestors.find((id) => doc.nodes[id]) ?? null);
   const at = parentId !== own && place ? placementIn(doc, was, parentId, place.world) : {};
