@@ -159,7 +159,8 @@ export function useBoardWords({
     const { text } = laid;
     if (typed !== undefined && text.length > MAX_CHARS) return keepBeside(id, typed, to);
     if (item.kind === "text" && !text.trim()) {
-      if (now.step) history.dropStep(now.step);
+      if (!now.text) history.dropItem(id);
+      else if (now.step) history.dropStep(now.step);
       return history.run({ remove: [id] }, !!now.text, new Map(real).set(id, { ...item, text: now.text, h: now.h }));
     }
     const h = item.kind === "shape" ? item.h : Math.max(now.h, need);
