@@ -16,6 +16,7 @@ import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import type { Commands, Envelope, State } from "../../shared/collection";
 import { openAppFile } from "../../shared/open-file";
+import { openActivity, useOpenActivity } from "../../shared/use-open-activity";
 import { Add } from "./add";
 import { Application } from "./application";
 import { Time } from "./time";
@@ -32,7 +33,7 @@ function Hiring({ worker }: { worker: LiveWorker }) {
   const people = useHere(worker, state?.here, setContext);
   const me = people.find((person) => person.me)?.id;
   const known = useProfiles(worker, (state?.activities ?? []).flatMap(({ waits }) => (waits && waits.on !== "agent" ? waits.on : [])));
-  const [open, setOpen] = useState<string>();
+  const open = useOpenActivity();
   const [adding, setAdding] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const run = async (work: () => Promise<unknown>) => {
@@ -59,7 +60,7 @@ function Hiring({ worker }: { worker: LiveWorker }) {
   const shown = state.activities.find((a) => a.id === open);
   const row = (a: Envelope) => (
     <li key={a.id}>
-      <button type="button" className="row" aria-current={a.id === open || undefined} data-mine={(!!me && a.waits?.on === me) || undefined} onClick={() => setOpen(a.id)}>
+      <button type="button" className="row" aria-current={a.id === open || undefined} data-mine={(!!me && a.waits?.on === me) || undefined} onClick={() => openActivity(a.id)}>
         <strong>{a.title}</strong>
         <span>{a.ended ? a.ended.outcome : a.waits ? `${a.waits.what} · ${whose(a.waits.on)}` : <Badge tone="danger">Nobody has it</Badge>}</span>
         <Time of={a} />
@@ -88,7 +89,7 @@ function Hiring({ worker }: { worker: LiveWorker }) {
           )}
         </div>
       </main>
-      {shown && <Application key={shown.id} worker={worker} activity={shown} commands={commands} canEdit={canEdit} me={me} run={run} onClose={() => setOpen(undefined)} />}
+      {shown && <Application key={shown.id} worker={worker} activity={shown} commands={commands} canEdit={canEdit} me={me} run={run} onClose={() => openActivity()} />}
       <FileBar
         open={{ file: worker.id, canEdit, people, run, items: () => null }}
         left={
@@ -99,7 +100,7 @@ function Hiring({ worker }: { worker: LiveWorker }) {
           )
         }
       />
-      {adding && <Add commands={commands} onAdded={setOpen} onClose={() => setAdding(false)} />}
+      {adding && <Add commands={commands} onAdded={openActivity} onClose={() => setAdding(false)} />}
       <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
     </>
   );

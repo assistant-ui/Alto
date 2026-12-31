@@ -2,7 +2,7 @@
 // screens it, a person decides, and an agent does what that asks for and closes it.
 import { oneLine } from "alto-ui/one-line";
 import { collection, type Data } from "../../../shared/collection";
-import { read, STEPS, type Step } from "../../shared/application";
+import { MAX_TEXT, read, STEPS, type Step } from "../../shared/application";
 
 const SCREEN = "Screen";
 const HOLD_MS = 7 * 86400_000;
@@ -20,7 +20,7 @@ export const Hiring = collection({
         name: { description: "The applicant's name.", maxLength: 100 },
         role: { description: "What they apply for.", maxLength: 100, optional: true },
         email: { description: "Their address.", maxLength: 200, optional: true },
-        text: { description: "The application, in their own words.", maxLength: 20_000 },
+        text: { description: "The application, in their own words.", maxLength: MAX_TEXT },
       },
       run: ({ name, ...rest }) => ({ title: oneLine(name!), data: { name: oneLine(name!), ...rest }, waits: { on: "agent", what: SCREEN }, fact: {} }),
     },

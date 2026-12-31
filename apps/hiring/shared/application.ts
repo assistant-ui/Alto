@@ -1,5 +1,8 @@
 import type { Data } from "../../shared/collection";
 
+/** The longest application, in characters. */
+export const MAX_TEXT = 20_000;
+
 export const STEPS = ["interview", "hold", "reject"] as const;
 export type Step = (typeof STEPS)[number];
 export type Application = { name: string; role: string; email: string; text: string; note: string; step?: Step };

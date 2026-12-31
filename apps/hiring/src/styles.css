@@ -72,7 +72,7 @@
   width: 56px;
   height: 3px;
   border-radius: 999px;
-  background: linear-gradient(color-mix(in oklch, var(--danger) var(--gone), #16a34a) 0 0) 0 / var(--gone) no-repeat var(--track);
+  background: linear-gradient(color-mix(in oklch, var(--danger) var(--gone), var(--good-ink)) 0 0) 0 / var(--gone) no-repeat var(--track);
 }
 
 .none {

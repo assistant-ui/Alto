@@ -1,7 +1,8 @@
 import { errorText } from "alto-ui/error-text";
-import { Dialog, Field, TextField } from "alto-ui/kit";
+import { Dialog, Field, TextField, TooLong } from "alto-ui/kit";
 import { useState, type FormEvent } from "react";
 import type { Commands, Fact } from "../../shared/collection";
+import { MAX_TEXT } from "../shared/application";
 
 /** A new application, by hand. */
 export function Add({ commands, onAdded, onClose }: { commands: { act: (...args: Parameters<Commands["act"]>) => Promise<Fact> }; onAdded: (id: string) => void; onClose: () => void }) {
@@ -32,7 +33,7 @@ export function Add({ commands, onAdded, onClose }: { commands: { act: (...args:
           <button type="button" className="outline-btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" form="add" className="solid-btn" disabled={busy || !it.name.trim() || !it.text.trim()}>
+          <button type="submit" form="add" className="solid-btn" disabled={busy || !it.name.trim() || !it.text.trim() || it.text.length > MAX_TEXT}>
             Add
           </button>
         </>
@@ -52,6 +53,7 @@ export function Add({ commands, onAdded, onClose }: { commands: { act: (...args:
           <label className="field">
             <textarea aria-label="Application" {...field("text")} />
           </label>
+          <TooLong length={it.text.length} most={MAX_TEXT} to="add it" />
         </Field>
       </form>
     </Dialog>

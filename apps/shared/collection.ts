@@ -10,7 +10,7 @@
 //     then nothing of it stays but one fact, that its id was deleted, by whom and when.
 //   - An activity is open until it ended. Open, it waits on somebody for something; with no `waits`, nobody has it.
 //   - `uid` is the activity's for good, wherever it is kept. `id` is its short name in this file: the file's link, "#" and
-//     the id is its address.
+//     the id is its address, which the page follows (use-open-activity.ts).
 import { resource } from "@assistant-ui/tap";
 import { canWrite, fileEvents, statewireFile, type AltoClaims, type FileEvents } from "@alto-os/sdk/statewire";
 import { Here, type OpenIn } from "alto-ui/here-host";
