@@ -63,12 +63,12 @@ export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
           )}
           {!reading && (
             <>
-              <span className="fact">{(text.split("\n").length - (text.endsWith("\n") ? 1 : 0)).toLocaleString()} lines</span>
+              <span className="fact">{size > MOST && "First "}{(text.split("\n").length - (text.endsWith("\n") ? 1 : 0)).toLocaleString()} lines</span>
               <span className="pill-line" />
               <IconButton icon={TextWrapIcon} label="Wrap lines" side="top" on={wrap} onClick={() => setWraps(!wrap)} />
             </>
           )}
-          <CopyButton text={text} label="Copy all" />
+          <CopyButton text={text} label={size > MOST ? "Copy the first 2 MB" : "Copy all"} />
         </Tools>
       )}
     </div>
