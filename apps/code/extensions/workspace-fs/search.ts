@@ -42,7 +42,8 @@ export function fuzzyMatches(pattern: string, path: string): boolean {
 /** The query as a global regular expression. Throws for a pattern that isn't one, which the Search view shows. */
 function queryRegExp(query: TextQuery): RegExp {
   const source = query.isRegExp ? query.pattern : query.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(source, query.isCaseSensitive ? "gm" : "gim");
+  // u as the editor has it for an open file: without it \p{L} is no letter, and an emoji is two characters.
+  return new RegExp(source, query.isCaseSensitive ? "gmu" : "gimu");
 }
 
 /** What ends a word for the editor besides its editor.wordSeparators: spaces and line ends. */
