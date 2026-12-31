@@ -628,7 +628,10 @@ export async function guestRoute(request: Request, path: string, person: string 
     return json({ guest: known.guest, drafts: await Promise.all(drafts.map(async (d) => ({ ...d, app: await batch.publicDid(d.app) }))) } satisfies GuestDrafts);
   }
   if (path === "/guest/room" && request.method === "GET") {
-    const room = env.ALTO_GUEST_DRAFTS === "1" && !(await overNow(exports, request.headers.get(CLIENT_IP_HEADER) ?? "unknown"));
+    const address = request.headers.get(CLIENT_IP_HEADER) ?? "unknown";
+    // Counted apart from the drafts asked for: whoever asks this makes one next.
+    const often = env.GUEST_NEW_LIMIT && !(await env.GUEST_NEW_LIMIT.limit({ key: `room:${networkOf(address)}` })).success;
+    const room = env.ALTO_GUEST_DRAFTS === "1" && !often && !(await overNow(exports, address));
     return json({ room } satisfies GuestRoom);
   }
   if ((path === "/guest/claim" || path === "/guest/delete") && request.method === "POST") {

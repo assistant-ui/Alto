@@ -1,39 +1,24 @@
-// "Continue as guest" on Welcome opens what a guest came for: the draft they had here last, or else a new Canvas board,
-// which nothing is made for before they draw. Home is what they are on until then, and where they stay when Alto has no
+// "Continue as guest" on Welcome opens what a guest came for: the board they began here, or else a new one in Canvas, which
+// nothing is made for before they draw. Home is what they are on until then, and where they stay when Alto has no
 // room for one more draft today, or can't say. The page has Welcome in it before any of the scripts, so a press that came
-// before this is waiting (welcome-page.ts), and Welcome goes by itself if this takes too long.
+// before this is waiting (welcome-page.ts), and Welcome goes by itself if this takes too long. A browser with a guest's
+// cookie never gets Welcome (the Worker's mayBeFirst): its drafts are read as Alto starts (readGuestDrafts).
 import { loadAccount } from "../../account/session";
-import { catalogEntry, storeApp } from "../../apps/catalog/catalog";
-import { CANVAS_ENTRY, STARTERS } from "../../apps/catalog/public-apps";
-import { getApp } from "../../apps/records/store";
+import { addForGuest } from "../../apps/catalog/catalog";
+import { CANVAS_ENTRY } from "../../apps/catalog/public-apps";
 import { newFile } from "../../files/create";
-import { guestDrafts, roomForDraft } from "../../files/drafts/cloud-drafts";
-import { readGuestDrafts } from "../../files/drafts/guest-files";
+import { roomForDraft } from "../../files/drafts/cloud-drafts";
 import { listLiveFiles, sortRecent } from "../../files/livefile/records";
 import { guestDraftsOn } from "../../lib/guest";
-import { addedByPerson } from "../../runtime/permissions/first-open";
 import { OPEN_LIVE_FILE } from "../shell-actions";
-
-async function add(entry: (typeof STARTERS)[number]): Promise<string> {
-  const { id } = await storeApp(catalogEntry(entry)!);
-  await addedByPerson(id);
-  return id;
-}
 
 /** The live file they go to; undefined: they stay on Home. */
 async function guestFile(): Promise<string | undefined> {
-  const account = await loadAccount();
-  if (account.status !== "signed-out" || !guestDraftsOn()) return undefined;
-  if (account.guest) {
-    // This browser may have lost the apps they are of, and kept the cookie.
-    const theirs = new Set((await guestDrafts()).map((d) => d.app));
-    for (const entry of STARTERS) if (theirs.has(entry.id)) await add(entry);
-    await readGuestDrafts();
-  }
+  if ((await loadAccount()).status !== "signed-out" || !guestDraftsOn()) return undefined;
   const [had] = sortRecent((await listLiveFiles()).filter((g) => g.guest || g.unmade));
   if (had) return had.id;
   if (!(await roomForDraft())) return undefined;
-  return newFile((await getApp(await add(CANVAS_ENTRY)))!);
+  return newFile((await addForGuest(CANVAS_ENTRY.id))!);
 }
 
 const welcome = document.querySelector<HTMLDialogElement>("#welcome[open]");
