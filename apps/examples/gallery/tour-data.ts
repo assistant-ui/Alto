@@ -14,9 +14,9 @@ const home: Place[] = [
 const library: Place[] = [
   { label: "Your board", description: "The .canvas ending tells you which app opens Saturday route. To see where it’s saved, check its location." },
   { label: "The app", description: "Canvas is the tool. Use the same app to open Saturday route or start another board." },
-  { label: "This device", description: "Look inside for Saturday route. Files here stay in this browser, even after you sign out." },
-  { label: "Alto cloud", description: "Open this location after signing in. Check for your board inside it before switching devices." },
-  { label: "Check a file", picture: "location", description: "Right-click a file or touch and hold it. Choose Get info. The line under the name ends in “This device.” You can only open this board in the original browser." },
+  { label: "This device", description: "Older boards made signed out are here. Files here stay in this browser, even after you sign out." },
+  { label: "Alto cloud", description: "Look inside for Saturday route. Made signed out, it’s a draft, deleted 24 hours after it was last open. Sign in to keep it, and check for it here before switching devices." },
+  { label: "Check a file", picture: "location", description: "Right-click a file or touch and hold it. Choose Get info. The line under the name ends in “Alto cloud.” Type says Draft for a board made signed out, which only the original browser can open." },
 ];
 
 const route: Place[] = [
