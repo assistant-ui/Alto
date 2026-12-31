@@ -80,7 +80,7 @@ function setWords(el: HTMLElement, text: string, [start, end]: [number, number])
  * composed. `at` has the words and the board's they were changed from, always both in one step with the element: a key
  * may come before the next draw.
  */
-function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; editing: boolean; ready: boolean; onText: (text: string | undefined, need: number, how: Given, from: string, caret: number) => Promise<Kept>; onLong: OnLong; onFit: (item: Item, need: number) => void }) {
+function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; editing: boolean; ready: boolean; onText: (text: string | undefined, need: number, how: Given, from: string, caret: number) => Promise<Kept>; onLong: OnLong; onFit: (item: Item, need: () => number) => void }) {
   const node = useRef<HTMLDivElement>(null);
   /** The height the item needs to hold its words: a text is as tall as they are, a note has its margins around them. */
   const need = () => (item.kind === "text" ? node.current!.parentElement!.offsetHeight : node.current!.offsetHeight + 32);
@@ -92,7 +92,7 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
     const el = node.current!;
     if (!at.open && el.textContent !== item.text) el.textContent = item.text;
     // Measured once the fonts are here: words in a font still on its way come to another height.
-    if (!editing && ready && item.kind !== "shape") onFit(item, need());
+    if (!editing && ready && item.kind !== "shape") onFit(item, need);
   }, [item, editing, ready]);
   const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
   const written = () => node.current!.innerText.replace(/\n$/, "");
@@ -321,7 +321,7 @@ export const ItemView = memo(function ItemView({ item, ax = 0, ay = 0, bx = 0, b
   pictures: Pictures;
   onText: OnText;
   onLong: OnLong;
-  onFit: (item: Item, need: number) => void;
+  onFit: (item: Item, need: () => number) => void;
 }) {
   const box: CSSProperties = item.kind === "line" ? { left: 0, top: 0 } : { left: item.x, top: item.y, width: item.w, height: item.kind === "text" ? undefined : item.h, minHeight: item.kind === "text" ? item.h : undefined, rotate: item.rot ? `${item.rot}deg` : undefined };
   const words = item.kind === "shape" || item.kind === "note" || item.kind === "text" ? <Words item={item} editing={editing} ready={ready} onText={(text, need, how, from, caret) => onText(item.id, text, need, how, from, caret)} onLong={onLong} onFit={onFit} /> : null;

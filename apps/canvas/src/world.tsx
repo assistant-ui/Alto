@@ -17,7 +17,7 @@ export type WorldProps = {
   pictures: Pictures;
   onText: OnText;
   onLong: OnLong;
-  onFit: (item: Item, need: number) => void;
+  onFit: (item: Item, need: () => number) => void;
 };
 
 /** The items of the board, each where it is. Its own component, so that panning and zooming, which change none of them, draw none again. */

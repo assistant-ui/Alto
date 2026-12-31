@@ -130,7 +130,9 @@ const name: Field = { ok: (v) => typeof v === "string" && ID.test(v), says: "1 t
 /** A field an item may go without: it has no value when nobody says. */
 const maybe = (f: Field): Field => ({ ...f, def: undefined, optional: true });
 const place = (def?: number) => num(-FAR, FAR, `a number of board pixels, within ${FAR} of the middle`, def);
-const side = (def?: number) => num(1, 20_000, "a size from 1 to 20000 board pixels", def);
+/** The widest and tallest an item may be. */
+export const MAX_SIDE = 20_000;
+const side = (def?: number) => num(1, MAX_SIDE, `a size from 1 to ${MAX_SIDE} board pixels`, def);
 
 const base = (w?: number, h?: number): Record<string, Field> => ({
   id: name,
