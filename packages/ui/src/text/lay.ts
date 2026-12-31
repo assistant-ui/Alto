@@ -287,14 +287,19 @@ export class Base {
 export const below = (own: string, text: string) => (!text.trim() || has(own, text) ? own : own.trim() ? `${own.trimEnd()}\n\n${text}` : text);
 
 /**
- * Where a caret at `at` in a text is once somebody else made it `now` (placed), and in its own line. Where that is another
+ * Where a caret at `at` in a text is once somebody else made it `now`. In a line that didn't change it stays there, however
+ * many like it there are: lines put in right above it stay above. (`end`: the end of a selection. Those come after it.)
+ * In a changed one it goes by the text around it (placed), and stays in its own line. Where that is another
  * line, and fewer than half the words of its line are in what changed, corrected ones too, the line was written anew: the caret stays in there.
  */
-export function carried(was: string, now: string, at: number): number {
-  const to = placed(was, now, at);
+export function carried(was: string, now: string, at: number, end = false): number {
   const changed = lineHunks(`${was}\n`, `${now}\n`);
   const h = changed.find((h) => h.from <= at && at < h.to);
-  if (!h) return to;
+  if (!h) {
+    const above = changed.findLast((h) => (end ? h.from < at : h.from <= at));
+    return at + (above ? above.toB - above.to : 0);
+  }
+  const to = placed(was, now, at);
   const start = lines(was, at, at)[0];
   const [old, anew] = [was.slice(h.from, h.to - 1).split("\n"), now.slice(h.fromB, Math.max(h.fromB, h.toB - 1)).split("\n")];
   if (h.fromB === h.toB || old.length !== anew.length) return to;
@@ -305,6 +310,19 @@ export function carried(was: string, now: string, at: number): number {
   const words = wordsOf(old[n]!).filter((word) => word.trim());
   if (words.filter(stillIn(words, there)).length * 2 >= words.length) return to;
   return from + placed(old[n]!, anew[n]!, at - start);
+}
+
+/**
+ * The same for a selection's two ends: what somebody put in right before it or right after it isn't in it, or typing over
+ * it would take out words its writer hasn't seen.
+ */
+export function carriedSelection(was: string, now: string, start: number, end: number): [start: number, end: number] {
+  if (start === end) return [carried(was, now, start), carried(was, now, end)];
+  const till = carried(was, now, end, true);
+  // It begins where its first letter is now.
+  const first = String.fromCodePoint(was.codePointAt(start)!);
+  const from = carried(was, now, start + first.length, true) - first.length;
+  return [Math.min(now.startsWith(first, from) ? from : carried(was, now, start), till), till];
 }
 
 /** Where it is by the text around it: words they put in right there come after it. Where the words on both sides of it changed, it goes after what is there now. */

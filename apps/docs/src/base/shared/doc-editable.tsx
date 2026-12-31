@@ -1,5 +1,5 @@
 import { createElement, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type Ref } from 'react';
-import { carried, lay } from 'alto-ui/lay';
+import { carriedSelection, lay } from 'alto-ui/lay';
 import { ownUndo } from 'alto-ui/own-undo';
 
 export interface DocEditableProps {
@@ -90,11 +90,12 @@ export function DocEditable({ as = 'div', value, onChange, placeholder, readOnly
     const was = wordsIn(el);
     shown.current = value;
     if (was === value) return;
-    const places = caretIn(el)?.map((at) => carried(was, value, at));
+    const at = caretIn(el);
+    const places = at && carriedSelection(was, value, ...at);
     putWords(el, value);
     /* The caret stays where it is in the words. */
     const words = el.firstChild ?? el;
-    if (places) window.getSelection()?.setBaseAndExtent(words, places[0]!, words, places[1]!);
+    if (places) window.getSelection()?.setBaseAndExtent(words, places[0], words, places[1]);
     undo.current?.heard();
   };
   /* Another kind of block is another element, but not under a word being composed, which would break. What is written into the old one goes on in the new one, with the caret where it was. */
@@ -111,7 +112,8 @@ export function DocEditable({ as = 'div', value, onChange, placeholder, readOnly
     if (!at || !el) return;
     el.focus({ preventScroll: true });
     const words = el.firstChild ?? el;
-    window.getSelection()?.setBaseAndExtent(words, carried(was, value, at[0]), words, carried(was, value, at[1]));
+    const [start, end] = carriedSelection(was, value, ...at);
+    window.getSelection()?.setBaseAndExtent(words, start, words, end);
   }, [value, now, again]);
 
   return createElement(now, {

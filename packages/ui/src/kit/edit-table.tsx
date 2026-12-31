@@ -3,7 +3,7 @@ import { Add01Icon, ArrowDown02Icon, ArrowLeft02Icon, ArrowRight02Icon, ArrowUp0
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { TABLE } from "../files/file-rules";
 import { commitFirst, composing, shortcutKey } from "../input/keys";
-import { carried, lay } from "../text/lay";
+import { carriedSelection, lay } from "../text/lay";
 import { movedCell } from "../text/lay-blocks";
 import { stretch } from "../text/rebase";
 import { cx } from "./cx";
@@ -50,7 +50,7 @@ export function EditTable({ label, rows, focus, onChange, onUndo }: { label: str
     // Where an Undo changed the cell the keyboard is in, the caret goes after that.
     const end = mine && there.value !== words ? stretch(words, there.value).toB : undefined;
     there.focus({ preventScroll: true });
-    there.setSelectionRange(end ?? carried(words, there.value, from), end ?? carried(words, there.value, till));
+    there.setSelectionRange(...(end === undefined ? carriedSelection(words, there.value, from, till) : ([end, end] as const)));
     look(there);
     setComposed(undefined);
   });
@@ -58,7 +58,7 @@ export function EditTable({ label, rows, focus, onChange, onUndo }: { label: str
     const field = document.activeElement;
     if (!(field instanceof HTMLTextAreaElement) || !node.current?.contains(field) || field.value === shown.current.words) return;
     const { words, from, to } = shown.current;
-    field.setSelectionRange(carried(words, field.value, from), carried(words, field.value, to));
+    field.setSelectionRange(...carriedSelection(words, field.value, from, to));
     look(field);
   });
   /** The cell the keyboard is in, whose row and column show their grips. */

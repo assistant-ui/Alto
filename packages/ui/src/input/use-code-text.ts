@@ -1,7 +1,7 @@
 // The text of a code editor's textarea, which someone else, or an agent, may change while its person types.
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
-import { carried, heardWaiting, typedWaiting, type Waiting } from "../text/lay";
+import { carriedSelection, heardWaiting, typedWaiting, type Waiting } from "../text/lay";
 import { commitFirst, composing } from "./keys";
 import { BOX, ownUndo } from "./own-undo";
 
@@ -51,7 +51,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
   // A change from someone else, or an agent, leaves the caret by the words it was at: the browser would send it to the end.
   const typed = useRef(file);
   // Where it was is read here, before the new text is in the field.
-  const caret = area.current && !composes.current && text !== typed.current ? [area.current.selectionStart, area.current.selectionEnd] : undefined;
+  const caret: [number, number] | undefined = area.current && !composes.current && text !== typed.current ? [area.current.selectionStart, area.current.selectionEnd] : undefined;
   useLayoutEffect(() => {
     if (composes.current && !readOnly) {
       if (file !== typed.current) behind.current = file === text ? undefined : heardWaiting(behind.current, text, typed.current, file);
@@ -60,8 +60,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
       behind.current = undefined;
     }
     if (caret) {
-      const [start, end] = caret.map((at) => carried(typed.current, text, at));
-      area.current!.setSelectionRange(start!, end!);
+      area.current!.setSelectionRange(...carriedSelection(typed.current, text, ...caret));
     }
     typed.current = file;
   }, [file, readOnly]);
@@ -84,7 +83,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
         // The saved text is drawn again: it may have refused what was composed.
         const [box, start, end] = [el.value, el.selectionStart, el.selectionEnd];
         flushSync(() => redraw((n) => n + 1));
-        if (el.value !== box) el.setSelectionRange(carried(box, (typed.current = el.value), start), carried(box, el.value, end));
+        if (el.value !== box) el.setSelectionRange(...carriedSelection(box, (typed.current = el.value), start, end));
         return;
       }
       let at = [0, 0];
