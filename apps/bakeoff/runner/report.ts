@@ -42,9 +42,9 @@ export class Bakeoff {
 
   /**
    * Waits for `queued` after `cursor`, up to `ms`, and answers the cursor to pass next. Over the file's event stream
-   * (statewire's events/stream), not wait_for_events: a stream's answer starts at once, where wait_for_events answers
-   * only when an event comes or 25 s pass, just under the 30 s after which a personal host stops the call, and the whole
-   * LiveWorker with it.
+   * (statewire's events/stream), not wait_for_events: a stream's answer starts at once, where wait_for_events with
+   * a cursor answers only when an event comes or 25 s pass, just under the 30 s after which a personal host stops the
+   * call, and the whole LiveWorker with it.
    */
   async queued(cursor: string | undefined, ms: number): Promise<string | undefined> {
     const client = (this.#client ??= await this.open());

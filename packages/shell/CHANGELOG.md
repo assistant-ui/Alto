@@ -7,6 +7,8 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
+- When an app has used its `spendLimit` up, the message of `over-limit` says that limits reset at midnight UTC. It said "for
+  today", which is another time for most people.
 - Experimental. Open a page with `path` in `<AltoApp>` or `embedApp`. Changing the path opens a new frame.
   The React component reports invalid options through `onError`.
 - On a page opened by path, a tool replaced during input validation no longer runs. Removing a tool signals

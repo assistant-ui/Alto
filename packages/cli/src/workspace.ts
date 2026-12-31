@@ -1,11 +1,11 @@
 /**
  * A person's board workspace (apps/board/src/actor/workspace.ts): one actor that links the boards they work across and
- * holds their Inbox. Attaching it here attaches its Inbox (inbox.json, as `board inbox attach` does) and every board it
+ * holds their Triage. Attaching it here attaches its Triage (inbox.json, as `board triage attach` does) and every board it
  * links that isn't attached yet, so one URL brings the whole workspace to an agent. `board attach <board url>` attaches
- * the person's own workspace too, where the host lists it (findWorkspace), so its Inbox and sessions reach the agent.
+ * the person's own workspace too, where the host lists it (findWorkspace), so its Triage and sessions reach the agent.
  *
- *   board workspace attach <url>      the workspace, its Inbox and its boards (each signs in like any board)
- *   board workspace                   its boards (which are attached here) and how many Inbox entries wait
+ *   board workspace attach <url>      the workspace, its Triage and its boards (each signs in like any board)
+ *   board workspace                   its boards (which are attached here) and how many Triage entries wait
  *   board workspace link <PREFIX>     an attached board into the workspace; unlink <PREFIX> takes it out
  *   board project link|unlink|links  projects on different boards linked into one (AUI-157), kept in the workspace
  */
@@ -29,7 +29,7 @@ export type WorkspaceInfo = { kind: string; protocol: string; boards: LinkedBoar
 /** Its owner's own settings (apps/board/src/actor/workspace.ts WorkspaceMe). */
 export type WorkspaceMe = { github?: string | null; agentName?: string };
 
-/** The workspace over HTTP: its own routes under `/api/workspace/` (its Inbox's, under `/api/inbox/`, are InboxClient's). */
+/** The workspace over HTTP: its own routes under `/api/workspace/` (its Triage's, under `/api/inbox/`, are InboxClient's). */
 export class WorkspaceClient extends BoardClient {
   protected override readonly area: string = "workspace";
   protected override readonly mcpArea: string = "workspace";
@@ -129,7 +129,7 @@ export function workspaceText(info: WorkspaceInfo, attachedHere: Record<string, 
     const mark = !here ? `  (not attached here: ${cmd("workspace")} attach adds it)` : sameBoardUrl(here.url, b.url) ? "" : "  (another board is attached here under this prefix)";
     return `  ${b.prefix}  ${b.name ?? ""}${mark}`;
   });
-  const inbox = info.unplaced === 1 ? "1 entry waits in its Inbox" : `${info.unplaced} entries wait in its Inbox`;
+  const inbox = info.unplaced === 1 ? "1 entry waits in its Triage" : `${info.unplaced} entries wait in its Triage`;
   if (!lines.length) return `Your workspace links no board yet (${cmd("workspace")} link <PREFIX>). ${inbox}.`;
   return [`Your workspace (${info.boards.length === 1 ? "1 board" : `${info.boards.length} boards`}; ${inbox}):`, ...lines].join("\n");
 }

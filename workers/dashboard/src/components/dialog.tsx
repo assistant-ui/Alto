@@ -1,6 +1,5 @@
 import { useState, useEffect, useId, useRef, type ComponentPropsWithoutRef, type ReactNode, type RefObject } from "react";
-import { escapes } from "alto-ui/keys";
-import { besideDialog } from "./beside-dialog";
+import { besideDialog, stayWhileComposing } from "./beside-dialog";
 import { focusFrame, letGo, openings } from "../runtime/sandbox/frame-focus";
 
 /**
@@ -114,8 +113,7 @@ export function Dialog({
       aria-describedby={description != null ? descriptionId : props["aria-describedby"]}
       closedby={busy ? "none" : undefined}
       onKeyDown={(e) => {
-        // While something is being composed in one of its fields, Escape ends that and leaves the dialog.
-        if (e.key === "Escape" && !escapes(e)) e.preventDefault();
+        stayWhileComposing(e);
         onKeyDown?.(e);
       }}
       // Escape, in a browser without closedby. Chromium lets a page refuse it once in a row alone: onClose has the next.

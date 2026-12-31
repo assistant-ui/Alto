@@ -21,7 +21,7 @@ export function when(at: number): string {
   return `${day}, ${time}`;
 }
 
-export function MessageRow({ m, run, apart, name, image, me, canWrite, canReply, isAdmin, nameOf, thread, threadUnread, onThread, pinned, flash, editing, onTyped, reveal, quoteName, onReply, onEdit, onEdited, onCancelEdit, onDelete, onCopy, onReact, onPin, onJump, files, children }: {
+export function MessageRow({ m, run, apart, name, image, me, canWrite, canReply, isAdmin, nameOf, thread, threadUnread, onThread, pinned, flash, editing, typed, onTyped, reveal, quoteName, onReply, onEdit, onEdited, onCancelEdit, onDelete, onCopy, onReact, onPin, onJump, files, children }: {
   m: Message;
   run: boolean;
   /** It is over the others, whose neighbour it isn't. */
@@ -45,6 +45,8 @@ export function MessageRow({ m, run, apart, name, image, me, canWrite, canReply,
   quoteName: string;
   onReply: () => void;
   onEdit: () => void;
+  /** What was typed over it before its field opened. */
+  typed?: string;
   onTyped: (text: string | undefined) => void;
   onEdited: (text: string) => Promise<void>;
   onCancelEdit: () => void;
@@ -83,7 +85,7 @@ export function MessageRow({ m, run, apart, name, image, me, canWrite, canReply,
           </div>
         )}
         {editing ? (
-          <EditField text={m.text} onTyped={onTyped} blank={!!m.files} onSave={onEdited} onCancel={onCancelEdit} />
+          <EditField text={m.text} typed={typed} onTyped={onTyped} blank={!!m.files} onSave={onEdited} onCancel={onCancelEdit} />
         ) : (
           <div className="message-text">
             {revealing ? <TextReveal>{body}</TextReveal> : body}

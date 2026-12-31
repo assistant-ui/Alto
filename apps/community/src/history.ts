@@ -36,9 +36,9 @@ class Kept {
   }
 
   /** Message `id` is held from now on, or none is. */
-  hold(id: string | undefined): void {
+  hold(id: string | undefined, as?: Message): void {
     if (this.held?.id === id) return;
-    this.held = id === undefined ? undefined : { id, message: this.#listed(id) };
+    this.held = id === undefined ? undefined : { id, message: this.#listed(id) ?? (as?.id === id ? as : undefined) };
   }
 
   #listed(id: string): Message | undefined {
@@ -141,13 +141,13 @@ class Kept {
 }
 
 /** `held`: the message someone is changing, which `gone` says was deleted. Stream `id`'s messages, for its own view alone: made anew (keyed by it) each time the stream opens, so nothing kept from the last time is shown beside a newer document. */
-export function useStream(id: string, documents: Documents | undefined, send: Send, touched: State["touched"], problem: (e: unknown) => void, hold: string | undefined) {
+export function useStream(id: string, documents: Documents | undefined, send: Send, touched: State["touched"], problem: (e: unknown) => void, hold: string | undefined, /** That message, where the list may not have it yet. */ as?: Message) {
   const [, draw] = useReducer((n: number) => n + 1, 0);
   const [kept] = useState(() => new Kept({ history: (before) => send.history(id, before, STREAM_SIZE), message: (m) => send.message(m) }, draw));
   const now = () => documents?.get(STREAM_PROTOCOL, [id]) as Stream | undefined;
   const doc = useSyncExternalStore((listen) => documents?.subscribe(listen) ?? (() => {}), now);
   useLayoutEffect(() => kept.follow(doc), [doc]);
-  useLayoutEffect(() => kept.hold(hold), [hold]);
+  useLayoutEffect(() => kept.hold(hold, as), [hold]);
 
   const latest = touched.at(-1)?.v ?? 0;
   const seen = useRef(latest);

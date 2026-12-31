@@ -163,7 +163,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
     }
     if (start.stdout) send(start.stdout, "the board's guide");
     const abort = new AbortController();
-    // As `board stream` runs for the plugin's monitor: every attached board, and the person's own Inbox when attached;
+    // As `board stream` runs for the plugin's monitor: every attached board, and the person's own Triage when attached;
     // it starts with what already waits on the agent (AUI-451).
     const identity = { agent: state.agent, session };
     const inbox = inboxClient(identity);

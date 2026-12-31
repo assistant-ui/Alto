@@ -1,6 +1,6 @@
 /**
  * Where `board attachment get <id>` finds a file (AUI-270). A board serves its messages' files; the person's workspace
- * serves its Inbox entries' and its session thread's (the Inbox's `GET /api/inbox/attachments/<id>`, as the page
+ * serves its Triage entries' and its session thread's (Triage's `GET /api/inbox/attachments/<id>`, as the page
  * fetches them). `--board <PREFIX>` asks that board alone, `--board INBOX` the workspace alone; without it, the
  * workspace first (a session file is found in one request), then each attached board in turn, until one has it.
  */

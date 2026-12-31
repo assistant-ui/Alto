@@ -1,13 +1,13 @@
 /**
- * A person's own Inbox (apps/board/src/actor/inbox.ts): one actor of class `Inbox` per person, in the Board app beside
+ * A person's own Triage (apps/board/src/actor/triage.ts): one actor of class `Inbox` per person, in the Board app beside
  * their boards. What they write goes there first; their agent places each entry on a task of the attached board it
  * belongs to (each board's routing rule says which), and when the words are private the board gets a redacted copy
- * while the original stays only in the Inbox. Only its owner reads it. The client keeps its URL in `inbox.json`
+ * while the original stays only in Triage. Only its owner reads it. The client keeps its URL in `inbox.json`
  * beside `boards.json`.
  *
- *   board inbox attach <url>                   the URL of your Inbox (once; it signs in like a board)
- *   board inbox add <text> [--file <path>] [--source <s>]   a new entry (a note from the phone, a script), files too
- *   board inbox [--all]                        your Inbox's entries waiting to be placed, then the boards' Inboxes
+ *   board triage attach <url>                   the URL of Triage (once; it signs in like a board)
+ *   board triage add <text> [--file <path>] [--source <s>]   a new entry (a note from the phone, a script), files too
+ *   board triage [--all]                        Triage's entries waiting to be placed, then the boards' Triages
  *   board place <entry id> <KEY> | --new [<title>] [--text <redacted>]
  *                                              the entry posted on the task as your own words, at the time you wrote
  *                                              them; --text: the board gets these words, the original stays here
@@ -25,12 +25,12 @@ import { shellWord } from "./shell.ts";
 import { UNVERIFIED_ASK, modeAsk, word, type Check } from "./text.ts";
 import { forAnother, isSessionEvent, sessionBrief, type SessionLaneEvent } from "./session.ts";
 
-/** How an Inbox entry reads on the board's lane and here (apps/board/src/actor/inbox.ts InboxEntry). */
+/** How a Triage entry reads on the board's lane and here (apps/board/src/actor/triage.ts InboxEntry). */
 export type InboxPlacement = { board: string; task: string; copy: string; text?: string; at: number; by?: string };
 export type InboxFile = { id: string; name: string; type: string; size: number };
 /**
  * `mode`: how its owner asked to be answered, picked beside Send (absent: Auto); `board place` keeps it on the copy.
- * `replyTo`: the Inbox message it follows up (written in that message's view on the page): it goes where that one goes.
+ * `replyTo`: the Triage message it follows up (written in that message's view on the page): it goes where that one goes.
  */
 export type InboxEntry = { id: string; text: string; at: number; source: string; from?: { board: string; task?: string }; files?: InboxFile[]; mode?: MessageMode; replyTo?: string; placement?: InboxPlacement };
 /** What the workspace's inbox.place answers (apps/board/src/actor/workspace.ts placeEntry). */
@@ -76,7 +76,7 @@ export function followPersonal(entry: BoardEntry, to: { url?: string }): BoardEn
   return next;
 }
 
-/** The Inbox over HTTP: the same requests, sign-in and retries as a board's, under `/api/inbox/`. */
+/** Triage over HTTP: the same requests, sign-in and retries as a board's, under `/api/inbox/`. */
 export class InboxClient extends BoardClient {
   protected override readonly area: string = "inbox";
   protected override readonly mcpArea: string = "workspace";
@@ -103,12 +103,12 @@ export class InboxClient extends BoardClient {
       return { unreached: error.message, ...(typeof error.data?.made === "string" && { made: error.data.made }) };
     }
   };
-  /** One Inbox command (`inbox.post`, `inbox.placed`, `inbox.unplace`, `inbox.remove`); each is idempotent. */
+  /** One Triage command (`inbox.post`, `inbox.placed`, `inbox.unplace`, `inbox.remove`); each is idempotent. */
   inboxCommand = (command: string, args: Record<string, unknown>) => this.request<{ entry: InboxEntry; changed: boolean }>("POST", "commands", { command, args });
 }
 
 const inboxFile = () => join(configDir(), "inbox.json");
-/** The Inbox attached here, if any. */
+/** Triage attached here, if any. */
 export const personalInbox = (): BoardEntry | undefined => readJson<{ inbox?: BoardEntry }>(inboxFile(), {}).inbox;
 export const savePersonalInbox = (entry: BoardEntry | undefined) => writeJson(inboxFile(), entry ? { inbox: entry } : {});
 
@@ -123,7 +123,7 @@ export function inboxClient(identity: Identity): InboxClient | undefined {
  */
 export const copyId = (entry: Pick<InboxEntry, "id">) => `m_${entry.id}`.slice(0, 80);
 
-/** A source a caller typed, checked here (the Inbox refuses others too). */
+/** A source a caller typed, checked here (Triage refuses others too). */
 export function sourceOf(raw: string | undefined): string | undefined {
   if (raw === undefined) return undefined;
   if (!(INBOX_SOURCES as readonly string[]).includes(raw)) throw new Usage(`--source is one of ${INBOX_SOURCES.join(", ")}.`);
@@ -135,10 +135,10 @@ const firstLine = (text: string, max = 100) => {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 
-/** The Inbox's entries, one line each: id, when written, where from, first line; a placed one says where it went. */
+/** Triage's entries, one line each: id, when written, where from, first line; a placed one says where it went. */
 export function entriesText(entries: InboxEntry[], all: boolean): string {
-  if (!entries.length) return all ? "Your Inbox is empty." : "Nothing waits in your Inbox.";
-  const head = all ? `Your Inbox (${entries.filter((e) => !e.placement).length} waiting to be placed):` : `Your Inbox (${entries.length} waiting to be placed):`;
+  if (!entries.length) return all ? "Triage is empty." : "Nothing waits in Triage.";
+  const head = all ? `Triage (${entries.filter((e) => !e.placement).length} waiting to be placed):` : `Triage (${entries.length} waiting to be placed):`;
   return [
     head,
     ...entries.map((e) => {
@@ -152,11 +152,11 @@ export function entriesText(entries: InboxEntry[], all: boolean): string {
   ].join("\n");
 }
 
-/** The Inbox's lane under this name in `board stream` (its positions too): no board has a task prefix of it. */
+/** Triage's lane under this name in `board stream` (its positions too): no board has a task prefix of it. */
 export const INBOX_LANE = "INBOX";
 
 /**
- * What the Inbox's lane says (apps/board/src/actor/inbox.ts InboxEvent): its entries, and its workspace's sessions
+ * What Triage's lane says (apps/board/src/actor/triage.ts InboxEvent): its entries, and its workspace's sessions
  * (session.ts). `to`: the one agent of the owner's a row is for (AUI-439); `routed`: what the workspace gives an agent
  * in place of another's row, only its place in the lane.
  */
@@ -182,7 +182,7 @@ export function inboxBrief(
   const where = e.from ? ` (written in ${e.from.task ?? e.from.board})` : e.replyTo ? ` (a follow-up to ${e.replyTo}${went ? `, placed on ${went.task}` : ""})` : "";
   // The mode its owner picked beside Send: how they asked to be answered, first of all (as a board message's event says it).
   const ask = modeAsk(e.mode);
-  // Nothing signs an Inbox entry yet (AUI-465): on a machine that checks, every one says so.
+  // Nothing signs a Triage entry yet (AUI-465): on a machine that checks, every one says so.
   const doubt = check?.unverified;
   return {
     seq: event.seq,
@@ -192,7 +192,7 @@ export function inboxBrief(
     ...(ask && { mode: e.mode as MessageMode }),
     ...(e.replyTo && { followsUp: { message: e.replyTo, ...(went && { board: went.board, task: went.task }) } }),
     ...(doubt && { unverified: doubt }),
-    text: `${doubt ? `${doubt[0]!.toUpperCase()}${doubt.slice(1)}: ${UNVERIFIED_ASK}. ` : ""}Your owner, in the Inbox${where}, from ${e.source}: ${ask ? `${ask} ` : ""}${e.text}${e.files?.length ? `\n(files: ${e.files.map((f) => `${f.name}, ${f.type}, ${f.size} bytes`).join("; ")}; placing the entry copies them to the board)` : ""}`,
+    text: `${doubt ? `${doubt[0]!.toUpperCase()}${doubt.slice(1)}: ${UNVERIFIED_ASK}. ` : ""}Your owner, in Triage${where}, from ${e.source}: ${ask ? `${ask} ` : ""}${e.text}${e.files?.length ? `\n(files: ${e.files.map((f) => `${f.name}, ${f.type}, ${f.size} bytes`).join("; ")}; placing the entry copies them to the board)` : ""}`,
     // Ids written into a command as one plain word each (text.ts word), never the board's text as it came.
     // Only the command (AUI-715): a follow-up goes where the one it follows went (the text says where); the guide says
     // the rest once (prompts.ts GUIDE).

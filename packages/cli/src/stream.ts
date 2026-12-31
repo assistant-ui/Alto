@@ -67,7 +67,7 @@ export const WATCH_MS = 1000;
 /** The most of what already waits on the agent a stream's start brings, across its lanes (`open`); the rest are counted. */
 export const OPEN_MAX = 20;
 
-/** What is attached here: the boards, and the person's own workspace (its Inbox and sessions) when it is. */
+/** What is attached here: the boards, and the person's own workspace (its Triage and sessions) when it is. */
 export type Lanes = { boards: Attached[]; inbox?: InboxClient };
 
 /** One lane as it is followed: a board (or the workspace) at its address, read as one agent. */
@@ -329,7 +329,7 @@ export async function stream(
     replay?: string;
   },
 ): Promise<void | "restart"> {
-  // The person's own Inbox (inbox.ts) is one more lane, under its own name: its new entries, whole, for their agent.
+  // The person's own Triage (inbox.ts) is one more lane, under its own name: its new entries, whole, for their agent.
   const lanesOf = ({ boards, inbox }: Lanes): Attached[] => [...boards, ...(inbox ? [{ prefix: INBOX_LANE, entry: inbox.entry, client: inbox }] : [])];
   const given = lanesOf({ boards, ...(options.inbox && { inbox: options.inbox }) });
   const print = options.write ?? ((line: string) => void process.stdout.write(`${process.stdout.isTTY ? printable(line) : line}\n`));
@@ -380,7 +380,7 @@ export async function stream(
     let wait = options.retryMs ?? 1000;
     const replies = repliesOf(board, readsOf(board.client, false));
     const inbox = board.client instanceof InboxClient;
-    // People's names, for message events only (an Inbox has only its owner): read at the first message, kept NAMES_MS.
+    // People's names, for message events only (a Triage has only its owner): read at the first message, kept NAMES_MS.
     // A connection lasts about a minute, so reading them per connection was a whole document every minute.
     let people: { at: number; names: Promise<Names | undefined> } | undefined;
     // A read that failed, timed out or was cut off with its attempt is dropped, so the next message reads again.
@@ -679,7 +679,7 @@ export async function stream(
 
 /**
  * What is new for this agent on the given boards, waiting up to `waitMs` for the first event. Moves the stored position.
- * `inbox`: its owner's workspace lane too (their Inbox's entries, their session's messages), read from its own position
+ * `inbox`: its owner's workspace lane too (their Triage's entries, their session's messages), read from its own position
  * as `board stream` reads it (`since` is a seq of a board's lane, never of this one). `later`: the position moves are
  * put there instead, for a caller that hands the events on first (the Stop hook) and then moves them.
  * `failed`: each lane that couldn't be read (refused, signed out, unreachable), with why; the others' events still come.
@@ -727,7 +727,7 @@ type LaneFailure = { board: string; error: string };
 /** Why a lane couldn't be read, in one line: the board's refusal with its status, a sign-out, or the error. */
 const failureText = (error: unknown): string => (error instanceof Refused ? `${error.status}: ${error.message}` : error instanceof SignedOut ? error.message : error instanceof Error ? error.message : String(error));
 
-/** The workspace lane's news for newEvents: each new Inbox entry and session event, as `board stream` briefs it. */
+/** The workspace lane's news for newEvents: each new Triage entry and session event, as `board stream` briefs it. */
 async function inboxNews(
   inbox: InboxClient,
   waitMs: number,
@@ -751,8 +751,8 @@ async function inboxNews(
 }
 
 /**
- * Where the Inbox's entries went, as its lane says (placed, unplaced, removed), so a follow-up's brief names the task its
- * message went to. One placed before the stream started is read from the Inbox once, when a follow-up first asks.
+ * Where Triage's entries went, as its lane says (placed, unplaced, removed), so a follow-up's brief names the task its
+ * message went to. One placed before the stream started is read from Triage once, when a follow-up first asks.
  */
 function inboxPlacements() {
   const placed = new Map<string, Pick<InboxPlacement, "board" | "task">>();
@@ -764,7 +764,7 @@ function inboxPlacements() {
   };
   /**
    * The owner's words on this lane, checked (AUI-465) once anything was ever paired here: a session message of his
-   * against the devices paired here; an Inbox entry, which nothing signs yet, unverified.
+   * against the devices paired here; a Triage entry, which nothing signs yet, unverified.
    */
   const laneCheck = (e: InboxLaneEvent): Promise<{ check: Check; repeat?: string }> | undefined => {
     if (!checking()) return undefined;

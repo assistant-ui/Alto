@@ -212,7 +212,7 @@ const isParts = (v: unknown): v is Part[] => Array.isArray(v) && v.every((p) => 
 const textsOf = <T extends Record<string, unknown>>(v: unknown): Partial<T> =>
   v && typeof v === "object" ? (Object.fromEntries(Object.entries(v).filter(([, t]) => typeof t === "string")) as Partial<T>) : {};
 /**
- * What an agent's requests to its owner's workspace and Inbox say of it beside its name (BoardClient.says): the computer
+ * What an agent's requests to its owner's workspace and Triage say of it beside its name (BoardClient.says): the computer
  * it runs on (x-board-host), and, from its launcher (BOARD_STATE: signed-out, stuck, or ok), whether it can answer
  * (x-board-state). A name no header takes is left out. Never sent to a board, which may be on another person's host.
  */
@@ -262,7 +262,7 @@ export class BoardClient {
 
   /**
    * A workspace that moved (its 409 `moved`, `data.movedTo`): where this client goes instead, or undefined to stay
-   * refused. A board never moves this way; the workspace's and Inbox's clients follow it (workspace-move.ts).
+   * refused. A board never moves this way; the workspace's and Triage's clients follow it (workspace-move.ts).
    */
   protected followMove(_to: { url?: string; actor?: string }): BoardEntry | undefined {
     return undefined;
@@ -281,7 +281,7 @@ export class BoardClient {
     return this.learnSignIn(refused) || this.#moved(refused);
   }
 
-  /** Headers of this client's own on every request: the workspace's and the Inbox's clients add agentSays. */
+  /** Headers of this client's own on every request: the workspace's and Triage's clients add agentSays. */
   protected says(): Record<string, string> {
     return {};
   }
@@ -302,7 +302,7 @@ export class BoardClient {
     };
   }
 
-  /** Where the actor's routes are: `/api/board/` (a person's Inbox: `/api/inbox/`, inbox.ts). */
+  /** Where the actor's routes are: `/api/board/` (a person's Triage: `/api/inbox/`, inbox.ts). */
   protected readonly area: string = "board";
   /** Where its MCP server is, under `/api/`: the board's (a person's workspace: `workspace`, inbox.ts). */
   protected readonly mcpArea: string = "board";

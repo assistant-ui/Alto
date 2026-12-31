@@ -107,8 +107,6 @@ const KEYS_RETRY_MS = 60_000;
 const KEYS_UNASKED_MS = 5 * KEYS_RETRY_MS;
 /** How long after its start, or a WebSocket's, an app is looked at (AppRunner #lookLater). */
 const LOOK_LATER_MS = 5_000;
-/** The least time between two calls into a facet that are made for its computing limit alone (AppRunner platformBusy). */
-const COUNT_ANEW_MS = 5_000;
 /** A page's WebSocket is over by then: its token's life, the minute that is taken past its end (facet/environment.ts SKEW_MS), and one for clocks that differ. */
 const PAGE_SOCKET_MS = DBAT_TOKEN_S * 1000 + 2 * 60_000;
 /** How long schedules wait before a build that may not run is asked about again, and at most before one that doesn't start is tried again (alarm). */
@@ -3029,14 +3027,12 @@ export class AppRunner extends DurableObject<Env> {
     this.#anewTimer = setTimeout(() => {
       this.#anewTimer = undefined;
       if (!this.#attached || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
-      this.#anewAt = Date.now();
       this.#anewWaits = true;
       const done = () => void (this.#anewWaits = false);
       this.#withFacetNow((facet) => facet.__altoWrites()).then(done, done);
-    }, Math.max(0, this.#anewAt + COUNT_ANEW_MS - Date.now()));
+    }, 0);
   }
   #anewTimer?: ReturnType<typeof setTimeout>;
-  #anewAt = 0;
   #anewWaits = false;
 
   /** Reports of the facet being answered (platformChanged). */

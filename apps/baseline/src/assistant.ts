@@ -3,6 +3,7 @@
 // remove one: that is gone for everyone, so it stays the person's.
 import type { LanguageModelTool } from "@alto-os/sdk";
 import { Assistant, tagged, tooling, type Job, type Part, type Turn } from "alto-ui/assistant";
+import { markOf } from "alto-ui/as-seen";
 import { lay, standsAt } from "alto-ui/lay";
 import { rebase } from "alto-ui/rebase";
 import type { useStatewire } from "statewire";
@@ -10,6 +11,34 @@ import type { Commands, State } from "../backend/src/host";
 
 /** The most of the notes that goes with a message, in characters: from the top of the wall. */
 const ROOM = 200_000;
+
+/** The most readings of notes that are kept, by their revs: far more than a conversation goes back to. */
+const READ_MAX = 5000;
+/** What a note said when the model read it, by the rev that went out with it. */
+export class Readings {
+  #said = new Map<string, string>();
+  /** The rev that goes out with what note `id` says. */
+  give(id: number, text: string): string {
+    const rev = markOf(text);
+    this.#keep(`${id} ${rev}`, text);
+    return rev;
+  }
+  /** What the note said at the rev a call names, and what the model wrote there by it since. A call has to bring one. */
+  of(id: number, rev: string): string {
+    const said = this.#said.get(`${id} ${rev}`);
+    if (said === undefined) throw new Error("There is no such rev of this note. Read the notes again, and send the rev it has there.");
+    return said;
+  }
+  /** The model wrote `text` there by `rev`: its next change by the same rev begins there. */
+  wrote(id: number, rev: string, text: string) {
+    this.#keep(`${id} ${rev}`, text);
+  }
+  #keep(key: string, text: string) {
+    this.#said.delete(key);
+    this.#said.set(key, text);
+    if (this.#said.size > READ_MAX) this.#said.delete(this.#said.keys().next().value!);
+  }
+}
 
 /** One change of its own to a note: what the note said right before it, none for a note it added, and right after. */
 export type Wrote = { from?: string; to: string };
@@ -38,7 +67,7 @@ export class NotesAssistant extends Assistant {
   onChanged?: (id: number, wrote: Wrote, read: boolean) => void;
 
   protected job({ words }: Turn, did: (part: Part) => void): Job {
-    /** What the model knows each note says: its change begins there, so what somebody else writes meanwhile stays. */
+    const readings = new Readings();
     const seen = new Map<number, string>();
     const pictured = new Set(this.desk.notes.flatMap((note) => (note.picture ? note.id : [])));
     let room = ROOM;
@@ -47,22 +76,22 @@ export class NotesAssistant extends Assistant {
     return {
       system: SYSTEM + (this.desk.commands ? WRITES : READS),
       input: [
-        seen.size ? tagged("notes", [...seen].map(([id, text]) => JSON.stringify({ id, text, ...(pictured.has(id) && { picture: true }) })).join("\n")) : "There are no notes yet.",
+        seen.size ? tagged("notes", [...seen].map(([id, text]) => JSON.stringify({ id, rev: readings.give(id, text), text, ...(pictured.has(id) && { picture: true }) })).join("\n")) : "There are no notes yet.",
         left > 0 && `${left} more notes didn't fit here. Say so if it matters.`,
         words && `What the person says:\n${words}`,
       ]
         .filter(Boolean)
         .join("\n\n"),
-      tools: this.desk.commands ? toolsOf(() => this.desk, seen, (id) => this.desk.notes.find((note) => note.id === id)?.text, did, this.may, (...made) => this.onChanged?.(...made)) : [],
+      tools: this.desk.commands ? toolsOf(() => this.desk, readings, did, this.may, (...made) => this.onChanged?.(...made)) : [],
     };
   }
 }
 
 /**
- * What changes the notes `desk` has, for its own assistant and for Alto's (offer.ts). `seen`: what the model knows each note says.
- * `unseen`: what one it doesn't know says, or a throw.
+ * What changes the notes `desk` has, for its own assistant and for Alto's (offer.ts). `readings`: what each note said
+ * as the model read it. Its change begins there, so what somebody else writes meanwhile stays.
  */
-export function toolsOf(desk: () => Desk, seen: Map<number, string>, unseen: (id: number) => string | undefined, did: (part: Part) => void, may?: Assistant["may"], onChanged?: NotesAssistant["onChanged"]): LanguageModelTool[] {
+export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) => void, may?: Assistant["may"], onChanged?: NotesAssistant["onChanged"]): LanguageModelTool[] {
   const tool = tooling(did, "Send less.", may);
   const commands = () => {
     const { commands } = desk();
@@ -73,35 +102,34 @@ export function toolsOf(desk: () => Desk, seen: Map<number, string>, unseen: (id
   return [
     tool({
       name: "add",
-      description: "Adds a note, for everyone on the file. Answers its id.",
+      description: "Adds a note, for everyone on the file. Answers its id and rev.",
       inputSchema: { type: "object", properties: { text }, required: ["text"], additionalProperties: false },
       change: ({ text }: { text: string }) => ({ title: "Add a note", lines: [{ now: text }] }),
       act: async (sent: { text: string }, read) => {
         // Known as the file keeps it, trimmed: a space more would pass for one somebody else took out.
         const text = sent.text.trim();
         const { id } = await commands().add(text, null, null, true);
-        seen.set(id, text);
         onChanged?.(id, { to: text }, read);
-        return { said: "Added a note", answer: { id } };
+        return { said: "Added a note", answer: { id, rev: readings.give(id, text) } };
       },
     }),
     tool({
       name: "change",
-      description: "Changes what a note says, for everyone on the file.",
-      inputSchema: { type: "object", properties: { id: { type: "integer" }, text }, required: ["id", "text"], additionalProperties: false },
+      description: "Changes what a note says, for everyone on the file. Answers its new rev.",
+      inputSchema: { type: "object", properties: { id: { type: "integer" }, rev: { type: "string", description: "The note's rev, as you got it with what it says." }, text }, required: ["id", "rev", "text"], additionalProperties: false },
       // One that takes words out could lose them: the page's Undo is there only until it is closed.
       change: ({ id, text }: { id: number; text: string }) => {
         const was = desk().notes.find((note) => note.id === id)?.text;
         return { title: "Change a note", lines: [{ was, now: text }], loses: !!was && !text.includes(was) };
       },
-      act: async ({ id, text: sent }: { id: number; text: string }, read) => {
+      act: async ({ id, rev, text: sent }: { id: number; rev: string; text: string }, read) => {
         const text = sent.trim();
-        const from = seen.get(id) ?? unseen(id);
+        const from = readings.of(id, rev);
         // A file still served by a build from before it answered with these says neither.
         const { was = from, now = text } = await commands().change(id, text, from);
-        seen.set(id, text);
+        readings.wrote(id, rev, text);
         onChanged?.(id, { from: was, to: now }, read);
-        return { said: "Changed a note", answer: { id } };
+        return { said: "Changed a note", answer: { id, rev: readings.give(id, text) } };
       },
     }),
   ];
