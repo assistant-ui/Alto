@@ -410,7 +410,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       // read in files, this one has read too.
       await tellLinked(chat, messages);
       await answer({
-        chat, turn, messages, model, work, file, front: inFront(now.current.front), signal: stop.signal,
+        chat, turn, id, messages, model, work, file, front: inFront(now.current.front), signal: stop.signal,
         tell: (next) => {
           progress = next;
           show();
