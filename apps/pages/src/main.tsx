@@ -92,9 +92,8 @@ import { copyText } from "alto-ui/clipboard";
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { findByName, nameMatch } from "alto-ui/find";
-import { firstPress } from "alto-ui/first-press";
 import { shownInside } from "alto-ui/here";
-import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
+import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tags, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
 import { Bg } from "alto-ui/kit/bg";
 import "alto-ui/kit/mark-space";
 import { BgChoice } from "alto-ui/kit/bg-choice";
@@ -519,68 +518,6 @@ const iconSaid = (icon: string) => (icon.startsWith(GLYPH) ? (GLYPHS.find((g) =>
 
 /** A day and the time of it, as the person's own language writes them: when a page was made. */
 const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-
-/**
- * A page's tags, each a pill after Base's Badge, and for who can change them a field after them that adds one: Enter
- * or a comma adds what is typed (a comma however it comes, a paste of several too), and Backspace in the empty field
- * takes the last one off. A tag's own cross, which takes it off, shows under the pointer (styles.css); the second press
- * of two may be on the next tag's, which has moved there.
- */
-function Tags({ tags, canEdit, onChange, onProblem }: { tags: string[]; canEdit: boolean; onChange: (tags: string[]) => void; onProblem: (text: string) => void }) {
-  const [text, setText] = useState("");
-  const add = (typed = text) => {
-    const next = [...tags];
-    const left: string[] = [];
-    for (const tag of oneLine(typed).split(",").map((t) => t.trim())) if (tag && !next.includes(tag)) (tag.length <= MAX.tag && next.length < MAX.tags ? next : left).push(tag);
-    if (next.length > tags.length) onChange(next);
-    if (left.length) onProblem(`A page holds ${MAX.tags} tags of up to ${MAX.tag} characters. ${left.length} left out: ${cut(left.join(", "), 100)}`);
-    setText("");
-  };
-  return (
-    <div className="tags" role="group" aria-label="Tags">
-      {tags.map((tag) => (
-        <span key={tag} className="tag">
-          <span>{tag}</span>
-          {canEdit && (
-            <button type="button" aria-label={`Remove ${tag}`} onClick={firstPress(() => onChange(tags.filter((t) => t !== tag)))}>
-              <Icon name={Cancel01Icon} size={10} />
-            </button>
-          )}
-        </span>
-      ))}
-      {canEdit && (tags.length < MAX.tags || text) && (
-        <label className="tag-add">
-          <Icon name={Add01Icon} size={12} />
-          <input
-            aria-label="Add a tag"
-            placeholder="Add tag"
-            value={text}
-            // Off while a pasted piece over it is in the field: nothing could be typed there, not even over a selection.
-            maxLength={text.length > MAX.tag ? undefined : MAX.tag}
-            onPaste={(e) => {
-              // maxLength is one tag's, and would cut a paste of several: it is off until that is in (onChange).
-              if (e.clipboardData.getData("text/plain").includes(",")) e.currentTarget.removeAttribute("maxlength");
-            }}
-            onChange={(e) => {
-              if (text.length <= MAX.tag) e.target.maxLength = MAX.tag;
-              // What comes after the last comma is still being typed: it stays in the field.
-              const at = e.target.value.lastIndexOf(",");
-              if (at < 0) return setText(e.target.value);
-              add(e.target.value.slice(0, at));
-              setText(e.target.value.slice(at + 1).trimStart());
-            }}
-            onBlur={() => add()}
-            onKeyDown={(e) => {
-              if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
-              if (e.key === "Enter") (e.preventDefault(), add());
-              else if (e.key === "Backspace" && !e.repeat && !text && tags.length) onChange(tags.slice(0, -1));
-            }}
-          />
-        </label>
-      )}
-    </div>
-  );
-}
 
 /**
  * What says a page is a skill, under its title: the mark, the name agents call it by, and what it does and when to use
@@ -2296,7 +2233,13 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
                     {state.created > 0 && <time dateTime={new Date(state.created).toISOString()}>{WHEN.format(state.created)}</time>}
                   </p>
                 )}
-                <Tags tags={state.tags} canEdit={canEdit} onChange={(tags) => send({ tags })} onProblem={say} />
+                <Tags
+                  tags={state.tags}
+                  most={MAX.tags}
+                  long={MAX.tag}
+                  onChange={canEdit ? (tags) => send({ tags }) : undefined}
+                  onLeft={(left) => say(`A page holds ${MAX.tags} tags of up to ${MAX.tag} characters. ${left.length} left out: ${cut(left.join(", "), 100)}`)}
+                />
                 {canEdit && <IconButton icon={Cancel01Icon} label="Hide details" className="details-hide" onClick={() => send({ details: false })} />}
               </div>
             )}
