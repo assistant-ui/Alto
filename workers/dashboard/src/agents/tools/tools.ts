@@ -12,6 +12,7 @@ import { ShellError } from "../../platform/telemetry/shell-error";
 import { installFromUrl } from "../../apps/install/install-hosted";
 import { appStillHere, installBundle, replaceBundle } from "../../apps/install/install-bundle";
 import { fromTable } from "alto-ui/from-table";
+import { misfit } from "alto-ui/tool-input";
 
 const devApps = () => import("../../developer/dev-apps");
 
@@ -41,7 +42,22 @@ function optNum(args: ToolArgs, key: string): number | undefined {
   return v;
 }
 
+/** The tools, each held to its schema (tool-defs.ts) before it runs. */
 export function createTools(host: ToolHost): Record<string, ToolImpl> {
+  const impls = implsOf(host);
+  return Object.fromEntries(
+    TOOL_DEFS.map(({ name, inputSchema }) => [
+      name,
+      async (args) => {
+        const wrong = misfit(inputSchema, args);
+        if (wrong) throw new ToolError(wrong);
+        return impls[name]!(args);
+      },
+    ]),
+  );
+}
+
+function implsOf(host: ToolHost): Record<string, ToolImpl> {
   return {
     async list_apps() {
       const [apps, dev] = await Promise.all([listApps(), listDevApps()]);
@@ -80,9 +96,7 @@ export function createTools(host: ToolHost): Record<string, ToolImpl> {
 
     async write_file(args) {
       const { writeFile } = await devApps();
-      // "" is an empty file. Left out, or under another name, it isn't the file's text: the file would be emptied, and answered as written.
-      if (typeof args.content !== "string") throw new ToolError("content must be a string, the full file text; nothing was written");
-      const result = await writeFile(str(args, "appId"), str(args, "path"), args.content, undefined);
+      const result = await writeFile(str(args, "appId"), str(args, "path"), args.content as string, undefined);
       return { ok: true, ...result };
     },
 
