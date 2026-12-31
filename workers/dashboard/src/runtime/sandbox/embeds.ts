@@ -37,6 +37,9 @@
 // which passes in what differs (EmbedShell): how it finds an app, how it starts a page's frame, how it cleans words that
 // are shown to people, and where a page that didn't show is reported.
 
+declare const __ALTO_DATA_VIEWS__: boolean;
+const slots = typeof __ALTO_DATA_VIEWS__ === "undefined" || __ALTO_DATA_VIEWS__;
+
 /** A path in an app: one leading "/" (isPath). */
 type Path = `/${string}`;
 /** What is selected in an app, as it hands it over (alto.setSelection). */
@@ -61,10 +64,16 @@ export type EmbedOf = {
   /** This file needs its first open in its own tab. */
   onNeedsStart?(why: string): void;
   /**
-   * "viewer": a file's frame (alto.embedFile), which runs as a viewer at most, whatever the person's role: the shell
+   * "viewer": a file or a locked view, which runs as a viewer at most, whatever the person's role: the shell
    * caps its calls (x-alto-role-cap), tells it so in its hello, and changes nothing for it.
    */
   role?: "viewer";
+  view?: {
+    hello(): unknown;
+    message(data: Record<string, unknown>, post: (msg: unknown) => void, pressed: boolean): void;
+    kind: string;
+    current(): boolean;
+  };
 };
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -160,6 +169,12 @@ export type EmbedShell<App extends { embeddable?: string[] }> = {
     embed: EmbedOf,
     on: { loaded(on: boolean, tab?: FileTab): void; fail(why: string): void; refuse(why: string): void; needsStart(why: string, tab: FileTab): void; none(): void },
   ): Promise<() => void> | (() => void);
+  /** A data view whose content comes by a separate message. A shell without this ignores both. */
+  slot?(box: HTMLDivElement, by: EmbedOf["by"], post: (msg: Record<string, unknown>) => void): {
+    receive(message: Record<string, unknown>): void;
+    placed(seen: Rect | null): void;
+    stop(): void;
+  };
   /** The files (`is`, by their address) that are small pictures: at most `most` at once, counted apart, so they never take a page's place. */
   pictures?: { is(address: string): boolean; /** Those behind the app's page, not over it: seen where the page is clear, so what the page has there is over them. */ under(address: string): boolean; most: number };
   /** `text` on one line, without characters that draw nothing, at most `max` long; undefined when nothing is left. */
@@ -203,7 +218,7 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
   };
 
   /** A page (`app`, `path`) or a file (`address`). */
-  type Shown = { box: HTMLDivElement; app: string; path: string; address?: string; stop?: () => void };
+  type Shown = { box: HTMLDivElement; app: string; path: string; address?: string; slot?: ReturnType<NonNullable<typeof shell.slot>>; stop?: () => void };
   const shown = new Map<string, Shown>();
   // Moved, not laid out anew: it follows a page that scrolls, and the browser would count each step as this page jumping.
   // To whole pixels of the screen, as layout does: text between two is blurred.
@@ -363,16 +378,22 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
       const id = typeof data.id === "string" && data.id.length <= 64 ? data.id : undefined;
       if (!id) return;
       if (data.type === "alto:embed-end") return end(id);
+      if (slots && data.type !== "alto:embed") return shown.get(id)?.slot?.receive(data);
       const rect = readRect(data.rect);
       const seen = readRect(data.seen);
       const address = data.address === undefined ? undefined : readAddress(data.address);
-      const app = address === undefined ? data.app : "";
-      const path = address === undefined ? data.path : "";
+      const slot = slots && !!shell.slot && data.app === undefined && data.path === undefined && address === undefined;
+      const app = address === undefined && !slot ? data.app : "";
+      const path = address === undefined && !slot ? data.path : "";
       if ((data.address !== undefined && address === undefined) || typeof app !== "string" || typeof path !== "string" || !rect) return;
       const had = shown.get(id);
-      if (had && (had.app !== app || had.path !== path || had.address !== address)) end(id);
+      if (had && ((slots && !!had.slot !== slot) || had.app !== app || had.path !== path || had.address !== address)) end(id);
       const now = shown.get(id);
-      if (now) return void place(now.box, rect, seen);
+      if (now) {
+        place(now.box, rect, seen);
+        if (slots) now.slot?.placed(seen);
+        return;
+      }
       const picture = (at: string | undefined) => at !== undefined && !!shell.pictures?.is(at);
       const few = picture(address);
       if ([...shown.values()].filter((s) => picture(s.address) === few).length >= (few ? shell.pictures!.most : MAX_EMBEDS)) return;
@@ -382,7 +403,17 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
       Object.assign(box.style, { position: "absolute", left: "0", top: "0", pointerEvents: "auto", visibility: "hidden", colorScheme: "light dark" });
       place(box, rect, seen);
       (behind && address !== undefined && shell.pictures!.under(address) ? behind : layer).append(box);
-      show(id, { box, app, path, ...(address !== undefined && { address }) });
+      const s: Shown = { box, app, path, ...(address !== undefined && { address }) };
+      if (slot) {
+        shown.set(id, s);
+        s.slot = shell.slot!(box, by, (msg) => {
+          if (shown.get(id) === s) post({ ...msg, id });
+        });
+        s.slot.placed(seen);
+        s.stop = s.slot.stop;
+        return;
+      }
+      show(id, s);
     },
     /** The frame's document went (a reload, another page): its pages and its selection go with it. */
     reset() {

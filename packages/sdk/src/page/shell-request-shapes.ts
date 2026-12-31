@@ -22,6 +22,7 @@ type ForEveryName<T extends Record<ShellRequestName, Shape | { ops: Record<strin
 export type ShellRequestShapes = ForEveryName<{
   "alto:hello": { data: { acks?: true }; reply: Hello };
   "alto:data": { tell: true };
+  "alto:answer": { tell: true };
   "alto:removed-done": { data: { ids: string[] }; reply: Record<string, never> };
   "alto:new-grain": { data: {}; reply: { file: string; kind: "local" | "cloud" } };
   "alto:open-grain": { data: { file: string }; reply: Record<string, never> };

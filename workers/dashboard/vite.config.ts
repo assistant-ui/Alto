@@ -60,6 +60,8 @@ export default defineConfig(() => ({
   // index.html, public/ and dist/ are this folder's; run from the repo root (pnpm dev, pnpm dashboard:build).
   root: import.meta.dirname,
   define: {
+    // Shared with the packer and the standalone embeds script, which have no import.meta.env.
+    __ALTO_DATA_VIEWS__: JSON.stringify(process.env.VITE_DATA_VIEWS === "1"),
     "import.meta.env.ALTO_BUNDLES_ORIGIN": JSON.stringify(BUNDLES_ORIGIN),
     "import.meta.env.ALTO_STARTUP": JSON.stringify(STARTUP),
   },

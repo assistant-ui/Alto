@@ -1,0 +1,46 @@
+<!doctype html>
+<title>Entries</title>
+<main style="max-width: 560px; margin: 72px auto; padding: 16px">
+  <p></p>
+  <div style="max-height: 280px"></div>
+  <button class="outline-btn">Next entry</button>
+  <p><output></output></p>
+</main>
+<script type="module">
+  import "alto-ui/kit.css";
+  import { alto } from "@alto-os/sdk";
+
+  const slot = document.querySelector("div");
+  const answer = document.querySelector("output");
+  // Fixtures. In an inbox both identities come from trusted records outside the entry's JSON.
+  const myAgent = "agent-1";
+  const entries = [
+    { author: "agent-1", data: { id: "c_12", name: "Wrong name" } },
+    { author: "agent-1", data: { id: "c_25" } },
+    { author: "agent-1", data: { id: "missing" } },
+    { author: "agent-2", data: { id: "c_12" } },
+  ];
+  let index = 0;
+  let view;
+  function show() {
+    const { author, data } = entries[index];
+    document.querySelector("p").textContent = "Review candidate " + data.id + " for an interview.";
+    answer.textContent = "";
+    slot.hidden = author !== myAgent;
+    if (author !== myAgent) {
+      view?.remove();
+      view = undefined;
+    } else if (view) view.update(data);
+    else view = alto.embedData(slot, { kind: "alto-os.com/candidate", data }, {
+      onAnswer(result, { app, kind, says }) {
+        if (kind === "alto-os.com/hiring-step" && result?.id === entries[index].data.id && result.step === "interview")
+          answer.textContent = app.name + " said “" + says + "”";
+      },
+    });
+  }
+  document.querySelector("button").onclick = () => {
+    index = (index + 1) % entries.length;
+    show();
+  };
+  show();
+</script>

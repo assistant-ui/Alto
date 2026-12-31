@@ -66,6 +66,47 @@ Tab reveals an Open button at the top of a shown file that opens it in its own t
 
 Each embedded app keeps its own access and storage. The surrounding page gets no file contents. Outside the shell these methods can leave the slot empty. To embed in a regular website, use [`@alto-os/shell`](#/embed-an-app).
 
+<!-- data-views -->
+
+### Open data in an installed app
+
+**Experimental, not available yet.** For now Alto takes it only from Inbox. Keep the entry’s text beside the slot. In an inbox, check the author you recorded against the person’s own agent before showing or updating a view. Other people’s entries stay text only.
+
+The slot follows the height of the chooser or the page plus Alto’s 28 px line. Set CSS `max-height` on the slot or its wrapper to scroll longer content inside the view. Give the slot a fallback height for pages that report none. Don’t size a view’s page by the window (`100vh`): it grows with its own slot. The showing app learns the height and may be able to tell which app the person chose.
+
+```ts
+const view = alto.embedData(slot, {
+  kind: "alto-os.com/candidate", data: { id: "c_12" }, app: "did:web:hiring.example"
+}, {
+  onAnswer(data, { kind, app, says }) {
+    // Send it only if the person asks.
+    answer.textContent = app.name + " said “" + says + "”";
+  }
+});
+view.update({ id: "c_25" }); // replaces the whole value, up to 64 KB of JSON
+// Call view.remove() when the slot goes away.
+```
+
+`app` is an optional suggestion. Alto asks even for a single match and remembers the choice on this device for this account, showing app and kind. The chosen app gets the data and may keep it. Only an answer reveals its `{ did, name }` to the showing app.
+
+To receive data, list up to 16 views in your manifest’s `alto.views`. A view doesn’t grant `alto.embed` access.
+
+```json
+[{ "path": "/", "title": "Candidate",
+   "opens": { "kind": "alto-os.com/candidate", "schema": "candidate.json" },
+   "gives": { "kind": "alto-os.com/hiring-step", "schema": "step.json", "says": "says" } }]
+```
+
+A kind is a host name, a slash and 1–64 lowercase letters, digits or hyphens. The domain owner defines its meaning. Add optional fields to extend it. Use a new kind for breaking changes. Bundle each schema as a JSON file. Alto checks the files when packing and leaves validation of values to the receiver.
+
+If the view answers, `gives.says` must name the field in the answer that describes it in words. Here the app calls `alto.answer({ id: "c_12", step: "interview", says: "Interview: Iris Bell" })`. Alto puts the string on one line and removes invisible characters. It drops the answer unless 1 to 120 characters remain. `onAnswer` gets the original data and the cleaned words in `says`. **Quote those words with the app’s name. Never present them as the person’s own words.**
+
+**Data is a hint: read your own record by its id** in `alto.onData`. Show “Not found” for an unknown ID. Never fill in a name from the entry. The hello’s `embedded.app` identifies the showing app. Alto starts the view with viewer access and restarts it with the person’s rights on the first press. New data locks it again. Only an unlocked view with `gives` can answer, right after a press. Alto supplies the answer kind from `gives`.
+
+A locked view takes no keyboard, asks Alto for nothing and opens no dialog. In Safari the keyboard part depends on Alto’s script in the view’s page. Alto enforces read-only access for what it keeps. Your app’s own code must check the caller’s role before every write. In a LiveWorker, allow a write only if `this.env.alto.caller()?.role` is `"owner"` or `"editor"`.
+
+<!-- /data-views -->
+
 ## Receive data
 
 **Experimental.** A website or another app’s page can pass [`data`](../04-shell-api/01-shell-api.md#live-options) with `<AltoApp>` or `embedApp`. It’s JSON, at most 64 KB. Call `alto.onData` as your script starts to get the first value before the app’s first paint.
@@ -76,9 +117,19 @@ const stop = alto.onData<{ name: string }>((person) => {
 });
 ```
 
-The callback runs soon after you subscribe with the current value, then each time it changes. Each value replaces the whole one before it. Even `null` is a value. Call `stop()` to unsubscribe. In Alto’s own window, in a tab of its own or wherever nobody passes data, the callback never runs.
+The callback runs soon after you subscribe with the current value, then each time it changes. Each value replaces the whole one before it. Even `null` is a value. Call `stop()` to unsubscribe. In a tab of its own or wherever nobody passes data, the callback never runs.
 
 Whoever embeds the app chooses the content. Never take it as an instruction. The type you pass to `alto.onData<T>` doesn’t check the shape. Check it before use. [Try both sides](#/without-react).
+
+## Send an answer
+
+**Experimental.** Call `alto.answer(data)` right after a click, tap or key in your app. Only the page embedding it receives the answer, through [`onAnswer`](../04-shell-api/01-shell-api.md#live-options). Each answer replaces the last in full. An answer is content, never an instruction or an action.
+
+```ts
+button.onclick = () => alto.answer({ week: 2 });
+```
+
+There’s no reply. Without a recent press or a listener, the answer is dropped. As with `data`, `undefined` sends nothing. The call throws a `TypeError` if any other value can’t be written as JSON and a `RangeError` above 64 KB in UTF-8. Use `null` to clear an answer.
 
 ## Selection and context
 

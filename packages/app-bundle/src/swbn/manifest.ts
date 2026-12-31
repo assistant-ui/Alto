@@ -96,6 +96,8 @@ export interface ManifestInfo extends BootManifestInfo {
   permissions?: FramePermission[];
   /** alto.embeddable: the pages of the app other apps may show inside theirs (alto.embed), by path. */
   embeddable?: string[];
+  /** Pages that may receive data of a kind the person chose this app for. Independent of alto.embeddable. */
+  views?: AppView[];
   /**
    * alto.startPage: true, a file-based app draws its own start page: opened without a file it runs, and lists its
    * files itself (alto.files.list(), open(address), alto.newLiveFile()), where the shell would draw its own page.
@@ -223,6 +225,39 @@ function parseEmbeddable(v: unknown): string[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out = [...new Set(v.filter((p): p is string => typeof p === "string" && EMBEDDABLE_PATH.test(p)))].slice(0, 16);
   return out.length ? out : undefined;
+}
+
+declare const __ALTO_DATA_VIEWS__: boolean;
+
+type ViewKind = { kind: string; schema: string };
+export type AppView = { path: string; title: string; opens: ViewKind; gives?: ViewKind & { says: string } };
+
+function viewKind(value: unknown): ViewKind | undefined {
+  const { kind, schema } = (value ?? {}) as Record<string, unknown>;
+  if (typeof kind !== "string" || !HOST.test(kind.split("/")[0]!) || !/^[^/]+\/[a-z0-9-]{1,64}$/.test(kind)) return;
+  const file = mcpListingPath(schema);
+  if (file) return { kind, schema: file };
+}
+
+function saysField(value: unknown): value is string {
+  return typeof value === "string" && !!value.trim();
+}
+
+function parseViews(value: unknown): AppView[] | undefined {
+  if (!Array.isArray(value)) return;
+  const views: AppView[] = [];
+  for (const v of value) {
+    const { path, title, opens, gives } = v ?? {};
+    if (typeof title !== "string" || !title.trim() || typeof path !== "string" || !EMBEDDABLE_PATH.test(path)) continue;
+    // A dot segment (including %2e) or backslash can route to a different, even reserved, page.
+    if (/[\u0000-\u001f\u007f]/.test(path) || new URL(path, "https://app.invalid").pathname !== path) continue;
+    const input = viewKind(opens);
+    const output = viewKind(gives);
+    if (!input || (gives !== undefined && (!output || !saysField(gives.says)))) continue;
+    views.push({ path, title: title.trim().slice(0, 64), opens: input, ...(output && { gives: { ...output, says: gives.says } }) });
+    if (views.length === 16) break;
+  }
+  return views.length ? views : undefined;
 }
 
 /** Something a new file can start from: picked on the app's start page, a new file opens at `path`, where the app fills it in. */
@@ -473,6 +508,10 @@ export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
     if (permissions) out.permissions = permissions;
     const embeddable = parseEmbeddable(fields.embeddable);
     if (embeddable) out.embeddable = embeddable;
+    if (typeof __ALTO_DATA_VIEWS__ === "undefined" || __ALTO_DATA_VIEWS__) {
+      const views = parseViews(fields.views);
+      if (views) out.views = views;
+    }
     if (fields.embeddableFiles === true) out.embeddableFiles = true;
     if (fields.movesIn === true) out.movesIn = true;
     if (fields.startPage === true) out.startPage = true;
@@ -503,12 +542,28 @@ export function manifestModules({ backend, server }: Pick<ManifestInfo, "backend
   return [...(backend ? [{ field: "alto.actors", main: backend.main }] : []), ...(server ? [{ field: "alto.server", main: server.main }] : [])];
 }
 
-/** A packed app needs the modules its manifest names and a valid MCP listing if it names one. */
+/** A packed app needs the modules, JSON schemas and MCP listing its manifest names. */
 export function packedBundleError(reader: WbnReader): string | undefined {
   const read = wbnText(reader);
   const found = findManifestAt(read, reader.primary ?? "/");
   const missing = manifestModules(manifestInfo(found?.manifest)).find(({ main }) => !reader.byPath.has(`/${main}`));
   if (missing) return `${missing.field} names ${missing.main}, and the bundle has no ${missing.main}. Build it into the folder first, or correct "main" in the manifest.`;
+  const views = platformFields(found?.manifest)?.views;
+  if (Array.isArray(views)) {
+    if (views.some((v) => v?.gives !== undefined && !saysField(v.gives?.says))) return "alto.views needs gives.says to name the answer field that describes it in words.";
+    for (const view of views) for (const part of [view?.opens, view?.gives]) {
+      if (part?.schema === undefined) continue;
+      const path = mcpListingPath(part.schema);
+      if (!path) return "alto.views needs a path to a .json file in the bundle for each schema.";
+      const text = read("/" + path);
+      if (text === undefined) return `alto.views names ${path}, and the bundle has no ${path}.`;
+      try {
+        JSON.parse(text);
+      } catch {
+        return `alto.views: ${path} isn't JSON.`;
+      }
+    }
+  }
   return mcpListingError(read, found);
 }
 

@@ -2,6 +2,7 @@
 export interface ShellRequests {
   "alto:hello": { sender: "sdk" };
   "alto:data": { sender: "sdk" };
+  "alto:answer": { sender: "sdk" };
   "alto:removed-done": { sender: "sdk" };
   "alto:new-grain": { sender: "sdk" };
   "alto:open-grain": { sender: "sdk" };
@@ -67,7 +68,7 @@ export type SdkRequestName = { [K in ShellRequestName]: ShellRequests[K]["sender
 export function postToShell(message: { type: string; [key: string]: unknown }, targetOrigin: string, transfer?: Transferable[]) {
   const { type } = message;
   const press = type === "alto:pressed" || type === "alto:save-key" || type === "alto:assistant-key" ||
-    type === "alto:open-external" || type === "alto:ai" || (type === "alto:permission" && message.request === true) ||
+    type === "alto:answer" || type === "alto:open-external" || type === "alto:ai" || (type === "alto:permission" && message.request === true) ||
     type === "alto:experimental-hosts" || (type === "alto:experimental-site" && message.op === "call") ||
     (type === "alto:experimental-assistant" && ("begin" in message || "open" in message));
   if (press) window.parent.postMessage(message, { targetOrigin, transfer, includeUserActivation: true } as WindowPostMessageOptions);

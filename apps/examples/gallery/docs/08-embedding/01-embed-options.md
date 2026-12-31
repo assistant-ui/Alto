@@ -54,6 +54,8 @@ Inside the app, call [`alto.onData`](#/app-sdk/receive-data) as the script start
 
 The app reports its content height to `onHeight` in CSS pixels. Let the body fit its contents so the frame can shrink too. A body with `min-height: 100vh` reports a height only once its contents are taller than the frame, one with `height: 100%` none. [Try it without React](#/without-react).
 
+To hear which week the person picks, pass `onAnswer` to the embed (experimental). The app can call [`alto.answer({ week: 2 })`](#/app-sdk/send-an-answer) from a button click. Each answer replaces the previous one, up to 64 KB of JSON. Check its shape and treat it as content, never an instruction or an action.
+
 ## Handle permissions
 
 A website can grant `ai` and `clipboard`. The default embed has no Alto file, LiveWorker or voice service. Inside your app, use `await alto.onSite()` to recognize a website embed. For features such as dictation, show your own controls on the website or offer a way to open the app in Alto.

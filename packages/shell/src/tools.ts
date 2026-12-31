@@ -109,6 +109,7 @@ export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | und
   const onPress = () => (ownPress = performance.now());
   const presses = TELLS_PRESS ? [] : ["pointerdown", "pointerup", "keydown"];
   for (const type of presses) window.addEventListener(type, onPress, true);
+  const pressed = (event: MessageEvent) => pressedIn(iframe, event, ownPress);
 
   const find = (name: unknown) => {
     const tools = offered();
@@ -118,7 +119,7 @@ export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | und
   const run = async (data: Record<string, unknown>, event: MessageEvent, { shown, gone }: typeof page) => {
     const tool = find(data.tool);
     if (!tool) throw notOffered();
-    if (tool.needsPress && !pressedIn(iframe, event, ownPress)) throw new ToolError("needs-user-gesture", "This needs your press in the app first.");
+    if (tool.needsPress && !pressed(event)) throw new ToolError("needs-user-gesture", "This needs your press in the app first.");
     if (running >= MAX_RUNNING) throw new ToolError("rate-limited", "The app asks this site for too much at once.");
     running++;
     try {
@@ -136,6 +137,7 @@ export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | und
   };
 
   return {
+    pressed,
     /** One message of the app's. */
     async hear(data: Record<string, unknown>, event: MessageEvent, reply: (body: Record<string, unknown>) => void): Promise<void> {
       if (data.op === "list") {

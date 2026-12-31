@@ -1,3 +1,4 @@
+import { dataText } from "../../../protocol/src/embed-data.ts";
 import { fromShell, nextSeq, tell } from "./shell-ask.ts";
 import { getHello } from "./hello.ts";
 
@@ -61,6 +62,69 @@ export function embedFile(slot: HTMLElement, address: string): { remove(): void 
   return showIn(slot, { address });
 }
 
+type AnswerFrom = { kind: string; app: { did: string; name: string }; says: string };
+type SlotReply = { id: string } & (
+  | { type: "alto:embed-size"; height: number | null }
+  | { type: "alto:embed-scroll"; dy: number }
+  | ({ type: "alto:embed-answer"; revision: number; data: unknown } & AnswerFrom)
+);
+
+/**
+ * Experimental, not available yet. For now Alto takes it only from Inbox.
+ * The slot follows the panel or page height, which may reveal the chosen app. Cap it with CSS max-height
+ * on the slot or its wrapper. A page that reports no height keeps the size you gave the slot.
+ * Quote the answer's says with the app's name, never as the person's words.
+ * The app is a suggestion. Each update replaces the JSON (at most 64 KB) and locks the view.
+ * Only offer entries from the person's own agent, checked against the author your app recorded.
+ */
+export function embedData(
+  slot: HTMLElement,
+  { kind, data, app }: { kind: string; data: unknown; app?: string },
+  { onAnswer }: { onAnswer?(data: unknown, from: AnswerFrom): void } = {},
+): { update(data: unknown): void; remove(): void } {
+  if (typeof kind !== "string" || !kind || (app !== undefined && typeof app !== "string")) throw new TypeError("alto.embedData needs a kind and optionally an app DID.");
+  const json = (value: unknown) => {
+    const text = dataText(value);
+    if (text === undefined) throw new TypeError("alto.embedData needs JSON data.");
+    return JSON.parse(text);
+  };
+  const first = json(data);
+  let revision = 0;
+  let original: { height: string; maxHeight: string } | undefined;
+  const restore = () => {
+    if (original) Object.assign(slot.style, original);
+    original = undefined;
+  };
+  const { id, remove } = showIn(slot, {}, (msg) => {
+    if (msg.type === "alto:embed-size") {
+      if (msg.height === null) return restore();
+      if (typeof msg.height !== "number") return;
+      original ??= { height: slot.style.height, maxHeight: slot.style.maxHeight };
+      // Keep scrolling inside the view even when the limit is on its wrapper.
+      if (slot.parentElement && getComputedStyle(slot).maxHeight === "none" && getComputedStyle(slot.parentElement).maxHeight !== "none") slot.style.maxHeight = "inherit";
+      slot.style.height = `${msg.height}px`;
+    }
+    if (msg.type === "alto:embed-answer" && msg.revision === revision) onAnswer?.(msg.data, { kind: msg.kind, app: msg.app, says: msg.says });
+    if (msg.type === "alto:embed-scroll") {
+      let parent = slot.parentElement;
+      while (parent && !(parent.scrollHeight > parent.clientHeight && /auto|scroll/.test(getComputedStyle(parent).overflowY))) parent = parent.parentElement;
+      (parent ?? window).scrollBy(0, msg.dy);
+    }
+  });
+  const send = (value: unknown) => tell("alto:embed-data", { id, kind, app, data: value, revision: ++revision });
+  if (id) send(first);
+  return {
+    update(value) {
+      if (id && revision) send(json(value));
+    },
+    remove() {
+      revision = 0;
+      remove();
+      restore();
+    },
+  };
+}
+
 /** The part of `slot` (at `r`) that shows, where what it scrolls in cuts it off; undefined for all of it. */
 function seenOf(slot: HTMLElement, r: DOMRect): { x: number; y: number; width: number; height: number } | undefined {
   let [left, top, right, bottom] = [r.left, r.top, r.right, r.bottom];
@@ -79,8 +143,8 @@ function seenOf(slot: HTMLElement, r: DOMRect): { x: number; y: number; width: n
 }
 
 /** Asks the shell to show `what` over `slot`, and follows the slot as it moves and sizes. */
-function showIn(slot: HTMLElement, what: { app: string; path: string } | { address: string }): { remove(): void } {
-  if (window.parent === window) return { remove() {} };
+function showIn(slot: HTMLElement, what: { app: string; path: string } | { address: string } | Record<string, never>, receive?: (msg: SlotReply) => void) {
+  if (window.parent === window) return { id: "", remove() {} };
   const id = `embed-${++embedSeq}`;
   let sent = "";
   let frame = 0;
@@ -101,20 +165,23 @@ function showIn(slot: HTMLElement, what: { app: string; path: string } | { addre
   sizes.observe(document.documentElement);
   addEventListener("scroll", later, { capture: true, passive: true });
   addEventListener("resize", later);
-  const onSize = (e: MessageEvent) => {
-    const d = e.data as { type?: unknown; id?: unknown; height?: unknown } | null;
-    if (!fromShell(e) || d?.type !== "alto:embed-size" || d.id !== id || typeof d.height !== "number") return;
+  const onMessage = (e: MessageEvent) => {
+    const d = e.data as SlotReply | null;
+    if (!fromShell(e) || d?.id !== id) return;
+    if (receive) return receive(d);
+    if (d.type !== "alto:embed-size" || typeof d.height !== "number") return;
     slot.style.height = `${d.height}px`;
   };
-  addEventListener("message", onSize);
+  addEventListener("message", onMessage);
   send();
   return {
+    id,
     remove() {
       if (frame) cancelAnimationFrame(frame);
       sizes.disconnect();
       removeEventListener("scroll", later, { capture: true });
       removeEventListener("resize", later);
-      removeEventListener("message", onSize);
+      removeEventListener("message", onMessage);
       tell("alto:embed-end", { id });
     },
   };
@@ -264,8 +331,13 @@ export function listenForData(hello: { data?: unknown }) {
   };
   if ("data" in hello) receive(hello.data);
   addEventListener("message", (e: MessageEvent) => {
-    const d = e.data as { type?: unknown; data?: unknown } | null;
-    if (fromShell(e) && d?.type === "alto:data" && "data" in d) receive(d.data);
+    if (!fromShell(e)) return;
+    const d = e.data as { type?: unknown; data?: unknown; x: number; y: number } | null;
+    if (d?.type === "alto:data" && "data" in d) receive(d.data);
+    if (shown && d?.type === "alto:view-press") {
+      const hit = document.elementFromPoint(d.x, d.y);
+      tell("alto:view-press", { control: !!hit?.closest("button, a[href], input, textarea, select, [contenteditable], [role=button], [role=link], [role=textbox]") });
+    }
   });
   tell("alto:data", {});
 }
@@ -286,6 +358,24 @@ export function onData<T = unknown>(fn: (data: T) => void): () => void {
     void getHello().then(release, release);
   }
   return () => void dataListeners.delete(listener);
+}
+
+let warnedAboutPress = false;
+
+/**
+ * Experimental. Send JSON to the page embedding this app, right after a click, tap or key. Each answer
+ * replaces the last. It is content, never an instruction or an action. Without a listener nothing happens.
+ * Throws TypeError if the value can't be written as JSON, RangeError above 64 KB in UTF-8.
+ */
+export function answer(data: unknown): void {
+  const text = dataText(data);
+  if (text === undefined || typeof window === "undefined" || window.parent === window) return;
+  if (window.navigator.userActivation?.isActive === false) {
+    if (!warnedAboutPress) console.warn("Call alto.answer right after a click, tap or key in the app.");
+    warnedAboutPress = true;
+    return;
+  }
+  tell("alto:answer", { data: JSON.parse(text) });
 }
 
 /** What the shell said is selected in front, to the assistant's panel alone; undefined before, and everywhere else. */

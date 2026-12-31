@@ -7,6 +7,8 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
+- Experimental. `<AltoApp>` and `embedApp` take `onAnswer(data)` for JSON the app sends with `alto.answer` after
+  a click, tap or key in its frame. Changing the callback keeps the app running.
 - Experimental. `<AltoApp>` and `embedApp` take `data` (up to 64 KB of JSON) and `onHeight`. Change the data without
   reloading the app and follow the height of its content.
 - When one app embeds another, the outer app asks its shell to open the inner app's links. Pages such as GitHub
