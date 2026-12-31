@@ -19,6 +19,7 @@ import { openAppFile } from "../../shared/open-file";
 import { openActivity, useOpenActivity } from "../../shared/use-open-activity";
 import { Add } from "./add";
 import { Application } from "./application";
+import { addExamples } from "./examples";
 import { Time } from "./time";
 
 /** What nobody has comes first, then what waits on this person, then the rest: the longest wait on top, one with a day to be done by at that day. */
@@ -35,6 +36,7 @@ function Hiring({ worker }: { worker: LiveWorker }) {
   const known = useProfiles(worker, (state?.activities ?? []).flatMap(({ waits }) => (waits && waits.on !== "agent" ? waits.on : [])));
   const open = useOpenActivity();
   const [adding, setAdding] = useState(false);
+  const [filling, setFilling] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const run = async (work: () => Promise<unknown>) => {
     setToasts([]);
@@ -76,9 +78,24 @@ function Hiring({ worker }: { worker: LiveWorker }) {
             <div className="none">
               <p>{ended.length ? "Every application is closed." : canEdit ? "No applications yet. Add one, or have your agent add them." : "No applications yet."}</p>
               {canEdit && (
-                <button type="button" className="solid-btn" onClick={() => setAdding(true)}>
-                  Add an application
-                </button>
+                <div>
+                  <button type="button" className="solid-btn" onClick={() => setAdding(true)}>
+                    Add an application
+                  </button>
+                  {!ended.length && (
+                    <button
+                      type="button"
+                      className="outline-btn"
+                      disabled={filling}
+                      onClick={() => {
+                        setFilling(true);
+                        void run(() => addExamples(commands.act)).then(() => setFilling(false));
+                      }}
+                    >
+                      Try with examples
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -93,11 +110,14 @@ function Hiring({ worker }: { worker: LiveWorker }) {
       <FileBar
         open={{ file: worker.id, canEdit, people, run, items: () => null }}
         left={
-          canEdit && (
-            <div className="pill">
-              <IconButton icon={Add01Icon} label="Add an application" onClick={() => setAdding(true)} />
-            </div>
-          )
+          <>
+            {canEdit && (
+              <div className="pill">
+                <IconButton icon={Add01Icon} label="Add an application" onClick={() => setAdding(true)} />
+              </div>
+            )}
+            <Badge>Experimental</Badge>
+          </>
         }
       />
       {adding && <Add commands={commands} onAdded={openActivity} onClose={() => setAdding(false)} />}

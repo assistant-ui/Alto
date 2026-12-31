@@ -83,6 +83,19 @@
   color: var(--ink-2);
   text-align: center;
 }
+.none > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.none .outline-btn {
+  height: 32px;
+}
+/* Beside the bar's pills, in the middle of their height. */
+.bar-side > .badge {
+  align-self: center;
+}
 
 /* The one that is open: two lines in its head, and its buttons of one height. */
 .panel > .panel-head {

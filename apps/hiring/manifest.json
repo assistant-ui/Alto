@@ -1,7 +1,7 @@
 {
   "name": "Hiring",
   "short_name": "Hiring",
-  "description": "The applications for a job in one file: what each waits for, and on whom. Your agent screens them, and you decide.",
+  "description": "Experimental. The applications for a job in one file: what each waits for, and on whom. Your agent screens them, and you decide.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
