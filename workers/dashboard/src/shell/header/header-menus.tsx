@@ -12,6 +12,7 @@ import { signIn } from "../../account/sign-in/sign-in";
 import { useAccounts, useCloudSignIn } from "../../account/identity/host-accounts";
 import { SETTINGS_KEY, openSettings } from "../settings/open";
 import { openMore } from "../panels/more";
+import { goAsLink } from "../tabs/navigation/history";
 import { stillHere } from "../tabs/navigation/still-here";
 import { dayName, listDays, WHATS_NEW_PATH, type DayListed } from "./whats-new";
 import { PRODUCT_NAME, PRODUCT_VERSION, DISCORD, SOURCE, X } from "../../name";
@@ -168,8 +169,8 @@ export function AltoMenu({ anchor, side, sideOffset, align = "end", onClose, hel
           label="What's new"
           end={`${PRODUCT_NAME} ${PRODUCT_VERSION}`}
           items={[
-            ...news.map((n) => ({ label: n.title, end: dayName(n.day, true), onClick: () => void navigate(n.href ?? `${WHATS_NEW_PATH}#${n.day}`) })),
-            { label: "See all", end: undefined, onClick: () => void navigate(WHATS_NEW_PATH) },
+            ...news.map((n) => ({ label: n.title, end: dayName(n.day, true), onClick: () => goAsLink(n.href ?? `${WHATS_NEW_PATH}#${n.day}`, navigate) })),
+            { label: "See all", end: undefined, onClick: () => goAsLink(WHATS_NEW_PATH, navigate) },
           ]}
         />
         <MenuSeparator />
@@ -184,10 +185,10 @@ export function AltoMenu({ anchor, side, sideOffset, align = "end", onClose, hel
             {name}
           </MenuItem>
         ))}
-        <MenuItem icon={SquareLock02Icon} onClick={() => navigate("/privacy")}>
+        <MenuItem icon={SquareLock02Icon} onClick={() => goAsLink("/privacy", navigate)}>
           Privacy policy
         </MenuItem>
-        <MenuItem icon={File01Icon} onClick={() => navigate("/terms")}>
+        <MenuItem icon={File01Icon} onClick={() => goAsLink("/terms", navigate)}>
           Terms
         </MenuItem>
       </MenuSub>
