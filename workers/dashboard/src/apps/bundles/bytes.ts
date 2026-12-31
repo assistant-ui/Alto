@@ -29,13 +29,10 @@ export function appBytes(app: Pick<InstalledApp, "bundleId" | "bundleUrl" | "bun
   let pending = fetched.get(key);
   if (!pending) {
     pending = (async () => {
-      const host = new URL(app.bundleUrl!).host;
-      const lost = (e: unknown): never => {
-        throw e instanceof TypeError ? new Error(noAnswer("repeatable", host)) : e;
-      };
-      const res = await fetch(app.bundleUrl!, { credentials: "omit" }).catch(lost);
-      if (!res.ok) throw new Error(`Couldn't get the app from ${host} (${res.status}).`);
-      const bytes = await res.arrayBuffer().catch(lost);
+      // Its words alone: an app that waits for this is told no code of a bundle's (told).
+      const bytes = await fetchBundle(app.bundleUrl!, "omit").catch((e: Error) => {
+        throw new Error(e.message, { cause: e });
+      });
       const signed = isSigned(new Uint8Array(bytes)) ? parseSignedBundle(new Uint8Array(bytes)) : undefined;
       if (!signed || signed.did !== app.bundleId) throw new Error(`${app.bundleUrl} doesn't hold the expected app.`);
       await verifySignatures(signed);
@@ -52,15 +49,17 @@ export function appBytes(app: Pick<InstalledApp, "bundleId" | "bundleUrl" | "bun
   return pending;
 }
 
-export async function fetchBundle(url: string): Promise<ArrayBuffer> {
+/** The whole bundle at `url`. `credentials`: a members-only folder needs the person's, which is the default. */
+export async function fetchBundle(url: string, credentials?: RequestCredentials): Promise<ArrayBuffer> {
+  const { host } = new URL(url, location.href);
   // As long as it comes: a large one takes its time on a slow line, a host that says nothing doesn't get it.
   return limited("log", hostSilent, async (signal, heard) => {
     // Out of reach is an outage too, as hostSilent is; fetch's own words differ by browser.
     const lost = (e: unknown): never => {
-      throw e instanceof TypeError ? new BundleRangeError(noAnswer("repeatable", new URL(url, location.href).host), "fetch", { cause: e }) : e;
+      throw e instanceof TypeError ? new BundleRangeError(noAnswer("repeatable", host), "fetch", { cause: e }) : e;
     };
-    const res = await fetch(url, { signal }).catch(lost);
-    if (!res.ok) throw new Error(`Fetch failed: ${res.status} ${res.statusText}`);
+    const res = await fetch(url, { signal, credentials }).catch(lost);
+    if (!res.ok) throw new Error(`Couldn't get the app from ${host} (${res.status}).`);
     heard();
     const counted = res.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform: (part, to) => (heard(), to.enqueue(part)) }));
     return new Response(counted).arrayBuffer().catch(lost);
