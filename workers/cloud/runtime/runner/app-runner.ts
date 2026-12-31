@@ -89,6 +89,7 @@ import { didFetcher } from "../../identity/did/documents";
 import { inviteNoticeKey, type Invite, type Notice, type Profile } from "../../files/sharing/inbox";
 import { cleanHandle } from "../../../../packages/protocol/src/handles";
 import { log } from "../../platform/log";
+import { OWN_ASSISTANT } from "../../../../packages/app-bundle/src/app-roles";
 import { overFiles } from "../../platform/quota";
 import { urlKey } from "../../identity/keys";
 import { RunnerUpgrades } from "./runner-upgrades";
@@ -1910,6 +1911,12 @@ export class AppRunner extends DurableObject<Env> {
         });
     if (stays) return { notEnded, stays };
     await this.#tellStored({ gone: meta });
+    // Chat's file: what the account keeps of its conversations goes with them. Those of a file made since it went to Trash stay.
+    // A copy that is given up had none.
+    if (!meta.forking)
+      await storageDid(this.ctx.exports, OWN_ASSISTANT)
+        .then(async (chat) => meta.app === chat && (await this.ctx.exports.Workspace.getByName(meta.owner).assistantDeleted({ until: meta.deleted ?? Date.now() })))
+        .catch((e) => log("assistant-chats-kept", { message: e instanceof Error ? e.message : String(e) }));
     this.#fileStorage.saved("attachment", "database");
     this.#blobStore = undefined;
     try {

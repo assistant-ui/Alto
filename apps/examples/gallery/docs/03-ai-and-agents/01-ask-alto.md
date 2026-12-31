@@ -37,13 +37,13 @@ Chat works out from your words what to do. There is nothing to pick first.
 
 In [Pages](../02-projects/02-pages-comments.md#ask-alto-to-edit-the-page), Design, Baseline and Registry, Chat can work in the file you have open. Ask about it, or say what to write or change there.
 
-The first time, Alto asks you. **This file** allows it in this one, **Always in Pages** in all your files of that app, and **Not now** leaves the file alone. Chat can do there what you can: where you can only view, it only reads. Alto asks again before Chat takes away much of what is written, and before a conversation that read one file goes on to another.
+The first time, Alto asks you. **This file** allows it in this one, **Always in Pages** in all your files of that app that nobody else can open, and **Not now** leaves the file alone. Alto asks about a shared file by itself. Chat can do there what you can: where you can only view, it only reads. Alto asks again before Chat takes away much of what is written, and before a conversation that read one file goes on to another.
 
 To take a yes back, open **Settings → App permissions**. What Chat already read stays in the conversation until you delete it.
 
 Chat needs you signed in.
 
-When the app’s assistant can make changes, use **Options → Permissions** to choose when it asks first. **Full access** chosen while signed out applies only to this page. It won’t carry over to someone who signs in later.
+Baseline has an assistant of its own beside Chat. There, use **Options → Permissions** to choose when it asks before a change. **Full access** chosen while signed out applies only to that page. It won’t carry over to someone who signs in later.
 
 If the assistant reads a file but stops without answering, you’ll see “The model ended without an answer.” Choose **Go on** to keep the steps it took and ask it to continue. **Try again** starts the answer over and can repeat earlier changes.
 

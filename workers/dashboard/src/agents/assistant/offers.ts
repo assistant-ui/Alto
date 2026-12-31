@@ -22,7 +22,7 @@ import { plainly } from "../../lib/plainly";
 import { OWN_ASSISTANT, isAltoApp } from "../../../../../packages/app-bundle/src/app-roles";
 import { loadAccount, personNow } from "../../account/session";
 import { assistantRole, type Front } from "./assistant";
-import { CANT_CHECK, mayLose, mayMake, mayWorkIn, noteCopy, type ShownLoss } from "./file-access";
+import { CANT_CHECK, mayLose, mayMake, mayWorkIn, noteCopy, noteDeleted, type ShownLoss } from "./file-access";
 
 const TOOLS_MAX = 16;
 /** How deep a schema goes. */
@@ -358,7 +358,7 @@ export function frameUses(front: Front | undefined, app: InstalledApp, post: (m:
     say(no ? { done: id, error: { code: "denied", message: no } } : { done: id });
   };
   return {
-    hear(m: Partial<Record<"making" | "copied" | "from" | "to" | "watch" | "begin" | "of" | "chat" | "worked" | "toWorked" | "message" | "ask" | "turn" | "tool" | "input" | "drop", unknown>> | FromAssistant, press: Promise<Press | undefined>, /** For a `begin`, read as it arrived. */ loose?: Promise<TurnPress | undefined>) {
+    hear(m: Partial<Record<"making" | "copied" | "deleted" | "from" | "to" | "watch" | "begin" | "of" | "chat" | "worked" | "toWorked" | "message" | "ask" | "turn" | "tool" | "input" | "drop", unknown>> | FromAssistant, press: Promise<Press | undefined>, /** For a `begin`, read as it arrived. */ loose?: Promise<TurnPress | undefined>) {
       if ("watch" in m) {
         watching = true;
         sent = undefined;
@@ -374,7 +374,9 @@ export function frameUses(front: Front | undefined, app: InstalledApp, post: (m:
       }
       else if ("making" in m && typeof m.making === "string") void other(m.making, (signal) => mayMake(String(m.chat), m.worked === true, saidFor(m.message), signal));
       else if ("copied" in m && typeof m.copied === "string") void other(m.copied, () => noteCopy(String(m.from), String(m.to), m.worked === true, m.toWorked === true));
-      else if ("ask" in m && typeof m.ask === "string" && !calls.has(m.ask)) void call(m.ask, m.turn, m.tool, m.input);
+      else if ("deleted" in m && typeof m.deleted === "string") {
+        if (app.bundleId === OWN_ASSISTANT) void noteDeleted(m.deleted).catch(() => {});
+      } else if ("ask" in m && typeof m.ask === "string" && !calls.has(m.ask)) void call(m.ask, m.turn, m.tool, m.input);
     },
     /** Alto asks for the AI key before the message of the turn that just began goes off. */
     waits() {

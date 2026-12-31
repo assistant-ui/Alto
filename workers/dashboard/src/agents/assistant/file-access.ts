@@ -121,5 +121,7 @@ export async function mayMake(chat: string, worked: boolean, said: Said, signal:
   // Something read meanwhile that the question didn't name is asked at their next message.
   return "ok" in (await post({ ...call, said: true, named: may.ask.named })) ? undefined : ASKED;
 }
+/** Conversation `chat` is deleted: what the account keeps of it goes. */
+export const noteDeleted = async (chat: string): Promise<void> => void (await post({ do: "deleted", chat }));
 /** Conversation `to` is a copy of `from`. `worked`, `toWorked`: of each. */
 export const noteCopy = async (from: string, to: string, worked: boolean, toWorked: boolean): Promise<undefined> => void (await post({ do: "copied", from, to, ...(worked && { worked }), ...(toWorked && { toWorked }) }));

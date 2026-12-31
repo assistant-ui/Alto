@@ -669,6 +669,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     if (wasOpen) go(undefined);
     try {
       await commands.remove(chat.id, { turn, original, own });
+      alto.experimental.assistant.deleted(chat.id);
       putIn(chat.id, "", []);
       attached.delete(chat.id);
       setHeld(({ [chat.id]: _, ...rest }) => rest);
@@ -702,7 +703,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       // Once more with it there: what was read in a file in between is in it too. A copy the account wasn't told of doesn't stay,
       // unless somebody wrote in it since (Saw).
       await tell().catch(async (e: unknown) => {
-        const gone = made && (await commands.remove(id, { turn: made.turn, original: null, own: [] }).then(() => true, () => false));
+        const gone = made && (await commands.remove(id, { turn: made.turn, original: null, own: [] }).then(() => (alto.experimental.assistant.deleted(id), true), () => false));
         throw gone ? e : new Error(`Alto couldn't note what the copy of “${chat.title}” has read, and the copy is in your list. Delete it, then fork again.`);
       });
       // Read again once it is in the list, which may come later than the answer.

@@ -308,6 +308,10 @@ export class Workspace extends DurableObject<Env> {
   assistantCopied(from: string, to: string, worked?: boolean, toWorked?: boolean): void {
     copied(new AssistantFiles(this.ctx.storage.kv), from, to, worked === true, toWorked === true);
   }
+  /** A conversation with their assistant is deleted, or Chat's whole file (AssistantFiles.forget). */
+  assistantDeleted(which: { chat: string } | { until: number }): void {
+    new AssistantFiles(this.ctx.storage.kv).forget(which);
+  }
   assistantForget({ file, app }: { file?: string; app?: string }): AssistantGrants {
     const kept = new AssistantFiles(this.ctx.storage.kv);
     const grants = kept.grants();
