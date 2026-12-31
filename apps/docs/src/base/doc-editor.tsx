@@ -295,6 +295,14 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
     update(pickedBlock.id, { marks: marks.includes(format) ? marks.filter((mark) => mark !== format) : [...marks, format] });
   };
 
+  /* A row whose block, place and conditions are the same is used again as it is: making all of a long page at every key is slow.
+     latest.current has the rows and the functions of the last render, as those in a row from long ago have the blocks of then. */
+  const now = { rows: new Map<string, { shows: unknown[]; row: ReactNode }>(), update, insertAfter, turnInto, remove, move, pick, onText, onKeyDown, onCopyLink };
+  const latest = useRef(now);
+  useLayoutEffect(() => {
+    latest.current = now;
+  });
+
   let number = 0;
 
   return (
@@ -321,6 +329,12 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
             <div className="os-doc-editor-body">
               {blocks.map((block, index) => {
                 number = block.type === 'numbered' ? number + 1 : 0;
+                const shows = [block, index, index === blocks.length - 1, number, readOnly, !onCopyLink, slash?.id === block.id && slash, slashItems];
+                const drawn = latest.current.rows.get(block.id);
+                if (drawn?.shows.every((it, i) => it === shows[i])) {
+                  now.rows.set(block.id, drawn);
+                  return drawn.row;
+                }
                 const marks = (block.marks ?? []).map((mark) => `is-${mark}`);
                 const text = isText(block.type) ? (
                   <DocEditable
@@ -335,29 +349,29 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
                         elements.current.set(block.id, el);
                       } else elements.current.delete(block.id);
                     }}
-                    onChange={(next) => onText(block, next)}
-                    onKeyDown={onKeyDown(block, index)}
+                    onChange={(next) => latest.current.onText(block, next)}
+                    onKeyDown={(event) => latest.current.onKeyDown(block, index)(event)}
                     onBlur={() => {
                       if (slash?.id === block.id) setSlash(null);
                     }}
                   />
                 ) : null;
-                return (
+                const row = (
                   <div key={block.id} className={cx('os-doc-editor-row', `is-${block.type}`, block.checked && 'is-checked', blocks.length === 1 && 'is-only')}>
                     {readOnly ? null : (
                       <DocBlockHandle
                         blockType={block.type}
-                        onInsertBelow={() => insertAfter(index, createDocBlock(isList(block.type) ? block.type : 'paragraph'))}
-                        onTurnInto={(type) => turnInto(index, type)}
-                        onDuplicate={() => insertAfter(index, { ...block, id: createDocBlock().id, rows: block.rows?.map((row) => [...row]) }, 'end')}
-                        onCopyLink={onCopyLink ? () => onCopyLink(block.id) : undefined}
-                        onMoveUp={index > 0 ? () => move(index, -1) : undefined}
-                        onMoveDown={index < blocks.length - 1 ? () => move(index, 1) : undefined}
-                        onDelete={() => remove(index)}
+                        onInsertBelow={() => latest.current.insertAfter(index, createDocBlock(isList(block.type) ? block.type : 'paragraph'))}
+                        onTurnInto={(type) => latest.current.turnInto(index, type)}
+                        onDuplicate={() => latest.current.insertAfter(index, { ...block, id: createDocBlock().id, rows: block.rows?.map((row) => [...row]) }, 'end')}
+                        onCopyLink={onCopyLink ? () => latest.current.onCopyLink?.(block.id) : undefined}
+                        onMoveUp={index > 0 ? () => latest.current.move(index, -1) : undefined}
+                        onMoveDown={index < blocks.length - 1 ? () => latest.current.move(index, 1) : undefined}
+                        onDelete={() => latest.current.remove(index)}
                       />
                     )}
                     {block.type === 'divider' ? <hr className="os-doc-editor-rule" /> : null}
-                    {block.type === 'table' ? <DocTable value={block.rows ?? []} readOnly={readOnly} onChange={(rows) => update(block.id, { rows })} /> : null}
+                    {block.type === 'table' ? <DocTable value={block.rows ?? []} readOnly={readOnly} onChange={(rows) => latest.current.update(block.id, { rows })} /> : null}
                     {block.type === 'check' ? (
                       <input
                         type="checkbox"
@@ -365,7 +379,7 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
                         checked={!!block.checked}
                         disabled={readOnly}
                         aria-label={block.text ? `Done: ${block.text}` : 'Done'}
-                        onChange={(event) => update(block.id, { checked: event.target.checked })}
+                        onChange={(event) => latest.current.update(block.id, { checked: event.target.checked })}
                       />
                     ) : null}
                     {block.type === 'bullet' ? <span className="os-doc-editor-marker" aria-hidden="true">•</span> : null}
@@ -379,11 +393,13 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
                         query={slashQuery}
                         highlighted={Math.min(slash.index, Math.max(0, slashRows.length - 1))}
                         onHighlightChange={(next) => setSlash({ id: block.id, index: next })}
-                        onPick={pick}
+                        onPick={(item) => latest.current.pick(item)}
                       />
                     ) : null}
                   </div>
                 );
+                now.rows.set(block.id, { shows, row });
+                return row;
               })}
             </div>
           </article>
