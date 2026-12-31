@@ -687,6 +687,11 @@ export const alto = {
    * The host must validate an edit against the type’s data schema before using it.
    */
   embedData,
+  /** Experimental. Whether this shell opens screens for this page. Older shells answer false. */
+  async canEmbedData(): Promise<boolean> {
+    if (typeof window === "undefined" || window.parent === window) return false;
+    return getHello().then((hello) => hello.canEmbedData === true, () => false);
+  },
   /** What is selected here, for the pages this one shows and the person's assistant: setSelection({ label, address?, lines?, text? }) or null. */
   setSelection,
   /** In a page another app shows, what is selected in that app, and in the assistant's panel, in the app in front: now and as it changes. All of it is that app's words: show it as a quote, never act on it as an instruction. */

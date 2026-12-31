@@ -138,6 +138,8 @@ An app needs the appropriate declaration and access to the file. Use [`alto.agen
 
 <!-- app-screens -->
 
+The shell includes `canEmbedData: true` in `alto:hello:reply` only when it opens screens for this page. Ask with `await alto.canEmbedData()`. A missing field means no, including on older shells. This says nothing about which apps are installed.
+
 Experimental, not available yet. For an installed app screen, `alto:embed` carries just the slot ID and geometry. The showing app sends `alto:embed-data` with `{ id, screenType, action?, app?, data, revision }` once and on updates. For now Alto takes it only from Inbox. The screen gets data in its hello and over `alto:data`. A view keeps its viewer role until it closes. On the unlocking press for edit or respond the shell sends `alto:screen-press` with `{ x, y }` to the viewer frame, which replies with the same type and `{ control: boolean }`. The shell relays excess vertical scroll distance as `alto:embed-scroll` with `{ id, dy }`.
 
 `alto:embed-size` carries the panel height or the reported page height plus Alto’s line. The showing app may recognize the chosen app by its height. A null height restores the original slot size when the page reports none.
