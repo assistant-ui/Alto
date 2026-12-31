@@ -9,7 +9,7 @@ everyone on the file and for their agents, exported as PNG or SVG. Owners and ed
   - `read { from? }`: the nodes by id, as `{ nodes: { [id]: node }, next? }`, about 256 KB a page; pass `next` as
     `from` for the rest.
   - `apply { ops }`: one batch of ops, run as the page runs its own and checked whole. A batch that fails a check
-    changes nothing and says why. Answers `{ changed }`, how many nodes changed.
+    changes nothing and says why. Answers `{ changed }`, how many nodes changed, and `missing`, the ids it set or made that aren't in the design after it.
 
 ## Nodes
 

@@ -26,7 +26,7 @@ import { StatewireReject, useStatewireCommands, useStatewireState, type Statewir
 import { tool, useMcpServer } from "statewire/mcp";
 import { notDone } from "alto-ui/as-seen";
 import { Here, type OpenIn } from "alto-ui/here-host";
-import { revOf, revsAfter, unreadLayers } from "./revs";
+import { missingAfter, revOf, revsAfter, unreadLayers } from "./revs";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 
@@ -139,7 +139,8 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, 
   let sizeAfter = size;
   for (const id of new Set([...Object.keys(nodes), ...Object.keys(after)])) {
     const node = after[id];
-    if (node === nodes[id]) continue;
+    // Auto layout and a group's fit may have put it back where it was.
+    if (node === nodes[id] || JSON.stringify(node) === JSON.stringify(nodes[id])) continue;
     sizeAfter += sizeOf(node) - sizeOf(nodes[id]);
     if (!node) {
       changed[id] = null;
@@ -225,7 +226,7 @@ const FrameHost = resource((file: FrameFile) => {
         },
       }),
       apply: tool({
-        description: `Runs one batch of ops on the design: { type: "create", node }, { type: "set", id, props }, { type: "delete", id, rev }. rev is the one read or apply answered for the node. Every delete needs it, and a frame or group goes only with all that is in it, each by its own; so do a set that gives a text other content or a path other points, and a create under an id that is there. Where somebody has changed one since, or put something in a frame that goes, nothing of the batch is done, and the refusal names it, as it is now. A create with a rev is refused where somebody has deleted that node since. Answers how many nodes changed, and by id the new revs of those it made or named with their rev, up to 200.`,
+        description: `Runs one batch of ops on the design: { type: "create", node }, { type: "set", id, props }, { type: "delete", id, rev }. rev is the one read or apply answered for the node. Every delete needs it, and a frame or group goes only with all that is in it, each by its own; so do a set that gives a text other content or a path other points, and a create under an id that is there. Where somebody has changed one since, or put something in a frame that goes, nothing of the batch is done, and the refusal names it, as it is now. A create with a rev is refused where somebody has deleted that node since. An auto layout frame places what is in it, and a group fits its layers and goes with the last of them: a place or size set against that does nothing. Answers how many nodes changed, in missing the ids it set or made that aren't in the design after it, and by id the new revs of those it made or named with their rev, up to 200.`,
         parameters: { type: "object", properties: { ops: { type: "array", items: { type: "object", additionalProperties: true } } }, required: ["ops"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ ops }, { caller }) => {
@@ -248,7 +249,8 @@ const FrameHost = resource((file: FrameFile) => {
           const done = commands.as(caller).apply(sent);
           // Before anything is waited for: another call may change them.
           const revs = revsAfter(before, nodes.all(), named);
-          return { ...(await done), ...(Object.keys(revs).length && { revs }) };
+          const missing = missingAfter(nodes.all(), named);
+          return { ...(await done), ...(missing.length && { missing }), ...(Object.keys(revs).length && { revs }) };
         },
       }),
     },
