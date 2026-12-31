@@ -8,6 +8,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- Experimental. `alto.canEmbedData()` resolves to `true` if the shell opens screens for this page and `false` otherwise,
+  including on older shells.
 - `alto.embed`, `alto.embedFile` and `alto.embedData` now follow their slots when content above them grows or shrinks.
 - With `statewire` 0.38.12, a command over 8 MB is refused on its own ("Too large to save (over 8 MB).") and the
   commands after it are saved. Commands that waited while the connection was silent are saved even when together
@@ -19,6 +21,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   lost it, and Back to it reached the app as a `popstate` with `null`: a Next.js app changed its address and went on
   showing the page it came from, and so did an app of several HTML pages. This holds for every app, whatever version it
   is built with, and needs no new build.
+- An app that takes two history steps shortly after each other (a redirect, a new document that gets its own address)
+  stays at the second one. Before, Alto could send it back to the first, with a `popstate` that nobody caused, lose that
+  step's scroll, and undo the next link to another page. Such a link could also be undone after quick Backs, and after a
+  tapped notice had opened a page of the app that was showing. An app that starts while the person goes on to another no
+  longer gets that one's address. This holds for every app, whatever version it is built with, and needs no new build.
 
 ## 0.0.19
 

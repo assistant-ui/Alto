@@ -136,25 +136,49 @@ export const TALL_IMAGE = 8000;
 const dateFormat = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 
 const letters = new Intl.Segmenter();
+const words = new Intl.Segmenter(undefined, { granularity: "word" });
+/** Written without spaces between words. A Korean word stays whole, also with Chinese letters in it. */
+const UNSPACED = /^(?!.*\p{Script=Hangul}).*[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+/** What no line starts with (。 ） ー っ), and what none ends with (（ ¥ # @ ＃ ＠). */
+const NEVER_FIRST = /^(?![#@＃＠])[\p{Pe}\p{Pf}\p{Po}\p{Lm}っゃゅょッャュョ]/u;
+const NEVER_LAST = /[\p{Ps}\p{Pi}\p{Sc}#@＃＠]$/u;
+
+/** `word`, one between spaces, in the parts a line can end after: each of its words where no spaces are written. */
+function parts(word: string): string[] {
+  if (!UNSPACED.test(word)) return [word];
+  const out: string[] = [];
+  const open = new Set<string>();
+  let joinNext = false;
+  for (const { segment, index } of words.segment(word)) {
+    // Straight quotes open at the start, close at the end, and pair by kind inside.
+    const opening = /^["'＂＇]$/u.test(segment) && index + segment.length < word.length && !open.delete(segment);
+    if (opening) open.add(segment);
+    const last = out.at(-1);
+    if (last && (joinNext || (!opening && NEVER_FIRST.test(segment)))) out[out.length - 1] = last + segment;
+    else out.push(segment);
+    joinNext = opening || NEVER_LAST.test(segment);
+  }
+  return out;
+}
 
 /** Splits text into lines no wider than `width`, breaking inside a word only when the word alone is too wide. */
 function wrap(text: string, width: number, size: number, weight: FontWeight, measure: Measure): string[] {
   const lines: string[] = [];
   let line = "";
-  for (const word of text.split(/\s+/).filter(Boolean)) {
-    const next = line ? `${line} ${word}` : word;
+  for (const [part, gap] of text.split(/\s+/).filter(Boolean).flatMap((word) => parts(word).map((part, i) => [part, i ? "" : " "] as const))) {
+    const next = line ? line + gap + part : part;
     if (measure(next, size, weight) <= width) {
       line = next;
       continue;
     }
     if (line) lines.push(line);
     line = "";
-    if (measure(word, size, weight) <= width) {
-      line = word;
+    if (measure(part, size, weight) <= width) {
+      line = part;
       continue;
     }
-    // A word wider than the line (a URL, or Thai, which has no spaces) is broken wherever it has to be, never inside a letter.
-    for (const { segment: char } of letters.segment(word)) {
+    // A word wider than the line (a URL) is broken wherever it has to be, never inside a letter.
+    for (const { segment: char } of letters.segment(part)) {
       if (line && measure(line + char, size, weight) > width) {
         lines.push(line);
         line = "";

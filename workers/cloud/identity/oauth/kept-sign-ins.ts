@@ -321,6 +321,8 @@ export function keptSignIns(host: SignInHost) {
       drop(`error:${keyOf(def)}`);
       return { ok: true };
     },
+    /** Whether a sign-in at this token URL was kept, with any client. It may have run out since: state() tells. */
+    keptAt: (token: string) => host.rows.names(`tokens:${token}\n`).length > 0,
     /** Forgets the sign-in, and ends it at its provider when the definition names where. */
     async signOut(raw: unknown): Promise<void> {
       const def = checked(raw);

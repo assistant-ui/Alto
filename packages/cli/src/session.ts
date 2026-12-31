@@ -108,7 +108,7 @@ export function citeQuote(m: Pick<SessionMessage, "id" | "text" | "at">, s: Pick
   // An agent works from the description too: what he pasted stays marked (the page takes the marks out).
   const words = clipPasted(m.text, CITE_MAX);
   const quoted = words.replace(/\r\n?/g, "\n").split("\n").map((l) => `> ${l}`.trimEnd()).join("\n");
-  const at = `/board?thread=SESSION&session=${encodeURIComponent(s.id)}&message=${encodeURIComponent(m.id)}`;
+  const at = `/inbox?thread=SESSION&session=${encodeURIComponent(s.id)}&message=${encodeURIComponent(m.id)}`;
   return `${quoted}\n\nFrom [your message](${at}) in the session ${sessionName(s)}, ${when(m.at)}.`;
 }
 

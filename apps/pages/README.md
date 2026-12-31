@@ -171,6 +171,7 @@ block's words are inline Markdown (`shared/doc.ts` says how).
 - **Comments** are beside the page, not in it (`src/comments.tsx`): about some
   words, which stay marked, or a whole block, in threads with replies and
   reactions. A comment's words may run over a line break and over several blocks.
+  Comments follow their words when you split or join paragraphs, including through Undo and Redo.
 - **Sandbox.** A sandbox block is a small web app in files. It is code the app
   doesn't trust, so it is drawn in a sandboxed frame inside `frame.html`
   (which says why there are two), with no script until the person presses Run.

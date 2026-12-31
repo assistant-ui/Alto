@@ -297,12 +297,15 @@ export const CURRENCIES = "$₩€£¥";
 /** How a number is spelled, typed or shown: its sign, currency, digits, power of ten and %. */
 export const NUMBER = new RegExp(String.raw`^([+-]?)([${CURRENCIES}]?)(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?(%?)$`);
 
-/** The currency sign a number is typed with, or "". */
-export const currencyOf = (input: string) => NUMBER.exec(input.trim())?.[2] ?? "";
+/** Trim spaces and turn wide digits, signs and brackets from Japanese or Chinese keyboards plain (１２％ as 12% and ￥（800） as ¥(800)). */
+export const narrow = (input: string) => input.trim().replace(/[０-９．，％＋－＄￡￥￦（）]/g, (wide) => wide.normalize("NFKC"));
 
-/** A number as people type it: 12, -1.5, 1,234.5, 1e3, 12%, $5, €5. Undefined for text that isn't one. */
+/** The currency sign a number is typed with, or "". */
+export const currencyOf = (input: string) => NUMBER.exec(narrow(input))?.[2] ?? "";
+
+/** A number as people type it: 12, -1.5, 1,234.5, 1e3, 12%, $5, €5, １２. Undefined for text that isn't one. */
 export function parseNumber(text: string): number | undefined {
-  const m = NUMBER.exec(text.trim());
+  const m = NUMBER.exec(narrow(text));
   if (!m) return undefined;
   const mantissa = m[3]!.replaceAll(",", "");
   const n = m[5] ? percentage(mantissa, m[4]) : Number(mantissa + (m[4] ?? ""));
@@ -367,12 +370,12 @@ export function textOf(v: Exclude<Value, SheetError>): string {
   return v === null ? "" : typeof v === "number" ? general(v) : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : v;
 }
 
-/** The full text before fitting it to the column. An unformatted number keeps its spelling as typed. `sign`: what the Currency format shows (currencies), dollars when left out. */
+/** The full text before fitting it to the column. An unformatted number keeps its spelling as typed, in plain digits. `sign`: what the Currency format shows (currencies), dollars when left out. */
 export function display(cell: Cell | undefined, value: Value, sign?: string): string {
   if (value instanceof SheetError) return value.code;
   if (typeof value === "number") {
     if (cell?.format) return formatNumber(value, cell.format, currencyOf(cell.input) || sign);
-    return cell && !isFormula(cell.input) ? cell.input.trim() : general(value);
+    return cell && !isFormula(cell.input) ? narrow(cell.input) : general(value);
   }
   return textOf(value);
 }

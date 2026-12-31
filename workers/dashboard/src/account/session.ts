@@ -190,7 +190,10 @@ export function loadAccount(force = false): Promise<Account> {
   const run: Promise<Account> = readAccount().then((read) => {
     // A forced read (e.g. another tab signed out) supersedes even a response already in flight.
     if (loading !== run) return loading!;
+    const closed = others;
     if (read.status === "signed-in") others = !!firstHere && read.user.id !== firstHere && !!stays?.();
+    // Its own person is back: said to its apps again, which were told nothing meanwhile.
+    if (closed && !others) said = undefined;
     const next: Account = others && read.status === "signed-in" ? { status: "unavailable", unreachable: true } : read;
     reading = false;
     readAt = Date.now();

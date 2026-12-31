@@ -90,6 +90,16 @@ const NO_HOST = new Set(["signed-out", "no-cloud", "unreachable", "cloud-unavail
  */
 const onceFor = (g: LiveFile): Promise<string> => bytesHash(new TextEncoder().encode(`${deviceId()}\n${g.id}\n${g.createdAt}`));
 
+/** The cloud wouldn't take a file of this device: said over its page (StaysHere), once a file until Alto is loaded again. */
+export const STAYS_HERE = "alto:stays-here";
+const told = new Set<string>();
+/** Nothing where nobody decided it (no connection, a deploy): it is tried again the next time the file opens. */
+function tellStaysHere(file: string, e: unknown): void {
+  if (!(e instanceof CloudError) || !e.answered || e.lost || told.has(file)) return;
+  told.add(file);
+  window.dispatchEvent(new CustomEvent(STAYS_HERE, { detail: { file, words: e.message } }));
+}
+
 /**
  * A file on this device of an app with LiveWorkers moves to a host when it opens (at the app's hello): the
  * host new files go to (the person's default host; the app has no say). A LiveWorker of the app's first class is made
@@ -114,6 +124,7 @@ export async function moveToHost(app: InstalledApp, id: string): Promise<string 
       actor = (await madeUnder(make, await onceFor(g))).id;
     } catch (e) {
       if (e instanceof CloudError && NO_HOST.has(e.code)) return undefined;
+      tellStaysHere(id, e);
       throw e;
     }
     return (await moveLiveFileTo(id, actor))?.actor;

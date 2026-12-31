@@ -64,7 +64,7 @@ function styleSlot(box: HTMLElement) {
 }
 .alto-screen, .alto-screen * { box-sizing: border-box }
 .alto-screen button { margin: 0; cursor: pointer; font: inherit; color: inherit; border: 0; border-radius: 9999px; background: transparent; padding: 0 }
-.alto-screen .as-quiet { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border: 1px solid transparent; color: var(--muted, light-dark(#686868, #8f8f8f)) }
+.alto-screen .as-quiet { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border: 1px solid transparent; color: var(--sub) }
 @media (hover: hover) {
   .alto-screen .as-quiet:hover { background: var(--hover, var(--kit-hover, #0000000d)); color: var(--fg, var(--ink)) }
 }

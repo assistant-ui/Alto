@@ -19,11 +19,11 @@ import { alto, CloudError, LiveWorker, type LiveFile } from "@alto-os/sdk";
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../text/error-text";
 import type { Connection, Toast } from "../kit/toasts";
-import { allKey, device, leaveIn, leftOf, PARTS, tab, TELL_MS, unsentKeys, useQueue, type Sent } from "./begun-queue";
+import { allKey, device, leaveIn, leftOf, PARTS, tab, TELL_MS, unsentKeys, useQueue, type LeftSent, type Sent } from "./begun-queue";
 import { BEGUN_CHANNEL } from "./kept-names";
 import { onPageBack } from "./on-page-away";
 
-export { leftOf, PARTS, useQueue, type Sent };
+export { leftOf, PARTS, useQueue, type LeftSent, type Sent };
 
 /** Whether Alto says that this file isn't made yet and starts in the page. */
 export const startsHere = (file: LiveFile | undefined): file is LiveFile => !!file && !file.actor && !!file.unmade;
@@ -199,7 +199,7 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
   commands: C;
   invoke: (protocol: string, method: string, params: unknown[]) => Promise<unknown>;
   canEdit: boolean;
-  restore: readonly Sent[];
+  restore: readonly LeftSent[];
   whole: () => Sent[];
   getState: () => S | undefined;
 }): { send: C; connection: Connection; note?: Toast; onCloseNote: (id: number) => void } {
@@ -215,7 +215,7 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
   useEffect(() => queue?.wire((method, params) => invoke("default", method, params), canEdit && (connected || (!arrived && connection.status !== "stopped")), getState, () => void worker.info().catch(() => {})));
   useEffect(() => {
     if (!queue || !restore.length) return;
-    for (const { method, params } of restore) void queue.send(method, params).catch(() => {});
+    for (const left of restore) void queue.takeOver(left).catch(() => {});
     // Once, as the page starts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -254,7 +254,8 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
       if (queue.over) return;
       queue.leaves = () => queue.keep();
       queue.leaves();
-      if (now.current.lost && queue.whole) leaveIn(tab, allKey(queue.file), now.current.whole());
+      if (!queue.whole) leaveIn(tab, allKey(queue.file), []);
+      else if (now.current.lost) leaveIn(tab, allKey(queue.file), now.current.whole(), undefined, queue.began);
     };
     const hidden = () => (document.visibilityState === "hidden" ? leave() : back());
     // In sight again, or back as it was from the browser's own memory of it.
@@ -278,6 +279,8 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
       back();
       queue.over = true;
     });
+    const said = (e: MessageEvent<{ type?: unknown } | null>) => void (e.source === window.parent && e.data?.type === "alto:signing-out" && queue.signingOut());
+    addEventListener("message", said);
     // Opened out of sight.
     if (document.visibilityState === "hidden") leave();
     // Alto starts the page anew for an update only once all is there.
@@ -287,6 +290,7 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
       removeEventListener("pageshow", back);
       document.removeEventListener("visibilitychange", hidden);
       told?.close();
+      removeEventListener("message", said);
       stop();
     };
   }, [queue]);

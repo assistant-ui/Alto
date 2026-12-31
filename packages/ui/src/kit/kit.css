@@ -318,6 +318,9 @@ canvas {
   cursor: default;
   user-select: none;
   -webkit-user-select: none;
+  max-height: var(--available-height);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   transform-origin: var(--transform-origin);
   transition:
     opacity 150ms ease-out,
@@ -335,8 +338,6 @@ canvas {
   flex-direction: column;
   width: 200px;
   max-height: min(480px, var(--available-height));
-  overflow-y: auto;
-  overscroll-behavior: contain;
   padding: 6px;
   border-radius: var(--kit-menu-radius);
   background: var(--glass);

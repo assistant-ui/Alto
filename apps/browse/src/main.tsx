@@ -194,7 +194,7 @@ function App() {
         nav.setMarked(entries.map((one) => one.id));
       } else if (several.length && (e.key === "Delete" || (mod && e.key === "Backspace"))) {
         e.preventDefault();
-        b.removeAll(several);
+        if (!e.repeat) b.removeAll(several);
       } else if (e.key === "Escape") {
         if (query) nav.setQuery("");
         else nav.setSelected("");

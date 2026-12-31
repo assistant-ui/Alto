@@ -2,6 +2,7 @@
 // reads the long ones (markdown-worker.ts).
 import { Marked } from "marked";
 import { htmlTooMuch, plainTags } from "alto-ui/markdown-limits";
+import { cjkBold } from "../../shared/cjk-bold";
 import { factsAsCode } from "../../shared/front-matter";
 import { headingIds } from "../../shared/heading-id";
 
@@ -22,7 +23,7 @@ export function htmlOf(source: string): string {
     if (tooLong) throw new TooMuch();
     return false as const;
   };
-  const md = new Marked({
+  const md = new Marked(cjkBold, {
     gfm: true,
     renderer: {
       html: ({ text }) => plainTags(text),

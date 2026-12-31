@@ -323,6 +323,7 @@ export abstract class Assistant {
           else if (delta.trim()) this.#change(id, { parts: [...parts(), { text: delta.trimStart() }] });
         },
       });
+      if (!cut && !parts().some((p) => ("text" in p ? p.text.trim() : !p.failed))) throw new Error("The model ended without an answer.");
       end = { state: cut ? "cut" : "done" };
     } catch (e) {
       end = signal.aborted ? { state: "stopped" } : { state: "failed", error: problemOf(e) };

@@ -27,7 +27,8 @@ export interface GuestAccount {
   /** The ms of computing it paid for today, and what Cloudflare says it was (app-runner.ts platformGuestSeen). */
   cpu?: number;
   real?: number;
-  /** The ms it computed over what it paid for, as last said. */
+  /** The ms it computed over what it paid for, paid once Cloudflare said so, and how many when that was last said. */
+  over?: number;
   dear?: number;
   /** It was full once, and that was noted. */
   full?: boolean;
@@ -88,7 +89,7 @@ export const guestMessagesMs = (a: GuestAccount, messages: number): number => me
 
 /** By how much Cloudflare may count more than was paid before we hear of it: its word may come before the facet's, and small times come by the half second (Tail). */
 export const GUEST_CPU_SLACK_MS = 5_000;
-/** The same for a draft that lost its app midway today: what it paid for that is a guess, not in the ms it paid for. */
+/** The same for a draft that lost its app midway today: what it paid for that is a guess, not in the ms it paid for, and isn't paid twice. */
 export const GUEST_LOST_SLACK_MS = 60_000;
 
 /** Total rows allowed since the facet started, and how many must remain to begin a command. */

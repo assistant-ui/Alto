@@ -106,11 +106,11 @@ export function Invited({ account, onAccept }: { account: string; onAccept: () =
         {asks.map((a) => {
           const title = a.title ?? "A file";
           return (
-            <li key={a.id} className="file-row flex items-center gap-x-3 gap-y-1 py-1 rounded-sm hover:bg-subtle flex-wrap [-webkit-touch-callout:none] select-none" data-hand-over={a.file}>
-              <span className="file-row-open cursor-default focus-visible:[box-shadow:0_0_0_2px_var(--muted)]">
-                <span className="file-row-text min-w-0 grid">
-                  <span className="file-row-title overflow-hidden text-ellipsis whitespace-nowrap text-ui font-normal">{a.title ? <Name>{title}</Name> : title}</span>
-                  <span className="file-row-meta overflow-hidden text-ellipsis whitespace-nowrap text-caption text-muted-foreground">
+            <li key={a.id} className="flex items-center gap-x-3 gap-y-1 py-1 rounded-sm hover:bg-subtle flex-wrap [-webkit-touch-callout:none] select-none" data-hand-over={a.file}>
+              <span className="cursor-default focus-visible:[box-shadow:0_0_0_2px_var(--muted)]">
+                <span className="min-w-0 grid">
+                  <span className="overflow-hidden text-ellipsis whitespace-nowrap text-ui font-normal">{a.title ? <Name>{title}</Name> : title}</span>
+                  <span className="overflow-hidden text-ellipsis whitespace-nowrap text-caption text-muted-foreground">
                     {a.left
                       ? `Yours now: its owner ${a.left === "passed" ? "passed it on" : "closed their account"}`
                       : a.due !== undefined
@@ -132,11 +132,11 @@ export function Invited({ account, onAccept }: { account: string; onAccept: () =
           const title = i.title ?? "A file";
           return (
             // A row's error wraps under it.
-            <li key={key} className="file-row flex items-center gap-x-3 gap-y-1 py-1 rounded-sm hover:bg-subtle flex-wrap [-webkit-touch-callout:none] select-none" data-invite={key}>
-              <span className="file-row-open cursor-default focus-visible:[box-shadow:0_0_0_2px_var(--muted)] [&_.icon-tile]:rounded-[24%] [&_.icon-tile.monogram]:text-body">
-                <span className="file-row-text min-w-0 grid">
-                  <span className="file-row-title overflow-hidden text-ellipsis whitespace-nowrap text-ui font-normal">{i.title ? <Name>{title}</Name> : title}</span>
-                  <span className="file-row-meta overflow-hidden text-ellipsis whitespace-nowrap text-caption text-muted-foreground">
+            <li key={key} className="flex items-center gap-x-3 gap-y-1 py-1 rounded-sm hover:bg-subtle flex-wrap [-webkit-touch-callout:none] select-none" data-invite={key}>
+              <span className="cursor-default focus-visible:[box-shadow:0_0_0_2px_var(--muted)] [&_.icon-tile]:rounded-[24%] [&_.icon-tile.monogram]:text-body">
+                <span className="min-w-0 grid">
+                  <span className="overflow-hidden text-ellipsis whitespace-nowrap text-ui font-normal">{i.title ? <Name>{title}</Name> : title}</span>
+                  <span className="overflow-hidden text-ellipsis whitespace-nowrap text-caption text-muted-foreground">
                     {i.byHandle ? `@${i.byHandle}` : "Someone"} invited you as {AS[i.role]}
                   </span>
                 </span>

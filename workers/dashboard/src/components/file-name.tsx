@@ -16,7 +16,7 @@ export const Name = ({ children }: { children: ReactNode }) => (
 /**
  * A name in a sentence of Alto's that an app, a file or another person may have chosen. It can be what reads as Alto's own words, so it is an
  * element of its own, on a ground of its own, which ends where the page ends it whatever stands in it. The marks say so to who has it
- * read out, and none in the name closes them. `max`: characters, 40 without it. In a flex row (noticeLine) the whole sentence is one element.
+ * read out, and none in the name closes them. `max`: characters, 40 without it. In a flex row the whole sentence is one element.
  */
 export const QuotedName = ({ children, max }: { children: string; max?: number }) => <bdi className="px-1 py-px rounded-xs font-medium box-decoration-clone [background:color-mix(in_srgb,currentColor_10%,transparent)]">{quotedName(children, max)}</bdi>;
 

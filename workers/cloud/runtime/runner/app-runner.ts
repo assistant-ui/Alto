@@ -1538,8 +1538,10 @@ export class AppRunner extends DurableObject<Env> {
     return true;
   }
   /**
-   * Cloudflare's word of what the draft's app computed (Tail), some seconds or minutes after: `ms` more. Nobody pays by it:
-   * the prices are higher than what was measured. Were one too low all the same, we hear of it, and again each time it is five times as much.
+   * Cloudflare's word of what the draft's app computed (Tail), some seconds or minutes after: `ms` more. The prices are
+   * higher than what was measured, so mostly nothing comes of it. Where one was too low, the difference is paid now, once,
+   * so the limit holds for what nobody measured, too; we hear of it, and again each time it is five times as much. A draft
+   * at rest (#guestDue) asks for nothing: what comes then counts as it is open again that day.
    * `full`: it logged that the draft is full, which is worth one note, not an error for each try.
    */
   platformGuestSeen(ms: unknown, full: unknown): void {
@@ -1551,11 +1553,14 @@ export class AppRunner extends DurableObject<Env> {
     }
     if (typeof ms === "number" && ms > 0) a.real = (a.real ?? 0) + ms;
     const short = (a.real ?? 0) - (a.cpu ?? 0);
-    if (short > Math.max(a.lost || a.more ? GUEST_LOST_SLACK_MS : GUEST_CPU_SLACK_MS, 5 * (a.dear ?? 0))) {
-      a.dear = short;
-      log("guest-price-error", { message: "A draft of somebody without an account computed more than it paid for: a price of GUEST_COST is too low, and so may the day's limit be", app: this.#meta()?.app, ms: Math.round(a.real ?? 0), paid: Math.round(a.cpu ?? 0) });
+    if (!a.facet || short <= (a.lost || a.more ? GUEST_LOST_SLACK_MS : GUEST_CPU_SLACK_MS)) return this.#kv.put("guest-account", a);
+    a.over = (a.over ?? 0) + short;
+    if (a.over > 5 * (a.dear ?? 0)) {
+      a.dear = a.over;
+      log("guest-price-error", { message: "A draft of somebody without an account computed more than it paid for: a price of GUEST_COST is too low. The rest is paid now", app: this.#meta()?.app, ms: Math.round(a.real ?? 0), paid: Math.round(a.cpu ?? 0) });
     }
-    this.#kv.put("guest-account", a);
+    this.#guestSpend(short * GUEST_COST.cpu, short);
+    this.#guestOver();
   }
   /** Counts what requests wrote, which no message tells of: after each, since a facet that ends takes its count with it. How many rows the facet changed. */
   async #guestCounted(ms?: number): Promise<number> {
@@ -3046,6 +3051,15 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
+   * Whether the facet whose word brought us here still runs, for a call back into it a moment later. Not only when it is
+   * attached: Cloudflare may have made this object anew under a facet that runs on, and the call attaches it. One this
+   * object ended itself may have had a word on its way, and isn't started for that.
+   */
+  #spoke(): boolean {
+    return this.#attached || !this.#ended;
+  }
+
+  /**
    * The facet's word that its sockets had many messages since the last (facet/platform.ts BUSY_MESSAGES). Cloudflare books
    * what an app puts off to a later turn, as Statewire does each change and cursor it sends on, on the last call that came
    * into the facet, and counts its computing limit (LIMITS.cpuMs) with it. The messages of a socket the app accepted
@@ -3060,7 +3074,7 @@ export class AppRunner extends DurableObject<Env> {
     if (this.#anewTimer !== undefined || this.#anewWaits) return;
     this.#anewTimer = setTimeout(() => {
       this.#anewTimer = undefined;
-      if (!this.#attached || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
+      if (!this.#spoke() || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
       this.#anewWaits = true;
       const done = () => void (this.#anewWaits = false);
       this.#withFacetNow((facet) => facet.__altoWrites()).then(done, done);
@@ -3086,7 +3100,7 @@ export class AppRunner extends DurableObject<Env> {
     this.#limitsTimer = setTimeout(() => {
       this.#limitsTimer = undefined;
       // Ended meanwhile: its next attach says them.
-      if (!this.#attached) return;
+      if (!this.#spoke()) return;
       const [limits, full, most] = [this.#limits(), this.#kv.get<string>("stored-full"), this.#kv.get<number>("guest-most")];
       this.#withFacet(async (facet) => {
         await facet.__altoFull(full);

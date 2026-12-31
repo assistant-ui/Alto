@@ -124,6 +124,8 @@ export function Pane() {
     const mod = e.metaKey || e.ctrlKey;
     const entry = b.picked;
     const done = () => (e.preventDefault(), e.stopPropagation());
+    // Held down, a key acts once: by its next repeat the keyboard is on another thing.
+    if (e.repeat && (["Enter", "F2", "Delete"].includes(e.key) || (mod && ["ArrowDown", "Backspace"].includes(e.key)))) return done();
     if (e.key === "Enter" || (mod && e.key === "ArrowDown")) return entry && (done(), b.open(entry), "folder" in entry && b.focusSoon());
     if (e.key === "F2") return entry && b.canRename(entry) && (done(), b.rename(entry));
     if (e.key === "Delete" || (mod && e.key === "Backspace")) return entry && (done(), b.remove(entry));

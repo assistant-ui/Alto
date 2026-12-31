@@ -49,7 +49,7 @@ export const WRITE_RETRY_MS = 120_000;
 let writesUntil = Infinity;
 export const retryWritesUntil = (at: number) => void (writesUntil = at);
 /** Answers that mean the board (or the host in front of it) is restarting: the write's outcome is unknown. */
-const RESTARTING = new Set([502, 503, 504]);
+export const RESTARTING = new Set([502, 503, 504]);
 
 /** A fetch that never reached a server (no such host, nothing listening, no route, a port fetch refuses): what it carried was not done. */
 const UNSENT = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
@@ -163,8 +163,8 @@ export type ToolCaller = {
   /**
    * A tool called at once, without listing the server's tools first (a hook's process lists none: one call, not
    * three): its result, its refusal thrown, "unserved" where the server is known not to serve it (no such method or
-   * tool, a 404: the tool never ran), or "unanswered" where its outcome is unknown (no answer, a 5xx, a 429: it may have
-   * run). The hooks' board calls (`hook`), the agent's own (agent.*: toolOf) and the agent inbox go this way. A write
+   * tool, a 404: the tool never ran), or "unanswered" when the tool may have run (no answer or an inconclusive status,
+   * exit.ts). The hooks' board calls (`hook`), the agent's own (agent.*: toolOf) and the agent inbox go this way. A write
    * goes the REST way only when it is "unserved", never when "unanswered": it is sent to the tool again, with the same
    * `once` key, so a write whose answer was lost runs once (BoardClient.hook).
    */

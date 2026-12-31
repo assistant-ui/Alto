@@ -1198,7 +1198,7 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
         ) : (
           b.kind === "table" && (
             <div key={b.id} className="drawn-table" data-for={b.id} data-kind="table">
-              <DocTable text={b.text} canEdit={canEdit} focus={b.id === made} onWrite={(text) => !!editor?.write(b.id, text)} onUndo={(again) => !!editor?.undo(again, b.id)} onProblem={(text) => say(text, true)} />
+              <DocTable text={b.text} canEdit={canEdit} focus={b.id === made} onWrite={(text) => !!editor?.write(b.id, text)} onUndo={(again) => !!editor?.undo(again, b.id)} onLeave={(up) => editor?.leave(b.id, up)} onProblem={(text) => say(text, true)} />
             </div>
           )
         ),

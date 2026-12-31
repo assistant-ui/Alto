@@ -49,7 +49,7 @@ export const GUEST = {
  * An app's computing has a price for each message and request (`messageMs` and the rest), and what a clock sees is added:
  * a socket's events where they run (platform.ts #ran), and a request from its call to its answer
  * (app-runner.ts #guestTimed), where waiting counts as computing. Afterwards Cloudflare says what it was (Tail), and if that is
- * more, we hear of it. One that ended with nothing said costs what it held, or all the time
+ * more, the rest is paid then, and we hear of it. One that ended with nothing said costs what it held, or all the time
  * since it last said anything, if that is more (account.ts guestUnsaidCpu).
  *
  * A draft spends only what it was given: GuestCount gives, and counts it at once; a draft (app-runner.ts #guestSpend) holds
@@ -58,7 +58,8 @@ export const GUEST = {
  * or until others give enough back, for `read` more in all, and can be claimed always. A draft that had `draft` itself, or whose network had its share, stops the same
  * way, alone. So a day costs at worst `day`, and for each of GUEST.live drafts a `start` and a `read`: 6 + 1,000 x 0.003 = $9. Were our own app to fail
  * as it starts, the last such start before a draft closes isn't counted either (account.ts GUEST_READ_MOST): $1 more.
- * These are the amounts for the first days.
+ * And what a draft computed over its price is paid only once it is 5 s, or 60 s for one that lost its app midway (account.ts
+ * GUEST_LOST_SLACK_MS): $1 more for 1,000 drafts. These are the amounts for the first days.
  */
 export const GUEST_COST = {
   day: 6_000_000,

@@ -1,5 +1,5 @@
 // Bold and italic next to Chinese, Japanese and Korean in marked, as alto-ui/markdown reads them (remark-cjk-friendly): in
-// **회의록(초안)**은 the marks close, though punctuation comes before them and a letter after.
+// **회의록(초안)**은 the marks close, though punctuation comes before them and a letter after. Only ~~ strikes.
 import { Marked, Tokenizer, type MarkedExtension } from "marked";
 
 /** The wide, fullwidth and halfwidth characters of East Asian text, its punctuation included. */
@@ -33,8 +33,8 @@ export const cjkBold: MarkedExtension = {
       // With the few characters before, as marks that touch these count.
       return Tokenizer.prototype.emStrong.call(this as Tokenizer, whole ?? src, whole ? masked.slice(Math.max(0, at - 8), at + whole.length) : masked, starts && (cjk.test(prev) || opens.test(src)) ? "" : prev);
     },
-    // A single ~ after a letter or a digit is a range's, as in 9~10시, and strikes nothing (alto-ui's ranges). False: as marked reads it.
-    del: (src, _, prev = "") => (src[1] !== "~" && /[\p{L}\p{N}]/u.test(prev) ? undefined : false),
+    // A single ~ is a range's (9~10시). Only ~~ strikes, as in alto-ui/markdown.
+    del: (src) => (src[1] === "~" ? false : undefined),
   },
 };
 

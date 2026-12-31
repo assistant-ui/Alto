@@ -86,6 +86,8 @@ function TextArea() {
       onFocus={(e) => e.currentTarget.select()}
       onBlur={() => commitTextEdit(editor, value)}
       onKeyDown={(e) => {
+        // The Enter that opened it, still held: all the words are selected, and it would take their place.
+        if (e.key === "Enter" && e.repeat && value === textEdit.from) e.preventDefault();
         // Once the key has moved the caret. Another key, such as Shift, leaves the canvas where the person moved it.
         if (/^(Arrow|Home|End|Page)/.test(e.key)) requestAnimationFrame(() => see.current());
         if (escapes(e) || (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !commitFirst(e))) e.currentTarget.blur();
