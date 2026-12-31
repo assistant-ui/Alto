@@ -27,6 +27,9 @@ const KIT_FILES = import.meta.glob(
     "./packages/sdk/dist/chunks/src.js",
     "./packages/sdk/dist/types/packages/sdk/src/*.d.ts",
     "!./packages/sdk/dist/types/packages/sdk/src/{vite,pack}.d.ts",
+    // Baseline imports these two helpers directly from the SDK source.
+    "./packages/sdk/src/statewire/{keep-unsent,statewire-socket}.ts",
+    "./apps/shared/{statewire-app,open-file}.ts",
     "./apps/baseline/**/*",
     "./apps/draw/**/*",
     "!**/node_modules/**",
@@ -45,10 +48,9 @@ const KIT_FILES = import.meta.glob(
 function kitFiles(): Record<string, string> {
   const moves: [RegExp, string][] = [
     [/^\.\/apps\/bakeoff\/runner\/kit\//, ""],
-    [/^\.\/apps\/baseline\//, "examples/baseline/"],
-    [/^\.\/apps\/draw\//, "examples/draw/"],
     [/^\.\/apps\/examples\/gallery\/docs\//, "docs/"],
     [/^\.\/apps\/examples\/gallery\/api\//, "docs/api/"],
+    [/^\.\/apps\//, "examples/"],
     [/^\.\//, ""],
   ];
   const rewrites: Record<string, (text: string) => string> = {

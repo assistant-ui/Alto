@@ -40,6 +40,7 @@ export async function show() {
   // Read from here on, it has every change heard so far.
   behind = false;
   const route = routeOf(location);
+  const saving = shown?.name === "blueprint" && !shown.front && shown.busy;
   let next: Shown;
   try {
     next = withKept(await load(route));
@@ -48,10 +49,14 @@ export async function show() {
   }
   if (n !== visit) return;
   opening = false;
-  // Reading a newer version keeps the rule in progress, including the text its author originally saw.
-  if (shown?.name === "blueprint" && shown.rule && route.name === "blueprint" && route.id === shown.page.id && route.focus === undefined) {
-    if (next.name === "problem") return setShown({ ...shown, failed: next.text });
-    if (next.name === "blueprint") next = { ...next, rule: shown.rule };
+  if (shown?.name === "blueprint" && !shown.front && route.name === "blueprint" && route.id === shown.page.id && route.focus === undefined) {
+    // Back before History opened. The save reads the page itself and keeps the words if it fails.
+    if (saving || shown.busy) return catchUp();
+    // Keep an unsent rule, including the text its author originally saw.
+    if (shown.rule) {
+      if (next.name === "problem") return setShown({ ...shown, failed: next.text });
+      if (next.name === "blueprint") next = { ...next, rule: shown.rule };
+    }
   }
   setShown(next);
 }

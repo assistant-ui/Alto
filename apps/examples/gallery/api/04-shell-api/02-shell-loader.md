@@ -111,7 +111,7 @@ Other `LoadOptions` are optional.
 | `onReady(app)`, `onPainted(app)` | App identified, then ready to show |
 | `onError(error)`, `onLocation(path)`, `onUnload()` | Load error, route change and a chance to close resources for the previous page |
 | `onMessage(type, data, event, post)` | App requests the loader doesn’t handle. Validate each request before acting. Use `post` for a reply. |
-| `openExternal(url)` | Return whether the link opened. By default the loader allows external HTTPS links without embedded credentials. |
+| `openExternal(url)` | Open the link immediately and return whether it opened. If you pass it to a parent, return a promise that resolves to `{ error, message }` on refusal or nothing on success. By default the loader allows external HTTPS links without embedded credentials. |
 
 Read `frame.origin` (initially empty) and `frame.app` (initially undefined). Use `navigate(path)` for app navigation, `reboot(path?)` for a reload, `setColorScheme(next)` to update the theme and `post(message, transfer?)` for app messages. Call `recheckAllow()` after withdrawing a feature. The frame can reload. Use `erase()` and `destroy()` as for [`embedApp`](01-shell-api.md#embedapp).
 

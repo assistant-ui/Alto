@@ -190,9 +190,9 @@ export function ItemRow({
   const seen = item.facts?.lastSeen ? Date.parse(item.facts.lastSeen) : NaN;
   const at = Number.isNaN(seen) ? item.at : seen;
   const ended = item.state === "snoozed" || item.state === "park" ? item.until : undefined;
-  const actions = ACTIONS.filter((a) => !a.cases || item.source !== "review");
+  const actions = ACTIONS.filter((a) => canEdit && (!a.cases || item.source !== "review"));
   // Not new and in no state a button here undoes (needs you, in progress, snoozed, invalid; a review item's fixed).
-  const elsewhere = item.state !== "new" && !actions.some((a) => a.state === item.state);
+  const elsewhere = canEdit && item.state !== "new" && !actions.some((a) => a.state === item.state);
   return (
     <article className="border-b py-2.5">
       <button type="button" aria-expanded={isOpen} onClick={() => onToggle(item.id)} className="flex w-full items-baseline gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
@@ -217,7 +217,8 @@ export function ItemRow({
         </Button>
       )}
       {isOpen && full?.history && <History steps={full.history} />}
-      {canEdit && (
+      {/* What failed is said to a viewer, too: the text didn't load, or their role went to viewer while they wrote why. */}
+      {(canEdit || error !== undefined) && (
         <div className="mt-1.5 ml-4 flex items-center gap-0.5">
           {actions.map((a) => (
             <Button key={a.state} variant="ghost" size="sm" aria-pressed={item.state === a.state} className="text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground" onClick={() => onChoose(item, a.state)}>

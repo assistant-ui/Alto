@@ -79,6 +79,7 @@ import { ago } from "alto-ui/ago";
 import { useAppName } from "alto-ui/app-name";
 import { listRow } from "alto-ui/in-time";
 import { AskAlto, PANEL as CHAT, useDocked } from "alto-ui/ask-alto";
+import { useSharedDraft } from "alto-ui/shared-draft";
 import { mayRestart, onRestart } from "alto-ui/restart";
 import { AskField, type Asked } from "alto-ui/ask-field";
 import { Flag } from "alto-ui/flag";
@@ -89,6 +90,7 @@ import { copyText } from "alto-ui/clipboard";
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { nameMatch } from "alto-ui/find";
+import { firstPress } from "alto-ui/first-press";
 import { shownInside } from "alto-ui/here";
 import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
 import { Bg } from "alto-ui/kit/bg";
@@ -514,7 +516,8 @@ const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
 /**
  * A page's tags, each a pill after Base's Badge, and for who can change them a field after them that adds one: Enter
  * or a comma adds what is typed (a comma however it comes, a paste of several too), and Backspace in the empty field
- * takes the last one off. A tag's own cross, which takes it off, shows under the pointer (styles.css).
+ * takes the last one off. A tag's own cross, which takes it off, shows under the pointer (styles.css); the second press
+ * of two may be on the next tag's, which has moved there.
  */
 function Tags({ tags, canEdit, onChange, onProblem }: { tags: string[]; canEdit: boolean; onChange: (tags: string[]) => void; onProblem: (text: string) => void }) {
   const [text, setText] = useState("");
@@ -532,7 +535,7 @@ function Tags({ tags, canEdit, onChange, onProblem }: { tags: string[]; canEdit:
         <span key={tag} className="tag">
           <span>{tag}</span>
           {canEdit && (
-            <button type="button" aria-label={`Remove ${tag}`} onClick={() => onChange(tags.filter((t) => t !== tag))}>
+            <button type="button" aria-label={`Remove ${tag}`} onClick={firstPress(() => onChange(tags.filter((t) => t !== tag)))}>
               <Icon name={Cancel01Icon} size={10} />
             </button>
           )}
@@ -1330,8 +1333,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const root = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLTextAreaElement>(null);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
-  /** The title as it is being typed. The file's shows once the field is left. */
-  const [draft, setDraft] = useState<string>();
+  /** The title was typed in, and its field isn't left yet. */
+  const [retitling, setRetitling] = useState(false);
   /** Which row of the "/" menu the keys are on. */
   const [row, setRow] = useState(0);
   /** What outside Pages there is to link to. `ask`: the person hasn't been asked for the names. */
@@ -1764,12 +1767,12 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     addEventListener("resize", redraw);
     return () => (removeEventListener("pointerup", up), removeEventListener("resize", redraw));
   }, []);
-  useNamed({ file, title: state.title, mine: owned && canEdit && !shownInside(), typing: draft !== undefined, app: name, named: state.named, keep: onNamed, say });
+  useNamed({ file, title: state.title, mine: owned && canEdit && !shownInside(), typing: retitling, app: name, named: state.named, keep: onNamed, say });
 
   // The title is as high as its words: the styles size it (field-sizing), and where a browser can't, it is measured
   // here, only when its words or the window's width change. Measuring it means making it short for a moment, which
   // moves everything under it: done on every draw, a page being scrolled shook.
-  const shown = draft ?? state.title;
+  const { value: shown, ...titled } = useSharedDraft(state.title, async (title, titleFrom) => (await send({ title, titleFrom })).ok, { line: true });
   const [width, setWidth] = useState(innerWidth);
   useEffect(() => {
     const resized = () => setWidth(innerWidth);
@@ -2209,17 +2212,21 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
             rows={1}
             maxLength={MAX.title}
             readOnly={!canEdit}
+            {...titled}
             value={shown}
             onChange={(e) => {
-              const text = oneLine(e.target.value);
-              setDraft(text);
-              send({ title: text });
+              setRetitling(true);
+              titled.onChange(e);
             }}
             onFocus={(e) => {
+              titled.onFocus(e);
               if (renaming.current) e.currentTarget.select();
               renaming.current = false;
             }}
-            onBlur={() => setDraft(undefined)}
+            onBlur={() => {
+              setRetitling(false);
+              titled.onBlur();
+            }}
             onKeyDown={(e) => {
               if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
               const end = e.currentTarget.selectionStart === shown.length && e.currentTarget.selectionEnd === shown.length;
@@ -2844,7 +2851,12 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
       return held && held.blob && (held.share !== undefined || held.problem);
     });
   // A comment being written is only on this page, and its field may be gone: Alto's own look lets go of such words after a while.
-  useEffect(() => onRestart(() => (sending.size || unsaved.size || busy.current || uploading() || commenting() ? false : true), () => sending.settled()), []);
+  // So are the title's last letters, until its field saves them (useSharedDraft).
+  const titling = () => {
+    const field = document.querySelector<HTMLTextAreaElement>("textarea.title");
+    return !!field && !!page.current && field.value.trim() !== page.current.title.trim();
+  };
+  useEffect(() => onRestart(() => (sending.size || titling() || unsaved.size || busy.current || uploading() || commenting() ? false : true), () => sending.settled()), []);
 
   // What was written to a thread or a comment that was deleted goes with it, and a new comment with its block.
   useEffect(() => {

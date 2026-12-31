@@ -7,6 +7,7 @@
 // and icons (scripts/apps/app-kit.ts), which the first of them says how to use.
 import KIT from "virtual:app-kit";
 import { aiCall, alto, CloudError } from "@alto-os/sdk";
+import { todayIs } from "alto-ui/by-day";
 import type { AssistantTool } from "../../../packages/sdk/src/experimental-assistant.ts";
 import { NOT_RUN, runToolLoop, type LoopMessage, type LoopTool } from "../../../packages/sdk/src/tool-loop.ts";
 import { SKILLS } from "../../../workers/dashboard/src/lib/dev-skills.ts";
@@ -317,7 +318,7 @@ export async function answer({ chat, turn, messages, model, work, front, file, s
   await runToolLoop({
     call: (options, signal) => aiCall(options, model, signal),
     options: { maxOutputTokens: 16_000 },
-    messages: [{ role: "system", content: [SYSTEM, about, file ? aboutFile(file) : front, file && movedFrom(lastFile(messages), file)].filter(Boolean).join("\n\n") }, ...toWire(messages, file)],
+    messages: [{ role: "system", content: [SYSTEM, todayIs(), about, file ? aboutFile(file) : front, file && movedFrom(lastFile(messages), file)].filter(Boolean).join("\n\n") }, ...toWire(messages, file)],
     tools: allTools(work, file, chat, turn, workedInFiles(messages), signal),
     signal,
     maxSteps: MAX_STEPS,

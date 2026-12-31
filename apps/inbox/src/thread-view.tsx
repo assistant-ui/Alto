@@ -45,7 +45,8 @@ export function ThreadList({ groups, archived, open, sessions, canEdit, onOpen, 
                 key={t.id}
                 selected={t.id === open}
                 note={t.session && <Dot state={sessions.get(t.session.id)?.state} />}
-                end={canEdit && <IconButton icon={ArchiveIcon} label="Archive" size={16} onClick={() => onArchive(t)} />}
+                // The row goes at once: a double-click's second press would land on the next one's.
+                end={canEdit && <IconButton icon={ArchiveIcon} label="Archive" size={16} onClick={(e) => e.detail < 2 && onArchive(t)} />}
                 onClick={() => (onOpen(t.id), closeSheet())}
               >
                 {t.title || "New thread"}
@@ -60,7 +61,7 @@ export function ThreadList({ groups, archived, open, sessions, canEdit, onOpen, 
             <SidebarItem
               key={t.id}
               selected={t.id === open}
-              end={canEdit && <IconButton icon={ArchiveArrowUpIcon} label="Unarchive" size={16} onClick={() => onUnarchive(t)} />}
+              end={canEdit && <IconButton icon={ArchiveArrowUpIcon} label="Unarchive" size={16} onClick={(e) => e.detail < 2 && onUnarchive(t)} />}
               onClick={() => (onOpen(t.id), closeSheet())}
             >
               {t.title || "New thread"}

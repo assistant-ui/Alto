@@ -152,17 +152,19 @@ function Mini({ first, whose, known }: { first?: Open; whose?: string; known?: P
     window.addEventListener(OPEN_HERE, other);
     return () => window.removeEventListener(OPEN_HERE, other);
   }, []);
-  useEffect(() => void (document.title = title && title !== app.name ? `${title} · ${app.name}` : app.name), [title]);
   // Their sign-in ended by itself: the file stays under what is said, as they may have written since, and goes on once they are back. Somebody
   // else's sign-out takes nothing from them.
   const ended = !!open && !!owner && owner === personOfPage() && !seeker && account.status !== "loading" && !signingOutFor(owner) && !leftByPress();
   const signedOut = account.status === "signed-out" || (account.status === "unavailable" && (!account.unreachable || noted !== undefined));
+  const shut = signedOut || (away && !seeker);
+  // The file's name is its person's: with nobody read as signed in, the browser's tab names none.
+  useEffect(() => void (document.title = shut ? "Alto" : title && title !== app.name ? `${title} · ${app.name}` : app.name), [title, shut]);
   return (
     <div className="mini">
       <main className="mini-page">
         <Mark />
         {/* One place for it, or it would start anew as they come back. */}
-        {open && (ended || !(signedOut || (away && !seeker))) && (
+        {open && (ended || !shut) && (
           <div style={{ display: "contents" }} inert={ended}>
             <Frame key={`${owner} ${open.id}`} open={open} account={account} owner={owner} known={!somebody && owner === whose ? known : undefined} onTitle={setTitle} onGone={() => (keepLast(app, owner, undefined), setView(undefined))} onOther={() => setView(undefined)} />
           </div>

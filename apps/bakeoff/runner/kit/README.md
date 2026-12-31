@@ -46,7 +46,8 @@ manifest, and packs it all into `dist/app.wbn`. `"mcp": true` makes each file an
   keeps its data in its own SQLite (`this.ctx.storage.sql`).
 - With Statewire: the LiveWorker serves a Statewire host with `statewireFile` from `@alto-os/sdk/statewire`, and
   the page connects with `useStatewire` from `statewire` over `cloudTransport` from `@alto-os/sdk/statewire`.
-  `examples/baseline/` is a whole app this way: `backend/src/index.ts` and `host.ts`, and `src/main.tsx`.
+  In `examples/baseline/`, `backend/src/index.ts` uses `examples/shared/statewire-app.ts` to serve the host in
+  `backend/src/host.ts`. The page is in `src/main.tsx`.
 - The page talks to Alto with `alto` from `@alto-os/sdk`; [App SDK](docs/api/03-app-sdk/01-app-sdk.md) is its guide.
 
 ## What else is here

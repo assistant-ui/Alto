@@ -29,23 +29,11 @@ export default function ClockWidget({ cities = CITIES }: { cities?: Record<strin
   // A server doesn't know what time it is for them.
   const [minute, setMinute] = useState<number>();
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // As each minute starts, and at once when the page is back. It looks every 5 seconds too, as the device may have slept
-    // or its clock been set: the same minute draws nothing. A hidden page waits.
-    const tick = () => {
-      clearTimeout(timer);
-      const now = Date.now();
-      setMinute(Math.floor(now / 60_000));
-      if (!document.hidden) timer = setTimeout(tick, Math.min(5000, 60_000 - (now % 60_000)));
-    };
+    // It looks every 5 seconds, as the device may have slept or its clock been set: the same minute draws nothing.
+    const tick = () => setMinute(Math.floor(Date.now() / 60_000));
     tick();
-    document.addEventListener("visibilitychange", tick);
-    window.addEventListener("pageshow", tick);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", tick);
-      window.removeEventListener("pageshow", tick);
-    };
+    const timer = setInterval(tick, 5_000);
+    return () => clearInterval(timer);
   }, []);
   const now = minute === undefined ? undefined : new Date(minute * 60_000);
   return (

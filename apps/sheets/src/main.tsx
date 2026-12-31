@@ -59,9 +59,11 @@ import {
   clearing,
   clearingRange,
   colName,
+  copiedAfter,
   DEFAULT_WIDTH,
   display,
   calculator,
+  inputAfter,
   MAX_COLS,
   MAX_ROWS,
   MAX_WIDTH,
@@ -69,6 +71,7 @@ import {
   MIN_WIDTH,
   movesSince,
   movingRows,
+  NUMBER,
   parseAddr,
   picksRows,
   parseRange,
@@ -82,6 +85,7 @@ import {
   sortArea,
   sorting,
   span,
+  typingAfter,
   used,
   writing,
   type Cell,
@@ -92,6 +96,7 @@ import {
   type Moves,
   type Plan,
   type Range,
+  type RowMove,
   type Snapshot,
   type Values,
 } from "../shared/sheet";
@@ -153,10 +158,10 @@ type Editing = {
   from: "cell" | "bar";
   /** What the cell showed was typed over, if only with the same: that counts in a cell whose number is being tried (writes). */
   typed?: boolean;
-  pointing?: { at: number; length: number; anchor: Pos; g: Range };
+  pointing?: { at: number; length: number; anchor: Pos; g?: Range };
 };
-/** What this page put on the clipboard last, to paste as cells (formulas, bold, format) rather than as text. */
-type Copied = { id: string; g: Range; cells: (Cell | undefined)[][]; cut: boolean };
+/** What this page put on the clipboard last, to paste as cells (formulas, bold, format) rather than as text. `seen`: how many row moves the sheet had then. */
+type Copied = { id: string; seen: number; g: Range; cells: (Cell | undefined)[][]; cut: boolean };
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const COPY_ID = "application/x-alto-sheets-copy";
@@ -200,11 +205,60 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
   applyChanges(draft.cells, plan.changes);
 }
 
+// Measured once in the page: a canvas knows no tabular digits, and to measure each cell would slow scrolling.
+function numberWidths(weight: number) {
+  const sample = document.createElement("span");
+  sample.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font-size:13px;font-variant-numeric:tabular-nums;font-weight:${weight}`;
+  const chars = [..."0123456789.,$%+-eE…"].map((char) => {
+    const span = document.createElement("span");
+    span.textContent = char;
+    sample.append(span);
+    return span;
+  });
+  document.body.append(sample);
+  const widths = Object.fromEntries(chars.map((span) => [span.textContent, span.getBoundingClientRect().width]));
+  sample.remove();
+  return widths;
+}
+
+/** A number as it fits its column, never cut so that it reads as another: ### when it can't. */
+function fitNumber(text: string, width: number, widths: Record<string, number>) {
+  const room = width - 11; // 4px left, 6px right and the right border.
+  const fits = (part: string) => [...part].reduce((sum, char) => sum + (widths[char] ?? 13), 0) <= room;
+  if (fits(text)) return text;
+  const [, sign, dollar, mantissa, power, percent] = NUMBER.exec(text) ?? [];
+  if (!mantissa) return "###";
+  if (power) {
+    // Read as text: 1e310% is a number, and 1e310 is past the largest there is.
+    const [whole, part = ""] = mantissa.replaceAll(",", "").split(".");
+    const digits = `${whole}${part}`.replace(/^0+/, "");
+    const first = BigInt(power.slice(1)) + BigInt(digits.length - 1 - part.length);
+    for (let n = Math.min(digits.replace(/0+$/, "").length - 1, 13); n >= 0; n--) {
+      // 9.96 becomes 10.0, which is one power more.
+      const [short, more] = Number(`${digits[0]}.${digits.slice(1)}`).toExponential(n).split("e");
+      const to = first + BigInt(more!);
+      const shorter = `${sign}${dollar}${short}e${to < 0n ? "" : "+"}${to}${percent}`;
+      if (fits(shorter)) return shorter;
+    }
+    const zero = `${sign}${dollar}0${percent}`;
+    return !digits && fits(zero) ? zero : "###";
+  }
+  // The styles cut decimals, with an ellipsis. Whole digits and a % at the end can't go.
+  const dot = text.indexOf(".");
+  return dot > 0 && !text.endsWith("%") && fits(`${text.slice(0, dot + 1)}…`) ? text : "###";
+}
+
 /**
  * The rows in view: each cell's text as it shows, a number to the right, an error in red with why in the footer; the row
  * numbers of the selected rows (`on`, first and last) lit.
  */
-const Rows = memo(function Rows({ first, last, cells, values, on }: { first: number; last: number; cells: Cells; values: Values; on: [number, number] }) {
+const Rows = memo(function Rows({ first, last, cells, values, lefts, on }: { first: number; last: number; cells: Cells; values: Values; lefts: number[]; on: [number, number] }) {
+  const [widths, setWidths] = useState<Record<string, number>[]>();
+  useLayoutEffect(() => {
+    const measure = () => setWidths([numberWidths(400), numberWidths(500)]);
+    measure();
+    if (document.fonts.status === "loading") void document.fonts.ready.then(measure);
+  }, []);
   const rows = [];
   for (let r = first; r <= last; r++) {
     const tds = [];
@@ -217,13 +271,14 @@ const Rows = memo(function Rows({ first, last, cells, values, on }: { first: num
       }
       const v = values(key);
       const error = v instanceof SheetError;
+      const text = display(cell, v);
       tds.push(
         <td
           key={c}
           className={cx(typeof v === "number" && "num", (typeof v === "boolean" || error) && "mid", cell.bold && "bold", error && "err")}
           aria-description={error ? v.message : undefined}
         >
-          {display(cell, v)}
+          {typeof v === "number" && widths ? fitNumber(text, lefts[c + 1]! - lefts[c]!, widths[cell.bold ? 1 : 0]) : text}
         </td>,
       );
     }
@@ -274,12 +329,15 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const [editing, setEditingState] = useState<Editing>();
   /** The edit as a ref: a commit and the blur that follows it see the same one, so it commits once. */
   const editingRef = useRef<Editing>(undefined);
-  const setEditing = (next: Editing | undefined) => {
+  /** The edit as the person last left it: its references follow the rows moved since from there, so one to a row deleted and put back meanwhile reads as it did. That is while the sheet knows the moves since, and the edit's own row is there. */
+  const typedEdit = useRef<Editing>(undefined);
+  const setEditing = (next: Editing | undefined, followed = false) => {
     const was = editingRef.current;
     const e = next && was && !next.text.includes(next.initial) ? { ...next, typed: true } : next;
     editingRef.current = e;
+    if (!followed) typedEdit.current = e;
     // The field is emptied, which ends a composition in it, in Chromium without a word.
-    if (!e) composition.current = undefined;
+    if (!e) (composition.current = undefined), (barComposing.current = false);
     setEditingState(e);
   };
   const [name, setName] = useState<string>();
@@ -301,6 +359,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const pointer = useRef(matchMedia("(pointer: coarse)").matches ? "touch" : "mouse");
   /** A composition under way in the grid's field, and whether it opened the edit it is in. */
   const composition = useRef<{ opened: boolean }>(undefined);
+  /** Whether one is under way in the bar. */
+  const barComposing = useRef(false);
   /** What is being composed in the grid's field while rows are on their way: it is kept apart until it ends, then waits as one text. */
   const [composed, setComposedState] = useState<string>();
   const composedRef = useRef<string>(undefined);
@@ -308,10 +368,10 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     composedRef.current = text;
     setComposedState(text);
   };
-  /** The text boxes an edit happens in (the first is the field that holds the grid's focus), the caret to put in the one in use after a click adds a reference, and whether a drag is changing it. */
+  /** The text boxes an edit happens in (the first is the field that holds the grid's focus), the caret (or selection) to put in the one in use after a click adds a reference or its formula follows moved rows, and whether a drag is changing it. */
   const editorInput = useRef<HTMLTextAreaElement>(null);
   const barInput = useRef<HTMLTextAreaElement>(null);
-  const caret = useRef<number>(undefined);
+  const caret = useRef<[start: number, end: number, direction?: "forward" | "backward" | "none"]>(undefined);
   const pointingDrag = useRef(false);
   /** The sheet's row moves this page has followed. */
   const followed = useRef(moves.n);
@@ -390,7 +450,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       // when another row moves after, and finds its cell again if the delete is undone.
       const fromEdit = movesSince(moves, e.seen);
       const key = fromEdit && addrAfter(e.key, fromEdit);
-      if (key) setEditing({ ...e, key, seen: moves.n });
+      if (key) followRows(e, fromEdit, key);
     }
     setActive((a) => ({ ...a, r: rowAfter(a.r, since) ?? a.r }));
     followCorner((a) => ({ ...a, r: rowAfter(a.r, since) ?? a.r }));
@@ -414,9 +474,37 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const input = (editing?.from === "bar" ? barInput : editorInput).current;
     caret.current = undefined;
     if (at === undefined || !input) return;
-    input.setSelectionRange(at, at);
-    if (at === input.value.length) input.scrollTop = input.scrollHeight;
+    input.setSelectionRange(...at);
+    if (at[1] === input.value.length) input.scrollTop = input.scrollHeight;
   }, [editing]);
+
+  /** Moves the open edit `e` to `key`, and its formula's references with the rows moved `since` it was there. */
+  function followRows(e: Editing, since: RowMove[], key: string) {
+    // A composition would end if its field changed under it.
+    if (composition.current || barComposing.current) return setEditing({ ...e, key, seen: moves.n }, true);
+    const typed = typedEdit.current!;
+    const fromTyped = movesSince(moves, typed.seen);
+    // Typed longer ago than moves are kept: from what it shows, which is then the edit to follow from.
+    const [was, from] = fromTyped ? [typed, fromTyped] : [e, since];
+    const input = (e.from === "bar" ? barInput : editorInput).current;
+    const p = e.pointing;
+    const next = typingAfter(e.text, inputAfter(was.text, from), [input?.selectionStart ?? 0, input?.selectionEnd ?? 0, p?.at ?? 0, p ? p.at + p.length : 0]);
+    const [start, stop, at, end] = next.at as [number, number, number, number];
+    if (input && next.text !== e.text) caret.current = [start, stop, input.selectionDirection];
+    // Its cells deleted, it reads #REF! and has no range. The next click still replaces it, and an undo gives its cells back.
+    const g = p && parseRange(next.text.slice(at, end));
+    const first = was.pointing;
+    const anchor = g && first?.g ? { r: first.anchor.r === first.g.r1 ? g.r1 : g.r2, c: first.anchor.c } : p?.anchor;
+    const pointing = p && anchor && { at, length: end - at, g, anchor };
+    setEditing({ ...e, key, seen: moves.n, initial: inputAfter(was.initial, from), text: next.text, pointing }, !!fromTyped);
+  }
+
+  /** The open edit to save: with every reference where its cell is now, also one that waited for the caret or a composition (followRows). */
+  function settled(): Editing | undefined {
+    const e = editingRef.current;
+    const since = e && movesSince(moves, typedEdit.current!.seen);
+    return since ? { ...e, text: inputAfter(typedEdit.current!.text, since), initial: inputAfter(typedEdit.current!.initial, since) } : e;
+  }
 
   /** What holds the grid's focus: its field, or under a finger the grid itself. */
   const gridFocus = () => (pointer.current === "mouse" ? editorInput : scroller).current;
@@ -500,7 +588,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (editingRef.current) return;
     if (!canEdit) return setProblem("You can view this sheet. Its owner and editors change it.");
     openEdit(text, arrows);
-    caret.current = editingRef.current!.text.length;
+    const end = editingRef.current!.text.length;
+    caret.current = [end, end];
     editorInput.current?.focus();
   }
 
@@ -564,7 +653,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   /** Ends the edit, saving its text if it has something to write. */
   function commit() {
-    const e = editingRef.current;
+    const e = settled();
     if (!e) return true;
     // Rows that moved while the edit was open took its cell with them.
     const since = movesSince(moves, e.seen);
@@ -686,7 +775,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     return typeof v === "string" ? asText(text) : text;
   }
 
-  /** The selection, as it shows without numbers being tried, onto the clipboard; a cut empties it. */
+  /** Copy the full formatted values, without numbers being tried. A cut empties the selection. */
   function copyOut(e: ClipboardEvent, cut: boolean) {
     if (waits()) {
       // The selection shown is from before the rows moved: neither the clipboard nor the cells are touched.
@@ -707,13 +796,14 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     e.clipboardData.setData("text/plain", text);
     e.clipboardData.setData(COPY_ID, id);
     e.preventDefault();
-    copied.current = { id, g, cells: block, cut: cut && canEdit };
+    copied.current = { id, seen: moves.n, g, cells: block, cut: cut && canEdit };
     if (cut && canEdit) perform(clearing(cells, g));
   }
 
   /**
    * Text from the clipboard into the cells from the selection's top left (one value fills the whole selection). A
-   * copy from this page goes in as its cells, each formula's references moved by as far as it moved (a cut's stay).
+   * copy from this page goes in as its cells, each formula's references moved by as far as it moved. A cut's stay. They
+   * follow the rows inserted and deleted since: all of a cut's, and a copy's fixed with $.
    */
   function pasteIn(e: ClipboardEvent) {
     if (!canEdit) return;
@@ -734,13 +824,15 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         `That's ${h} row${h === 1 ? "" : "s"} by ${w} column${w === 1 ? "" : "s"}: from ${addr(sel.r1, sel.c1)} it runs past the sheet, which ends at row ${MAX_ROWS} and column ${colName(MAX_COLS - 1)}.`,
       );
     }
+    const since = (mine && movesSince(moves, mine.seen)) ?? [];
+    const own = mine?.g.r1 === g.r1 ? mine.g : undefined;
     const changes: Changes = {};
     for (const p of each(g)) {
       const i = (p.r - g.r1) % h;
       const j = (p.c - g.c1) % w;
       if (mine) {
         const from = mine.cells[i]![j];
-        const moved = from && { ...from, input: mine.cut ? from.input : shift(from.input, p.r - (mine.g.r1 + i), p.c - (mine.g.c1 + j)) };
+        const moved = from && { ...from, input: mine.cut ? inputAfter(from.input, since) : shift(copiedAfter(from.input, since, own), p.r - (mine.g.r1 + i), p.c - (mine.g.c1 + j)) };
         changes[addr(p.r, p.c)] = asChange(moved);
       } else {
         const field = rows![i]![j];
@@ -1023,7 +1115,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   function point(e: Editing, spot: { at: number; length: number }, anchor: Pos, to: Pos) {
     const g = span(anchor, to);
     const ref = rangeText(g);
-    caret.current = spot.at + ref.length;
+    const end = spot.at + ref.length;
+    caret.current = [end, end];
     setEditing({ ...e, text: e.text.slice(0, spot.at) + ref + e.text.slice(spot.at + spot.length), pointing: { at: spot.at, length: ref.length, anchor, g } });
   }
 
@@ -1293,6 +1386,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             ref={barInput}
             onChange={(e) => setEditing({ ...(editingRef.current ?? activeEdit("bar")), text: e.target.value, pointing: undefined })}
             onKeyDown={(e) => composes(e) || editKey(e)}
+            onCompositionStart={() => (barComposing.current = true)}
+            onCompositionEnd={() => (barComposing.current = false)}
             onBlur={() => editingRef.current?.from === "bar" && commit()}
           />
         </div>
@@ -1313,7 +1408,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
           if (!p) return;
           const pointing = pointingDrag.current ? editingRef.current?.pointing : undefined;
           if (pointing) {
-            if (rangeText(span(pointing.anchor, p)) !== rangeText(pointing.g)) point(editingRef.current!, pointing, pointing.anchor, p);
+            if (!pointing.g || rangeText(span(pointing.anchor, p)) !== rangeText(pointing.g)) point(editingRef.current!, pointing, pointing.anchor, p);
           } else if (dragging.current && (p.r !== corner.r || p.c !== corner.c)) setCorner(p);
         }}
         onClick={onClick}
@@ -1341,7 +1436,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                 ))}
               </tr>
             </thead>
-            <Rows first={first} last={last} cells={trial.cells} values={trial.values} on={rowsOn} />
+            <Rows first={first} last={last} cells={trial.cells} values={trial.values} lefts={lefts} on={rowsOn} />
           </table>
           {(sel.r1 !== sel.r2 || sel.c1 !== sel.c2) && <div className="sheet-sel" style={rectOf(sel)} />}
           <div className="sheet-active" style={rectOf({ r1: active.r, c1: active.c, r2: active.r, c2: active.c })} />
@@ -1349,7 +1444,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             const p = parseAddr(trial.here(num) ?? "");
             return p && <div key={num.id} className="sheet-try" style={rectOf(span(p, p))} />;
           })}
-          {editing?.pointing && <div className="sheet-point" style={rectOf(editing.pointing.g)} />}
+          {editing?.pointing?.g && <div className="sheet-point" style={rectOf(editing.pointing.g)} />}
           <textarea
             rows={1}
             wrap="off"

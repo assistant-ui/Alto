@@ -35,6 +35,7 @@ interface OwnRules {
 /** The SDK requests the shell accepts. */
 export const SDK_REQUESTS = {
   "alto:hello": { api: "none", readOnly: true, shellAction: "never", beforePress: true, inPicture: true, needsClick: false, wantsFile: false },
+  "alto:data": { rules: "its own", inPicture: false },
   "alto:removed-done": { api: "none", readOnly: true, shellAction: "never", beforePress: true, inPicture: true, needsClick: false, wantsFile: false },
   "alto:new-grain": { api: "files", readOnly: false, shellAction: "always", beforePress: false, inPicture: false, needsClick: false, wantsFile: true },
   "alto:open-grain": { api: "files", readOnly: false, shellAction: "always", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },

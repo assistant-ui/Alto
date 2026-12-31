@@ -13,7 +13,7 @@
 // The page writes the whole deck as the person types, with the revision it is based on: each change it hears is merged
 // into the person's typing first (rebase), and a save over a stale revision is refused here, so the page
 // merges the newer deck and saves again. An agent's change to another part of the deck stays; where both changed the
-// same stretch, the person's typing wins and the agent hears `changed`. A save that wins that way says so (write's
+// same line, both lines do. Where that would make other slides the person's typing wins and the agent hears `changed`. A save that wins that way says so (write's
 // `replacing`: the revisions whose lines it replaced, and its text on just those lines): the version it replaced is
 // kept (the last one only) with those lines as the save wrote them (`won`), and the state names those revisions, so a
 // page that wrote one tells its person and can put back just their lines (where `won` differs from the replaced
@@ -32,6 +32,7 @@ import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { mayGo, notDone } from "alto-ui/as-seen";
 import { withoutBom } from "../../../shared/bom";
+import { elsewhere } from "../../../shared/mcp";
 import { leftOpen, lf, SEPARATOR, slideRevs, split, titleOf, trimLeadingBlankLines, trimTrailingBlanks } from "../../shared/deck";
 import type { Store } from "./store";
 
@@ -293,7 +294,7 @@ const SlidesHost = resource((file: SlidesFile) => {
   const mcp = useMcpServer({
     name: "slides",
     instructions:
-      "A slide deck, written in Markdown: a line of --- with a blank line before it starts the next slide. A slide whose only lines are an h1 and up to two short lines is a title slide, centered. read gives the deck and its revision; set_slide, add_slide and remove_slide change one slide, numbered from 1; set_slide and remove_slide also take that slide's own rev from read, and are refused where another slide stands there by now. write replaces the whole deck, over the deck's rev from read, so nothing somebody wrote since you read it is lost. Prefer the one-slide tools: they leave the rest of the deck as it is. The page lays a person's typing over your changes, but where you both change the same part of the deck while they type, their typing wins: changed tells you the deck moved (with replaced, the revision it replaced), and read shows what stayed and, as replaced, the last version replaced that way, whole. Agents' changes keep the deck from before them (read's before_agents), which the page offers to restore. wait_for_events waits for changed.",
+      "A slide deck, written in Markdown: a line of --- with a blank line before it starts the next slide. A slide whose only lines are an h1 and up to two short lines is a title slide, centered. read gives the deck and its revision; set_slide, add_slide and remove_slide change one slide, numbered from 1; set_slide and remove_slide also take that slide's own rev from read, and are refused where another slide stands there by now. write replaces the whole deck, over the deck's rev from read, so nothing somebody wrote since you read it is lost. Prefer the one-slide tools: they leave the rest of the deck as it is. The page lays a person's typing over your changes, and where you both change the same line, both lines stay. Only where that would make other slides their typing wins: changed tells you the deck moved (with replaced, the revision it replaced), and read shows what stayed and, as replaced, the last version replaced that way, whole. Agents' changes keep the deck from before them (read's before_agents), which the page offers to restore. wait_for_events waits for changed.",
     tools: {
       read: tool({
         description: "The deck's Markdown, its revision, each slide's number (1 is the first), its own rev (for set_slide and remove_slide) and first heading, the last version a person's typing replaced (replaced: its revision, the one over it, and its text), and the deck from before agents' latest run of changes (before_agents: the same).",
@@ -320,9 +321,9 @@ const SlidesHost = resource((file: SlidesFile) => {
         annotations: { destructiveHint: true },
         execute: ({ text, rev }, { caller }) => commands.as(asAgent(caller)).write(text, rev),
       }),
-      set_slide: tool({
+      set_slide: elsewhere({ title: "A slide's title is its first heading, in markdown." }, tool({
         description: "Replaces one slide's Markdown, by its number (1 is the first) and the rev read answered for that slide. Refused where another slide stands there by now, or this one has changed: the refusal has what is there, with its rev. Answers the slide's new rev, as slide_rev.",
-        parameters: { type: "object", properties: { slide: { type: "integer" }, rev: { type: "string" }, markdown: { type: "string" }, title: { type: "string", description: "As read gives it. Not used." } }, required: ["slide", "rev", "markdown"], additionalProperties: false },
+        parameters: { type: "object", properties: { slide: { type: "integer" }, rev: { type: "string" }, markdown: { type: "string" } }, required: ["slide", "rev", "markdown"], additionalProperties: false },
         execute: async ({ slide, rev, markdown }, { caller }) => {
           asRead(slide, rev, markdown);
           const done = commands.as(asAgent(caller)).setSlide(slide, markdown);
@@ -331,7 +332,7 @@ const SlidesHost = resource((file: SlidesFile) => {
           // Not the deck's revision: it would do for write, over slides that others have changed unread.
           return { slide, slide_rev };
         },
-      }),
+      })),
       add_slide: tool({
         description: "Adds a slide after slide `after` (0 puts it first; left out, it goes last). Answers its number, and its rev as slide_rev.",
         parameters: { type: "object", properties: { markdown: { type: "string" }, after: { type: "integer" } }, required: ["markdown"], additionalProperties: false },

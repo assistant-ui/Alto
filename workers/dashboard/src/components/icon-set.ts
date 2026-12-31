@@ -38,11 +38,17 @@ async function load() {
     change({ failed: true });
   }
 }
-const loaded = load();
+let loaded = load();
+/** Color is picked: a set that did not load is asked for again. Until it is here, what stood in for it stays. */
+const retry = () => {
+  if (now.failed && now.icons === "color") loaded = load();
+};
 // Picked in another window of Alto.
 if (typeof window !== "undefined")
   window.addEventListener("storage", (e) => {
-    if (e.key === KEY) change({ icons: kept() });
+    if (e.key !== KEY) return;
+    change({ icons: kept() });
+    retry();
   });
 
 export function pickIcons(icons: Icons) {
@@ -52,6 +58,7 @@ export function pickIcons(icons: Icons) {
     // For this visit only.
   }
   change({ icons });
+  retry();
 }
 
 const subscribe = (tell: () => void) => {

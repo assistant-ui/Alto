@@ -13,6 +13,7 @@
 //
 // Each row's element is marked (#dress) with the block's id and kind, which styles.css draws by and main.tsx finds
 // blocks by.
+import { TABLE } from "alto-ui/file-rules";
 import { isName } from "alto-ui/kit/sign-menu";
 import { $createCodeNode, $isCodeNode, CodeNode } from "@lexical/code";
 import { $createHorizontalRuleNode, $isHorizontalRuleNode, HorizontalRuleNode } from "@lexical/extension";
@@ -49,6 +50,7 @@ import {
   ElementNode,
   FORMAT_TEXT_COMMAND,
   INDENT_CONTENT_COMMAND,
+  isBlockDomNode,
   mergeRegister,
   OUTDENT_CONTENT_COMMAND,
   PASTE_COMMAND,
@@ -59,6 +61,7 @@ import {
   SKIP_SCROLL_INTO_VIEW_TAG,
   UNDO_COMMAND,
   type BaseSelection,
+  type DOMConversionMap,
   type LexicalEditor,
   type LexicalNode,
   type NodeKey,
@@ -68,7 +71,7 @@ import {
   type TextFormatType,
 } from "lexical";
 import { withoutBom } from "../../shared/bom";
-import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, readEdit, same, sameLook, SOLIDS, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
+import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, readEdit, same, sameLook, SOLIDS, tableText, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
 import { fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
 import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "../shared/inline";
 
@@ -106,6 +109,57 @@ const FORMATS: [Mark, TextFormatType][] = [
 const DRAWN = ["table", "sandbox", "app", "grid", "example", "media"] as const;
 type Drawn = (typeof DRAWN)[number];
 const isDrawn = (kind: unknown): kind is Drawn => DRAWN.some((k) => k === kind);
+
+/** The clipboard's elements aren't drawn, so innerText would lose the breaks. */
+function cellText(cell: HTMLTableCellElement) {
+  let text = "";
+  const line = () => {
+    if (text && !/\n *$/.test(text)) text += "\n";
+  };
+  const read = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) text += node.textContent!.replace(/\s+/g, " ");
+    else if (node.nodeName === "BR") text += "\n";
+    else if (node instanceof HTMLElement && !node.matches("style,script")) {
+      const block = isBlockDomNode(node);
+      if (block) line();
+      node.childNodes.forEach(read);
+      if (block) line();
+    }
+  };
+  cell.childNodes.forEach(read);
+  return text.replace(/ +/g, " ").replace(/ *\n */g, "\n").trim();
+}
+
+/** An HTML table as a table block; one that is too big has no text, and #pasted refuses it. One that only lays out a page is Lexical's, which reads its words. */
+function readTable(table: HTMLTableElement) {
+  if (table.parentElement?.closest("table") || table.querySelector(":is(td, th) :is(h1, h2, h3, h4, h5, h6, ul, ol, dl, img, table)")) return null;
+  // The caption becomes a line above it, with its marks and links. Lexical goes by place through what was pasted, and is at the table's: with nothing put there, the line and then the table are what it reads next.
+  if (table.caption) {
+    const line = document.createElement("div");
+    line.append(...table.caption.childNodes);
+    table.caption.remove();
+    table.before("", line);
+    return { node: null, after: () => [] };
+  }
+  const all = [...table.rows];
+  if (all.length > TABLE.rows) return all.some((tr) => tr.cells.length > 1) ? { node: new TableNode("table") } : null;
+  const rows = all.map((): string[] => []);
+  /** The columns a cell starts in: a last one that is only covered ("colspan=100") is none. */
+  let wide = 0;
+  for (const [i, row] of rows.entries())
+    for (const cell of all[i]!.cells) {
+      let col = 0;
+      while (row[col] !== undefined) col++;
+      if (col >= TABLE.columns) return { node: new TableNode("table") };
+      wide = Math.max(wide, col + 1);
+      // What a merged cell covers is empty. A rowSpan of 0 goes to the end.
+      for (const under of rows.slice(i, cell.rowSpan ? i + cell.rowSpan : undefined)) for (let c = col; c < Math.min(col + cell.colSpan, TABLE.columns); c++) under[c] ??= "";
+      row[col] = cellText(cell);
+    }
+  if (wide < 2) return null;
+  return { node: new TableNode("table", tableText(rows.map((row) => Array.from({ length: wide }, (_, c) => row[c] ?? "")))) };
+}
+
 /** Whether a copy, a cut or a drag is being written to the clipboard. */
 let copying = false;
 /**
@@ -118,6 +172,9 @@ class TableNode extends DecoratorNode<null> {
   __text: string;
   static getType() {
     return "pages-drawn";
+  }
+  static importDOM(): DOMConversionMap<HTMLTableElement> {
+    return { table: () => ({ conversion: readTable }) };
   }
   static clone(node: TableNode) {
     return new TableNode(node.__kind, node.__text, node.__key);
@@ -300,9 +357,11 @@ function $inline(runs: Run[]): LexicalNode[] {
   return out;
 }
 
-/** The words of a row, or of these nodes, as runs. A list set in under a row is rows of its own, and no words of this one. */
+/** The words of a row, or of these nodes, as runs. A list set in under a row is rows of its own, and no words of this one. In what is pasted, a link can be around whole blocks. */
 function $runs(row: ElementNode | LexicalNode[]): Run[] {
   const runs: Run[] = [];
+  let around: LexicalNode | null | undefined = Array.isArray(row) ? row[0]?.getParent() : row;
+  while (around && !$isLinkNode(around)) around = around.getParent();
   const walk = (nodes: LexicalNode[], href?: string) => {
     for (const child of nodes) {
       if ($isTextNode(child)) {
@@ -317,7 +376,7 @@ function $runs(row: ElementNode | LexicalNode[]): Run[] {
       else if ($isElementNode(child) && !$isListNode(child)) walk(child.getChildren(), href);
     }
   };
-  walk(Array.isArray(row) ? row : row.getChildren());
+  walk(Array.isArray(row) ? row : row.getChildren(), around ? linkOf(around.getURL()) : undefined);
   return tidy(runs);
 }
 
@@ -411,6 +470,10 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
 
 /** Whether a node stands as a block of its own: not words, a link or a break in a row. */
 const $stands = (node: LexicalNode) => ($isElementNode(node) || $isDecoratorNode(node)) && !node.isInline();
+/** Whether such a block is in it: Lexical puts a pasted table or rule from inside a div in a paragraph, and one from inside a link in the link, as if it was words. */
+const $holds = (node: LexicalNode): boolean => $isElementNode(node) && node.getChildren().some((child) => $stands(child) || $holds(child));
+/** The nodes, with whole blocks that a link is around in the link's place. Their words are the link's still ($runs). */
+const $outOfLinks = (nodes: LexicalNode[]) => nodes.flatMap((node) => ($isLinkNode(node) && $holds(node) ? node.getChildren() : [node]));
 /**
  * The rows as they are drawn, in the order they are drawn, whatever they are: a block at the page's own level, a list
  * row that has words of its own, and anything that stands as a block inside a list. A row whose words go on after a
@@ -449,7 +512,7 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
   const out: Loose[] = [];
   let words: LexicalNode[] = [];
   const line = () => {
-    if (words.length) out.push(loose("text", $runs(words)));
+    if (words.length) out.push(loose("text", words.flatMap((node) => $runs([node]))));
     words = [];
   };
   /**
@@ -463,9 +526,9 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
       if (own) out.push(whole(tidy(own)));
       own = undefined;
     };
-    for (const child of holder.getChildren()) {
+    for (const child of $outOfLinks(holder.getChildren())) {
       if ($isListNode(child)) flush(), list(child, under);
-      else if ($isParagraphNode(child)) own = [...(own?.length ? [...own, { text: "\n", marks: 0 }] : []), ...$runs(child)];
+      else if ($isParagraphNode(child) && !$holds(child)) own = [...(own?.length ? [...own, { text: "\n", marks: 0 }] : []), ...$runs(child)];
       else if ($stands(child)) flush(), stand(child, depth);
       else own = [...(own ?? []), ...$runs([child])];
     }
@@ -476,6 +539,7 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
     if ($isListNode(node)) list(node, depth);
     else if ($isQuoteNode(node)) apart(node, (runs) => loose("quote", runs), depth, 0);
     else if ($isCalloutNode(node)) apart(node, (runs) => loose("callout", runs, node.getLook()), depth, 0);
+    else if (block && $isElementNode(node) && $holds(node)) apart(node, (runs) => loose(block.kind, runs), depth, 0);
     else if (block) out.push(block);
   };
   const list = (node: ListNode, depth: number) => {
@@ -485,7 +549,7 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
       else stand(item, depth);
     }
   };
-  for (const node of nodes) {
+  for (const node of $outOfLinks(nodes)) {
     if ($stands(node)) line(), stand(node, 0);
     else words.push(node);
   }
@@ -1781,9 +1845,10 @@ export class Editor {
     const spot = this.#spot(selection);
     if (!spot) return false;
     const blocks = $pasted(nodes);
+    if (blocks.some((b) => b.kind === "table" && !b.text)) return this.#opts.onProblem(new Error(`This table is too big for a page: ${TABLE.rows} rows and ${TABLE.columns} columns at most.`)), true;
     // Nothing to put in: nothing goes, what is selected neither.
     if (nothing(blocks)) return true;
-    if (CODES.includes(spot.blocks[spot.i]!.kind)) selection.insertRawText(blocks.map((b) => plain(runsOf(b))).join("\n"));
+    if (CODES.includes(spot.blocks[spot.i]!.kind)) selection.insertRawText(blocks.map((b) => (b.kind === "table" ? toPlain([b]) : plain(runsOf(b)))).join("\n"));
     else this.#putIn(blocks, spot);
     return true;
   }

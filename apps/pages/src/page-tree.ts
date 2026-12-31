@@ -68,23 +68,17 @@ export function ancestors(pages: Listed[] | undefined, parent: string, file: str
 /** Whether it is known what a page is under: it said so, or took an edit that did. */
 const placed = (p: Listed) => !p.byName || p.said?.parent !== undefined;
 
-/** Each chain is checked once for this page and this list. A missing parent or a page under itself ends the chain. */
+/** A page that hasn't answered may be inside the one being moved. A missing parent or a page under itself ends the chain. */
 function parentCheck(list: Listed[] | undefined, page: Listed, moving?: ReadonlySet<string>) {
   const pages = new Map(list?.map((p) => [p.file.actor, p]));
-  const safe = new Map<Listed, boolean>();
-  function canHold(to: Listed): boolean {
-    const path: Listed[] = [];
-    let at: Listed | undefined = to;
-    while (at && !safe.has(at)) {
-      // A return to an unfinished path is a cycle. Only a safe end clears the whole path.
-      safe.set(at, false);
-      if (at.file.actor === page.file.actor || !placed(at) || moving?.has(at.file.actor!)) return false;
-      path.push(at);
-      const parent: string = at.parent;
-      at = parent && parent !== at.file.actor ? pages.get(parent) : undefined;
+  function canHold(at: Listed | undefined): boolean {
+    const seen = new Set<Listed>();
+    while (at) {
+      if (at.file.actor === page.file.actor || !placed(at) || moving?.has(at.file.actor!) || seen.has(at)) return false;
+      if (!at.parent || at.parent === at.file.actor) return true;
+      seen.add(at);
+      at = pages.get(at.parent);
     }
-    if (at && !safe.get(at)) return false;
-    for (const p of path) safe.set(p, true);
     return true;
   }
   return { pages, canHold };

@@ -91,10 +91,15 @@ function writeNow(): void {
   }
 }
 
+let poppedAt = -Infinity;
+/** Whether the browser took a frame along on Back or Forward over a step of Alto's: its page began to load then, at `startedAt`. One of the frame's own steps moves it at another time, with no popstate here. */
+export const byStep = (startedAt: number | undefined): boolean => startedAt !== undefined && startedAt <= poppedAt + 50;
+
 // Restore the destination before React Router reads its state.
 window.addEventListener(
   "popstate",
   () => {
+    poppedAt = Date.now();
     writeNow();
     const shown = stepShown()?.idx;
     for (const [idx, item] of pending) if (idx !== shown) item.left = true;

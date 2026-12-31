@@ -1,5 +1,5 @@
 import { resolveShape, shapeJsx, type Shape } from "./vector";
-import { drawnValue, layers, roundedWidth, shownText, type Design, type Layer, type Op, type Style } from "./model";
+import { drawnValue, firstFamily, layers, roundedWidth, shownText, type Design, type Layer, type Op, type Style } from "./model";
 
 export type View = { instance?: boolean; vector?: Shape; id: string; kind: Exclude<Layer["kind"], "instance">; style: Style; text: string; fill?: string; src?: string; input?: string; to?: string; children: View[] };
 
@@ -60,7 +60,7 @@ export function resolve(doc: Design, root: Layer, preview?: Extract<Op, { type: 
     }
     if (style.backdropFilter) style.WebkitBackdropFilter = style.backdropFilter;
     if (typeof style.fontFamily === "string") {
-      const name = style.fontFamily.split(",")[0]!.trim().replace(/^['"]|['"]$/g, "").normalize();
+      const name = firstFamily(style.fontFamily);
       // An embedded font may be named like a CSS word (Default, inherit), so its name always gets quotes.
       if (Object.hasOwn(doc.fonts, name)) style.fontFamily = '"Design ' + name + '", ' + style.fontFamily.trim().replace(/^[^"',]*[^"',\s]/, '"$&"');
       style.fontFamily = quoted(style.fontFamily);
@@ -69,25 +69,6 @@ export function resolve(doc: Design, root: Layer, preview?: Extract<Op, { type: 
     if (n.kind === "button") style.whiteSpace ??= "normal";
     const children = n.children.map((child) => visit(child, style.whiteSpace ?? whiteSpace));
     if (children.some((c) => c.style.position === "absolute")) style.position ??= "relative";
-    const row = style.display === "flex" && !String(style.flexDirection).startsWith("column");
-    const flow = children.filter((c) => c.style.position !== "absolute");
-    if (row && !style.flexWrap && flow.length > 1 && flow.every((c) => /^\d+(\.\d+)?(px)?$/.test(String(c.style.width)))) {
-      const cells = flow.every((c) => c.style.height && c.style.width === flow[0]!.style.width);
-      if (cells) {
-        for (const child of flow) {
-          child.style.flexShrink = 1;
-          child.style.containerType = "inline-size";
-          for (const label of child.children) {
-            const size = label.style.fontSize;
-            if (label.kind === "text" && size && /^\d+(?:px)?$/.test(String(size))) {
-              label.style.fontSize = "min(" + parseFloat(String(size)) + "px, 100cqi)";
-            }
-          }
-        }
-      } else {
-        style.flexWrap = "wrap";
-      }
-    }
     if (layer.hidden || n.hidden) style.display = "none";
     if (n.to) style.cursor = "pointer";
     const vector = n.vector && resolveShape(n.vector, "v" + root.id.replace(/\./g, "_") + "-" + vectorId++ + "-", (v) => String(drawnValue(doc.tokens, v) ?? "none"));

@@ -112,6 +112,10 @@ class Queue<S> {
   unkept = false;
   /** The draft is another account's now, or was deleted by the person: nothing more of it is kept here. */
   over = false;
+  /** Somebody signed out here then: what was done up to it is kept no more, what was done since is. */
+  private from = -Infinity;
+  /** When each was done; one made of several, as the last of them. */
+  private at = new WeakMap<Sent, number>();
   /** Tells this page's part of what is kept from another's. */
   readonly page = Math.random().toString(36).slice(2);
   /** The page is going, or out of sight, where a phone may end it without a word: keeps what the queue has, again after each change to it (words that were still being typed, or a command the file took). */
@@ -147,9 +151,27 @@ class Queue<S> {
   private get key() {
     return `${unsentKey(this.file)}${this.page}`;
   }
+  /** Whether all of it may be kept, what the file itself showed too: nobody signed out since the page began. */
+  get whole() {
+    return !this.over && this.from === -Infinity;
+  }
   /** Keeps what waits for the page after this one. */
   keep() {
-    if (!this.over) this.unkept = !leaveIn(device, this.key, this.sent, this.before);
+    if (this.over) return;
+    const sent = this.sent.filter((one) => this.at.get(one)! > this.from);
+    const ids = new Set(sent.flatMap((one) => this.of.touches(one)));
+    this.unkept = !leaveIn(device, this.key, sent, new Map([...this.before].filter(([id]) => ids.has(id))));
+  }
+  /** Somebody signed out at `before`. */
+  keepSince(before: number) {
+    this.from = Math.max(this.from, before);
+    this.leaves?.();
+  }
+  /** `sent` in place of what waits, the same changes. */
+  private put(sent: Sent[]) {
+    const last = Math.max(...this.sent.map((one) => this.at.get(one)!));
+    for (const one of sent) if (!this.at.has(one)) this.at.set(one, last);
+    this.sent = sent;
   }
   drop() {
     leaveIn(device, this.key, []);
@@ -202,6 +224,7 @@ class Queue<S> {
         if (thing) this.now?.set(id, thing);
       }
     }
+    for (const part of parts) this.at.set(part, Date.now());
     this.sent.push(...parts);
     // Room may come of it, and what waits for room is tried again.
     if (this.full && this.of.past(parts[0]!, [])) this.unpause();
@@ -214,7 +237,7 @@ class Queue<S> {
     if (this.gap && this.now) {
       this.gap = false;
       const { sent, lost } = since(this.of, this.sent, this.before, this.now);
-      this.sent = sent.flatMap((one) => this.of.parts(one));
+      this.put(sent.flatMap((one) => this.of.parts(one)));
       if (this.heldNext) for (const one of this.sent) this.held.add(one);
       this.heldNext = false;
       this.before = new Map(this.sent.flatMap((one) => this.of.touches(one)).map((id) => [id, this.now!.get(id)]));
@@ -222,10 +245,10 @@ class Queue<S> {
       if (lost) this.refused(new Error("Somebody else changed the same things since, so some of your last changes aren't there."));
       if (!this.sent.length) return void (this.waits = undefined);
     }
-    if (this.sent.length > 1 && this.of.fewer) this.sent = this.of.fewer(this.sent);
+    if (this.sent.length > 1 && this.of.fewer) this.put(this.of.fewer(this.sent));
     if (this.full) {
       const at = this.sent.findIndex((sent) => this.of.past(sent, []));
-      if (at > 0) this.sent = [this.sent[at]!, ...this.of.past(this.sent[at]!, this.sent.slice(0, at))!, ...this.sent.slice(at + 1)];
+      if (at > 0) this.put([this.sent[at]!, ...this.of.past(this.sent[at]!, this.sent.slice(0, at))!, ...this.sent.slice(at + 1)]);
     }
     const sent = this.sent[0]!;
     this.busy = true;

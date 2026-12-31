@@ -98,12 +98,13 @@ export type Commands = {
   insertRows(row: number, count: number | undefined, seen: number): { changed: number; moves: number; row: number };
   /**
    * Deletes `count` (default 1) rows from row `row` (from 1); the cells under them move up. With `ifEmpty` (an insert
-   * taken back), only while nothing is in them. With `expected` (a redo), only while the restored rows still match.
+   * taken back), only while they are empty and no formula breaks without them. With `expected` and `mend` (a redo),
+   * only while the restored rows still match and no formula breaks but those `mend` names.
    * Answers where the rows were (`row`), their cells (`gone`) and the formulas that read them (`mend`).
    */
-  deleteRows(row: number, count: number | undefined, seen: number, ifEmpty?: boolean, expected?: Cells): { changed: number; moves: number; row: number; gone: Cells; mend: Mend };
-  /** Restores the rows deleted at move `seen` and answers their cells as restored, with any references that moved, for redo. */
-  restoreRows(row: number, count: number, gone: Cells, mend: Mend, seen: number): { changed: number; moves: number; row: number; rows: Cells };
+  deleteRows(row: number, count: number | undefined, seen: number, ifEmpty?: boolean, expected?: Cells, mend?: Mend): { changed: number; moves: number; row: number; gone: Cells; mend: Mend };
+  /** Restores the rows deleted at move `seen` and answers their cells and `mend` as restored, with any references that moved, for redo. */
+  restoreRows(row: number, count: number, gone: Cells, mend: Mend, seen: number): { changed: number; moves: number; row: number; rows: Cells; mend: Mend };
   setWidth(column: string, width: number): { width: number };
 };
 
@@ -232,7 +233,8 @@ function refused<T>(work: () => T): T {
 
 /**
  * What a read needs of the whole sheet: the range its cells are in, the cells of each row in column order, and every
- * computed value. It names cells and doesn't hold them, and is right until one changes: commit() drops the host's.
+ * computed value. It names cells without holding them, so a change of formatting alone keeps it. commit() drops
+ * it when an input changes, a cell appears or goes, or rows move.
  */
 type Reading = { all: Range | undefined; rows: { key: string; c: number }[][]; values: Values };
 
@@ -300,7 +302,7 @@ const SheetsHost = resource((file: SheetsFile) => {
   });
   const { emit } = changed;
   useEffect(() => file.events.attach({ changed: emit }), [file, emit]);
-  /** What the last read worked out, for the next ones until a cell changes. state.cells is the same object after a change, so only commit() can tell. */
+  /** The last Reading. Only commit() knows when to drop it, as state.cells stays the same object. */
   const [kept] = useState((): { reading?: Reading } => ({}));
 
   /**
@@ -336,7 +338,7 @@ const SheetsHost = resource((file: SheetsFile) => {
     return keys.length;
   }
 
-  /** Why each of the formulas at `keys` that shows an error does, by its address: the first ERRORS of them. */
+  /** Why each of the formulas at `keys` that shows an error does, by its address. */
   function errorsAt(keys: string[]): [string, string][] {
     const formulas = keys.filter((key) => state.cells[key] && isFormula(state.cells[key].input));
     if (!formulas.length) return [];
@@ -344,7 +346,7 @@ const SheetsHost = resource((file: SheetsFile) => {
     return formulas.flatMap((key): [string, string][] => {
       const v = values(key);
       return v instanceof SheetError ? [[key, `${v.code}: ${v.message}`]] : [];
-    }).slice(0, ERRORS);
+    });
   }
 
   const commands = useStatewireCommands({
@@ -354,7 +356,7 @@ const SheetsHost = resource((file: SheetsFile) => {
       const plan = refused(() => writing(state, changes, expected, seen));
       const changed = commit(this, plan);
       const errors = tell ? errorsAt(Object.keys(plan.changes)) : [];
-      return { changed, moves: state.moves.n, ...(errors.length && { errors: Object.fromEntries(errors) }) };
+      return { changed, moves: state.moves.n, ...(errors.length && { errors: Object.fromEntries(errors.slice(0, ERRORS)), more: errors.length > ERRORS }) };
     },
     clear(range: string, seen: number) {
       mustWrite(this);
@@ -378,9 +380,9 @@ const SheetsHost = resource((file: SheetsFile) => {
       const plan = refused(() => insertingRows(state, row, count, seen));
       return { changed: commit(this, plan), moves: state.moves.n, row: plan.at + 1 };
     },
-    deleteRows(row: number, count: number | undefined, seen: number, ifEmpty?: boolean, expected?: Cells) {
+    deleteRows(row: number, count: number | undefined, seen: number, ifEmpty?: boolean, expected?: Cells, mended?: Mend) {
       mustWrite(this);
-      const plan = refused(() => deletingRows(state, row, count, seen, ifEmpty, expected));
+      const plan = refused(() => deletingRows(state, row, count, seen, ifEmpty, expected, mended));
       const { gone, mend } = deletedRows(state.cells, plan.at, plan.count);
       const cells = copied(gone);
       return { changed: commit(this, plan), moves: state.moves.n, row: plan.at + 1, gone: cells, mend };
@@ -389,7 +391,7 @@ const SheetsHost = resource((file: SheetsFile) => {
       mustWrite(this);
       const plan = refused(() => restoringRows(state, row, count, gone, mend, seen));
       const changed = commit(this, plan);
-      return { changed, moves: state.moves.n, row: plan.at + 1, rows: copied(inRows(state.cells, plan.at, plan.at + plan.count - 1)) };
+      return { changed, moves: state.moves.n, row: plan.at + 1, rows: copied(inRows(state.cells, plan.at, plan.at + plan.count - 1)), mend: plan.mend };
     },
     setWidth(column: string, width: number) {
       mustWrite(this);
@@ -426,7 +428,7 @@ const SheetsHost = resource((file: SheetsFile) => {
         execute: ({ range }) => ({ ...readCells(state.cells, range, kept), moves: state.moves.n }),
       }),
       write: tool({
-        description: `Sets cells by address. Each is its input (text such as "Name", "12" or "=SUM(B2:B9)"; a number; true or false; "" or null to empty it), or { input?, bold?, format? } where format is ${FORMATS.map((f) => `"${f}"`).join(", ")} or null. Cells not named are left as they are. Answers how many changed, \`moves\`, and as \`errors\` why a formula in those cells shows an error (the first ${ERRORS} of them). It is written all the same: correct it and write it again.`,
+        description: `Sets cells by address. Each is its input (text such as "Name", "12" or "=SUM(B2:B9)"; a number, one past ${Number.MAX_SAFE_INTEGER} as text; true or false; "" or null to empty it), or { input?, bold?, format? } where format is ${FORMATS.map((f) => `"${f}"`).join(", ")} or null. Cells not named are left as they are. Answers how many changed, \`moves\`, and as \`errors\` why a formula in those cells shows an error (the first ${ERRORS} of them; \`more\` says whether some are left out). It is written all the same: correct it and write it again.`,
         parameters: {
           type: "object",
           properties: {

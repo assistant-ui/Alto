@@ -25,7 +25,8 @@ A website embed provides fewer services than Alto. For example, `@alto-os/shell`
 | Message | Purpose |
 | --- | --- |
 | `alto:hello` | Request startup context. The sandbox can make a preliminary request, which says with `secrets` that its page passes a frame’s `dbat.secret` on to the broker. An SDK can flag that it acknowledges deleted files. |
-| `alto:hello:reply` | Return the checked identity and available context. This can include version, build, the active file (`grain`), removed file IDs, space reserved for the shell and embed details. |
+| `alto:hello:reply` | Return the checked identity and available context. This can include version, build, the active file (`grain`), removed file IDs, space reserved for the shell and embed details. A site can include `data` (experimental, at most 64 KB of JSON). |
+| `alto:data` | Experimental. The frame sends just the type, without an ID, once it’s listening. If the JSON text has changed since the hello, the parent sends `{ type: "alto:data", data }`. It sends the whole value again on each change. |
 | `alto:removed-done` | Acknowledge IDs after the app has cleaned up removed local files. |
 | `alto:painted` | The frame reports its initial paint. A shell can have a fallback if the signal never arrives. |
 | `alto:unseen` | The parent says that it keeps the frame out of sight until `alto:painted`. A browser may not report a paint there, so the frame then sends `alto:painted` once it has text or a loaded image to show. With `load: true` it does so when its page has loaded, even if the page is still empty. |
@@ -54,7 +55,7 @@ The page can paint before a hosted file connects. Use [`alto.ready()`](#/app-sdk
 
 | Message | What the frame or parent does |
 | --- | --- |
-| `alto:location` | The frame reports its current path and history state, with `loaded` true in a page’s first report. While the parent manages history, `push` makes a step in the parent’s history, `leaving` says another page of the app loads next, `from` gives the scroll position of the page it left, and `by` asks for the app’s own `history.go()`, which follows a press in the app (without one, once per step). |
+| `alto:location` | The frame reports its current path and history state, with `loaded` true in a page’s first report, and `returned`, the time it began to load, when the browser loaded that page for a Back or Forward. While the parent manages history, `push` makes a step in the parent’s history, `leaving` says another page of the app loads next, `from` gives the scroll position of the page it left, and `by` asks for the app’s own `history.go()`, which follows a press in the app (without one, once per step). |
 | `alto:own-history` | The parent changes whether it manages history. The frame reports the current location. While it does, links, `location.hash` and `pushState()` in the app replace the frame’s entry, so `navigate` events have the type `replace`. |
 | `alto:navigate` | The parent requests an app path and can supply history state, a scroll position and whether the page has to load. This is for paths inside the app. |
 | `alto:open-external` and `alto:open-external:reply` | Ask the parent to handle a link. Check for refusal and leave a usable fallback. |
@@ -131,6 +132,8 @@ An app needs the appropriate declaration and access to the file. Use [`alto.agen
 ## Embeds and shell UI
 
 `alto:embed` identifies a target, a rectangle and an embed ID. `alto:embed-size` reports content height. `alto:embed-end` removes the frame. `alto:selection` lets the shell pass the current selection to an embedded page. A selection is a hint about what to show. It doesn’t authorize a write. [Embed a page or file](#/app-sdk/embed-a-page-or-file).
+
+A page given `data` also sends `{ type: "alto:embed-size", height }` to its parent, without an ID. The parent passes the height in CSS pixels to `onHeight`.
 
 For the shell’s own file previews, `alto:picture` reports the file’s `address` and the preview’s `state`. The state is `waiting` while the preview loads, `shown` when it appears, or `none` when no preview is available.
 

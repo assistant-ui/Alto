@@ -207,8 +207,8 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
             .sort((a, b) => byName(titleOf(a.id), titleOf(b.id)))
             .map((file): Row => ({ key: `file:${file.id}`, kind: "file", file })),
         ];
-  /** Whether what is on a host isn't known, as it doesn't answer: the cloud's folders and names too. */
-  const unread = (host: string) => (byHost.has(host) && !byHost.get(host)) || (host === CLOUD && treeUnread);
+  const unplaced = mode === "open" && treeUnread && !!byHost.get(CLOUD);
+  const unread = (host: string) => (byHost.has(host) && !byHost.get(host)) || (host === CLOUD && mode !== "open" && treeUnread);
   const asking = (host: string) => (host === CLOUD && tree === null) || !byHost.has(host);
   const loading = place !== null && asking(place.host) && !unread(place.host);
   /** The hosts to say it of under the list, which isn't all there is without them; an empty one says it itself (`empty`). New and Save say it of the one the file goes to. */
@@ -276,8 +276,8 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
   /**
    * Does what was pressed, `work`, which ends in answer(). Until its request goes out (`sending`) nothing is made, however long the
    * app's build takes to go up, and Cancel stops it. From then on the dialog waits, for as long as a change is waited for:
-   * then it says so and lets go. The request isn't stopped: its answer, while the dialog is still open and nothing else was pressed,
-   * counts as it would have before.
+   * then it says so and lets go. The request isn't stopped, and the dialog may still end with its answer: a Create's while its file is
+   * the last one asked for, a Save's always, since a draft is saved once.
    */
   const press = (from: string, may: string, work: (sending: Sending) => Promise<void>, refused?: (e: CloudError) => boolean) => {
     const mine = ++turn.current;
@@ -305,15 +305,16 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
       .finally(() => heard?.());
   };
 
-  /** What the cloud makes a file under, for the same file again: pressed anew after no answer, it finds the one there is, if any, and makes no second. */
-  const under = useRef({ file: "", once: "" });
+  /** The file last asked for, and what the cloud makes each one under: pressed anew after no answer, it finds the one there is, if any, and makes no second. */
+  const under = useRef({ file: "", once: new Map<string, string>() });
   const create = (at = place) => {
     if (!app || !at || busy) return;
     const folder = keepsFolders(at.host) ? at.folder : "";
     const named = name.trim() || app.name;
     const file = JSON.stringify([app.bundleId, at.host, folder, named]);
-    if (under.current.file !== file) under.current = { file, once: crypto.randomUUID() };
-    const { once } = under.current;
+    under.current.file = file;
+    const once = under.current.once.get(file) ?? crypto.randomUUID();
+    under.current.once.set(file, once);
     press(
       at.host,
       "Your file may be there",
@@ -330,7 +331,10 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
       },
       (e) => {
         // Made before, and in Trash since: the next press makes another.
-        if (e.code === "exists") under.current.file = "";
+        if (e.code === "exists") {
+          under.current.file = "";
+          under.current.once.delete(file);
+        }
         if (e.code !== "name-taken") return false;
         // Where it was to go: the dialog may have moved there as this began (createOnServer).
         setRefused({ why: e.message, at });
@@ -616,9 +620,10 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
           </div>
         )}
 
-        {!error && missing.length > 0 && (
+        {!error && (unplaced || missing.length > 0) && (
           <p className="picker-missing -mt-1 mx-0 mb-0 text-ui text-muted-foreground" role="status">
-            {filesUnread(missing).message}
+            {unplaced && "Alto can't read the names and folders of your cloud files right now, so drafts are listed too. "}
+            {missing.length > 0 && filesUnread(missing).message}
           </p>
         )}
 

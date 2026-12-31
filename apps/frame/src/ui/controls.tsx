@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { commitFirst, composing, escapes, radioKeys } from "alto-ui/keys";
 import { Select } from "alto-ui";
@@ -14,7 +14,7 @@ export function IconButton({
 }: {
   icon: IconName;
   label: string;
-  onClick: () => void;
+  onClick: (e: MouseEvent) => void;
   pressed?: boolean;
   disabled?: boolean;
   className?: string;
@@ -206,7 +206,10 @@ export function ColorSwatch({ label, color, disabled, onPreview, onCommit }: { l
 export function HexField({ label, color, readOnly, onCommit }: { label: string; color: string; readOnly?: boolean; onCommit: (color: string) => void }) {
   const shown = color.replace("#", "").toUpperCase();
   const [draft, setDraft] = useState<string | null>(null);
+  /** As the field was entered: left as it was, it puts nothing over a color somebody picked meanwhile. */
+  const from = useRef(shown);
   const commit = () => {
+    if (draft === from.current) return setDraft(null);
     const hex = (draft ?? "").trim().replace(/^#/, "");
     setDraft(null);
     const full = /^[0-9a-f]{3}$/i.test(hex) ? hex.replace(/./g, "$&$&") : hex;
@@ -218,7 +221,7 @@ export function HexField({ label, color, readOnly, onCommit }: { label: string; 
       value={draft ?? shown}
       readOnly={readOnly}
       onFocus={(e) => {
-        setDraft(shown);
+        setDraft((from.current = shown));
         e.currentTarget.select();
       }}
       onChange={(e) => setDraft(e.target.value)}

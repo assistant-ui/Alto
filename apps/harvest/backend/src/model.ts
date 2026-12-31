@@ -180,6 +180,8 @@ export interface Listed {
   text: string;
   /** The whole text's length in characters (code points, as SQLite counts them). */
   size: number;
+  /** A list's cut text: where the rest starts, as `from` takes it. */
+  rest?: number;
   /** When a post under its key last replaced its text (ISO): a read in parts that sees it change starts again. */
   updated?: string;
   note?: string;

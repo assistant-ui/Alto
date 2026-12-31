@@ -78,12 +78,16 @@ export function links(text: string): string[] {
   const found: string[] = [];
   const start = /https?:\/\//gi;
   const labelChar = String.raw`(?:\\.|[^\n\\[\]])`;
+  // Only a title can follow the destination. In “[a]: nice site” the second group stays undefined.
+  const title = String.raw`(?:[ \t]+["'(].*["')])?[ \t]*$`;
   const definition = new RegExp(
-    String.raw`^ {0,3}\[(${labelChar}+)\]:[ \t]*(?:\n[ \t]*)?<?(?=\S)`,
+    String.raw`^ {0,3}\[(${labelChar}+)\]:[ \t]*(?:\n[ \t]*)?<?(?=\S+(?:(${title})|))`,
     "gm",
   );
   const addressAt = (index: number) => decodeLink(readLink(source.slice(index), true));
   const references = new Map<string, string>();
+  // For [text][] and [text]. Any brackets look like these, so a note like “[a]: nice site” must not define them.
+  const shortReferences = new Map<string, string>();
   const destinations = new Set<number>();
   // A definition can follow its uses. The first definition of a name wins.
   for (const match of source.matchAll(definition)) {
@@ -91,10 +95,11 @@ export function links(text: string): string[] {
     const index = match.index + match[0].length;
     destinations.add(index);
     if (!references.has(key)) references.set(key, addressAt(index));
+    if (match[2] !== undefined && !shortReferences.has(key)) shortReferences.set(key, addressAt(index));
   }
   // Pairs of backslashes leave the opening bracket unescaped.
   const textStart = new RegExp(String.raw`(?<!\\)(?:\\\\)*(\[${labelChar}*)$`);
-  const textEnd = new RegExp(String.raw`^(${labelChar}*)\](?:\(\s*<?|\[(${labelChar}+)\])`);
+  const textEnd = new RegExp(String.raw`^(${labelChar}*)\](?:(\()\s*<?|\[(${labelChar}*)\])?`);
   for (let at = start.exec(source); at; at = start.exec(source)) {
     const before = source.slice(0, at.index);
     const prefix = before.endsWith("<") ? before.slice(0, -1) : before;
@@ -104,9 +109,12 @@ export function links(text: string): string[] {
     // Use the original boundaries before escapes and character references shorten the URL.
     const after = at.index + link.length;
     const end = label ? textEnd.exec(source.slice(after)) : null;
+    // In [text][] and [text] the text is the name. This also reads the name in the definition itself.
     const target = end?.[2]
-      ? references.get(referenceKey(end[2]))
-      : end && addressAt(after + end[0].length);
+      ? addressAt(after + end[0].length)
+      : end?.[3]
+        ? references.get(referenceKey(end[3]))
+        : end && shortReferences.get(referenceKey(label!.slice(1) + link + end[1]!));
     const markdown = destination || target != null;
     if (label && !markdown) link = link.split("\\", 1)[0]!;
     if (before.endsWith("‘")) {
@@ -278,10 +286,12 @@ const notAdding = String.raw`(?<![\d%‰\p{Sc}]|\(${priceSign}?\p{Sc}?${space}?\
 // Phone numbers: “+44 20 7946 0958”, “(030) 123 4567”, “030 123 4567” and “555-123-4567”.
 const phoneSeparator = `[${spaceChars}()./${hyphenChars}]`;
 const localSeparator = `[${spaceChars}${hyphenChars}]`;
+// In “045 2026-12-29” a date follows the number. “0151 2345-67-89” is a phone number: there is no month 67.
+const yearFirstDate = String.raw`(?:19|20)\d{2}(?:[${hyphenChars}]${monthNumber}[${hyphenChars}]|/${monthNumber}/)${day}(?!\d)`;
 const phones = [
   String.raw`\+\d(?:(?!${space}{1,2}${listDate}(?!\d))${phoneSeparator}{0,2}\d){6,14}`,
   String.raw`\(\d{2,5}\)${space}?\d{2,}(?:${localSeparator}\d{2,})*`,
-  String.raw`0\d{2,4}${space}\d{3,}(?:${localSeparator}\d{2,})*`,
+  String.raw`0\d{2,4}(?!${space}${yearFirstDate})${space}\d{3,}(?:${localSeparator}\d{2,})*`,
   String.raw`(?:1[${hyphenChars}])?\d{3}[${hyphenChars}]\d{3}[${hyphenChars}]\d{4}`,
 ];
 const phone = String.raw`${notAdding}${phones[0]}(?!\d)|${phones[1]}|(?<![\p{L}\p{N}_.]|\d,)(?:${phones[2]}|${phones[3]}(?=,\d))`;
@@ -435,10 +445,10 @@ function phonesAndAmounts(text: string) {
 const groupedAfterTime = String.raw`(?:\d{1,3}[${spaceChars}.'’]|\d{1,2},)\d{3}(?!\d)`;
 // With one or three digits after the colon, “1:2,500,000” and “1:250,000” can't be times.
 const groupedScale = String.raw`1:(?:\d|[1-9]\d\d)(?:,\d{3})+`;
-// Skip each “,000” inside “1:10,000,000,5 €” before looking back over the whole scale.
+// Don't split before a whole “,000”: it stays with the scale in “1:10,000,000,5 €” and “1:2,500,000 200 €”.
 // In “1:50,000 12345”, the zeros belong to the scale even though “000 12345” fits the local phone pattern.
 const amountAfterTime = new RegExp(
-  String.raw`(?!,000,${digit})(?<=(?<!\d[.:/]?)(?:${bareTime}(?:,000)*|${groupedScale})),` +
+  String.raw`(?!,000(?!\d))(?<=(?<!\d[.:/]?)(?:${bareTime}(?:,000)*|${groupedScale})),` +
     String.raw`(?=(?!000)${phones[2]}|${phones[3]}(?!\d)|\d+(?:[.,]\d+)?${exponent}|` +
     String.raw`${groupedAfterTime}|${digit}+${numberEnd}${space}?[%‰\p{Sc}](?!\d))`,
   "u",

@@ -5,7 +5,7 @@
 import type { LogoMark } from "./icons";
 
 /** On a grid of 24, from one color: the pale body, the detail in a little more than the color itself, and what is `soft` between the two. */
-const app = (color: string, pale: string, detail: string, soft = ""): LogoMark => {
+/* @__NO_SIDE_EFFECTS__ */ const app = (color: string, pale: string, detail: string, soft = ""): LogoMark => {
   const layer = (fill: string, shapes: string) =>
     shapes && `<g fill='${fill}' stroke-linecap='round' stroke-linejoin='round'>${shapes.replaceAll("<l ", `<path fill='none' stroke-width='1.5' stroke='${fill}' `)}</g>`;
   const tint = (share: number, to = "#fff") => `color-mix(in oklab, ${color} ${share}%, ${to})`;

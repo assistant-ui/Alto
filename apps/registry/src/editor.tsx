@@ -93,7 +93,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
     setDraft(made);
   };
   if (own.current && own.current === JSON.stringify(plain(draft))) own.current = undefined;
-  useLayoutEffect(() => onDraw({ name: component?.name, draft: component || dirty ? draft : { ...draft, files: [] }, write: (made) => (setProblem(undefined), others(plain(made))) }));
+  useLayoutEffect(() => onDraw({ name: component?.name, draft: base.version || dirty ? draft : { ...draft, files: [] }, write: (made) => (setProblem(undefined), others(plain(made))) }));
   useLayoutEffect(() => () => onDraw(undefined), []);
   const [ran, setRan] = useState<{ files: SandboxFile[]; runs: number }>();
   const [asking, setAsking] = useState<"leave" | "remove">();
@@ -121,6 +121,14 @@ export function Editor({ component: opened, icon, components, commands, once, co
     if (takeIn(now).clash) say({ text: "Somebody else changed the same lines, so it stays", detail: "Yours are kept here. Look it over before you save.", problem: true });
   }, [stays, now, base]);
   const [saving, setSaving] = useState(false);
+  // Somebody removed it: what is here stays, and is a new one's from now on. Not while a save or a remove from here is out.
+  const gone = !!component && !now && !saving;
+  useEffect(() => {
+    if (!gone) return;
+    setComponent(undefined);
+    setAsking((was) => (was === "remove" ? undefined : was));
+    say({ text: "This component was removed", detail: "Your copy is still here. Add it to keep it as a new one.", problem: true });
+  }, [gone]);
   const save = async () => {
     if (saving) return;
     if (!draft.title.trim()) return setProblem("Give it a name."), setTries((n) => n + 1);
@@ -155,12 +163,16 @@ export function Editor({ component: opened, icon, components, commands, once, co
   const svg = svgOf(draft.files);
   const run = () => setRan((was) => ({ files: draft.files, runs: (was?.runs ?? 0) + 1 }));
   const remove = async () => {
+    if (saving) return;
+    setSaving(true);
     try {
       await commands.remove(component!.id, base.version);
       onClose();
     } catch (e) {
       setStays(refusedAs(e) === "changed");
       say({ text: errorText(e), problem: true });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -212,7 +224,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
             {(!svg || component) && (
               <div className="pill">
                 {!svg && <IconButton icon={PlayIcon} label={ran ? "Run again" : "Run"} onClick={run} />}
-                {component && <IconButton icon={Delete02Icon} label="Remove" onClick={() => setAsking("remove")} />}
+                {component && <IconButton icon={Delete02Icon} label="Remove" disabled={saving} onClick={() => setAsking("remove")} />}
               </div>
             )}
             <button type="button" className="solid-btn" disabled={saving || (!!component && !dirty)} onClick={() => void save()}>

@@ -32,7 +32,6 @@ export const READ = {
   parameters: { type: "object", properties: {} },
 };
 
-const UNUSED = "As read gives it. Not used.";
 /** What adding a comment takes, and what settling a thread does: the same for the file's MCP server and the page's assistant. */
 export const COMMENT = {
   description: `Adds a comment beside the page, for the people on it: a new thread, about the page or about some words of it, or an answer in a thread. It changes nothing on the page itself. The same comment sent twice is added once. Answers how many comments the page has.`,
@@ -45,12 +44,6 @@ export const COMMENT = {
       block: { type: "string", description: "For a new thread about some words: the id of the block they are in." },
       quote: { type: "string", description: `For a new thread about some words: those words, as the block has them, at most ${COMMENTS.quote} characters.` },
       from: { type: "integer", description: "How far into the block's words the quote begins, where they have it more than once." },
-      author: { type: "string", description: UNUSED },
-      agent: { type: "boolean", description: UNUSED },
-      at: { type: "integer", description: UNUSED },
-      edited: { type: "integer", description: UNUSED },
-      resolved: { type: "boolean", description: UNUSED },
-      reactions: { type: "object", description: UNUSED },
     },
     required: ["id", "text"],
     additionalProperties: false,
@@ -69,7 +62,7 @@ export const RESOLVE = {
 };
 
 export const EDIT = {
-  description: `Changes the page. put: blocks that are new or changed, whole (a new one goes last unless place names it). place: where blocks go, one after another, each after another block's id or first (null). remove: ids. files: the code its examples draw from, by path. A block or a file that has words is replaced or removed only as you read it: with a block's rev in put, in revs for those of remove, and in fileRevs for files. Where somebody has changed one since, nothing of the edit is done, and the refusal has what it says now, with its rev. A rev with one that somebody has deleted since is refused too. A page holds at most ${MAX.blocks} blocks of ${MAX.text} characters, ${MAX.chars} in all. The same edit sent twice changes nothing more. Answers how many blocks the page has, and the new revs of the blocks (revs) and files (fileRevs) it put.`,
+  description: `Changes the page. put: blocks that are new or changed, whole (a new one goes last unless place names it). place: where blocks go, one after another, each after another block's id or first (null). remove: ids. files: the code its examples draw from, by path. A block or a file that has words is replaced or removed only as you read it: with a block's rev in put, in revs for those of remove, and in fileRevs for files. Where somebody has changed one since, nothing of the edit is done, and the refusal has what it says now, with its rev. A rev with one that somebody has deleted since is refused too. A page holds at most ${MAX.blocks} blocks of ${MAX.text} characters, ${MAX.chars} in all. The same edit sent twice changes nothing more. Answers how many blocks the page has, and the new revs of the blocks (revs) and files (fileRevs) it put. missing: ids in remove and place, after too, that are no block of the page; the rest is done.`,
   parameters: {
     type: "object",
     properties: {

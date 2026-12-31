@@ -23,8 +23,8 @@ format). The raw files are the record; the trajectory is made from them each tim
   session's page (its machine's importer, or the owner) frees its room for good: imports skip it after.
 - **The converters** (`@assistant-ui/trajectory/convert`): Claude Code and Antigravity CLI to trajectories. The page (`src/viewer.tsx`) fetches a session's raw files and converts them in the browser; the MCP
   `session` tool converts them in the file. Both pick and read the files with `shared/read.ts`.
-- **Agents** (the file's address + `/mcp`, read-only): `sessions { limit? }` lists the sessions, newest activity
-  first, and `session { machine, agent, session, from?, limit? }` answers one as a trajectory document, steps from `from`,
+- **Agents** (the file's address + `/mcp`, read-only): `sessions { from?, limit? }` lists the sessions, newest activity
+  first (100 unless given), with `more`, `next` and `total`, and `session { machine, agent, session, from?, limit? }` answers one as a trajectory document, steps from `from`,
   at most `limit` (50 unless given) and about 80 KB of them, with `more` and `next` to continue. Sub-agents' logs are
   read only once the window passes the session's own steps; a session over 16 MB raw is refused. Anyone on the file
   lists the sessions and reads one; a viewer's is redacted.

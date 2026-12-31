@@ -5,6 +5,7 @@
 // A time counts only if its clock was the person's wait: not one that overlaps a time the page was hidden, frozen or
 // under a native dialog (wasAway), nor one the computer slept through (waited).
 import type { FirstContent } from "../../../../../packages/protocol/src/perf-reports";
+import type { watchSlowSpots } from "../../../../sandbox/src/slow-spots";
 import type { OpenTiming } from "../../runtime/sandbox/sandbox";
 import { composing } from "alto-ui/keys";
 import { tabAt } from "../../shell/tabs/navigation/addresses";
@@ -278,13 +279,11 @@ export function resumeOpen(where: string): void {
   if (open?.where === where && open.over && !open.awaits && where === here()) waiting(performance.now(), drift(), where, { resumed: true });
 }
 
-/** An input this long is a clock that ran on (MAX_FRAME_MS). */
-const MAX_INPUT_MS = 30_000;
 /** How often a page that stays in front sends what it has. */
 const EVERY_MS = 5 * 60_000;
 
 /** Starts the watching; `send` gets what was counted, when the page hides (then at once) and every few minutes while the browser is idle. */
-export function watchTimings(spots: { wasAway: typeof away; largestPaint: () => { ms: number; route: string; target?: string } | undefined }, send: (requests: Timing[][]) => void): void {
+export function watchTimings(spots: ReturnType<typeof watchSlowSpots>, send: (requests: Timing[][]) => void): void {
   // A browser that runs a test isn't anybody's.
   if (navigator.webdriver) return;
   away = spots.wasAway;
@@ -378,7 +377,7 @@ export function watchTimings(spots: { wasAway: typeof away; largestPaint: () => 
       const i = inputs.findIndex((i) => i.what === s.what && i.at >= s.at - 1 && i.at <= s.at + 2000);
       const own = i < 0 ? s : inputs.splice(i, 1)[0]!;
       if (own.skip) continue;
-      if (s.ms <= MAX_INPUT_MS && !away(s.start, s.start + s.ms)) rows.add(s.what, placeOf(own.path), own.part, s.ms);
+      if (s.ms <= spots.maxFrameMs && !away(s.start, s.start + s.ms)) rows.add(s.what, placeOf(own.path), own.part, s.ms);
     }
     // One this new may be slow, and not told yet: it isn't counted.
     const till = performance.now() - 300;
@@ -388,7 +387,7 @@ export function watchTimings(spots: { wasAway: typeof away; largestPaint: () => 
     if (frameWatch) frames.push(...frameWatch.takeRecords());
     for (const s of scrolls) {
       const longest = Math.max(0, ...frames.filter((f) => f.startTime < s.till && f.startTime + f.duration > s.at).map((f) => f.duration));
-      if (longest <= MAX_INPUT_MS && !away(s.at, s.till)) rows.add("scroll", placeOf(s.path), s.part, longest);
+      if (longest <= spots.maxFrameMs && !away(s.at, s.till)) rows.add("scroll", placeOf(s.path), s.part, longest);
     }
     scrolls = [];
     frames = [];

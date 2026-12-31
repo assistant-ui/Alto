@@ -1,7 +1,8 @@
 // Live deck editing state: rebase over remote edits, SentSaves tracking, caret preservation, and conflict/agent restore.
 import { errorText } from "alto-ui/error-text";
-import { changedLines, heardWaiting, lay, typedWaiting, type Waiting } from "alto-ui/lay";
+import { heardWaiting, lay, typedWaiting, type Waiting } from "alto-ui/lay";
 import { onPageAway } from "alto-ui/on-page-away";
+import { BOX, ownUndo } from "alto-ui/own-undo";
 import { kept } from "alto-ui/rebase";
 import { SentSaves } from "alto-ui/saves";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
@@ -9,7 +10,7 @@ import { flushSync } from "react-dom";
 import { StatewireSendError } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { lf, slideAt, split } from "../shared/deck";
-import { conflicts, lineRanges, rebase, restore, shiftRanges, type Range } from "./merge";
+import { conflicts, inMoved, lineRanges, rebase, restore, shiftRanges, type Range } from "./merge";
 
 const SAVE_MS = 400;
 
@@ -85,10 +86,10 @@ export function useDeckEditor({
 
   const known = state && state.rev > base.current.rev ? lf(state.text) : base.current.text;
   const text = draft ?? known;
-  // A text box holds its own undo steps, which a change that isn't this person's typing (someone else's, a merge) would
-  // leave stale: Undo then Redo replayed them over the new text. Such a change gets a fresh text box (its key), the
-  // focus, selection and scroll carried over below; not while an input method composes, which a new box would end.
-  const box = useRef({ key: 0, focused: false, scroll: 0 });
+  /** Where the text box was scrolled to, as a change that isn't this person's typing is drawn in it. */
+  const scroll = useRef<number>(undefined);
+  /** Undo is the page's (alto-ui/own-undo): it takes back this person's words alone, and none that are stale. */
+  const undo = useRef<ReturnType<typeof ownUndo<HTMLTextAreaElement>>>(undefined);
   const composing = useRef(false);
   /** What the text box waits with for that composition to end, once a change came. */
   const behind = useRef<Waiting>(undefined);
@@ -102,7 +103,7 @@ export function useDeckEditor({
     behind.current = undefined;
   } else if (shownBox.value !== text) {
     if (composing.current || behind.current) boxText = behind.current?.box ?? shown.current;
-    else box.current = { key: box.current.key + 1, focused: document.activeElement === shownBox, scroll: shownBox.scrollTop };
+    else scroll.current = shownBox.scrollTop;
   }
   const parts = useMemo(() => split(text), [text]);
   const slides = useMemo(() => parts.map((p) => p.text), [parts]);
@@ -221,26 +222,13 @@ export function useDeckEditor({
     const b = behind.current;
     if (!b) edit(value);
     // The input event that ends a composition may say nothing new.
-    else if (value !== b.box) edit((behind.current = step(b, value)).text);
+    else if (value !== b.box) edit((behind.current = typedWaiting(b, value)).text);
     clearTimeout(timer.current);
     timer.current = setTimeout(save, SAVE_MS);
     track();
   }
 
-  /** Once a line goes below someone else's, keep composing in it. A letter of the syllable may be in their line too. */
-  function step(b: Waiting, value: string): Waiting {
-    const [head, end] = changedLines(b.box, value);
-    const tail = value.length - end;
-    // Before settle runs, the next input may already be on another line.
-    if (head < b.head || tail < b.tail) b = { ...b, over: b.box, theirs: b.text, head: 0, tail: 0 };
-    const next = typedWaiting(b, value);
-    const line = value.slice(head, end);
-    if (next.text !== `${b.theirs.trimEnd()}\n\n${line}`) return next;
-    const at = next.text.length - line.length;
-    return { ...next, over: line, theirs: next.text, head, tail, move: (i) => (i >= head && i <= end ? at + i - head : next.move(i)) };
-  }
-
-  /** The change that waited for a composition to end, in a fresh text box. */
+  /** The change that waited for a composition to end, in the text box. */
   const settle = useRef(() => {});
   settle.current = () => {
     const t = editor.current;
@@ -280,18 +268,14 @@ export function useDeckEditor({
   useLayoutEffect(() => {
     const was = shown.current;
     shown.current = boxText;
+    undo.current?.heard();
+    if (editor.current && scroll.current !== undefined) editor.current.scrollTop = scroll.current;
+    scroll.current = undefined;
     const move = moveCaret.current;
     moveCaret.current = undefined;
     const t = editor.current;
     const [start, end] = selection.current;
     if (was === boxText && !move) return;
-    // A fresh text box (box above): where the last one was.
-    const fresh = box.current;
-    if (t && fresh.key && t.dataset.box !== String(fresh.key)) {
-      t.dataset.box = String(fresh.key);
-      t.scrollTop = fresh.scroll;
-      if (fresh.focused) t.focus({ preventScroll: true });
-    }
     const range: [number, number] | undefined =
       move && start === end ? [move(start), move(end)] : kept(was, boxText, start, end);
     // The selected text changed under it: typing goes nowhere until the person picks again.
@@ -323,7 +307,7 @@ export function useDeckEditor({
     const [start, end] = selection.current;
     moved.current = false;
     t.setSelectionRange(start, end);
-    if (!unpicked.current || !box.current.key) t.focus();
+    if (!unpicked.current) t.focus();
     track();
   }, [editing]);
 
@@ -331,7 +315,9 @@ export function useDeckEditor({
   function onFocus() {
     unpicked.current = false;
     const t = editor.current;
-    if (!moved.current || !t) return;
+    if (!t) return;
+    undo.current = ownUndo(t, BOX);
+    if (!moved.current) return;
     moved.current = false;
     t.setSelectionRange(...selection.current);
     track();
@@ -388,9 +374,10 @@ export function useDeckEditor({
       (r) => {
         if (r.rev !== byAgent?.rev) return;
         // Typing not saved yet stays, over the restored deck; in the lines that are restored, below it.
-        const merged = mine.current === undefined ? undefined : lay(base.current.text, mine.current, lf(r.text));
+        const [was, now] = [base.current.text, lf(r.text)];
+        const merged = mine.current === undefined ? undefined : (inMoved(was, mine.current, now) ?? lay(was, mine.current, now));
         if (merged) moveCaret.current = merged.move;
-        flushSync(() => edit(merged?.text ?? lf(r.text)));
+        flushSync(() => edit(merged?.text ?? now));
         save();
       },
       (e: unknown) => setProblem(errorText(e)),
@@ -413,7 +400,6 @@ export function useDeckEditor({
     problem,
     refusal,
     editor,
-    boxKey: box.current.key,
     onInput,
     onFocus,
     // Only the person's own selection: setting the text while the focus is elsewhere moves the browser's.

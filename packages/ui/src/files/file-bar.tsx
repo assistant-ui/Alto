@@ -105,12 +105,14 @@ function NameMenu({ file, canEdit, run, items }: Open) {
 }
 
 function Rename({ file, onClose }: { file: AppFile; onClose: () => void }) {
-  const [name, setName] = useState(file.name);
+  // As the dialog opened: a name given meanwhile isn't written over.
+  const [from] = useState(file.name);
+  const [name, setName] = useState(from);
   const [error, setError] = useState<string>();
   const save = (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || name.trim() === file.name) return onClose();
-    alto.files.rename(file.address, name.trim(), { from: file.name }).then(onClose, (e: unknown) => setError(errorText(e)));
+    if (!name.trim() || name.trim() === from) return onClose();
+    alto.files.rename(file.address, name.trim(), { from }).then(onClose, (e: unknown) => setError(errorText(e)));
   };
   return (
     <Dialog

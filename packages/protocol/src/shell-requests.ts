@@ -1,6 +1,7 @@
 /** Every request an app's frame asks Alto's shell, by the `type` of its message, and who sends it: @alto-os/sdk, an app's own code, or only builds from before the SDK dropped it. */
 export interface ShellRequests {
   "alto:hello": { sender: "sdk" };
+  "alto:data": { sender: "sdk" };
   "alto:removed-done": { sender: "sdk" };
   "alto:new-grain": { sender: "sdk" };
   "alto:open-grain": { sender: "sdk" };
@@ -58,3 +59,17 @@ export interface ShellRequests {
 }
 export type ShellRequestName = keyof ShellRequests;
 export type SdkRequestName = { [K in ShellRequestName]: ShellRequests[K]["sender"] extends "sdk" ? K : never }[ShellRequestName];
+
+/**
+ * Send the browser's word on a press with the messages that need it. Only the browser can say it was in this frame.
+ * Keep this self-contained: the sandbox puts its source in the app's page (inject.ts).
+ */
+export function postToShell(message: { type: string; [key: string]: unknown }, targetOrigin: string, transfer?: Transferable[]) {
+  const { type } = message;
+  const press = type === "alto:pressed" || type === "alto:save-key" || type === "alto:assistant-key" ||
+    type === "alto:open-external" || type === "alto:ai" || (type === "alto:permission" && message.request === true) ||
+    type === "alto:experimental-hosts" || (type === "alto:experimental-site" && message.op === "call") ||
+    (type === "alto:experimental-assistant" && ("begin" in message || "open" in message));
+  if (press) window.parent.postMessage(message, { targetOrigin, transfer, includeUserActivation: true } as WindowPostMessageOptions);
+  else window.parent.postMessage(message, targetOrigin, transfer);
+}

@@ -48,40 +48,44 @@ export async function whatsNewFile(request: Request, env: Env, key: string): Pro
 
 /** The Mac apps people download, by their folder in the site and in the bucket: Alto, and Agentbase, whose place it takes. */
 const MAC_APPS: Record<string, string> = { desktop: "Alto", agentbase: "Agentbase" };
-/** /<folder>/<name>-mac.zip or .dmg, a build's own of either, or the manifest that names the newest (each app's release). */
-const MAC_FILE = /^\/(desktop|agentbase)\/((Alto|Agentbase)-mac(-[0-9a-f]{16})?\.(zip|dmg|json|blocks|runtime))$/;
+/** What a Mac app has there, by its ending. `altoBuild`: only a build of Alto's own address has it. */
+const MAC_KINDS: Record<string, { type: string; altoBuild: boolean }> = {
+  json: { type: "application/json", altoBuild: false }, // The manifest names the newest build.
+  zip: { type: "application/zip", altoBuild: false }, // The zip holds the app.
+  dmg: { type: "application/x-apple-diskimage", altoBuild: false }, // The disk image holds the app to drag into Applications.
+  blocks: { type: "application/octet-stream", altoBuild: true }, // Which blocks the build's zip is made of.
+  runtime: { type: "application/zip", altoBuild: true }, // The agent runtime, a zip under another name.
+};
+const MAC_FILE = new RegExp(`^/(desktop|agentbase)/((Alto|Agentbase)-mac(-[0-9a-f]{16})?\\.(${Object.keys(MAC_KINDS).join("|")}))$`);
 
-/**
- * GET or HEAD of those, for anyone: the download people get, and installed apps' updates. <name>-mac.zip is the newest
- * build's zip, the one <name>-mac.json names as `file`, and <name>-mac.dmg its disk image, `dmg.file` there, or that
- * zip while it has none; each build's own keep.
- */
+/** GET or HEAD for anyone. The newest zip and disk image lead to a build's own address so a download can resume. */
 export async function macDownload(request: Request, env: Env, pathname: string): Promise<Response> {
   const notFound = () => Response.json({ error: "not-found" }, { status: 404 });
   const [, folder, name, app, build, kind] = MAC_FILE.exec(pathname) ?? [];
   if (!folder || !name || MAC_APPS[folder] !== app || (build && kind === "json") || !env.DOWNLOADS) return notFound();
-  if ((kind === "blocks" || kind === "runtime") && (!build || app !== "Alto")) return notFound();
+  const { type, altoBuild } = MAC_KINDS[kind!]!;
+  if (altoBuild && (!build || app !== "Alto")) return notFound();
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
-  let file = name;
   if (!build && kind !== "json") {
     const manifest = await env.DOWNLOADS.get(`${folder}/${app}-mac.json`);
     const newest = manifest && (await manifest.json<{ file?: unknown; dmg?: { file?: unknown } }>());
     // A new build is out as a zip some minutes before its disk image is: the image's address leads to that meanwhile.
-    if (kind === "dmg" && newest?.file && !newest.dmg) return new Response(null, { status: 302, headers: { Location: `/${folder}/${app}-mac.zip`, "Cache-Control": "no-store" } });
-    const named = kind === "zip" ? newest?.file : newest?.dmg?.file;
-    const [, , , of, , as] = (typeof named === "string" && MAC_FILE.exec(`/${folder}/${named}`)) || [];
-    if (typeof named !== "string" || of !== app || as !== kind) return notFound();
-    file = named;
+    const want = kind === "dmg" && !newest?.dmg ? "zip" : kind;
+    const named = want === "zip" ? newest?.file : newest?.dmg?.file;
+    if (typeof named !== "string") return notFound();
+    const location = `/${folder}/${named}`;
+    const [, , , of, hash, as] = MAC_FILE.exec(location) ?? [];
+    if (!hash || of !== app || as !== want) return notFound();
+    return new Response(null, { status: 302, headers: { Location: location, "Cache-Control": "no-store" } });
   }
-  const key = `${folder}/${file}`;
+  const key = `${folder}/${name}`;
   const download = request.method === "GET" && !(build && request.headers.has("Range")) ? await env.DOWNLOADS.get(key) : undefined;
   const object = download === undefined ? await env.DOWNLOADS.head(key) : download;
   if (!object) return notFound();
   const headers = new Headers({
-    "Content-Type": object.httpMetadata?.contentType ?? { json: "application/json", blocks: "application/octet-stream", runtime: "application/zip", zip: "application/zip", dmg: "application/x-apple-diskimage" }[kind!]!,
+    "Content-Type": object.httpMetadata?.contentType ?? type,
     "Content-Length": String(object.size),
     ETag: object.httpEtag,
-    // A build's own never change; the newest ones and the manifest do.
     "Cache-Control": build ? "public, max-age=31536000, immutable" : "no-cache",
     "X-Content-Type-Options": "nosniff",
   });

@@ -21,10 +21,11 @@ import { Here, type OpenIn } from "alto-ui/here-host";
 import { readFilter, StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
+import { elsewhere } from "../../../shared/mcp";
 import { addComment, editComment, keptBlock, MAX, metadataOf, PEER_COLORS, readWhere, reactComment, readComment, readEdit, removeComment, resolveComment, fileRevs, mediaOf, revOf, revsOf, unreadIn, type Block, type Comment, type CommentInput, type Edit, type Page, type PageLook, type Where } from "../../shared/doc";
 import { applyWithComments } from "../../shared/comments";
 import { COMMENT, EDIT, GUIDE, READ, RESOLVE } from "../../shared/tools";
-import { strayField } from "alto-ui/agent-blocks";
+import { missingIn, strayField } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
 import { isOneLine, oneLine } from "alto-ui/one-line";
 import { GIVING, isSeen, type Named, type Seen } from "../../shared/named";
@@ -229,13 +230,15 @@ const PagesHost = resource((file: PagesFile) => {
       } catch (e) {
         throw new StatewireReject((e as Error).message, { code: "invalid" });
       }
+      const had = state.comments.find((c) => c.id === comment.id);
+      if (had && (had.author !== (this.caller.auth ?? "") || (["text", "parent", "block", "quote"] as const).some((k) => had[k] !== comment[k]))) throw new StatewireReject("That id is another comment's. Send a new one.", { code: "taken" });
       // An agent's call says the session it came through, or the program behind it: a page's says neither.
       const claims = this.caller.claims as AltoClaims;
       const made = addComment(state.comments, comment, { author: this.caller.auth ?? "", agent: !!(claims.session ?? claims.client), at: Date.now() });
       if (made) {
         file.page.keep(made);
         file.changed(state, this.caller);
-      } else if (!state.comments.some((c) => c.id === comment.id)) throw new StatewireReject("The page holds as many comments as it can. Delete some first.", { code: "full" });
+      } else if (!had) throw new StatewireReject("The page holds as many comments as it can. Delete some first.", { code: "full" });
       return { comments: state.comments.length };
     },
     resolve(input: { id: string; resolved: boolean }) {
@@ -312,17 +315,18 @@ const PagesHost = resource((file: PagesFile) => {
         annotations: { idempotentHint: true },
         execute: async (sent, { caller }) => {
           const edit = asRead(sent);
+          const missing = edit && missingIn(state.blocks, edit);
           const done = commands.as(caller).edit(sent as Edit);
           // Before anything is waited for: another call may change them.
           const revs = edit && revsOf(state, edit);
-          return { ...(await done), ...revs };
+          return { ...(await done), ...missing, ...revs };
         },
       }),
-      comment: tool({
+      comment: elsewhere({ resolved: "resolve_comment settles a thread, or opens it again." }, tool({
         ...COMMENT,
         annotations: { idempotentHint: true },
         execute: (comment, { caller }) => commands.as(caller).comment(comment as CommentInput),
-      }),
+      })),
       resolve_comment: tool({
         ...RESOLVE,
         annotations: { idempotentHint: true },

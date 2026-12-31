@@ -11,7 +11,7 @@ const CONTEXT = [40, 20, 10, 5, 2, 1];
  * Where `part` is in `text`, when it is there exactly once; else -1. A stretch found again has to be once in the text
  * it came from too: text that was twice there and is once now only because the other one changed is the other one.
  */
-function once(text: string, part: string) {
+export function once(text: string, part: string) {
   const at = text.indexOf(part);
   return at >= 0 && text.indexOf(part, at + 1) < 0 ? at : -1;
 }

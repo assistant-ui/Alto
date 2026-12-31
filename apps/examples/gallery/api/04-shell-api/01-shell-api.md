@@ -81,6 +81,8 @@ These seven settings belong to one embed. To change them, destroy it and create 
 | Option | What it controls |
 | --- | --- |
 | `colorScheme` | `ColorSchemePreference`, either `"system"` (default) or a `ColorScheme` of `"light"` or `"dark"` |
+| `data` | Experimental. JSON for [`alto.onData`](../03-app-sdk/01-app-sdk.md#receive-data), at most 64 KB in UTF-8. Each change replaces the whole value without reloading the app. |
+| `onHeight(height)` | Experimental. A page given `data` reports its content height in CSS pixels, once and as it changes. |
 | `services` | `Services`: an optional `ai` function, and the experimental `unstable_tools`, [your own data and actions](#/embed-an-app/offer-the-app-your-own-data) made with `unstable_tool`, which refuse with an `unstable_ToolError`. A website supplies its own. |
 | `permissions` | How the page answers capability requests |
 | `spendLimit` | Estimated US dollars per app per UTC day. Defaults to $5. |
@@ -88,6 +90,10 @@ These seven settings belong to one embed. To change them, destroy it and create 
 | `onVerified`, `onLoad`, `onError`, `onLog` | Load and diagnostic callbacks |
 | `forwardErrors` | A string or `URL` for batched [error reports](03-shell-services.md#error-reports). Off by default. |
 | `unstable_dbat` | Experimental [sign-in broker](02-shell-loader.md#experimental-sign-in). Omit for ordinary embeds. |
+
+The first `data` arrives before the app’s first paint if it calls `alto.onData` as its script starts. The same JSON text sends nothing. Omitting `data` leaves the current page alone and gives the next page nothing. To clear a value, send `null`.
+
+`embedApp` and `update` throw a `TypeError` if `JSON.stringify` can’t produce JSON and a `RangeError` if the text is too large. [Try changing the data](#/without-react).
 
 ## Permission prompts
 

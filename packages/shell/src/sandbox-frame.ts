@@ -125,6 +125,7 @@ export interface BootErrorData {
 }
 
 type DocState = "app" | "navigating" | "boot";
+type OpenRefusal = { error: string; message: string };
 
 // The boot page's messages, from any other document (the app's own page, on the same origin and window): ignored.
 // Its alto:ready may come before its load (it waits for it), and so may an error (an origin that can't run apps).
@@ -166,9 +167,9 @@ export interface SandboxFrameOptions {
   /** Fired when the app's own document finishes loading (direct open or after alto:loaded). */
   onAppLoad?: () => void;
   /** Why the app may not open a page now (alto:open-external), asked as its message comes; undefined when it may. */
-  refuseOpen?: () => { error: string; message: string } | undefined;
-  /** Opens the link an app asks for (alto:open-external): true when it opened. Default openExternal. */
-  openExternal?: (url: unknown) => boolean;
+  refuseOpen?: () => OpenRefusal | undefined;
+  /** Opens the link at once (true when opened), or passes it up and waits for a refusal or nothing. */
+  openExternal?: (url: unknown) => boolean | Promise<OpenRefusal | void>;
   /** All app-level messages from this frame's origin (after boot messages and alto:open-external). */
   onMessage?: (type: string, data: Record<string, unknown>, event: MessageEvent, post: FramePost) => void;
 }
@@ -419,12 +420,17 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     }
 
     if (type === "alto:open-external") {
-      // Synchronous, so the tap that sent it still counts as a gesture.
       const id = typeof data.id === "string" ? data.id : "";
+      const reply = (failure?: OpenRefusal | void) => {
+        if (!disposed && event.source === iframe.contentWindow && event.origin === origin) post({ type: "alto:open-external:reply", id, ...failure });
+      };
       const refused = options.refuseOpen?.();
-      if (refused) post({ type: "alto:open-external:reply", id, ...refused });
-      else if ((options.openExternal ?? openExternal)(data.url)) post({ type: "alto:open-external:reply", id });
-      else post({ type: "alto:open-external:reply", id, error: "bad-request", message: "Only https links with no name or password in front of the host can be opened, and of this page's own origin at most those a link may go to." });
+      if (refused) return reply(refused);
+      // Open here while the tap still counts. Only a link passed up waits for an answer.
+      const opened = (options.openExternal ?? openExternal)(data.url);
+      if (typeof opened !== "boolean") void opened.then(reply, () => reply({ error: "unavailable", message: "The link couldn't be opened." }));
+      else if (opened) reply();
+      else reply({ error: "bad-request", message: "Only https links with no name or password in front of the host can be opened, and of this page's own origin at most those a link may go to." });
       return;
     }
 
@@ -519,6 +525,8 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
 }
 
 interface HiddenBootOptions {
+  /** Give a suspended page another turn in view. Probes and moves must time out even while hidden. */
+  inView?: boolean;
   timeoutMs?: number;
   onOther?: (data: Record<string, unknown>) => void;
   makeError?: (code: string, message: string) => Error;
@@ -561,14 +569,16 @@ export function hiddenBootFrame(
     // To a stale page, what `start` would transfer is copied instead: kept here, so the send to the fresh page has it.
     const post: FramePost = (msg, transfer = []) => iframe.contentWindow?.postMessage(msg, origin, stale() ? [] : transfer);
     const finish = (error?: Error, value?: Record<string, unknown>) => {
-      clearTimeout(timer);
+      stopWaiting();
       window.removeEventListener("message", onMessage);
       iframe.removeEventListener("load", onLoad);
       iframe.remove();
       if (error) reject(error);
       else resolve(value!);
     };
-    const timer = setTimeout(() => finish(makeError("no-sandbox", `The sandbox at ${origin} did not answer.`)), timeoutMs);
+    const silent = () => finish(makeError("no-sandbox", `The sandbox at ${origin} did not answer.`));
+    const timer = options.inView ? undefined : setTimeout(silent, timeoutMs);
+    const stopWaiting = options.inView ? watchBoot(timeoutMs, silent) : () => clearTimeout(timer);
     cancel = () => finish(makeError("cancelled", "Cancelled."));
     const onLoad = () => {
       loaded = true;

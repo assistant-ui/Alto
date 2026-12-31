@@ -18,6 +18,7 @@ struct Desktop: NSViewRepresentable {
   func makeNSView(context: Context) -> WKWebView {
     let configuration = WKWebViewConfiguration()
     configuration.limitsNavigationsToAppBoundDomains = true
+    configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     configuration.userContentController.addUserScript(WKUserScript(
       source: "Object.defineProperty(navigator, 'standalone', { get: () => true });",
       injectionTime: .atDocumentStart, forMainFrameOnly: true
@@ -47,7 +48,7 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
         return .cancel
       }
     }
-    if action.navigationType == .linkActivated, ["http", "https"].contains(url.scheme) {
+    if action.targetFrame == nil || action.navigationType == .linkActivated, ["http", "https"].contains(url.scheme) {
       if Origin.opens(url) { web.load(URLRequest(url: url)) }
       else { NSWorkspace.shared.open(url) }
     }
@@ -90,11 +91,13 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
   }
 
   func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-    if (error as NSError).code != NSURLErrorCancelled { retry(web, error.localizedDescription) }
+    let error = error as NSError
+    if error.code != NSURLErrorCancelled, error.domain != "WebKitErrorDomain" { retry(web, error.localizedDescription) }
   }
 
   func webView(_ web: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-    if (error as NSError).code != NSURLErrorCancelled { retry(web, error.localizedDescription) }
+    let error = error as NSError
+    if error.code != NSURLErrorCancelled, error.domain != "WebKitErrorDomain" { retry(web, error.localizedDescription) }
   }
 
   private func retry(_ web: WKWebView, _ message: String) {

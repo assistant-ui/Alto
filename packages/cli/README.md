@@ -160,7 +160,6 @@ made here). Where the two CLIs
 differ (the config folder, updates, every session following the boards, the agent inbox's Stop hold, the replay), the
 code asks `src/edition.ts`; keep both ways working until the Board CLI is gone. A line the code prints names a
 Board command through `cmd()` there, which the pre-push hook checks (`scripts/checks/cli-hints.mjs`; `--fix` rewrites).
-`pnpm sync:board`, which copied the code here from the Board until Dec 30, 2026, only says where edits go now.
 
 ## Develop
 

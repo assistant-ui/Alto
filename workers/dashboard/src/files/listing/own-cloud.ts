@@ -1,7 +1,7 @@
 import { liveWorkerHosts, type HostFile, type LiveWorkerEntry } from "../../runtime/live-workers/hosts";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
 import { type CloudFolder, type CloudTrashed, type Enough, cloudAppFiles, cloudFile, cloudFolders, cloudTree } from "./cloud-tree";
-import { loadAccount } from "../../account/session";
+import { loadAccount, personChanges } from "../../account/session";
 import type { BackendApp } from "../../runtime/backend/app";
 import { listingCurrent } from "../../runtime/live-workers/cache";
 import { asTheyCome } from "./partial-results";
@@ -57,26 +57,30 @@ function placement(files: HostFile[], folders: CloudFolder[]) {
 }
 
 /** The file list and its placement must belong to the same person and survive the same writes. */
-async function ownCloudApp(app: BackendApp) {
+async function ownCloudApp(app: BackendApp, changes: number) {
   const { signedIn, unread, value } = await ownListing(async (user) => {
     for (let attempt = 0; attempt < 2; attempt++) {
       const current = listingCurrent(user, app.did);
-      if (!current()) return;
-      const tree = await cloudAppFiles(user, app.did);
+      if (changes !== personChanges() || !current()) return;
+      // The app can still list its files for Open without their names, folders or draft marks.
+      const tree = await cloudAppFiles(user, app.did).catch(() => undefined);
       if (!current()) continue;
-      const entries = await cloudWorkers(app, user, tree.actors);
+      const entries = await cloudWorkers(app, user, tree?.actors);
       if (!current()) continue;
-      return { entries, current, signedIn: true, folders: tree.folders, ...placement(tree.files, tree.folders) };
+      return { entries, current, tree: tree && { signedIn: true, folders: tree.folders, ...placement(tree.files, tree.folders) } };
     }
   });
   if (signedIn || unread) return value;
-  return { entries: [], current: () => true, signedIn: false, folders: [], ...placement([], []) };
+  return { entries: [], current: () => true, tree: { signedIn: false, folders: [], ...placement([], []) } };
 }
+
+type CloudApp = Awaited<ReturnType<typeof ownCloudApp>>;
 
 export interface AppListing {
   hosts: string[];
   answered: ReadonlyMap<string, LiveWorkerEntry[] | undefined>;
-  tree: Awaited<ReturnType<typeof ownCloudApp>>;
+  /** May be unread even when the app itself answered. */
+  tree: NonNullable<CloudApp>["tree"];
 }
 
 /** The picker and the app see the same hosts. A missing key is still loading, an undefined answer is unread. */
@@ -84,20 +88,35 @@ export async function appListing(app: BackendApp, got?: (part: AppListing) => vo
   const lists = liveWorkersByHost(app, liveWorkerHosts().map((h) => h.id));
   const hosts = [CLOUD, ...lists.map((l) => l.host)];
   const answered = new Map<string, LiveWorkerEntry[] | undefined>();
-  let tree: AppListing["tree"];
-  const now = () => {
-    if (tree && !tree.current()) {
-      tree = undefined;
-      answered.set(CLOUD, undefined);
-    }
-    return { hosts, answered: new Map(answered), tree };
+  const changes = personChanges();
+  let cloud: CloudApp;
+  const read = async () => {
+    cloud = await ownCloudApp(app, changes);
+    answered.set(CLOUD, cloud?.entries);
   };
+  const now = () => ({ hosts, answered: new Map(answered), tree: cloud?.tree });
+  const stale = () => cloud && !cloud.current();
+  let again: Promise<void> | undefined;
+  const tell = got && (() => {
+    if (stale()) {
+      // A write overtook the cloud's answer: it is asked again beside the other hosts, and its files stay as they were
+      // meanwhile, unless they are another person's.
+      if (changes !== personChanges()) {
+        cloud = undefined;
+        answered.delete(CLOUD);
+      }
+      again ??= read().then(() => {
+        again = undefined;
+        got(now());
+      });
+    }
+    got(now());
+  });
   await asTheyCome([
-    ownCloudApp(app).then((result) => {
-      tree = result;
-      answered.set(CLOUD, result?.entries);
-    }),
+    read(),
     ...lists.map((l) => l.entries.then((entries) => void answered.set(l.host, entries))),
-  ], got && (() => got(now())));
+  ], tell);
+  await again;
+  if (stale()) await read();
   return now();
 }

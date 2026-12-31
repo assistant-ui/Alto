@@ -60,7 +60,7 @@ async function eraseAt(url: string, id: string, key: string | undefined, mark?: 
     if (data.type === "alto:erase-step" && (data.step === "others" || data.step === "origin")) mark?.((step = data.step));
   };
   mark?.("load");
-  await hiddenBootFrame(url, (post) => post({ type: "alto:erase", id, ...(key ? { key } : {}) }), ["alto:erased"], { timeoutMs: 60_000, onOther }).done.catch(
+  await hiddenBootFrame(url, (post) => post({ type: "alto:erase", id, ...(key ? { key } : {}) }), ["alto:erased"], { timeoutMs: 60_000, inView: true, onOther }).done.catch(
     (e: unknown) => {
       const begun = step !== "load";
       throw Object.assign(e as Error, { begun, ...((e as { code?: unknown }).code === "no-sandbox" ? { step } : {}) });
@@ -102,9 +102,9 @@ async function inTurn<T>(ask: () => Promise<T>, gone?: AbortSignal): Promise<T> 
  * Has the erase page of `app` remove some of what its origin keeps, as `what` says, and nothing else. `named`: only a page
  * whose alto:ready says that it takes this (`takes`); another is sent nothing, and it rejects.
  */
-async function eraseSome(app: Parameters<typeof eraseTarget>[0], what: { type: `alto:erase-${string}`; [key: string]: string | number }, named = false): Promise<void> {
+async function eraseSome(app: Parameters<typeof eraseTarget>[0], what: { type: `alto:erase-${string}`; [key: string]: string | number }, named = false): Promise<{ kept?: unknown }> {
   const { url, key } = await eraseTarget(app, ERASE_PATH);
-  await inTurn(() => {
+  return inTurn(() => {
     const { origin } = new URL(url);
     let takes = !named;
     // Before the frame's own listener, which sends as it hears the same message.
@@ -118,7 +118,13 @@ async function eraseSome(app: Parameters<typeof eraseTarget>[0], what: { type: `
 }
 
 /** Erases what pages of the live file `file` of `app` keep on this device that its file doesn't have (alto-ui/begun). */
-export const eraseUnsent = (app: Parameters<typeof eraseTarget>[0], file: string): Promise<void> => eraseSome(app, { type: "alto:erase-unsent", file });
+export const eraseUnsent = async (app: Parameters<typeof eraseTarget>[0], file: string): Promise<void> => void (await eraseSome(app, { type: "alto:erase-unsent", file }));
+
+/**
+ * The same, but only what they kept until `before`: somebody signed out then. Answers whether something newer is there and
+ * stays; a page open on it goes by that time too. Rejects where the erase page doesn't say that it knows this: an older one would erase all of it.
+ */
+export const eraseUnsentUntil = async (app: Parameters<typeof eraseTarget>[0], file: string, before: number): Promise<boolean> => (await eraseSome(app, { type: "alto:erase-unsent-until", file, before }, true)).kept === true;
 
 /**
  * Which of the live files `files` of `app` have something kept on this device by a page that their file doesn't have
@@ -135,14 +141,15 @@ export async function unsentKept(app: Parameters<typeof eraseTarget>[0], files: 
 }
 
 /** Erases what pages of `app` kept on this device for a person alone (alto-ui/own-kept), up to `before`, when they signed out. */
-export const eraseOwn = (app: Parameters<typeof eraseTarget>[0], before: number): Promise<void> => eraseSome(app, { type: "alto:erase-own", before });
+export const eraseOwn = (app: Parameters<typeof eraseTarget>[0], before: number): Promise<unknown> => eraseSome(app, { type: "alto:erase-own", before });
 
 /**
  * As their sign-in ended that nobody asked to end, at `before`: the copies of what files have go, and of the rest only what
- * is a day old, as it may be something they wrote and never sent (the erase page's alto:erase-ended). Rejects where the
+ * is a day old, as it may be something they wrote and never sent (the erase page's alto:erase-ended). What was written after
+ * `since`, when somebody was signed in again, stays. Rejects where the
  * erase page doesn't say that it knows this: an older one would erase all of it.
  */
-export const eraseEnded = (app: Parameters<typeof eraseTarget>[0], before: number): Promise<void> => eraseSome(app, { type: "alto:erase-ended", before }, true);
+export const eraseEnded = (app: Parameters<typeof eraseTarget>[0], before: number, since = before): Promise<unknown> => eraseSome(app, { type: "alto:erase-ended", before, since }, true);
 
 /** The apps with a page open in this window, by id. */
 export const openFrames = (): ReadonlyMap<string, ReadonlySet<HTMLIFrameElement>> => appFrames;

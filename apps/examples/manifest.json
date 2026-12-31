@@ -2,5 +2,5 @@
   "name": "Alto examples",
   "start_url": "/",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
-  "alto": { "apis": ["ai"] }
+  "alto": { "did": "did:web:alto-os.com:apps:examples", "update": "https://alto-os.com/apps/examples/feed.json", "apis": ["ai"] }
 }

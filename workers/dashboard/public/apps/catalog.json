@@ -204,14 +204,14 @@
       "bundle": "braindump/braindump.wbn"
     },
     {
-      "id": "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples",
+      "id": "did:web:alto-os.com:apps:examples",
       "name": "Alto examples",
       "category": "coding",
       "description": "Every Alto example, each running as an app inside this one, with its source beside it.",
       "icon": "examples/icon.svg",
-      "publisher": "assistant-ui",
-      "feed": "https://appos.assistant-ui.workers.dev/mint/assistant-ui/examples/updates.json",
-      "bundle": "https://bundles.cdn.auiusercontent.com/did%3Aweb%3Aappos.assistant-ui.workers.dev%3Amint%3Aassistant-ui%3Aexamples/fe658a5cd2336dacd4dc9880959ab58f2c4e521efaaf9e7ee825bf2e3bb52b47"
+      "publisher": "alto-os.com",
+      "feed": "examples/feed.json",
+      "bundle": "examples/examples.wbn"
     },
     {
       "id": "did:web:alto-os.com:apps:shiplog",

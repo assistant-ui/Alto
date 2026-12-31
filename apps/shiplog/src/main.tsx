@@ -45,7 +45,7 @@ const fileIndex = (worker: LiveWorker): IndexStore => ({
     }
     return index;
   },
-  add: (commits, state) => worker.call("add", INDEX_KEY, commits, state),
+  add: (commits, state) => worker.call<number>("add", INDEX_KEY, commits, state),
 });
 
 function problemText(e: unknown): string {

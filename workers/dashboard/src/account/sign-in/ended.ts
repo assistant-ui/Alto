@@ -7,6 +7,10 @@
 // person alone, and go then, whoever is signed in by then or nobody. Accounts answers a sign-in that ran out and one that was
 // ended alike, so both are kept so.
 //
+// A page with work that isn't saved stays open and waits for its person (keep-open.ts, for UNSENT_MS at most), and may keep
+// something here meanwhile. That is of the sign-in that ended, too, and goes once it is a day old: what is there counts as
+// somebody's since only from when somebody was signed in again (`since`). So the last pass comes again each day until then.
+//
 // It counts as ended only on the sign-in's own answer that nobody is signed in, online, twice: again after AGAIN_MS, or on
 // the next page, each a read of its own. Never when it couldn't be read. The same person read as signed in meanwhile, in any tab, takes it back;
 // another person in their place makes it certain. A wrong answer costs copies that are read again, and nothing unsent.
@@ -24,7 +28,8 @@ interface Here {
 /**
  * Whose sign-in ended, and when that was certain, until what they left is cleared: once now, and once more a day later for
  * what waited. `day`: the first pass is through. `apps`: those that didn't answer yet, after `tries`, in the first pass, or
- * with `day` in the last. Each person has a note of their own, under ENDED and who they are; one from before that is under ENDED alone.
+ * with `day` in the last, which is due at `next`. `since`: when somebody was first read as signed in after it, null while nobody
+ * was; a note from before that was noted says nothing, and somebody may have been. Each person has a note of their own, under ENDED and who they are; one from before that is under ENDED alone.
  */
 const ENDED = "alto-sign-in-ended";
 interface Ended {
@@ -33,6 +38,8 @@ interface Ended {
   tries: number;
   apps?: string[];
   day?: true;
+  next?: number;
+  since?: number | null;
 }
 const AGAIN_MS = 30_000;
 /** As a sign-out's (sign-out.ts LEFT_TRIES, LEFT_MS): each pass. */
@@ -61,7 +68,7 @@ export const forgetHere = (): void => write(HERE, undefined);
 
 /** `user`'s sign-in ended: noted, and cleared from now on. */
 function ended(user: string): void {
-  write(`${ENDED} ${user}`, { user, at: Date.now(), tries: 0 });
+  write(`${ENDED} ${user}`, { user, at: Date.now(), tries: 0, since: null });
   write(HERE, undefined);
   void forgetEnded().catch(() => {});
 }
@@ -82,6 +89,7 @@ export function watchEnded(pressed: () => number | undefined): void {
       const user = now.user.id;
       // Somebody else is in their place, and nobody signed out in between.
       if (here && here.user !== user && !signedOut) ended(here.user);
+      for (const [key, it] of notes()) if (it.since === null) write(key, { ...it, since: Date.now() });
       // Not while they sign out: the page of the sign-out has dropped it.
       if (!signOutUnderWay() && !signingOutFor(user)) write(HERE, { user, at: Date.now() });
       return;
@@ -112,8 +120,9 @@ const notes = (): [key: string, it: Ended][] => {
     return [];
   }
 };
-/** What waited for them is due: no page would send it any more. */
-const isDue = (it: Ended) => Date.now() - it.at >= UNSENT_MS;
+/** Their day is over: no page would send what waited for them any more. */
+const isOver = (it: Ended) => Date.now() - it.at >= UNSENT_MS;
+const isDue = (it: Ended) => Date.now() >= (it.next ?? it.at + UNSENT_MS);
 
 /** Who is here now, or was until a moment ago (HERE): what is theirs stays. */
 const here = () => [personNow(), read<Here>(HERE)?.user].filter((user) => typeof user === "string");
@@ -123,7 +132,7 @@ const here = () => [personNow(), read<Here>(HERE)?.user].filter((user) => typeof
  * none of it away: as somebody else signs in, only what is of nobody here goes (main.tsx). Once their day is over forgetEnded
  * clears it. A pressed sign-out asks nobody: it clears at once, everybody's (sign-out.ts).
  */
-export const whoseUnsentStays = (): string[] => [...here(), ...notes().flatMap(([, it]) => (isDue(it) ? [] : [it.user]))];
+export const whoseUnsentStays = (): string[] => [...here(), ...notes().flatMap(([, it]) => (isOver(it) ? [] : [it.user]))];
 
 let passing = false;
 /**
@@ -154,12 +163,18 @@ async function pass(key: string, it: Ended): Promise<void> {
   // The last pass begins anew, whatever the first one didn't reach.
   const { apps: only, tries: before } = last === !!it.day ? it : { apps: undefined, tries: 0 };
   const { forgetUnsent } = await import("./left-in-apps");
-  const { words, missed } = last ? forgetUnsent("day", whoseUnsentStays(), it.at, only) : forgetUnsent("ended", here(), it.at, only);
+  const { words, missed } = last ? forgetUnsent("day", whoseUnsentStays(), it.at, only, it.since ?? (it.since === null && !here().length ? Date.now() : it.at)) : forgetUnsent("ended", here(), it.at, only);
   const [apps] = await Promise.all([missed, words]);
   // Their sign-in has ended again since: that is noted in its place.
-  if (read<Ended>(key)?.at !== it.at) return;
+  const noted = read<Ended>(key);
+  if (noted?.at !== it.at) return;
+  const { since = it.at } = noted;
+  const same = { user: it.user, at: it.at, since };
   // The network went meanwhile: no try either.
   const tries = before + (navigator.onLine ? 1 : 0);
-  if (apps.length && tries < TRIES && Date.now() - it.at < ENDED_MS) write(key, { user: it.user, at: it.at, tries, apps, ...(last && { day: true }) });
-  else write(key, last ? undefined : { user: it.user, at: it.at, tries: 0, day: true });
+  const now = Date.now();
+  if (apps.length && tries < TRIES && now - it.at < ENDED_MS) return write(key, { ...same, tries, apps, ...(last && { day: true, next: it.next }) });
+  // A page that waited for them has gone by then, a day after somebody was here at the latest, and what it kept last is a day old.
+  const through = last && ((since !== null && now - since >= 2 * UNSENT_MS) || now - it.at >= ENDED_MS);
+  write(key, through ? undefined : { ...same, tries: 0, day: true, ...(last && { next: now + UNSENT_MS }) });
 }

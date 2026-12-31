@@ -903,7 +903,10 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
   if (!f) throw gone();
   // The Files app says what it showed: the name it asked about, and when the file was opened (a file on this device).
   // When that's no longer this file (renamed elsewhere, or a new file that took a deleted one's id), nothing happens.
-  if (typeof msg.from === "string" && msg.from !== f.title) throw new CloudError("changed", `That file is called ${f.title} now. Nothing was done.`);
+  if (typeof msg.from === "string" && msg.from !== f.title) {
+    notifyLiveFilesChanged();
+    throw new CloudError("changed", `That file is called ${f.title} now. Nothing was done.`);
+  }
   if (typeof msg.at === "number" && !f.liveWorker && f.liveFile && f.liveFile.createdAt > msg.at) throw gone();
   switch (op) {
     case "rename": {

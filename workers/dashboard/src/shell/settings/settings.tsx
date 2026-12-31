@@ -275,7 +275,7 @@ function Choice<T extends string>({ label, value, choices, disabled, onPick }: {
   return (
     <>
       {/* One of a few: an outlined pill that opens a menu. */}
-      <button ref={trigger} type="button" className={`${ghostButton} settings-choice [&.ghost]:flex-none [&.ghost]:gap-1 [&.ghost]:max-w-[60%] [&.ghost]:py-0 [&.ghost]:pr-1.5 [&.ghost]:pl-3 [&.ghost]:border-(color:--dialog-line) [&.ghost]:text-ink [&.ghost]:text-[length:inherit] [&>span]:min-w-0 [&>span]:overflow-hidden [&>span]:text-ellipsis [&>span]:whitespace-nowrap`} aria-haspopup="menu" aria-expanded={open} aria-label={chosen ? `${label}: ${chosen}` : label} disabled={disabled} onClick={() => setOpen(!open)}>
+      <button ref={trigger} type="button" className={`${ghostButton} settings-choice [&.ghost]:flex-none [&.ghost]:gap-1 [&.ghost]:max-w-[60%] [&.ghost]:py-0 [&.ghost]:pr-1.5 [&.ghost]:pl-3 [&.ghost]:border-(color:--dialog-line) [&.ghost]:text-ink [&.ghost]:text-[length:inherit] [&>span]:min-w-0 [&>span]:overflow-hidden [&>span]:text-ellipsis [&>span]:whitespace-nowrap`} aria-haspopup="menu" aria-expanded={open} aria-label={chosen ? `${label}: ${chosen.label}` : label} disabled={disabled} onClick={() => setOpen(!open)}>
         <span>{chosen && <FileName name={chosen.label} ours={!chosen.app} />}</span>
         <Icon name="arrow-down-01" size={14} />
       </button>

@@ -22,6 +22,9 @@ type Page = {
   removed?: true;
   constraints: Constraint[];
   open: View[];
+  /** What waits for you in this blueprint (none from a backend before it said so). */
+  waiting?: Summary[];
+  waitingMore?: boolean;
   history: VersionMeta[];
   reviews?: number;
 };
@@ -78,7 +81,7 @@ export type Shown =
  * A blueprint's page as it is now, which is a read of it, or at version `at`, which isn't: the
  * gardener looks at a blueprint sooner the more it is read, so only opening one counts.
  */
-const pageOf = (id: string, at?: number) => call<Page>(`/blueprints/${id}${at === undefined ? "" : `?version=${at}`}`);
+export const pageOf = (id: string, at?: number) => call<Page>(`/blueprints/${id}${at === undefined ? "" : `?version=${at}`}`);
 
 export async function blueprintShown(id: string, focus?: number, at?: number): Promise<BlueprintShown> {
   const [page, { waiting, waitingMore }] = await Promise.all([pageOf(id, at), call<{ waiting: Summary[]; waitingMore?: boolean }>("/blueprints")]);
@@ -132,9 +135,9 @@ function mergedIn(old: BlueprintShown, fresh: BlueprintShown): BlueprintShown {
     // The proposal as it was, landing on the blueprint (or rule) as it was: a newer one under it is a change too.
     const same = f && f.proposal.revision === old.front.proposal.revision && f.proposal.status === old.front.proposal.status && f.landing?.current === old.front.landing?.current && f.landing?.currentText === old.front.landing?.currentText;
     // The same revision, said more about (a reply, a comment from elsewhere): its words show in place.
-    return { ...old, page: { ...old.page, open: fresh.page.open, constraints: fresh.page.constraints }, waiting: fresh.waiting, waitingMore: fresh.waitingMore, ...(same && { front: { ...old.front, notes: f.notes } }), revised: same ? undefined : f };
+    return { ...old, page: { ...old.page, open: fresh.page.open, waiting: fresh.page.waiting, waitingMore: fresh.page.waitingMore, constraints: fresh.page.constraints }, waiting: fresh.waiting, waitingMore: fresh.waitingMore, ...(same && { front: { ...old.front, notes: f.notes } }), revised: same ? undefined : f };
   }
   const newer = fresh.page.blueprint?.version;
   if (newer === old.page.version) return { ...fresh, whole: old.whole };
-  return { ...old, page: { ...old.page, open: fresh.page.open }, waiting: fresh.waiting, waitingMore: fresh.waitingMore, newer };
+  return { ...old, page: { ...old.page, open: fresh.page.open, waiting: fresh.page.waiting, waitingMore: fresh.page.waitingMore }, waiting: fresh.waiting, waitingMore: fresh.waitingMore, newer };
 }

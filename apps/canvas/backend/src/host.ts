@@ -242,7 +242,7 @@ const CanvasHost = resource((file: CanvasFile) => {
   const mcp = useMcpServer({
     name: "canvas",
     instructions: MCP_INSTRUCTIONS,
-    tools: canvasMcpTools({ state, worked, commands }),
+    tools: canvasMcpTools({ state, worked, commands, sent: (caller, does, list, what) => (writing((caller.claims as AltoClaims).roles, does), listOf(list, what)) }),
     events: { added },
     eventStore: file.events.store,
   });

@@ -173,8 +173,10 @@ export function useBrowseActions({
             else if (entry.kind === "folder") await alto.files.folders.rename(entry.folder.host, entry.folder.id, change.name!, change);
           } catch (e) {
             return errorText(e);
+          } finally {
+            // Also when it failed: without an answer the new name may be in.
+            void load();
           }
-          void load();
           return undefined;
         },
       });

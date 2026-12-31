@@ -43,6 +43,8 @@ import { useEffect } from "react";
 import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@alto-os/sdk/statewire";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
+import { elsewhere } from "../../../shared/mcp";
+import { NOTE_CHARS } from "../../shared/limits.ts";
 import type { Items } from "./items";
 import { IN_PROGRESS_MS, MAX_BYTES, MAX_TEXT_BYTES, PREVIEW_CHARS, SEVERITIES, SOURCES, STATES, isKey, isSource, cutShort, originOf, parseFacts, parseMark, type Facts, type From, type Mark, type Source } from "./model";
 
@@ -121,6 +123,7 @@ const ITEM = {
     repo: { type: "string", description: "The repository it was posted from (owner/name)." },
     text: { type: "string", description: "The text, whole unless it has fewer characters than size." },
     size: { type: "integer", description: "The whole text's length in characters." },
+    rest: { type: "integer", description: "Only where list cut the text: where the rest of it starts, to pass as from." },
     note: { type: "string", description: "Its last mark's note." },
     links: { type: "array", items: { type: "string" }, description: "Its last mark's links." },
     updated: { type: "string", description: "When it was last posted again (ISO 8601)." },
@@ -130,12 +133,7 @@ const ITEM = {
   },
   required: ["id", "created", "status", "text", "size"],
 } as const;
-/** What list and marked say of an item, but for a tool's `own` names: it may come along, and is no mistake. */
-const listed = (...own: string[]) => Object.fromEntries(
-  Object.entries({ ...ITEM.properties, history: { type: "array", items: { type: "object" } }, from: { type: "string" } })
-    .filter(([name]) => !own.includes(name))
-    .map(([name, schema]) => [name, { ...schema, description: "As list gives it. Not used." }]),
-);
+const ITS_MARK = "A new item's status goes inside mark: { status, note, links, until }.";
 
 /** The file's Statewire host: the page's state, its commands, and its MCP server. */
 const HarvestHost = resource((file: HarvestFile) => {
@@ -198,7 +196,7 @@ const HarvestHost = resource((file: HarvestFile) => {
     instructions:
       "Harvest: friction, ideas and things worth deleting that coding agents post while they work, review findings, and error cases and slow-frame groups, and their triage. Each item has a source: review (a finding, and older items with no source), error or perf. post adds one: say it plainly, with the card it came up in and where you are (repo, commit, run: your session); an error or perf case is posted with its source, its key (ER-12) and its facts, and posting that key again updates its item in place. list reads them newest first, each with its whole text; filter by status, source, key, card, since or changedSince (status changes), and pass next as before for the next page. mark triages one: in-progress when you start on it (mark it again within the hour, or it goes back to New), snoozed until a time when it should wait (it comes back to New then), park (optionally until a time, when it comes back), kill, fixed (with a link to the PR, commit or card), invalid or needs-owner, with a note saying why (every status but in-progress needs one). wait_for_events waits for posted, a new item, and marked, a status set on the page, by an agent, or by Harvest itself (back to New).",
     tools: {
-      post: tool({
+      post: elsewhere({ id: "post adds an item. mark triages one that is here, by its id.", status: ITS_MARK, note: ITS_MARK, links: ITS_MARK, until: ITS_MARK }, tool({
         description: "Posts an item: friction, an idea, or something worth deleting, in plain words, and where it came from: the repository, the commit and your session, as the harvest CLI records them. An error case or slow-frame group comes with its source, key and facts: a key already there updates that item's text and facts, never a second item, and leaves its status as it is. Answers its id, and created (false: an update); `note` says what was too long and cut short.",
         parameters: {
           type: "object",
@@ -233,20 +231,19 @@ const HarvestHost = resource((file: HarvestFile) => {
               required: ["status"],
               additionalProperties: false,
             },
-            ...(listed("text", "card", "repo", "source", "key", "facts") as {}),
           },
           required: ["text"],
           additionalProperties: false,
         },
         execute: ({ text, card, repo, commit, run, cwd, source, key, facts, mark }, { caller }) => commands.as(caller).post(text, card, { repo, commit, run, cwd }, { source, key, facts, mark }),
-      }),
+      })),
       list: tool({
-        description: `Items, newest first, each with its whole text, its status (changed and changedBy: when and by whom it was last set), and its last mark's note and links. A page holds what fits in about ${LIST_CHARS.toLocaleString("en-US")} characters; pass its next as before for the next one. An item longer than that comes alone, cut (size is its whole length): list it again by id with from, the characters read so far, for the rest.`,
+        description: `Items, newest first, each with its whole text, its status (changed and changedBy: when and by whom it was last set), and its last mark's note and links. A page holds what fits in about ${LIST_CHARS.toLocaleString("en-US")} characters; pass its next as before for the next one. An item longer than that comes alone, cut (size is its whole length): list it again by id, with its rest as from, for the rest.`,
         parameters: {
           type: "object",
           properties: {
             id: { type: "string", description: "Only this item (h_…): harvest show. It comes with its history: every post, update, mark and return to New." },
-            from: { type: "integer", description: "With id: the item's text from this character on (0-based), to read the rest of an item that came cut." },
+            from: { type: "integer", description: "With id: the item's text from here on, to read the rest of an item that came cut: the rest it came with." },
             status: { type: "string", enum: STATES, description: "Only items in this status." },
             source: { type: "string", enum: SOURCES, description: "Only items of this source (review includes older items with no source)." },
             key: { type: "string", description: "Only the item of this case (ER-12)." },
@@ -282,10 +279,9 @@ const HarvestHost = resource((file: HarvestFile) => {
           properties: {
             id: { type: "string", description: "The item's id (h_…)." },
             status: { type: "string", enum: STATES },
-            note: { type: "string", description: "Why, in a sentence or two (up to 500 characters). Needed for every status but in-progress." },
+            note: { type: "string", description: `Why, in a sentence or two (up to ${NOTE_CHARS} characters). Needed for every status but in-progress.` },
             links: { type: "array", items: { type: "string" }, description: "Where it happened: a PR, a commit, a card." },
             until: { type: "string", description: "snoozed (needed) and park (optional) only: when it comes back to New, 30m, 2h, 3d or 1w from now, a date (2026-12-01, at midnight UTC) or a time with Z or an offset (2026-12-01T09:00Z)." },
-            ...(listed("id", "status", "note", "links", "until") as {}),
           },
           required: ["id", "status"],
           additionalProperties: false,

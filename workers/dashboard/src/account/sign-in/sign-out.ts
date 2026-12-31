@@ -1,6 +1,7 @@
 import { forgetKeys } from "../../platform/storage/kept";
 import { forgetLeftDrafts } from "../../files/drafts/drafts-left";
 import { RETURN_ELSEWHERE, RETURN_HASH, PRESSED, TOLD, beforeSignIn, besideOver, forgetPerson } from "./sign-in";
+import { forgetDrafts } from "../../agents/sessions/agent-drafts";
 import { forgetKept } from "../person-here";
 import { noteSigningOut, notedHere, onSigningOut, signOutNoted } from "./signing-out";
 import { forgetEnded, forgetHere, watchEnded } from "./ended";
@@ -59,14 +60,18 @@ export function signOut() {
   const pushEnded = import("../../runtime/capabilities/push").then((m) => m.endPushForSignOut()).catch(() => {});
   // What the account alone has on Home goes with it.
   const left = import("../../shell/home/home-sync").then((m) => m.leaveHome()).catch(() => {});
-  // And what was written to agents.
+  // And what everybody left here unsent.
+  forgetDrafts();
   try {
-    localStorage.setItem(LEFT, JSON.stringify({ at: Date.now(), tries: 0 } satisfies Left));
+    localStorage.setItem(LEFT, JSON.stringify({ at: Date.now() + LEAVE_MS, tries: 0 } satisfies Left));
   } catch {
     // Storage off: then there are no drafts either.
   }
+  // Until this page goes nobody writes anything new under its cover, and its apps' pages keep what they have as they go.
+  const pressed = Date.now();
+  window.addEventListener("pagehide", () => stillLeft(pressed), { once: true });
   // The next page goes on with what this one has no time for.
-  const words = forgetLeft(null).then((left) => left?.words).catch(() => {});
+  const words = forgetLeft().then((left) => left?.words).catch(() => {});
   // The open apps' last words, while the sign-in they go with still counts.
   const apps = appsLeave();
   void Promise.race([Promise.all([pushEnded, left, words, apps]), new Promise((r) => setTimeout(r, SIGN_OUT_PUSH_MS))])
@@ -118,8 +123,9 @@ const endSignIn = (): Promise<string | undefined> =>
     .then((said: { to?: unknown } | undefined) => (typeof said?.to === "string" ? said.to : undefined))
     .catch(() => undefined);
 /**
- * When somebody signed out, until what they left here is forgotten: that takes longer than their page has (the agents' commands,
+ * When somebody signed out, until what was here then is forgotten: that takes longer than their page has (the agents' commands,
  * a request that holds a lock; what is left in apps, a page for each app). `apps`: those that didn't answer yet, after `tries`.
+ * What is written after `at` stays, whoever wrote it: they may have signed in again, and out, before this is through.
  */
 const LEFT = "alto-signed-out";
 interface Left {
@@ -130,16 +136,28 @@ interface Left {
 /** An app that never answers (gone, or its sandbox from before it could) is asked this often, and this long. Its own next page clears it still. */
 const LEFT_TRIES = 10;
 const LEFT_MS = 30 * 24 * 3600_000;
+/** How long the apps' pages may take to keep what they have, once they are sent away. */
+const LEAVE_MS = 2_000;
+/** How long the page of a sign-out takes to go: SIGN_OUT_PUSH_MS, END_MS and its way out. */
+const GOES_MS = 10_000;
 const readLeft = (): Left | undefined => {
   const it = JSON.parse(localStorage.getItem(LEFT) ?? "null") as Left | number | null;
   return typeof it === "number" ? { at: it, tries: 0 } : (it ?? undefined);
 };
-/** `here`: who is here now, whose work stays: they may have made it since. Nobody (null) on the page of the sign-out itself: everybody's goes. */
-const forgetLeft = async (here: string | null | undefined) => {
+/** The page of a sign-out goes only now: what its apps' pages kept meanwhile is from before it too. One that hangs on for longer isn't waited for: they may be signed in again. */
+const stillLeft = (pressed: number) => {
+  try {
+    const left = readLeft();
+    if (left) localStorage.setItem(LEFT, JSON.stringify({ ...left, at: Math.max(left.at, Math.min(Date.now(), pressed + GOES_MS) + LEAVE_MS) } satisfies Left));
+  } catch {
+    // Storage off: as above.
+  }
+};
+const forgetLeft = async () => {
   const left = readLeft();
-  if (!left || here === undefined) return;
+  if (!left) return;
   const { forgetUnsent } = await import("./left-in-apps");
-  const { words, missed } = forgetUnsent("signed-out", here ? [here] : [], left.at, left.apps);
+  const { words, missed } = forgetUnsent("signed-out", [], left.at, left.apps);
   void Promise.all([missed, words]).then(([apps]) => {
     // Another sign-out since has a note of its own.
     if (readLeft()?.at !== left.at) return;
@@ -300,7 +318,7 @@ export const finishSignOut = (): void => {
     // Once in a page, and only with Alto itself in reach: without a network no app answers, and that is no try.
     if (ran || !inReach()) return;
     ran = true;
-    void forgetLeft(personNow()).catch(() => {});
+    void forgetLeft().catch(() => {});
     void forgetEnded().catch(() => {});
   };
   watchEnded(() => {

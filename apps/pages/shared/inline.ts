@@ -86,10 +86,10 @@ export const inAlto = (href: string | undefined): "file" | "app" | "chat" | unde
   return did ? (id ? "file" : "app") : /^\/chat\/./.test(url.pathname) ? "chat" : undefined;
 };
 
-/** A link a page may hold: http, https or mailto, with https put before a bare address; or one to another page, a person or a day. Undefined for anything else. */
+/** A link a page may hold: http, https or mailto, with https put before a bare address; or one to another page, a person or a day. Undefined for anything else, also for an address relative to where the words came from (./a.md, #top): a page is nowhere for it to lead from. */
 export function linkOf(typed: string): string | undefined {
   const text = typed.trim();
-  if (!text || /\s/.test(text)) return undefined;
+  if (!text || /\s|^\.{1,2}\/|^[/?#]/.test(text)) return undefined;
   if (PAGE.test(text) || isTag(text)) return text;
   const href = /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`;
   if (!/^(https?:\/\/|mailto:)[^\s]+$/i.test(href) || href.replace(/%2[89]/g, ")").length > MAX_LINK) return undefined;
@@ -118,6 +118,18 @@ export const OPENING_NUMBER = openingNumber(/\./);
 export const ESCAPED_NUMBER = openingNumber(/\\\./);
 /** Markdown from outside, not a page's own: which of its lines can start with an escaped number. */
 type Outside = { numbers?: "first" | "each" };
+
+/**
+ * Where the code whose first backtick is at `start` ends: the next backtick with no backslash before it, or -1. Nothing
+ * else in it marks words. One right after the first is no code: the two are text, and with no end so is all the rest.
+ */
+function codeEnd(text: string, start: number): number {
+  for (let i = start + 1; i < text.length; i++) {
+    if (text[i] === "`") return i;
+    if (text[i] === "\\" && (text[i + 1] === "`" || text[i + 1] === "\\")) i++;
+  }
+  return -1;
+}
 
 function tokens(md: string, outside?: Outside): Token[] {
   const out: Token[] = [];
@@ -150,15 +162,10 @@ function tokens(md: string, outside?: Outside): Token[] {
       i += 2;
     } else if (ch === "`") {
       // A code's words are plain, but for a backslash before a backtick or another backslash.
-      let s = "";
-      let j = i + 1;
-      for (; j < md.length && md[j] !== "`"; j++) {
-        if (md[j] === "\\" && (md[j + 1] === "`" || md[j + 1] === "\\")) j++;
-        s += md[j];
-      }
-      if (j < md.length && s) out.push({ t: "code", s });
-      else text(md.slice(i, j + 1));
-      i = j + 1;
+      const end = codeEnd(md, i);
+      if (end > i + 1) out.push({ t: "code", s: md.slice(i + 1, end).replace(/\\([`\\])/g, "$1") });
+      else text(md.slice(i, end < 0 ? undefined : end + 1));
+      i = end < 0 ? md.length : end + 1;
     } else if (ch === "*") {
       const n = md[i + 1] === "*" ? 2 : 1;
       // It opens before a word and closes after one: "2 * 3" is a star.

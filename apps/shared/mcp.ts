@@ -22,6 +22,20 @@ export type McpCommands<C extends Record<string, (...args: never[]) => unknown>,
 };
 
 /**
+ * `tool`, which refuses the names of `whose`, each with the words that say how to do what it asks for. The schema
+ * declares them too: a name it doesn't is refused before the tool runs, with the names it takes and nothing more.
+ */
+export const elsewhere = <T extends StatewireMcp.McpTool>(whose: Readonly<Record<string, string>>, tool: T): T => ({
+  ...tool,
+  parameters: { ...tool.parameters, properties: { ...tool.parameters.properties, ...Object.fromEntries(Object.entries(whose).map(([name, how]) => [name, { description: `Refused. ${how}` }])) } },
+  execute: (args, context) => {
+    const name = Object.keys(whose).find((one) => args[one] !== undefined);
+    if (name) throw new Error(`${name} isn't taken here; nothing was done. ${whose[name]}`);
+    return tool.execute(args, context);
+  },
+});
+
+/**
  * Platform notifications handed from a LiveWorker to its Statewire host: each waits until the host listens, and
  * tell() settles once the host acted on it (or failed to: the platform then tells it again).
  */

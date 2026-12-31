@@ -1,6 +1,7 @@
 // The tags of a thing. From Pages.
 import { Add01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import { useState, type CSSProperties } from "react";
+import { firstPress } from "../input/first-press";
 import { commitFirst, composing } from "../input/keys";
 import { Icon } from "./icons";
 import "./tags.css";
@@ -25,7 +26,7 @@ export function Tags({ label = "Tags", tags, most = 12, onChange }: { label?: st
           <i aria-hidden />
           <span>{tag}</span>
           {onChange && (
-            <button type="button" aria-label={`Remove ${tag}`} onClick={() => onChange(tags.filter((t) => t !== tag))}>
+            <button type="button" aria-label={`Remove ${tag}`} onClick={firstPress(() => onChange(tags.filter((t) => t !== tag)))}>
               <Icon name={Cancel01Icon} size={10} />
             </button>
           )}

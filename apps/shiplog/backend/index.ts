@@ -51,19 +51,22 @@ export class Shiplog extends DurableObject<Env> {
     return { commits, top: state?.top ?? null, cursor: state?.head && state.page ? { head: state.head, page: state.page } : null, done: !!state?.done };
   }
 
-  /** Keeps `commits` (a sha already kept stays as it is), and the state given. Answers how many are kept. */
+  /** Keeps each sha once. A reset replaces this repository's history with its new first page. */
   add(repo: unknown, commits: unknown, state: IndexState = {}): number {
     const roles = this.env.alto.identity.roles;
     if (!roles.includes("owner") && !roles.includes("editor")) throw new Error("Only the file's owner and editors add to its index.");
     const r = this.#repo(repo);
     if (!Array.isArray(commits) || commits.length > 1000 || !commits.every(isCommit)) throw new Error("Not a list of commits.");
-    const { top, cursor, done } = state ?? {};
+    const { top, cursor, done, reset } = state ?? {};
     if (top !== undefined && !isSha(top)) throw new Error("Not a head.");
     if (cursor !== undefined && !(isSha(cursor?.head) && Number.isInteger(cursor?.page) && cursor!.page >= 1)) throw new Error("Not a backfill cursor.");
     if (done !== undefined && typeof done !== "boolean") throw new Error("Not a backfill state.");
-    if (this.#sql<{ n: number }>(`SELECT count(*) AS n FROM commits`)[0]!.n + commits.length > MAX_COMMITS) throw new Error(`This index keeps at most ${MAX_COMMITS.toLocaleString("en-US")} commits.`);
+    if (reset !== undefined && typeof reset !== "boolean") throw new Error("Not a reset flag.");
+    if (reset && (cursor?.page !== 1 || cursor.head !== top || done === undefined)) throw new Error("Reset needs the first page and its backfill state.");
     this.ctx.storage.transactionSync(() => {
+      if (reset) this.#sql(`DELETE FROM commits WHERE repo = ?`, r);
       for (const c of commits) this.#sql(`INSERT OR IGNORE INTO commits (repo, sha, subject, person, name, at) VALUES (?, ?, ?, ?, ?, ?)`, r, c.sha, c.subject, c.person, c.name, c.at);
+      if (this.#sql<{ n: number }>(`SELECT count(*) AS n FROM commits`)[0]!.n > MAX_COMMITS) throw new Error(`This index keeps at most ${MAX_COMMITS.toLocaleString("en-US")} commits.`);
       this.#sql(`INSERT OR IGNORE INTO state (repo) VALUES (?)`, r);
       if (top !== undefined) this.#sql(`UPDATE state SET top = ? WHERE repo = ?`, top, r);
       if (cursor) this.#sql(`UPDATE state SET head = ?, page = ? WHERE repo = ?`, cursor.head, cursor.page, r);

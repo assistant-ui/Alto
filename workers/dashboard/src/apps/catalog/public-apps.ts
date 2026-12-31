@@ -86,7 +86,7 @@ export const FOR_EVERYONE = [...FOR_GUESTS, CHAT_ENTRY];
  */
 export const SLOTS: Record<string, string> = {
   browse: BROWSE_ENTRY.id,
-  examples: "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples",
+  examples: "did:web:alto-os.com:apps:examples",
   files: "did:web:appos.assistant-ui.workers.dev:apps:files",
 };
 /** The ones of them that Home has no icon for, whoever is signed in and wherever it runs: Browse alone lists them. A place an older layout saved for one is not used. */

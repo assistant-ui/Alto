@@ -28,6 +28,7 @@ import { liveWorkerLink } from "./sharing/links";
 import { filesUnread } from "./listing/unread";
 import { appListing, ownCloudFolders, type AppListing } from "./listing/own-cloud";
 import { nameKey } from "../../../../packages/protocol/src/file-names";
+import { CloudError } from "../platform/cloud/request";
 
 /** An app file and the Home file it is, which never leaves the shell. */
 export interface Own {
@@ -180,8 +181,8 @@ export async function ownFolders(): Promise<{ id: string; path: string }[]> {
 }
 
 /**
- * An app's files the person can reach. `missing`: the hosts that didn't answer, and `loading`: the ones still being asked;
- * their files aren't among them.
+ * An app's files the person can reach, without those of hosts that couldn't list their files in full (`missing`)
+ * or are still being asked (`loading`).
  */
 export interface OwnFiles {
   own: Own[];
@@ -191,17 +192,16 @@ export interface OwnFiles {
 
 /**
  * The app's files the person can reach now: its LiveWorkers on every host, its files on this device, their names and
- * folders. The cloud is missing while it can't say its files' names and folders, nor which are drafts. `got` hears the
- * files there are when a host takes long, and again as each answers.
+ * folders. Without the tree even the app's own list can't say which files are drafts, so the cloud counts as missing.
+ * `got` hears the files known so far while hosts are still being asked.
  */
 export async function loadOwnFiles(app: InstalledApp, got?: (soFar: OwnFiles) => void): Promise<OwnFiles> {
   const now = async ({ hosts, answered, tree }: AppListing): Promise<OwnFiles> => {
     const loading = hosts.filter((host) => !answered.has(host));
-    const missing = hosts.filter((host) => answered.has(host) && !answered.get(host));
-    const entries = [...answered.values()].flatMap((e) => e ?? []);
+    const missing = hosts.filter((host) => answered.has(host) && (!answered.get(host) || (host === CLOUD && !tree)));
+    const entries = [...answered].flatMap(([host, list]) => missing.includes(host) ? [] : list ?? []);
     const [liveFiles, hidden] = await Promise.all([liveFilesOf(app.id), hiddenLiveWorkers()]);
     const own = await ownFiles(app.bundleId, !app.fromLink, appHomeFiles(app, liveFiles, entries, hidden, tree?.named ?? new Map()), tree?.hostFolders ?? [], location.origin);
-    if (tree?.entries && !tree.current()) missing.unshift(CLOUD);
     return { own: own.filter((o) => !missing.includes(o.file.host) && !loading.includes(o.file.host)), missing, loading };
   };
   // Only the newest is heard, and none after the whole.
@@ -216,23 +216,46 @@ export async function loadOwnFiles(app: InstalledApp, got?: (soFar: OwnFiles) =>
 
 /**
  * The one of the app's own files `is` names, or undefined (another app's, one they can't reach, nothing). One that isn't
- * found while a host didn't answer may be on it: throws filesUnread, which names the host.
+ * found while a host couldn't list its files may be on it: throws filesUnread, which names the host.
  */
-export async function findOwnFile(app: InstalledApp, is: (o: Own) => boolean): Promise<HomeFile | undefined> {
+export async function findOwnFile(app: InstalledApp, is: (o: Own, i: number, own: Own[]) => boolean): Promise<HomeFile | undefined> {
   // Found, it waits for no other host.
   return new Promise((resolve, reject) => {
-    let found = false;
-    const look = ({ own, missing }: OwnFiles, final = false) => {
-      if (found) return;
+    const look = ({ own, missing, loading }: OwnFiles) => {
       const file = own.find(is)?.file;
-      if (file) {
-        found = true;
-        resolve(file);
-      } else if (final) {
-        if (missing.length) reject(filesUnread(missing));
-        else resolve(undefined);
-      }
+      if (!file && loading.length) return;
+      if (!file && missing.length) reject(filesUnread(missing));
+      else resolve(file);
     };
-    void loadOwnFiles(app, look).then((all) => look(all, true)).catch(reject);
+    void loadOwnFiles(app, look).then(look).catch(reject);
   });
+}
+
+/** The file each address an app's frame was given is of, by its key. A move or a rename changes a file's address, and the app may still have the old one. */
+const given = new WeakMap<Window, Map<string, string>>();
+
+/** `entries` of `own` as they go to an app's frame, and nowhere else: what fileAt knows of an address. One the frame has as another file's stays that file's, and this one gets a stand-in. */
+export function give(own: readonly Own[], entries: readonly AppFile[], frame: Window | undefined): Promise<AppFile[]> {
+  const known = (frame && given.get(frame)) ?? new Map<string, string>();
+  if (frame) given.set(frame, known);
+  const files = new Map(own.map((o) => [o.entry, o.file]));
+  return Promise.all(
+    entries.map(async (entry) => {
+      const { key, app } = files.get(entry)!;
+      const address = (known.get(entry.address) ?? key) === key ? entry.address : await standIn(app.bundleId, key);
+      known.set(address, key);
+      return { ...entry, address };
+    }),
+  );
+}
+
+/** The app's own file at an address its frame was given, also where it has another by now; at one it wasn't given, the file that has it. Never another file than was given: where one has that address now, nothing is done. */
+export async function fileAt(app: InstalledApp, address: unknown, frame: Window | undefined): Promise<HomeFile | undefined> {
+  const at = (o: Own) => o.entry.address === address;
+  const key = typeof address === "string" && frame ? given.get(frame)?.get(address) : undefined;
+  if (key === undefined) return findOwnFile(app, at);
+  let taken = false;
+  const file = await findOwnFile(app, (o, _, own) => o.file.key === key && ((taken = own.some((x) => at(x) && x.file.key !== key)), true));
+  if (taken) throw new CloudError("changed", "That file has another name or folder now. Nothing was done.");
+  return file;
 }

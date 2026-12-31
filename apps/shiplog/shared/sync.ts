@@ -27,12 +27,12 @@ export interface Index {
   done: boolean;
 }
 
-export type IndexState = Partial<Pick<Index, "top" | "cursor" | "done">>;
+export type IndexState = Partial<Pick<Index, "top" | "cursor" | "done">> & { reset?: boolean };
 
 export interface IndexStore {
   index(): Promise<Index>;
-  /** Keeps `commits`, and the state given. */
-  add(commits: Commit[], state?: IndexState): Promise<unknown>;
+  /** Keeps `commits` and the state given, replacing the index on reset. Answers the repository's commit count. */
+  add(commits: Commit[], state?: IndexState): Promise<number>;
 }
 
 /** The repository on GitHub. Each list is PER_PAGE a page. */
@@ -63,6 +63,7 @@ export async function sync(store: IndexStore, github: Github, show: (commits: Co
   const index = await store.index();
   let all = index.commits;
   let { top, cursor, done } = index;
+  let reset = false;
   show(all, done);
   const head = await github.head();
 
@@ -75,6 +76,7 @@ export async function sync(store: IndexStore, github: Github, show: (commits: Co
       // A force push took `top` away: the whole history is read again, from the new head.
       top = cursor = null;
       done = false;
+      reset = true;
     }
   }
 
@@ -84,7 +86,12 @@ export async function sync(store: IndexStore, github: Github, show: (commits: Co
     const got = await github.history(from, page);
     done = got.length < PER_PAGE;
     cursor = { head: from, page };
-    await store.add(got, { cursor, done, ...(!top && { top: from }) });
+    const kept = await store.add(got, { cursor, done, ...(!top && { top: from }), reset });
+    if (reset) {
+      // An older worker ignores reset and can still have more than this first page.
+      all = kept > got.length ? index.commits : [];
+      reset = false;
+    }
     show((all = merge(all, [got])), done);
   }
 }

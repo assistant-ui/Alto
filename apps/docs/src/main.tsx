@@ -162,12 +162,12 @@ function Doc({ worker }: { worker: LiveWorker }) {
         send({ ...diff(blocks, next), ...(!blocks.length && { from: START }) });
       }}
       title={state.title}
-      onTitleChange={(title) => send({ title: oneLine(title) })}
+      onTitleChange={(title) => send({ title: oneLine(title), titleFrom: state.title })}
       readOnly={!canEdit}
       header={
         <DocTopBar
           title={state.title}
-          onRename={canEdit ? (title) => send({ title: oneLine(title) }) : undefined}
+          onRename={canEdit ? (title, titleFrom) => send({ title: oneLine(title), titleFrom }) : undefined}
           status={problem ?? (!canEdit ? "View only" : saving ? "Saving" : "Saved")}
           outlineOpen={outline}
           onOutlineOpenChange={roomy && headings.length ? setOutline : undefined}

@@ -15,7 +15,7 @@ const PLACED_MS = 10 * 60_000;
 const AWAY_MS = 2000;
 const ASK_MS = 1000;
 /** An app that said "not now" is asked again this much later: it may save each time. */
-const APP_ASK_MS = 5000;
+export const APP_ASK_MS = 5000;
 /** How long an app may take to save and answer; past it, Alto's own look decides. */
 const APP_ANSWER_MS = 10_000;
 /** Text, or an app's "not now", that has held an update this long, with no touch since, is told (`held`): the page's agent may have it wrong. */

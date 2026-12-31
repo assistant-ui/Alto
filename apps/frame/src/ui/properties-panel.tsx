@@ -1,3 +1,4 @@
+import { firstPress } from "alto-ui/first-press";
 import { useState } from "react";
 import { exportNodes, type ExportFormat } from "../canvas/export";
 import { measureText } from "../canvas/measure";
@@ -319,11 +320,11 @@ function PaintSection({
               icon="minus"
               label={`Remove ${noun} ${i + 1}`}
               disabled={readOnly}
-              onClick={() => {
+              onClick={firstPress(() => {
                 // A field being typed in (this row's or another's) commits to the paint it was on before the rows shift.
                 endTyping();
                 onChange((l) => l.filter((_, j) => j !== i));
-              }}
+              })}
             />
           </div>
         ))}

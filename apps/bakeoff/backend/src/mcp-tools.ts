@@ -3,6 +3,7 @@ import type { McpCommands } from "../../../shared/mcp";
 import { CRAFT_LIMITS, MODES, OFFERED, PLACES, STEPS, type Answer, type Mode, type Place, type Report } from "../../shared/craft";
 import { AGENTS, EFFORTS, KINDS, KINDS_OF_RUN, LIMITS, MODELS, PARTS, TESTS, TEST_NAMES, TRACE_RECORD, defaultModel, type Agent, type Commit, type Entry, type File, type Kind, type Run, type RunBase, type SetupRan, type Test, type TracePart } from "../../shared/runs";
 import type { BakeoffFile, Commands, Piece, State } from "./host";
+import { reject } from "./ingest";
 
 const BASE = {
   type: "object",
@@ -73,7 +74,12 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
       required: ["id"],
     },
     annotations: { readOnlyHint: true },
-    execute: ({ id, include = PARTS.filter((p) => p !== "trace"), path }) => ({ run: runOf(id), ...file.runs.detail(id, path === undefined ? include : [...include, "files"], path) }),
+    execute: ({ id, include = PARTS.filter((p) => p !== "trace"), path }) => {
+      const run = runOf(id);
+      const detail = file.runs.detail(id, path === undefined ? include : [...include, "files"], path);
+      if (path !== undefined && !detail.files?.length) reject(`Run ${id} has no file at ${path}. get with include files, and no path, answers the ones it has.`, "not-found");
+      return { run, ...detail };
+    },
   }),
   start: tool({
     description: `Queues a run: the agent (claude-code if none) gets exactly this prompt (up to ${LIMITS.prompt} characters) in an empty repository, or with base, in a repository whose first commit holds the base's files (a public git repository over https: url, then ref and path; or an ended run's: run), labeled test if it is one (${(Object.keys(TEST_NAMES) as Test[]).map((t) => `${t}: ${TEST_NAMES[t]}`).join("; ")}; given a test and no prompt, it runs ${(Object.keys(TESTS) as Test[]).map((t) => `${t}: ${TESTS[t].title}${TESTS[t].base ? ", from its base" : ", from an empty repository"}`).join("; ")}), on the model and effort asked for (${(Object.keys(AGENTS) as Agent[]).map((a) => `${AGENTS[a]}: ${Object.keys(MODELS[a]).join(", ")}, ${defaultModel(a)} if none; effort ${EFFORTS[a].levels.join(", ")}, ${EFFORTS[a].default} if none`).join(". ")}). A runner takes it only if it runs that agent: list's agents says which do. Answers its id.`,

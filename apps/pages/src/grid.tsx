@@ -5,6 +5,7 @@ import { Add01Icon, ArrowAllDirectionIcon, ArrowDown02Icon, ArrowLeft02Icon, Arr
 import { Icon, IconButton, Item, Line, Menu, Sub } from "alto-ui/kit";
 import kit from "alto-ui/kit/all.css?inline";
 import { useRefusedCaret } from "alto-ui/refused-caret";
+import { useCodeText } from "alto-ui/use-code-text";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { GRID, gridText, MAX, type Cell } from "../shared/doc";
 import { gridIn } from "./clip";
@@ -177,7 +178,7 @@ function GridCell({ cell, code, focus, canEdit, dark, onCode, onChange, children
 
 /** A box's HTML to type in. */
 function GridCode({ name, html, canEdit, focus, onType }: { name: string; html: string; canEdit: boolean; focus: boolean; onType: (html: string) => void }) {
-  const field = useRef<HTMLTextAreaElement>(null);
+  const { area: field, text, type, forget: _, ...own } = useCodeText(html, !canEdit, onType);
   useRefusedCaret(field);
   useEffect(() => {
     if (focus) field.current?.focus({ preventScroll: true });
@@ -188,13 +189,14 @@ function GridCode({ name, html, canEdit, focus, onType }: { name: string; html: 
       className="doc-grid-code"
       aria-label={`Code of ${name || "the box"}`}
       placeholder={'<button class="solid-btn">Create</button>'}
-      value={html}
+      value={text}
       readOnly={!canEdit}
       wrap="off"
       spellCheck={false}
       autoCapitalize="off"
       autoCorrect="off"
-      onChange={(e) => onType(e.target.value)}
+      onChange={(e) => type(e.target.value)}
+      {...own}
     />
   );
 }

@@ -11,8 +11,8 @@ import { addrAfter, asChange, bounds, inputAfter, movesSince, parseRange, sameCe
  *            someone changed since, or whose row is gone or was sorted, is left as it is
  *   sort     where the rows are, the cells the sort changed as they were, and every cell in its rows as it left them;
  *            taken back whole or not at all (a sort undone isn't redone: sort again from the menu)
- *   insert   rows put in before `row` (from 1); taken back only while they are empty, and made again by putting
- *            those rows back
+ *   insert   rows put in before `row` (from 1); taken back only while empty and no formula breaks without
+ *            them, and made again by putting those rows back
  *   delete   rows deleted from `row`, with their cells (`gone`) and the formulas that read them (`mend`), which go
  *            back together
  */
@@ -68,13 +68,13 @@ function replaying(step: Step, back: boolean, sheet: { cells: Cells; moves: Move
       run: async (commands) => {
         const done = await commands.restoreRows(step.row, step.count, step.gone, step.mend, step.n);
         // Rows and formula references may have moved between the delete and its undo.
-        return { ...step, row: done.row, gone: done.rows, n: done.moves };
+        return { ...step, row: done.row, gone: done.rows, mend: done.mend, n: done.moves };
       },
     };
   }
   return {
     run: async (commands) => {
-      const done = await commands.deleteRows(step.row, step.count, step.n, false, step.gone);
+      const done = await commands.deleteRows(step.row, step.count, step.n, false, step.gone, step.mend);
       return { ...step, row: done.row, gone: done.gone, mend: done.mend, n: done.moves };
     },
   };

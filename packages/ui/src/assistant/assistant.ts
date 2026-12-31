@@ -6,6 +6,7 @@ import { alto, CloudError, type LanguageModelMessage, type LanguageModelTool, ty
 import { useRef, useSyncExternalStore } from "react";
 import { assistantLook, setAssistantLook } from "./assistant-look";
 import type { Attached } from "./attach";
+import { todayIs } from "../text/by-day";
 import { ownKept, type Follow, type Own } from "../storage/own-kept";
 
 /** A piece of an answer: its words, or something it did, said once it is done. `failed`: it couldn't. */
@@ -47,7 +48,7 @@ type State = {
   open: boolean;
   /** Open, it is folded to the line it is written in: what was said waits behind it, until the person goes to write. */
   slim: boolean;
-  /** Something was answered while the chat was closed, or waits for the person's word. */
+  /** Something was answered while the chat was closed or folded, or waits for the person's word: never while it is open and unfolded (set). */
   news: boolean;
   /** The change that waits for the person's word. */
   asking?: Change;
@@ -155,7 +156,9 @@ export abstract class Assistant {
   set(patch: Partial<State>, theirs?: ReadonlySet<string>) {
     if (Object.entries(patch).every(([k, v]) => Object.is(this.#state[k as keyof State], v))) return;
     const had = this.#state.past;
-    this.#state = { ...this.#state, ...patch };
+    const next = { ...this.#state, ...patch };
+    // Open and unfolded, it shows what is new, whatever unfolded it.
+    this.#state = { ...next, news: next.news && !(next.open && !next.slim) };
     const { past } = patch;
     if (past) {
       // Another window of this file keeps its chats in the same list: only what this window took out and added is written.
@@ -178,7 +181,7 @@ export abstract class Assistant {
   /** Opens it: closed, as its card, whatever it was left as elsewhere. Open, it stays the card or the panel it is. */
   show() {
     if (!this.#state.open) setAssistantLook({ panel: false });
-    this.set({ open: true, slim: false, news: false });
+    this.set({ open: true, slim: false });
   }
 
   /** Puts words with what is written, and what is `given` with them, and opens to go on there. */
@@ -217,7 +220,7 @@ export abstract class Assistant {
         const stop = () => (over(), stopped(signal.reason));
         this.#word = (yes) => (over(), done(yes && (change.partial || "seen")));
         signal.addEventListener("abort", stop);
-        this.set({ asking: change, slim: false, ...(!this.#state.open && { news: true }) });
+        this.set({ asking: change, slim: false, news: true });
       });
     });
     this.#before = said.catch(() => {});
@@ -262,7 +265,7 @@ export abstract class Assistant {
     try {
       const { system, input, pictures = [], tools } = await this.job(turn, (did) => this.#change(id, { parts: [...parts(), did] }));
       const cut = await converse({
-        system,
+        system: `${system}\n\n${todayIs()}`,
         said: saidIn(before),
         input: contentOf(input, [...pictures.map((one): Given => ({ type: "image", ...one })), ...(turn.files ?? [])]),
         signal,
@@ -280,7 +283,7 @@ export abstract class Assistant {
     // The conversation was started over meanwhile: nothing of this answer is left to end.
     if (!this.#find(id)) return;
     this.#change(id, end);
-    if (!this.#state.open) this.set({ news: true });
+    if (end.state !== "stopped") this.set({ news: true });
   }
 }
 

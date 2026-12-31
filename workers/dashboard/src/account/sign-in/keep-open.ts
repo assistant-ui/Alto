@@ -6,7 +6,7 @@
 // token of theirs, and nothing on it can be seen or pressed. With work that isn't saved it waits for the person it
 // is of, or till whoever is here says that it may go.
 import { UNSENT_MS } from "../../../../../packages/ui/src/storage/kept-names";
-import { LAST_WORD_MS } from "../../apps/updates/build-moves";
+import { APP_ASK_MS, LAST_WORD_MS } from "../../apps/updates/build-moves";
 import { workOfPage, type Work } from "../../apps/updates/saved-work";
 import { pillButton } from "../../components/button";
 import { askSure } from "../../files/trash/delete-question";
@@ -115,10 +115,18 @@ async function owes(): Promise<boolean> {
   );
   return textHeld() || pages.some((page) => owing.has(page));
 }
+let asking = false;
 async function untilSaved(): Promise<void> {
-  while (kept && accountNow().status === "signed-in") {
-    if (!(await owes())) return (kept = void kept?.());
-    await new Promise((again) => setTimeout(again, 1_000));
+  // Once, however often the sign-in is read meanwhile.
+  if (asking) return;
+  asking = true;
+  try {
+    while (kept && accountNow().status === "signed-in") {
+      if (!(await owes())) return (kept = void kept?.());
+      await new Promise((again) => setTimeout(again, APP_ASK_MS));
+    }
+  } finally {
+    asking = false;
   }
 }
 

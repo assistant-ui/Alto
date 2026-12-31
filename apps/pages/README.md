@@ -198,9 +198,10 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   letter does a match not end just before a separate accent. In
   tables and HTML grids, Find searches each field separately and scrolls to
   the one that matches. Find stays on the same match when earlier matches
-  come or go, even in the same block. If the match disappears, Find keeps
-  the same result number or moves to the last result. If you cut the
-  match from the end of a block, undoing the cut brings Find back to it.
+  come or go, even in the same block. If the match disappears, or the text
+  that is left can't show which of two copies was cut, Find keeps the same
+  result number or moves to the last result. If you cut the match from a
+  block, undoing the cut brings Find back to it.
 - **Settings.** How a page is set (`Page.look`: its font, spacing, background,
   numbered headings, a title in the middle) is the file's, the same for everyone
   on it. How a person likes pages (`src/prefs.ts`) is theirs, on their device.
@@ -233,6 +234,12 @@ holds no words and no block puts nothing in, and what is selected stays.
 | A list row, at the edge or set in | into its words | a row each, of its kind, at its level | rows from its level on, as deep as they were under each other, with their own kind and ticks | between the halves; lines of words among them stay lines; the rows after them are drawn as any list that follows a block |
 | Code, math | as plain text | as plain text | as their text | as their text |
 | A cell of a table or grid | the cell's own field takes it as text | the same | the same | the same |
+
+A table pasted from a spreadsheet or web page as HTML is one table block. Empty cells stay empty, and a merged
+cell's words go in its top left cell. A caption is a line above the table. Line breaks and paragraphs in a cell
+start new lines. Pages reads a one-column table or one with a heading, list, picture or another table in a cell as
+page layout. If a table exceeds 200 rows or 20 columns, the whole paste is refused. A cell holds plain words: bold
+and links in it are lost.
 
 After a block that holds no caret (a table, a rule, a picture), the caret is at the start of the words that follow,
 or on a new empty line where none do. One line of plain text is typed in as it is, and an address alone is a link.

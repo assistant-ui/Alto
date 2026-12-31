@@ -17,7 +17,7 @@ This CLI stays for named agents (`BOARD_AGENT`, a standing agent's folder), whic
 command -v alto >/dev/null || npm i -g @alto-os/cli && { alto help | grep -q "^alto: the Alto CLI" || { echo "The alto command here did not answer as the Alto CLI, so nothing was removed. If it is npm's unrelated alto-cli, run npm rm -g alto-cli, then this line again." >&2; false; }; } && npm rm -g @agentbase/board && alto setup
 ```
 
-The Alto CLI's Board module is this code, and assistant-ui/alto `packages/cli` is where it is changed: the Board CLI takes a copy of `src` (but `edition.ts`, `self-update.ts` and `release.ts`, which it has its own of), `docs` and this README with its `pnpm sync:alto`, and `src/edition.ts` is where the two CLIs differ. So where this file says `board`, the Alto CLI's is `alto board` (or its board command), and its config folder is `~/.config/alto` (`~/.config/appos` before the Alto rename).
+The Alto CLI's Board module is this code, and assistant-ui/alto `packages/cli` is where it is changed: the Board CLI takes a copy of `src` (but `edition.ts`, `self-update.ts` and `release.ts`, which it has its own of, and `pasted.ts`, which the Board's engine writes), `docs` and this README with its `pnpm sync:alto`, and `src/edition.ts` is where the two CLIs differ. So where this file says `board`, the Alto CLI's is `alto board` (or its board command), and its config folder is `~/.config/alto` (`~/.config/appos` before the Alto rename).
 
 alto copies this CLI's config folder at its first command, so the boards, the sign-in and the paired devices come along. `alto setup` adds the board command and takes the board plugin out of Claude Code, since the alto plugin does its work.
 

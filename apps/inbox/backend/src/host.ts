@@ -293,8 +293,10 @@ const InboxHost = resource((file: InboxFile) => {
       if (!canWrite(this) || !session) throw new StatewireReject("Only the agent of a thread's session answers in it.", { code: "forbidden" });
       const thread = find(threadId, session);
       checkId(id, "message");
-      if (state.messages.some((m) => m.id === id)) return { id };
       const kept = words(text);
+      const had = state.messages.find((m) => m.id === id);
+      if (had && (had.thread !== thread.id || had.from !== "agent" || had.text !== kept)) throw new StatewireReject("That id is another message's. Send a new one.", { code: "taken" });
+      if (had) return { id };
       if (replyTo !== undefined && !state.messages.some((m) => m.id === replyTo && m.thread === thread.id)) throw new StatewireReject("replyTo names a message of this thread.", { code: "bad-reply-to" });
       add(thread, { id, thread: thread.id, at: Date.now(), from: "agent", by: thread.session!.provider || thread.session!.name, text: kept, ...(replyTo ? { replyTo } : {}) });
       return { id };

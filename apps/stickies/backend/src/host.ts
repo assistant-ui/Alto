@@ -16,6 +16,7 @@ import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
 import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
+import { elsewhere } from "../../../shared/mcp";
 
 import { asSeen, markOf, mayGo, notDone } from "alto-ui/as-seen";
 import { COLORS, FAR, MAX_CHARS, MAX_NOTES, TOP, freeSpot, place, written, type Color, type Note, type State } from "../../shared/board";
@@ -30,8 +31,6 @@ export type Commands = {
   remove(id: string, saw?: string): { removed: string };
 };
 
-/** add takes along what only list answers. */
-const UNUSED = "As list gives it. Not used.";
 /** A sticky's id, which the page makes: letters, digits, dashes and underscores. */
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 
@@ -189,14 +188,14 @@ const StickiesHost = resource((file: StickiesFile) => {
         annotations: { readOnlyHint: true },
         execute: () => ({ notes: state.notes.map((n) => ({ ...n, rev: markOf(n.text) })) }),
       }),
-      add: tool({
+      add: elsewhere({ id: "add always puts up a new sticky. write changes one's words, paint its color, move its place." }, tool({
         description: `Puts up a sticky, with up to ${MAX_CHARS} characters of text (none for a blank one), a color (yellow unless given) and a place (x and y together; the first free one unless given). Answers its id, and its rev, which write and remove ask for.`,
-        parameters: { type: "object", properties: { text: { type: "string" }, color: { type: "string", enum: COLORS }, x: { type: "integer" }, y: { type: "integer" }, id: { type: "string", description: UNUSED }, rev: { type: "string", description: UNUSED }, at: { type: "integer", description: UNUSED } }, additionalProperties: false },
+        parameters: { type: "object", properties: { text: { type: "string" }, color: { type: "string", enum: COLORS }, x: { type: "integer" }, y: { type: "integer" } }, additionalProperties: false },
         execute: async ({ text, color, x, y }, { caller }) => {
           const at = typeof x === "number" && typeof y === "number" ? { x, y } : freeSpot(state.notes);
           return { ...(await commands.as(caller).add(crypto.randomUUID(), (color as Color | undefined) ?? "yellow", at.x, at.y, text ?? "")), rev: markOf(text ?? "") };
         },
-      }),
+      })),
       write: tool({
         description: `Replaces a sticky's text, by its id, with up to ${MAX_CHARS} characters. rev: the one list, add or write answered for the text you change; a blank one needs none. Refused where somebody has written on it since, with what it says now. Answers its id and new rev.`,
         parameters: { type: "object", properties: { id: { type: "string" }, text: { type: "string" }, rev: { type: "string" } }, required: ["id", "text"] },

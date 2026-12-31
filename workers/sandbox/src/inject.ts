@@ -9,6 +9,7 @@ import { atLinkClick } from "./link-click.ts";
 import { keepaliveScript } from "./keepalive.ts";
 import { hideWorkerScript } from "./hide-worker.ts";
 import type { EmptyMessage } from "../../../packages/protocol/src/empty-reason.ts";
+import { postToShell } from "../../../packages/protocol/src/shell-requests.ts";
 
 // A small script the service worker puts at the top of every HTML document
 // it serves. It forwards the app's console output and errors to the Alto
@@ -40,7 +41,7 @@ import type { EmptyMessage } from "../../../packages/protocol/src/empty-reason.t
  * as this one. That parent is this app's own running page, never a shell, so the agent does nothing there: no logs,
  * no path, no keys, nothing from above. Only the app's top page talks to Alto.
  */
-function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: string, slowSpots: typeof watchSlowSpots, pageReports: typeof watchPageReports, use: typeof watchUse, blank: typeof watchBlank, linkClick: typeof atLinkClick) {
+function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: string, slowSpots: typeof watchSlowSpots, pageReports: typeof watchPageReports, use: typeof watchUse, blank: typeof watchBlank, linkClick: typeof atLinkClick, sendToShell: typeof postToShell) {
   if (window.parent === window) return;
   try {
     // Throws for a parent on any other origin. Checked before the frame's name, which the parent chooses.
@@ -100,9 +101,9 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     // Defined already.
   }
 
-  const post = (data: unknown) => {
+  const post = (data: { type: string; [key: string]: unknown }) => {
     try {
-      window.parent.postMessage(data, target);
+      sendToShell(data, target);
     } catch {
       // Unclonable or detached; nothing to do.
     }
@@ -273,13 +274,6 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // so the browser itself says that it was here. A finger's press counts as it lifts. Not of every key while they type, nor
   // of Ctrl, Cmd or Escape going down: no browser counts that alone, and the key after it, which counts, wouldn't be told.
   let keyTold = -Infinity;
-  const postPressed = (type: string) => {
-    try {
-      window.parent.postMessage({ type }, { targetOrigin: target, includeUserActivation: true } as WindowPostMessageOptions);
-    } catch {
-      // Detached; nothing to do.
-    }
-  };
   // The person's caret was in the page before this one (alto:use's `keys`, for so many ms): their next letters are no
   // shortcuts, and go nowhere until this page has its own caret in a field, or they press in it.
   let wordsTill = 0;
@@ -301,7 +295,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       if (e.timeStamp - keyTold < 1000) return;
       keyTold = e.timeStamp;
     }
-    postPressed("alto:pressed");
+    post({ type: "alto:pressed" });
   };
   for (const type of ["pointerdown", "pointerup", "click", "keydown"]) window.addEventListener(type, pressed, { capture: true, passive: true });
   // ⌘S or Ctrl+S that the app does nothing with is the shell's (alto:save-key): it never opens the browser's own "Save
@@ -337,7 +331,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     if (saveKey(e)) e.preventDefault();
     if (e.repeat) return;
     if (assistantKey(e)) comeBack();
-    postPressed(saveKey(e) ? "alto:save-key" : "alto:assistant-key");
+    post({ type: saveKey(e) ? "alto:save-key" : "alto:assistant-key" });
   };
   window.addEventListener(
     "keydown",
@@ -399,6 +393,8 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   let shellPages = false;
   /** Where the page goes for a step of the shell's: its first report from there is that step. */
   let stepping: string | undefined;
+  /** How this page was loaded: "reload", "back_forward", or anything else. */
+  const loadType = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
   let from: [number, number] | undefined;
   let before: [number, number] | undefined;
   /**
@@ -439,6 +435,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       path: location.pathname + location.search + location.hash,
       owned: shellHistory,
       loaded,
+      ...(loaded && loadType === "back_forward" ? { returned: Date.now() - performance.now() } : {}),
       // Also once it is told to stop, as its tab goes behind another: the step it comes back to is compared with it.
       ...(shellHistory || shellPages ? { state: history.state as unknown } : {}),
       ...(push ? { push: true } : {}),
@@ -452,8 +449,10 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     const original = history[name];
     history[name] = function (this: History, ...args: Parameters<History["pushState"]>) {
       const push = name === "pushState" && shellHistory;
-      if (push) leave();
+      const was = location.href;
+      const at: [number, number] = [scrollX, scrollY];
       const result = (push ? replaceState : original).apply(this, args);
+      if (push || location.href !== was) from = at;
       where(push);
       return result;
     } as History["pushState"];
@@ -464,7 +463,10 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // a download stay the browser's, as does every step in a browser without the Navigation API (Safari before 26.2).
   const nav = (window as { navigation?: Navigation }).navigation;
   let steps: number[] = [];
-  /** Whether going to `to` is a step the shell takes: then it is told, and the page goes there in place. */
+  /**
+   * Whether going to `to` is a step the shell takes: then it is told, and the page goes there in place. Any other is an
+   * entry of the frame's own: Back over it moves the frame alone, and the shell's step doesn't change.
+   */
   const taken = (to: string, sameDocument: boolean) => {
     const url = URL.parse(to, document.baseURI);
     if (!shellHistory || url?.origin !== location.origin || cleanPath(url.pathname + url.search + url.hash) === undefined) return false;
@@ -533,7 +535,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     else requestAnimationFrame(put);
   };
   // The app loaded its page again: WebKit doesn't put a frame's scroll back then.
-  if ((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload") scrollBack(before);
+  if (loadType === "reload") scrollBack(before);
   window.addEventListener("message", (e) => {
     if (wrongParent(e)) return;
     const d = e.data as { type?: unknown; own?: unknown; pages?: unknown; scroll?: unknown; ask?: unknown } | null;
@@ -832,7 +834,7 @@ export const companionRelayScript = (app: string) => `${hideWorkerScript()}(${co
  * what Firefox needs for a fetch with `keepalive` (keepalive.ts) and what hides the worker from the app (hide-worker.ts).
  */
 export function agentSource(parent: string | null, companion?: string): string {
-  const agent = `(${altoAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}), ${JSON.stringify(FRAME_TOKEN_KEY)}, ${watchSlowSpots.toString()}, ${watchPageReports.toString()}, ${watchUse.toString()}, ${watchBlank.toString()}, ${atLinkClick.toString()});`;
+  const agent = `(${altoAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}), ${JSON.stringify(FRAME_TOKEN_KEY)}, ${watchSlowSpots.toString()}, ${watchPageReports.toString()}, ${watchUse.toString()}, ${watchBlank.toString()}, ${atLinkClick.toString()}, ${postToShell.toString()});`;
   // After the agent, which throws on a page it stops: that page answers nobody.
   const responder = companion ? `(${companionResponder.toString()})(${JSON.stringify(companion)}, ${JSON.stringify(COMPANION_PATH)});` : "";
   return keepaliveScript() + hideWorkerScript() + agent + downloadsScript() + responder;

@@ -67,15 +67,17 @@ export function copies(name: string, max?: number) {
   /** The person signed out: nothing is kept or read until somebody is signed in again. */
   let out = false;
   const left = new Set<() => void>();
+  const back = new Set<() => void>();
+  const on = (listeners: Set<() => void>) => (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn));
   const clear = async (): Promise<void> => void (await run("readwrite", (s) => s.clear()));
   if (typeof window !== "undefined")
     addEventListener("message", (e: MessageEvent<{ type?: unknown } | null>) => {
       if (e.source !== window.parent) return;
-      if (e.data?.type === "alto:signed-in") out = false;
-      if (e.data?.type !== "alto:signing-out") return;
-      out = true;
-      void clear();
-      for (const fn of left) fn();
+      const type = e.data?.type;
+      if (type !== "alto:signed-in" && type !== "alto:signing-out") return;
+      out = type === "alto:signing-out";
+      if (out) void clear();
+      for (const fn of out ? left : back) fn();
     });
   return {
     /** The copy under `key`, if any. */
@@ -95,6 +97,8 @@ export function copies(name: string, max?: number) {
     /** Forgets them all. */
     clear,
     /** Calls `fn` as the person signs out: what the page shows of a copy goes. */
-    onLeft: (fn: () => void): (() => void) => (left.add(fn), () => void left.delete(fn)),
+    onLeft: on(left),
+    /** Somebody is signed in again, also after a sign-out that led nowhere. */
+    onBack: on(back),
   };
 }

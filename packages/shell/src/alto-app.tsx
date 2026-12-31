@@ -42,8 +42,9 @@ const srcKey = (src: EmbedOptions["src"]) =>
  * missing). Without onPermissionRequest, a "prompt" shows a small built-in
  * question over the frame. `colorScheme` ("light", "dark", default
  * "system") is the app's light or dark; pass the site's theme to have the
- * app follow it. Changing services, permissions, colorScheme or callbacks
- * doesn't reload the app. Changing `src`, `did`, `sandbox`, `salt` or `unstable_network` does.
+ * app follow it. Changing `data`, `services`, `colorScheme` or callbacks
+ * such as `onHeight` doesn't reload the app. Taking away a clipboard grant can.
+ * Changing `src`, `did`, `sandbox`, `salt` or `unstable_network` does.
  */
 export function AltoApp({ src, did, sandbox, salt, unstable_network, className, style, title, ...live }: AltoAppProps) {
   const frame = useRef<HTMLIFrameElement>(null);

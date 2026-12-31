@@ -18,6 +18,7 @@ import { Dialog, dialogActions, STILL_ON, useHeld } from "../components/dialog";
 import { Skeleton } from "../components/skeleton-reveal";
 import { appFieldError, sheetLook } from "../components/looks";
 import { useCloudSignIn } from "../account/identity/host-accounts";
+import { noWayBack } from "../account/identity/profile";
 import { CLOUD_NAME } from "../../../../packages/protocol/src/live-workers";
 import { failed, say } from "../shell/panels/say";
 import { publishApp, publishedHere, publishing, unpublishApp } from "./publishing";
@@ -323,7 +324,7 @@ export default function PublishDialog({ app, onClose }: { app: Pick<AppSummary, 
                 {state.keptBack && !wanted
                   ? `Your handle, @${state.name}, could be taken for a company, for Alto or for its team, so pick another name. It becomes your handle.`
                   : wanted && wanted !== state.name
-                    ? `This changes your handle from @${state.name} to @${wanted}, in your files' addresses too. A handle changes at most once in 30 days.`
+                    ? `This changes your handle from @${state.name} to @${wanted}, in your files' addresses too. ${noWayBack(state.name) ?? "A handle changes at most once in 30 days."}`
                     : "It is your Alto handle, and on the page of every app you publish."}
               </p>
             )}

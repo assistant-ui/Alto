@@ -184,9 +184,9 @@ function checkGalleryLinks(): string[] {
     const rel = relative(REPO_ROOT, file);
     const text = readFileSync(file, "utf8");
     if (!/examples|gallery/.test(text)) continue;
-    // The gallery named in any form before the route: its DID (…:mint:assistant-ui:examples) or the
+    // The gallery named in any form before the route: its DID (…:apps:examples) or the
     // words "<gallery's DID>"; in its README, a route alone in backticks.
-    const at = file === readme ? /`#\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?/g : /(?:mint:assistant-ui:examples|<gallery(?:'s)? DID>)#\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?/g;
+    const at = file === readme ? /`#\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?/g : /(?:apps:examples|<gallery(?:'s)? DID>)#\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?/g;
     for (const m of text.matchAll(at)) {
       if (!routes.has(m[1])) broken.push(`${rel}: links to #/${m[1]}, which is no page of the examples app`);
       else if (m[2] && routes.get(m[1]) && !routes.get(m[1])!.has(m[2])) broken.push(`${rel}: links to #/${m[1]}/${m[2]}, which is no heading of that page`);

@@ -147,7 +147,7 @@ function checkKind(app: InstalledApp, kind: string | undefined) {
 
 /**
  * This app's LiveWorkers (of `kind` when given) for the picker, by host: undefined for one that didn't answer, and one
- * still being asked isn't in it. `got` hears those there are when a host takes long, and again as each answers.
+ * still being asked isn't in it. `got` hears the files known so far, even when `showTree` has no names or folders for them.
  */
 export async function pickable(
   app: InstalledApp,

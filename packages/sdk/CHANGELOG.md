@@ -13,6 +13,7 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - `connections.fetch` takes a `Blob`, `ArrayBuffer` or typed array as a body, for an Atmosphere account's
   `uploadBlob` (20 MiB at most). An Atmosphere call can fail with the new `"approve"`: the person is asked to approve the
   app on their account, and the app tries again after.
+- Experimental. `alto.onData(fn)` gives the app the JSON the page embedding it supplies, now and each time it changes.
 - `fileEvents` clears out old events once in a hundred, not at every event: a command that raises many takes about half as
   many SQLite statements. A file now keeps up to about 1,100 of each event instead of 1,000.
 - `statewireFile` leaves it to Statewire to let a page go that is far behind: update `statewire` to 0.38.8 together with
