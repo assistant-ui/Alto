@@ -4,6 +4,7 @@ import { SkeletonWait } from "../components/skeleton-reveal";
 import { useLocation, useNavigate } from "react-router";
 import { appToken, useAccount } from "../account/session";
 import { CloudError } from "../platform/cloud/request";
+import { noAnswer } from "../platform/cloud/refusal";
 import { committedMoves } from "../apps/updates/identities";
 import { lostAt, noteOpened, startAsLast } from "../files/opening/last-opened";
 import { signIn } from "../account/sign-in/sign-in";
@@ -39,6 +40,7 @@ export function PathOpen() {
   const account = useAccount();
   const { named, signInLabel } = useCloudSignIn();
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   // An open cloud file's own address: its tab.
   const tab = tabAt(pathname)?.id;
   const address = !tab && isAddress(pathname);
@@ -80,13 +82,13 @@ export function PathOpen() {
           again.current?.stop();
           if (lost) return navigate(`/apps/${lost}`, { replace: true });
           if (e instanceof CloudError && e.code === "not-found") noteOpened(at, undefined);
-          setError(e instanceof CloudError && e.code === "not-found" ? "Nothing is at this address, or it isn't shared with you." : e instanceof Error ? e.message : String(e));
+          setError(e instanceof CloudError && e.code === "not-found" ? "Nothing is at this address, or it isn't shared with you." : e instanceof TypeError ? noAnswer() : e instanceof Error ? e.message : String(e));
         },
       );
     return () => {
       dead = true;
     };
-  }, [address, account.status, at, startPage, navigate]);
+  }, [address, account.status, at, startPage, navigate, attempt]);
 
   if (tab) return <AppRoute tab={tab} />;
   const person = handleAt(pathname);
@@ -109,6 +111,11 @@ export function PathOpen() {
       <div className={shareOpen} role="alert">
         <h2>Can't open this file</h2>
         <p>{error ?? (account.status === "unavailable" && account.unreachable ? "Alto can't reach the cloud right now. Try again in a moment." : "The Alto cloud is not available here.")}</p>
+        {error && (
+          <button type="button" onClick={() => (setError(null), setAttempt((n) => n + 1))}>
+            Try again
+          </button>
+        )}
       </div>
     );
   }
