@@ -81,19 +81,18 @@ export function bothCells(was: string[][], a: string[][], b: string[][]): string
 }
 /**
  * `mine`, changed from `was`, without what can't stand beside `now`: a cell in which both changed the same words says what it did in
- * `was`. A row that says something else altogether is still the one in its place, where all three have as many. Undefined where that can't be told.
+ * `was`. Undefined where it isn't certain which cell is which (rows written anew or moved in both): a wrong one would get another's words.
  */
 export function cellsApart(was: string[][], mine: string[][], now: string[][]): string[][] | undefined {
   const laid = laidCells(was, mine, now);
+  if (!laid) return undefined;
   const out = mine.map((row) => [...row]);
-  for (const { r, c } of laid?.clash ?? []) {
+  for (const { r, c } of laid.clash) {
     const at = movedCell(was, mine, { r, c });
     if (!at) return undefined;
     out[at.r]![at.c] = was[r]![c]!;
   }
-  if (laid) return out;
-  if ([mine, now].some((rows) => rows.length !== was.length || rows[0]?.length !== was[0]?.length)) return undefined;
-  return out.map((row, r) => row.map((cell, c) => (now[r]![c] === was[r]![c] ? cell : was[r]![c]!)));
+  return out;
 }
 /** Both changes, and the cells of `was` in which they are to the same words (`clash`): those say in `out` what the one that changed the shape says. */
 function laidCells(was: string[][], a: string[][], b: string[][]): { out: string[][]; clash: { r: number; c: number }[] } | undefined {
