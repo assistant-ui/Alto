@@ -151,10 +151,8 @@ module does (written for the `board` command: where it says `board`, read `alto 
 attached boards from its start (no dormant sessions, no `board:connect` skill), and the install lines are this
 README's).
 
-The Board CLI (`board`, assistant-ui/inbox `packages/cli`) still runs a copy of this code, which its `pnpm sync:alto`
-takes from here at one commit of main: its `src` (but `edition.ts`, `self-update.ts` and `release.ts`, which each CLI
-has its own of, and `pasted.ts`, which the Board's engine writes), the three docs and that manual. `src/pasted.ts` is
-the one file here that comes the other way: it is the Board engine's, taken at one commit of inbox's main by
+The Board CLI (`board`, assistant-ui/inbox `packages/cli`) keeps an older copy of this code until it goes; nothing is
+copied there any more. `src/pasted.ts` comes from there: it is the Board engine's, taken at one commit of inbox's main by
 `pnpm -C packages/cli sync:pasted <an inbox checkout>` (`pasted.json` records it, and the pre-push hook refuses an edit
 made here). Where the two CLIs
 differ (the config folder, updates, every session following the boards, the agent inbox's Stop hold, the replay), the

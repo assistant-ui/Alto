@@ -18,7 +18,7 @@
  * A local development board (`board dev-server`) takes no sign-in: the entry names the member to act as.
  *
  * One module for every CLI that signs in with an Alto host: this one, the harvest CLI and the Board
- * CLI (assistant-ui/inbox, whose copy its `pnpm sync:alto` makes from here). Change it here. It needs
+ * CLI (assistant-ui/inbox, which keeps an older copy). Change it here. It needs
  * nothing of its CLI but the config's folder, its JSON files and a board's entry (`configDir`, `readJson`, `writeJson`,
  * `BoardEntry`).
  */
