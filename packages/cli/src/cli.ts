@@ -7,7 +7,7 @@ import { BOOLEANS, Usage, flag, has, parseArgs, refuseUnknownFlags, usageIn, typ
 import { textFromStdin } from "./stdin-text.ts";
 import { SignedOut, auth, bearer, hostOf, isLoopback, loginCommand, saveToken, signIn, signIns, signInAt, userName } from "./auth.ts";
 import { NONE, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, severalAttached, type Attached } from "./boards.ts";
-import { BoardClient, Refused, agentAt, agentSays, refusedByCaller } from "./client.ts";
+import { BoardClient, Refused, agentAt, agentSays, refusedByCaller, type TaskRead } from "./client.ts";
 import { boards, configDir, dropSessionState, forgetPositions, position, readJson, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
 import { register, registerWith, runHook } from "./hooks.ts";
 import { stepForRun } from "./runs.ts";
@@ -48,7 +48,7 @@ import { joinedOf, markJoined, pluginOf, saveNamed } from "./join.ts";
 import { OneBoard, printable, runAcross, runOnBoard, saidLine, type Effects } from "./remote.ts";
 import { CLI_VERSION, forgetHeard, isUpdateRequired, movedLine, nudgeLine, updateLine, waitForUpdate } from "./update.ts";
 import { autoUpdate, cliName, newsLine, selfUpdate } from "./self-update.ts";
-import { INBOX, NEXT, UNVERIFIED_ASK, categoryName, clip, inInbox, inboxText, isGone, memberName, projectPath, resolveProject, stepText, taskLine, threadText, type Check } from "./text.ts";
+import { INBOX, NEXT, UNVERIFIED_ASK, clip, inInbox, inboxText, isGone, memberName, projectPath, resolveProject, stepText, taskLine, threadText, type Check } from "./text.ts";
 import { clock } from "./when.ts";
 import { plainPasted } from "./pasted.ts";
 import { CODE_USAGE, commandText, devicesText, findDevice, pairCommand, pairText, tellPaired, unpairCommand } from "./pairing.ts";
@@ -1925,7 +1925,7 @@ const PART_BYTES = 400_000;
  * adds what was added since, and makes nothing twice. `moved`: told the task's key there once it is there.
  */
 async function moveTask(io: Out, args: Args, from: Attached, key: string, to: Attached, moved?: (there: string) => void): Promise<number> {
-  let read: { task: Task; log: LogEntry[] };
+  let read: TaskRead;
   try {
     read = await from.client.task(key);
   } catch (e) {
@@ -1980,10 +1980,9 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
    * Carries the task there: log entries and messages in order, in parts within PART_BYTES and PART_FILES (a message's
    * files are copied just before its part goes; each part's files are taken with it), the last part with the task.
    */
-  const carry = async (doc: DocumentResponse, task: Task, log: LogEntry[], messages: Message[], reads: Record<string, string>) => {
-    // Where it is here, by name: each board has its own ids for projects and categories.
+  const carry = async (doc: DocumentResponse, { task, log, category }: TaskRead, messages: Message[], reads: Record<string, string>) => {
+    // Where it is here, by name (`category` too): each board has its own ids for projects and categories.
     const path = pathOf(doc, task);
-    const category = categoryName(doc, task);
     type Part = { log: LogEntry[]; messages: Message[] };
     const parts: Part[] = [{ log: [], messages: [] }];
     const sizes = [0];
@@ -2029,7 +2028,7 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
     for (const e of log) sent.log = Math.max(sent.log, e.seq);
     return value;
   };
-  let arrived = await carry(doc, task, log, messages, reads);
+  let arrived = await carry(doc, read, messages, reads);
   // The board answers a move it took before (a retry) with that task: one from another board that had this key once
   // (a prefix detached and taken again) is not this one, and departing would lose this one.
   if (arrived.createdAt !== task.createdAt) throw new Usage(`${to.prefix} took a task moved from another ${key} before (${arrived.key}, "${arrived.title.slice(0, 80)}"), and answers that one for this key: ${key} isn't moved, and is still here, whole.`);
@@ -2050,8 +2049,7 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
       latestDoc = await from.client.document();
       arrived = await carry(
         latestDoc,
-        again.task,
-        again.log.filter((x) => x.seq > sent.log),
+        { ...again, log: again.log.filter((x) => x.seq > sent.log) },
         talk.messages.filter((m) => !sent.messages.has(m.id)),
         talk.reads,
       );
