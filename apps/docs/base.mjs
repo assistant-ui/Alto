@@ -47,6 +47,60 @@ const ALTO = {
     ],
     ["text.slice(offset)", "text.slice(end)"],
     ["text.slice(0, offset)", "text.slice(0, start)"],
+    // Rows whose block, place and conditions are the same are used again.
+    [
+`  let number = 0;
+
+  return (
+`,
+`  /* A row whose block, place and conditions are the same is used again as it is: making all of a long page at every key is slow.
+     latest.current has the rows and the functions of the last render, as those in a row from long ago have the blocks of then. */
+  const now = { rows: new Map<string, { shows: unknown[]; row: ReactNode }>(), update, insertAfter, turnInto, remove, move, pick, onText, onKeyDown, onCopyLink };
+  const latest = useRef(now);
+  useLayoutEffect(() => {
+    latest.current = now;
+  });
+
+  let number = 0;
+
+  return (
+`,
+    ],
+    [
+`                number = block.type === 'numbered' ? number + 1 : 0;
+`,
+`                number = block.type === 'numbered' ? number + 1 : 0;
+                const shows = [block, index, index === blocks.length - 1, number, readOnly, !onCopyLink, slash?.id === block.id && slash, slashItems];
+                const drawn = latest.current.rows.get(block.id);
+                if (drawn?.shows.every((it, i) => it === shows[i])) {
+                  now.rows.set(block.id, drawn);
+                  return drawn.row;
+                }
+`,
+    ],
+    ["=> onText(block, next)}", "=> latest.current.onText(block, next)}"],
+    ["onKeyDown={onKeyDown(block, index)}", "onKeyDown={(event) => latest.current.onKeyDown(block, index)(event)}"],
+    ["onInsertBelow={() => insertAfter(", "onInsertBelow={() => latest.current.insertAfter("],
+    ["onTurnInto={(type) => turnInto(index, type)}", "onTurnInto={(type) => latest.current.turnInto(index, type)}"],
+    ["onDuplicate={() => insertAfter(", "onDuplicate={() => latest.current.insertAfter("],
+    ["() => onCopyLink(block.id)", "() => latest.current.onCopyLink?.(block.id)"],
+    ["() => move(index, -1)", "() => latest.current.move(index, -1)"],
+    ["() => move(index, 1)", "() => latest.current.move(index, 1)"],
+    ["onDelete={() => remove(index)}", "onDelete={() => latest.current.remove(index)}"],
+    ["=> update(block.id, { rows })}", "=> latest.current.update(block.id, { rows })}"],
+    ["=> update(block.id, { checked:", "=> latest.current.update(block.id, { checked:"],
+    ["onPick={pick}", "onPick={(item) => latest.current.pick(item)}"],
+    ["return (\n                  <div key={block.id}", "const row = (\n                  <div key={block.id}"],
+    [
+`                  </div>
+                );
+              })}`,
+`                  </div>
+                );
+                now.rows.set(block.id, { shows, row });
+                return row;
+              })}`,
+    ],
   ],
   "DocTopBar.tsx": [
     KEYS,
