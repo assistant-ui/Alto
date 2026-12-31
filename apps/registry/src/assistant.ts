@@ -30,7 +30,7 @@ class RegistryAssistant extends Assistant {
     const does = open ? WRITES : commands ? ADDS : READS;
     /** The version of each component the model has seen since the message: what it saves is a change to that one. */
     const seen = new Map<string, number>();
-    return { system: `${SYSTEM}${commands ? `${does}\n${codeGuide()}` : does}`, input: await inputOf(this.desk, turn, seen), tools: toolsOf(() => this.desk, seen, did) };
+    return { system: `${SYSTEM}${commands ? `${does}\n${codeGuide()}` : does}`, input: await inputOf(this.desk, turn, seen), tools: toolsOf(() => this.desk, seen, did, open?.draft) };
   }
 }
 export type { RegistryAssistant };
@@ -144,13 +144,16 @@ async function changed(was: Draft, { title = was.title, about = was.about, files
   if (wrong) throw new Error(`The code can't be read. ${wrong.textContent}`);
   return draft;
 }
+/** What there is of a draft to change, each by its key: a file's is its path after a stroke. */
+const partsOf = ({ title, about, files }: Draft): Record<string, string> => ({ title, about, ...Object.fromEntries(files.map(({ path, text }) => [`/${path}`, text])) });
 /** What the preview can't load, so the model can say so. */
 const missing = (draft: Draft) => {
   const packages = packagesOf(draft.files).filter((name) => !name.startsWith("@hugeicons/") && !["@ui-sdk/react", "@paper-design/shaders-react", "diagrammatic"].includes(name));
   return packages.length ? { note: `Run can't show it: ${packages.join(", ")} isn't here. It installs with its packages all the same.` } : {};
 };
 
-export function toolsOf(desk: () => Desk, seen: Map<string, number>, did: (part: Part) => void): LanguageModelTool[] {
+/** `draft`: what the person is writing, as the model saw it with the message. */
+export function toolsOf(desk: () => Desk, seen: Map<string, number>, did: (part: Part) => void, draft?: Draft): LanguageModelTool[] {
   const tool = tooling(did, "Read one of the parts it needs by its name instead.");
   /** What a tool does, with a line in the chat when it can't. */
   const attempt = async <T>(what: string, act: () => Promise<T>): Promise<T> => {
@@ -215,6 +218,11 @@ export function toolsOf(desk: () => Desk, seen: Map<string, number>, did: (part:
         return { said: `Changed ${draft.title}`, answer: { saved: true, ...missing(draft) } };
       }),
   });
+  let saw = draft && partsOf(draft);
+  const meanwhile = (now: Draft) => {
+    saw &&= partsOf(now);
+    return new Error(`They changed it meanwhile. It is now ${JSON.stringify({ title: now.title, about: now.about, files: byPath(now.files) })}`);
+  };
   const write = tool({
     name: "write",
     description: "Changes the component the person is writing, in their editor. Send only what changes. They save it themselves.",
@@ -223,12 +231,20 @@ export function toolsOf(desk: () => Desk, seen: Map<string, number>, did: (part:
       attempt("write in the editor", async () => {
         const { open } = desk();
         if (!open) throw new Error("They closed the editor.");
+        // A file comes whole: what they typed in it since the model saw it would go.
+        const { files = {}, ...words } = change;
+        const keys = [...Object.keys(words), ...Object.keys(files).map((path) => `/${path}`)];
+        const is = partsOf(open.draft);
+        if (saw && keys.some((key) => saw![key] !== is[key])) throw meanwhile(open.draft);
         const draft = await changed({ ...open.draft, title: open.draft.title || "Component" }, change);
         // As it is by now: they may have typed on while the code was read.
         const now = desk().open;
         if (!now) throw new Error("They closed the editor.");
-        if (JSON.stringify(now.draft) !== JSON.stringify(open.draft)) throw new Error(`They changed it meanwhile. It is now ${JSON.stringify({ title: now.draft.title, about: now.draft.about, files: byPath(now.draft.files) })}`);
-        now.write({ ...draft, title: change.title === undefined ? open.draft.title : draft.title });
+        if (JSON.stringify(now.draft) !== JSON.stringify(open.draft)) throw meanwhile(now.draft);
+        const made = { ...draft, title: change.title === undefined ? open.draft.title : draft.title };
+        now.write(made);
+        const wrote = partsOf(made);
+        for (const key of keys) if (saw) saw[key] = wrote[key]!;
         return { said: "Wrote in the editor", answer: { written: true, ...missing(draft) } };
       }),
   });
