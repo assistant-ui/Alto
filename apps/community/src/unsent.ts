@@ -55,8 +55,18 @@ function read() {
 }
 export const draftOf = (stream: string) => drafts[stream] ?? "";
 export const replyOf = (stream: string): Answered | undefined => (replies[stream]?.text === draftOf(stream) ? replies[stream] : undefined);
+/**
+ * The draft `was` in a stream, once `said` in this window became `now`: the lines this window didn't have, another
+ * window's not sent yet, stay under it.
+ */
+function beside(was: string, said: string, now: string): string {
+  const mine = new Set(`${said}\n${now}`.split("\n"));
+  const theirs = was.split("\n").filter((line) => !line || !mine.has(line)).join("\n").replace(/^\n+|\n+$/g, "");
+  return now && theirs ? `${now}\n${theirs}` : now || theirs;
+}
 export function setDraft(stream: string, text: string, to: Answered | undefined) {
-  drafts = put(key(), drafts, stream, text);
+  const said = draftOf(stream);
+  drafts = put(key(), drafts, stream, text, (was = "") => beside(was, said, text));
   if (!text) put(replyKey(), replies, stream);
   setReply(stream, to);
 }
@@ -66,14 +76,15 @@ export function setReply(stream: string, to?: Answered) {
   const reply = to && { id: to.id, author: to.author, text };
   replies = text ? put<Replies[string]>(replyKey(), replies, stream, reply) : { ...replies, [stream]: reply };
 }
-function put<T>(at: string, all: Record<string, T>, stream: string, value?: T): Record<string, T> {
-  const to = ({ [stream]: _, ...rest }: Record<string, T>): Record<string, T> => (value ? { ...rest, [stream]: value } : rest);
+/** `over`: what is kept in the stream then, of what is there. */
+function put<T>(at: string, all: Record<string, T>, stream: string, value?: T, over: (was?: T) => T | undefined = () => value): Record<string, T> {
+  const to = ({ [stream]: _, ...rest }: Record<string, T>, value?: T): Record<string, T> => (value ? { ...rest, [stream]: value } : rest);
   // Another window's, in other streams, stay.
   own.change<Record<string, T>>(at, (was) => {
-    const next = to(was ?? {});
+    const next = to(was ?? {}, over(was?.[stream]));
     return Object.keys(next).length ? next : undefined;
   });
-  return to(all);
+  return to(all, value);
 }
 /** A new post being written, by its forum, kept as the drafts are. `id`: what it is posted under; while the file has a post with that id, posting it again makes no second one. */
 export type Post = PostWords & { id: string; /** What it said each time it was sent: the file may have it, saying one of these. None: it never was. */ sent?: PostWords[] };
