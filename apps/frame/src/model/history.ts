@@ -4,7 +4,7 @@ import { placementIn } from "./hierarchy-ops";
 import { IDENTITY, invert, localMatrix, multiply, parentMatrix, worldMatrix, type Matrix } from "../../shared/model/geometry";
 import { transact } from "../../shared/model/transact";
 import { childrenOf, subtree } from "../../shared/model/tree";
-import type { Doc, NodeProps, Op, SceneNode } from "../../shared/model/types";
+import type { Doc, NodeProps, Op, SceneNode, TextNode } from "../../shared/model/types";
 
 /** Most undo steps kept. */
 const HISTORY_LIMIT = 200;
@@ -23,17 +23,24 @@ interface Fitted {
   layers: [id: string, at: Matrix][];
 }
 
-/** Both stacks hold inverse op batches; the last entry runs next. */
+/** What takes a change back: `whole` while the layers it places stand as the change left them (`left`: they and the groups they are in), or else `ops`, which leave alone what others moved. */
+interface Inverse {
+  ops: UndoOp[];
+  whole: UndoOp[];
+  left: Doc;
+}
+
+/** The last entry of each runs next. */
 export interface History {
-  undo: UndoOp[][];
-  redo: UndoOp[][];
+  undo: Inverse[];
+  redo: Inverse[];
 }
 
 export const emptyHistory: History = { undo: [], redo: [] };
 
 /** Records the inverse of a committed batch and clears redo. */
-export function record(history: History, inverse: Op[]): History {
-  if (inverse.length === 0) return history;
+export function record(history: History, inverse: Inverse): History {
+  if (inverse.whole.length === 0) return history;
   return { undo: [...history.undo, inverse].slice(-HISTORY_LIMIT), redo: [] };
 }
 
@@ -51,10 +58,16 @@ function setsOf(step: readonly UndoOp[]): Map<string, NodeProps> {
  * As record, for a text layer `id` written on in one go (a save took `before` to `after`): all of it is the one step its
  * first words made. What somebody else did to it since the last save stays when that step is undone.
  */
-export function recordText(history: History, inverse: Op[], id: string, before: Doc, after: Doc): History {
+export function recordText(history: History, inverse: Inverse, id: string, before: Doc, after: Doc): History {
   const last = history.undo.at(-1);
   const [was, now] = [before.nodes[id], after.nodes[id]];
-  if (!was || !("content" in was) || (now && !("content" in now)) || !last?.some(writes(id))) return record(history, inverse);
+  if (!was || !("content" in was) || (now && !("content" in now)) || !last?.ops.some(writes(id))) return record(history, inverse);
+  const whole = joined(last.whole, inverse.whole, id, was, now);
+  return { undo: [...history.undo.slice(0, -1), { ops: joined(last.ops, inverse.ops, id, was, now), whole, left: around(after, whole) }], redo: [] };
+}
+
+/** The step `last` with what a later save of the same text layer adds to it. */
+function joined(last: UndoOp[], inverse: UndoOp[], id: string, was: TextNode, now: TextNode | undefined): UndoOp[] {
   /** What this save changed besides the words, as it was: the step's own is older, and stays. */
   const older = setsOf(inverse);
   const first = setsOf(last);
@@ -85,7 +98,7 @@ export function recordText(history: History, inverse: Op[], id: string, before: 
   });
   older.delete(id);
   const more = inverse.filter((op) => op.type === "set" && older.has(op.id));
-  return { undo: [...history.undo.slice(0, -1), [...step, ...more]], redo: [] };
+  return [...step, ...more];
 }
 
 /** Less than this is a rounding error: a group fitted to its layers and back. */
@@ -93,7 +106,7 @@ const SAME = 1e-6;
 const same = (a: unknown, b: unknown) => Object.is(a, b) || (typeof a === "number" && typeof b === "number" && Math.abs(a - b) < SAME);
 
 /** Whether the last step is the words of the text layer `id`. */
-export const wroteLast = (history: History, id: string) => !!history.undo.at(-1)?.some(writes(id));
+export const wroteLast = (history: History, id: string) => !!history.undo.at(-1)?.ops.some(writes(id));
 
 /**
  * `history` as an edit of the text layer `id` ends, written in several saves: without what its last step no longer changes on `doc`. `asBegun`: it
@@ -103,23 +116,45 @@ export function settled(history: History, doc: Doc, id: string, asBegun: boolean
   const last = history.undo.at(-1);
   if (!last) return history;
   const none = asBegun && wroteLast(history, id);
-  const sets = setsOf(last);
-  const step = last.filter((op) => {
+  const changing = (ops: UndoOp[], sets = setsOf(ops)) => ops.filter((op) => {
     if (none) return false;
     const node = op.type === "set" ? (doc.nodes[op.id] as unknown as Record<string, unknown> | undefined) : undefined;
     if (op.type !== "set") return true;
     // On a layer that is gone it only says where that stood, for a step that brings it back.
-    if (!node) return last.some((other) => other.type === "create" && other.node.id === op.id);
+    if (!node) return ops.some((other) => other.type === "create" && other.node.id === op.id);
     return Object.entries(sets.get(op.id)!).some(([key, value]) => !same(node[key], value));
   });
-  if (step.length && step.length === last.length) return history;
-  return { ...history, undo: [...history.undo.slice(0, -1), ...(step.length ? [step] : [])] };
+  const [step, whole] = [changing(last.ops), changing(last.whole)];
+  if (step.length && step.length === last.ops.length && whole.length === last.whole.length) return history;
+  return { ...history, undo: [...history.undo.slice(0, -1), ...(step.length ? [{ ops: step, whole, left: around(last.left, whole) }] : [])] };
 }
 
 const sameMatrix = (a: Matrix, b: Matrix) => a.every((v, i) => same(v, b[i]));
 
-/** `inverse` (of a batch that took `before` to `after`) with what its ops need to keep others' moves (UndoOp). */
-export function keepingPlace(before: Doc, after: Doc, inverse: Op[]): UndoOp[] {
+/** The layers `ops` places on `doc`, with the groups they are in and all that is in those: a group fitted anew moves them all. */
+function around(doc: Doc, ops: UndoOp[]): Doc {
+  const ids = ops.map((op) => (op.type === "create" ? op.node.id : op.id));
+  const parents = new Set(ops.flatMap((op, i) => [doc.nodes[ids[i]!]?.parentId, op.type === "create" ? op.node.parentId : op.type === "set" ? op.props.parentId : null]));
+  const groups = [...parents].filter((id) => id && doc.nodes[id]?.type === "group") as string[];
+  const all = [...ids, ...groups, ...groups.flatMap((id) => childrenOf(doc, id).map((n) => n.id))];
+  return { ...doc, nodes: Object.fromEntries(all.flatMap((id) => (doc.nodes[id] ? [[id, doc.nodes[id]]] : []))) };
+}
+
+const PLACE = ["parentId", "x", "y", "width", "height", "rotation"] as const;
+
+/** Whether all that `ops` places stands on `doc` as in `left`. */
+function asLeft(doc: Doc, { whole, left }: Inverse): boolean {
+  const { nodes } = around(doc, whole);
+  return Object.keys(nodes).length === Object.keys(left.nodes).length && Object.values(nodes).every((n) => left.nodes[n.id] && PLACE.every((key) => same(n[key], left.nodes[n.id]![key])));
+}
+
+/** The step back from a batch that took `before` to `after`, with what its ops need to keep others' moves (UndoOp). */
+export function keepingPlace(before: Doc, after: Doc, { inverse, whole }: { inverse: Op[]; whole: Op[] }): Inverse {
+  const kept = (op: Op) => {
+    if (op.type !== "set" || op.props.parentId === undefined) return false;
+    const [was, now] = [before.nodes[op.id], after.nodes[op.id]];
+    return !!was && !!now && sameMatrix(worldMatrix(before, was), worldMatrix(after, now));
+  };
   const set = new Set(inverse.map((op) => (op.type === "create" ? op.node.id : op.id)));
   const resized = new Set(inverse.flatMap((op) => (op.type === "set" && (op.props.width ?? op.props.height) !== undefined ? [op.id] : [])));
   const known = new Map<string, Fitted>();
@@ -132,11 +167,11 @@ export function keepingPlace(before: Doc, after: Doc, inverse: Op[]): UndoOp[] {
     if (!known.has(group.id)) known.set(group.id, { at, layers: alone ? [] : layers });
     return known.get(group.id);
   };
-  return inverse.map((op) => {
+  const ops = inverse.map((op): UndoOp => {
     const id = op.type === "create" ? op.node.id : op.id;
     const [was, now] = [before.nodes[id], after.nodes[id]];
     if (!was || op.type === "delete") return op;
-    if (op.type === "set" && op.props.parentId !== undefined && now && sameMatrix(worldMatrix(before, was), worldMatrix(after, now))) return { ...op, keepPlace: true };
+    if (kept(op)) return { ...op, keepPlace: true };
     if (op.type === "set" && op.props.x === undefined && op.props.y === undefined) return op;
     const group = resized.has(was.parentId ?? "") ? undefined : fitted(after.nodes[was.parentId ?? ""]);
     const self = resized.has(id) ? undefined : fitted(now);
@@ -145,6 +180,7 @@ export function keepingPlace(before: Doc, after: Doc, inverse: Op[]): UndoOp[] {
     const by = still ? multiply(worldMatrix(after, still), invert(worldMatrix(before, before.nodes[still.id]!))) : IDENTITY;
     return group || self ? { ...op, from: { was, parent: multiply(by, parentMatrix(before, was)), group, self } } : op;
   });
+  return { ops, whole: whole.map((op) => (kept(op) ? { ...op, keepPlace: true } : op)), left: around(after, whole) };
 }
 
 /** `op` with the x and y that put its layer back where it was on screen, or as far from there as someone has moved its group since. */
@@ -169,8 +205,9 @@ function putBack(doc: Doc, op: Exclude<Op, { type: "delete" }>, { was, parent, g
   return { ...op, props: { ...op.props, ...(op.props.x !== undefined && { x }), ...(op.props.y !== undefined && { y }) } };
 }
 
-/** `batch` as it runs on `doc`: each op marked keepPlace with the x, y and rotation that keep its layer in place, and each `from` with where that is by now. */
-function placed(doc: Doc, batch: UndoOp[]): Op[] {
+/** `step` as it runs on `doc`: each op marked keepPlace with the x, y and rotation that keep its layer in place, and each `from` with where that is by now. */
+function placed(doc: Doc, step: Inverse): Op[] {
+  const batch = asLeft(doc, step) ? step.whole : step.ops;
   if (!batch.some((op) => op.keepPlace || op.from)) return batch;
   let current = doc;
   return batch.map((op) => {
@@ -196,7 +233,7 @@ export function undo(doc: Doc, history: History): Step | undefined {
   if (!marked) return undefined;
   const batch = placed(doc, marked);
   const result = transact(doc, batch);
-  const inverse = keepingPlace(doc, result.doc, result.inverse);
+  const inverse = keepingPlace(doc, result.doc, result);
   return { doc: result.doc, ops: batch, history: { undo: history.undo.slice(0, -1), redo: [...history.redo, inverse] } };
 }
 
@@ -205,6 +242,6 @@ export function redo(doc: Doc, history: History): Step | undefined {
   if (!marked) return undefined;
   const batch = placed(doc, marked);
   const result = transact(doc, batch);
-  const inverse = keepingPlace(doc, result.doc, result.inverse);
+  const inverse = keepingPlace(doc, result.doc, result);
   return { doc: result.doc, ops: batch, history: { undo: [...history.undo, inverse], redo: history.redo.slice(0, -1) } };
 }
