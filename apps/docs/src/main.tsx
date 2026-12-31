@@ -5,6 +5,7 @@
 // the file hasn't answered yet over the document it has (optimistic), so typing never waits. Nothing is kept here.
 import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
+import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
 import { shortcutKey } from "alto-ui/keys";
 import { Toasts } from "alto-ui/kit/toasts";

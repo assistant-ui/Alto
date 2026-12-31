@@ -25,6 +25,7 @@ import {
   Undo02Icon,
   Upload01Icon,
 } from "@hugeicons/core-free-icons";
+import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
 import { textOf } from "alto-ui/file-text";

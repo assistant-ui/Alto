@@ -7,6 +7,7 @@
 // Drawn with alto-ui, as nomOS and the Board are.
 import "./styles.css";
 import { cn, Button } from "alto-ui";
+import "alto-ui/caret-in-sight";
 import { shortcutKey } from "alto-ui/keys";
 import { Notice } from "alto-ui/kit/notice";
 import { useCanWrite } from "alto-ui/live";
