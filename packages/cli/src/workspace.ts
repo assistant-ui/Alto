@@ -20,7 +20,7 @@ import type { Session, SessionCommandResult, SessionView } from "./session.ts";
 export type LinkedBoard = { prefix: string; name?: string; url: string; actor?: string; linkedAt: number };
 /** What the workspace's dates.set and dates.remove answer (apps/inbox/src/actor/workspace.ts dateFanOut). */
 export type DateToolAnswer = { date?: NamedDate; was?: NamedDate; removed?: NamedDate; changed: boolean; dates: NamedDate[]; done: { board: string; moved: Moved[] }[]; pending: { board: string; why: string }[]; unreached: { board: string; why: string }[] };
-export type WorkspaceInfo = { kind: string; protocol: string; boards: LinkedBoard[]; head: number; unplaced: number; writeFirst?: boolean; };
+export type WorkspaceInfo = { kind: string; protocol: string; boards: LinkedBoard[]; head: number; unplaced: number; };
 
 /** Its owner's own settings (apps/inbox/src/actor/workspace.ts WorkspaceMe). */
 export type WorkspaceMe = { github?: string | null; agentName?: string };

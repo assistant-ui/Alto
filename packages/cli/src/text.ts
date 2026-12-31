@@ -5,7 +5,7 @@ import { cmd } from "./edition.ts";
 import { when } from "./when.ts";
 import { clipPasted, mended } from "./pasted.ts";
 import { shellWord } from "./shell.ts";
-import { DANGLING_MS, isOffline, type Agent, type BosunCondition, type BosunState, type DocumentResponse, type BoardEvent, type By, type LogEntry, type Message, type MessageMode, type Run, type Step, type Task, type TaskRow } from "./protocol.ts";
+import { DANGLING_MS, isOffline, type Agent, type DocumentResponse, type BoardEvent, type By, type LogEntry, type Message, type MessageMode, type Step, type Task } from "./protocol.ts";
 
 /** The mark after a recommended option where options are listed, and a text without it (the board's own: inbox-engine's board.ts). */
 export const recommendedMark = (o: { recommended?: unknown }): string => (o.recommended === true ? " (recommended)" : "");
@@ -105,26 +105,6 @@ export const endingKind = (kind: string) => (kind === "cancelled" ? "dropped" : 
 /** How a task can end, as the board's hints name them in `--reason` (`same-as` and the rest, dashes or not). */
 export const ENDING_WORDS = new Set(["done", "no_longer_actionable", "dropped", "cancelled", "untracked", "same_as"]);
 
-/**
- * A title an agent writes that may not start with an active verb (the owner's card rules: "Fix …", "Add …"): a note,
- * never a refusal. Only its first word is read, against a short list, so a verb the list lacks gets the note too.
- */
-export function titleNote(title: string): string | undefined {
-  const first = title.trim().split(/\s+/)[0]?.replace(/[^\p{L}'-]/gu, "").toLowerCase();
-  if (!first || TITLE_VERBS.has(first)) return undefined;
-  return `note: “${title.trim()}” may not start with an active verb ("Fix …", "Add …", "Move …"). If “${first}” is one, ignore this; else: ${cmd("edit")} KEY --title '<verb> …'.`;
-}
-const TITLE_VERBS = new Set(
-  ("add adopt allow answer apply approve archive ask attach audit automate back block book build bump buy call cancel catch change chase check "
-    + "choose clean clear close collect confirm connect copy count cover create cut debug decide define delete deliver deploy design document "
-    + "drop edit email enable end ensure explain export file find finish fix fold follow forward get give handle help hide hire import improve "
-    + "install invite keep land launch let link list load log look make mark measure meet merge migrate move name note open order pay pick pin "
-    + "plan point polish port post prepare print publish pull push put read rebuild record reduce refuse register reject release reload remove "
-    + "rename renew reopen repair replace reply report request research reset resolve restore retry return review rewrite rotate run save "
-    + "schedule search see send set settle share ship show sign simplify sort speed split start stop store submit swap switch sync take talk "
-    + "teach tell test thank track trace translate try turn undo unblock update upgrade upload use verify wait warn watch wire write").split(" "),
-);
-
 /** What to do next after a refusal, by its code (KEY: the command's task key), as the CLI and the board's own commands say it. */
 export const NEXT: Record<string, string> = {
   not_set_up: `Set it up: ${cmd("setup")} --name '<name>' --prefix <PREFIX>`,
@@ -197,7 +177,7 @@ function workTurn(task: Task, doc: DocumentResponse, now: number): string {
 
 export const taskLine = (task: Task, doc: DocumentResponse, now = Date.now()): string => {
   const who = doc.board?.claims === "explicit" ? `  (${memberName(doc, task.claimedBy)})` : "";
-  return `${task.key}  ${task.urgent ? "! " : ""}${clip(task.title, 90)}  [${turn(task, doc, now)}]${who}`;
+  return `${task.key}  ${clip(task.title, 90)}  [${turn(task, doc, now)}]${who}`;
 };
 
 /**
@@ -210,7 +190,7 @@ export const taskLine = (task: Task, doc: DocumentResponse, now = Date.now()): s
 export function tasksOf(doc: Pick<DocumentResponse, "viewer" | "board" | "tasks" | "turns">, options: { everyone?: boolean; mine?: boolean }) {
   const me = doc.viewer.member;
   const explicit = doc.board?.claims === "explicit";
-  const order = (a: Task, b: Task) => Number(b.urgent ?? false) - Number(a.urgent ?? false) || a.rank - b.rank;
+  const order = (a: Task, b: Task) => a.rank - b.rank;
   const places = (["in_progress", "final_review", "backlog"] as const).map((phase) => {
     const mine = !!options.mine || (explicit && !options.everyone && phase !== "backlog");
     return { phase, mine, tasks: doc.tasks.filter((t) => t.phase === phase && (!mine || t.claimedBy === me)).sort(order) };
@@ -237,101 +217,6 @@ export function taskList(doc: DocumentResponse, options: { everyone?: boolean; m
     for (const { task, step, n } of asks) lines.push(`  ${task.key} step ${n}: ${clip(stepText(step), 100)}  (answer: ${cmd("step")} answer ${shellWord(task.key)} ${n} '<answer>')`);
   }
   return lines.join("\n");
-}
-
-/** `board tasks --all`: every task of the board, open and completed, a line each by number, with how it ended, when and why. */
-export function taskRowList(doc: Pick<DocumentResponse, "board">, rows: TaskRow[]): string {
-  if (!doc.board) return NOT_SET_UP;
-  const ended = ({ ending: e, completedAt }: TaskRow) => (e ? `  (${endingName(e.kind)}${e.of ? ` ${e.of}` : ""}${completedAt ? ` ${completedAt.slice(0, 10)}` : ""}${e.reason ? `: ${clip(e.reason, 100)}` : ""})` : "");
-  return [`${doc.board.name} (${doc.board.prefix}): ${rows.length} task${rows.length === 1 ? "" : "s"}`, ...rows.map((r) => `  ${r.key}  ${phaseName(r.phase)}  ${clip(r.title, 90)}${ended(r)}`)].join("\n");
-}
-
-const MARK: Record<string, string> = { open: "[ ]", doing: "[~]", outcome: "[!]", closed: "[x]" };
-
-/** The kind's short name: `bosun.idle` → idle. */
-const kindName = (kind: string) => kind.replace(/^bosun\./, "").replace(/_/g, " ");
-/** One condition as `board bosun` and `board show` print it: its kind, the reason, since when, and its incident if alerted. `tz`: the zone its times are in (when.ts). */
-function bosunLine(c: BosunCondition, tz?: string): string {
-  const i = c.incident;
-  const incident = i ? `  ${i.id}, ${i.pings} alert${i.pings === 1 ? "" : "s"}${i.lastAlertAt ? `, last ${when(i.lastAlertAt, tz)}` : ""}` : "  not alerted yet";
-  return `${kindName(c.kind)}: ${clip(c.reason, 240)}  (since ${when(c.since, tz)})${incident}`;
-}
-
-/**
- * Bosun's open conditions on a board, task by task (`board bosun`): which are not accounted for and why, each with its
- * incident once alerted. `tasks`: the keys to list (the caller's own by default).
- */
-export function bosunText(prefix: string, states: BosunState[], keep: (key: string) => boolean, tz?: string): string {
-  const shown = states.filter((s) => keep(s.task) && s.conditions.length);
-  if (!shown.length) return `${prefix}: nothing for Bosun; every task is accounted for.`;
-  return [`${prefix}:`, ...shown.flatMap((s) => [`  ${s.task}  ${s.accounted ? "accounted for (a reminder)" : "not accounted for"}`, ...s.conditions.map((c) => `    ${bosunLine(c, tz)}`)])].join("\n");
-}
-
-export function taskDetail(task: Task, log: LogEntry[], doc: DocumentResponse, now = Date.now(), bosun?: BosunState, tz?: string): string {
-  const agent = agentOf(doc, task.agent);
-  const lines = [
-    `${task.key}: ${task.title}`,
-    `phase: ${phaseName(task.phase)}  turn: ${turn(task, doc, now)}${task.urgent ? "  urgent" : ""}${task.due ? `  due: ${task.due}` : ""}`,
-    `assigned to: ${memberName(doc, task.claimedBy)}  agent: ${task.agent ? `${agent?.name ?? "?"} (${clip(task.agent, 40)}${isGone(agent, now) ? ", gone" : agent && isOffline(agent, now) ? ", offline" : ""})` : "none"}`,
-  ];
-  if (task.ending) lines.push(`ending: ${endingName(task.ending.kind)}${task.ending.reason ? `: ${task.ending.reason}` : ""}`);
-  // The review steps of the finish: what the claimant checks, and how each came out.
-  task.ending?.review?.forEach((r, i) => {
-    const how = r.result ? { accepted: "accepted", feedback: "feedback", acknowledged: "acknowledged, not reviewed" }[r.result.kind] : r.draft ? `${r.draft.kind === "feedback" ? "feedback" : "accepted"}, not submitted yet` : task.phase === "final_review" ? "to check" : "not answered";
-    lines.push(`  review ${i + 1}${r.required ? " (test it)" : ""}: ${r.look}${r.expect ? ` → ${r.expect}` : ""}${r.message ? ` (message ${r.message})` : ""} [${how}]${r.result?.text ? `: ${r.result.text}` : ""}`);
-  });
-  // Bosun's word on it: what is not accounted for now, and its incident once alerted.
-  if (bosun?.conditions.length) lines.push(`bosun: ${bosun.accounted ? "accounted for" : "not accounted for"}`, ...bosun.conditions.map((c) => `  ${bosunLine(c, tz)}`));
-  if (task.description) lines.push("", task.description);
-  if (task.steps.length) lines.push("", "steps:");
-  task.steps.forEach((step, index) => {
-    // The reviewer a PR names (--reviewer): whose review it is once its checks are green.
-    const review = step.type === "pr" && (step.data.who || step.data.reviewer) ? ` (on ${step.data.who ? memberName(doc, step.data.who) : step.data.reviewer}'s review)` : "";
-    const who = step.type.startsWith("user.") ? ` (on ${memberName(doc, step.data.who ?? task.claimedBy)})` : review;
-    lines.push(`  ${index + 1}. ${MARK[step.state] ?? step.state} ${step.type}${who}: ${stepText(step)}`);
-    const data = step.data as Record<string, unknown>;
-    if (typeof data.detail === "string" && data.detail) lines.push(`       detail: ${clip(data.detail.replace(/\s+/g, " "), 300)}`);
-    if (typeof data.link === "string" && data.link) lines.push(`       link: ${data.link}`);
-    if (step.after?.length) lines.push(`       after: ${step.after.map((ref) => { const i = task.steps.findIndex((s) => s.id === ref); return i >= 0 ? `step ${i + 1}` : ref; }).join(", ")}`);
-    // A person's answer keeps its words on the step (`data.answer`), not in the outcome's note (#135).
-    if (step.state === "outcome" && step.outcome) lines.push(`       outcome (${endingName(step.outcome.kind)}) from ${byText(doc, step.outcome.by)}: ${mended(step.outcome.note ?? (step.data as { answer?: { text?: string } }).answer?.text ?? "")}`, `       handle it, then: ${cmd("step")} done ${shellWord(task.key)} ${index + 1} --result '<what you did with it>'`);
-    // The message that carried a person's answer (theirs in the conversation, AUI-83): where to read it in context.
-    const answered = (step.data as { answer?: { message?: string; messageId?: string } }).answer;
-    const carried = answered?.message ?? answered?.messageId;
-    if (carried) lines.push(`       answered in the conversation: ${carried} (${cmd("thread")} ${shellWord(task.key)})`);
-    if (step.ending?.reason) lines.push(`       ${endingName(step.ending.kind)}: ${step.ending.reason}`);
-    for (const { run, depth, under } of stepRuns(task, step)) {
-      const where = under ? ` under ${clip(under.agent, 20)}${under.n !== index + 1 ? ` (step ${under.n})` : ""}` : "";
-      lines.push(`       ${"  ".repeat(depth)}run ${clip(run.agent, 20)}${where}${run.endedAt ? ` ended${run.endedBy === "board" ? " (agent gone)" : ""}${run.result ? `: ${clip(run.result, 160)}` : ""}` : " running"}: ${clip(run.summary, 100)}`);
-    }
-  });
-  const recent = log.slice(-12);
-  if (recent.length) lines.push("", `activity (last ${recent.length} of ${log.length}; ${cmd("log")} ${shellWord(task.key)} has all):`, ...recent.map((entry) => `  ${logLine(entry, doc, tz)}`));
-  return lines.join("\n");
-}
-
-/**
- * A step's runs, each run another started (its `parent`, Run.parent, names the agent of a run on the task: its latest
- * started by then) right after that one and deeper when on this step, with the run it is under and that run's step.
- */
-function stepRuns(task: Task, step: Step): { run: Run; depth: number; under?: Run & { n: number } }[] {
-  const all = task.steps.flatMap((s, i) => (s.data.runs ?? []).map((r) => ({ ...r, n: i + 1, own: r })));
-  const underOf = (r: Run) => {
-    const of = r.parent && r.parent !== r.agent ? all.filter((o) => o.agent === r.parent) : [];
-    return of.filter((o) => o.startedAt <= r.startedAt).at(-1) ?? of[0];
-  };
-  const runs = step.data.runs ?? [];
-  const out: { run: Run; depth: number; under?: Run & { n: number } }[] = [];
-  const walk = (r: Run, depth: number) => {
-    if (out.some((o) => o.run === r)) return;
-    const under = underOf(r);
-    out.push({ run: r, depth, ...(under && { under }) });
-    for (const c of runs) if (underOf(c)?.own === r) walk(c, depth + 1);
-  };
-  // At the top: a run under none on this step (and, after them, any left in a loop of parents).
-  for (const r of runs) if (!runs.includes(underOf(r)?.own as Run)) walk(r, 0);
-  for (const r of runs) walk(r, 0);
-  return out;
 }
 
 /** An ending or outcome in a log line: its kind and its words, without who and when (the line has those). */
@@ -620,7 +505,7 @@ export const word = (v: unknown, otherwise: string): string => (typeof v === "st
  * Its agent runs the board's commands alone, each with its text in it: none reads stdin or names a file (`board
  * antigravity --headless` sets it: antigravity-wake.ts headlessSettings). A command written for it takes that form.
  */
-export const plainCommands = () => globalThis.process?.env?.BOARD_PLAIN_COMMANDS === "1";
+const plainCommands = () => globalThis.process?.env?.BOARD_PLAIN_COMMANDS === "1";
 
 /** The command that downloads a file: for an agent of plain commands, into a new temporary folder. */
 export const getFile = (id: string) => `${cmd("attachment")} get ${id}${plainCommands() ? " --temp" : ""}`;

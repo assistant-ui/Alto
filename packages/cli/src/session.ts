@@ -21,7 +21,7 @@ import { when } from "./when.ts";
 import { clipPasted } from "./pasted.ts";
 import { saidLine } from "./remote.ts";
 import { shellFlag } from "./shell.ts";
-import { DICTATED, UNVERIFIED_ASK, UNVERIFIED_LINE, fileLine, getFile, modeAsk, plainCommands, word, type Check } from "./text.ts";
+import { DICTATED, UNVERIFIED_ASK, UNVERIFIED_LINE, fileLine, getFile, modeAsk, word, type Check } from "./text.ts";
 
 export type SessionState = "open" | "ended";
 /** `agent`: the agent of the owner's that answers in it (AUI-439: he picks one beside Send when several are connected). */
@@ -60,7 +60,6 @@ export type SessionLaneEvent = (
   | { seq: number; at: number; type: "session.message" | "session.moved" | "session.decided" | "session.taken"; session: string; message: SessionMessage }
   | { seq: number; at: number; type: "session.attached" | "session.detached"; session: string; keys: string[]; by?: string }
   | { seq: number; at: number; type: "session.doc"; session: string; doc: { rev: number; at: number; by?: string; sections?: string[]; cleared?: true } }
-  | { seq: number; at: number; type: "session.doc.asked"; session: string; rev: number }
   | { seq: number; at: number; type: "session.agent"; session: string; agent: string; from?: string }
   | { seq: number; at: number; type: "session.unheard"; session: string; waiting: string; since: number; agent: string; why: "away" | "signed-out" | "stuck" }
 ) & { to?: string };
@@ -143,12 +142,6 @@ const lines = (text: string) => {
   return n === 1 ? "1 line" : `${n} lines`;
 };
 
-/** What the notes are, for the agent: in the help, the line over them and the event that asks for them. */
-const NOTES_ARE = "one short page you write and your owner reads (## Goals, ## Current bets, ## Ruled out, ## Unverified; each line saying how it's known: tested, read or guessed). Rewrite it to stay current: fold what's settled, drop what's stale, never append a log";
-
-/** The command that writes the notes of a session (`session`: the flag that names it) whole over revision `rev`: on stdin, or in the command for an agent that has no stdin. */
-const WRITE_NOTES = (session: string, rev: string | number) => `${cmd("session")} doc ${session} ${plainCommands() ? "--text '<notes>'" : "--text-file -"} --base ${rev}`;
-
 /** Its state in words: open or ended, and whether the owner closed its tab (AUI-485: open still). */
 const stateText = (s: Pick<Session, "state" | "closedAt">) => `${s.state}${s.state !== "ended" && s.closedAt !== undefined ? " (tab closed)" : ""}`;
 
@@ -177,7 +170,7 @@ export function severalOpen(open: readonly OpenSession[], again: string): { mess
 
 /**
  * A session's news as `board stream` hands it to the owner's agent: the owner's messages whole (where to answer), a
- * start, the start of the close (its rounds), his asks for the notes and the end. The agent's own doing is no news.
+ * start and the end. The agent's own doing is no news.
  * `me`: the agent reading (AUI-439): a row for another of his agents is none of its news; his pick of the agent that
  * answers is news to the one picked and to the one it left.
  */
@@ -277,17 +270,6 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
       session: event.session.id,
       text: `Your owner went back to the session ${sessionName(event.session)}: it is open again.`,
       next: SESSION_SAY(sid),
-    };
-  }
-  // The owner's Update on the notes (AUI-389): he reads them, his agent writes them. A write of them is no news.
-  if (event.type === "session.doc.asked") {
-    const none = event.rev === 0;
-    return {
-      ...base,
-      type: "session.doc.asked",
-      session: event.session,
-      text: `${none ? "Your owner asked you to write the session's notes (none yet)" : `Your owner asked you to update the session's notes (revision ${event.rev} now; ${cmd("session")} doc --session ${sid} reads them)`}: rewrite them from where its thread stands. ${NOTES_ARE[0]!.toUpperCase()}${NOTES_ARE.slice(1)}.`,
-      next: WRITE_NOTES(`--session ${sid}`, word(event.rev, "<rev>")),
     };
   }
   if (event.type === "session.ended") {

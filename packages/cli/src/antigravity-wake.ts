@@ -43,10 +43,10 @@ import { NOT_REGISTERED, aborted, ended, eventsInto, serial, stop as stopChild, 
 export const EVENTS_LEAD = `Board events (from ${LISTEN_COMMAND}). Act on each one (its "next" is the command to run):`;
 /** The board commands a task is worked with, each taking words and FLAGS. Reads and task writes alone. */
 const TASK_COMMANDS =
-  "help|skill|events|tasks|show|log|thread|boards|bosun|feedback|presence|add|start|note|reply|place|step|run|claim|finish|move|ending|snooze|rank|edit|ack|watch|unwatch|session (?:show|list|say)|agent (?:adopt|inbox|list|beat|idle)";
+  "help|skill|events|tasks|show|log|thread|boards|bosun|feedback|presence|add|start|note|reply|place|step|run|claim|finish|move|ending|snooze|edit|ack|watch|unwatch|session (?:show|list|say)|agent (?:adopt|inbox|list|beat|idle)";
 /** The flags they take there: none names a file, a folder, a program or a sign-in. */
 const FLAGS =
-  "accept|after|agent|all|alone|at|back|backlog|before|board|burn|category|checklist|description|detail|due|end|event-id|everyone|expect|expires|follow-up|help|into|json|kind|link|merger|message|mine|multi|new|no-session|not-urgent|note|of|options|party|re|read|reason|recommended|ref|reply-to|required|result|review|reviewer|run|running|save|session|since|start|summary|target|text|title|top|type|until|urgent|user-text|wait|when-done|who|why|with";
+  "after|agent|all|alone|at|back|backlog|before|board|burn|category|checklist|description|detail|due|end|event-id|everyone|expect|expires|follow-up|help|into|json|kind|link|merger|message|mine|multi|new|no-session|note|of|options|party|re|reason|recommended|ref|reply-to|result|review|reviewer|run|running|save|session|since|start|summary|target|text|title|top|type|until|user-text|wait|when-done|who|why|with";
 /** What a shell takes as plain text, inside a word: quoted text it changes nothing in, or plain characters. */
 const PLAIN = String.raw`(?:'[^']*'|"(?:[^"\\$\x60]|\\["\\$\x60])*"|[\w.,:/@%+=#-]|\\['"])`;
 /** The start of a word that is no flag and no `-` (stdin). */
@@ -61,7 +61,7 @@ const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
  * task is worked with, as the guide and each event's `next` name them (`board …`; in the Alto CLI `alto board …` or `alto inbox …`, and
  * `alto …` for the ones it has at its top level). Everything else asks, so headless it is denied: a new command or flag
  * too, until it is added here. What a command takes only from stdin or a file has a form that takes it as text, which
- * BOARD_PLAIN_COMMANDS has the events name (text.ts plainCommands): a session's notes (`--text`). A file comes only with
+ * BOARD_PLAIN_COMMANDS has the events name (text.ts getFile): a file comes only with
  * --temp, never into the agent's folder under its sender's name.
  *
  * The rule is the whole command line, not its first words (agy matches a `regex:` rule against all of it): one of these

@@ -166,7 +166,7 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    Every command below takes --session <id>, the session it is for (a session.message
                                    event names it). Without it: the one open; with several open it is refused, listing
                                    them, and nothing is written.
-                                   Its writes (start, say, rename, doc, attach, detach, wrap, reopen, end) are the
+                                   Its writes (start, say, rename, doc, attach, detach, reopen, end) are the
                                    workspace's tools: board session <word> --help describes each. board add puts what
                                    it files in the session --session names, else in your owner's current one: the one he
                                    wrote in last, if within the hour (none: no session). --no-session: none.

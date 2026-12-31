@@ -79,16 +79,6 @@ Read this whole. \`${cmd("--help")}\` lists every command.
 - On your owner's own board, change its routing rule or lanes, move a task to another board, or change how a finished task ended only when they ask.
 - File new work on the first board below whose rule takes it, else on your owner's personal board.`;
 
-/**
- * The start's last line, by how the session's events reach it (its `wake`): by themselves in a plugin's session (its
- * monitor, a hook, a channel, the Codex thread), or through a `board stream` the agent keeps running itself (`board
- * skill` outside a session).
- */
-export const WAKE_LINES = {
-  session: `Events reach this session by themselves. Never start \`${cmd("stream")}\` yourself.`,
-  stream: `Keep \`${cmd("stream")}\` running in the background all session, and act on each line it prints.`,
-} as const;
-
 /** How a launch names its task, said with each refusal ({prefixes}: the attached boards'). */
 const LAUNCH_HOW = `Name an open task on {prefixes}: end the description with "(KEY)" or put a line "Card: KEY" in the brief. None yet? File one first: ${cmd("add")} '<title>' --start.`;
 
