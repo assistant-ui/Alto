@@ -9,7 +9,7 @@ import { canWrite, statewireFile, type Sql as FileSql } from "@alto-os/sdk/state
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import type { Originals } from "./originals";
 import { markOf } from "alto-ui/as-seen";
-import { beganBy, DIFFERS, endOf, ID, marked, MAX_CHATS, MAX_MESSAGE, titleOf, type Head, type Made, type Message, type Saw, type State, MAX_FAVORITES, sameFavorite, type Favorite } from "../../shared/chat";
+import { DIFFERS, endOf, ID, marked, MAX_CHATS, MAX_MESSAGE, sawTurn, titleOf, type Head, type Made, type Message, type Saw, type State, MAX_FAVORITES, sameFavorite, type Favorite } from "../../shared/chat";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 
@@ -157,7 +157,7 @@ function writer(who: StatewireHost.Ctx) {
   if (!canWrite(who)) throw refuse("forbidden", "Only the file's owner and editors write here.");
 }
 /** Whether a conversation is still as it was seen. */
-const sameChat = (store: Store, head: Head, { turn, original, own }: Saw) => (head.original ?? null) === (original ?? null) && store.turnsAfter(head.id, turn ?? null).every((t) => Array.isArray(own) && own.includes(beganBy(t)));
+const sameChat = (store: Store, head: Head, saw: Saw) => (head.original ?? null) === (saw.original ?? null) && store.turnsAfter(head.id, saw.turn ?? null).every((turn) => sawTurn(turn, saw));
 const isId = (v: unknown): v is string => typeof v === "string" && ID.test(v);
 
 /** The file as the host reads and writes it. Chat (index.ts) gives it. */

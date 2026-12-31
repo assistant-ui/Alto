@@ -37,7 +37,7 @@ import { useGateway } from "./gateway";
 import { addKey, askForKey, KEYS_PAGE, useKeyNeeded } from "./key";
 import { askable, chatModel, CLAUDE_MODELS, DEFAULT_CHAT_MODEL, GPT_MODELS } from "./models";
 import type { OldMessage } from "../../../workers/dashboard/src/lib/chats.ts";
-import { marked, MAX_TITLE, type Attached, type Head, type Linked, type Listed, type Made, type Message, type Part, type State, type Stop, sameFavorite } from "../shared/chat";
+import { marked, MAX_TITLE, sawTurn, type Attached, type Head, type Linked, type Listed, type Made, type Message, type Part, type State, type Stop, sameFavorite } from "../shared/chat";
 import type { Commands } from "../backend/src/host";
 import type { Place } from "./pick";
 import { markOf } from "alto-ui/as-seen";
@@ -107,7 +107,7 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
   }
   if (command.method !== "remove") return;
   const [id, saw] = command.params;
-  draft.chats = draft.chats.filter((c) => c.id !== id || (saw && !saw.own.length && (c.turn ?? null) !== saw.turn));
+  draft.chats = draft.chats.filter((c) => c.id !== id || (saw && !sawTurn(c.turn, saw)));
 }
 
 function Live({ worker, first }: { worker: LiveWorker; first?: First }) {
