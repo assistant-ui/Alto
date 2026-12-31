@@ -35,7 +35,7 @@ Chat works out from your words what to do. There is nothing to pick first.
 
 **Inside an app**, the eyes in the corner can open that app’s own assistant. In [Pages](../02-projects/02-pages-comments.md#ask-pages-to-edit-the-page) it can read the page and its comments, including resolved threads. If you have edit access, it can also change the page. To open Chat instead, use the keyboard shortcut or the face beside **+** in Alto’s top bar on a phone.
 
-When the app’s assistant can make changes, use **Options → Permissions** to choose when it asks first. If you choose **Full access** during sign-in and stay signed out, it applies only to this page. It won’t carry over to someone who signs in later.
+When the app’s assistant can make changes, use **Options → Permissions** to choose when it asks first. **Full access** chosen while signed out applies only to this page. It won’t carry over to someone who signs in later.
 
 If the assistant reads a file but stops without answering, you’ll see “The model ended without an answer.” Choose **Go on** to keep the steps it took and ask it to continue. **Try again** starts the answer over and can repeat earlier changes.
 
