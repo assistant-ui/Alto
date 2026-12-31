@@ -8,10 +8,12 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { resolve } from "../shared/output";
 import type { LibrarySection } from "./layers";
 import { parts, type Shape } from "../shared/vector";
-import { canLink, fillOf, filters, make, maxDimension, container, locate, resolveValue, type Design, type Layer, type Op } from "../shared/model";
+import { canLink, drawnAs, fillOf, hasText, filters, make, maxDimension, container, locate, resolveValue, type Design, type Layer, type Op } from "../shared/model";
 
 type Save = (ops: Op[]) => Promise<boolean>;
 type Props = {
+  /** Another number puts it on its Design tab. */
+  asked: number;
   canEdit: boolean; selected: Layer[]; lock?: Layer; width: number; size: (width: number) => void;
   group: () => void; ungroup: () => void; savePng: () => void; code: () => void; picture: () => void;
   doc: Design; node: Layer; edit: Save; editTo: (ops: Op[], to: string[]) => Promise<void>; close: () => void;
@@ -97,7 +99,7 @@ export function Inspector(props: Props) {
       <IconButton label="Duplicate" icon={Copy01Icon} shortcut="mod+d" onClick={duplicate} />
       <IconButton label="Delete layer" icon={Delete02Icon} className="is-danger" onClick={remove} />
     </>}>
-    <Fields key={id} panel={panel} {...props} />
+    <Fields key={id + " " + props.asked} panel={panel} {...props} />
   </Panel>;
 }
 
@@ -216,12 +218,12 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
     </SettingsSection> : <>
       <SettingsSection>
         {!many && <SettingsRow label="Name"><Value name="Name" value={node.name} save={(name) => set({ name })} /></SettingsRow>}
-        {!many && !container(node) && !node.vector && <>
+        {!many && hasText(doc, node) && <>
           {["text", "button", "input"].includes(kind) && <SettingsRow label="Element">
             <ChoiceField label="Element" value={kind} options={[{ value: "text", label: "Text" }, { value: "button", label: "Button" }, { value: "input", label: "Input" }]}
               onChange={(value) => void edit([{ type: "convert", id, kind: value as "text" | "input" | "button" }])} />
           </SettingsRow>}
-          {!node.bind && <Field label={kind === "image" ? "Alternative text" : kind === "input" ? "Placeholder" : "Text"}>
+          {!node.bind && <Field label={{ image: "Alternative text", input: "Placeholder" }[drawnAs(doc, node).kind as string] ?? "Text"}>
             <div className="field"><textarea rows={2} {...text} onSelect={(event) => {
               const { selectionStart: start, selectionEnd: end, value } = event.currentTarget;
               mark(start < end && end - start < value.length ? { start, end, value } : undefined);

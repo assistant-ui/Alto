@@ -17,7 +17,7 @@ import { LayerList, type LibrarySection } from "./layers";
 import { useDrawing } from "./drawing";
 import { Inspector } from "./inspector";
 import { Library } from "./library";
-import { apply, artboard, container, duplicate, layers, locate, make, type Layer, type Op } from "../shared/model";
+import { apply, artboard, container, drawnAs, duplicate, hasText, layers, locate, make, type Layer, type Op } from "../shared/model";
 import { importedBoard } from "../shared/paper-layout";
 import { Import } from "./import";
 import { exportJsx, fontRules } from "../shared/output";
@@ -73,6 +73,8 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   const narrow = useNarrow();
   const [width, resize] = useState(innerWidth);
   const [right, showRight] = useState(false);
+  /** How often the inspector was asked for its Design tab. */
+  const [asked, askDesign] = useState(0);
   const [leftWidth, setLeft] = useState(264);
   const [rightWidth, setRight] = useState(296);
   const [hand, pan] = useState(false);
@@ -83,7 +85,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   const picked = useRef<string>(undefined);
   /** Tab was the last key, with no press of the pointer since: Enter is for the button it led to. Once pressed, that button, which Enter presses again. */
   const tabbed = useRef<unknown>(false);
-  /** The selected layer as a key was typed in a field, and when. Where somebody deletes that layer, its field goes too: what is typed on isn't read as shortcuts. */
+  /** The selected layer as a key was typed in a field, and when. Where somebody deletes that layer, its field goes too: what is typed on isn't read as shortcuts. Nor is it after a double press that led to no field. */
   const typed = useRef<{ layer: string; at: number }>(undefined);
   // An edit answered on another page selects nothing there.
   useEffect(() => () => void (picked.current = undefined), []);
@@ -117,15 +119,25 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     showRight(on);
     if (on && !split) showLayers(false);
   }
+  /** Answers whether there is a field for it. */
   function toText() {
     const field = document.querySelector<HTMLTextAreaElement>(".panel textarea");
     field?.focus();
     field?.select();
+    return !!field;
   }
   /** A layer pressed twice: what is typed next is its text, not shortcuts that add layers. */
   function openText() {
     flushSync(() => inspect(true));
-    if (selected?.kind !== "image") toText();
+    const words = !!selected && hasText(doc, selected) && drawnAs(doc, selected).kind !== "image";
+    if (words && toText()) return;
+    if (words) {
+      flushSync(() => askDesign((n) => n + 1));
+      if (toText()) return;
+      // Its text is shared data, or somebody locked it.
+      document.querySelector<HTMLElement>(".panel:not(.is-left)")?.focus({ preventScroll: true });
+    }
+    typed.current = { layer: "pressed twice", at: words ? Infinity : performance.now() };
   }
   function toggleLayers() {
     if (!split) showRight(false);
@@ -375,7 +387,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     </div>}
     {left && <LayerList pageScroll={pageScroll} pages={state.pages} page={state.page} manage={canEdit ? manage : undefined}
       choose={(id) => { if (narrow) showLayers(false); choose(id); }} doc={doc} chosen={ids} width={leftRoom ? leftRoom - 16 : 264} size={setLeft} pick={reveal} edit={canEdit ? edit : undefined} close={() => showLayers(false)} library={library} insert={(node) => void add([node])} />}
-    {properties && selected && <Inspector node={selected} doc={doc} edit={edit} editTo={editTo} select={reveal}
+    {properties && selected && <Inspector asked={asked} node={selected} doc={doc} edit={edit} editTo={editTo} select={reveal}
       selected={chosen} canEdit={canEdit} lock={lock} width={rightRoom ? rightRoom - 16 : 296} size={setRight}
       group={() => void group()} ungroup={() => void ungroup()} picture={() => chooseImage(selected)}
       savePng={() => void run(png)} code={() => open({ kind: "code" })} close={() => inspect(false)} duplicate={copy} remove={askRemove} library={library} />}
