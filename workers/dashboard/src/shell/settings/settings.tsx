@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { shortDay } from "alto-ui/by-day";
 import { findByName } from "alto-ui/find";
-import { composing, escapes } from "alto-ui/keys";
+import { composing } from "alto-ui/keys";
 import { Dialog } from "../../components/dialog";
 import { AddKey } from "../../components/add-key";
 import type { KeyThen } from "../../account/key-ask";
@@ -158,7 +158,6 @@ export function SettingsDialog({ pane, setting, onPane, onClose }: { pane: Setti
             }}
             onKeyDown={(e) => {
               // While an input method is choosing a word, its keys are its own.
-              if (e.key === "Escape" && !escapes(e)) e.preventDefault();
               if (composing(e) || !found.length) return;
               if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
               e.preventDefault();
