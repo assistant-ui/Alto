@@ -231,7 +231,7 @@ const PagesHost = resource((file: PagesFile) => {
         throw new StatewireReject((e as Error).message, { code: "invalid" });
       }
       const had = state.comments.find((c) => c.id === comment.id);
-      if (had && !had.edited && (["text", "parent", "block", "quote"] as const).some((k) => had[k] !== comment[k])) throw new StatewireReject("That id is another comment's. Send a new one.", { code: "taken" });
+      if (had && (had.author !== (this.caller.auth ?? "") || (["text", "parent", "block", "quote"] as const).some((k) => had[k] !== comment[k]))) throw new StatewireReject("That id is another comment's. Send a new one.", { code: "taken" });
       // An agent's call says the session it came through, or the program behind it: a page's says neither.
       const claims = this.caller.claims as AltoClaims;
       const made = addComment(state.comments, comment, { author: this.caller.auth ?? "", agent: !!(claims.session ?? claims.client), at: Date.now() });
