@@ -405,6 +405,8 @@ export function closeTab(id: string) {
   delete used[id];
   delete paths[id];
   forgetTabRuntime(id);
+  // Closed before it was known whose its file is: it doesn't come back once it is.
+  coming = coming.filter((t) => t.id !== id);
   save({ ids: state.ids.filter((t) => t !== id), used, paths });
   trimAwake();
 }
