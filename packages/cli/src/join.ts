@@ -70,12 +70,18 @@ const joinedFile = (session: string) => join(configDir(), "joined", `${safe(sess
 const pluginFile = (session: string) => join(configDir(), "plugins", `${safe(session)}.json`);
 
 /**
- * A session the Board CLI runs, which the Alto CLI leaves alone so no session registers twice or runs two streams: a
- * named agent's (BOARD_AGENT or BOARD_JOIN=on, or a folder a standing agent registered in), which stays on the Board CLI until named
- * agents come to alto (assistant-ui/alto packages/cli), and one the Board CLI's `board agent` started (BOARD_LAUNCH
- * without ALTO_LAUNCH, which `alto agent` sets beside it, agent.ts).
+ * A named agent's session that whoever starts it gave to the Alto CLI: ALTO_AGENT names the same agent as BOARD_AGENT.
+ * Its hooks register and act for that agent, and it hears every board attached here, from its start.
  */
-export const boardCliSession = (env: NodeJS.ProcessEnv, cwd: string) => !!env.BOARD_AGENT || env.BOARD_JOIN === "on" || (!!env.BOARD_LAUNCH && env.ALTO_LAUNCH !== "1") || !!namedFor(cwd);
+const altosNamed = (env: NodeJS.ProcessEnv) => !!env.BOARD_AGENT && env.ALTO_AGENT === env.BOARD_AGENT;
+
+/**
+ * A session the Board CLI runs, which the Alto CLI leaves alone so no session registers twice or runs two streams: a
+ * named agent's that wasn't given to this one (altosNamed; BOARD_AGENT or BOARD_JOIN=on, or a folder a standing agent
+ * registered in), and one the Board CLI's `board agent` started (BOARD_LAUNCH without ALTO_LAUNCH, which `alto agent`
+ * sets beside it, agent.ts).
+ */
+export const boardCliSession = (env: NodeJS.ProcessEnv, cwd: string) => !altosNamed(env) && (!!env.BOARD_AGENT || env.BOARD_JOIN === "on" || (!!env.BOARD_LAUNCH && env.ALTO_LAUNCH !== "1") || !!namedFor(cwd));
 
 /**
  * Why a session joins by itself, with no `board connect`: `board agent` started it, its environment says to (BOARD_JOIN=on,
