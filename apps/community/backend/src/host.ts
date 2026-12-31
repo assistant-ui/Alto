@@ -300,8 +300,10 @@ const CommunityHost = resource((file: CommunityFile) => {
   /** A line in the welcome channel: someone joined, left or was removed. */
   const line = (user: string, what: Exclude<SystemLine, "imported">, at: number) => {
     const c = state.channels.find((ch) => ch.id === state.community.welcome) ?? state.channels[0];
-    if (!c) return;
-    file.store.addMessage({ id: `${what}-${user.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 16)}-${at}`, channel: c.id, authorKind: "system", author: user, text: what, at });
+    const id = `${what}-${user.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 16)}-${at}`;
+    // Alto may tell the file the same event twice.
+    if (!c || file.store.message(id)) return;
+    file.store.addMessage({ id, channel: c.id, authorKind: "system", author: user, text: what, at });
     relast(c);
     remount(c.id);
   };
@@ -383,9 +385,9 @@ const CommunityHost = resource((file: CommunityFile) => {
       if (event.type !== "role" || event.role !== "editor") file.store.setAdmin(event.user, false, at);
       // Someone removed: that was said as it happened, and being on the file again doesn't let them in.
       if (file.store.isRemoved(event.user)) return {};
-      if (event.type === "granted") line(event.user, "joined", at);
+      if (event.type === "granted") line(event.user, "joined", event.at);
       if (event.type === "revoked" || event.type === "left") {
-        line(event.user, "left", at);
+        line(event.user, "left", event.at);
         file.store.dropUnsent(event.user);
         file.store.forgetUnread(event.user);
         delete state.mentions[event.user];

@@ -5,7 +5,7 @@ import { agentOf, categoryOf, channelOf, communityOf, fileOf, initSchema, isHalf
 export type Person = { id: string; role: Role | null; name?: string; image?: string };
 
 /** What Alto tells the file as someone's access changes (the LiveWorker's onAccess). */
-export type AccessEvent = { type: "granted" | "role" | "revoked" | "left"; user: string; role?: Role };
+export type AccessEvent = { type: "granted" | "role" | "revoked" | "left"; user: string; role?: Role; at: number };
 
 /** The community's file, in its SQLite: only what the commands read and write. A later part adds its own tables and columns. */
 export class Store {
