@@ -233,7 +233,7 @@ export function ItemRow({
           {error !== undefined && <span role="alert" className="ml-2 text-meta text-destructive">{error}</span>}
         </div>
       )}
-      {asking && (
+      {asking && (canEdit || asking.note.trim()) && (
         <ReasonForm to={asking.to} note={asking.note} canEdit={canEdit} sending={sending} onNote={onAskingNote} onSend={() => onSend(item, asking.to, asking.note.trim())} onCancel={onCancelAsking} />
       )}
     </article>

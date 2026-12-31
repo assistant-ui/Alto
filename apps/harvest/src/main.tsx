@@ -53,6 +53,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   /** Items read whole (their whole text and history), on opening one. */
   const [whole, setWhole] = useState<ReadonlyMap<string, Item>>(new Map());
+  /** What an item's row says went wrong, by `read <id>` where it didn't load and `triage <id>` where that was refused. */
   const [failed, setFailed] = useState<ReadonlyMap<string, string>>(new Map());
   /** The open field, and what's typed so far, by item. */
   const [{ asking, typed }, setForm] = useState<{ asking?: Field; typed: Readonly<Record<string, Typed>> }>({ typed: {} });
@@ -70,11 +71,11 @@ function Harvest({ startProblem }: { startProblem?: string }) {
 
   const counts = view === "overview" ? board?.counts : page?.counts;
   const sources = (view === "overview" ? board : page)?.sources;
-  const failedAs = (id: string, text?: string) =>
+  const failedAs = (what: `${"read" | "triage"} ${string}`, text?: string) =>
     setFailed((m) => {
       const n = new Map(m);
-      if (text === undefined) n.delete(id);
-      else n.set(id, text);
+      if (text === undefined) n.delete(what);
+      else n.set(what, text);
       return n;
     });
 
@@ -150,9 +151,9 @@ function Harvest({ startProblem }: { startProblem?: string }) {
       const item = await call<Item>(`/items/${encodeURIComponent(id)}`);
       if (wholeLoads.current.get(id) !== n) return;
       setWhole((m) => new Map(m).set(id, item));
-      failedAs(id);
+      failedAs(`read ${id}`);
     } catch (e) {
-      if (wholeLoads.current.get(id) === n) failedAs(id, errorText(e));
+      if (wholeLoads.current.get(id) === n) failedAs(`read ${id}`, errorText(e));
     }
   }
 
@@ -166,9 +167,9 @@ function Harvest({ startProblem }: { startProblem?: string }) {
       try {
         await call(`/items/${encodeURIComponent(item.id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(mark) });
       } catch (e) {
-        return failedAs(item.id, errorText(e));
+        return failedAs(`triage ${item.id}`, errorText(e));
       }
-      failedAs(item.id);
+      failedAs(`triage ${item.id}`);
       // The field closes, and what was typed there goes, only if it still holds what was sent and no other button of the item was pressed: words typed since stay.
       setForm((f) => {
         const { [item.id]: was, ...others } = f.typed;
@@ -211,7 +212,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
         isOpen={isOpen}
         read={isOpen ? whole.get(item.id) : undefined}
         canEdit={canEdit}
-        error={failed.get(item.id)}
+        error={[failed.get(`read ${item.id}`), failed.get(`triage ${item.id}`)].filter(Boolean).join(" ") || undefined}
         asking={itemAsking}
         sending={sending.current.has(item.id)}
         onToggle={toggle}
@@ -219,7 +220,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
         onChoose={choose}
         onAskingNote={(note) => asking && type(asking, note)}
         onSend={(it, to, note) => void triage(it, to, note)}
-        onCancelAsking={() => asking && (type(asking, "", true), failedAs(asking.id))}
+        onCancelAsking={() => asking && (type(asking, "", true), failedAs(`triage ${asking.id}`))}
       />
     );
   };
