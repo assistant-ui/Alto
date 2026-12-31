@@ -1,4 +1,5 @@
-import type { Commands } from "../../shared/collection";
+import type { Commands, Envelope } from "../../shared/collection";
+import { SCREEN } from "../shared/application";
 
 /** Made-up applicants, to try the app with: three of them screened. */
 const EXAMPLES: { name: string; role: string; email: string; text: string; note?: string }[] = [
@@ -27,6 +28,15 @@ const EXAMPLES: { name: string; role: string; email: string; text: string; note?
   { name: "Samir Delacroix", role: "Backend engineer", email: "samir@example.com", text: "Short version: I like queues, dead letter queues most of all." },
 ];
 
+/** Whether the file has nothing but examples yet, and not all of them with their notes. */
+export const examplesLeft = (activities: Envelope[]): boolean =>
+  activities.every((a) => EXAMPLES.some(({ name }) => name === a.title)) &&
+  EXAMPLES.some(({ name, note }) => {
+    const one = activities.find((a) => a.title === name);
+    return !one || (note !== undefined && one.waits?.what === SCREEN);
+  });
+
+/** What a try before this one put in stays as it is: each request counts once. */
 export async function addExamples(act: (...args: Parameters<Commands["act"]>) => Promise<{ activity: string }>) {
   for (const { note, ...application } of EXAMPLES) {
     const { activity } = await act("add", null, application, { request: `example ${application.email}` });

@@ -19,7 +19,7 @@ import { openAppFile } from "../../shared/open-file";
 import { openActivity, useOpenActivity } from "../../shared/use-open-activity";
 import { Add } from "./add";
 import { Application } from "./application";
-import { addExamples } from "./examples";
+import { addExamples, examplesLeft } from "./examples";
 import { Time } from "./time";
 
 /** What nobody has comes first, then what waits on this person, then the rest: the longest wait on top, one with a day to be done by at that day. */
@@ -34,7 +34,6 @@ function Hiring({ worker }: { worker: LiveWorker }) {
   const people = useHere(worker, state?.here, setContext);
   const me = people.find((person) => person.me)?.id;
   const known = useProfiles(worker, (state?.activities ?? []).flatMap(({ waits }) => (waits && waits.on !== "agent" ? waits.on : [])));
-  const open = useOpenActivity();
   const [adding, setAdding] = useState(false);
   const [filling, setFilling] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -48,6 +47,7 @@ function Hiring({ worker }: { worker: LiveWorker }) {
       return false;
     }
   };
+  const shown = useOpenActivity(state, commands.read, (why) => void run(() => Promise.reject(why)));
   if (!state)
     return (
       <>
@@ -59,10 +59,23 @@ function Hiring({ worker }: { worker: LiveWorker }) {
   const whose = (on: string) => (on === "agent" ? "agent" : on === me ? "you" : (known[on]?.name ?? "someone"));
   const active = state.activities.filter((a) => !a.ended).sort(inOrder(me));
   const ended = state.activities.filter((a) => a.ended).sort((a, b) => b.updated - a.updated);
-  const shown = state.activities.find((a) => a.id === open);
+  // Until all of them are in, also after a try that broke off.
+  const examples = canEdit && examplesLeft(state.activities) && (
+    <button
+      type="button"
+      className="outline-btn"
+      disabled={filling}
+      onClick={() => {
+        setFilling(true);
+        void run(() => addExamples(commands.act)).then(() => setFilling(false));
+      }}
+    >
+      Try with examples
+    </button>
+  );
   const row = (a: Envelope) => (
     <li key={a.id}>
-      <button type="button" className="row" aria-current={a.id === open || undefined} data-mine={(!!me && a.waits?.on === me) || undefined} onClick={() => openActivity(a.id)}>
+      <button type="button" className="row" aria-current={a.id === shown?.id || undefined} data-mine={(!!me && a.waits?.on === me) || undefined} onClick={() => openActivity(a.id)}>
         <strong>{a.title}</strong>
         <span>{a.ended ? a.ended.outcome : a.waits ? `${a.waits.what} · ${whose(a.waits.on)}` : <Badge tone="danger">Nobody has it</Badge>}</span>
         <Time of={a} />
@@ -78,27 +91,16 @@ function Hiring({ worker }: { worker: LiveWorker }) {
             <div className="none">
               <p>{ended.length ? "Every application is closed." : canEdit ? "No applications yet. Add one, or have your agent add them." : "No applications yet."}</p>
               {canEdit && (
-                <div>
+                <div className="alone-do">
                   <button type="button" className="solid-btn" onClick={() => setAdding(true)}>
                     Add an application
                   </button>
-                  {!ended.length && (
-                    <button
-                      type="button"
-                      className="outline-btn"
-                      disabled={filling}
-                      onClick={() => {
-                        setFilling(true);
-                        void run(() => addExamples(commands.act)).then(() => setFilling(false));
-                      }}
-                    >
-                      Try with examples
-                    </button>
-                  )}
+                  {examples}
                 </div>
               )}
             </div>
           )}
+          {active.length > 0 && !filling && examples && <div className="alone-do">{examples}</div>}
           {ended.length > 0 && (
             <Collapsible label="Closed" end={ended.length}>
               <ul className="card">{ended.map(row)}</ul>

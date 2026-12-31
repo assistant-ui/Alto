@@ -2,9 +2,8 @@
 // screens it, a person decides, and an agent does what that asks for and closes it.
 import { oneLine } from "alto-ui/one-line";
 import { collection, type Data } from "../../../shared/collection";
-import { MAX_TEXT, read, STEPS, type Step } from "../../shared/application";
+import { MAX_TEXT, read, SCREEN, STEPS, type Step } from "../../shared/application";
 
-const SCREEN = "Screen";
 const HOLD_MS = 7 * 86400_000;
 const decided = (data: Data) => ["interview", "reject"].includes(read(data).step ?? "");
 

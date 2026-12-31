@@ -1,5 +1,8 @@
 import type { Data } from "../../shared/collection";
 
+/** What a new application waits for. */
+export const SCREEN = "Screen";
+
 /** The longest application, in characters. */
 export const MAX_TEXT = 20_000;
 
