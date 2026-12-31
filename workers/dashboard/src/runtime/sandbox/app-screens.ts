@@ -8,7 +8,7 @@ import type { AppSummary, InstalledApp } from "../../apps/records/model";
 import { getApp, listApps, onAppsChanged } from "../../apps/records/store";
 import { ghostButton, pillButton } from "../../components/button";
 import { iconTile, monogramTile } from "../../components/looks";
-import { choiceKey, chooseView, chosen, installKey, onChoiceChanged } from "../../apps/records/view-choices";
+import { choiceKey, chooseScreen, chosen, installKey, onChoiceChanged } from "../../apps/records/screen-choices";
 import { fileShellCount } from "../../platform/telemetry/error-filing";
 import type { EmbedOf, EmbedShell } from "./embeds";
 import { pushLog } from "./logs";
@@ -18,7 +18,7 @@ function maker(a: AppSummary) {
   const did = parseDid(a.bundleId);
   return did?.method === "web" ? did.host : publisherLabel(a).text;
 }
-const opens = (a: AppSummary, kind: string) => !a.brought && !a.remote && a.views?.find((v) => v.opens.kind === kind);
+const opens = (a: AppSummary, kind: string) => !a.brought && !a.remote && a.screens?.find((v) => v.opens.kind === kind);
 
 function json(value: unknown) {
   try {
@@ -171,7 +171,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
     };
     const failed = () => {
       reset();
-      panelInBox().textContent = "Can't open this view.";
+      panelInBox().textContent = "Can't open this screen.";
     };
     const button = (text: string, act: () => void, classes = ghostButton) => {
       const el = part("button", classes, text);
@@ -186,9 +186,9 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
       if (generation !== turn || key !== accountKey() || signOutUnderWay()) return;
       if (app === null) return failed();
       if (!app) return refresh();
-      const view = opens(app, kind);
-      if (!view || installKey(app) !== installKey(asked) || app.hash !== asked.hash) return refresh();
-      if (choose) chooseView(key, app);
+      const screen = opens(app, kind);
+      if (!screen || installKey(app) !== installKey(asked) || app.hash !== asked.hash) return refresh();
+      if (choose) chooseScreen(key, app);
       if (chosen(key) !== installKey(app)) return refresh();
       reset();
       viewing = app;
@@ -285,7 +285,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
             fit();
           },
           role: viewer ? "viewer" : undefined,
-          view: {
+          screen: {
             kind, current: live,
             hello() {
               if (!live()) return;
@@ -298,14 +298,14 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
                 send = postToFrame;
                 changed();
               }
-              if (msg.type === "alto:view-press" && askedHit && typeof msg.control === "boolean") {
+              if (msg.type === "alto:screen-press" && askedHit && typeof msg.control === "boolean") {
                 askedHit = false;
-                fileShellCount(msg.control ? "view-press/control" : "view-press/other", 1);
+                fileShellCount(msg.control ? "screen-press/control" : "screen-press/other", 1);
               }
-              if (msg.type !== "alto:answer" || !pressed || viewer || frame.inert || !loaded || !view.gives) return;
+              if (msg.type !== "alto:answer" || !pressed || viewer || frame.inert || !loaded || !screen.gives) return;
               const answer = json(msg.data);
               if (answer === undefined) return;
-              const field = view.gives.says;
+              const field = screen.gives.says;
               const words = field && answer && typeof answer === "object" && !Array.isArray(answer) && Object.hasOwn(answer, field)
                 ? (answer as Record<string, unknown>)[field] : undefined;
               const says = cleanText(words, Infinity);
@@ -313,7 +313,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
                 pushLog(app.id, { level: "warn", text: "Alto dropped an answer. The field named by gives.says must hold a string of 1 to 120 characters.", time: Date.now() });
                 return;
               }
-              post({ type: "alto:embed-answer", revision, data: answer, says, kind: view.gives.kind, app: { did: app.bundleId, name } });
+              post({ type: "alto:embed-answer", revision, data: answer, says, kind: screen.gives.kind, app: { did: app.bundleId, name } });
             },
           },
         };
@@ -330,7 +330,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
             if (e.detail) {
               const r = frame.getBoundingClientRect();
               askedHit = true;
-              send?.({ type: "alto:view-press", x: e.clientX - r.x, y: e.clientY - r.y });
+              send?.({ type: "alto:screen-press", x: e.clientX - r.x, y: e.clientY - r.y });
             }
             void start(false, stop);
           };
@@ -338,7 +338,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
         const fail = () => { if (live()) failed(); };
         try {
           // Pin URL installs too. A newer bundle may no longer list this path or kind.
-          end = await shell.mount(frame, { ...app, followsUrl: undefined }, view.path, embed, {
+          end = await shell.mount(frame, { ...app, followsUrl: undefined }, screen.path, embed, {
             fail,
             loaded(on) {
               if (!live()) return;
@@ -382,7 +382,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
         const apps = all.filter((a) => opens(a, kind)).sort((a, b) => Number(b.bundleId === wish) - Number(a.bundleId === wish));
         const kept = chosen(key);
         const picked = apps.find((a) => installKey(a) === kept);
-        if (kept && !picked) chooseView(key);
+        if (kept && !picked) chooseScreen(key);
         box.style.visibility = "visible";
         if (picked && !menu) return open(picked, false);
         guard.reset();
@@ -402,7 +402,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
           if (app.bundleId === wish) pick.append(part("span", "shrink-0", "Suggested"));
           panel.append(pick, part("div", "text-kit-ink-2 wrap-anywhere", name + " gets what these entries hold, from now on, and may send it to its own server."));
         }
-        if (picked) panel.append(button("Forget choice", () => { chooseView(key); refresh(); }));
+        if (picked) panel.append(button("Forget choice", () => { chooseScreen(key); refresh(); }));
       }).catch(() => { if (turn === generation) failed(); });
     };
     const offApps = onAppsChanged(() => {

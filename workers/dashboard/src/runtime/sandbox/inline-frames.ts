@@ -21,7 +21,7 @@ import { alreadyOffered } from "../../apps/install/offered";
 import { PRODUCT_NAME } from "../../name";
 import { frameAllowFor } from "../permissions/permissions";
 import type { EmbedOf, EmbedShell } from "./embeds";
-import { DATA_VIEW_HOSTS } from "./data-view-hosts";
+import { SCREEN_HOSTS } from "./app-screen-hosts";
 import { placeGoneIn } from "../../apps/updates/place-gone";
 import { fileToEmbed } from "./embed-file";
 import { told } from "./messages/sdk-handler";
@@ -54,10 +54,10 @@ function frameIn(
   { hold, ...opts }: Pick<LaunchOptions, "startPath" | "liveFile" | "hold" | "front" | "persist" | "picture" | "untouched">,
 ) {
   const { picture } = opts;
-  const view = import.meta.env.VITE_DATA_VIEWS === "1" ? embed?.view : undefined;
-  const current = view && ((a: InstalledApp) => view.current() && !a.brought && !a.remote &&
+  const screen = import.meta.env.VITE_APP_SCREENS === "1" ? embed?.screen : undefined;
+  const current = screen && ((a: InstalledApp) => screen.current() && !a.brought && !a.remote &&
     a.bundleId === app.bundleId && a.install === app.install && a.hash === app.hash &&
-    !!a.views?.some((v) => v.path === opts.startPath && v.opens.kind === view.kind));
+    !!a.screens?.some((v) => v.path === opts.startPath && v.opens.kind === screen.kind));
   const onAccess = picture || opts.front ? (_: AccessProblem | null, unread: boolean) => unread && on.fail("Alto can't open this file here.") : undefined;
   const handlers: LaunchHandlers = {
     onError: on.fail,
@@ -70,7 +70,7 @@ function frameIn(
   return keepOnBuild(app, (target, grants, counted) => {
     const frame = document.createElement("iframe");
     frame.referrerPolicy = "no-referrer";
-    frame.title = picture && opts.liveFile ? liveFileTitle(opts.liveFile, target) : view ? cleanText(target.name, 40) ?? "This app" : target.name;
+    frame.title = picture && opts.liveFile ? liveFileTitle(opts.liveFile, target) : screen ? cleanText(target.name, 40) ?? "This app" : target.name;
     if (picture || embed?.role === "viewer") frame.tabIndex = -1;
     frame.allow = picture ? LEAVE_FOCUS : frameAllowFor(target.permissions, embed ? { ...grants, clipboard: undefined } : grants, target.apis);
     if (!picture && embed?.role === "viewer") frame.allow += `; ${LEAVE_FOCUS}`;
@@ -181,10 +181,10 @@ export async function embedShell(app: InstalledApp, hold?: () => () => void): Pr
       return (listed && (await appForLaunch(listed.id))) ?? null;
     },
     async mount(box, target, path, embed, on) {
-      const view = import.meta.env.VITE_DATA_VIEWS === "1" && embed.view;
-      if (!view) void noteShown(app.id, target.bundleId).catch(() => {});
+      const screen = import.meta.env.VITE_APP_SCREENS === "1" && embed.screen;
+      if (!screen) void noteShown(app.id, target.bundleId).catch(() => {});
       const [liveFile] = await liveFilesOf(target.id);
-      if (view && !view.current()) return () => {};
+      if (screen && !screen.current()) return () => {};
       return shownIn(box, (on) => frameIn(box, target, embed, on, { startPath: path, liveFile, hold }), on);
     },
     async openFile(box, address, embed, on) {
@@ -244,7 +244,7 @@ export async function embedShell(app: InstalledApp, hold?: () => () => void): Pr
     cleanText,
     report: (text) => pushLog(app.id, { level: "error", text, time: Date.now() }),
   };
-  if (import.meta.env.VITE_DATA_VIEWS === "1" && DATA_VIEW_HOSTS.includes(app.bundleId)) shell.slot = (await import("./data-views")).dataSlot(shell);
+  if (import.meta.env.VITE_APP_SCREENS === "1" && SCREEN_HOSTS.includes(app.bundleId)) shell.slot = (await import("./app-screens")).dataSlot(shell);
   return shell;
 }
 

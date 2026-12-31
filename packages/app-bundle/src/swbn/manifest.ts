@@ -97,7 +97,7 @@ export interface ManifestInfo extends BootManifestInfo {
   /** alto.embeddable: the pages of the app other apps may show inside theirs (alto.embed), by path. */
   embeddable?: string[];
   /** Pages that may receive data of a kind the person chose this app for. Independent of alto.embeddable. */
-  views?: AppView[];
+  screens?: AppScreen[];
   /**
    * alto.startPage: true, a file-based app draws its own start page: opened without a file it runs, and lists its
    * files itself (alto.files.list(), open(address), alto.newLiveFile()), where the shell would draw its own page.
@@ -227,12 +227,12 @@ function parseEmbeddable(v: unknown): string[] | undefined {
   return out.length ? out : undefined;
 }
 
-declare const __ALTO_DATA_VIEWS__: boolean;
+declare const __ALTO_APP_SCREENS__: boolean;
 
-type ViewKind = { kind: string; schema: string };
-export type AppView = { path: string; title: string; opens: ViewKind; gives?: ViewKind & { says: string } };
+type ScreenKind = { kind: string; schema: string };
+export type AppScreen = { path: string; title: string; opens: ScreenKind; gives?: ScreenKind & { says: string } };
 
-function viewKind(value: unknown): ViewKind | undefined {
+function screenKind(value: unknown): ScreenKind | undefined {
   const { kind, schema } = (value ?? {}) as Record<string, unknown>;
   if (typeof kind !== "string" || !HOST.test(kind.split("/")[0]!) || !/^[^/]+\/[a-z0-9-]{1,64}$/.test(kind)) return;
   const file = mcpListingPath(schema);
@@ -243,21 +243,21 @@ function saysField(value: unknown): value is string {
   return typeof value === "string" && !!value.trim();
 }
 
-function parseViews(value: unknown): AppView[] | undefined {
+function parseScreens(value: unknown): AppScreen[] | undefined {
   if (!Array.isArray(value)) return;
-  const views: AppView[] = [];
+  const screens: AppScreen[] = [];
   for (const v of value) {
     const { path, title, opens, gives } = v ?? {};
     if (typeof title !== "string" || !title.trim() || typeof path !== "string" || !EMBEDDABLE_PATH.test(path)) continue;
     // A dot segment (including %2e) or backslash can route to a different, even reserved, page.
     if (/[\u0000-\u001f\u007f]/.test(path) || new URL(path, "https://app.invalid").pathname !== path) continue;
-    const input = viewKind(opens);
-    const output = viewKind(gives);
+    const input = screenKind(opens);
+    const output = screenKind(gives);
     if (!input || (gives !== undefined && (!output || !saysField(gives.says)))) continue;
-    views.push({ path, title: title.trim().slice(0, 64), opens: input, ...(output && { gives: { ...output, says: gives.says } }) });
-    if (views.length === 16) break;
+    screens.push({ path, title: title.trim().slice(0, 64), opens: input, ...(output && { gives: { ...output, says: gives.says } }) });
+    if (screens.length === 16) break;
   }
-  return views.length ? views : undefined;
+  return screens.length ? screens : undefined;
 }
 
 /** Something a new file can start from: picked on the app's start page, a new file opens at `path`, where the app fills it in. */
@@ -508,9 +508,9 @@ export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
     if (permissions) out.permissions = permissions;
     const embeddable = parseEmbeddable(fields.embeddable);
     if (embeddable) out.embeddable = embeddable;
-    if (typeof __ALTO_DATA_VIEWS__ === "undefined" || __ALTO_DATA_VIEWS__) {
-      const views = parseViews(fields.views);
-      if (views) out.views = views;
+    if (typeof __ALTO_APP_SCREENS__ === "undefined" || __ALTO_APP_SCREENS__) {
+      const screens = parseScreens(fields.screens);
+      if (screens) out.screens = screens;
     }
     if (fields.embeddableFiles === true) out.embeddableFiles = true;
     if (fields.movesIn === true) out.movesIn = true;
@@ -548,19 +548,19 @@ export function packedBundleError(reader: WbnReader): string | undefined {
   const found = findManifestAt(read, reader.primary ?? "/");
   const missing = manifestModules(manifestInfo(found?.manifest)).find(({ main }) => !reader.byPath.has(`/${main}`));
   if (missing) return `${missing.field} names ${missing.main}, and the bundle has no ${missing.main}. Build it into the folder first, or correct "main" in the manifest.`;
-  const views = platformFields(found?.manifest)?.views;
-  if (Array.isArray(views)) {
-    if (views.some((v) => v?.gives !== undefined && !saysField(v.gives?.says))) return "alto.views needs gives.says to name the answer field that describes it in words.";
-    for (const view of views) for (const part of [view?.opens, view?.gives]) {
+  const screens = platformFields(found?.manifest)?.screens;
+  if (Array.isArray(screens)) {
+    if (screens.some((v) => v?.gives !== undefined && !saysField(v.gives?.says))) return "alto.screens needs gives.says to name the answer field that describes it in words.";
+    for (const screen of screens) for (const part of [screen?.opens, screen?.gives]) {
       if (part?.schema === undefined) continue;
       const path = mcpListingPath(part.schema);
-      if (!path) return "alto.views needs a path to a .json file in the bundle for each schema.";
+      if (!path) return "alto.screens needs a path to a .json file in the bundle for each schema.";
       const text = read("/" + path);
-      if (text === undefined) return `alto.views names ${path}, and the bundle has no ${path}.`;
+      if (text === undefined) return `alto.screens names ${path}, and the bundle has no ${path}.`;
       try {
         JSON.parse(text);
       } catch {
-        return `alto.views: ${path} isn't JSON.`;
+        return `alto.screens: ${path} isn't JSON.`;
       }
     }
   }

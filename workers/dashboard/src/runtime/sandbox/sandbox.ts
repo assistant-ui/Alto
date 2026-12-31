@@ -46,7 +46,7 @@ import { ask as askKept, askKey, keep, keepKey } from "../../platform/storage/ke
 import { SDK_REQUESTS, sdkRequest, READ_ONLY } from "./messages/sdk-requests";
 import { Signs, signWords } from "./sign-words";
 import type { serveEmbeds, EmbeddedSelection, EmbedOf } from "./embeds";
-import { DATA_VIEW_HOSTS } from "./data-view-hosts";
+import { SCREEN_HOSTS } from "./app-screen-hosts";
 import { addShellPart, askToLeave } from "../dbat/dbcr";
 import { hostSignIn } from "./sign-in-start";
 import { takeOpenStart } from "../../shell/tabs/opening";
@@ -649,12 +649,12 @@ export function launch(
     const doc = documentId;
     if (awaited && !BEFORE_KNOWN.has(type) && (!(await awaited) || disposed || doc !== documentId)) return;
     if (type === "alto:focus" || (type === "alto:pressed" && (viewer || data.key))) keyboardIn(iframe, event);
-    // Views exchange data even when the viewer can otherwise only draw.
-    if (import.meta.env.VITE_DATA_VIEWS === "1" && embed?.view) {
-      if (type === "alto:data" || type === "alto:view-press" || type === "alto:answer") {
+    // Screens exchange data even when the viewer can otherwise only draw.
+    if (import.meta.env.VITE_APP_SCREENS === "1" && embed?.screen) {
+      if (type === "alto:data" || type === "alto:screen-press" || type === "alto:answer") {
         presses.hear(event);
-        const pressed = type === "alto:answer" && !embed.role && (TELLS_PRESS ? !!presses.now() : pressedIn(iframe) || presses.mayBePressed("view-answer"));
-        return embed.view.message(data, post, pressed);
+        const pressed = type === "alto:answer" && !embed.role && (TELLS_PRESS ? !!presses.now() : pressedIn(iframe) || presses.mayBePressed("screen-answer"));
+        return embed.screen.message(data, post, pressed);
       }
     }
     if (onlyShows && !drawsWith(type, data, event.ports, post, picture)) return;
@@ -662,7 +662,7 @@ export function launch(
     post = visibility.track(data.id, post);
     if (type === "alto:pressed") maySwap = true;
     if (sdkRequest(type)) return answerSdk(event, post);
-    if (type === "alto:embed" || type === "alto:embed-end" || type === "alto:selection" || (import.meta.env.VITE_DATA_VIEWS === "1" && type === "alto:embed-data" && DATA_VIEW_HOSTS.includes(app.bundleId))) {
+    if (type === "alto:embed" || type === "alto:embed-end" || type === "alto:selection" || (import.meta.env.VITE_APP_SCREENS === "1" && type === "alto:embed-data" && SCREEN_HOSTS.includes(app.bundleId))) {
       // One level only. All slot messages wait on the same imports, in order, and belong to one document.
       if (embed || app.remote) return;
       const pages = embeds ?? await (preparing ??= prepare(post, doc));
