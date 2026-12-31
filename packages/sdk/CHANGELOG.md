@@ -6,8 +6,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
-## Unreleased
+## 0.0.19
 
+- `@alto-os/sdk/statewire`: without a WebSocket, a command over 1 MB is saved, up to 8 MB. Before, the page sent it again
+  and again, held back every command after it, and a reload lost them all. Your app's page and backend both need a new
+  build; with an older backend such a command still isn't saved.
 - A page with a part of `min-height: 100vh` whose contents come and go grows its frame half as much. It still grows a
   little at each change: let the body fit its contents.
 
