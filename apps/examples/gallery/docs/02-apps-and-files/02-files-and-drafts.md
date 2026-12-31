@@ -31,7 +31,7 @@ In Alto cloud, a new document can already be keeping changes before you choose a
 
 **Will the board be on my other device?** The first screen in Library mixes files from several places. Open **Alto cloud** and look for the board inside. Open **This device** to see local files.
 
-To check one file, right-click it or touch and hold, then choose **Get info**. Look under the filename for the author and location, such as **By you · This device**.
+To check one file, right-click it or touch and hold, then choose **Get info**. Look under the filename for the author and location, such as **By you · Alto cloud**.
 
 | Location | What to expect |
 | --- | --- |
