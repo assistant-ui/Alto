@@ -2870,11 +2870,11 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   const leaving = useRef(new Set<string>());
   /** One at a time: a second press while a copy is being made makes no second copy, and Alto doesn't restart the page meanwhile. */
   const busy = useRef(false);
-  // A file on the page that isn't in its file yet, on its way or failed, is only here.
+  // A file on the page that isn't in its file yet, on its way or failed, is only here. One still read from another page comes only while this one stays.
   const uploading = () =>
     Object.values(page.current?.blocks ?? {}).some((b) => {
       const held = b.kind === "media" && files.get(mediaIn(b.text)?.id ?? "");
-      return held && held.blob && (held.share !== undefined || held.problem);
+      return held && (held.coming || (held.blob && (held.share !== undefined || held.problem)));
     });
   // Those whose upload the lost connection ended go up once it is back, as edits do.
   useEffect(() => {
