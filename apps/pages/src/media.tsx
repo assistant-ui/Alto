@@ -41,13 +41,18 @@ export class PageFiles {
 
   /** A file of the person's as it will be on the page. It uploads from now on (send). */
   async take(file: File): Promise<Media> {
+    const media = this.hold(file);
+    const size = await sides(media.type, this.get(media.id)!.url!);
+    void this.send(media.id);
+    return { ...media, ...size };
+  }
+  /** The same at once, not sent yet, and without how large a picture is: that shows once it is drawn. */
+  hold(file: File): Media {
     if (!file.size) throw new Error(`${file.name} is empty.`);
     if (file.size > MEDIA.bytes) throw new Error(`${file.name} is ${formatSize(file.size)}. A file on a page is at most ${MEDIA.bytes >> 20} MB.`);
     const type = file.type.split(";")[0]!.trim() || "application/octet-stream";
-    const url = URL.createObjectURL(file);
-    const media: Media = { id: crypto.randomUUID(), name: file.name.replace(/\s+/g, " ").slice(-200) || "File", type, size: file.size, ...(await sides(type, url)) };
-    this.#set(media.id, { url, blob: file, share: 0 });
-    void this.send(media.id);
+    const media: Media = { id: crypto.randomUUID(), name: file.name.replace(/\s+/g, " ").slice(-200) || "File", type, size: file.size };
+    this.#set(media.id, { url: URL.createObjectURL(file), blob: file, share: 0 });
     return media;
   }
 
@@ -153,9 +158,12 @@ export function MediaBlock({ id, text, canEdit, place, onProblem }: { id: string
   /** What it is turned out not to play here. */
   const [plain, setPlain] = useState(false);
   const family = media?.type.split("/")[0];
+  /** How large a picture is: one pasted in text doesn't say, until it is drawn. */
+  const [drawn, setDrawn] = useState<{ w: number; h: number }>();
+  const { w, h } = media?.w ? media : (drawn ?? {});
   // Why it didn't load is said on the block (held).
   const show = () => void files.read(media!).catch(() => {});
-  const kind = plain || !media ? "file" : family === "audio" ? "audio" : (family === "image" || family === "video") && media.w ? family : "file";
+  const kind = plain || !media ? "file" : family === "audio" ? "audio" : ((family === "image" || family === "video") && media.w) || /^image\/(png|jpeg|gif|webp)$/.test(media.type) ? family : "file";
   useLayoutEffect(place);
   // A file that is only a row is read as it is downloaded.
   useEffect(() => {
@@ -191,10 +199,10 @@ export function MediaBlock({ id, text, canEdit, place, onProblem }: { id: string
   return (
     <div ref={box} className="drawn-media" data-for={id} data-kind="media">
       {(kind === "image" || kind === "video") && media ? (
-        <figure className="media-frame" style={{ aspectRatio: `${media.w} / ${media.h}`, maxWidth: `min(100%, ${media.w}px, ${(70 * media.w!) / media.h!}vh)` }}>
+        <figure className="media-frame" style={w ? { aspectRatio: `${w} / ${h}`, maxWidth: `min(100%, ${w}px, ${(70 * w) / h!}vh)` } : { height: 160 }}>
           {held?.url ? (
             kind === "image" ? (
-              <img src={held.url} alt={media.name} draggable={false} onError={() => setPlain(true)} />
+              <img src={held.url} alt={media.name} draggable={false} onLoad={(e) => setDrawn({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} onError={() => setPlain(true)} />
             ) : (
               <Video src={held.url} name={media.name} onFail={() => setPlain(true)} />
             )

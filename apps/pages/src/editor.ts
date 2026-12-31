@@ -174,8 +174,11 @@ class TableNode extends DecoratorNode<null> {
   static getType() {
     return "pages-drawn";
   }
-  static importDOM(): DOMConversionMap<HTMLTableElement> {
-    return { table: () => ({ conversion: readTable }) };
+  static importDOM(): DOMConversionMap<any> {
+    return {
+      table: () => ({ conversion: readTable }),
+      img: (img: HTMLImageElement) => (isInline(img) ? { conversion: () => ({ node: new TableNode("media", img.src) }) } : null),
+    };
   }
   static clone(node: TableNode) {
     return new TableNode(node.__kind, node.__text, node.__key);
@@ -558,9 +561,14 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
   return out;
 }
 
-/** How many pictures the HTML of a paste or a drop shows. Lexical reads none of them. An icon is none: a checkbox of Google Docs, an emoji. */
+/** A picture whose bytes are in its address, of a type every browser shows. It is read as a media block that has its address for text, until it goes in (#kept). */
+const isInline = (img: HTMLImageElement) => /^data:image\/(png|jpeg|gif|webp);base64,./.test(img.src) && !isIcon(img);
+const isIcon = (img: HTMLImageElement) => img.getAttribute("role") === "presentation" || parseFloat(img.getAttribute("width") ?? "") <= 32;
+/** How many pictures the HTML of a paste or a drop shows that don't go in: a web address, or bytes of another type. An icon is none: a checkbox of Google Docs, an emoji. */
 const picturesIn = (html: string) =>
-  [...new DOMParser().parseFromString(html, "text/html").images].filter((img) => img.getAttribute("role") !== "presentation" && !(parseFloat(img.getAttribute("width") ?? "") <= 32)).length;
+  [...new DOMParser().parseFromString(html, "text/html").images].filter((img) => !isIcon(img) && !isInline(img)).length;
+
+const leftOut = (lost: number) => new Error(`${lost > 1 ? `${lost} pictures were left out. Save each` : "A picture was left out. Save it"} as a file and drop it on the page.`);
 
 /** Three dashes and a space make a rule, with the line to go on typing under it. */
 const RULE: ElementTransformer = {
@@ -645,7 +653,9 @@ export interface EditorOptions {
   page(): Page;
   /** The person changed the page: what changed. `undone`: the page before, where it takes back a step beside the blocks or makes it again. */
   onChange(edit: Edit, undone?: Page): void;
-  /** What the person put in the page can't be kept: nothing was drawn. */
+  /** Puts a picture in the page's files, from its data: address: the text of its media block. Throws where it can't be read (atob's DOMException) or kept. */
+  onPicture(src: string): string;
+  /** What the person put in the page, or a picture of it, can't be kept: that wasn't drawn. */
   onProblem(error: unknown): void;
   /** What is selected, or the "/" or "@" being typed after, changed. */
   onSelect(): void;
@@ -1856,11 +1866,13 @@ export class Editor {
   #pasted(nodes: LexicalNode[], selection: BaseSelection): boolean {
     const spot = this.#spot(selection);
     if (!spot) return false;
-    const blocks = $pasted(nodes);
+    let blocks = $pasted(nodes);
     if (blocks.some((b) => b.kind === "table" && !b.text)) return this.#opts.onProblem(new Error(`This table is too big for a page: ${TABLE.rows} rows and ${TABLE.columns} columns at most.`)), true;
+    const code = CODES.includes(spot.blocks[spot.i]!.kind);
+    blocks = blocks.flatMap((b) => this.#kept(b, code));
     // Nothing to put in: nothing goes, what is selected neither.
     if (nothing(blocks)) return true;
-    if (CODES.includes(spot.blocks[spot.i]!.kind)) selection.insertRawText(blocks.map((b) => (b.kind === "table" ? toPlain([b]) : plain(runsOf(b)))).join("\n"));
+    if (code) selection.insertRawText(blocks.map((b) => (b.kind === "table" ? toPlain([b]) : plain(runsOf(b)))).join("\n"));
     else this.#putIn(blocks, spot);
     return true;
   }
@@ -1884,10 +1896,22 @@ export class Editor {
     if (cutting) this.remove(this.picks, true);
   }
 
+  /** A block that goes in now: a picture's address becomes a file of the page. None for a picture that can't be read or kept, or in code. */
+  #kept(b: Loose, code: boolean): Loose[] {
+    if (b.kind !== "media" || !b.text.startsWith("data:")) return [b];
+    try {
+      if (!code) return [{ ...b, text: this.#opts.onPicture(b.text) }];
+      this.#opts.onProblem(leftOut(1));
+    } catch (e) {
+      this.#opts.onProblem(e instanceof DOMException ? leftOut(1) : e);
+    }
+    return [];
+  }
+
   /** Says how many pictures of rich text Lexical leaves out, pasted or dropped. */
   #sayLost(data: DataTransfer | null) {
     const lost = picturesIn(data?.getData("text/html") ?? "");
-    if (lost) this.#opts.onProblem(new Error(`${lost > 1 ? `${lost} pictures were left out. Save each` : "A picture was left out. Save it"} as a file and drop it on the page.`));
+    if (lost) this.#opts.onProblem(leftOut(lost));
   }
 
   /** Blocks picked whole leave no caret, and Chromium would paste at the page's start: a paste goes in a new line under them. */

@@ -1716,6 +1716,16 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
         if (undone && edit.files) runs.undo(edit.files, undone.files, missed);
         else handed.current = missed;
       },
+      onPicture(src) {
+        const [head, body] = src.split(",");
+        const type = head!.slice(5, -7);
+        const read = atob(body!);
+        const bytes = new Uint8Array(read.length);
+        for (let i = 0; i < read.length; i++) bytes[i] = read.charCodeAt(i);
+        const media = pageFiles.hold(new File([bytes], `Picture.${type.slice(6)}`, { type }));
+        void pageFiles.send(media.id);
+        return mediaText(media);
+      },
       onProblem: (e) => latest.current.problem(e),
       onSelect: redraw,
       onKey(e) {

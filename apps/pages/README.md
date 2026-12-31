@@ -227,10 +227,15 @@ say, as it does for an agent's edit. What the place selects is replaced. The blo
 of its kind, and an empty half is left out. A block's id, which comments name, stays with its words. The block with
 the words before the place keeps its id. The words after it keep their own where they stay a block by themselves.
 If you paste at the start of a block with nothing selected, its words keep their id even when they join the last
-pasted line. Comments move with the original words, even if that line repeats them. Undo and Redo move the marks
+pasted line. There, comments move with the original words, even if that line repeats them. Undo and Redo move the marks
 with them too. A block left with no words gives its id to the first block that takes its place. Rich text that
-holds no words and no block puts nothing in, and what is selected stays. Pictures in rich text aren't pasted, and
-the page says how many there were.
+holds no words and no block puts nothing in, and what is selected stays. A picture in rich text
+goes in, as a block, where its bytes are in the text itself (a `data:` address in base64 of a PNG, JPEG, GIF or WebP).
+Pages takes no other picture into its files, and says how many were left out.
+
+Several lines, or a block such as a picture, a table or a heading, pasted in the middle of a block's words give the
+words after them another id. A comment on those words stays with the words before the place, and its own are no longer
+marked. Undo brings the mark back.
 
 | The place is in | One piece of words | Several lines of words | List rows | Other blocks (table, rule, picture, heading, code, …) |
 |---|---|---|---|---|
