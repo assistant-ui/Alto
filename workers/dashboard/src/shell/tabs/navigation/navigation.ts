@@ -1,5 +1,5 @@
 import type { NavigateFunction } from "react-router";
-import { cleanAppPath, keepPage, moveFor, otherLoad, pageAt, sameState, type AppPlace } from "./location";
+import { bringPages, cleanAppPath, keepPage, moveFor, otherLoad, pageAt, pagesToKeep, sameState, type AppPlace } from "./location";
 import { byStep, countWrite, showInUrl, shows, stepHere, stepNow, stepShown } from "./history";
 import type { LocationHandler, StepReply } from "../../../runtime/sandbox/sandbox";
 import { setTabPath } from "../tabs";
@@ -16,7 +16,7 @@ type Route = { active: boolean; side?: boolean; navigate: NavigateFunction };
 /**
  * How far each page of a tab was scrolled: by the step it was on and its address, and by its address alone for a tab that
  * slept. Two tabs are on one step, side by side, and one step can have had several pages, so all are in the key (scrollKey). Kept for this window over a load of Alto, with the
- * step it showed then (`last`). An address that is typed opens anew: the steps before it keep theirs, but for the one
+ * step it showed then (`last`) and the page each entry of an app's history is on (`pages`). An address that is typed opens anew: the steps before it keep theirs, but for the one
  * without a key of its own, which is this one's now.
  */
 const KEPT = "alto:scrolls";
@@ -24,9 +24,10 @@ type Scroll = [number, number];
 const scrolls = new Map<string, Scroll>();
 let last: string | undefined;
 try {
-  const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? "null") as { last?: string; all: [string, Scroll][] } | null;
+  const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? "null") as { last?: string; all: [string, Scroll][]; pages?: unknown } | null;
   for (const [of, to] of kept?.all ?? []) scrolls.set(of, to);
   last = kept?.last;
+  bringPages(kept?.pages);
 } catch {
   // Storage off, or not ours: pages start at their top.
 }
@@ -39,7 +40,7 @@ if ((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTimin
 }
 window.addEventListener("pagehide", () => {
   try {
-    sessionStorage.setItem(KEPT, JSON.stringify({ last: keyNow(), all: [...scrolls] }));
+    sessionStorage.setItem(KEPT, JSON.stringify({ last: keyNow(), all: [...scrolls], pages: pagesToKeep() }));
   } catch {
     // As above.
   }

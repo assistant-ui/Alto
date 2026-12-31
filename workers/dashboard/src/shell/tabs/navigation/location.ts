@@ -73,8 +73,22 @@ export type AppPlace = Required<Page> | null | undefined;
  */
 export type PageStep = Page & { id: string };
 
-/** The page each entry is on now, for the 200 told of last. It goes as Alto loads again: the steps' copies are what is left then. */
-const newest = new Map<string, Page>();
+/** The page each entry is on now, for the 200 told of last. Kept for this window over a load of Alto (navigation.ts). One without a `state` had one that isn't kept. */
+const newest = new Map<string, Omit<Page, "state"> & { state?: unknown }>();
+
+/** JSON holds it as it is: no Date or Map, say. */
+const plain = (v: unknown): boolean => typeof v !== "object" || v === null || ((Array.isArray(v) || Object.getPrototypeOf(v) === Object.prototype) && Object.values(v).every(plain));
+const STATE_MAX = 5_000;
+/** Those pages for the window's storage, and back from it. */
+export const pagesToKeep = () =>
+  [...newest.values()].map(({ state, ...page }) => {
+    try {
+      return JSON.stringify(state).length <= STATE_MAX && plain(state) ? { ...page, state } : page;
+    } catch {
+      return page;
+    }
+  });
+export const bringPages = (kept: unknown): void => void (Array.isArray(kept) && kept.forEach((page) => typeof page?.entry === "string" && newest.set(page.entry, page)));
 
 /** The app is on `page`: every step that shows its entry names this one from now on. */
 export function keepPage(page: Required<Page>): void {
@@ -88,7 +102,9 @@ export function pageStep(state: unknown, id: string): PageStep | undefined {
   const pages = state as { appPage?: Partial<PageStep>; sidePage?: Partial<PageStep> } | null;
   const recorded = [pages?.appPage, pages?.sidePage].find((p) => p?.id === id);
   if (!recorded) return undefined;
-  const page = newest.get(recorded.entry ?? "") ?? recorded;
+  const now = newest.get(recorded.entry ?? "");
+  // Without its state, a page is only another one than the step's: never the step's state with it.
+  const page = now && ("state" in now || now.path !== recorded.path) ? now : recorded;
   const path = cleanAppPath(page.path);
   return path === undefined ? undefined : { id, path, state: page.state ?? null, ...(typeof page.doc === "string" && { doc: page.doc }), ...(typeof page.entry === "string" && { entry: page.entry }) };
 }
