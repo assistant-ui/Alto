@@ -13,6 +13,8 @@ import { register, registerWith, runHook } from "./hooks.ts";
 import { shellFlag, shellWord } from "./shell.ts";
 import { envHarness, envSession, identityOf } from "./identity.ts";
 import { movedEndingRefusal } from "./moved-ending.ts";
+import { NotFound } from "./mcp/app.ts";
+import { messageAt } from "./mcp/board-app.ts";
 import { serveMcp } from "./mcp.ts";
 import { serveChannel } from "./channel.ts";
 import { channelWatch } from "./channel-check.ts";
@@ -1427,30 +1429,6 @@ async function registerAgent(board: Attached, options: { session?: string; name?
   return (await registerWith(board, id, options.session, args)).agent;
 }
 
-/** Find a message in Triage and the newest conversations of the chosen boards. */
-async function replyTarget(target: string, boardFlag: string | undefined): Promise<{ board: Attached; key: string }> {
-  if (isTriage(target)) return { board: boardFor({ board: boardFlag }), key: INBOX };
-  if (/^\d+$/.test(target) || TASK_KEY_PATTERN.test(target.toUpperCase())) {
-    const board = boardFor({ key: target, board: boardFlag });
-    return { board, key: fullKey(target, board) };
-  }
-  const chosen = boardFlag ? [boardFor({ board: boardFlag })] : attached();
-  if (!chosen.length) throw new Usage(NONE);
-  for (const board of chosen) {
-    // Triage is no task's, so not among the topics: looked at first.
-    const triage = await board.client.conversation(INBOX).catch(() => undefined);
-    if (triage?.messages.some((m) => m.id === target)) return { board, key: INBOX };
-    const { topics } = await board.client.topics();
-    const newest = [...topics].sort((a, b) => b.last.at.localeCompare(a.last.at)).slice(0, 50);
-    for (const topic of newest) {
-      if (topic.last.id === target) return { board, key: topic.task };
-      const { messages } = await board.client.conversation(topic.task);
-      if (messages.some((m) => m.id === target)) return { board, key: topic.task };
-    }
-  }
-  throw new Usage(`No message ${target} in the newest conversations here. Reply on its task instead: ${cmd("reply")} <KEY> '…'`);
-}
-
 /**
  * `board place` onto another board's task: the boards are apart (often on different hosts), so this client, signed in
  * on both, carries the message. For each message, in order: unless the other board has it already (a retry), each of
@@ -1520,16 +1498,17 @@ async function placeInSession(io: Out, args: Args, id: string): Promise<number> 
   const session = view.session;
   if (!session || session.state === "ended") throw new Usage(named ? `The session ${named} has ended: the message goes into an open one. Nothing was moved.` : `No session is open: the message goes into an open one (${cmd("session")} start opens one). Nothing was moved.`);
   const inSession = new Set(view.messages.map((m) => m.id));
-  const found = await replyTarget(id, flag(args, "board")).catch((error: unknown) => {
+  const found = await messageAt(id, flag(args, "board")).catch((error: unknown) => {
     // Gone from every board here: in the session already (a retry after its board let it go).
-    if (inSession.has(id)) return undefined;
+    if (error instanceof NotFound && inSession.has(id)) return undefined;
     throw error;
   });
   if (!found) {
     print(io, args, { ok: true, moved: [id], session: session.id }, () => `${id} is in the session ${sessionName(session)} already. Answer there: ${cmd("session")} say ${shellFlag("session", session.id)} '…'`);
     return 0;
   }
-  const { board, key: conversation } = found;
+  const { prefix, task: conversation } = found;
+  const board = boardFor({ board: prefix });
   const [{ messages }, doc] = await Promise.all([board.client.conversation(conversation), board.client.document()]);
   const ids = [...new Set([id, ...(flag(args, "with")?.split(",").map((m) => m.trim()).filter(Boolean) ?? [])])];
   const moving = ownMessages(messages, ids, conversation, doc.viewer.member, "go into their session. Nothing was moved.");
@@ -2306,7 +2285,8 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (fresh === !!target) throw new Usage(`Name where it goes: ${cmd("place")} <message id> <KEY>, or --new [<title>] for a new task.`);
       // Another attached board's task: the message goes there with copies of its files (placeAcross).
       const there = target && !/^\d+$/.test(target) && TASK_KEY_PATTERN.test(target.toUpperCase()) ? boardFor({ key: target }) : undefined;
-      const found = await replyTarget(id, flag(args, "board")).catch(async (error) => {
+      const found = await messageAt(id, flag(args, "board"), there?.prefix).catch(async (error) => {
+        if (!(error instanceof NotFound)) throw error;
         // Gone from every board here: placed there already (a retry after it was let go here).
         if (there && (await there.client.conversation(fullKey(target!, there)).catch(() => null))?.messages.some((m) => m.id === id)) return undefined;
         // One of the owner's messages in a session: it stays there (AUI-480).
@@ -2319,10 +2299,10 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
         print(io, args, { ok: true, moved: [id], thread: { id: key }, away: true }, () => `${id} is in ${key} already. Reply there: ${cmd("reply")} ${shellWord(key)} '…'`);
         return 0;
       }
-      const board = found.board;
+      const board = boardFor({ board: found.prefix });
       if (there && there.prefix !== board.prefix) {
         const withIds = flag(args, "with")?.split(",").map((m) => m.trim()).filter(Boolean) ?? [];
-        const moved = await placeAcross(found.board, found.key, [id, ...withIds], there, fullKey(target!, there));
+        const moved = await placeAcross(board, found.task, [id, ...withIds], there, fullKey(target!, there));
         print(io, args, { ok: true, ...moved }, () => `Placed ${moved.moved.length > 1 ? `${moved.moved.length} messages` : id} in ${moved.thread.id}${moved.thread.title ? ` (${moved.thread.title})` : ""} on ${there.prefix}${moved.files ? `, with ${moved.files === 1 ? "its file" : `${moved.files} files`}` : ""}${moved.kept ? ` (others are on ${there.prefix}: ${moved.kept === 1 ? "its recording stays" : `${moved.kept} recordings stay`} on ${board.prefix}, words only there)` : ""}. Reply there: ${cmd("reply")} ${shellWord(moved.thread.id)} '…'`);
         return 0;
       }
@@ -2330,7 +2310,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
         ...(target ? { to: fullKey(target, board) } : { new: true, ...(flag(args, "new") && { title: flag(args, "new") }) }),
         ...(flag(args, "with") && { with: flag(args, "with")!.split(",").map((m) => m.trim()).filter(Boolean) }),
         ...(has(args, "alone") && { alone: true }),
-        from: found.key,
+        from: found.task,
       };
       const moved = await board.client.threadsCommand<{ moved: string[]; thread: { id: string; title?: string } }>("moveMessage", [id, input]);
       print(io, args, { ok: true, ...moved }, () => `Placed ${moved.moved.length > 1 ? `${moved.moved.length} messages` : id} in ${moved.thread.id}${moved.thread.title ? ` (${moved.thread.title})` : ""}. Reply there: ${cmd("reply")} ${shellWord(moved.thread.id)} '…'`);

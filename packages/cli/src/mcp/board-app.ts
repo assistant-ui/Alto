@@ -159,6 +159,28 @@ function moduleOnly(argv: readonly string[]): boolean {
 
 const FOOTER = "\nOn this machine too: alto board help lists every command, the ones that aren't tools yet (stream, hook, session, thread, triage, agent, routing, …) with them.";
 
+const UNREACHABLE = "None of your inboxes can be reached now, so nothing was sent. Try again in a minute.";
+
+async function reachable(span: Span) {
+  let workspaceError: unknown;
+  let tools = await spanToolNames(span, OPTIONS).catch((error) => {
+    if (!span.root) throw error;
+    workspaceError = error;
+  });
+  if (!tools && span.root && Object.keys(boards()).length) tools = await spanToolNames((span = boardSpan(true)), OPTIONS);
+  if (!tools && workspaceError) throw workspaceError;
+  return tools && { span, tools };
+}
+
+export async function messageAt(message: string, board?: string, going?: string): Promise<{ prefix: string; task: string }> {
+  const span = (await reachable(boardSpan()))?.span;
+  if (!span) throw new Error(UNREACHABLE);
+  const found = await fileThatHas(span, "find", { message }, OPTIONS, board, going);
+  const task = (found.structuredContent as { task?: unknown } | undefined)?.task;
+  if (typeof task !== "string") throw new Usage(`The inbox gave no task for ${message}. Nothing was sent.`);
+  return { prefix: found.name, task: isTriage(task) ? INBOX : task };
+}
+
 /** `alto board …`: a tool over MCP, or the Board module's command. */
 export async function boardCommand(argv: string[], io: Out): Promise<number> {
   const listing = !argv.length || (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h"));
@@ -172,17 +194,13 @@ export async function boardCommand(argv: string[], io: Out): Promise<number> {
     return runSpan(COMMAND, span, textFromStdin(argv), io, OPTIONS);
   }
   if (!span.root && !span.parts.length) return boardModule(argv, io);
-  let workspaceError: unknown;
-  let tools = await spanToolNames(span, OPTIONS).catch((error) => {
-    if (!span.root) throw error;
-    workspaceError = error;
-  });
-  if (!tools && span.root && Object.keys(boards()).length) tools = await spanToolNames((span = boardSpan(true)), OPTIONS);
-  if (!tools) {
-    if (workspaceError) throw workspaceError;
-    io.err("None of your inboxes can be reached now, so nothing was sent. Try again in a minute.");
+  const inboxes = await reachable(span);
+  if (!inboxes) {
+    io.err(UNREACHABLE);
     return 1;
   }
+  span = inboxes.span;
+  const { tools } = inboxes;
   if (listing) return runSpan(COMMAND, span, [], io, { ...OPTIONS, footer: FOOTER });
   const name = toolNamed(argv, [...tools].map((name) => ({ name })));
   if (!name) return boardModule(argv, io);
@@ -198,10 +216,9 @@ export async function boardCommand(argv: string[], io: Out): Promise<number> {
     const message = command === "reply" ? (flag(parsed, "key") ?? parsed._[0]) : undefined;
     if (message?.startsWith("m_")) {
       const board = flag(parsed, "board");
-      const found = await fileThatHas(span, "find", { message }, OPTIONS, board);
-      const foundTask = (found.structuredContent as { task?: unknown } | undefined)?.task;
-      if (typeof foundTask === "string") task = isTriage(foundTask) ? INBOX : foundTask;
-      if (board === undefined) given = ["reply", "--board", found.name, ...rest];
+      const found = await messageAt(message, board);
+      task = found.task;
+      if (board === undefined) given = ["reply", "--board", found.prefix, ...rest];
     }
     if (identityOf().agent) {
       const prefixes = span.root ? Object.keys(boards()) : span.parts.map((p) => p.name);

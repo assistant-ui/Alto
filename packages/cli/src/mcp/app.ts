@@ -470,8 +470,10 @@ export async function spanToolNames(span: Span, o: SpanOptions): Promise<Set<str
   }
 }
 
-/** With several files, only one may say it has what `args` names and every other file must say `not_found`. */
-export async function fileThatHas(span: Span, tool: string, args: Record<string, unknown>, o: SpanOptions, named?: string): Promise<{ name: string; structuredContent?: unknown }> {
+export class NotFound extends Usage {}
+
+/** A move can leave a copy at its destination until the source lets it go. */
+export async function fileThatHas(span: Span, tool: string, args: Record<string, unknown>, o: SpanOptions, named?: string, going?: string): Promise<{ name: string; structuredContent?: unknown }> {
   const { parts, flag = "file" } = await spanTools(span, o);
   const places = named === undefined ? parts : parts.filter((p) => p.name.toUpperCase() === named.toUpperCase());
   if (named !== undefined && !places.length) throw new Usage(`No ${flag} ${named} here: ${parts.map((p) => p.name).join(", ") || "none"}.`);
@@ -489,7 +491,8 @@ export async function fileThatHas(span: Span, tool: string, args: Record<string,
     }),
   );
   const what = Object.values(args).join(" ");
-  const have = asked.filter((a) => a.has);
+  let have = asked.filter((a) => a.has);
+  if (have.length > 1 && going) have = have.filter((a) => a.name !== going);
   if (have.length > 1) throw new Usage(`${have.map((a) => a.name).join(" and ")} both say they have ${what}: name the one you mean with --${flag}. Nothing was sent.`);
   const failed = asked.flatMap((a) => a.failed === undefined ? [] : [`${a.name} couldn't be asked (${a.failed || "no reason given"})`]);
   if (have.length && !failed.length) return { name: have[0]!.name, structuredContent: have[0]!.structuredContent };
@@ -498,7 +501,8 @@ export async function fileThatHas(span: Span, tool: string, args: Record<string,
   if (have.length) reasons.push(`${have[0]!.name} says it has ${what}`);
   else if (without.length) reasons.push(`${what} isn't in ${without.join(" or ")}`);
   if (failed.length) reasons.push(...failed, `Name the one you mean with --${flag}`);
-  throw new Usage(`${reasons.join(". ")}. Nothing was sent.`);
+  const Failure = failed.length ? Usage : NotFound;
+  throw new Failure(`${reasons.join(". ")}. Nothing was sent.`);
 }
 
 /** A refusal as the CLI says one (--json: as JSON), and its exit code: the caller's to act on (2), or a failure (1). */

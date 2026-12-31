@@ -8,6 +8,7 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 - A write whose answer was lost, because an inbox restarted or the line broke, is sent again and done once.
 - `alto inbox reply` is the inboxes' own command now. A message's id is found in every inbox, however old it is, and the
   reply goes to that one alone. `--reply-to` names the message a reply on a task answers.
+- `alto inbox place` finds a message however old it is.
 - `alto inbox find <message id>` says where a message is.
 - Signed out, an inbox command says how to sign in again. It said that no inbox can be reached.
 - While your workspace can't be reached, commands go to the inboxes attached on this computer.
