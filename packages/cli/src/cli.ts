@@ -1938,7 +1938,7 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
     }
     throw e;
   }
-  const { task, log } = read;
+  const { task } = read;
   const [doc, toDoc] = await Promise.all([from.client.document(), to.client.document()]);
   const name = toDoc.board?.name ?? to.prefix;
   const team = shared(toDoc);

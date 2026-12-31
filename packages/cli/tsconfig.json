@@ -5,6 +5,7 @@
     "moduleResolution": "nodenext",
     "strict": true,
     "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
     "skipLibCheck": true,
     "outDir": "dist",
     "rootDir": "src",
