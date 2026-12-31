@@ -14,7 +14,7 @@ import { startWork } from "../../shell/tabs/work";
 import type { Front } from "../../agents/assistant/assistant";
 import { pushLog } from "./logs";
 import { appForLaunch } from "../../apps/updates/open";
-import { pressedInAlto } from "../permissions/first-open";
+import { firstPress, pressedInAlto } from "../permissions/first-open";
 import { keepOnBuild } from "./frame-build";
 import { newTryFile, triedInCloud } from "../../files/trying/try-files";
 import { alreadyOffered } from "../../apps/install/offered";
@@ -223,13 +223,15 @@ export function embedShell(app: InstalledApp, hold?: () => () => void): EmbedShe
       const liveFile: LiveFile = kept ?? { id: crypto.randomUUID(), app: target.id, did: target.bundleId, kind: "cloud", actor: file.actor, from: "file", createdAt: Date.now() };
       const tab = {
         open: () => openPage(liveWorkerLink(target.bundleId, file.actor)),
+        whenStarted: (signal: AbortSignal) => firstPress(undefined, target, signal),
         async title() {
           const { fileAtHost } = await import("../../files/opening/host-file");
           const at = await fileAtHost(file.actor);
           return "file" in at ? at.file.title : undefined;
         },
       };
-      return shownIn(box, (on) => frameIn(box, target, embed, on, { liveFile, hold }), { ...on, loaded: (show) => on.loaded(show, tab) });
+      const viewer = { ...embed, onNeedsStart: (why: string) => on.needsStart(why, tab) };
+      return shownIn(box, (on) => frameIn(box, target, viewer, on, { liveFile, hold }), { ...on, loaded: (show) => on.loaded(show, tab) });
     },
     cleanText,
     report: (text) => pushLog(app.id, { level: "error", text, time: Date.now() }),

@@ -285,7 +285,7 @@ export function launch(
     if (waiting && !settled && !disposed && (onlyShows || !TELLS_PRESS)) {
       if (onlyShows) {
         const message = "Open this file in its app once, then try again here.";
-        visibility.startRefused(picture, () => onError(picture ? NOT_DRAWN : message));
+        visibility.startRefused(picture, () => picture ? onError(NOT_DRAWN) : (embed?.onNeedsStart ?? onError)(message));
         return Promise.reject(new CloudError("read-only", message));
       }
       unsure ??= setInterval(askStarted, 500);

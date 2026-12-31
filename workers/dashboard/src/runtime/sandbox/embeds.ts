@@ -58,6 +58,8 @@ export type EmbedOf = {
   by: { did: string; name: string };
   selection: { get(): EmbeddedSelection | null; subscribe(fn: () => void): () => void };
   onSize(height: number): void;
+  /** This file needs its first open in its own tab. */
+  onNeedsStart?(why: string): void;
   /**
    * "viewer": a file's frame (alto.embedFile), which runs as a viewer at most, whatever the person's role: the shell
    * caps its calls (x-alto-role-cap), tells it so in its hello, and changes nothing for it.
@@ -131,7 +133,7 @@ function readAddress(v: unknown): string | undefined {
   return typeof v === "string" && v && v.length <= MAX_ADDRESS && !/[\u0000-\u001f\u007f]/.test(v) ? v : undefined;
 }
 
-type FileTab = { open(): void; title(): Promise<string | undefined> };
+type FileTab = { open(): void; title(): Promise<string | undefined>; whenStarted?(signal: AbortSignal): Promise<void> };
 
 /** What a shell gives serveEmbeds. */
 export type EmbedShell<App extends { embeddable?: string[] }> = {
@@ -147,7 +149,8 @@ export type EmbedShell<App extends { embeddable?: string[] }> = {
    * it, for the person here, and starts that app's frame on it only when that app lets its files be shown
    * (alto.embeddableFiles) and they may open it, read-only (`embed.role`) whatever their access to it.
    * `refuse(why)` when it won't (nothing there, not shared with them, signed out, an app that doesn't allow it): the
-   * box says so, in words for the person. `loaded(true, tab)` gives a shown file a button to open it in its own tab.
+   * box says so, in words for the person. `needsStart(why, tab)` includes a button to open the file in its app.
+   * `loaded(true, tab)` gives a shown file the same button on focus.
    * `none()` when a picture can't be drawn: its slot stays as it is. Answers how to stop it. A shell without it shows no files: each one is
    * refused.
    */
@@ -155,7 +158,7 @@ export type EmbedShell<App extends { embeddable?: string[] }> = {
     box: HTMLDivElement,
     address: string,
     embed: EmbedOf,
-    on: { loaded(on: boolean, tab?: FileTab): void; fail(why: string): void; refuse(why: string): void; none(): void },
+    on: { loaded(on: boolean, tab?: FileTab): void; fail(why: string): void; refuse(why: string): void; needsStart(why: string, tab: FileTab): void; none(): void },
   ): Promise<() => void> | (() => void);
   /** The files (`is`, by their address) that are small pictures: at most `most` at once, counted apart, so they never take a page's place. */
   pictures?: { is(address: string): boolean; /** Those behind the app's page, not over it: seen where the page is clear, so what the page has there is over them. */ under(address: string): boolean; most: number };
@@ -220,8 +223,35 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
     s.stop?.();
     s.box.remove();
   };
+  const openButton = (tab: FileTab, inCard: boolean) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "pill is-words";
+    if (inCard) {
+      Object.assign(button.style, {
+        flex: "none", alignSelf: "flex-start", maxWidth: "100%", height: "28px", marginTop: "4px", padding: "0 12px",
+        border: "1px solid currentColor", borderRadius: "99px", background: "Canvas", color: "CanvasText", font: "inherit",
+        whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", cursor: "pointer",
+      });
+    } else {
+      button.className += " absolute top-2 left-2 z-10 max-w-[calc(100%-1rem)] pointer-events-none opacity-0 focus:pointer-events-auto focus:opacity-100";
+      // Keep the button focused through the click in Safari.
+      button.onmousedown = (event) => event.preventDefault();
+    }
+    button.onclick = (event) => {
+      if (event.isTrusted) tab.open();
+    };
+    const label = document.createElement("span");
+    label.textContent = "Open this file";
+    button.append(label);
+    void tab.title().then((title) => {
+      const name = title && shell.cleanText(title, MAX_LABEL);
+      if (name) label.textContent = `Open ${name}`;
+    }, () => {});
+    return button;
+  };
   // A file that won't open: its box says so, and the showing app hears nothing of it.
-  const refused = (id: string, s: Shown, why: string) => {
+  const refused = (id: string, s: Shown, why: string, tab?: FileTab) => {
     if (shown.get(id) !== s) return;
     s.stop?.();
     s.stop = undefined;
@@ -235,7 +265,7 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
       display: "flex",
       flexDirection: "column",
       justifyContent: "center",
-      padding: "12px 16px",
+      padding: tab ? "2px 12px" : "12px 16px",
       border: "1px dashed color-mix(in srgb, currentColor 30%, transparent)",
       borderRadius: "8px",
       background: "Canvas",
@@ -247,7 +277,11 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
     const words = document.createElement("div");
     words.textContent = why;
     Object.assign(words.style, { opacity: "0.7", marginTop: "2px" });
-    card.append(title, words);
+    const text = document.createElement("div");
+    text.style.overflow = "hidden";
+    text.append(title, words);
+    card.append(text);
+    if (tab) card.append(openButton(tab, true));
     s.box.replaceChildren(card);
     s.box.style.visibility = "visible";
   };
@@ -261,7 +295,11 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
     if (shown.get(id) === s) end(id);
   };
 
-  const start = async (id: string, s: Shown) => {
+  const show = (id: string, s: Shown, canRetry = true) => {
+    shown.set(id, s);
+    void start(id, s, canRetry).catch((e: unknown) => failed(id, s, e instanceof Error ? e.message : String(e)));
+  };
+  const start = async (id: string, s: Shown, canRetry: boolean) => {
     const fail = (why: string) => failed(id, s, why);
     // A file's slot keeps its size (above).
     const onSize = (height: number) => void (shown.get(id) === s && s.address === undefined && post({ type: "alto:embed-size", id, height }));
@@ -269,6 +307,7 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
       if (shown.get(id) === s && s.address !== undefined && shell.pictures?.is(s.address)) post({ type: "alto:picture", address: s.address, state });
     };
     const shows = (on: boolean) => {
+      if (shown.get(id) !== s) return;
       s.box.style.visibility = on ? "visible" : "hidden";
       s.box.classList.toggle("loaded", on);
     };
@@ -276,27 +315,28 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
       shows(on);
       pictured(on ? "shown" : "waiting");
       if (!on || !tab || shown.get(id) !== s || s.box.querySelector("button, .app-embed-refused")) return;
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "pill is-words absolute top-2 left-2 z-10 max-w-[calc(100%-1rem)] pointer-events-none opacity-0 focus:pointer-events-auto focus:opacity-100";
-      // Keep the button focused through the click in Safari.
-      button.onmousedown = (event) => event.preventDefault();
-      button.onclick = tab.open;
-      const label = document.createElement("span");
-      label.textContent = "Open this file";
-      button.append(label);
-      s.box.append(button);
-      void tab.title().then((title) => {
-        const name = title && shell.cleanText(title, MAX_LABEL);
-        if (name) label.textContent = `Open ${name}`;
-      }, () => {});
+      s.box.append(openButton(tab, false));
     };
     const none = () => (shows(false), pictured("none"));
     if (s.address !== undefined) {
       if (!shell.openFile) return refused(id, s, "Files don't open inside apps here.");
-      // Read-only: nothing clicked in the slot changes the file, but for the shell's own app (above).
-      const stop = await shell.openFile(s.box, s.address, { by, selection: selected, onSize, role: "viewer" }, { loaded, fail, refuse: (why) => refused(id, s, why), none });
-      if (shown.get(id) !== s) return stop();
+      const needsStart = (why: string, tab: FileTab) => {
+        if (shown.get(id) !== s) return;
+        refused(id, s, why, tab);
+        // Try this slot once more when the app starts in its own tab.
+        if (!canRetry || !tab.whenStarted) return;
+        const wait = new AbortController();
+        s.stop = () => wait.abort();
+        void tab.whenStarted(wait.signal).then(() => {
+          if (wait.signal.aborted) return;
+          wait.abort();
+          shows(false);
+          s.box.replaceChildren();
+          show(id, { ...s, stop: undefined }, false);
+        }, () => wait.abort());
+      };
+      const stop = await shell.openFile(s.box, s.address, { by, selection: selected, onSize, role: "viewer" }, { loaded, fail, refuse: (why) => refused(id, s, why), needsStart, none });
+      if (shown.get(id) !== s || s.stop) return stop();
       s.stop = stop;
       return;
     }
@@ -342,9 +382,7 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
       Object.assign(box.style, { position: "absolute", left: "0", top: "0", pointerEvents: "auto", visibility: "hidden", colorScheme: "light dark" });
       place(box, rect, seen);
       (behind && address !== undefined && shell.pictures!.under(address) ? behind : layer).append(box);
-      const s: Shown = { box, app, path, ...(address !== undefined && { address }) };
-      shown.set(id, s);
-      void start(id, s).catch((e: unknown) => failed(id, s, e instanceof Error ? e.message : String(e)));
+      show(id, { box, app, path, ...(address !== undefined && { address }) });
     },
     /** The frame's document went (a reload, another page): its pages and its selection go with it. */
     reset() {
