@@ -24,6 +24,13 @@ export interface GuestAccount {
   restarted?: number;
   /** When it was last told there is nothing more for it: what reading it may cost is counted since the first time. */
   no?: number;
+  /** The ms of computing it paid for today, and what Cloudflare says it was (guestShort). */
+  cpu?: number;
+  real?: number;
+  /** The ms it had paid too little for, and paid then. */
+  short?: number;
+  /** It was full once, and that was noted. */
+  full?: boolean;
   /** Until when its time awake is paid for (epoch ms). */
   paid?: number;
   /** The build its code was last loaded under, the runtime's text in it (app-runner.ts #facetWith), and how many it had today: each is one more started Dynamic Worker (GUEST_COST.start). */
@@ -74,6 +81,20 @@ export function guestRequest(a: GuestAccount, start: number, extra: number) {
   const { hold, least, mine, over } = guestBudget(a);
   const want = Math.ceil(Math.max(GUEST_COST.batch, hold - a.left + extra + Math.min(20_000, 2 * (a.spent - a.asked)) + GUEST_COST.batch));
   return { want: start + Math.min(want, mine), least: over ? Infinity : start + least };
+}
+
+/** The ms `messages` of a draft's sockets are taken to compute, their KB aside (the facet adds those as they come). */
+export const guestMessagesMs = (a: GuestAccount, messages: number): number => messages * (GUEST_COST.messageMs + (Math.min(a.items, GUEST_COST.items) / 1000) * GUEST_COST.thingsMs);
+
+/** What isn't yet worth a word: a call or a start is paid as one, whatever it takes, and small times are told by the half second. */
+const GUEST_CPU_SLACK_MS = 2_000;
+/** What was paid and not yet heard of as a day ends is good for the next one, up to this. */
+const GUEST_CPU_CARRY_MS = 60_000;
+export const guestCarried = (a: GuestAccount): number => Math.min(GUEST_CPU_CARRY_MS, Math.max(0, (a.cpu ?? 0) - (a.real ?? 0)));
+/** The ms a draft paid too little for, by what Cloudflare said it computed. */
+export function guestShort(a: GuestAccount): number {
+  const short = (a.real ?? 0) - (a.cpu ?? 0);
+  return short > GUEST_CPU_SLACK_MS ? short : 0;
 }
 
 /** Total rows allowed since the facet started, and how many must remain to begin a command. */

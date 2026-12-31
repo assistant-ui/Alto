@@ -128,8 +128,20 @@ const BUSY_MESSAGES = 50;
 const BUSY_MS = 5_000;
 const GUEST_BURST_ROWS = 250;
 const GUEST_BURST_MESSAGES = 2_000;
-/** A draft that computed this long, in ms, says so, whether or not it wrote a row. */
+/** A draft that computed this long, in ms, says so, whether or not it wrote a row; and at once from the second on. */
 const GUEST_TELL_BUSY = 100;
+const GUEST_BURST_BUSY = 5_000;
+/** The ms each KB of a draft's messages is taken to compute (guest-id.ts GUEST_COST.kbMs). */
+const GUEST_KB_MS = __GUEST_KB_MS__;
+/** How long a WebSocket's message is: a string's letters, or bytes. An event the app made itself may have none. */
+const lengthOf = (data) => {
+  if (typeof data === "string") return data.length;
+  try {
+    return apply(BYTES_OF, data, []);
+  } catch {
+    return 0;
+  }
+};
 // The runner's own function, as text (runtime/overlap.ts).
 const overlap = __OVERLAP__;
 /** App code begins to run for an event of a socket the app accepted itself (#runs). */
@@ -515,8 +527,10 @@ function wrap(Base, name) {
      * the file's size, so it needn't call back into the facet that called it. Its answer isn't used: what holds for the
      * file comes by the supervisor's own calls alone (__altoFull, __altoMost).
      */
-    #wrote() {
+    #wrote(data) {
       const state = this.#state;
+      // What it is taken to compute by its length; what each message is, its supervisor adds (account.ts guestMessagesMs).
+      if (state.may !== undefined) state.busy = (state.busy ?? 0) + (lengthOf(data) / 1024) * GUEST_KB_MS;
       // A guest's messages cost their draft too (workers/cloud/files/guests/guest-id.ts GUEST_COST), and many rows at once are told at once.
       state.heard = (state.heard ?? 0) + 1;
       // Whether or not they write: cursors don't.
@@ -533,7 +547,7 @@ function wrap(Base, name) {
       const state = this.#state;
       const n = this.__altoWrites();
       const guest = state.most !== undefined;
-      const burst = guest && ((state.billed ?? 0) - (state.toldBilled ?? 0) >= GUEST_BURST_ROWS || (state.heard ?? 0) - (state.toldHeard ?? 0) >= GUEST_BURST_MESSAGES);
+      const burst = guest && ((state.billed ?? 0) - (state.toldBilled ?? 0) >= GUEST_BURST_ROWS || (state.heard ?? 0) - (state.toldHeard ?? 0) >= GUEST_BURST_MESSAGES || (state.busy ?? 0) - (state.toldBusy ?? 0) >= GUEST_BURST_BUSY);
       const ran = guest && (state.busy ?? 0) - (state.toldBusy ?? 0) >= GUEST_TELL_BUSY;
       if (n === state.writes && !burst && !ran) return;
       state.writes = n;
@@ -585,7 +599,7 @@ function wrap(Base, name) {
         if (inAccept(current) !== store) continue;
         const ws = own(accepted[i], 0);
         apply(WM_SET, heardAt, [ws, DATE_NOW()]);
-        apply(WS_LISTEN, ws, ["message", () => (apply(WM_SET, heardAt, [ws, DATE_NOW()]), this.#wrote())]);
+        apply(WS_LISTEN, ws, ["message", (event) => (apply(WM_SET, heardAt, [ws, DATE_NOW()]), this.#wrote(own(event, "data")))]);
         // After the event: a socket whose other side went without a word still says it is open while its close is told.
         const ended = () => apply(SET_TIMEOUT, globalThis, [() => this.#tellOpen(), 0]);
         apply(WS_LISTEN, ws, ["close", ended]);
@@ -612,7 +626,7 @@ function wrap(Base, name) {
       try {
         return await this.#heardFrom("webSocketMessage", ws, [ws, message]);
       } finally {
-        this.#wrote();
+        this.#wrote(message);
       }
     }
     // Either way one hibernatable socket less is open, which only this event says: the supervisor looks again.

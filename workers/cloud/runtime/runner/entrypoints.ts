@@ -2,9 +2,14 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { invocationLine, logText, readerGone, routeOf, scheduleLine, type TracedInvocation } from "./invocation-log";
 import { log } from "../../platform/log";
 import { type Env, LIMITS } from "../../platform/config";
+import { GUEST_FULL } from "../../runtime";
 import { DRAFT_ANSWER } from "../../../../packages/protocol/src/guest-calls";
 
 /** What Statewire logs as it can't note down a command that a draft's storage refused: for now (DRAFT_ANSWER.wait) or for good. */
+/** The computing of a draft a call to its runner is worth (GUEST_COST.told). */
+const SEEN_MS = 500;
+/** What the app or Statewire logs of a draft that is full (runtime.ts GUEST_FULL), again and again: one note of the draft's runner instead. */
+const DRAFT_IS_FULL = `storage-full: ${GUEST_FULL}`;
 const COMMAND_REFUSED = new RegExp(`^statewire: saving client watermarks failed .*\\b(${DRAFT_ANSWER.wait}|storage-full): This draft `, "s");
 
 /**
@@ -12,17 +17,22 @@ const COMMAND_REFUSED = new RegExp(`^statewire: saving client watermarks failed 
  * limit, threw or came near the CPU limit, and an `app-schedule` line for each schedule of 250 ms or more
  * (workers/cloud/runtime/runner/invocation-log.ts).
  */
-export class Tail extends WorkerEntrypoint<Env, { app: string }> {
+export class Tail extends WorkerEntrypoint<Env, { app: string; draft?: string }> {
   async tail(events: ({ logs?: { level: string; message: unknown }[]; exceptions?: { message: string }[] } & TracedInvocation)[]) {
-    const { app } = this.ctx.props;
+    const { app, draft } = this.ctx.props;
+    // A guest's draft: what Cloudflare says it computed, which no clock in it can (guest-id.ts GUEST_COST). One of unknown outcome says no time.
+    let ms = 0;
+    let full = false;
     for (const e of events) {
+      if (draft && (e.outcome as string) !== "unknown") ms += e.cpuTime ?? 0;
       const route = routeOf(e.event);
       for (const l of e.logs ?? []) {
         // An app's console.error is an `app-error` line, with its words and route, which error reports read. Its text is
         // one string: Workers Logs takes a line's `level` and `message` fields as its own, and an array message read as none.
         const message = logText(l.message);
         // A guest's command refused for now or for good (guest-id.ts), which Statewire says as it can't note it down: no fault.
-        if (l.level === "error" && COMMAND_REFUSED.test(message)) log("guest-command-refused", { app });
+        if (draft && l.level === "error" && message.includes(DRAFT_IS_FULL)) full = true;
+        else if (l.level === "error" && COMMAND_REFUSED.test(message)) log("guest-command-refused", { app });
         else if (l.level === "error") log("app-error", { app, message, ...(route && { route }) });
         else log("app-log", { app, level: l.level, message });
       }
@@ -35,6 +45,10 @@ export class Tail extends WorkerEntrypoint<Env, { app: string }> {
       const schedule = scheduleLine(e);
       if (schedule) log("app-schedule", { app, ...schedule });
     }
+    // A call costs as much as 65 ms of computing, and there may be a trace for each message: a small one is passed on now
+    // and then, for all like it.
+    if (ms > 0 && ms < SEEN_MS) ms = Math.random() * SEEN_MS < ms ? SEEN_MS : 0;
+    if (draft && (ms || full)) await this.ctx.exports.AppRunner.getByName(draft).platformGuestSeen(ms, full).catch(() => {});
   }
 }
 
