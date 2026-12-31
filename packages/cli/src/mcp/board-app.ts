@@ -117,9 +117,10 @@ const after: NonNullable<SpanOptions["after"]> = async (file, result, io) => {
 };
 
 /** A file of a signed message is checked against the hash its device signed: other bytes are never written. */
-async function checkFile(meta: Record<string, unknown> | undefined, sha256: string): Promise<string | undefined> {
-  const id = typeof meta?.id === "string" ? meta.id : undefined;
-  const hash = id && signedFileHash(id);
+async function checkFile(meta: Record<string, unknown> | undefined, sha256: string, asked: unknown): Promise<string | undefined> {
+  const id = meta?.id;
+  if (typeof id !== "string" || id !== asked) return "refused (other_file): the inbox's answer doesn't name the file that was asked for. Nothing was written.";
+  const hash = signedFileHash(id);
   if (!hash || sha256 === hash) return undefined;
   return `refused (file_changed): ${id}'s bytes are not the ones its message was signed with: the file changed on the board since. Nothing was written. Ask your owner for it again.`;
 }

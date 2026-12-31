@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { mkdirSync, mkdtempSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { plainName, savedName, sentAs } from "./file-name.ts";
 import { BOOLEANS, Usage, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
 import { textFromStdin } from "./stdin-text.ts";
@@ -1651,7 +1651,8 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const out = flag(args, "out");
       // --temp: nothing of the name its sender gave but a known ending, in a folder nothing else is in.
       let path = has(args, "temp") ? join(mkdtempSync(join(tmpdir(), "board-file-")), name) : resolve(out ?? name);
-      if (out && statSync(path, { throwIfNoEntry: false })?.isDirectory()) path = join(path, name);
+      if (out && (/[\\/]$/.test(out) || statSync(path, { throwIfNoEntry: false })?.isDirectory())) path = join(path, name);
+      mkdirSync(dirname(path), { recursive: true });
       try {
         writeFileSync(path, file.bytes, { flag: has(args, "force") ? "w" : "wx" });
       } catch (error) {

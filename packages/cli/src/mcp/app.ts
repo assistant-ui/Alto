@@ -135,9 +135,10 @@ export type SpanOptions = {
   /** How a file's requests go out, in place of the sign-in here and `headers` (connect's `send`). */
   send?: (file: McpFile) => typeof fetch;
   /**
-   * A result's file, written but not yet in its place: refused (a message why) when its bytes' SHA-256
-   * (base64url, as a device signs it) isn't the one expected. */
-  checkFile?: (meta: Record<string, unknown> | undefined, sha256: string) => Promise<string | undefined>;
+   * A result's file, written but not yet in its place, and the id that was asked for: refused (a message why) when it is
+   * another file or its bytes' SHA-256 (base64url, as a device signs it) isn't the one expected.
+   */
+  checkFile?: (meta: Record<string, unknown> | undefined, sha256: string, asked: unknown) => Promise<string | undefined>;
   /** What to do about a refusal of this code, for one that doesn't say (`next`). */
   hint?: (code: string) => string | undefined;
   /** Files are uploaded to the one file before the call so it takes their ids in `uploaded`. */
@@ -406,7 +407,7 @@ async function writeFiles(result: Result, from: McpFile, args: Record<string, un
         });
         await pipeline(Readable.fromWeb(res.body.pipeThrough(counted) as never), createWriteStream(partial));
       }
-      const refused = await o.checkFile?.(meta, hash.digest("base64url"));
+      const refused = await o.checkFile?.(meta, hash.digest("base64url"), args.id);
       if (refused) return { content: [{ type: "text", text: refused }], isError: true, _meta: { "toolport/error": "execution_failed" } };
       renameSync(partial, path);
     } finally {
@@ -608,7 +609,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
             // Where a file goes is the caller's word: `out` and `force` count only as typed flags, whatever the server's
             // schema makes of the other arguments.
             const typed = (flag: string) => argv.some((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
-            const save = { ...(typed("out") && { out: given.out }), ...(typed("force") && { force: given.force }) };
+            const save = { ...(typed("out") && { out: given.out }), ...(typed("force") && { force: given.force }), id: given.id };
             const to = await route(t, args);
             const across = "across" in to ? to.across : undefined;
             const places = "one" in to ? [to.one] : across === "first" && span.root && rootTools.has(t.name) ? [{ ...span.root, name: "INBOX" }, ...parts] : parts;
