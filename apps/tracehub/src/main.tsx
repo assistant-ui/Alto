@@ -332,7 +332,7 @@ function Host({ worker }: { worker: LiveWorker }) {
       </header>
       {/* A failed refresh over a host already read keeps showing it. */}
       {problem && !host ? (
-        <p className="mx-auto max-w-3xl px-gutter py-6 text-destructive">{problem}</p>
+        <ErrorLine className="mx-auto max-w-3xl px-gutter py-6">{problem}</ErrorLine>
       ) : !host ? null : owner && repo && trace ? (
         <main className="min-h-0 flex-1 overflow-auto">
           <Trace worker={worker} host={host} owner={owner} repo={repo} trace={trace} />
