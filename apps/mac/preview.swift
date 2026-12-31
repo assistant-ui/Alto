@@ -68,7 +68,9 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
   }
 
   private func openOutside(_ url: URL) {
-    if ["http", "https"].contains(url.scheme) { NSWorkspace.shared.open(url) }
+    if ["http", "https"].contains(url.scheme) || Origin.opensInAnotherApp(url) {
+      NSWorkspace.shared.open(url)
+    }
   }
 
   func webView(_ web: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {

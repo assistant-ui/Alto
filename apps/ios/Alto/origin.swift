@@ -49,6 +49,10 @@ enum Origin {
     return opens(url) ? .load : .refuse
   }
 
+  static func opensInAnotherApp(_ url: URL) -> Bool {
+    ["mailto", "tel", "sms", "facetime", "maps"].contains(url.scheme)
+  }
+
   /// `allow`: as asked, in an app's frame. `load`: as asked, in place of Alto's page. `link`: only where `link` says.
   /// `outside`: Alto's page goes to another site.
   enum Way { case allow, load, link, outside, download }

@@ -188,7 +188,7 @@ final class ShellViewController: UIViewController {
   private func openOutside(_ url: URL) {
     if url.scheme == "https" || url.scheme == "http" {
       topmost.present(SFSafariViewController(url: url), animated: true)
-    } else if ["mailto", "tel", "sms", "facetime", "maps"].contains(url.scheme) {
+    } else if Origin.opensInAnotherApp(url) {
       UIApplication.shared.open(url)
     }
   }
