@@ -160,7 +160,7 @@ export function cleanPath(path: string): string | undefined {
 }
 
 /** Whether a symbolic link can hold `data`, the path it goes to. A file's text, edited or uploaded over a link, is a file: as a link it opens nowhere, and can fail the clone. */
-const isTarget = (data: Uint8Array) => data.length > 0 && data.length < 1024 && !data.includes(0x0a) && !data.includes(0);
+export const isTarget = (data: Uint8Array) => data.length > 0 && data.length < 1024 && !data.includes(0x0a) && !data.includes(0);
 
 export class Repo<F extends GitFs = GitFs> {
   /**
