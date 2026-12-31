@@ -912,7 +912,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
     <>
       {renaming && (
         <LazyPart name="rename" title="The dialog" onFail={() => setRenaming(undefined)}>
-          <RenameDialog name={renaming.title} onClose={() => setRenaming(undefined)} onRename={(name) => void changeFile(renaming, "rename", { name }).catch(failed)} />
+          <RenameDialog name={renaming.title} onClose={() => setRenaming(undefined)} onRename={(name) => changeFile(renaming, "rename", { name })} />
         </LazyPart>
       )}
       {trashing && (
