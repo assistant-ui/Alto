@@ -36,7 +36,7 @@ import { triageClient, personalTriage } from "./triage.ts";
 import type { Message } from "./protocol.ts";
 import { stream, type Lanes } from "./stream.ts";
 import { printable } from "./remote.ts";
-import { clip, INBOX, type Brief } from "./text.ts";
+import { clip, INBOX, isTriage, type Brief } from "./text.ts";
 import { WorkspaceClient } from "./workspace.ts";
 import { checking, notePosted, verifyAnswer } from "./trust.ts";
 import { DELIVERY_WAIT_MS, noteStatus, transcriptHasChannel } from "./channel-check.ts";
@@ -130,7 +130,7 @@ export async function reply(args: Record<string, unknown>, identity: Identity): 
     const r = await new WorkspaceClient(entry, identity).sessionCommand("session.say", { text, session });
     return `Said in the session ${session}${r.message ? ` (${r.message.id})` : ""}.`;
   }
-  if (task === INBOX) throw new Error("Triage is no task's: place the message on a task first (the event's next says how), then reply on that task.");
+  if (isTriage(task!)) throw new Error("Triage is no task's: place the message on a task first (the event's next says how), then reply on that task.");
   const board = boardFor({ key: task! }, identity);
   const replyTo = typeof args.reply_to === "string" && args.reply_to.trim() ? args.reply_to.trim() : undefined;
   const { value } = await board.client.command<Message>("message.post", { task, text, ...(replyTo && { replyTo }) });
