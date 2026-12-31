@@ -492,7 +492,8 @@ export interface Signer {
   sign(data: Uint8Array): Promise<Uint8Array>;
 }
 export declare function webCryptoSigner(privateKey: CryptoKey, publicRaw: Uint8Array): Signer;
-export declare function signBundle(bytes: Uint8Array, did: string, signers: Signer[]): Promise<Uint8Array>;
+/** `line`: what a signature signs before the build hash. */
+export declare function signBundle(bytes: Uint8Array, did: string, signers: Signer[], line?: "appos-bundle-integrity\n" | "alto-bundle-integrity\n"): Promise<Uint8Array>;
 export declare function innerBundle(bytes: Uint8Array): Uint8Array;
 /** A signed bundle's hash, hex, as verifyDeploy's record names it: its build hash (an unsigned one's: its SHA-512). */
 export declare function bytesHash(bytes: Uint8Array): Promise<string>;
