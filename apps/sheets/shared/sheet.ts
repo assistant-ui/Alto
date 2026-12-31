@@ -346,10 +346,6 @@ function grouped(n: number, digits: number, shift = 0): string {
 export function formatNumber(n: number, format: Format): string {
   if (format === "percent") {
     if (!Number.isFinite(n)) return `${n}%`;
-    if (Math.abs(n) > Number.MAX_VALUE / 100) {
-      const [mantissa, exponent] = general(n).split("e");
-      return `${mantissa}e+${Number(exponent) + 2}%`;
-    }
     return `${grouped(n, 2, 2)}%`;
   }
   if (format === "currency") {

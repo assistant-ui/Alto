@@ -128,7 +128,7 @@ CREATE TABLE row_moves (n INTEGER PRIMARY KEY, move TEXT NOT NULL);
 
 - `cell` is an address such as `B3`. A cell with no input or formatting has no row. Formulas recalculate from their inputs.
 - `input` preserves what was typed. A leading `=` followed by an expression marks a formula. Other inputs are numbers (`12`, `-1.5`, `1,234.5`, `1e3`, `12%`, `$5`), booleans or text. A leading apostrophe keeps `'007` as the text `007`.
-- `bold` is 1 or 0. `format` is `number`, `percent`, `currency` or NULL. Two-decimal formats round ties away from zero, like `ROUND`. Currency displays `2.675` as `$2.68` and formulas still use `2.675`. Very large percentages use scientific notation.
+- `bold` is 1 or 0. `format` is `number`, `percent`, `currency` or NULL. Two-decimal formats round ties away from zero, like `ROUND`. Currency displays `2.675` as `$2.68` and formulas still use `2.675`.
 - `columns` holds widths in pixels from 32 to 800. A column starts at 100.
 - `moves` holds the count of row moves. `row_moves` holds the last 256 of them by their number, each as JSON: `{"at":4,"count":2}` for two rows inserted before row 5, a negative `count` for rows deleted, `{"at":1,"to":8}` for rows 2 to 9 sorted, and `back` with the number of the move it undoes. Rows are counted from 0 here.
 - A cell input holds up to 5000 characters and a sheet up to 1,000,000 input characters. A write with an invalid address or an input over either limit is refused in full.
