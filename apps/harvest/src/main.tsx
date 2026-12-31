@@ -186,6 +186,8 @@ function Harvest({ startProblem }: { startProblem?: string }) {
 
   /** A button asks why first, with what was typed for it before. Pressing the state it is in puts it back in New. */
   function choose(item: Item, state: State) {
+    // What was refused was the choice before.
+    failedAs(`triage ${item.id}`);
     const to: State = item.state === state ? "new" : state;
     setForm((f) => ({ ...f, asking: f.asking?.id === item.id && f.asking.to === to ? undefined : { id: item.id, to } }));
   }
@@ -212,7 +214,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
         isOpen={isOpen}
         read={isOpen ? whole.get(item.id) : undefined}
         canEdit={canEdit}
-        error={[failed.get(`read ${item.id}`), failed.get(`triage ${item.id}`)].filter(Boolean).join(" ") || undefined}
+        error={[...new Set([failed.get(`read ${item.id}`), failed.get(`triage ${item.id}`)])].filter(Boolean).join(" ") || undefined}
         asking={itemAsking}
         sending={sending.current.has(item.id)}
         onToggle={toggle}
