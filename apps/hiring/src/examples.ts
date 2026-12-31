@@ -28,18 +28,16 @@ const EXAMPLES: { name: string; role: string; email: string; text: string; note?
   { name: "Samir Delacroix", role: "Backend engineer", email: "samir@example.com", text: "Short version: I like queues, dead letter queues most of all." },
 ];
 
-/** Whether the file has nothing but examples yet, and not all of them with their notes. */
-export const examplesLeft = (activities: Envelope[]): boolean =>
-  activities.every((a) => EXAMPLES.some(({ name }) => name === a.title)) &&
-  EXAMPLES.some(({ name, note }) => {
-    const one = activities.find((a) => a.title === name);
-    return !one || (note !== undefined && one.waits?.what === SCREEN);
-  });
+/** What is left of them to put in, in a file that has nothing but examples: each one, and its note where it still waits for one. */
+const left = (activities: Envelope[]) =>
+  EXAMPLES.map((example) => ({ ...example, one: activities.find((a) => a.title === example.name) })).filter(({ note, one }) => !one || (note !== undefined && one.waits?.what === SCREEN));
 
-/** What a try before this one put in stays as it is: each request counts once. */
-export async function addExamples(act: (...args: Parameters<Commands["act"]>) => Promise<{ activity: string }>) {
-  for (const { note, ...application } of EXAMPLES) {
-    const { activity } = await act("add", null, application, { request: `example ${application.email}` });
-    if (note) await act("screen", activity, { note }, { request: `example note ${application.email}` });
+export const examplesLeft = (activities: Envelope[]): boolean => activities.every((a) => EXAMPLES.some(({ name }) => name === a.title)) && left(activities).length > 0;
+
+/** `activities`: what the file has. What a try before this one put in stays as it is: each request counts once. */
+export async function addExamples(activities: Envelope[], act: (...args: Parameters<Commands["act"]>) => Promise<{ activity: string }>) {
+  for (const { note, one, ...application } of left(activities)) {
+    const id = one?.id ?? (await act("add", null, application, { request: `example ${application.email}` })).activity;
+    if (note) await act("screen", id, { note }, { request: `example note ${application.email}` });
   }
 }

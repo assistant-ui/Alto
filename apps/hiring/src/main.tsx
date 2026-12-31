@@ -67,7 +67,7 @@ function Hiring({ worker }: { worker: LiveWorker }) {
       disabled={filling}
       onClick={() => {
         setFilling(true);
-        void run(() => addExamples(commands.act)).then(() => setFilling(false));
+        void run(() => addExamples(state.activities, commands.act)).then(() => setFilling(false));
       }}
     >
       Try with examples
