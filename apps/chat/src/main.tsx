@@ -387,12 +387,15 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     // One write at a time, the newest last; a failed one is made up for by the next, and the last one says so.
     let writing: Promise<unknown> = Promise.resolve();
     const write = (extra: Partial<Answer>) => (writing = writing.catch(() => {}).then(() => save(chat, message(extra), how)));
+    let saving = 0;
     // Written again somewhere else, that one stays: this one needn't go on.
-    const step = () => void write({ going: DEVICE }).catch((e: unknown) => refusedAs(e) === "changed" && stop.abort());
+    const step = () => (saving++, void write({ going: DEVICE }).catch((e: unknown) => (refusedAs(e) === "changed" ? stop.abort() : refusedAs(e) === "gone" && clearInterval(beat))).finally(() => saving--));
     show();
     // So another page here knows that this one answers.
     const done = hold(chat);
     step();
+    // One step can take longer than QUIET_MS: another device hears that this one is still at it. Never behind another save, as the last one waits for all.
+    const beat = setInterval(() => saving || stop.signal.aborted || step(), QUIET_MS / 2);
     const work = {
       made: about ?? now.current.state.chats.find((c) => c.id === chat)?.made,
       make(made: { id: string; name: string }) {
@@ -419,6 +422,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       });
     } catch (e) {
       ended = stop.signal.aborted ? { code: "stopped", message: "Stopped." } : { code: e instanceof CloudError ? e.code : "error", message: errorText(e) };
+    } finally {
+      clearInterval(beat);
     }
     const last = message(ended ? { stop: ended } : {});
     put(chat, last);
