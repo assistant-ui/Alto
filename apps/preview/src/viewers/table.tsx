@@ -5,13 +5,13 @@ import "./table.css";
 import { ArrowDown01Icon, ArrowUp01Icon } from "@hugeicons/core-free-icons";
 import { Icon, IconButton } from "alto-ui/kit";
 import { CopyButton } from "alto-ui/kit/copy-button";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { extensionOf } from "alto-ui/file-kinds";
 import { encodingOf, wordsOf } from "alto-ui/file-text";
 import { decimalSignOf } from "../../../shared/decimal-sign";
 import { separatorOf } from "../../../shared/separator";
-import { NotUtf8, Tools, useWhole, type ViewerProps } from "../viewer";
+import { NotUtf8, Tools, useKeys, useWhole, type ViewerProps } from "../viewer";
 
 const ROW = 32;
 const MOST = 100 * 1024 * 1024;
@@ -151,24 +151,35 @@ export default function Table(props: ViewerProps) {
   const to = Math.min(body.length, Math.ceil((view.top + view.height) / ROW) + 10);
   const grid = { gridTemplateColumns: columns.map((c) => `${c.width}px`).join(" ") };
   const value = picked && (picked.row[picked.column] ?? "");
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !body.length) return;
-    if (e.key === "Escape" && picked) return e.preventDefault(), setPicked(undefined);
+  /** Puts the chosen cell away. What was pressed for it may go with it, so the table takes the focus. */
+  const close = () => {
+    setPicked(undefined);
+    scroller.current!.focus({ preventScroll: true });
+  };
+  useKeys((e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !body.length) return;
+    if (e.key === "Escape" && picked) return close(), true;
     const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
     // With no cell chosen the arrows scroll.
-    if (picked ? !step : e.key !== "Enter") return;
-    e.preventDefault();
+    if (picked ? !step : e.key !== "Enter" || e.target !== scroller.current) return;
     const [down, right] = step ?? [0, 0];
-    const at = picked ? body.indexOf(picked.row, from) : -1;
-    // From the first row in sight, where none is chosen or the table was scrolled away from it.
-    const row = at < 0 || at >= to ? Math.ceil(view.top / ROW) : at + down!;
+    // Asked of the table itself: a key held down comes before the last one's scroll is in `view`.
+    const { scrollTop: top, clientHeight: height } = scroller.current!;
+    const at = picked ? body.indexOf(picked.row, Math.max(0, Math.floor(top / ROW))) : -1;
+    // From the first row in sight, where none is chosen or the table was scrolled away from it. The names cover a row's height.
+    const row = at < 0 || (at + 1) * ROW >= top + height ? Math.ceil(top / ROW) : at + down!;
     const last = (n: number, count: number) => Math.min(count - 1, Math.max(0, n));
-    flushSync(() => setPicked({ row: body[last(row, body.length)]!, column: last((picked?.column ?? 0) + right!, columns.length) }));
+    flushSync(() => {
+      setView({ top, height });
+      setPicked({ row: body[last(row, body.length)]!, column: last((picked?.column ?? 0) + right!, columns.length) });
+    });
     scroller.current!.querySelector("[data-picked]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  };
+    scroller.current!.focus({ preventScroll: true });
+    return true;
+  });
   return (
     <div className="table">
-      <div ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length} aria-keyshortcuts="Enter" onKeyDown={onKeyDown}>
+      <div ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length} aria-keyshortcuts="Enter">
         <div className="table-head" role="row" style={grid}>
           {columns.map((c, i) => {
             const on = sort?.column === i ? sort : undefined;
@@ -195,10 +206,11 @@ export default function Table(props: ViewerProps) {
         </div>
       </div>
       {value ? (
-        <div className="cell card">
+        // The tip of the button in focus keeps the first Escape from useKeys.
+        <div className="cell card" onKeyDown={(e) => e.key === "Escape" && close()}>
           <p>{value}</p>
           <CopyButton text={value} />
-          <IconButton icon="close" label="Close" onClick={() => setPicked(undefined)} />
+          <IconButton icon="close" label="Close" onClick={close} />
         </div>
       ) : (
         rows && (
