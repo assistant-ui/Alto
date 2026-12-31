@@ -54,6 +54,19 @@
 .slide .prose :is(li + li, li > ul, li > ol) {
   margin-top: 0.25em;
 }
+.slide .prose input[type="checkbox"] {
+  width: 0.8em;
+  height: 0.8em;
+  margin: 0 0.4em 0 0;
+  vertical-align: -0.05em;
+}
+/* A to-do's box stands where a bullet does. */
+.slide .prose li:has(> input[type="checkbox"]) {
+  margin-left: 0;
+}
+.slide .prose li > input[type="checkbox"] {
+  margin-left: -1.2em;
+}
 .slide .prose pre {
   font-size: 0.68em;
   line-height: 1.5;
