@@ -357,6 +357,9 @@ export function readDesign(input: unknown): Design {
   return doc;
 }
 
+/** Where a layer has its fill: imported ones may have a backgroundColor, and the later of two is drawn. */
+export const fillOf = (n: Layer) => Object.keys(n.style).findLast((key) => key === "background" || key === "backgroundColor") ?? "background";
+
 export function apply(doc: Design, changes: Op[]): Design {
   checkSize(changes);
   const next: Design = { ...JSON.parse(JSON.stringify({ ...doc, assets: {} })), assets: { ...doc.assets } };

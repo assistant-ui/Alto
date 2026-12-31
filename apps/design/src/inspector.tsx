@@ -8,7 +8,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { resolve } from "../shared/output";
 import type { LibrarySection } from "./layers";
 import { parts, type Shape } from "../shared/vector";
-import { canLink, filters, make, maxDimension, container, locate, resolveValue, type Design, type Layer, type Op } from "../shared/model";
+import { canLink, fillOf, filters, make, maxDimension, container, locate, resolveValue, type Design, type Layer, type Op } from "../shared/model";
 
 type Save = (ops: Op[]) => Promise<boolean>;
 type Props = {
@@ -141,8 +141,6 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
       children: children.filter((run) => run.text) };
     await editTo([{ type: "remove", id }, { type: "insert", parent: parent.id, index, node: box }], [children[1]!.id]);
   }
-  /** Where a layer has its fill: imported ones may have a backgroundColor, and the later of two is drawn. */
-  const fillOf = (n: Layer) => Object.keys(n.style).findLast((key) => key === "background" || key === "backgroundColor") ?? "background";
   const at = (n: Layer, key: string) => (key === "fill" ? fillOf(n) : key);
   const multi = (key: string) => selected.some((n) => n.style[at(n, key)] !== style[at(node, key)]);
   const effective = resolve(doc, node).style;
