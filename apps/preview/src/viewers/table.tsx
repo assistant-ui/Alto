@@ -59,7 +59,8 @@ export function parse(text: string, by: string): string[][] {
   return rows;
 }
 
-const numberOf = (cell: string) => (/^\s*[-+]?[$€£]?[\d,]*\.?\d+(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£,%\s]/g, "")) : undefined);
+/** A price too, with its sign before it (₩1,200) or 円, 元 or 원 after. */
+const numberOf = (cell: string) => (/^\s*[-+]?[$€£₩￦¥￥]?[\d,]*\.?\d+(e[-+]?\d+)?\s*[%円元원]?\s*$/i.test(cell) ? Number(cell.replace(/[$€£₩￦¥￥,%円元원\s]/g, "")) : undefined);
 /** The same where the comma is the decimal point, as in 1.234,56. */
 const commaNumberOf = (cell: string) => (/^\s*[-+]?[$€£]?(\d*|[1-9]\d{0,2}(\.\d{3})+)(,\d+)?(?<=\d)(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£.%\s]/g, "").replace(",", ".")) : undefined);
 /** In a column with both signs, 4,50 and 1.500 are words: neither sign is the one. */
