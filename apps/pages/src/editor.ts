@@ -759,6 +759,8 @@ export class Editor {
   #words?: (prev: Block[], next: Block[]) => Edit["words"];
   #undo: Step[] = [];
   #redo: Step[] = [];
+  /** The assistant's changes the person took back, or made again, since it read the page (told), by their flags. */
+  #undone = new Set<Step["flag"]>();
   /** The rows as #check read them, for the draw that follows. */
   #ready: { blocks: Block[]; ids: Map<NodeKey, string> } | undefined;
   /** The place of a block that somebody took from under the caret, or of the ones picked (alto-ui/gap), while the caret is still where that left it (`sel`). */
@@ -1354,6 +1356,17 @@ export class Editor {
     const alone = [...gaps].filter((id) => !(id && put.has(id)) && !put.has(this.held[id === null ? 0 : at.get(id)! + 1]?.id ?? ""));
     return { earlier: lastAnswer(steps, (step) => step.flag!.turn).earlier, runs, gaps: this.held.length ? alone : [], title: steps.some((step) => step.page && ("title" in step.page.after || "icon" in step.page.after)) };
   }
+  /** The person took back something the assistant changed, or made it again, and it hasn't read the page since. */
+  get undone() {
+    return this.#undone.size > 0;
+  }
+  /** It reads the page now. Answers whether there was something. */
+  told(): boolean {
+    const { undone } = this;
+    this.#undone.clear();
+    if (undone) this.#opts.onSelect();
+    return undone;
+  }
   /** The person has seen to what the assistant changed: it stays, theirs to undo as before. */
   accept() {
     for (const step of [...this.#undo, ...this.#redo]) step.flag = undefined;
@@ -1400,6 +1413,7 @@ export class Editor {
       step = { ...step, [side]: { ...step[side], blocks: step[side].blocks.map((b) => some.find((one) => one.id === b.id) ?? b) } };
       this.#opts.onProblem(new Error("What was changed again since stays as it is."));
     }
+    if (step.flag && !this.#undone.delete(step.flag)) this.#undone.add(step.flag);
     const { to, change, next } = this.#turned(step, again);
     if (Object.keys(change).length || step.page) (again ? this.#undo : this.#redo).push(step);
     const words = step.words;

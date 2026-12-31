@@ -234,9 +234,10 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   An edit that plainly shows a picture or anything else from another site is
   refused. Nothing on a page reaches one by itself before a person presses Run.
   After that, code it wrote can do what any code there can, other sites too. What is
-  selected comes with its reading of the page: Pages doesn't tell Alto of it
-  otherwise (`alto.setSelection`), as the pages it shows of other apps would hear
-  that too.
+  selected comes with its reading of the page. Beside its tools Pages says only
+  that something is selected, or that the person took back a change of its, and
+  only Alto's assistant hears that. `alto.setSelection` would tell the pages it
+  shows of other apps too.
 - **Find.** The bar's search button opens out to a field (`src/find.tsx`) that goes
   through the words as they are drawn, and marks them where they stand.
   Find ignores case and keeps accents distinct. It finds `Café` whether

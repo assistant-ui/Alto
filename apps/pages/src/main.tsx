@@ -1907,7 +1907,15 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   // The page's assistant works on the page as it is now, with what this person has selected in it.
   assistant.desk = { page: state, editor, canEdit, at: chosen?.ids ?? [], caret: !!chosen?.collapsed && !chosen.whole, members };
   // Alto's works on the same.
-  useEffect(() => (ready ? offerPage(() => assistant.desk, canEdit) : undefined), [ready, canEdit, assistant]);
+  const offer = useRef<ReturnType<typeof offerPage>>(undefined);
+  useEffect(() => {
+    if (!ready) return;
+    const one = (offer.current = offerPage(() => assistant.desk, canEdit));
+    return () => ((offer.current = undefined), one.stop());
+  }, [ready, canEdit, assistant]);
+  const selected = !!chosen && !chosen.collapsed;
+  const undone = !!editor?.undone;
+  useEffect(() => offer.current?.tell({ selected, undone }), [ready, canEdit, assistant, selected, undone]);
   /**
    * A file of Markdown or plain text from the person's computer, as a page's writing: this page's while it is empty, or
    * a new page's (`fresh`, as the menu's New page asks). Its first heading, or its name, is the title of a page with none.

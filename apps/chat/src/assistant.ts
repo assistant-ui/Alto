@@ -70,6 +70,9 @@ export interface InFile {
   /** Its name and its app's, as others gave them. */
   names: string;
   tools: AssistantTool[];
+  /** As they sent the message: whether something was selected there, and whether they had taken back what the assistant did. */
+  selected?: boolean;
+  undone?: boolean;
   call(tool: string, input: unknown, how: { signal: AbortSignal }): Promise<unknown>;
 }
 /** Before the name of each of its tools, so that none passes for one of Chat's own. */
@@ -79,7 +82,9 @@ export const inFileName = (step: string): string | undefined => (step.startsWith
 /** Whether a tool of a file answered in a conversation: what it says may be from there. Alto is told, for where it has no record of the conversation any more. */
 export const workedInFiles = (messages: readonly Message[]): boolean => messages.some((m) => m.from === "assistant" && m.parts.some((p) => p.type === "step" && p.error === undefined && inFileName(p.name) !== undefined));
 
-const aboutFile = ({ names }: InFile) => `In Alto the person has this open beside you, by the names others gave it: ${names}. The tools whose names start with ${IN_FILE} work in it, as the person: use them when they ask about it or want something in it written, added or changed, and read before you change. What you read for an earlier message is as it was then: read again where they may have changed it since. "This", "here" and "my" something is most likely in there.
+const aboutFile = ({ names, selected, undone }: InFile) => `In Alto the person has this open beside you, by the names others gave it: ${names}. The tools whose names start with ${IN_FILE} work in it, as the person: use them when they ask about it or want something in it written, added or changed, and read before you change. What you read for an earlier message is as it was then: read again where they may have changed it since. "This", "here" and "my" something is most likely in there.${
+  selected ? `\n- They have something selected in it now. If what they say may be about that ("this", "it", "here", or words with nothing named), read the file now, also if you read it before: its answer says what is selected. Don't ask them what they mean first.` : ""
+}${undone ? "\n- They took back something you changed there since you last read it, or made it again. Read it again before you say what is in it or change it." : ""}
 - With this open, what they ask you to make, draw or write goes in it, with its tools, though they don't say where: this comes before what is said above of answering in words and of making an app. "Make a sign-in screen", "write a packing list", "make an icon" are such requests. Don't ask where it should go, don't give it only here, and don't make an app of it. Then say in a sentence what you did, and don't repeat it.
 - Make or change an app only when they say app, or mean the one this conversation is about. If what they ask for can't be put in this file with its tools, say so, and give it here in words if that helps.
 - A question, or a wish for ideas or advice, is answered here and changes nothing. Change only what they ask for.

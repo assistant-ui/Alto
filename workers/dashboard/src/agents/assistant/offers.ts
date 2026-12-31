@@ -68,6 +68,9 @@ export interface AppOffer {
   file?: LiveFile;
   tools: AssistantTool[];
   starters: string[];
+  /** Whether something is selected there, and whether the person took back what the assistant did: only that it is so. */
+  selected?: true;
+  undone?: true;
   /** `turn`: the answer it is for. `may`: asked where the app says that this call would take away what people wrote; it answers why not. */
   call(tool: string, input: unknown, turn: string, signal: AbortSignal, may: (loss: ShownLoss) => Promise<string | undefined>): Promise<unknown>;
 }
@@ -75,7 +78,7 @@ export interface AppOffer {
 const deep = (v: unknown, left: number): boolean => typeof v === "object" && v !== null && (left === 0 || Object.values(v).some((x) => deep(x, left - 1)));
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /** What an app offers, with nothing in it but what the assistant is told; throws, in words for the app's log. */
-function readOffer(v: unknown): Pick<AppOffer, "tools" | "starters"> {
+function readOffer(v: unknown): Pick<AppOffer, "tools" | "starters" | "selected" | "undone"> {
   if (!isObject(v) || !Array.isArray(v.tools) || !Array.isArray(v.starters)) throw new Error("offer takes { tools, starters }.");
   if (v.tools.length > TOOLS_MAX) throw new Error(`An app offers at most ${TOOLS_MAX} tools.`);
   const tools = v.tools.map((t: unknown) => {
@@ -92,7 +95,7 @@ function readOffer(v: unknown): Pick<AppOffer, "tools" | "starters"> {
   });
   if (new Set(tools.map((t) => t.name)).size < tools.length) throw new Error("Two tools have the same name.");
   if (v.starters.length > STARTERS_MAX || v.starters.some((s) => typeof s !== "string" || !s.trim() || s.length > STARTER_MAX)) throw new Error(`starters are at most ${STARTERS_MAX} lines of up to ${STARTER_MAX} characters.`);
-  const offer = { tools, starters: v.starters.map((s: string) => plainName(s, STARTER_MAX)) };
+  const offer = { tools, starters: v.starters.map((s: string) => plainName(s, STARTER_MAX)), ...(v.selected === true && { selected: true as const }), ...(v.undone === true && { undone: true as const }) };
   if (JSON.stringify(offer).length > OFFER_MAX) throw new Error(`An offer is at most ${OFFER_MAX.toLocaleString("en-US")} characters.`);
   return offer;
 }
@@ -298,7 +301,7 @@ export function frameUses(front: Front | undefined, app: InstalledApp, post: (m:
     if (!watching) return;
     // The names are of the same tab as the tools, in one message (assistant.ts useGlance).
     const names = front?.get().context;
-    const told = offer && { id: offer.id, key: offer.key, app: names?.app.name ?? plainName(offer.app.name, 200), ...(names?.file && { file: names.file.name }), tools: offer.tools, starters: offer.starters };
+    const told = offer && { id: offer.id, key: offer.key, app: names?.app.name ?? plainName(offer.app.name, 200), ...(names?.file && { file: names.file.name }), tools: offer.tools, starters: offer.starters, selected: offer.selected, undone: offer.undone };
     const text = JSON.stringify(told);
     if (text === sent) return;
     sent = text;

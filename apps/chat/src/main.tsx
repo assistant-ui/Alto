@@ -221,7 +221,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     const { offer, held } = now.current;
     const id = newId();
     // The names come with the tools, of one tab: what else is known of the front may be a moment ahead or behind.
-    return { id, ...(offer?.tools.length && { file: { key: offer.key, names: JSON.stringify({ app: offer.app, ...(offer.file !== undefined && { file: offer.file }) }), tools: offer.tools, call: offer.begin(chat, { worked: workedInFiles(held[chat]?.messages ?? []), message: id }).call } }) };
+    return { id, ...(offer?.tools.length && { file: { key: offer.key, names: JSON.stringify({ app: offer.app, ...(offer.file !== undefined && { file: offer.file }) }), tools: offer.tools, selected: offer.selected, undone: offer.undone, call: offer.begin(chat, { worked: workedInFiles(held[chat]?.messages ?? []), message: id }).call } }) };
   };
   /**
    * The links Alto was told of on this page, so that it isn't asked for each answer: "<message> <from> <to>". By the message, as one
