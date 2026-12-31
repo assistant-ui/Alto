@@ -1,6 +1,7 @@
 // What Alto's assistant may use in Baseline (alto.experimental.assistant): the file's notes, read, and for who can change
 // them added and changed through the page's own commands. It can't remove one: that is gone for everyone, so it stays the person's.
 import { alto } from "@alto-os/sdk";
+import { tooling } from "alto-ui/assistant";
 import type { useStatewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 
@@ -20,6 +21,7 @@ export function offerNotes(desk: () => Desk, canEdit: boolean): () => void {
     if (!commands) throw new Error("Only the file's owner and editors change its notes.");
     return commands;
   };
+  const tool = tooling(() => {}, "Send less.");
   return alto.experimental.assistant.offer({
     starters: canEdit ? ["What should I do first?", "Sum up my notes", "Write a packing list for a weekend"] : ["What should happen first?", "Sum up these notes"],
     tools: [
@@ -39,27 +41,31 @@ export function offerNotes(desk: () => Desk, canEdit: boolean): () => void {
       ...(canEdit
         ? [
             {
-              name: "add_note",
               writes: "words" as const,
               description: "Adds a note at the top of the wall, one for each thing. Everyone on the file has it at once, and there is no undo. Answers its id.",
-              inputSchema: { type: "object", properties: { text: TEXT }, required: ["text"] },
-              execute: async ({ text }: { text: string }) => {
-                const { id } = await commands().add(text, null, null, true);
-                seen.set(id, text);
-                return { id };
-              },
+              ...tool({
+                name: "add_note",
+                inputSchema: { type: "object", properties: { text: TEXT }, required: ["text"], additionalProperties: false },
+                act: async ({ text }: { text: string }) => {
+                  const { id } = await commands().add(text, null, null, true);
+                  seen.set(id, text);
+                  return { said: "Added a note", answer: { id } };
+                },
+              }),
             },
             {
-              name: "change_note",
               writes: "words" as const,
               description: "Changes what a note says, by the id list_notes gave. Everyone on the file has it at once, and there is no undo. A note can't be removed here: the person does that, with the button on it.",
-              inputSchema: { type: "object", properties: { id: { type: "integer" }, text: TEXT }, required: ["id", "text"] },
-              execute: async ({ id, text }: { id: number; text: string }) => {
-                if (!seen.has(id)) throw new Error("Read the notes with list_notes first.");
-                await commands().change(id, text, seen.get(id));
-                seen.set(id, text);
-                return { id };
-              },
+              ...tool({
+                name: "change_note",
+                inputSchema: { type: "object", properties: { id: { type: "integer" }, text: TEXT }, required: ["id", "text"], additionalProperties: false },
+                act: async ({ id, text }: { id: number; text: string }) => {
+                  if (!seen.has(id)) throw new Error("Read the notes with list_notes first.");
+                  await commands().change(id, text, seen.get(id));
+                  seen.set(id, text);
+                  return { said: "Changed a note", answer: { id } };
+                },
+              }),
             },
           ]
         : []),
