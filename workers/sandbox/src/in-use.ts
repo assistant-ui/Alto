@@ -16,7 +16,7 @@
  *
  * `owes`: the page keeps text of theirs that no host took yet, though no field may show it any more: the page alone has
  * it, and sends it again. For CALL_MAX_MS after it was last sent; one its host refused for good too, as long. Also while
- * something is `unsent` as above, when `waiting` names a field's text first. `dropped`:
+ * something is `unsent` as above, when `waiting` names another thing first (a field's text, a sound). `dropped`:
  * all of it is text whose field went and that was never seen sent: the person may have thrown it away. `text`: a field
  * shows text not known to be saved, which `waiting` leaves out while something else holds the page (sound, a recording).
  *
@@ -666,6 +666,8 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
     if (input instanceof HTMLInputElement) picks(input);
   });
 
+  /** A socket hasn't sent all it has, or was cut off with a change of theirs. */
+  const unsent = () => cutOff() || [...sockets].some((ws) => ws.readyState === 1 && ws.bufferedAmount > 0);
   const waiting = (now: number): string | undefined => {
     if (composing) return "typing";
     if (now - picking < CALL_MAX_MS) return "picking";
@@ -683,9 +685,7 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
     for (const m of [...started, ...document.querySelectorAll<HTMLMediaElement>("audio, video")]) if (plays(m) && !m.muted && m.volume > 0) return "playing";
     // Last, what the app itself may know better (alto.onRestart): none of the above hides behind it.
     if (drafts().length) return "text";
-    if (cutOff()) return "unsent";
-    for (const ws of sockets) if (ws.readyState === 1 && ws.bufferedAmount > 0) return "unsent";
-    return undefined;
+    return unsent() ? "unsent" : undefined;
   };
   const placed = () => {
     if (!document.hasFocus()) return false;
@@ -703,9 +703,10 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
     // First: it finds the fields that went, whose text owes() counts.
     const why = waiting(now);
     const held = owes(now);
+    const left = unsent();
     const place = placed();
     // One that came without a word of it counts from now.
     if (place && placedAt === -Infinity) placedAt = now;
-    return { idle: now - (place ? Math.max(touched, placedAt) : touched), waiting: why, owes: held || cutOff(), ...(held && !owed.size && !cutOff() && { dropped: true as const }), ...(drafts().length > 0 && { text: true as const }), ...(place && { placed: true as const, ...(touched === -Infinity && { untouched: true as const }) }), loading: loading() };
+    return { idle: now - (place ? Math.max(touched, placedAt) : touched), waiting: why, owes: held || left, ...(held && !owed.size && !left && { dropped: true as const }), ...(drafts().length > 0 && { text: true as const }), ...(place && { placed: true as const, ...(touched === -Infinity && { untouched: true as const }) }), loading: loading() };
   };
 }
