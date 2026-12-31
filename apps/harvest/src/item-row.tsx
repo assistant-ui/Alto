@@ -121,8 +121,8 @@ function History({ steps }: { steps: Step[] }) {
   );
 }
 
-/** The reason field under an item's buttons: the triage goes once it says why (for fixed: where). */
-function ReasonForm({ to, note, sending, onNote, onSend, onCancel }: { to: State; note: string; sending: boolean; onNote: (note: string) => void; onSend: () => void; onCancel: () => void }) {
+/** The reason field under an item's buttons: the triage goes once it says why (for fixed: where). For a viewer what was written stays to read. */
+function ReasonForm({ to, note, canEdit, sending, onNote, onSend, onCancel }: { to: State; note: string; canEdit: boolean; sending: boolean; onNote: (note: string) => void; onSend: () => void; onCancel: () => void }) {
   const { question, button } = ASK[to]!;
   const long = to === "fixed" ? tooLong(note.trim().length, LINK_CHARS, "save it") : tooLong(noteLength(note.trim()), NOTE_CHARS, "save it");
   return (
@@ -131,11 +131,11 @@ function ReasonForm({ to, note, sending, onNote, onSend, onCancel }: { to: State
       className="mt-1.5 ml-5.5 flex flex-wrap items-center gap-1"
       onSubmit={(e) => {
         e.preventDefault();
-        if (note.trim() && !long && !sending) onSend();
+        if (canEdit && note.trim() && !long && !sending) onSend();
       }}
     >
-      <Input autoFocus aria-label={question} placeholder={question} value={note} className="h-control min-w-0 flex-1" onChange={(e) => onNote(e.target.value)} onKeyDown={(e) => escapes(e) && onCancel()} />
-      <Button type="submit" variant="secondary" disabled={!note.trim() || !!long || sending}>
+      <Input autoFocus aria-label={question} placeholder={question} value={note} readOnly={!canEdit} className="h-control min-w-0 flex-1" onChange={(e) => onNote(e.target.value)} onKeyDown={(e) => escapes(e) && onCancel()} />
+      <Button type="submit" variant="secondary" disabled={!canEdit || !note.trim() || !!long || sending}>
         {button}
       </Button>
       <Button type="button" variant="ghost" className="text-muted-foreground" onClick={onCancel}>
@@ -234,7 +234,7 @@ export function ItemRow({
         </div>
       )}
       {asking && (
-        <ReasonForm to={asking.to} note={asking.note} sending={sending} onNote={onAskingNote} onSend={() => onSend(item, asking.to, asking.note.trim())} onCancel={onCancelAsking} />
+        <ReasonForm to={asking.to} note={asking.note} canEdit={canEdit} sending={sending} onNote={onAskingNote} onSend={() => onSend(item, asking.to, asking.note.trim())} onCancel={onCancelAsking} />
       )}
     </article>
   );

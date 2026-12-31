@@ -219,7 +219,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
         onChoose={choose}
         onAskingNote={(note) => asking && type(asking, note)}
         onSend={(it, to, note) => void triage(it, to, note)}
-        onCancelAsking={() => asking && type(asking, "", true)}
+        onCancelAsking={() => asking && (type(asking, "", true), failedAs(asking.id))}
       />
     );
   };
