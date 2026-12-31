@@ -232,48 +232,33 @@ function* inFlow(el: Element): Generator<Element> {
   }
 }
 
-/** Whether its style gives `el` a height; a percentage does where it gives its parent one. True where the browser can't say (an older Firefox or Safari). */
-function hasHeight(el: Element, by = ["height", "min-height"]): boolean {
-  const style = el.computedStyleMap?.();
-  if (!style) return true;
-  return by.some((name) => {
-    const value = String(style.get(name));
-    return value.includes("%") ? !el.parentElement || hasHeight(el.parentElement, ["height"]) : !/^(auto|0px|.*-content)$/.test(value);
-  });
-}
-
-/**
- * Whether the page in `el` is only as tall as its frame, by the style (min-height: 100vh, height: 100%) of `el` or of the
- * one element in it. Its height alone doesn't say so: a line more can make a page just as tall as the frame that follows it.
- */
-function fillsFrame(el: Element): boolean {
-  const height = parseFloat(getComputedStyle(el).height);
-  // 100% leaves out a scroll bar, 100vh doesn't. Without a doctype, clientHeight is <html>'s own, which can be more. Within a pixel: a browser's zoom makes fractions.
-  if (height >= Math.min(document.documentElement.clientHeight, innerHeight) - 1 && height <= innerHeight + 1 && hasHeight(el)) return true;
-  const [inner, another] = inFlow(el);
-  return !!inner && !another && fillsFrame(inner);
-}
-
 /**
  * The page's height is its body's, with the margin that sticks out below it: sent as it changes, for the slot or the site.
- * A page that is shown keeps its body as tall as what it shows. One that is only as tall as its frame has no height to tell.
+ * A page that is shown keeps its body as tall as what it shows.
  */
 function reportHeight() {
-  let last = -1;
+  let last: { height: number; frame: number; width: number } | undefined;
+  let followed = 0;
   const send = () => {
     const { body, documentElement: html } = document;
     if (!body) return;
-    // The next height goes out even if it's the last one told: a site can have made the frame shorter meanwhile.
-    if (fillsFrame(body)) return void (last = -1);
     const { bottom } = body.getBoundingClientRect();
-    // <html> ends below that margin, unless its style gives it a height. Then the margin is the largest one of what ends with the body, or still moves in from below it.
-    const sized = hasHeight(html);
+    // An auto-sized <html> includes the last margin. Otherwise (or if we can't tell), follow the margins that collapse with the body's.
+    const style = html.computedStyleMap?.();
+    const sized = !style || ["height", "min-height"].some((name) => !/^(auto|0px|.*-content)$/.test(String(style.get(name))));
     let end = sized ? bottom : html.getBoundingClientRect().bottom;
     for (let el: Element | undefined = body; el && el.getBoundingClientRect().bottom >= bottom - 1; [el] = sized ? inFlow(el) : [])
       end = Math.max(end, bottom + (parseFloat(getComputedStyle(el).marginBottom) || 0));
     const height = Math.ceil(end + scrollY);
-    if (height === last) return;
-    last = height;
+    const { innerHeight: frame, innerWidth: width } = window;
+    const more = height - (last?.height ?? 0);
+    const grew = last?.width === width ? frame - last.frame : 0;
+    last = { height, frame, width };
+    if (!more) return;
+    // Telling a page's height that only follows the frame's (100vh) makes both grow without end. Within a pixel, for zoom.
+    // One that changed by more may have new contents as well: it counts as following (two parts of 100vh) from the second time.
+    followed = grew && more * Math.sign(grew) >= Math.abs(grew) - 1 ? followed + 1 : 0;
+    if (followed > 1 || (followed && Math.abs(more - grew) <= 1)) return;
     tell("alto:embed-size", { height });
   };
   const watch = () => {
@@ -281,6 +266,8 @@ function reportHeight() {
     sizes.observe(document.body);
     // A margin alone changes only <html>.
     sizes.observe(document.documentElement);
+    // The frame can resize without changing either element.
+    addEventListener("resize", send);
     send();
   };
   if (document.body) watch();
