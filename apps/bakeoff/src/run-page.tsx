@@ -62,7 +62,7 @@ function Facts({ run }: { run: Run }) {
   const ModeIcon = MODE_ICONS[run.craft?.mode ?? "clean"];
   const Where = PLACE_ICONS[run.on ?? "local"];
   return (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-meta text-muted-foreground">
+    <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-meta text-muted-foreground [overflow-wrap:anywhere]">
       <Status run={run} />
       {run.craft ? (
         <>

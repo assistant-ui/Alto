@@ -98,7 +98,7 @@ export function Files({ run, runs, detail, base, fallback, baseRun, baseFiles, o
           The agent is still working: these are its files so far, and they follow as it writes. Its last commit replaces them when it ends.
         </p>
       )}
-      <div className="grid gap-6 py-4 md:grid-cols-[15rem_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-6 py-4 md:grid-cols-[15rem_minmax(0,1fr)]">
         <nav aria-label="Files" className="flex flex-col gap-4 md:sticky md:top-[calc(var(--bar-h)+1rem)] md:max-h-[calc(100vh-var(--bar-h)-2rem)] md:self-start md:overflow-y-auto">
           <Tree tree={tree} onPick={show} />
           {detail.commits.length > 0 && (
