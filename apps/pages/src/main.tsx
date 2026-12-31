@@ -485,7 +485,7 @@ function LinkForm({ href, pages, onSet }: { href?: string; pages: Listed[]; onSe
   return (
     <>
       <form className="field link-field" aria-label="Link" onSubmit={set}>
-        <input aria-label="Address" placeholder="Paste a link, or find a page" autoFocus autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+        <input aria-label="Address" placeholder="Paste a link, or find a page" autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
         <IconButton type="submit" icon={ArrowUp02Icon} label={href ? "Change link" : "Add link"} className="send" disabled={!link || link === href} />
       </form>
       {found.length > 0 && (
@@ -2565,7 +2565,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
 
       <Float show={marking}>
         {() => (
-        <div ref={sized} className="pill floats marks" role="toolbar" aria-label={whole ? "Selected blocks" : "Selected text"} style={over(box!, 32)} onKeyDown={(e) => e.key === "Escape" && e.currentTarget.contains(e.target as Node) && root.current?.focus({ preventScroll: true })}>
+        <div ref={sized} className="pill floats marks" role="toolbar" aria-label={whole ? "Selected blocks" : "Selected text"} style={over(box!, 32)} onKeyDown={(e) => e.key === "Escape" && e.currentTarget.contains(e.target as Node) && editor?.back()}>
           <button type="button" className="tb" onMouseDown={keep} onClick={askAbout}>
             <Icon name={AltoLogo} />
             <span>Ask AI</span>
@@ -2604,7 +2604,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
                   />
                 )}
               </Pop>
-              <Pop label="Link" side="bottom" onOpenChange={(open) => (setBusy(open), open && listed.reload())} trigger={<IconButton icon={Link02Icon} label="Link" shortcut={whole ? undefined : "mod+k"} on={!!chosen!.href} data-link />}>
+              <Pop label="Link" side="bottom" focus="auto" refocus={() => (editor!.back(), root.current)} onOpenChange={(open) => (setBusy(open), open && listed.reload())} trigger={<IconButton icon={Link02Icon} label="Link" shortcut={whole ? undefined : "mod+k"} on={!!chosen!.href} data-link />}>
                 {(close) => <LinkForm href={chosen!.href} pages={(listed.pages ?? []).filter((p) => p.file.actor !== file)} onSet={(href) => (close(), editor!.link(href))} />}
               </Pop>
               {chosen!.href && <IconButton icon={Unlink02Icon} label="Remove link" onClick={() => editor!.link(undefined)} />}
