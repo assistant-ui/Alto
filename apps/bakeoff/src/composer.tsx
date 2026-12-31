@@ -72,7 +72,7 @@ const startAgain = () => (turn++, turns.forEach((fn) => fn()));
 export const useTurn = () => useSyncExternalStore((fn) => (turns.add(fn), () => turns.delete(fn)), () => turn);
 const composerKey = (from?: number) => `bakeoff:new-run:${fileId}:${from ?? "new"}`;
 type Picks = { agent: Agent; model: string; effort: string; mode: Mode };
-type KeptRun = { prompt: string; /** Each window's, where somebody wrote one; `prompt` says then what a build from before this kept, or the prompt of the run to run again. */ prompts?: Texts; job: Job; target: string; base?: string; /** The run's own base, which `base` and `setup` started as. */ was?: RunBase; setup?: string; test?: Test } & Partial<Picks>;
+type KeptRun = { prompt: string; /** Each window's, where somebody wrote one: `prompt` says nothing then. */ prompts?: Texts; job: Job; target: string; base?: string; /** The run's own base, which `base` and `setup` started as. */ was?: RunBase; setup?: string; test?: Test } & Partial<Picks>;
 
 export function initDrafts(id: string) {
   fileId = id;
@@ -91,8 +91,8 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
   const offered = offeredAgents(client.state?.agents);
   // What was typed and not run yet comes back after Alto put the tab to sleep; running it drops it.
   const key = composerKey(from?.id ?? removed);
-  /** The prompts somebody wrote: the one of the run to run again is nobody's. */
-  const textsOf = (kept?: KeptRun): Texts => ({ ...(kept && kept.prompt !== (from?.prompt ?? "") && { "": kept.prompt }), ...kept?.prompts });
+  /** The prompts somebody wrote: the one of the run to run again is nobody's. A build from before Dec 31, 2026, kept one in `prompt`. */
+  const textsOf = (kept?: KeptRun): Texts => kept?.prompts ?? (kept && kept.prompt !== from?.prompt ? { "": kept.prompt } : {});
   /** What this window read of them. */
   const [read] = useState(() => textsOf(own.kept<KeptRun>(key)));
   const [left] = useState(() => {
@@ -137,9 +137,9 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
     own.change<KeptRun>(key, (kept) => {
       const mine = Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== had[k as keyof KeptRun]));
       const before = textsOf(kept);
-      const { "": older, ...prompts } = typed && !("prompt" in mine) ? before : rewritten(before, read, now.prompt === untouched.prompt ? "" : now.prompt);
+      const prompts = typed && !("prompt" in mine) ? before : rewritten(before, read, now.prompt === untouched.prompt ? "" : now.prompt);
       const some = Object.keys(prompts).length > 0;
-      const all: KeptRun = { ...now, ...kept, ...mine, prompt: older ?? (some ? untouched.prompt : now.prompt), prompts };
+      const all: KeptRun = { ...now, ...kept, ...mine, prompt: now.prompt, prompts };
       if (!some) delete all.prompts;
       // To run again, picks alone are worth keeping, and so is a prompt emptied to write another.
       const worth = from || some || all.prompt.trim() || all.target.trim() || all.base?.trim();
