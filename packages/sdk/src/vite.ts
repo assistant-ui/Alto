@@ -29,6 +29,7 @@ import { bundleBackend } from "./build/backend-build.ts";
 import { SERVER_BANNER, SERVER_MAIN, declareServer, defaultManifest, refuseOldKey } from "./build/default-manifest.ts";
 import { packApp } from "./build/pack-app.ts";
 import { writePageScript } from "./build/page-script.ts";
+import { serveScreens, viteScreens, type ViteScreen } from "./build/vite-screens.ts";
 import { startupInput } from "./build/startup.ts";
 
 /** The page side that runs the server where Alto has no cloud for it: next/page.ts, or the published next-page.js. */
@@ -60,6 +61,12 @@ export interface AltoPluginOptions {
    */
   manifest?: boolean;
   /**
+   * Pages relative to the Vite root, with Standard Schemas that provide JSON Schema (e.g. Zod 4).
+   * The plugin builds each page and writes alto.screens. A kind lets Inbox match the screen. With an
+   * output and a kind, answers have that kind plus "-answer". The title defaults to the page's name.
+   */
+  screens?: readonly ViteScreen[];
+  /**
    * The app's server, as withAlto makes one of a Next app's route handlers. `main`, relative to the Vite root, is a
    * module whose default export is `{ fetch(request, env) }` (a WinterTC module; it may use import.meta.glob and the
    * app's aliases); `routes` are the paths it answers, Next-style ("/api/chat", "/api/items/[id]", "/docs/[...slug]"),
@@ -76,11 +83,12 @@ export interface AltoPluginOptions {
  * written it, and links (and, for an app without one, writes) a
  * web app manifest when index.html links none.
  */
-export function alto({ out, manifest: writeManifest = true, server }: AltoPluginOptions = {}): Plugin {
+export function alto({ out, manifest: writeManifest = true, server, screens }: AltoPluginOptions = {}): Plugin {
   if (server && (!server.main || !Array.isArray(server.routes) || !server.routes.length)) {
     throw new Error('alto(): server must be { main: "server.ts", routes: ["/api/chat"] }.');
   }
   let config: ResolvedConfig;
+  let pages: ReturnType<typeof viteScreens>;
   // The app's build.outDir, which holds only the bundle; Vite's own build goes to STAGE.
   let bundleDir = "dist";
   let emptyBundleDir: boolean | null | undefined;
@@ -117,6 +125,7 @@ export function alto({ out, manifest: writeManifest = true, server }: AltoPlugin
     },
     configResolved(resolved) {
       config = resolved;
+      pages = viteScreens(config, screens);
       // A bundle is its app's whole origin: its files sit at the root, so a page built for a subfolder loads nothing.
       if (resolved.command === "build" && !["/", "./", ""].includes(resolved.base)) {
         throw new Error(`alto(): base is ${JSON.stringify(resolved.base)}, but an Alto bundle serves the app from its root. Set base to "/" or "./" (or leave it out).`);
@@ -124,13 +133,19 @@ export function alto({ out, manifest: writeManifest = true, server }: AltoPlugin
     },
     configureServer(server) {
       // Read from index.html at each request: the page may not have loaded yet, and its source may have changed.
-      server.middlewares.use((req, res, next) => {
-        if (new URL(req.url ?? "/", "http://localhost").pathname !== `${config.base}manifest.webmanifest`) return next();
+      serveScreens(server, pages, (path) => {
+        if (!pages && path !== "manifest.webmanifest") return;
         const index = join(config.root, "index.html");
-        const source = existsSync(index) ? manifestFor(readFileSync(index, "utf8"))?.source : undefined;
-        if (!source) return next();
-        res.setHeader("Content-Type", "application/manifest+json");
-        res.end(source);
+        if (!existsSync(index)) return;
+        const html = readFileSync(index, "utf8");
+        const missing = manifestFor(html);
+        if (missing?.source) return path === "manifest.webmanifest" ? missing.source : undefined;
+        if (!pages) return;
+        const linked = missing?.href ?? manifestPath(html, "/index.html");
+        if (linked !== config.base + path) return;
+        const pub = config.publicDir && join(config.publicDir, path);
+        const file = pub && existsSync(pub) ? pub : join(config.root, path);
+        if (statSync(file, { throwIfNoEntry: false })?.isFile()) return readFileSync(file, "utf8");
       });
     },
     transformIndexHtml: {
@@ -164,7 +179,7 @@ export function alto({ out, manifest: writeManifest = true, server }: AltoPlugin
       },
     },
     generateBundle(_options, bundle) {
-      const input = startupInput(bundle);
+      const input = startupInput(bundle, config.root);
       if (input) this.emitFile(input);
       if (generated && !("manifest.webmanifest" in bundle)) this.emitFile({ type: "asset", fileName: "manifest.webmanifest", source: generated });
     },
@@ -181,8 +196,12 @@ export function alto({ out, manifest: writeManifest = true, server }: AltoPlugin
       if (inside(dir, target) && inside(root, dir) && emptyBundleDir !== false) rmSync(dir, { recursive: true, force: true });
       if (server) await buildServer(config, server, outDir);
       await buildActors(config, outDir);
-      // The APIs the code calls, in the manifest's alto.apis: what it adds, said.
       const manifestFile = linkedManifest(outDir);
+      if (pages) {
+        if (!manifestFile) throw new Error("alto(): an app with screens needs a linked web app manifest in the build.");
+        pages.write(outDir, manifestFile);
+      }
+      // The APIs the code calls, in the manifest's alto.apis: what it adds, said.
       const said = manifestFile && (await uses?.declare(manifestFile, outDir));
       if (said) config.logger.warn(`alto: ${said}`);
       const r = await packApp({ dir: outDir, out: target }, false).catch((e: Error & { notes?: string[] }) => {

@@ -683,7 +683,7 @@ export const alto = {
   embedFile,
   /**
    * Experimental, not available yet. Show JSON in the app the person chooses for its kind. For now Alto takes it only from Inbox.
-   * The slot follows the content height, which may reveal the app. Quote its answer's says with its name.
+   * The slot follows the content height, which may reveal the app. Quote an optional `says` with the app's name, or describe the answer from its fields.
    */
   embedData,
   /** What is selected here, for the pages this one shows and the person's assistant: setSelection({ label, address?, lines?, text? }) or null. */

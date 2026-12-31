@@ -1,9 +1,0 @@
-{
-  "type": "object",
-  "required": ["id", "step", "says"],
-  "properties": {
-    "id": { "type": "string" },
-    "step": { "const": "interview" },
-    "says": { "type": "string", "minLength": 1, "maxLength": 120 }
-  }
-}

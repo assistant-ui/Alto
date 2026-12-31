@@ -1,3 +1,4 @@
+import { relative } from "node:path";
 import type { Plugin, Rolldown } from "vite";
 
 /**
@@ -5,7 +6,7 @@ import type { Plugin, Rolldown } from "vite";
  * Keep this build input out of the app's pages. The packer consumes it and writes a byte boundary.
  * Extra entry points come from observing an app's first useful screen (e.g. Riff awaits a dynamic import).
  */
-export function startupInput(bundle: Rolldown.OutputBundle, extra: string[] = []) {
+export function startupInput(bundle: Rolldown.OutputBundle, root: string, extra: string[] = []) {
   const files = new Set<string>();
   const visit = (name: string) => {
     const chunk = bundle[name];
@@ -14,10 +15,12 @@ export function startupInput(bundle: Rolldown.OutputBundle, extra: string[] = []
     for (const css of chunk.viteMetadata?.importedCss ?? []) files.add(css);
     for (const dependency of chunk.imports) visit(dependency);
   };
+  // Compare the resolved paths from Vite, which honors resolve.preserveSymlinks for both.
+  const dir = root.replaceAll("\\", "/");
   for (const chunk of Object.values(bundle)) {
     if (chunk.type !== "chunk") continue;
     const id = chunk.facadeModuleId?.replaceAll("\\", "/");
-    if ((chunk.isEntry && id?.endsWith("/index.html")) || extra.some((path) => id?.endsWith("/" + path))) visit(chunk.fileName);
+    if ((chunk.isEntry && id && relative(dir, id) === "index.html") || extra.some((path) => id?.endsWith("/" + path))) visit(chunk.fileName);
   }
   if (!files.size) return;
   // The default Alto UI face. Other scripts, weights and monospace load on demand.
@@ -33,7 +36,7 @@ export function startupAssets(extra: string[] = []): Plugin {
     name: "alto-startup",
     apply: "build",
     generateBundle(_, bundle) {
-      const input = startupInput(bundle, extra);
+      const input = startupInput(bundle, this.environment.config.root, extra);
       if (input) this.emitFile(input);
     },
   };

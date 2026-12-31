@@ -2,15 +2,15 @@
 
 Experimental, not available yet.
 
-A screen is a page of an app. Its path identifies it. Give each screen its own HTML file. Candidates starts at `/` with a list of people and their hiring steps. It opens a candidate at `/candidate` and a role at `/role`. Shortlist has its own start page and a read-only `/candidate` screen.
+A screen is a page of an app. Its path identifies it. Give each screen its own HTML file. Candidates starts at `/` with a list of people and their hiring steps. It opens a candidate at `/candidate.html` and a role at `/role.html`. Shortlist has its own start page and a read-only `/candidate.html` screen.
 
-[The Vite config](vite.config.ts) passes the app’s HTML files to `build.rolldownOptions.input`. For Candidates these are `index.html`, `candidate.html` and `role.html`. Vite and Alto both serve `candidate.html` at `/candidate`. Only `index.html` needs the manifest link. The `alto()` plugin adds it and packs the pages into one bundle.
+[Candidates](candidates/vite.config.ts) and [Shortlist](shortlist/vite.config.ts) declare their pages and Zod schemas in `alto({ screens })`. The plugin adds the pages to the build, links the manifest from `index.html` and packs the pages and schemas into one bundle.
 
 Build from the repository root with the workspace SDK.
 
 ```sh
 for app in candidates shortlist entries; do
-  pnpm exec vite build apps/examples/app-screens/$app -c apps/examples/app-screens/vite.config.ts
+  pnpm exec vite build apps/examples/app-screens/$app
 done
 ```
 

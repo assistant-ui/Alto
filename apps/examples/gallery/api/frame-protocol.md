@@ -142,7 +142,7 @@ Experimental, not available yet. For an installed app screen, `alto:embed` carri
 
 `alto:embed-size` carries the panel height or the reported page height plus Alto’s line. The showing app may recognize the chosen app by its height. A null height restores the original slot size when the page reports none.
 
-Only an unlocked screen with a declared output and a recent press can send an answer. The shell forwards it as `alto:embed-answer` with `{ id, revision, data, kind, app: { did, name }, says }`. The revision ties it to the current data. The field named by `gives.says` must be a string of 1 to 120 characters after cleaning. The shell sends the cleaned words as `says` alongside the unchanged data. Quote them with the app’s name, never as the person’s words.
+Only an unlocked screen with a declared answer kind and a recent press can send an answer. The shell forwards it as `alto:embed-answer` with `{ id, revision, data, kind, app: { did, name }, says?: string }`. The revision ties it to the current data. If the answer has a `says` field, the shell drops the answer unless the field is text of 1 to 120 characters after cleaning. It sends the cleaned words alongside the unchanged data. Quote them with the app’s name, never as the person’s words. Without `says`, describe the answer from its fields.
 
 <!-- /app-screens -->
 
