@@ -8,7 +8,7 @@ import { assistantLook, setAssistantLook } from "./assistant-look";
 import type { Attached } from "./attach";
 import { todayIs } from "../text/by-day";
 import { ownKept, type Follow, type Own } from "../storage/own-kept";
-import { unknownIn } from "./tool-input";
+import { misfit } from "./tool-input";
 
 /** A piece of an answer: its words, or something it did, said once it is done. `failed`: it couldn't. */
 export type Part = { text: string } | { did: string; failed?: true };
@@ -455,7 +455,7 @@ function saidIn(turns: readonly Turn[]): LanguageModelMessage[] {
 
 /**
  * Makes a tool of `act`, which says what it did and answers the model (`seen`: the person read this change before it, and approved it). Whatever that is, no more of it than WHOLE goes. `less`: how to ask for less.
- * A name its schema refuses stops the call before anything else.
+ * A call its schema refuses is stopped before anything else.
  * One that changes something says what with `change`, before it does: with the assistant's `may` it then waits for the
  * person where they want to be asked. With nothing said, `act` goes ahead, as where it will refuse the input itself.
  */
@@ -464,8 +464,8 @@ export const tooling =
   ({ act, change, ...about }: Omit<LanguageModelTool, "execute"> & { act: (input: any, seen: boolean) => Did | Promise<Did>; change?: (input: any) => Change | undefined }): LanguageModelTool => ({
     ...about,
     execute: async (input: unknown) => {
-      const unknown = unknownIn(about.inputSchema, input);
-      if (unknown.length) throw new Error([...unknown, "nothing was done"].join("; "));
+      const wrong = misfit(about.inputSchema, input);
+      if (wrong) throw new Error(wrong);
       const asked = may && change?.(input);
       const word = asked && (await may(asked));
       if (asked && !word) {
