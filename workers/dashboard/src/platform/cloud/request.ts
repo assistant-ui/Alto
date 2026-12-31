@@ -47,7 +47,7 @@ export class CloudError extends ShellError {
 }
 
 /** Whether a change that failed with `e` may be in all the same: the connection was lost, or its server broke off under it. */
-export const lostAnswer = (e: unknown): boolean => e instanceof TypeError || (e instanceof CloudError && e.lost);
+export const lostAnswer = (e: unknown): boolean => e instanceof TypeError || (e instanceof ShellError && "lost" in e && e.lost === true);
 
 function cloudFetch(path: string, init: RequestInit): Promise<Response> {
   return fetch(`/api/cloud${path}`, { credentials: "same-origin", cache: "no-store", ...init });
