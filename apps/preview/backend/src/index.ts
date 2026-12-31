@@ -20,7 +20,7 @@ export class Preview extends DurableObject<Env> {
   #store = new Store((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray(), () => this.env.alto?.blobs);
   /** The file's MCP events, kept in its SQLite: made with the file, so none is lost before the host is built. */
   #events = fileEvents(this.ctx.storage.sql);
-  readonly #file: Parameters<typeof previewHost>[0] = { store: this.#store, events: this.#events };
+  readonly #file: Parameters<typeof previewHost>[0] = { store: this.#store, events: this.#events, atomic: (work) => this.ctx.storage.transactionSync(work) };
   #host: ((request: Request) => Promise<Response>) | undefined;
 
   /** The file's Statewire host, built on its first request (env.alto is ready then). */
@@ -43,7 +43,7 @@ export class Preview extends DurableObject<Env> {
   }
   finish(id: unknown): Original {
     this.#mayWrite();
-    const { now, another } = finish(this.#store, id);
+    const { now, another } = this.ctx.storage.transactionSync(() => finish(this.#store, id));
     this.#file.show?.(now);
     if (another) this.#events.emit("replaced", infoOf(now));
     return now;

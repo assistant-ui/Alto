@@ -28,6 +28,6 @@ export class Chat extends DurableObject<Env> {
   fetch(request: Request): Promise<Response> {
     if (new URL(request.url).pathname.startsWith("/old/")) return this.#originals.fetch(request, this.env.alto?.caller());
     // Built on the first request: env.alto is ready then.
-    return (this.#host ??= chatHost(this.#store, this.#originals, this.env, this.ctx.storage.sql))(request);
+    return (this.#host ??= chatHost({ store: this.#store, originals: this.#originals, atomic: (work) => this.ctx.storage.transactionSync(work) }, this.env, this.ctx.storage.sql))(request);
   }
 }

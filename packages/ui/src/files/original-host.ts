@@ -139,9 +139,11 @@ export class Store {
 
   /**
    * Deletes the parts whose original is gone. Its row goes first, so a part still being written finds none and goes too (put);
-   * a part's own row goes after its blob, so what a delete cut off here leaves is the next upload's to finish.
+   * a part's own row goes after its blob, so what a delete cut off here leaves is the next upload's to finish. It looks
+   * once the write it is called in is over: one that is refused brings its rows back.
    */
   async #sweep(): Promise<void> {
+    await null;
     for (const { id, n } of this.#sql(`SELECT id, n FROM parts WHERE id NOT IN (SELECT id FROM originals)`)) {
       await this.blobs.delete(keyOf(String(id), Number(n)));
       this.#sql(`DELETE FROM parts WHERE id = ? AND n = ?`, id, n);

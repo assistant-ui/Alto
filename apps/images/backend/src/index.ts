@@ -24,7 +24,7 @@ export class Images extends DurableObject<Env> {
 
   /** The file's Statewire host, built on its first request (env.alto is ready then). */
   #serve(request: Request): Promise<Response> {
-    this.#host ??= imagesHost({ store: this.#store, edits: this.#edits, events: this.#events }, this.env, this.ctx.storage.sql);
+    this.#host ??= imagesHost({ store: this.#store, edits: this.#edits, events: this.#events, atomic: (work) => this.ctx.storage.transactionSync(work) }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 

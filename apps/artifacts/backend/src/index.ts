@@ -22,7 +22,7 @@ export class Artifacts extends DurableObject {
   /** The file's MCP events, kept in its SQLite: made with the file, so none is lost before the host is built. */
   #events = fileEvents(this.ctx.storage.sql);
   #once = new Once((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray());
-  #file: File = { store: this.#store, once: this.#once, events: this.#events };
+  #file: File = { store: this.#store, once: this.#once, events: this.#events, atomic: (work) => this.ctx.storage.transactionSync(work) };
   #host: ((request: Request) => Promise<Response>) | undefined;
 
   /** The file's Statewire host, built on its first request (env.alto is ready then). */

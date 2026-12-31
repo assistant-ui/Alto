@@ -10,6 +10,8 @@ import { StatewireReject, useStatewireCommands, useStatewireState, type Statewir
 import type { Originals } from "./originals";
 import { markOf } from "alto-ui/as-seen";
 import { beganBy, DIFFERS, endOf, ID, marked, MAX_CHATS, MAX_MESSAGE, titleOf, type Head, type Made, type Message, type Saw, type State, MAX_FAVORITES, sameFavorite, type Favorite } from "../../shared/chat";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 /** A conversation from elsewhere: named, and with the time it was last added to. */
 export type Brought = Pick<Head, "id" | "title" | "at" | "made">;
@@ -158,8 +160,16 @@ function writer(who: StatewireHost.Ctx) {
 const sameChat = (store: Store, head: Head, { turn, original, own }: Saw) => (head.original ?? null) === (original ?? null) && store.turnsAfter(head.id, turn ?? null).every((t) => Array.isArray(own) && own.includes(beganBy(t)));
 const isId = (v: unknown): v is string => typeof v === "string" && ID.test(v);
 
-const ChatHost = resource(({ store, originals }: { store: Store; originals: Originals }) => {
-  const [state] = useStatewireState<State>(() => ({ chats: store.heads(), favorites: store.favorites() }));
+/** The file as the host reads and writes it. Chat (index.ts) gives it. */
+interface ChatFile {
+  store: Store;
+  originals: Originals;
+  atomic: Atomic;
+}
+
+const ChatHost = resource((file: ChatFile) => {
+  const { store, originals } = file;
+  const [state, ctl] = useStatewireState<State>(() => ({ chats: store.heads(), favorites: store.favorites() }));
 
   /** `id` with `change` made to it, first in the list. */
   const changed = (id: string, change: (head: Head) => void, turn?: string) => {
@@ -176,7 +186,7 @@ const ChatHost = resource(({ store, originals }: { store: Store; originals: Orig
     if (!state.chats.some((c) => c.id === id)) throw refuse("gone", "This conversation was deleted.");
   };
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     write(chat: string, message: Message, how: { there?: boolean; run?: string; over?: string } = {}) {
       writer(this);
       if (!isId(chat) || !isId(message?.id)) throw refuse("bad-id", "A conversation and a message have an id.");
@@ -297,9 +307,9 @@ const ChatHost = resource(({ store, originals }: { store: Store; originals: Orig
       originals.remove(chat);
       state.chats = state.chats.filter((c) => c.id !== chat);
     },
-  });
+  }));
   return { state, commands };
 });
 
 /** The file's Statewire host as one fetch handler. Built once per LiveWorker, on its first request; `env` is the LiveWorker's. */
-export const chatHost = (store: Store, originals: Originals, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => ChatHost({ store, originals }), env, sql);
+export const chatHost = (file: ChatFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => ChatHost(file), env, sql);

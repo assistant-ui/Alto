@@ -30,6 +30,8 @@ import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { PieceEdits, PIECES } from "../../../shared/piece-edits";
 import { cleanTitle, htmlProblem, KINDS, MAX_CHARS, MAX_TITLE, titleProblem, type Kind, type Problem } from "../../shared/kinds";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 /** The artifact as the page lists it. `at`: when it was last written. `version`: names this text of its HTML, and no other. */
 export type Artifact = { title: string; kind: Kind; at: number; version: string };
@@ -98,6 +100,7 @@ export interface File {
   events: FileEvents;
   /** Gives the artifact the title its file was named, where every page on it hears: set once the host runs. */
   retitle?: (title: string) => Promise<unknown>;
+  atomic: Atomic;
 }
 
 const CHANGED = {
@@ -136,7 +139,7 @@ export function kindOf(kind: unknown): Kind {
 }
 
 const ArtifactsHost = resource((file: File) => {
-  const [state] = useStatewireState<State>(() => ({ artifact: file.store.artifact() ?? null }));
+  const [state, ctl] = useStatewireState<State>(() => ({ artifact: file.store.artifact() ?? null }));
   const changed = useMcpEvent({ description: "The artifact made, written or renamed, on the page or by an agent.", payload: CHANGED });
   const { emit } = changed;
   useEffect(() => file.events.attach({ changed: emit }), [file, emit]);
@@ -148,7 +151,7 @@ const ArtifactsHost = resource((file: File) => {
     return state.artifact;
   };
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     make(title: string, kind: Kind, html: string, once?: string, n?: number) {
       writer(this);
       if (!file.once.newest(once, n)) throw new StatewireReject("What was sent later came first.", { code: "overtaken" });
@@ -196,7 +199,7 @@ const ArtifactsHost = resource((file: File) => {
       file.events.emit("changed", told(artifact, "renamed"), this.caller);
       return { title: to };
     },
-  });
+  }));
 
   useEffect(() => {
     file.retitle = (title) => commands.as(commands.self).rename(title);

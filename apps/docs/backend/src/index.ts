@@ -42,7 +42,7 @@ export class Docs extends DurableObject {
 
   /** The file's Statewire host, built on its first request (env.alto is ready then). */
   #serve(request: Request): Promise<Response> {
-    this.#host ??= docsHost({ doc: this.#doc, events: this.#events, changed: (doc, by) => this.#changed(doc, by) }, this.env, this.ctx.storage.sql);
+    this.#host ??= docsHost({ doc: this.#doc, events: this.#events, changed: (doc, by) => this.#changed(doc, by), atomic: (work) => this.ctx.storage.transactionSync(work) }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 

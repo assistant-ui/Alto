@@ -51,7 +51,7 @@ export class Pages extends DurableObject<Env> {
   /** The file's Statewire host, built on its first request (env.alto is ready then). */
   #serve(request: Request): Promise<Response> {
     if (!this.#host) {
-      this.#host = pagesHost({ page: this.#page, events: this.#events, changed: (page, by) => this.#changed(page, by) }, this.env, this.ctx.storage.sql);
+      this.#host = pagesHost({ page: this.#page, events: this.#events, changed: (page, by) => this.#changed(page, by), atomic: (work) => this.ctx.storage.transactionSync(work) }, this.env, this.ctx.storage.sql);
       // Nothing waits for it. (Not every host has ctx.waitUntil.) One cut short is made up for at the next start.
       void this.#media.sweep().catch(() => {});
     }

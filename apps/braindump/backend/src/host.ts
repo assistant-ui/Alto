@@ -28,6 +28,8 @@ import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { elsewhere } from "../../../shared/mcp";
 
 import { below } from "alto-ui/lay";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 const KINDS = ["stickies", "bullets", "writeup", "evaluate"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -129,12 +131,13 @@ export interface BrainDumpFile {
   once: Once;
   /** The file's events (@alto-os/sdk/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
+  atomic: Atomic;
 }
 
 const CHANGED = { type: "object", properties: { what: { type: "string", enum: ["text", "outputs"] } }, required: ["what"] } as const;
 
 const BrainDumpHost = resource((file: BrainDumpFile) => {
-  const [state] = useStatewireState<State>(() => file.store.read());
+  const [state, ctl] = useStatewireState<State>(() => file.store.read());
   const changed = useMcpEvent({ description: "The dump or its outputs changed, on the page or by an agent.", payload: CHANGED });
   const { emit } = changed;
   useEffect(() => file.events.attach({ changed: emit }), [file, emit]);
@@ -165,7 +168,7 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
     state.outputs = leftOf(state.outputs, seen);
   };
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     write(text: string, base?: number, page?: string, n?: number) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors change the dump.", { code: "forbidden" });
       if (typeof text !== "string") throw new StatewireReject("Send the dump's text.", { code: "empty" });
@@ -232,7 +235,7 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
       file.events.emit("changed", { what: "outputs" }, this.caller);
       return {};
     },
-  });
+  }));
 
   const mcp = useMcpServer({
     name: "braindump",

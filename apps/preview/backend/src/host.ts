@@ -19,6 +19,8 @@ import { kindOf } from "alto-ui/file-kinds";
 import { encodingOf, wordsOf } from "alto-ui/file-text";
 import { mayRename, PART, type Original, type Saw } from "alto-ui/original";
 import { begin, idOf, nameOf, type Store } from "alto-ui/original-host";
+import type { Atomic } from "../../../shared/statewire-app";
+import { wholeCommands } from "../../../shared/whole-commands";
 
 export type State = { original: Original | null };
 export type Commands = {
@@ -43,6 +45,7 @@ interface PreviewFile {
   events: FileEvents;
   /** Shows an original that didn't come through a command, once the host is built. */
   show?: (now: Original) => void;
+  atomic: Atomic;
 }
 
 /** Shows an original once all of it is here, and says whether it is another one than before. */
@@ -66,7 +69,7 @@ const INFO = {
 export const infoOf = ({ name, type, size, at }: Original) => ({ name, kind: kindOf(name, type), type, size, at });
 
 const PreviewHost = resource((file: PreviewFile) => {
-  const [state] = useStatewireState<State>(() => ({ original: file.store.shown() }));
+  const [state, ctl] = useStatewireState<State>(() => ({ original: file.store.shown() }));
   const replaced = useMcpEvent({ description: "Another original is shown, from the page or an agent.", payload: INFO });
   const { emit } = replaced;
   useEffect(() => file.events.attach({ replaced: emit }), [file, emit]);
@@ -75,7 +78,7 @@ const PreviewHost = resource((file: PreviewFile) => {
     return () => void (file.show = undefined);
   }, [file, state]);
 
-  const commands = useStatewireCommands({
+  const commands = useStatewireCommands(wholeCommands(file, ctl, {
     async begin(id: string, name: string, type: string, size: number) {
       if (!canWrite(this)) reject("Only the file's owner and editors put a file here.", "forbidden");
       return begin(file.store, id, name, type, size);
@@ -102,7 +105,7 @@ const PreviewHost = resource((file: PreviewFile) => {
       state.original = file.store.rename(text);
       return { name: text };
     },
-  });
+  }));
 
   /** Refuses an agent's write unless what is here is still what it read (`rev`; none where nothing is), with what is here now. */
   const asRead = async (rev: string | undefined) => {
