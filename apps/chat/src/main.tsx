@@ -1363,7 +1363,7 @@ function Thread({ chat, held, original, running, made, onProblem, onLink, at, pa
           {running && <Answered parts={running.now.parts} doing={running.now.doing} live />}
           {going && !quiet && <li><ShimmerText>{going === DEVICE ? "Answering in another window" : "Answering on another device"}</ShimmerText></li>}
           {/* A notice is read out by itself, once. */}
-          {!running && last?.from === "assistant" && last.stop && <li aria-live="off"><Why stop={last.stop} onRetry={canEdit ? onRetry : undefined} onGoOn={canEdit ? onGoOn : undefined} /></li>}
+          {!running && last?.from === "assistant" && last.stop && <li aria-live="off"><Why stop={last.stop} onRetry={canEdit ? onRetry : undefined} onGoOn={canEdit && (last.stop.code === "cut" || last.parts.some((p) => p.type === "step" && p.error === undefined)) ? onGoOn : undefined} /></li>}
           {quiet && <li aria-live="off"><Why stop={{ code: "closed", message: "Chat closed before this was answered." }} onRetry={canEdit ? onRetry : undefined} /></li>}
         </ol></div>}
       </SkeletonReveal>
@@ -1550,11 +1550,12 @@ function Answered({ parts, whole, doing, model, live, onAgain, children }: { /**
   );
 }
 
-/** Why there is no answer, or not the whole of one, and what to do about it. */
+/** Why there is no answer, or not the whole of one, and what to do about it. `onGoOn`: there is something to go on from, which trying again would do a second time. */
 function Why({ stop, onRetry, onGoOn }: { stop: Stop; onRetry?: () => void; onGoOn?: () => void }) {
   const again = onRetry && { label: "Try again", run: onRetry };
-  if (stop.code === "stopped") return <Notice title="Stopped" action={again} />;
-  if (stop.code === "cut") return <Notice title={stop.message} action={[...(onGoOn ? [{ label: "Go on", run: onGoOn }] : []), ...(again ? [again] : [])]} />;
+  const ways = again && [...(onGoOn ? [{ label: "Go on", run: onGoOn }] : []), again];
+  if (stop.code === "stopped") return <Notice title="Stopped" action={ways} />;
+  if (stop.code === "cut") return <Notice title={stop.message} action={ways} />;
   const has = /refused|gateway/i.test(stop.message);
   if (stop.code === "not-configured")
     return (
@@ -1574,7 +1575,7 @@ function Why({ stop, onRetry, onGoOn }: { stop: Stop; onRetry?: () => void; onGo
         <p className="chat-ways"><button type="button" className="outline-btn" onClick={() => void alto.openSettings().catch(() => {})}>Open Settings</button></p>
       </Notice>
     );
-  return <Notice tone={stop.code === "closed" ? undefined : "problem"} title={stop.code === "closed" ? "No answer yet" : "Chat couldn't answer"} action={again}>{stop.message}</Notice>;
+  return <Notice tone={stop.code === "closed" ? undefined : "problem"} title={stop.code === "closed" ? "No answer yet" : "Chat couldn't answer"} action={ways}>{stop.message}</Notice>;
 }
 
 /** Alto itself, whose own pages (Home, Explore) come as an app does (AssistantContext.app). */
