@@ -1,0 +1,32 @@
+<!doctype html>
+<title>Note to the candidate</title>
+<main style="padding: 16px">
+  <p>Open a draft from Entries.</p>
+  <div hidden>
+    <label class="field"><textarea aria-label="Note" rows="8"></textarea></label>
+    <button class="solid-btn" style="margin-top: 12px">Use draft</button>
+  </div>
+</main>
+<script type="module">
+  import "alto-ui/kit.css";
+  import { alto } from "@alto-os/sdk";
+
+  const editor = document.querySelector("div");
+  const note = document.querySelector("textarea");
+  const line = document.querySelector("p");
+  alto.onData(mail => {
+    editor.hidden = true;
+    if (typeof mail?.body !== "string" || (mail.to !== undefined && (!Array.isArray(mail.to) || !mail.to.every(a => typeof a === "string")))) {
+      line.textContent = "No draft";
+      return;
+    }
+    line.textContent = mail.to?.length ? "To " + mail.to.join(", ") : "Draft";
+    note.value = mail.body;
+    editor.hidden = false;
+    document.querySelector("button").onclick = () => {
+      alto.answer({ ...mail, body: note.value });
+      editor.hidden = true;
+      line.textContent = "Draft returned to Entries";
+    };
+  });
+</script>

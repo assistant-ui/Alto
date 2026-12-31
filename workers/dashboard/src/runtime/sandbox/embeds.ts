@@ -64,14 +64,16 @@ export type EmbedOf = {
   /** This file needs its first open in its own tab. */
   onNeedsStart?(why: string): void;
   /**
-   * "viewer": a file or a locked screen, which runs as a viewer at most, whatever the person's role: the shell
+   * "viewer": a shown file, a view screen or a locked screen, which runs as a viewer at most, whatever the person's role: the shell
    * caps its calls (x-alto-role-cap), tells it so in its hello, and changes nothing for it.
    */
   role?: "viewer";
   screen?: {
     hello(): unknown;
     message(data: Record<string, unknown>, post: (msg: unknown) => void, pressed: boolean): void;
-    kind: string;
+    type: string;
+    action: string;
+    changed(): void;
     current(): boolean;
   };
 };

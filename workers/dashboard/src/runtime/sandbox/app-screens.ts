@@ -1,3 +1,5 @@
+import { readAnswer, screenType, screenTypes, type ScreenAction, type ScreenType } from "../../../../../packages/protocol/src/screen-types";
+import { namedScreen } from "../../../../../packages/app-bundle/src/swbn/manifest";
 import { parseDid } from "../../../../../packages/app-bundle/src/swbn/did-fetch";
 import { dataText } from "../../../../../packages/protocol/src/embed-data";
 import { cleanText } from "../../../../../packages/protocol/src/shown-name";
@@ -18,7 +20,16 @@ function maker(a: AppSummary) {
   const did = parseDid(a.bundleId);
   return did?.method === "web" ? did.host : publisherLabel(a).text;
 }
-const opens = (a: AppSummary, kind: string) => !a.brought && !a.remote && a.screens?.find((v) => v.opens.kind === kind);
+const warned = new Set<string>();
+function screenFor(a: AppSummary, type: ScreenType, action: ScreenAction, path?: string) {
+  if (a.brought || a.remote) return;
+  const [screen, duplicate] = a.screens?.filter(v => "type" in v && v.type === type && v.action === action) ?? [];
+  if (duplicate && !warned.has(a.id)) {
+    warned.add(a.id);
+    pushLog(a.id, { level: "warn", text: `Multiple screens declare ${type}/${action}. Alto offers none of them.`, time: Date.now() });
+  }
+  if (!duplicate && (path === undefined || screen?.path === path)) return screen;
+}
 
 function json(value: unknown) {
   try {
@@ -36,6 +47,8 @@ function part<K extends keyof HTMLElementTagNameMap>(tag: K, classes: string, te
   return el;
 }
 
+const nothing = "Nothing here opens this yet.";
+const pressToUse = "Press to use";
 const STEADY_MS = 600;
 
 /** The showing app controls the slot's position, clipping and other slots. Check again in the click itself. */
@@ -133,7 +146,7 @@ function steady(box: HTMLElement) {
 /** The cover takes the click and reports native scroll distances (wheel or touch, including inertia). */
 function coverIn(box: HTMLElement, scroll: (dy: number) => void) {
   const cover = part("button", "absolute inset-0 size-full rounded-none border-0 bg-transparent text-kit-ink p-0 overflow-y-auto [scrollbar-width:none] focus-visible:outline-2 focus-visible:-outline-offset-2");
-  cover.setAttribute("aria-label", "Press to use");
+  cover.setAttribute("aria-label", pressToUse);
   const space = part("span", "block");
   space.style.height = "100000px";
   cover.append(space);
@@ -162,17 +175,20 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
       guard.reset();
       post({ type: "alto:embed-size", height });
     };
-    // Each panel or pair of frames belongs to one generation. Clearing a slot also cancels pending opens.
-    let kind = "";
+    // Each panel or screen belongs to one generation. Clearing a slot also cancels pending opens.
+    let type: ScreenType | undefined;
+    let requested: ScreenAction = "view";
+    let opened: ScreenAction = "view";
     let wish: string | undefined;
     let data: unknown;
     let revision: number | undefined;
     let generation = 0;
     let key = "";
-    let viewing: AppSummary | undefined;
+    let asking = false;
+    let viewing: { app: AppSummary; path: string } | undefined;
     let update: (() => void) | undefined;
     const stops = new Set<() => void>();
-    const accountKey = () => choiceKey(by.did, kind);
+    const accountKey = () => type ? choiceKey(by.did, type, opened) : "";
     const reset = () => {
       generation++;
       update = undefined;
@@ -206,17 +222,20 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
       return el;
     };
     const open = async (asked: AppSummary, choose: boolean) => {
+      const offered = type && screenFor(asked, type, opened);
+      if (!offered) return refresh(true);
       const turn = ++generation;
       const app = await getApp(asked.id).catch(() => null);
       if (generation !== turn || key !== accountKey() || signOutUnderWay()) return;
       if (app === null) return failed();
-      if (!app) return refresh();
-      const screen = opens(app, kind);
-      if (!screen || installKey(app) !== installKey(asked) || app.hash !== asked.hash) return refresh();
+      if (!app) return refresh(true);
+      const screen = type && screenFor(app, type, opened, offered.path);
+      if (!screen || !("type" in screen) || installKey(app) !== installKey(asked) || app.hash !== asked.hash) return refresh(true);
       if (choose) chooseScreen(key, app);
-      if (chosen(key) !== installKey(app)) return refresh();
+      if (chosen(key) !== installKey(app)) return refresh(true);
       reset();
-      viewing = app;
+      asking = false;
+      viewing = { app, path: screen.path };
       const session = generation;
       const current = () => session === generation && key === accountKey() && !signOutUnderWay() && chosen(key) === installKey(app);
       const line = part("div", "flex h-7 items-center gap-1.5 px-2 text-caption whitespace-nowrap");
@@ -231,7 +250,8 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
         icon.className += " " + monogramTile + " [--hue:255]";
         icon.textContent = name[0];
       }
-      const status = part("span", "text-kit-ink-2", "Read-only");
+      const locked = "Locked";
+      const status = part("span", "text-kit-ink-2", screen.action === "view" ? "View" : locked);
       line.append(icon, part("bdi", "max-w-max flex-1 truncate font-medium", name), part("span", "mr-auto truncate text-kit-ink-2", maker(app)), status,
         button("Open with…", () => refresh(true)));
       const body = part("div", "absolute inset-x-0 top-7 bottom-0 overflow-hidden");
@@ -241,7 +261,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
       const pages = part("div", "absolute inset-0 overflow-y-auto");
       pages.onscroll = guard.reset;
       body.append(pages);
-      const cover = coverIn(body, (dy) => {
+      const cover = screen.action === "view" ? undefined : coverIn(body, (dy) => {
         const before = pages.scrollTop;
         pages.scrollTop += dy;
         const rest = dy - (pages.scrollTop - before);
@@ -259,7 +279,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
           return;
         }
         ready();
-        cover.remove();
+        cover?.remove();
         status.remove();
       };
       stops.add(() => clearTimeout(timer));
@@ -267,9 +287,11 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
         quietAt = performance.now() + STEADY_MS;
         uncover();
       };
-      const start = async (viewer: boolean, replace?: () => void) => {
+      const start = async (replace?: () => void) => {
+        // View has no cover. The viewer role is its only guard and lasts for the whole frame.
+        const viewer = screen.action === "view" || !replace;
         const frame = part("div", "absolute inset-0 invisible");
-        frame.inert = true;
+        frame.inert = !!cover;
         if (!viewer && height) frame.style.minHeight = height - line.offsetHeight + "px";
         pages.prepend(frame);
         let send: ((msg: unknown) => void) | undefined;
@@ -311,7 +333,8 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
           },
           role: viewer ? "viewer" : undefined,
           screen: {
-            kind, current: live,
+            type: screen.type, action: screen.action, current: live,
+            changed() { if (live()) refresh(true); },
             hello() {
               if (!live()) return;
               sent = data;
@@ -327,27 +350,31 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
                 askedHit = false;
                 fileShellCount(msg.control ? "screen-press/control" : "screen-press/other", 1);
               }
-              if (msg.type !== "alto:answer" || !pressed || viewer || frame.inert || !loaded || !screen.gives?.kind) return;
-              const answer = json(msg.data);
-              if (answer === undefined) return;
-              let says: string | undefined;
-              if (answer && typeof answer === "object" && !Array.isArray(answer) && Object.hasOwn(answer, "says")) {
-                says = cleanText((answer as Record<string, unknown>).says, Infinity);
-                if (!says || [...says].length > 120) {
-                  pushLog(app.id, { level: "warn", text: "Alto dropped an answer. The says field must hold a string of 1 to 120 characters.", time: Date.now() });
-                  return;
-                }
+              if (msg.type !== "alto:answer" || !pressed || viewer || frame.inert || !loaded || screen.action === "view") return;
+              const value = json(msg.data);
+              const answer = screen.action === "respond" ? readAnswer(screen.type, data, value)?.answer : value;
+              if (!answer || typeof answer !== "object" || Array.isArray(answer)) {
+                pushLog(app.id, { level: "warn", text: `Alto dropped an invalid ${screen.type}/${screen.action} answer.`, time: Date.now() });
+                return;
               }
-              post({ type: "alto:embed-answer", revision, data: answer, ...(says && { says }), kind: screen.gives.kind, app: { did: app.bundleId, name } });
+              post({ type: "alto:embed-answer", revision, data: answer, screenType: screen.type, action: screen.action, app: { did: app.bundleId, name } });
             },
           },
         };
-        if (viewer) {
-          cover.onpointerenter = cover.onpointerdown = cover.onfocus = () => { status.textContent = "Press to use"; };
-          cover.onpointerleave = cover.onblur = () => { status.textContent = "Read-only"; };
+        if (viewer && cover) {
+          cover.onpointerenter = cover.onpointerdown = cover.onfocus = () => { status.textContent = pressToUse; };
+          cover.onpointerleave = cover.onblur = () => { status.textContent = locked; };
           const reveal = (dy: number) => {
             cover.onkeydown = (e) => { if (e.key === "Enter" && e.repeat) e.preventDefault(); };
+            const top = box.getBoundingClientRect().top;
             post({ type: "alto:embed-scroll", dy });
+            window.setTimeout(() => {
+              if (!live() || quietAt || box.getBoundingClientRect().top !== top) return;
+              status.textContent = "Scroll to see all of it";
+              window.setTimeout(() => {
+                if (!quietAt) status.textContent = cover.matches(":hover, :focus") ? pressToUse : locked;
+              }, 1600);
+            }, 350);
           };
           cover.onclick = (e) => {
             if (!e.isTrusted || !live() || !loaded || !guard.check(cover, reveal)) return;
@@ -361,12 +388,12 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
               askedHit = true;
               send?.({ type: "alto:screen-press", x: e.clientX - r.x, y: e.clientY - r.y });
             }
-            void start(false, stop);
+            void start(stop);
           };
         }
         const fail = () => { if (live()) failed(); };
         try {
-          // Pin URL installs too. A newer bundle may no longer list this path or kind.
+          // Pin URL installs too. A newer bundle may no longer list this path, type and action.
           end = await shell.mount(frame, { ...app, followsUrl: undefined }, screen.path, embed, {
             fail,
             loaded(on) {
@@ -387,7 +414,7 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
                 ready = () => {
                   frame.inert = false;
                   fit();
-                  if (cover.matches(":focus-visible")) frame.querySelector("iframe")?.focus({ preventScroll: true });
+                  if (cover?.matches(":focus-visible")) frame.querySelector("iframe")?.focus({ preventScroll: true });
                 };
                 uncover();
               } else ready = undefined;
@@ -398,32 +425,47 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
           fail();
         }
       };
-      void start(true);
+      void start();
     };
 
-    const refresh = (menu = false) => {
+    const refresh = (menu = asking) => {
+      asking = menu;
       reset();
-      if (!kind || personNow() === undefined || signOutUnderWay()) return;
+      if (!type) {
+        box.style.visibility = "visible";
+        panelInBox().textContent = nothing;
+        return;
+      }
+      if (personNow() === undefined || signOutUnderWay()) return;
+      const name = type;
       key = accountKey();
       const turn = generation;
       void listApps().then((all) => {
         if (turn !== generation || key !== accountKey() || signOutUnderWay()) return;
-        const apps = all.filter((a) => opens(a, kind)).sort((a, b) => Number(b.bundleId === wish) - Number(a.bundleId === wish));
+        opened = requested;
+        let apps = all.filter(a => screenFor(a, name, opened));
+        if (!apps.length && opened !== "view") {
+          opened = "view";
+          apps = all.filter(a => screenFor(a, name, opened));
+        }
+        key = accountKey();
         const kept = chosen(key);
         const picked = apps.find((a) => installKey(a) === kept);
         if (kept && !picked) chooseScreen(key);
         box.style.visibility = "visible";
         if (picked && !menu) return open(picked, false);
+        asking = true;
         guard.reset();
         const panel = panelInBox();
         if (!apps.length) {
-          panel.textContent = "Nothing here opens this kind yet.";
+          panel.textContent = nothing;
           const did = parseDid(wish);
           if (did) panel.append(button("Get " + (did.method === "web" ? did.host : did.id), () => openPage("/a/" + encodeURIComponent(did.id))));
           return;
         }
-        const what = kind.slice(kind.lastIndexOf("/") + 1).replaceAll("-", " ");
-        panel.append(part("div", "font-medium wrap-anywhere", "Open this " + what + " from " + by.name + " with"));
+        const what = screenTypes[name].name.toLowerCase();
+        const verb = opened === "respond" ? "Respond to" : opened === "edit" ? "Edit" : "View";
+        panel.append(part("div", "font-medium wrap-anywhere", verb + " this " + what + " from " + by.name + " with"));
         for (const app of apps) {
           const name = nameOf(app);
           const pick = button("", () => void open(app, true), pillButton + " secondary max-w-full");
@@ -436,37 +478,45 @@ export function dataSlot(shell: EmbedShell<InstalledApp>): Slot {
     };
     const offApps = onAppsChanged(() => {
       const was = viewing;
+      if (!type) return;
       if (!was) return refresh();
-      void getApp(was.id).then((now) => {
-        if (viewing === was && (!now || installKey(now) !== installKey(was) || now.hash !== was.hash || !opens(now, kind))) refresh();
+      const name = type;
+      void listApps().then((apps) => {
+        if (viewing !== was) return;
+        const now = apps.find(a => a.id === was.app.id);
+        if (!now || installKey(now) !== installKey(was.app) || !screenFor(now, name, opened, was.path) ||
+            (opened !== requested && apps.some(a => screenFor(a, name, requested)))) return refresh(true);
+        if (now.hash !== was.app.hash) refresh();
       }, () => { if (viewing === was) failed(); });
     });
     const offChoice = onChoiceChanged(() => {
-      if (viewing && chosen(key) !== installKey(viewing)) refresh();
+      if (viewing && chosen(key) !== installKey(viewing.app)) refresh(true);
     });
     const offAccount = onAccount(() => {
       // Never hand an entry left over from another account to this person's choice.
       if (key && key !== accountKey()) {
-        kind = "";
+        type = undefined;
         data = undefined;
         reset();
-      } else if (!key && kind) refresh();
+      } else if (!key && type) refresh();
     });
     return {
       placed: guard.placed,
       receive(msg) {
         if (msg.type !== "alto:embed-data") return;
         const value = json(msg.data);
-        const same = kind === msg.kind && wish === msg.app;
-        kind = typeof msg.kind === "string" && msg.kind.length <= 318 && value !== undefined ? msg.kind : "";
+        const request = namedScreen(screenType(msg.screenType), msg.action);
+        const same = type === request?.type && requested === request?.action && wish === msg.app;
+        type = value !== undefined ? request?.type : undefined;
+        requested = request?.action ?? "view";
         wish = typeof msg.app === "string" ? msg.app : undefined;
         data = value;
         revision = typeof msg.revision === "number" ? msg.revision : undefined;
         // Only a running viewer may take an update in place. Drop an unlocked or still starting frame.
-        if (kind && same && update && key === accountKey()) {
+        if (type && same && update && key === accountKey()) {
           guard.reset();
           update();
-        } else refresh();
+        } else refresh(same && asking);
       },
       stop() {
         offAccount();

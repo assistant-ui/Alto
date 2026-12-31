@@ -57,7 +57,7 @@ function frameIn(
   const screen = import.meta.env.VITE_APP_SCREENS === "1" ? embed?.screen : undefined;
   const current = screen && ((a: InstalledApp) => screen.current() && !a.brought && !a.remote &&
     a.bundleId === app.bundleId && a.install === app.install && a.hash === app.hash &&
-    !!a.screens?.some((v) => v.path === opts.startPath && v.opens.kind === screen.kind));
+    !!a.screens?.some((v) => "type" in v && v.path === opts.startPath && v.type === screen.type && v.action === screen.action));
   const onAccess = picture || opts.front ? (_: AccessProblem | null, unread: boolean) => unread && on.fail("Alto can't open this file here.") : undefined;
   const handlers: LaunchHandlers = {
     onError: on.fail,
@@ -82,7 +82,7 @@ function frameIn(
       frame.remove();
       throw error;
     }
-  }, { hold, current, gone: handlers.onHide, placeGone: on.placeGone, shows: !!picture, failed: (error) => on.fail(told(error).message) });
+  }, { hold, current, changed: screen?.changed, gone: handlers.onHide, placeGone: on.placeGone, shows: !!picture, failed: (error) => on.fail(told(error).message) });
 }
 
 /** The live file `find` names, opened in `box` as its tab runs it, with the person's role: Browse's file to use or app to try, and the assistant's home file. */

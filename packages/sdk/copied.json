@@ -1,4 +1,6 @@
 {
+  "screen-schemas": "../protocol/src/screen-schemas.ts",
+  "screen-types": "../protocol/src/screen-types.ts",
   "index": "src/index.ts",
   "statewire-serve": "src/statewire/statewire-serve.ts",
   "parent-origin": "src/page/parent-origin.ts",

@@ -11,15 +11,16 @@
 <script type="module">
   import "alto-ui/kit.css";
   import { alto } from "@alto-os/sdk";
+  import { readAnswer } from "../../../../packages/protocol/src/screen-types.ts";
 
   // Fixtures. In an inbox both identities come from trusted records outside the entry's JSON.
   const myAgent = "agent-1";
   const entries = [
-    { author: "agent-1", kind: "candidate", data: { id: "c_12", name: "Wrong name" } },
-    { author: "agent-1", kind: "candidate", data: { id: "c_25" } },
-    { author: "agent-1", kind: "candidate", data: { id: "missing" } },
-    { author: "agent-1", kind: "role", data: { id: "r_1" } },
-    { author: "agent-2", kind: "candidate", data: { id: "c_12" } },
+    { author: myAgent, type: "candidate", data: { id: "c_12", name: "Wrong name" } },
+    { author: myAgent, type: "candidate", action: "respond", data: { id: "c_25", name: "Sam Finch" } },
+    { author: myAgent, type: "candidate", data: { id: "missing", name: "Unknown" } },
+    { author: myAgent, type: "mail", action: "edit", data: { to: ["Sam Finch <sam@example.com>"], body: "Hi Sam, could you meet on Monday?" } },
+    { author: "agent-2", type: "candidate", data: { id: "c_12", name: "Iris Bell" } },
   ];
 
   const columns = Array.from(document.querySelectorAll("section"), section => {
@@ -28,7 +29,7 @@
     let screen, current;
     return entry => {
       const own = entry?.author === myAgent;
-      if (!own || entry.kind !== current?.kind) {
+      if (!own || entry.type !== current?.type || entry.action !== current?.action) {
         screen?.remove();
         screen = undefined;
       }
@@ -36,18 +37,22 @@
       section.hidden = !entry;
       answer.textContent = "";
       if (!entry) return;
-      const { kind, data } = entry;
-      section.querySelector("p").textContent = "Review " + kind + " " + data.id + ".";
+      const { type, action, data } = entry;
+      section.querySelector("p").textContent = type === "mail" ? "Edit the note to Sam." : "Review " + data.name + ".";
       slot.hidden = !own;
       if (!own) return;
       if (screen) return screen.update(data);
-      screen = alto.embedData(slot, { kind: "alto-os.com/" + kind, data }, {
-        onAnswer(result, { app, kind: reply, says }) {
-          if (!current || result?.id !== current.data.id) return;
-          const valid = kind === "candidate"
-            ? reply === "alto-os.com/candidate-answer" && result.step === "interview"
-            : reply === "alto-os.com/role-answer" && result.state === "paused";
-          if (valid) answer.textContent = says ? app.name + " said “" + says + "”" : app.name + " · " + (kind === "candidate" ? result.step : result.state);
+      screen = alto.embedData(slot, { type, action, data }, {
+        onAnswer(result, from) {
+          if (from.type !== type || from.action !== action) return;
+          if (action === "edit") {
+            // This example accepts only the original recipient and a plain text body.
+            if (typeof result?.body === "string" && Array.isArray(result.to) && result.to.length === 1 &&
+                result.to[0] === current.data.to[0] && Object.keys(result).length === 2) answer.textContent = result.body;
+          } else {
+            const response = readAnswer(type, current.data, result);
+            if (response) answer.textContent = from.app.name + " · " + response.sentence;
+          }
         },
       });
     };

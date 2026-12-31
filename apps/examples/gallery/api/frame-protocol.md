@@ -61,7 +61,7 @@ The page can paint before a hosted file connects. Use [`alto.ready()`](#/app-sdk
 | `alto:navigate` | The parent requests an app path and can supply history state, a scroll position and whether the page has to load. This is for paths inside the app. |
 | `alto:open-external` and `alto:open-external:reply` | Ask the parent to handle a link. Check for refusal and leave a usable fallback. |
 | `alto:pressed` | The frame reports input. The parent still checks browser activation where required. |
-| `alto:focus` | In WebKit, Alto’s script tells the parent when a shown file’s window gains focus. |
+| `alto:focus` | Alto’s script can tell the parent when a viewer gains focus. |
 | `alto:restore-caret` | When the parent returns focus to a frame, it asks Alto’s script to restore the caret in the field the person just left. |
 | `alto:save-key` | Pass an unhandled Command-S or Ctrl-S to the shell’s save action. |
 | `alto:assistant-key` | Pass an unhandled Command-period or Ctrl-period to the shell’s assistant action. |
@@ -138,11 +138,11 @@ An app needs the appropriate declaration and access to the file. Use [`alto.agen
 
 <!-- app-screens -->
 
-Experimental, not available yet. For an installed app screen, `alto:embed` carries just the slot ID and geometry. The showing app sends `alto:embed-data` with `{ id, kind, app?, data, revision }` once and on updates. For now Alto takes it only from Inbox. The screen gets data in its hello and over `alto:data`. On the unlocking press the shell sends `alto:screen-press` with `{ x, y }` to the viewer frame, which replies with the same type and `{ control: boolean }`. The shell relays excess vertical scroll distance as `alto:embed-scroll` with `{ id, dy }`.
+Experimental, not available yet. For an installed app screen, `alto:embed` carries just the slot ID and geometry. The showing app sends `alto:embed-data` with `{ id, screenType, action?, app?, data, revision }` once and on updates. For now Alto takes it only from Inbox. The screen gets data in its hello and over `alto:data`. A view keeps its viewer role until it closes. On the unlocking press for edit or respond the shell sends `alto:screen-press` with `{ x, y }` to the viewer frame, which replies with the same type and `{ control: boolean }`. The shell relays excess vertical scroll distance as `alto:embed-scroll` with `{ id, dy }`.
 
 `alto:embed-size` carries the panel height or the reported page height plus Alto’s line. The showing app may recognize the chosen app by its height. A null height restores the original slot size when the page reports none.
 
-Only an unlocked screen with a declared answer kind and a recent press can send an answer. The shell forwards it as `alto:embed-answer` with `{ id, revision, data, kind, app: { did, name }, says?: string }`. The revision ties it to the current data. If the answer has a `says` field, the shell drops the answer unless the field is text of 1 to 120 characters after cleaning. It sends the cleaned words alongside the unchanged data. Quote them with the app’s name, never as the person’s words. Without `says`, describe the answer from its fields.
+Only an unlocked edit or response screen with a recent press can send an answer. The installed screen determines the type and action. The shell forwards it as `alto:embed-answer` with `{ id, revision, data, screenType, action, app: { did, name } }`. The revision ties it to the current data. Alto forwards an edit as a JSON object of at most 64 KB. The host must check it against the type’s data schema. For a response, Alto rejects an app-supplied ID and forwards only registered fields. The host calls `readAnswer` with the entry and those fields to get the entry’s ID and a one-line sentence of up to 120 characters.
 
 <!-- /app-screens -->
 
