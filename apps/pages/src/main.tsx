@@ -1881,7 +1881,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     if (grip?.id !== el.dataset.id || grip.top !== top) setGrip({ id: el.dataset.id, top, left: page.left - 30 });
   }
 
-  /** The grip dragged: the block follows as a line where it would land, and lands there when it is let go. */
+  /** The grip dragged: the block follows as a line where it would land, and lands there when it is let go. A drag the browser takes away moves nothing. */
   function drag(e: ReactPointerEvent<HTMLElement>, id: string) {
     if (e.button) return;
     const from = e.clientY;
@@ -1900,12 +1900,14 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       to = { id, after: (next < 0 ? all.at(-1) : all[next - 1])?.id ?? null, top: before ? before.top - 1 : page.bottom + 1, left: page.left, width: page.width };
       setDrop(to);
     };
-    const end = () => {
+    const end = (up: PointerEvent) => {
       handle.removeEventListener("pointermove", move);
       if (!to) return;
-      // The press that ends a drag isn't one on the grip's menu.
-      handle.addEventListener("click", (c) => (c.preventDefault(), c.stopPropagation()), { capture: true, once: true });
-      held.current!.move(to.id, to.after);
+      if (up.type === "pointerup") {
+        // The press that ends a drag isn't one on the grip's menu.
+        handle.addEventListener("click", (c) => (c.preventDefault(), c.stopPropagation()), { capture: true, once: true });
+        held.current!.move(to.id, to.after);
+      }
       setDrop(undefined);
       setGrip(undefined);
     };

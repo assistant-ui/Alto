@@ -2083,6 +2083,8 @@ code.blk {
   background: none;
   color: var(--ink-3);
   cursor: grab;
+  /* A finger or a pen on it drags the block, and doesn't scroll the page. */
+  touch-action: none;
   transition: color 80ms ease-out;
 }
 .grip > .ib:is(:hover, :focus-visible) {
