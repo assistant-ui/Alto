@@ -84,7 +84,7 @@ export class Counter extends DurableObject {
 }
 ```
 
-Two things matter here.
+Three things matter here.
 
 - **The host identifies the caller.** The button can be hidden for viewers. The worker must still check each write because roles can change and other clients can call it.
 - **A page may only show the file.** A card in Library, a preview or another app ([`alto.embedFile`](#/app-sdk/embed-a-page-or-file)) draws the file without the person opening it, and [`alto.onSelection`](#/app-sdk/selection-and-context) fires there. Don’t list the person as present from such a page, and don’t mark anything as read or opened. Its calls run as a viewer’s and only read: `GET` and `HEAD` to your server, to the person’s connections and to your other files.
