@@ -19,6 +19,7 @@ import { useStatewire, type Statewire } from "statewire";
 import type { Commands, State, Wire } from "../backend/src/host";
 import { unpack, type Snapshot } from "../shared/snapshot";
 import type { Change, PageEdit } from "../backend/src/store";
+import { notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import type { Viewport } from "../../shared/viewport";
 import { download } from "./project";
 import { DesignAssistant } from "./assistant";
@@ -50,11 +51,15 @@ function optimistic(state: Wire, command: Statewire.Command<Commands>, current?:
   }
 }
 
+/** The words `changes` write, by layer. */
+const writtenIn = (changes: Op[]): Record<string, string> => Object.fromEntries(changes.flatMap((c) => (c.type === "set" && c.fields.text ? [[c.id, c.fields.text]] : [])));
+
 function File({ worker }: { worker: LiveWorker }) {
-  const [transport] = useState(() => cloudTransport<Wire, Commands>(worker));
+  const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => (answer || method !== "edit" ? undefined : Array.isArray(params[1]) ? writtenIn(params[1]) : {}));
+  const [transport] = useState(() => cloudTransport<Wire, Commands>(worker, { onFlush: kept.onFlush }));
   const current = useRef<Detail>(undefined);
-  const { state: wire, documents, getState, commands, connection, setContext } = useStatewire<Wire | undefined, Commands>({
-    transport, optimistic: (draft, command) => optimistic(draft, command, current.current),
+  const { state: wire, documents, getState, commands, invoke, connection, setContext } = useStatewire<Wire | undefined, Commands>({
+    transport, optimistic: (draft, command) => optimistic(draft, command, current.current), ...kept.keeps,
   });
   const [requested, setRequested] = useState<string>();
   const item = wire?.pages.find((p) => p.id === requested) ?? wire?.pages[0];
@@ -150,7 +155,7 @@ function File({ worker }: { worker: LiveWorker }) {
   async function send(revision: number, changes: Change, request: string, generated = false, target = page) {
     if (Array.isArray(changes)) checkSize(changes);
     const now = revision === getState()!.revision;
-    const answer = sending.add(commands.edit(now && sent.counted ? null : revision, changes, request, generated, target, now ? sent.last : undefined));
+    const answer = sending.add((generated ? notKept<typeof commands>(invoke) : commands).edit(now && sent.counted ? null : revision, changes, request, generated, target, now ? sent.last : undefined));
     sent.last = request;
     if (Array.isArray(changes)) {
       sent.counted++;
@@ -169,9 +174,7 @@ function File({ worker }: { worker: LiveWorker }) {
       }
     } catch (e) {
       if (Array.isArray(changes)) {
-        const written: Record<string, string> = {};
-        for (const c of changes) if (c.type === "set" && c.fields.text) written[c.id] = c.fields.text;
-        words.add(e, written);
+        words.add(e, writtenIn(changes));
       }
       throw e;
     }
@@ -259,7 +262,7 @@ function File({ worker }: { worker: LiveWorker }) {
         </Editor></main>}
       </SkeletonReveal>}
     <RefusedWords words={words} name="Design text.txt" />
-    <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => say((all) => all.filter((t) => t.id !== id))} />
+    <Toasts connection={connection} canEdit={canEdit} toasts={[...kept.toasts, ...toasts]} onClose={(id) => (kept.close(id), say((all) => all.filter((t) => t.id !== id)))} />
   </>;
 }
 
