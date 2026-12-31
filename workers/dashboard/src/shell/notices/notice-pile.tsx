@@ -168,7 +168,7 @@ export function NoticeList({ notes, update, close }: { notes?: Note[]; update: U
           </div>
           <span className="flex items-start -mt-1">
             {!still && <IconButton size="sm" icon="arrow-right-02" label={`Open: ${title}`} tip="Open" onClick={() => open(id)} />}
-            {!stays && <IconButton size="sm" icon="cancel-01" label={`Dismiss: ${title}`} tip="Dismiss" onClick={() => dismiss(id)} />}
+            {!stays && <IconButton size="sm" icon="cancel-01" label={`Dismiss: ${title}`} tip="Dismiss" onClick={firstPress(() => dismiss(id))} />}
           </span>
         </li>
       ))}
