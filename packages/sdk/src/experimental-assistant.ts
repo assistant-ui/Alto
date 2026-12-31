@@ -65,7 +65,7 @@ export type ToOffering = { call: string; tool: string; input: unknown; turn?: st
 export type OfferInFront = { id: string; key: string; app: string; file?: string; tools: AssistantTool[]; starters: string[] };
 /** The assistant's page to Alto. */
 export type FromAssistant = { watch: true } | ({ begin: string; of: string; chat: string } & Worked & For) | { ask: string; turn: string; tool: string; input: unknown } | { drop: string } | ({ making: string; chat: string } & Worked & For) | ({ copied: string; from: string; to: string; toWorked?: boolean } & Worked);
-/** The assistant's own name for the answer it is writing, one for each message of the person's: Alto asks once for it at most, and a no holds for all of it. */
+/** The assistant's own name for the answer it is writing, one for each message of the person's: Alto asks once for it at most whether the assistant may work there or make an app, each time a call takes something away, and a no holds for all of it. */
 type For = { message?: string };
 /** The assistant's word that a conversation has worked in files before: where Alto has no record of it any more, it asks as if it had read some. */
 type Worked = { worked?: boolean };
@@ -114,9 +114,13 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
     const stop = new AbortController();
     running.set(id, stop);
     try {
-      const tool = offered?.tools?.find((t) => t.name === name);
-      if (!tool) throw new Error(`There is no tool ${name} here any more.`);
-      const loss = tool.loses?.(input, { turn });
+      /** As it is offered by now: while the person was asked, it may have been offered anew, or withdrawn. */
+      const tool = () => {
+        const now = offered?.tools?.find((t) => t.name === name);
+        if (!now) throw new Error(`There is no tool ${name} here any more.`);
+        return now;
+      };
+      const loss = tool().loses?.(input, { turn });
       if (loss) {
         await new Promise<void>((go, no) => {
           const over = onAbort(stop.signal, () => no(stop.signal.reason));
@@ -124,7 +128,7 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
           line.say({ losing: id, loss: { title: loss.title, ...(loss.lines && { lines: loss.lines.map(({ was, now }) => ({ was, now })) }) } });
         });
       }
-      const output = await tool.execute(input, { signal: stop.signal });
+      const output = await tool().execute(input, { signal: stop.signal });
       // As JSON, whatever it is: what can't be sent fails here, in words.
       line.say({ answer: id, output: JSON.parse(JSON.stringify(output ?? null)) });
     } catch (e) {

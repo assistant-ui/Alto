@@ -8,6 +8,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- `alto.experimental.assistant` (experimental: it may change or go at any time): a tool may say with `loses(input, { turn })`
+  what a call takes away of what people wrote. Alto shows the person that and asks before the call runs. `turn` is the same
+  for all calls of one answer, to add up many small losses.
 - When a file opens or closes beside an app, the step the app is on keeps the app's `history.state`. Before, that step
   lost it, and Back to it reached the app as a `popstate` with `null`: a Next.js app changed its address and went on
   showing the page it came from, and so did an app of several HTML pages. This holds for every app, whatever version it
