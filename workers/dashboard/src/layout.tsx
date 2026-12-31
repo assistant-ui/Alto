@@ -196,9 +196,11 @@ export function Layout() {
   useEffect(() => {
     const beside = side ?? draftBeside;
     if ((new URLSearchParams(location.search).get("side") ?? undefined) === beside) return;
+    // Already on the way elsewhere (Close all): this would lead back.
+    if (activeAppId(window.location.pathname) !== active) return;
     // The app's own params stay as they were.
     navigate({ pathname: location.pathname, search: withParam(location.search, "side", beside), hash: location.hash }, { replace: true });
-  }, [side, draftBeside, location.pathname, location.search, location.hash, navigate]);
+  }, [side, draftBeside, active, location.pathname, location.search, location.hash, navigate]);
   // An app opened another file (alto.newLiveFile(), alto.files.openInApp(), a
   // page's new window): beside it on a wide screen, else in its place, where
   // back returns to the app that asked.

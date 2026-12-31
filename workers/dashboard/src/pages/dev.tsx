@@ -25,6 +25,7 @@ import { devLook } from "../components/looks";
 import { AppBar, AppCode, AppPreview, DevBar, DevCode, DevLogsHead, DevLogsPanel, DevPreview, useDevApp, useDraftMenu, useLogs } from "../developer/workspace/dev-workspace";
 import { downloadApp } from "../apps/install/bundle-file";
 import { openHomeFile } from "../files/opening/open-file";
+import { stillHere } from "../shell/tabs/navigation/still-here";
 
 /** A menu under the button that opened it: Add's or an installed app's. */
 type DevMenu = { anchor: HTMLElement } & ({ kind: "add" } | { kind: "home"; id: string });
@@ -148,8 +149,8 @@ export function Dev() {
   };
   /** How a draft being made ends, from the press on: it opens, or a toast says so with another page or app open by then. */
   const ending = () => {
-    const at = window.location.pathname;
-    return (text: string, draft: { id: string }) => (window.location.pathname === at ? navigate(`/dev/${draft.id}`) : say(text));
+    const still = stillHere("pathname");
+    return (text: string, draft: { id: string }) => (still() ? navigate(`/dev/${draft.id}`) : say(text));
   };
   const homeFork = async (app: AppSummary) => {
     const end = ending();

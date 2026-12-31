@@ -1,5 +1,6 @@
 // Words for times, sizes, counts, token counts and sessions, as the page writes them.
 
+import { otherYear } from "alto-ui/by-day";
 import { fromTable } from "alto-ui/from-table";
 
 export const size = (bytes: number) =>
@@ -10,7 +11,7 @@ export const tokens = (n: number) => (n < 1000 ? String(n) : n < 1e6 ? `${(n / 1
 /** `n` and its noun, singular for one: "1 file", "2 files". */
 export const count = (n: number, noun: string) => `${n.toLocaleString("en")} ${n === 1 ? noun : `${noun}s`}`;
 
-export const when = (at: string) => new Date(at).toLocaleString("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+export const when = (at: string) => new Date(at).toLocaleString("en", { month: "short", day: "numeric", ...otherYear(Date.parse(at)), hour: "numeric", minute: "2-digit" });
 
 /** The folder a session ran in, as its project: the last part of its path. */
 export const projectOf = (s: { cwd?: string }) => (s.cwd ? s.cwd.split("/").filter(Boolean).pop() : undefined);

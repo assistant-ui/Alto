@@ -49,6 +49,7 @@ import { moveToHost } from "../../../files/move-to-host";
 import { newOf } from "../../../files/create";
 import { filesUnread } from "../../../files/listing/unread";
 import { background, waited } from "../../../platform/browser/stale-chunks";
+import { stillHere } from "../../../shell/tabs/navigation/still-here";
 
 /** Whether `liveWorker` is a file of this app's: the one it runs (`liveFile`), or another of its files the person has. */
 export const ownFile = async (appId: string, liveFile: LiveFile | undefined, liveWorker: string): Promise<boolean> =>
@@ -203,14 +204,14 @@ export async function cloudRequest(
   switch (name) {
     case "alto:new-grain": {
       // alto.newLiveFile(): New, as the app's start page has it (files/create.ts newOf). Opens in its own tab.
-      const at = window.location.pathname;
+      const still = stillHere("pathname");
       const id = await newOf(current);
       if (!id) throw new CloudError("cancelled", "No file was made.");
       const made = await getLiveFile(id);
       // Signed out, an app that keeps its files on hosts alone (files/create.ts newFile).
       if (!made) throw new CloudError("signed-out", accountNeeded(current));
       // Not over another tab the person went to while it was made: the app gets the file either way.
-      if (window.location.pathname === at) own(made.id);
+      if (still()) own(made.id);
       // Not `id`: that names the request its reply answers.
       return { file: made.id, kind: made.kind } satisfies Reply<"alto:new-grain">;
     }
