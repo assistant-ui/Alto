@@ -13,6 +13,7 @@ import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { Notice } from "alto-ui/kit/notice";
 import { newFile } from "alto-ui/new-file";
+import { onPageBack } from "alto-ui/on-page-away";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -135,27 +136,32 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
       if (which === "all") {
         // Those the question counted. One uploaded since stays, and the list read again shows it.
         await read(worker, `/repos/${owner}/${repo}/traces`, { method: "DELETE", body: JSON.stringify({ traces: traces?.map((t) => t.traceId) }) });
+        setTraces(undefined);
+        setProblem(undefined);
         return setTries((n) => n + 1);
       }
       await read(worker, `/repos/${owner}/${repo}/traces/${which.traceId}`, { method: "DELETE" });
       setTraces((t) => t?.filter((x) => x.traceId !== which.traceId));
+      // A list asked for before the delete may still have it: that answer is dropped.
+      setTries((n) => n + 1);
     } catch (e) {
       setDeleteProblem(errorText(e));
     }
   }
+  // The CLI uploads while the page is left open: what it lists is read again on coming back.
+  useEffect(() => onPageBack(() => setTries((n) => n + 1)), []);
   useEffect(() => {
+    // What was read stays on the page while it is read again. One that works clears the last failure.
     let live = true;
-    setTraces(undefined);
-    setProblem(undefined);
     read<TraceListItem[]>(worker, `/repos/${owner}/${repo}/traces`).then(
-      (t) => live && setTraces(t),
+      (t) => live && (setTraces(t), setProblem(undefined)),
       (e) => live && setProblem(errorText(e)),
     );
     return () => {
       live = false;
     };
   }, [worker, owner, repo, tries]);
-  if (problem) return <div className="py-6"><Notice tone="problem" title="Couldn't read these traces" action={{ label: "Try again", run: () => setTries(tries + 1) }}>{problem}</Notice></div>;
+  if (problem && !traces) return <div className="py-6"><Notice tone="problem" title="Couldn't read these traces" action={{ label: "Try again", run: () => setTries(tries + 1) }}>{problem}</Notice></div>;
   if (!traces) return null;
   return (
     <>
@@ -169,6 +175,7 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
           </Button>
         </div>
       )}
+      {problem && <ErrorLine className="py-2.5">Couldn't update this list. {problem}</ErrorLine>}
       {deleteProblem && <ErrorLine className="py-2.5">{deleteProblem}</ErrorLine>}
       {traces.map((t) => (
         <div key={t.traceId} className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2 border-b px-2 hover:bg-foreground/[0.03]">
@@ -307,6 +314,7 @@ function Host({ worker }: { worker: LiveWorker }) {
   const line = login && login.line;
   const [problem, setProblem] = useState<string>();
   const [tries, setTries] = useState(0);
+  useEffect(() => onPageBack(() => setTries((n) => n + 1)), []);
   useEffect(() => {
     // Only the latest read answers: an older one landing late changes nothing. One that works clears the last failure.
     let latest = true;
@@ -357,7 +365,12 @@ function Host({ worker }: { worker: LiveWorker }) {
         </main>
       ) : (
         <main className="mx-auto w-full max-w-3xl flex-1 overflow-auto px-gutter">
-          {owner && repo ? <Traces worker={worker} host={host} owner={owner} repo={repo} /> : <Repos host={host} line={line} />}
+          {owner && repo ? <Traces key={`${owner}/${repo}`} worker={worker} host={host} owner={owner} repo={repo} /> : (
+            <>
+              {problem && <ErrorLine className="py-2.5">Couldn't update this list. {problem}</ErrorLine>}
+              <Repos host={host} line={line} />
+            </>
+          )}
         </main>
       )}
     </div>
