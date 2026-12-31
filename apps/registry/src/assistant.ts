@@ -173,6 +173,7 @@ export function toolsOf(desk: () => Desk, seen: Map<string, number>, did: (part:
       type: "object",
       properties: { from: { type: "string", enum: ["team", "alto"] }, name: { type: "string", description: "Its name as listed, such as date-picker, or that of a part another read named." } },
       required: ["from", "name"],
+      additionalProperties: false,
     },
     act: async ({ from, name }: { from: string; name: string }) => {
       if (from === "alto") return { said: `Read ${ALL.find(([one]) => one === name)?.[1] ?? name}`, answer: await readKit(name) };
@@ -184,7 +185,7 @@ export function toolsOf(desk: () => Desk, seen: Map<string, number>, did: (part:
   const add = tool({
     name: "add",
     description: "Adds a component to the team's registry, for everyone on it. Answers the name it installs as.",
-    inputSchema: { type: "object", properties: { ...WORDS, files: { ...FILES, description: "Its files by path, each its whole text." } }, required: ["title", "about", "files"] },
+    inputSchema: { type: "object", properties: { ...WORDS, files: { ...FILES, description: "Its files by path, each its whole text." } }, required: ["title", "about", "files"], additionalProperties: false },
     act: (change: Change) =>
       attempt("add the component", async () => {
         const { commands, onAdded } = desk();
@@ -200,7 +201,7 @@ export function toolsOf(desk: () => Desk, seen: Map<string, number>, did: (part:
   const save = tool({
     name: "save",
     description: "Changes one of the team's components, for everyone. Read it first. Send only what changes.",
-    inputSchema: { type: "object", properties: { name: { type: "string", description: "Its name as listed. It stays, whatever the title becomes." }, ...WORDS, files: FILES }, required: ["name"] },
+    inputSchema: { type: "object", properties: { name: { type: "string", description: "Its name as listed. It stays, whatever the title becomes." }, ...WORDS, files: FILES }, required: ["name"], additionalProperties: false },
     act: ({ name, ...change }: Change & { name: string }) =>
       attempt("change the component", async () => {
         const { commands } = desk();
@@ -217,7 +218,7 @@ export function toolsOf(desk: () => Desk, seen: Map<string, number>, did: (part:
   const write = tool({
     name: "write",
     description: "Changes the component the person is writing, in their editor. Send only what changes. They save it themselves.",
-    inputSchema: { type: "object", properties: { ...WORDS, files: FILES } },
+    inputSchema: { type: "object", properties: { ...WORDS, files: FILES }, additionalProperties: false },
     act: (change: Change) =>
       attempt("write in the editor", async () => {
         const { open } = desk();

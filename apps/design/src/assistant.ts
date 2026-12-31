@@ -35,7 +35,7 @@ export class DesignAssistant extends Assistant {
         ...(desk.write ? [tool({
           name: "edit_design",
           description: 'Apply ordered actions. Use {type:"artboard",name,width,height,jsx} for a new screen, {type:"append",id,jsx} inside an existing container, {type:"duplicate",ids:[...]} for variants, whose links to and instances of each other follow the copies, {type:"style",id,style} to patch CSS, {type:"set",id,fields:{text}} to change words, {type:"convert",id,kind:"input"} to turn text into an input, {type:"move",id,parent,index} to move. Returns inserted IDs. ' + syntax,
-          inputSchema: { type: "object", properties: { actions: { type: "array", items: { type: "object" } } }, required: ["actions"] },
+          inputSchema: { type: "object", properties: { actions: { type: "array", items: { type: "object" } } }, required: ["actions"], additionalProperties: false },
           act: async ({ actions }: { actions: Action[] }) => {
             const write = here().write;
             if (!write) throw new Error("Only editors can change the design.");
@@ -74,7 +74,7 @@ export class DesignAssistant extends Assistant {
         tool({
           name: "read_design",
           description: "The design as it is now, or one layer with what is in it, by its id. One too long for one answer comes with only the ids and names of what is directly in it (its artboards, its children): read those by id. Read it again when an edit is refused because the design changed.",
-          inputSchema: { type: "object", properties: { id: { type: "string" } } },
+          inputSchema: { type: "object", properties: { id: { type: "string" } }, additionalProperties: false },
           act: ({ id }: { id?: string }) => {
             const now = here();
             // The page can be a moment behind the last edit's own answer.
