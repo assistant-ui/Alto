@@ -83,7 +83,11 @@ export interface PermissionRequest {
 }
 
 export interface EmbedOptions {
-  /** Experimental. The app page to open, e.g. "/reply.html". Omit to open the app's start page. */
+  /**
+   * Experimental. The app page to open, e.g. "/reply.html". Omit to open the app's start page.
+   * The manifest lists screens for discovery. A site that knows a path can open it directly,
+   * even if it isn't listed. The path leaves the app's backend, AI and network access unchanged.
+   */
   path?: string;
   /**
    * A signed .wbn (URL or bytes), an unsigned .wbn on the embedding page's own origin, or a remote app.
@@ -236,7 +240,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   const answered = new Map<Capability, boolean>();
   const asking = new Map<Capability, Promise<boolean>>();
   let destroyed = false;
-  const tools = serveTools(iframe, () => live.services?.unstable_tools, path !== undefined);
+  const tools = serveTools(iframe, () => live.services?.unstable_tools);
   // The sandbox can get the hello before the SDK listens. Keep what this page got until it says it's listening.
   let page: { sent?: string; listening?: boolean } = {};
   const sendData = () => {

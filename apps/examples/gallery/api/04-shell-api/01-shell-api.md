@@ -81,6 +81,8 @@ These settings belong to one embed. To change them, destroy it and create anothe
 
 **Experimental, unreleased.** Open a page at its path in the app. Let a person or agent suggest an operation such as replying to a thread. Look up the authorized thread and choose the bundle, page, input and tools in trusted code.
 
+A site can open any page of your app directly, so each page must check its own input and never perform an action just because it opened.
+
 ```tsx
 <AltoApp
   key={threadId}

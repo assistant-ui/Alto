@@ -11,9 +11,9 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
   today", which is another time for most people. It says so too when a request could take the app over the limit and the
   app has spent something today.
 - Experimental. Open a page with `path` in `<AltoApp>` or `embedApp`. Changing the path opens a new frame.
-  The React component reports invalid options through `onError`.
-- On a page opened by path, a tool replaced during input validation no longer runs. Removing a tool signals
-  unfinished calls to stop.
+  On invalid options, the React component answers no to its open permission prompt and reports the error through `onError`.
+- On every page, a tool replaced during input validation no longer runs. Removing a tool signals
+  unfinished calls to stop. Replacing a tool after it starts still lets it return its result.
 
 ## 0.0.15
 

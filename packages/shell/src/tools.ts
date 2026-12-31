@@ -86,7 +86,7 @@ function pressedIn(iframe: HTMLIFrameElement, event: MessageEvent, ownPress: num
 }
 
 /** Answers one embed's app with what its site offers now (`offered`). */
-export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | undefined, view = false) {
+export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | undefined) {
   const pending = new Set<() => void>();
   const start = () => ({ shown: new Set<string>(), gone: new AbortController() });
   let page = start();
@@ -110,18 +110,17 @@ export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | und
     // Replacing a function during validation retires it. After dispatch, an inline React tool
     // may have re-rendered as a result of its own write. Only a withdrawal revokes that call.
     let dispatched = false;
-    const revoked = view ? new AbortController() : undefined;
-    const signal = revoked ? AbortSignal.any([gone.signal, revoked.signal]) : gone.signal;
+    const revoked = new AbortController();
+    const signal = AbortSignal.any([gone.signal, revoked.signal]);
     const recheck = () => {
       const current = find(data.tool);
-      if (!current || (!dispatched && current !== tool)) revoked?.abort();
+      if (!current || (!dispatched && current !== tool)) revoked.abort();
     };
-    if (view) pending.add(recheck);
+    pending.add(recheck);
     running++;
     try {
       const input = await check(tool.inputSchema, data.input);
-      const current = find(data.tool);
-      if (signal.aborted || !current || (view && current !== tool)) throw notOffered();
+      if (signal.aborted || find(data.tool) !== tool) throw notOffered();
       if (input.issues) throw new ToolError("invalid-input", input.issues.map(inWords).join("\n").slice(0, 2000));
       dispatched = true;
       const output = await check(tool.outputSchema, await tool.execute(input.value, { shown, signal }));
@@ -129,7 +128,7 @@ export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | und
       if (signal.aborted || !find(data.tool)) throw notOffered();
       return output.value;
     } catch (error) {
-      throw revoked?.signal.aborted ? notOffered() : error;
+      throw revoked.signal.aborted ? notOffered() : error;
     } finally {
       running--;
       pending.delete(recheck);

@@ -99,7 +99,17 @@ export function AltoApp({ src, path, did, sandbox, salt, unstable_network, class
   const latest = useRef(liveOptions);
   latest.current = liveOptions;
 
+  const destroy = () => {
+    embed.current?.destroy();
+    embed.current = null;
+    setPrompt((p) => {
+      p?.answer(false);
+      return undefined;
+    });
+  };
   const invalidOptions = (cause: unknown) => {
+    // An invalid replacement must not leave the previous site's tools or permission question active.
+    destroy();
     if (!(cause instanceof TypeError || cause instanceof RangeError)) throw cause;
     setLoaded(false);
     latest.current.onError(new EmbedError("invalid-options", cause.message));
@@ -108,9 +118,6 @@ export function AltoApp({ src, path, did, sandbox, salt, unstable_network, class
     try {
       embed.current?.update(latest.current);
     } catch (cause) {
-      // An invalid replacement must not leave the previous site's tools callable.
-      embed.current?.destroy();
-      embed.current = null;
       invalidOptions(cause);
     }
   });
@@ -127,14 +134,7 @@ export function AltoApp({ src, path, did, sandbox, salt, unstable_network, class
     } catch (cause) {
       invalidOptions(cause);
     }
-    return () => {
-      embed.current?.destroy();
-      embed.current = null;
-      setPrompt((p) => {
-        p?.answer(false);
-        return undefined;
-      });
-    };
+    return destroy;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a URL or an app from a URL by what it names, not the object
   }, [srcKey(src), path, did, sandbox, salt, unstable_network, tries]);
 
