@@ -27,7 +27,7 @@ import { templateItems } from "./templates";
 import { KEY_TO_SHAPE, KEY_TO_TOOL, Toolbar } from "./tools";
 import { TopBar } from "./top-bar";
 import { useEvent } from "./use-event";
-import { K_MAX, K_MIN, useBoardViewport } from "./viewport";
+import { K_MAX, K_MIN, useBoardViewport, useCaretInSight } from "./viewport";
 import { hasWords, useBoardWords } from "./words";
 
 /** The board's commands, as the page sends them: the file's, or this browser's own. */
@@ -134,6 +134,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   const ai = useAiBoard({ items, real, canEdit, send, history, moves, setSel, setToasts, flash, top, full, rect, toBoard, viewOf, glide });
   const { editing, setEditing, onText, onFit, removed, lost } = useBoardWords({ real, canEdit, send, root, history, holding: () => gestures.holding(), drawingParts: ai.drawing.parts, top, setSel: takeSel, setToasts, movingOut, begun });
   useLayoutEffect(() => void acts.current++, [editing]);
+  useCaretInSight(root, !!editing, view, setView);
   const gestures = useBoardGestures({ items, real, byId: () => byId, sel, setSel, look, tool, setTool, shape, canEdit, space, view, setView, editing, setEditing, run: change, full });
   const { preview, draft, faint, band, guides, joining, busy, panning, cancel, onPointerDown, onPointerMove, onPointerUp } = gestures;
   const { onCursorMove, onCursorLeave } = useBoardPresence({ peersCount: peers.length, onPresence, sel, preview, draft, real, toBoard });
