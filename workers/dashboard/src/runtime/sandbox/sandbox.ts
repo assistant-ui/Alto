@@ -46,7 +46,7 @@ import { ask as askKept, askKey, keep, keepKey } from "../../platform/storage/ke
 import { SDK_REQUESTS, sdkRequest, READ_ONLY } from "./messages/sdk-requests";
 import { Signs, signWords } from "./sign-words";
 import type { serveEmbeds, EmbeddedSelection, EmbedOf } from "./embeds";
-import { SCREEN_HOSTS } from "./app-screen-hosts";
+import { opensScreens } from "./app-screen-hosts";
 import { addShellPart, askToLeave } from "../dbat/dbcr";
 import { hostSignIn } from "./sign-in-start";
 import { takeOpenStart } from "../../shell/tabs/opening";
@@ -663,7 +663,7 @@ export function launch(
     post = visibility.track(data.id, post);
     if (type === "alto:pressed") maySwap = true;
     if (sdkRequest(type)) return answerSdk(event, post);
-    if (type === "alto:embed" || type === "alto:embed-end" || type === "alto:selection" || (import.meta.env.VITE_APP_SCREENS === "1" && type === "alto:embed-data" && SCREEN_HOSTS.includes(app.bundleId))) {
+    if (type === "alto:embed" || type === "alto:embed-end" || type === "alto:selection" || (import.meta.env.VITE_APP_SCREENS === "1" && type === "alto:embed-data" && opensScreens(app))) {
       // One level only. All slot messages wait on the same imports, in order, and belong to one document.
       if (embed || app.remote) return;
       // Its code can fail to load. The next message then tries again.

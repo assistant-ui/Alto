@@ -508,6 +508,14 @@ export function heritageLine(heritage: Heritage[] | undefined): string | undefin
   return `Forked from ${last.name ?? "another app"}${by ? ` by ${by}` : ""}`;
 }
 
+/** The screens from a verified manifest, in declaration order. */
+export function manifestScreens(manifest: unknown): AppScreen[] | undefined {
+  const entries = platformFields(manifest)?.screens;
+  if (!Array.isArray(entries)) return;
+  const screens = entries.map(readScreen).filter(s => s !== undefined);
+  if (screens.length) return screens.slice(0, MAX_SCREENS);
+}
+
 /** What Alto reads from an app's manifest (findManifest): the boot fields and the rest. */
 export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
   const out: ManifestInfo = bootManifestInfo(m);
@@ -527,10 +535,8 @@ export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
     const embeddable = parseEmbeddable(fields.embeddable);
     if (embeddable) out.embeddable = embeddable;
     if (typeof __ALTO_APP_SCREENS__ === "undefined" || __ALTO_APP_SCREENS__) {
-      if (Array.isArray(fields.screens)) {
-        const screens = fields.screens.map(readScreen).filter(s => s !== undefined);
-        if (screens.length) out.screens = screens.slice(0, MAX_SCREENS);
-      }
+      const screens = manifestScreens(m);
+      if (screens) out.screens = screens;
     }
     if (fields.embeddableFiles === true) out.embeddableFiles = true;
     if (fields.movesIn === true) out.movesIn = true;
