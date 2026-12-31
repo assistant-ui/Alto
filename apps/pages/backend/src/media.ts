@@ -91,6 +91,13 @@ export class Media {
     }
   }
 
+  /** After an edit: a file it brought back (Undo) is gone no more, so its week starts over once it is removed again. */
+  back(): void {
+    const gone = this.#sql(`SELECT id FROM media WHERE gone IS NOT NULL`);
+    const shown = gone.length ? this.#shown() : undefined;
+    for (const { id } of gone) if (shown!.has(String(id))) this.#sql(`UPDATE media SET gone = NULL WHERE id = ?`, id);
+  }
+
   /** Marks what no block shows since now, and deletes what none has shown for KEPT. */
   async sweep(): Promise<void> {
     const shown = this.#shown();
