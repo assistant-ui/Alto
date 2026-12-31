@@ -76,11 +76,29 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
   let handoff: "owner" | "page" | undefined;
   /** The step the app was last shown on. The app hears how far the next one lies from it. */
   let index: number | undefined;
-  // history.go queues steps. Two Back calls can both see the last step before either has moved the window.
-  const going: { to: number; reply?: StepReply }[] = [];
+  // The steps the app asked for. The first is under way, to the step `to`. The next starts once that has arrived: WebKit
+  // makes one step of two asked for at once.
+  const going: { by: number; to?: number; reply?: StepReply }[] = [];
   function cancelSteps() {
     for (const step of going) step.reply?.();
     going.length = 0;
+  }
+  /** Starts the first of them, counted from the step the window is on. One it can't take is refused, and the next is tried. */
+  function startStep() {
+    while (going.length) {
+      const step = going[0]!;
+      const to = (stepShown()?.idx ?? 0) + step.by;
+      // Never past Alto's first page, nor past either end, also of what the browser has discarded.
+      const entry = to < 0 ? undefined : window.navigation.entries()[window.navigation.currentEntry!.index + step.by];
+      if (entry) {
+        step.to = to;
+        // It may never arrive: another navigation took its place.
+        window.navigation.traverseTo(entry.key).committed.catch(() => step === going[0] && cancelSteps());
+        return;
+      }
+      going.shift();
+      step.reply?.();
+    }
   }
 
   function attach(iframe: HTMLIFrameElement, origin: string): LocationHandler {
@@ -94,17 +112,17 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
       // The app's last step may not have been rendered yet: the page this comes from, and its scroll, are that step's.
       if (stepKey !== keyNow()) follow();
       const { active, side, navigate } = route();
-      // The app's own Back or Forward, never past Alto's first page.
+      // The app's own Back or Forward.
       if (step.by) {
         if (!active || !shows(id, side)) return false;
-        const idx = stepShown()?.idx ?? 0;
-        const to = (going.at(-1)?.to ?? idx) + step.by;
-        if (idx + step.by < 0 || to < 0) return false;
-        // history.go silently does nothing past either end, including a step the browser has discarded.
-        const here = window.navigation?.currentEntry;
-        if (here && !window.navigation.entries()[here.index + to - idx]) return false;
-        window.history.go(step.by);
-        if (here || step.reply) going.push({ to, reply: step.reply });
+        if (!window.navigation?.currentEntry) {
+          // An older browser doesn't say where its steps end, so none waits for another here.
+          if ((stepShown()?.idx ?? 0) + step.by < 0) return false;
+          window.history.go(step.by);
+          return true;
+        }
+        going.push({ by: step.by, reply: step.reply });
+        if (going.length === 1) startStep();
         return true;
       }
       // A page also says that the shell doesn't own its history as its tab goes behind another: the same page still, on the
@@ -210,6 +228,7 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
     if (waiting()) return cancelSteps();
     if (by && going[0] && going[0].to !== idx) cancelSteps();
     const reply = by ? going.shift()?.reply : undefined;
+    if (by) startStep();
     // A requested step still reaches the app when two entries have the same address and state.
     let wanted = moveFor(id, stepNow(), now, side);
     if (!wanted && reply) wanted = now;
