@@ -28,10 +28,10 @@ import { openAppFile } from "../../shared/open-file";
 import type { Commands, State } from "../backend/src/host";
 import { sameNote, type Saw } from "../shared/saw";
 import { place } from "../shared/order";
-import { NotesAssistant, takenBack, type Wrote } from "./assistant";
+import { NotesAssistant, takenBack, type Desk, type Wrote } from "./assistant";
 import { Bar } from "./bar";
 import { useMoves } from "./moves";
-import { offerNotes, type Desk } from "./offer";
+import { offerNotes } from "./offer";
 import { filesOf, NoteCard, PictureButton, small, type Note, type Pick } from "./note";
 
 // The file's notes come as its socket opens: one trip to the file less on every opening. What goes with the dial is

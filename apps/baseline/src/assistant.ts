@@ -29,9 +29,11 @@ export function takenBack(wrote: readonly Wrote[], now: string): { text: string;
   return { text: now, left };
 }
 
+/** The notes as the page has them now, which says so each time it draws. `commands`: only for who can change them. */
+export type Desk = { notes: State["notes"]; commands?: ReturnType<typeof useStatewire<State | undefined, Commands>>["commands"] };
+
 export class NotesAssistant extends Assistant {
-  /** The notes as the page has them now, which says so each time it draws. `commands`: only for who can change them. */
-  desk: { notes: State["notes"]; commands?: ReturnType<typeof useStatewire<State | undefined, Commands>>["commands"] } = { notes: [] };
+  desk: Desk = { notes: [] };
   /** It added a note, or changed one: the page marks it (alto-ui/flag), or where the person `read` all it says now, before they approved it, marks it no more. */
   onChanged?: (id: number, wrote: Wrote, read: boolean) => void;
 
@@ -51,52 +53,58 @@ export class NotesAssistant extends Assistant {
       ]
         .filter(Boolean)
         .join("\n\n"),
-      tools: this.desk.commands ? this.#tools(seen, did) : [],
+      tools: this.desk.commands ? toolsOf(() => this.desk, seen, (id) => this.desk.notes.find((note) => note.id === id)?.text, did, this.may, (...made) => this.onChanged?.(...made)) : [],
     };
   }
+}
 
-  #tools(seen: Map<number, string>, did: (part: Part) => void): LanguageModelTool[] {
-    const tool = tooling(did, "Send less.", this.may);
-    const commands = () => {
-      if (!this.desk.commands) throw new Error("Only the file's owner and editors change its notes.");
-      return this.desk.commands;
-    };
-    const text = { type: "string", description: "All that the note says, as plain text, up to 2000 characters." };
-    return [
-      tool({
-        name: "add",
-        description: "Adds a note, for everyone on the file. Answers its id.",
-        inputSchema: { type: "object", properties: { text }, required: ["text"], additionalProperties: false },
-        change: ({ text }: { text: string }) => ({ title: "Add a note", lines: [{ now: text }] }),
-        act: async (sent: { text: string }, read) => {
-          const text = sent.text.trim();
-          const { id } = await commands().add(text, null, null, true);
-          seen.set(id, text);
-          this.onChanged?.(id, { to: text }, read);
-          return { said: "Added a note", answer: { id } };
-        },
-      }),
-      tool({
-        name: "change",
-        description: "Changes what a note says, for everyone on the file.",
-        inputSchema: { type: "object", properties: { id: { type: "integer" }, text }, required: ["id", "text"], additionalProperties: false },
-        // One that takes words out could lose them: the page's Undo is there only until it is closed.
-        change: ({ id, text }: { id: number; text: string }) => {
-          const was = this.desk.notes.find((note) => note.id === id)?.text;
-          return { title: "Change a note", lines: [{ was, now: text }], loses: !!was && !text.includes(was) };
-        },
-        act: async ({ id, text: sent }: { id: number; text: string }, read) => {
-          const text = sent.trim();
-          const from = seen.get(id) ?? this.desk.notes.find((note) => note.id === id)?.text;
-          // A file still served by a build from before it answered with these says neither.
-          const { was = from, now = text } = await commands().change(id, text, from);
-          seen.set(id, text);
-          this.onChanged?.(id, { from: was, to: now }, read);
-          return { said: "Changed a note", answer: { id } };
-        },
-      }),
-    ];
-  }
+/**
+ * What changes the notes `desk` has, for its own assistant and for Alto's (offer.ts). `seen`: what the model knows each note says.
+ * `unseen`: what one it doesn't know says, or a throw.
+ */
+export function toolsOf(desk: () => Desk, seen: Map<number, string>, unseen: (id: number) => string | undefined, did: (part: Part) => void, may?: Assistant["may"], onChanged?: NotesAssistant["onChanged"]): LanguageModelTool[] {
+  const tool = tooling(did, "Send less.", may);
+  const commands = () => {
+    const { commands } = desk();
+    if (!commands) throw new Error("Only the file's owner and editors change its notes.");
+    return commands;
+  };
+  const text = { type: "string", description: "All that the note says, as plain text, up to 2000 characters. No Markdown." };
+  return [
+    tool({
+      name: "add",
+      description: "Adds a note, for everyone on the file. Answers its id.",
+      inputSchema: { type: "object", properties: { text }, required: ["text"], additionalProperties: false },
+      change: ({ text }: { text: string }) => ({ title: "Add a note", lines: [{ now: text }] }),
+      act: async (sent: { text: string }, read) => {
+        // Known as the file keeps it, trimmed: a space more would pass for one somebody else took out.
+        const text = sent.text.trim();
+        const { id } = await commands().add(text, null, null, true);
+        seen.set(id, text);
+        onChanged?.(id, { to: text }, read);
+        return { said: "Added a note", answer: { id } };
+      },
+    }),
+    tool({
+      name: "change",
+      description: "Changes what a note says, for everyone on the file.",
+      inputSchema: { type: "object", properties: { id: { type: "integer" }, text }, required: ["id", "text"], additionalProperties: false },
+      // One that takes words out could lose them: the page's Undo is there only until it is closed.
+      change: ({ id, text }: { id: number; text: string }) => {
+        const was = desk().notes.find((note) => note.id === id)?.text;
+        return { title: "Change a note", lines: [{ was, now: text }], loses: !!was && !text.includes(was) };
+      },
+      act: async ({ id, text: sent }: { id: number; text: string }, read) => {
+        const text = sent.trim();
+        const from = seen.get(id) ?? unseen(id);
+        // A file still served by a build from before it answered with these says neither.
+        const { was = from, now = text } = await commands().change(id, text, from);
+        seen.set(id, text);
+        onChanged?.(id, { from: was, to: now }, read);
+        return { said: "Changed a note", answer: { id } };
+      },
+    }),
+  ];
 }
 
 const SYSTEM = `You are the assistant in Baseline, an app of notes on one wall. The person you talk with has it open beside this chat, and others may have it open too.
