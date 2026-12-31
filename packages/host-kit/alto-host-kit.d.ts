@@ -60,7 +60,7 @@ export interface Deployed {
   home?: true;
   /** alto.embeddable: the pages of the app other apps may show inside theirs (alto.embed), by path. */
   embeddable?: string[];
-  /** alto.screens: the methods each registered screen lists in `calls`. A screen that lists none is left out. */
+  /** Kit 80: alto.screens: the methods each registered screen lists in `calls`. A screen that lists none is left out. */
   screens?: { type: string; action: string; calls: string[] }[];
   /**
    * alto.connections: the person's accounts at other services through env.alto.connections (their GitHub with these
@@ -999,7 +999,11 @@ export interface OldSignInRow {
   at: number;
 }
 export interface KeptSignIns {
-  state(def: unknown): Promise<{ status: "needs-client" } | { status: "signed-in" } | { status: "signed-out"; own: boolean; error?: string }>;
+  /**
+   * Pass the answer on to the page whole. Kit 80: error "refused": the provider doesn't take the app's client. `kept`: the
+   * file still has a sign-in whose renewal was refused so; the page then offers to forget it (op "sign-out").
+   */
+  state(def: unknown): Promise<{ status: "needs-client" } | { status: "signed-in" } | { status: "signed-out"; own: boolean; error?: string; kept?: true }>;
   start(def: unknown, input: { state: string; redirectUri: string }): Promise<{ url: string } | { error: "needs-client" }>;
   /** The flow kept the definition it started with. */
   finish(input: { state: string; code?: string; error?: string }): Promise<{ ok: true } | { error: string }>;
