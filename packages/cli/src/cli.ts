@@ -2602,9 +2602,9 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const over = max ? paths.findIndex((_, i) => sizes[i]! > max) : -1;
       if (over >= 0) throw new Usage(`${paths[over]} is too large: a file is at most ${sizeLabel(max!)} on this board.`);
       const files = paths.map((path) => ({ name: basename(path), bytes: readFileSync(path) }));
-      for (const { name, bytes } of files) {
-        if (!isView(name)) continue;
-        const exit = await runOnBoard(board.client, "views", viewCheck(name, bytes), { out: () => {}, err: io.err });
+      const checks = files.filter(({ name }) => isView(name)).map(({ name, bytes }) => viewCheck(name, bytes));
+      for (const check of checks) {
+        const exit = await runOnBoard(board.client, "views", check, { out: () => {}, err: io.err });
         if (exit === undefined) break; // A board from before views.
         if (exit !== 0) return exit;
       }

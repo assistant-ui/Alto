@@ -12,12 +12,16 @@ export function viewRefusal(text: string, names: string[]) {
 }
 
 export function checkViewSize(name: string, size: number) {
-  if (size > 64 * 1024) throw new Usage(`${name} exceeds the 64 KB limit for a view file.`);
+  if (size > 80 * 1024) throw new Usage(`${name} is over 80 KB, the most a view file can be.`);
 }
 
 export function viewCheck(name: string, bytes: Buffer) {
   checkViewSize(name, bytes.length);
-  return ["check", "--text", bytes.toString("utf8")];
+  try {
+    return ["check", "--text", new TextDecoder("utf-8", { fatal: true }).decode(bytes)];
+  } catch {
+    throw new Usage(`${name} isn't UTF-8 text.`);
+  }
 }
 
 /** Only this machine can read the path. The board checks the same text it gets for a reply's view. */
