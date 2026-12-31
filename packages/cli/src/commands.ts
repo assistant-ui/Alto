@@ -8,7 +8,7 @@ import { attached } from "./boards.ts";
 import { boardCommand } from "./mcp/board-app.ts";
 import { fileNamed, files } from "./surface.ts";
 import { HOST_HELP, hostCommand, hostsCommand, type Out } from "./host.ts";
-import { agentHostCommand } from "./agent-host.ts";
+import { AGENT_HOST_HELP, agentHostCommand } from "./agent-host.ts";
 import { DRIVE_HELP, driveCommand } from "./drive.ts";
 import { SESSION_HELP, sessionCommand } from "./agent-session.ts";
 
@@ -40,8 +40,7 @@ export const COMMANDS = new Map<string, Command>([
   ["dismiss", { group: "files", run: dismissCommand, help: `  alto dismiss <item> '<why>'     An item that needs nothing: closed, and its owner sees why.` }],
   ["host", { group: "hosts", run: hostCommand, help: HOST_HELP }],
   ["hosts", { alias: "host", run: hostsCommand }],
-  // Not in the help yet: the Alto site serves no Alto Agent Host release so far.
-  ["agent-host", { hidden: true, run: agentHostCommand }],
+  ["agent-host", { group: "hosts", run: agentHostCommand, help: AGENT_HOST_HELP }],
   ["drive", { group: "hosts", run: driveCommand, help: DRIVE_HELP }],
   ["session", { group: "hosts", run: sessionCommand, help: SESSION_HELP, quiet: { subcommand: "headers" } }],
 ]);

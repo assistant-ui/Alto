@@ -73,6 +73,12 @@ function put(bytes: Uint8Array): void {
   }
 }
 
+export const AGENT_HOST_HELP = `  alto agent-host setup [claude|codex]
+                                  On a Linux server: makes it a host in your Alto, which runs the agents you start there.
+                                  Gets Alto Agent Host, signed by Alto's release key, and asks for the rest. Run it in a
+                                  terminal of your own.
+  alto agent-host <command> …     Any other command goes to the installed program (status, starts, update).`;
+
 export async function agentHostCommand(rest: string[], io: Out): Promise<number> {
   if (process.platform !== "linux") {
     io.err("alto agent-host is for a Linux server. On a Mac, Alto for Mac runs your agents: https://alto-os.com/mac");
