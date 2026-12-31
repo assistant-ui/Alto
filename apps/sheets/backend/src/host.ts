@@ -9,7 +9,7 @@
 //           clear { range, moves? }  owner, editor: empties the cells in a range, formatting too
 //           insert_rows { row, count?, moves? }   owner, editor: empty rows before `row`; the cells under it move down
 //           delete_rows { row, count?, moves? }   owner, editor: rows from `row`; the cells under them move up
-//           (`moves`: the count a read answered; a change is made where those cells are now, or refused)
+//           (`moves`: the count of the read the addresses are from; a change is made where those cells are now, or refused)
 //           wait_for_events { names?, cursor? }   statewire's: waits for `changed`
 //   Events  changed   cells changed, on the page or by an agent: the range they're in, and how many
 //
@@ -412,23 +412,23 @@ const SheetsHost = resource((file: SheetsFile) => {
   function seenBy(moves: unknown): number {
     if (moves === undefined || moves === null) return state.moves.n;
     if (typeof moves !== "number" || !Number.isInteger(moves) || moves < 0 || moves > state.moves.n)
-      reject(`\`moves\` is the number the last read answered as \`moves\` (now ${state.moves.n}), not ${JSON.stringify(moves)}. Leave it out to change the sheet as it is now.`, "invalid");
+      reject(`\`moves\` is the number a read answered as \`moves\` (now ${state.moves.n}), not ${JSON.stringify(moves)}. Leave it out to change the sheet as it is now.`, "invalid");
     return moves as number;
   }
-  const MOVES_PARAM = { type: "integer", description: "The `moves` your last read answered: the change is refused if rows moved since and its cells can't be followed." };
+  const MOVES_PARAM = { type: "integer", description: "The `moves` of the read you have these addresses from, not of a later one: the change is made where those cells are now, or refused if they can't be followed." };
 
   const mcp = useMcpServer({
     name: "sheets",
-    instructions: `A spreadsheet: rows 1 to ${MAX_ROWS}, columns A to ${colName(MAX_COLS - 1)}. A cell holds an input: a number (12, 1,234.5, 12%), text, TRUE or FALSE, or a formula starting with =. Formulas use references (B3, $B$3), ranges (A1:B9, A:A, 2:5), + - * / ^ & and = <> < > <= >=, and SUM, AVERAGE, MIN, MAX, COUNT, SUMIF, COUNTIF (criteria such as ">10", "<>done", "a*"), IF, AND, OR, NOT, ABS, ROUND, ROUNDUP, ROUNDDOWN, NPV, IRR, PMT and CONCAT. An error shows in its cell: #REF! (off the sheet, or circular), #DIV/0!, #NAME?, #VALUE!, #NUM!, #N/A, #ERROR!, #CALC! (the sheet's formulas read too many cells, or too much long text, at once: use smaller ranges). read gives each cell's input and what it computes to, as people see it, and \`moves\`, how many times rows have been inserted, deleted or sorted. write sets cells by address and leaves the others as they are, so people can edit other cells meanwhile; clear empties a range; insert_rows and delete_rows move the rows under them, and formulas' references follow. People move rows while you work, and then B7 is another cell than the one you read: pass each of those four the \`moves\` your last read answered, and it is made where your cells are now, or refused with a sentence if they can't be followed (read again then). Each answers the \`moves\` after it, for your next call. A cell holds at most ${MAX_INPUT} characters, and the sheet ${MAX_CHARS} in all. wait_for_events waits for changed.`,
+    instructions: `A spreadsheet: rows 1 to ${MAX_ROWS}, columns A to ${colName(MAX_COLS - 1)}. A cell holds an input: a number (12, 1,234.5, 12%), text, TRUE or FALSE, or a formula starting with =. Formulas use references (B3, $B$3), ranges (A1:B9, A:A, 2:5), + - * / ^ & and = <> < > <= >=, and SUM, AVERAGE, MIN, MAX, COUNT, SUMIF, COUNTIF (criteria such as ">10", "<>done", "a*"), IF, AND, OR, NOT, ABS, ROUND, ROUNDUP, ROUNDDOWN, NPV, IRR, PMT and CONCAT. An error shows in its cell: #REF! (off the sheet, or circular), #DIV/0!, #NAME?, #VALUE!, #NUM!, #N/A, #ERROR!, #CALC! (the sheet's formulas read too many cells, or too much long text, at once: use smaller ranges). read gives each cell's input and what it computes to, as people see it, and \`moves\`, how many times rows have been inserted, deleted or sorted. write sets cells by address and leaves the others as they are, so people can edit other cells meanwhile; clear empties a range; insert_rows and delete_rows move the rows under them, and formulas' references follow. People move rows while you work, and then B7 is another cell than the one you read: pass each of those four the \`moves\` of the read you have the addresses from, and it is made where your cells are now, or refused with a sentence if they can't be followed (read again then). Go on with that \`moves\` and those addresses until you read again, also after your own insert_rows and delete_rows. The \`moves\` those two answer goes with the rows as they are after them: use it for the new rows, at the \`row\` answered. A cell holds at most ${MAX_INPUT} characters, and the sheet ${MAX_CHARS} in all. wait_for_events waits for changed.`,
     tools: {
       read: tool({
-        description: `The cells in a range (${RANGE_HELP}; left out, every used cell): each one's input, its computed value, the text it shows where that differs, and an error's reason. At most ${READ_CELLS} cells a read, in whole rows: \`next\` is the rest. \`used\` is the range the sheet's cells are in. \`moves\` counts the times rows were inserted, deleted or sorted: pass it to write, clear, insert_rows and delete_rows, so a change meant for the cells you read isn't made on others.`,
+        description: `The cells in a range (${RANGE_HELP}; left out, every used cell): each one's input, its computed value, the text it shows where that differs, and an error's reason. At most ${READ_CELLS} cells a read, in whole rows: \`next\` is the rest. \`used\` is the range the sheet's cells are in. \`moves\` counts the times rows were inserted, deleted or sorted: pass it to write, clear, insert_rows and delete_rows with the addresses of this read, so a change meant for the cells you read isn't made on others. If \`next\` answers another \`moves\`, rows moved in between, and some can be missing or there twice: read from the start again.`,
         parameters: { type: "object", properties: { range: { type: "string" }, moves: { type: "integer", description: "As read gives it. Not used." } }, additionalProperties: false },
         annotations: { readOnlyHint: true },
         execute: ({ range }) => ({ ...readCells(state.cells, range, kept), moves: state.moves.n }),
       }),
       write: tool({
-        description: `Sets cells by address. Each is its input (text such as "Name", "12" or "=SUM(B2:B9)"; a number, one past ${Number.MAX_SAFE_INTEGER} as text; true or false; "" or null to empty it), or { input?, bold?, format? } where format is ${FORMATS.map((f) => `"${f}"`).join(", ")} or null. Cells not named are left as they are. Answers how many changed, \`moves\`, and as \`errors\` why a formula in those cells shows an error (the first ${ERRORS} of them; \`more\` says whether some are left out). It is written all the same: correct it and write it again.`,
+        description: `Sets cells by address. Each is its input (text such as "Name", "12" or "=SUM(B2:B9)"; a number, one past ${Number.MAX_SAFE_INTEGER} as text; true or false; "" or null to empty it), or { input?, bold?, format? } where format is ${FORMATS.map((f) => `"${f}"`).join(", ")} or null. Cells not named are left as they are. Answers how many changed, the \`moves\` to go on with, and as \`errors\` why a formula in those cells shows an error (the first ${ERRORS} of them; \`more\` says whether some are left out). It is written all the same: correct it and write it again.`,
         parameters: {
           type: "object",
           properties: {
@@ -438,13 +438,20 @@ const SheetsHost = resource((file: SheetsFile) => {
           required: ["cells"],
           additionalProperties: false,
         },
-        execute: ({ cells, moves }, { caller }) => commands.as(caller).write(cells as Record<string, unknown>, undefined, seenBy(moves), true),
+        execute: async ({ cells, moves }, { caller }) => {
+          const seen = seenBy(moves);
+          // Not the count now: with it, the agent's other addresses would be taken for cells as they are now.
+          return { ...(await commands.as(caller).write(cells as Record<string, unknown>, undefined, seen, true)), moves: seen };
+        },
       }),
       clear: tool({
-        description: `Empties every cell in a range (${RANGE_HELP}): input, bold and format. Answers how many it cleared, and \`moves\`.`,
+        description: `Empties every cell in a range (${RANGE_HELP}): input, bold and format. Answers how many it cleared, and the \`moves\` to go on with.`,
         parameters: { type: "object", properties: { range: { type: "string" }, moves: MOVES_PARAM }, required: ["range"], additionalProperties: false },
         annotations: { destructiveHint: true, idempotentHint: true },
-        execute: ({ range, moves }, { caller }) => commands.as(caller).clear(range, seenBy(moves)),
+        execute: async ({ range, moves }, { caller }) => {
+          const seen = seenBy(moves);
+          return { ...(await commands.as(caller).clear(range, seen)), moves: seen };
+        },
       }),
       insert_rows: tool({
         description: `Inserts empty rows before row \`row\` (1 to ${MAX_ROWS}): \`count\` of them, 1 if left out. The cells from that row down move down, and every formula's references follow the cells they name, as in other spreadsheets. Refused if it would push cells past row ${MAX_ROWS}. Answers how many cells changed, the \`row\` they went in before, and \`moves\`.`,
