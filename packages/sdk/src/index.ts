@@ -761,6 +761,10 @@ export const alto = {
    * Alto asks the same before the person closes the app's tab: with false, it asks them whether to close anyway. There
    * `fn` has about a second: one still saving by then counts as false, so the person is asked and the save goes on
    * meanwhile. Whatever it answers, Alto also asks them when its own look finds something unsent.
+   *
+   * Alto calls `fn` before a background tab sleeps. The app has about a second to answer. If it returns `false` or is
+   * still saving then, the tab stays awake without a prompt. Unsent changes also keep it awake. Alto may ask again
+   * after about a minute.
    */
   onRestart(fn: () => boolean | void | Promise<boolean | void>): () => void {
     const listener = () => fn();
