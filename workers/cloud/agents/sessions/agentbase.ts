@@ -470,6 +470,8 @@ export class AgentbaseHost extends DurableObject<Env> {
   register(input: { id: string; owner: string; name: string; platform: string; tokenHash: string }): boolean {
     if (this.#host()) return false;
     this.#kv.put("host", { ...input, at: Date.now() });
+    // Offline until its first hello, which clears this: a connection that drops before one says nothing of the computer.
+    this.#kv.put("away", 0);
     return true;
   }
 
@@ -1117,7 +1119,7 @@ export class AgentbaseHost extends DurableObject<Env> {
     }
     // A removed host's: nothing is kept of it.
     if (!this.#host() || this.ctx.getTags(ws).includes(WATCH) || this.#daemons().some((d) => d !== ws)) return;
-    // One whose hello never came, or wasn't taken, wasn't here: it is away since it was before that, or from now on.
+    // One whose hello never came, or wasn't taken, wasn't here: it is away since it was before that (register), or from now on.
     if (!this.#saidHello(ws)) return void (this.#kv.get("away") === undefined && this.#left(Date.now()));
     this.#linesOffline();
     // Away from now on, or since it was last heard when that is long ago: a sleeping computer's connection closes late.
