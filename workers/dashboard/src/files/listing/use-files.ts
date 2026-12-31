@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { watchListing } from "./partial-results";
 import { filesSoFar, keepingFiles, type FileTree, type ListingState } from "./tree";
 import { filesNow, keepFiles, keptFiles } from "./kept-files";
-import { DRIVE_CHANGED } from "./cloud-cache";
 import { onPersonHere, personHere } from "../../account/person-here";
 import { onLiveFilesChanged } from "../livefile/records";
 import { askHostsAgain } from "../../runtime/live-workers/hosts";
@@ -63,9 +62,6 @@ function follow() {
   );
   const offFiles = onLiveFilesChanged(refresh);
   const offHosts = onHostsChanged(refresh);
-  // Who asked for a change says when it is done, but not when its answer was lost.
-  const unsure = (e: Event) => void ((e as CustomEvent).detail && refresh());
-  window.addEventListener(DRIVE_CHANGED, unsure);
   return {
     refresh,
     revisit() {
@@ -76,7 +72,6 @@ function follow() {
       stop();
       offFiles();
       offHosts();
-      window.removeEventListener(DRIVE_CHANGED, unsure);
       current = undefined;
     },
   };

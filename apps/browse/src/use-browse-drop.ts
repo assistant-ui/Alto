@@ -51,6 +51,8 @@ export function useBrowseDrop({
 }) {
   const [over, setOver] = useState("");
   const picker = useRef<HTMLInputElement>(null);
+  /** What the last upload selected: still that, it isn't the person's own choice. */
+  const chosen = useRef<string[]>(undefined);
 
   /** What goes up now, one after another: a line says how far, with a way to stop them all. */
   async function upload(files: File[], host: string, folder: string) {
@@ -88,7 +90,10 @@ export function useBrowseDrop({
     setToasts((all) => [...all.filter((t) => t.id !== toast && t.text !== left[0]?.text), ...left]);
     if (!keys.length) return;
     await load();
-    setMarked(leaving(marked, keys.map((key) => `file:${key}`)));
+    const ids = keys.map((key) => `file:${key}`);
+    // Another upload that ended meanwhile selected its own: that is no choice of the person's either.
+    for (const was of [marked, chosen.current]) if (was) setMarked(leaving(was, ids));
+    chosen.current = ids;
     say(`Uploaded ${keys.length > 1 ? `${keys.length} files ` : ""}to ${whereIs(index!, { at: "folder", host, folder })}`);
   }
 
