@@ -8,6 +8,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- A file that an app reaches only through `alto.backend.connect` counts as opened in Alto once the socket opens, as it
+  does after a successful `alto.backend.fetch`. Before, Alto could cover the page of such a file when the file was gone;
+  now your app's own words for a lost connection are what show. Your app needs a new build for this.
 - In Firefox 148 and later, an app that a site serves itself and frames with `referrerpolicy="no-referrer"` reaches that page
   again. Before, its messages failed with a `SyntaxError`.
 - Experimental. `alto.canEmbedData()` resolves to `true` if the shell opens screens for this page and `false` otherwise,

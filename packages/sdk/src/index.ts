@@ -46,7 +46,7 @@ import { type Capability, type PermissionState, hostsLine, assistantLine, capErr
 import { type Connection, connectionFetch, githubFetch, githubPermission } from "./page/connections.ts";
 import { type AgentSession, opened, pageFile, agentWatchers, watchedAgents, startWatchingAgents, stopWatchingAgents, type DraftLog } from "./page/agents.ts";
 import { directBackend, lastCall, tokenAhead, dbatToken, shellIsHome } from "./page/backend-direct.ts";
-import { backendPath, bodyBytes, ownCall, signInFirst, portCall } from "./page/backend.ts";
+import { backendPath, bodyBytes, ownCall, signInFirst, portCall, tellSeen } from "./page/backend.ts";
 import { type LiveWorkerEntry, liveWorkerJson, LiveWorker, share, onAccess } from "./page/live-workers.ts";
 
 export type { OAuthClient, OAuthState } from "./page/oauth.ts";
@@ -126,7 +126,10 @@ export const backend = {
     const p = backendPath(path);
     const h = await getHello();
     if (await shellIsHome(h, p)) throw new CloudError("unsupported", "This app's host carries no live connections.");
-    return directBackend(h, p).then((b) => directSocket(b, p, typeof protocols === "string" ? [protocols] : protocols)).catch((e: unknown) => signInFirst(h, p, e));
+    const ws = await directBackend(h, p).then((b) => directSocket(b, p, typeof protocols === "string" ? [protocols] : protocols)).catch((e: unknown) => signInFirst(h, p, e));
+    // The host let the person in. As a 200: the shell takes no 101 here. Without a role, which a page can't read from a socket.
+    ws.addEventListener("open", () => tellSeen(h, p, 200), { once: true });
+    return ws;
   },
 
   /** This app's own token from its file's host (backend.token): `{ token, expires_in }`. */

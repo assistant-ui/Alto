@@ -121,7 +121,7 @@ export function frameAccess({ liveFile, embed, onAccess, onRestart, startNow, po
       if (read && (access.state === "no-answer" || (access.state === "missing" && !othersFile()))) return;
       // So does a draft made in this page without an account: signing in makes it anew from there (guest-files.ts signInFrom).
       // Unless an account took it since, in another tab: its record says so before this page hears of that sign-in.
-      if (own && begins && !signedIn && liveFile?.guest && access.state === "missing") return void getLiveFile(liveFile.id).catch(() => undefined).then((now) => now?.guest || read || signal.aborted || found("missing"));
+      if (own && begins && !signedIn && liveFile?.guest && access.state === "missing") return void getLiveFile(liveFile.id).catch(() => undefined).then((now) => read || signal.aborted || found(!now?.guest ? "missing" : problem === "no-answer" ? null : problem));
       if (own || (access.making && access.state === "signed-out")) found(access.state);
     } else if (own || (!unread() && !["not-member", "missing", "needs-account", "needs-start"].includes(problem ?? ""))) found(null);
   }
