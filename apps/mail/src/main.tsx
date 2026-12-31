@@ -8,6 +8,7 @@ import "./styles.css";
 import type { LiveWorker } from "@alto-os/sdk";
 import { AppName } from "alto-ui/app-name";
 import { Button, Input } from "alto-ui";
+import { ErrorLine } from "alto-ui/kit/error-line";
 import { openGoogleApp } from "../../shared/google/sign-in";
 import { gmail } from "../../shared/google/clients";
 import { callDirect, problemOf, type Problem } from "../../shared/direct";
@@ -153,7 +154,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
               </Button>
             ))}
           </div>
-          {(problem || shown?.stale) && <p role={problem ? "alert" : undefined} className="px-gutter py-2 text-meta text-destructive [overflow-wrap:anywhere]">{shown ? `Last updated ${ago(shown.at)}. ` : ""}{problem?.text ?? shown?.stale}</p>}
+          {(problem || shown?.stale) && <ErrorLine className="px-gutter py-2 text-meta [overflow-wrap:anywhere]">{shown ? `Last updated ${ago(shown.at)}. ` : ""}{problem?.text ?? shown?.stale}</ErrorLine>}
           {problem && (
             <div className="px-gutter pb-2">
               <Button variant={problem.signIn ? "default" : "ghost"} size="sm" disabled={loading} onClick={() => setAgain((n) => n + 1)}>

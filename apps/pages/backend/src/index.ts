@@ -34,6 +34,7 @@ export class Pages extends DurableObject<Env> {
 
   /** `changed`, at once after a quiet second (the session that made the edit doesn't hear it), else once the second is up. */
   #changed(page: Page, by: StatewireHost.Caller): void {
+    this.#media.back();
     const tell = (from?: StatewireHost.Caller) => {
       this.#told = Date.now();
       this.#events.emit("changed", { title: page.title, blocks: page.order.length }, from);

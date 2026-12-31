@@ -49,10 +49,14 @@ const usePlace = () =>
   );
 const go = (...parts: string[]) => (location.hash = parts.length ? `/${parts.map(encodeURIComponent).join("/")}` : "");
 
-async function read<T>(worker: LiveWorker, path: string, init?: RequestInit): Promise<T> {
+/** The host's answer. A refusal throws what the host says of it. */
+async function answer(worker: LiveWorker, path: string, init?: RequestInit): Promise<Response> {
   const res = await worker.fetch(`api${path}`, init);
   if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `The host answered ${res.status}.`);
-  return (await res.json()) as T;
+  return res;
+}
+async function read<T>(worker: LiveWorker, path: string, init?: RequestInit): Promise<T> {
+  return (await (await answer(worker, path, init)).json()) as T;
 }
 
 let githubAsked: Promise<unknown> | undefined;
@@ -127,8 +131,13 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
   async function remove(which: TraceListItem | "all") {
     setDeleteProblem(undefined);
     try {
-      await read(worker, `/repos/${owner}/${repo}/traces${which === "all" ? "" : `/${which.traceId}`}`, { method: "DELETE" });
-      setTraces((t) => (which === "all" ? [] : t?.filter((x) => x.traceId !== which.traceId)));
+      if (which === "all") {
+        // Those the question counted. One uploaded since stays, and the list read again shows it.
+        await read(worker, `/repos/${owner}/${repo}/traces`, { method: "DELETE", body: JSON.stringify({ traces: traces?.map((t) => t.traceId) }) });
+        return setTries((n) => n + 1);
+      }
+      await read(worker, `/repos/${owner}/${repo}/traces/${which.traceId}`, { method: "DELETE" });
+      setTraces((t) => t?.filter((x) => x.traceId !== which.traceId));
     } catch (e) {
       setDeleteProblem(errorText(e));
     }
@@ -215,8 +224,7 @@ async function traceOf(worker: LiveWorker, owner: string, repo: string, traceId:
   if (!names.length) throw new Error("This trace isn't here. It may have been deleted.");
   const reads = await Promise.allSettled(
     names.map(async (name) => {
-      const res = await worker.fetch(`api/repos/${owner}/${repo}/traces/${traceId}/sessions/${encodeURIComponent(name)}`);
-      if (!res.ok) throw new Error(`The host answered ${res.status} for ${name}.`);
+      const res = await answer(worker, `/repos/${owner}/${repo}/traces/${traceId}/sessions/${encodeURIComponent(name)}`);
       return JSON.parse((await gunzip(new Uint8Array(await res.arrayBuffer())))!) as StoredTrace;
     }),
   );

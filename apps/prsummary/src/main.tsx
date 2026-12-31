@@ -283,7 +283,12 @@ function App({ store }: { store: Store }) {
                         if (!(await confirm({ title: `Remove the summary of ${s.ref}?`, text: "A new one means summarizing it again.", action: "Remove" }))) return;
                         // One that isn't saved goes alone: the saved one before it is in the list again.
                         if (waiting.includes(s)) setUnsaved((all) => all.filter((u) => u.entry !== s));
-                        else void store.remove(s.key).then(setSaved, (e: unknown) => setProblem(errorText(e)));
+                        else
+                          void store.remove(s).then(setSaved, (e: unknown) => {
+                            setProblem(errorText(e));
+                            // The new one, when that is why.
+                            void store.summaries().then(setSaved, () => {});
+                          });
                       }}
                       className="-mr-2 grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
                     >

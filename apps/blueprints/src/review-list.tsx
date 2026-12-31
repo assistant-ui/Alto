@@ -1,7 +1,7 @@
 // The /r hunch reviews screen: Delegate (trust per principle over its last reviews), Calibrate (the philosophy edits
 // waiting), and the reviews. Quiet like the rest: nothing moves on its own.
 import type { PrincipleTrust, ReviewSummary, Trust } from "../backend/src/reviews-schema";
-import { call, Header, Lede, plural, Quiet, Row, Screen, Section, Tag, Time } from "./page";
+import { call, decider, Header, Lede, plural, Quiet, Row, Screen, Section, Tag, Time } from "./page";
 
 type OpenProposal = { id: number; blueprint: string; reason: string; by: string; status: string; updated: number };
 
@@ -37,7 +37,7 @@ export function ReviewRow({ r }: { r: ReviewSummary }) {
           <Time at={r.created} />
           {` · ${r.answered === r.hunches ? "judged" : r.answered ? `${r.answered} of ${r.hunches} judged` : "not judged yet"}`}
           {r.misses ? ` · ${plural(r.misses, "miss", "misses")}` : ""}
-          {r.needsSimon ? " · needs you" : ""}
+          {r.needsSimon ? ` · needs ${decider()}` : ""}
         </>
       }
     />
@@ -104,11 +104,11 @@ export function ReviewsScreen({ data: { reviews, more, trust, open } }: { data: 
                 />
               ))
             ) : (
-              <Quiet className="my-1">No philosophy edits wait for you.</Quiet>
+              <Quiet className="my-1">No philosophy edits wait for {decider()}.</Quiet>
             )}
           </Section>
           {waiting.length > 0 && (
-            <Section title="Waiting for you">
+            <Section title={`Waiting for ${decider()}`}>
               {waiting.map((r) => (
                 <ReviewRow key={r.id} r={r} />
               ))}

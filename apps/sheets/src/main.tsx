@@ -101,7 +101,7 @@ import {
   type Snapshot,
   type Values,
 } from "../shared/sheet";
-import { asInput, asText, fromCommas, inputsOf, parseRows } from "./csv";
+import { asInput, asText, fromCommas, inputsOf, pastedRows } from "./csv";
 import { createHistory, type Step } from "./history";
 import { GONE, useRowMoves } from "./rows";
 import { TryPanel, useTrying } from "./try";
@@ -805,8 +805,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     // A later plain-text copy can have the same displayed value as a formula.
     const id = crypto.randomUUID();
     e.clipboardData.setData("text/plain", formatRows(rows, "\t"));
-    // One cell goes into a line of words as words, and more than 200 rows or 20 columns as lines: Pages takes no larger table.
-    if (rows.length * rows[0]!.length > 1 && rows.length <= 200 && rows[0]!.length <= 20) e.clipboardData.setData("text/html", asTable(rows));
+    // One cell goes into a line of words as words.
+    if (rows.length * rows[0]!.length > 1) e.clipboardData.setData("text/html", asTable(rows));
     e.clipboardData.setData(COPY_ID, id);
     e.preventDefault();
     copied.current = { id, seen: moves.n, g, cells: block, cut: cut && canEdit };
@@ -826,7 +826,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (waits()) return setProblem("Your rows are still on their way to the file, so nothing was pasted. Do it again in a moment.");
     const mine = copied.current && id === copied.current.id ? copied.current : undefined;
     if (!text && !mine) return;
-    const rows = mine ? undefined : parseRows(text, "\t");
+    const rows = mine ? undefined : pastedRows(text);
     const h = mine ? mine.cells.length : rows!.length;
     const w = mine ? (mine.cells[0]?.length ?? 0) : rows!.reduce((max, row) => Math.max(max, row.length), 0);
     if (!h || !w) return;

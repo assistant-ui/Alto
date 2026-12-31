@@ -311,7 +311,7 @@ export class AppRunner extends DurableObject<Env> {
     running: () => this.#running(),
     store: (app) => this.#store(app),
     endWait: () => this.#endWait(),
-    trustedFeeds: (running, strict) => trustedFeeds(this.env, this.ctx.exports, running, strict),
+    trustedFeeds: (running, strict) => trustedFeeds(this.ctx.exports, running, strict),
     readFeeds: (feeds) => readFeeds(this.env, this.ctx.exports, feeds),
     getPublic: (src, max, timeoutMs) => getPublic(this.env, src, max, timeoutMs),
     didFetcher: () => didFetcher(this.ctx.exports),

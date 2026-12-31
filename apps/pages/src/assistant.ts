@@ -249,7 +249,8 @@ function toolsOf(desk: () => Desk, did: (part: Part) => void, may: (change: Chan
         return { title: saidOf(edit, before, false), loses: true, partial: true };
       }
     },
-    act: (input: unknown, seen) => {
+    act: async (input: unknown, seen) => {
+      await desk().editor?.composed();
       const { editor, canEdit } = desk();
       const before = pageOf(desk());
       try {

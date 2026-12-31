@@ -134,7 +134,17 @@ function cellText(cell: HTMLTableCellElement) {
   return text.replace(/ +/g, " ").replace(/ *\n */g, "\n").trim();
 }
 
-/** An HTML table as a table block; one that is too big has no text, and #pasted refuses it. One that only lays out a page is Lexical's, which reads its words. */
+/** Struck words as Markdown is drawn (<del>), and as old pages have them. Of the elements for it, Lexical reads only <s>. */
+const struck = () => ({ conversion: () => ({ node: null, forChild: (child: LexicalNode) => ($isTextNode(child) && !child.hasFormat("strikethrough") ? child.toggleFormat("strikethrough") : child) }) });
+
+/** A list whose every item starts with a checkbox is one of to-dos. Lexical takes it for one by GitHub's classes or by this attribute, and the Markdown app, for one, has neither. */
+function markTodos(list: HTMLElement) {
+  const boxes = [...list.children].map((li) => li.querySelector(":scope > input[type=checkbox]:first-child, :scope > p:first-child > input[type=checkbox]:first-child"));
+  if (boxes.every(Boolean)) boxes.forEach((box, i) => list.children[i]!.setAttribute("aria-checked", String(box!.hasAttribute("checked"))));
+  return null;
+}
+
+/** An HTML table as a table block; one with too many rows or columns has no text (#pasted). One that only lays out a page is Lexical's, which reads its words. */
 function readTable(table: HTMLTableElement) {
   if (table.parentElement?.closest("table") || table.querySelector(":is(td, th) :is(h1, h2, h3, h4, h5, h6, ul, ol, dl, img, table)")) return null;
   // The caption becomes a line above it, with its marks and links. Lexical goes by place through what was pasted, and is at the table's: with nothing put there, the line and then the table are what it reads next.
@@ -731,6 +741,7 @@ export class Editor {
       nodes: [HeadingNode, QuoteNode, CalloutNode, ListNode, ListItemNode, LinkNode, CodeNode, HorizontalRuleNode, TableNode],
       // Underline and strike are classes on Lexical's spans; bold, italic and code are elements of their own.
       theme: { text: { underline: "u", strikethrough: "s", underlineStrikethrough: "u s" } },
+      html: { import: { del: struck, strike: struck, ul: markTodos } },
       onError: (e) => console.error(e),
     }));
     const stop = new AbortController();
@@ -753,8 +764,8 @@ export class Editor {
       // Lexical runs the root's after every other, once for all an update did, before it draws any of it.
       editor.registerNodeTransform(RootNode, () => this.#check()),
       registerList(editor),
-      editor.registerCommand(PASTE_COMMAND, (e) => this.#paste(e) || this.#sayLost(e instanceof ClipboardEvent ? e.clipboardData : null), COMMAND_PRIORITY_HIGH),
-      editor.registerCommand(DROP_COMMAND, (e) => this.#sayLost(e.dataTransfer), COMMAND_PRIORITY_HIGH),
+      editor.registerCommand(PASTE_COMMAND, (e) => ((this.#data = e instanceof ClipboardEvent ? e.clipboardData : null), this.#paste(e) || this.#sayLost(this.#data)), COMMAND_PRIORITY_HIGH),
+      editor.registerCommand(DROP_COMMAND, (e) => this.#sayLost((this.#data = e.dataTransfer)), COMMAND_PRIORITY_HIGH),
       // What Lexical read from a paste or a drop, before it places it, with the place it would put it.
       editor.registerCommand(SELECTION_INSERT_CLIPBOARD_NODES_COMMAND, ({ nodes, selection }) => this.#pasted(nodes, selection), COMMAND_PRIORITY_HIGH),
       ...[DELETE_CHARACTER_COMMAND, DELETE_WORD_COMMAND, DELETE_LINE_COMMAND].map((command) => editor.registerCommand(command, (back) => this.#picksBeside(back), COMMAND_PRIORITY_HIGH)),
@@ -823,9 +834,7 @@ export class Editor {
     // What the editor has is what the file says, or was drawn from it and not changed since.
     const drawn = (b: Block, mine: Block | undefined) => !!mine && b.id === mine.id && (same(b, mine) || same(b, this.#from.get(mine.id)));
     if (!force && next.length === this.blocks.length && next.every((b, i) => drawn(b, this.blocks[i]))) return;
-    // As the screen has it: the browser tells of a new selection only a moment after it is made.
-    const sel = document.activeElement === this.#root ? this.#now() : undefined;
-    const carried = sel && { anchor: this.#carry(sel.anchor, next), focus: this.#carry(sel.focus, next) };
+    const carried = this.#carried(next);
     // Only words changed, each block where and what it was: those rows alone are drawn again.
     const inPlace = !force && next.length === this.blocks.length && next.every((b, i) => b.id === this.blocks[i]!.id && b.kind === this.blocks[i]!.kind && b.indent === this.blocks[i]!.indent && b.kind !== "divider");
     this.#phantom = phantom;
@@ -865,6 +874,12 @@ export class Editor {
       const [anchor, focus] = s ? [this.#pos(s.anchor), this.#pos(s.focus)] : [];
       return anchor && focus ? { anchor, focus } : this.#at;
     });
+  }
+
+  /** What is selected, in the page's `next` blocks, while the keyboard is in the words. As the screen has it: the browser tells of a new selection only a moment after it is made. */
+  #carried(next: Block[]): Sel | undefined {
+    const sel = document.activeElement === this.#root ? this.#now() : undefined;
+    return sel && { anchor: this.#carry(sel.anchor, next), focus: this.#carry(sel.focus, next) };
   }
 
   /** A place after somebody else changed the page: with the words it is in, whichever block has them now. */
@@ -1302,13 +1317,13 @@ export class Editor {
 
   /** Makes the blocks (those selected, unless named) a kind. `toggle`: back to text if they all are that already. */
   turn(kind: Kind, ids = this.chosen()?.ids ?? [], toggle = false) {
-    if (!this.#editable || !ids.length || SOLIDS.includes(kind)) return;
-    const chosen = new Set(ids);
+    // A table, a picture or a rule has no words to become another kind: it stays as it is among those that do.
+    const chosen = new Set(this.blocks.flatMap((b) => (ids.includes(b.id) && !SOLIDS.includes(b.kind) ? [b.id] : [])));
+    if (!this.#editable || !chosen.size || SOLIDS.includes(kind)) return;
     const to = toggle && this.blocks.filter((b) => chosen.has(b.id) && b.kind === kind).length === chosen.size ? "text" : kind;
     // Blocks picked whole stay picked, with no caret.
     const whole = this.picks.length > 0;
-    // A picture, or another file, has no words to become another kind.
-    this.#rebuild(this.blocks.map((b) => (chosen.has(b.id) && b.kind !== "media" ? retype(b, to) : b)), whole ? undefined : (this.#sel() ?? caret(ids[0]!, 0)));
+    this.#rebuild(this.blocks.map((b) => (chosen.has(b.id) ? retype(b, to) : b)), whole ? undefined : (this.#sel() ?? caret(ids[0]!, 0)));
     if (whole) this.#root.focus({ preventScroll: true });
   }
 
@@ -1424,18 +1439,24 @@ export class Editor {
     return this.#phantom ? [] : this.blocks;
   }
 
+  /** Once no word is being composed: drawing the page breaks it off. Not for long, as its last letter stays open until the next key. */
+  async composed() {
+    for (let i = 0; i < 100 && this.#editor.isComposing(); i++) await new Promise((done) => setTimeout(done, 30));
+  }
+
   /**
    * An edit made for this person, by their assistant: drawn and handed on as a change of their own is, and theirs to
-   * undo in one step, with what it changes beside the blocks (`was`: the page before). What is selected is let go:
-   * the keyboard may be somewhere else. It is marked as the assistant's (flagged) until the person sees to it, unless
-   * they have `seen` it already.
+   * undo in one step, with what it changes beside the blocks (`was`: the page before). While they write in the page,
+   * their caret stays in its words; else what is selected is let go. It is marked as the assistant's (flagged) until the
+   * person sees to it, unless they have `seen` it already.
    */
   edit({ put, place, remove, from, filesFrom: over, ...page }: Edit, was: Page, seen = false) {
     if (!this.#editable) return;
     const [held, last] = [this.held.map((b) => b.id), this.#undo.at(-1)];
     const next = edited(this.held, { ...(put && { put }), ...(place && { place }), ...(remove && { remove }), ...(from && { from }) });
     const drawn = next.length !== this.held.length || next.some((b, i) => !same(b, this.held[i]));
-    this.#both(page, was, drawn ? () => this.#rebuild(next) : undefined, over);
+    const sel = drawn ? this.#carried(next) : undefined;
+    this.#both(page, was, drawn ? () => this.#rebuild(next, sel, SKIP_SCROLL_INTO_VIEW_TAG) : undefined, over);
     const step = this.#undo.at(-1);
     if (!step || step === last) return;
     // What the person types next is a step of theirs.
@@ -1885,7 +1906,14 @@ export class Editor {
     const spot = this.#spot(selection);
     if (!spot) return false;
     let blocks = $pasted(nodes);
-    if (blocks.some((b) => b.kind === "table" && !b.text)) return this.#opts.onProblem(new Error(`This table is too big for a page: ${TABLE.rows} rows and ${TABLE.columns} columns at most.`)), true;
+    if (blocks.some((b) => b.kind === "table" && (!b.text || b.text.length > MAX.text))) {
+      // All of it as its plain text then, as if there were nothing else.
+      const words = this.#data?.getData("text/plain");
+      if (!words) return this.#opts.onProblem(new Error(`This table is too big for a page: ${TABLE.rows} rows, ${TABLE.columns} columns and ${MAX.text.toLocaleString("en-US")} characters at most.`)), true;
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", words);
+      return this.#editor.dispatchCommand(PASTE_COMMAND, new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+    }
     const code = CODES.includes(spot.blocks[spot.i]!.kind);
     let [lost, why] = [this.#lost, undefined as unknown];
     // A picture's address becomes a file of the page.
@@ -1921,6 +1949,8 @@ export class Editor {
     if (cutting) this.remove(this.picks, true);
   }
 
+  /** What the paste or drop under way holds. The browser empties it after. */
+  #data: DataTransfer | null = null;
   /** How many pictures of the rich text pasted or dropped last Lexical leaves out. */
   #lost = 0;
   /** Counts and says them. Answers false: the rest is Lexical's to read. */

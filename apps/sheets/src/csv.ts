@@ -1,4 +1,5 @@
 import { decimalSignsOf } from "../../shared/decimal-sign";
+import { cellsOf, nextBar } from "../../shared/markdown-table";
 import { separatorOf } from "../../shared/separator";
 import { parseNumber } from "../shared/sheet";
 
@@ -61,6 +62,23 @@ export function parseRows(text: string, separator: "," | ";" | "\t"): string[][]
     rows.push(row);
   }
   if (separator !== "\t" && quoted) throw new Error(`CSV row ${quoted} is missing a closing quote.`);
+  return rows;
+}
+
+/** A line of a Markdown table as its cells, or undefined without a bar. */
+const barred = (line: string) => (nextBar(line) !== -1 && !/[\r\n]/.test(line) ? cellsOf(line) : undefined);
+
+/** The rows of pasted text: tab-separated, and each Markdown table in it (a line of headings, then one of dashes for as many columns) as its cells. A lone dash is a value. */
+export function pastedRows(text: string): string[][] {
+  const rows = parseRows(text, "\t");
+  const cellsAt = (i: number) => (rows[i]?.length === 1 ? barred(rows[i][0]!) : undefined);
+  for (let i = 0; i + 1 < rows.length; i++) {
+    const head = cellsAt(i);
+    const rule = head && cellsAt(i + 1);
+    if (!rule || rule.length !== head.length || !rule.every((cell) => /^(:?--+:?|:-:?|-:)$/.test(cell))) continue;
+    rows.splice(i, 2, head);
+    for (let cells; (cells = cellsAt(i + 1)); ) rows[++i] = cells;
+  }
   return rows;
 }
 

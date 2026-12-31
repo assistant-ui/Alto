@@ -2,6 +2,7 @@
 // typed over a message, a new post. All of it is here, by the channel or thread it is in, so that nothing is left out where
 // that is deleted (useSend), or the person removed (Out).
 import { KEPT, OWN } from "alto-ui/kept-names";
+import { beside } from "alto-ui/lay";
 import { ownKept } from "alto-ui/own-kept";
 import { sameWords, type Message, type PostWords } from "../shared/community";
 
@@ -14,8 +15,8 @@ export type Answered = Pick<Message, "id" | "author"> & Partial<Pick<Message, "a
 let replies: Replies = {};
 type Replies = Record<string, { id: string; author: string; text: string } | undefined>;
 let file = "";
-/** Two drafts of one stream as one: neither twice. */
-const both = (one: string, two: string) => (one.includes(two) ? one : two.includes(one) ? two : `${one}\n${two}`);
+/** Two drafts of one stream as one: neither twice, nor a line of `two` that `one` has. */
+const both = (one: string, two: string) => (one.includes(two) ? one : two.includes(one) ? two : beside(two, one, one));
 const joined = (one: Drafts, two: Drafts) => Object.entries(two).reduce((all, [stream, text]) => ({ ...all, [stream]: both(all[stream] ?? "", text) }), one);
 let changed = () => {};
 /** Calls `fn` when the drafts are others than the composers show: read back, or gone with a sign-out. */
@@ -55,15 +56,6 @@ function read() {
 }
 export const draftOf = (stream: string) => drafts[stream] ?? "";
 export const replyOf = (stream: string): Answered | undefined => (replies[stream]?.text === draftOf(stream) ? replies[stream] : undefined);
-/**
- * The draft `was` in a stream, once `said` in this window became `now`: the lines this window didn't have, another
- * window's not sent yet, stay under it.
- */
-function beside(was: string, said: string, now: string): string {
-  const mine = new Set(`${said}\n${now}`.split("\n"));
-  const theirs = was.split("\n").filter((line) => !line || !mine.has(line)).join("\n").replace(/^\n+|\n+$/g, "");
-  return now && theirs ? `${now}\n${theirs}` : now || theirs;
-}
 export function setDraft(stream: string, text: string, to: Answered | undefined) {
   const said = draftOf(stream);
   drafts = put(key(), drafts, stream, text, (was = "") => beside(was, said, text));
@@ -217,7 +209,7 @@ export function keepDrafts(): boolean {
     return Object.keys(localStorage).some((k) => {
       if (!k.startsWith(KEPT + OWN) || !k.endsWith(` ${key()}`)) return false;
       const there = (JSON.parse(localStorage.getItem(k)!) as { value?: Drafts }).value;
-      return written.every(([stream, text]) => there?.[stream]?.includes(text));
+      return written.every(([stream, text]) => both(there?.[stream] ?? "", text) === there?.[stream]);
     });
   } catch {
     return false;

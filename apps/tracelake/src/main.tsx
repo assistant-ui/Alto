@@ -25,6 +25,7 @@ import { ago } from "alto-ui/ago";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { Waiting } from "alto-ui/live";
+import { newestFirst } from "../shared/read";
 import { agentName, count, projectOf, size, tokens } from "../shared/words";
 
 const NAME = manifest.name;
@@ -107,7 +108,7 @@ const usePlace = (): Place => usePlaceAt(placeOf);
 function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
   const [shown, setShown] = useState(200);
   const [room, setMost, reloadRoom] = useRoom(worker);
-  const { sessions } = state;
+  const sessions = newestFirst(state.sessions);
   const full = room ? Math.max(state.stored / room.bytes, state.blobs / room.blobs) : 0;
   return (
     <div className="mx-auto max-w-5xl">

@@ -120,7 +120,7 @@ export function AltoMenu({ anchor, side, sideOffset, align = "end", onClose, hel
   const openPage = () => {
     const still = stillHere();
     // Gone elsewhere before the address came: they stay there.
-    void (page.current ?? myHandle()).catch(myHandle).then((handle) => handle && still() && navigate(`/${handle}`)).catch(failed);
+    void (page.current ?? myHandle()).catch(myHandle).then((handle) => handle && still() && goAsLink(`/${handle}`, navigate)).catch(failed);
   };
   const inCloud = cloud.status === "signed-in";
   useEffect(() => void loadVideo().catch(() => {}), []);

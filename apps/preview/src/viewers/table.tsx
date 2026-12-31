@@ -10,6 +10,7 @@ import { flushSync } from "react-dom";
 import { extensionOf } from "alto-ui/file-kinds";
 import { encodingOf, wordsOf } from "alto-ui/file-text";
 import { decimalSignOf, decimalSignsOf } from "../../../shared/decimal-sign";
+import { formatRows } from "../../../shared/format-rows";
 import { separatorOf } from "../../../shared/separator";
 import { NotUtf8, Tools, useKeys, useWhole, type ViewerProps } from "../viewer";
 
@@ -151,6 +152,20 @@ export default function Table(props: ViewerProps) {
     const read = readerOf(columnOf(all, sort.column), signs[sort.column]);
     return all.sort((a, b) => order(a[sort.column] ?? "", b[sort.column] ?? "", sort.down, read));
   }, [rows, signs, sort]);
+
+  // Select all has only the rows drawn, and each cell on a line of its own. Its copy is every row, as they are sorted.
+  useEffect(() => {
+    const onCopy = (e: ClipboardEvent) => {
+      const { firstElementChild: first, lastElementChild: last } = scroller.current!.lastElementChild!;
+      const chosen = getSelection();
+      // Past the last row drawn, which a drag over some rows isn't.
+      if (!rows || !first || !chosen?.containsNode(first, true) || !chosen.containsNode(last!)) return;
+      e.clipboardData?.setData("text/plain", formatRows([rows[0]!, ...body], "\t"));
+      e.preventDefault();
+    };
+    document.addEventListener("copy", onCopy);
+    return () => document.removeEventListener("copy", onCopy);
+  }, [rows, body]);
 
   const from = Math.max(0, Math.floor(view.top / ROW) - 10);
   const to = Math.min(body.length, Math.ceil((view.top + view.height) / ROW) + 10);

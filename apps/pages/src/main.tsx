@@ -1549,12 +1549,14 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     if (state.parent) listed.reload();
   }, [state.parent, listed.reload]);
   const trail = ancestors(listed.pages, state.parent, file);
-  // From anywhere on the page, in its words too: the list of commands opens, and the theme turns to the other one.
+  // From anywhere on the page, in its words too: the list of commands opens, and the theme turns to the other one. A
+  // viewer's words never have the keyboard, so their ⌘A would take the buttons too, and the tables ahead of the words.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
       if (e.key === "/") setCommands((open) => !open);
       else if (shortcutKey(e) === "d" && !e.repeat) setDark(!isDark());
+      else if (shortcutKey(e) === "a" && root.current!.contentEditable === "false" && root.current!.checkVisibility() && !(e.target as Element).closest("input, textarea, [contenteditable='true'], [role='dialog']")) getSelection()!.selectAllChildren(root.current!);
       else return;
       e.preventDefault();
     };
@@ -1862,7 +1864,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
 
   /** The block level with the pointer gets the grip, beside its first line. */
   function hover(e: ReactPointerEvent) {
-    if (!canEdit || coding || coarse.matches || narrow.matches || gripOpen || drop || e.buttons) return;
+    if (!canEdit || coding || e.pointerType === "touch" || narrow.matches || gripOpen || drop || e.buttons) return;
     const page = root.current!.getBoundingClientRect();
     // A table, an equation and a sandbox are drawn over their blocks: the pointer finds what is drawn, which says whose it is.
     const hit = document.elementFromPoint(page.left + 4, e.clientY);
@@ -2056,7 +2058,9 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const read = () => {
     const page = root.current?.closest(".page");
     const line = page && page.scrollTop > 0 && page.scrollTop + page.clientHeight >= page.scrollHeight - 2 ? innerHeight : 120;
-    setReading(heads.filter((h) => (editor?.el(h.id)?.getBoundingClientRect().top ?? Infinity) < line).at(-1)?.id ?? heads[0]?.id);
+    const at = heads.filter((h) => (editor?.el(h.id)?.getBoundingClientRect().top ?? Infinity) < line).at(-1)?.id ?? heads[0]?.id;
+    // The same one set again would still leave React an update after every draw: 50 in a row, as keys wait for a slow page, and it throws.
+    if (at !== reading) setReading(at);
   };
   useEffect(read);
   return (

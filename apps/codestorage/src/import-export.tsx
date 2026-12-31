@@ -16,12 +16,12 @@ import { showMarks } from "alto-ui/hidden-marks";
 import { changes, draftSoon, message, put, setMessage } from "./changes";
 import { slugOf } from "./clone-view";
 import { baseName, committed, head, oidAt, parentDir, show } from "./committed";
-import { go } from "./navigation";
+import { go, inCode } from "./navigation";
 import { render } from "./render";
 import { NEW_NAME, rename } from "./repo-name";
 import { repo } from "./repository";
 import { fail, say } from "./say";
-import { type Answer, meta, redraw, setAsking, setCreating, setEditing, setIsFile, setPath, setView } from "./state";
+import { type Answer, meta, redraw, setAsking } from "./state";
 
 // --- Files in and out
 
@@ -117,13 +117,7 @@ async function stageFiles(from: string | undefined, files: Map<string, Uint8Arra
   if (!message) setMessage(label);
   draftSoon();
   say(`${files.size} ${files.size === 1 ? "file" : "files"} ready to commit.`);
-  await go(() => {
-    setView("code");
-    setPath(into);
-    setIsFile(false);
-    setCreating(undefined);
-    setEditing(false);
-  });
+  await go(() => inCode(into));
   return true;
 }
 

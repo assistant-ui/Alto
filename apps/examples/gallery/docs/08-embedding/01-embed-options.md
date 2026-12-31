@@ -52,7 +52,7 @@ Pass `data` to `<AltoApp>` or `embedApp` (experimental). Give it at most 64 KB o
 
 Inside the app, call [`alto.onData`](#/app-sdk/receive-data) as the script starts. The first value arrives before the app’s first paint. Change `data` to replace the whole value. The app keeps running.
 
-The app reports its content height to `onHeight` in CSS pixels. Let the body fit its contents so the frame can shrink too. [Try it without React](#/without-react).
+The app reports its content height to `onHeight` in CSS pixels. Let the body fit its contents so the frame can shrink too. A body with `min-height: 100vh` reports a height only once its contents are taller than the frame, one with `height: 100%` none. [Try it without React](#/without-react).
 
 ## Reuse one screen
 

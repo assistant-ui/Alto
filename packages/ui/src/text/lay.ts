@@ -339,3 +339,13 @@ export function layInto(field: HTMLInputElement | HTMLTextAreaElement, from: str
   if (document.activeElement === field) field.setSelectionRange(picked ? start : end, end);
   return both.text;
 }
+
+/**
+ * What is kept of a draft that several windows write, `was`, once `said` in this window became `now`: the lines this window didn't have, another
+ * window's not sent yet, stay under it.
+ */
+export function beside(was: string, said: string, now: string): string {
+  const mine = new Set(`${said}\n${now}`.split("\n"));
+  const theirs = was.split("\n").filter((line) => !line || !mine.has(line)).join("\n").replace(/^\n+|\n+$/g, "");
+  return now && theirs ? `${now}\n${theirs}` : now || theirs;
+}

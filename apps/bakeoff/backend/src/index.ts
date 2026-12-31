@@ -16,7 +16,7 @@ import { bakeoffHost, type Blobs } from "./host";
 import { imageKey, imageType } from "../../shared/craft";
 import { Store, appKey } from "./store";
 
-type Env = { alto?: { blobs?: Blobs & { get(key: string): Promise<{ size: number; body: ReadableStream } | null> }; caller(): { roles: string[] } | undefined } };
+type Env = { alto?: { instance: { name: string }; blobs?: Blobs & { get(key: string): Promise<{ size: number; body: ReadableStream } | null> }; caller(): { roles: string[] } | undefined } };
 
 export class Bakeoff extends DurableObject<Env> {
   #runs = new Store((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray());
@@ -24,7 +24,17 @@ export class Bakeoff extends DurableObject<Env> {
   #events = fileEvents(this.ctx.storage.sql);
   #host: ((request: Request) => Promise<Response>) | undefined;
 
+  /** A duplicate has this file's rows and none of its runners: a run going when it was made would show as running for good. */
+  #duplicated(): void {
+    const { kv } = this.ctx.storage;
+    const [was, file] = [kv.get<string>("file"), this.env.alto?.instance.name];
+    if (!file || was === file) return;
+    if (was) this.#runs.leave();
+    kv.put("file", file);
+  }
+
   #serve(request: Request): Promise<Response> {
+    if (!this.#host) this.#duplicated();
     this.#host ??= bakeoffHost({ runs: this.#runs, once: this.#once, events: this.#events, blobs: () => this.env.alto?.blobs }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }

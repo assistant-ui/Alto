@@ -134,6 +134,8 @@ export class Store {
   /** The last append of each log: two at one offset would both find it held, and both be written. */
   readonly #appending = new Map<string, Promise<unknown>>();
   #listeners = new Set<(s: Session, deleted?: true) => void>();
+  /** usage's answer, kept as rows change (#write): adding them up reads every row, and each append asks. */
+  #usage: { stored: number; blobs: number } | undefined;
 
   constructor(sql: Sql) {
     this.#sql = sql;
@@ -187,12 +189,26 @@ export class Store {
 
   /** The bytes every blob takes, and how many there are. */
   usage(): { stored: number; blobs: number } {
-    const [r] = this.#sql(`SELECT coalesce(sum(stored), 0) AS stored, count(*) AS blobs FROM files`);
-    return { stored: Number(r!.stored), blobs: Number(r!.blobs) };
+    if (!this.#usage) {
+      const [r] = this.#sql(`SELECT coalesce(sum(stored), 0) AS stored, count(*) AS blobs FROM files`);
+      this.#usage = { stored: Number(r!.stored), blobs: Number(r!.blobs) };
+    }
+    return { ...this.#usage };
   }
 
+  /** Runs a query that writes or deletes the row of `key`, and no other in files. */
+  #write(key: string, query: string, ...bindings: unknown[]) {
+    const { stored, blobs } = this.usage();
+    const read = () => this.#sql(`SELECT stored FROM files WHERE key = ?`, key);
+    const was = read();
+    this.#sql(query, ...bindings);
+    const now = read();
+    this.#usage = { stored: stored + Number(now[0]?.stored ?? 0) - Number(was[0]?.stored ?? 0), blobs: blobs + now.length - was.length };
+  }
+
+  /** A session's files. The + keeps SQLite on files_session: for a plain path it reads all the machine's files, which are in that order. */
   parts(machine: string, agent: string, session: string): Part[] {
-    return this.#sql(`SELECT key, path, size, stored FROM files WHERE machine = ? AND agent = ? AND session = ? ORDER BY path`, machine, agent, session).map((r) => ({ key: String(r.key), path: String(r.path), size: Number(r.size), stored: Number(r.stored) }));
+    return this.#sql(`SELECT key, path, size, stored FROM files WHERE machine = ? AND agent = ? AND session = ? ORDER BY +path`, machine, agent, session).map((r) => ({ key: String(r.key), path: String(r.path), size: Number(r.size), stored: Number(r.stored) }));
   }
 
   /** The file a blob key holds: its path in the agent's store and its raw size. */
@@ -251,7 +267,7 @@ export class Store {
       if (!blob || blob.parts !== Number(row.frames) || blob.size !== Number(row.stored)) {
         // The blob and the row disagree (the LiveWorker stopped between them): the file starts over.
         await blobs.delete(key);
-        this.#sql(`DELETE FROM files WHERE key = ?`, key);
+        this.#write(key, `DELETE FROM files WHERE key = ?`, key);
         row = undefined;
       }
     }
@@ -297,7 +313,8 @@ export class Store {
       await blobs.delete(key);
       throw refuseDropped();
     }
-    this.#sql(
+    this.#write(
+      key,
       `INSERT INTO files (key, machine, agent, path, session, role, size, stored, frames, tail, tail_hash, summary, skip, updated)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (key) DO UPDATE SET size = excluded.size, stored = excluded.stored, frames = excluded.frames, tail = excluded.tail,
@@ -320,7 +337,7 @@ export class Store {
     this.#sql(`INSERT OR REPLACE INTO dropped (machine, agent, session, at) VALUES (?, ?, ?, ?)`, machine, agent, session, Date.now());
     for (const key of files) {
       await blobs.delete(key);
-      this.#sql(`DELETE FROM files WHERE key = ?`, key);
+      this.#write(key, `DELETE FROM files WHERE key = ?`, key);
     }
     this.#sql(`DELETE FROM sessions WHERE machine = ? AND agent = ? AND session = ?`, machine, agent, session);
     const gone: Session = { machine, agent, session, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, files: 0, bytes: 0, stored: 0 };

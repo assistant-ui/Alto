@@ -25,7 +25,8 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   becomes `1\. FC Köln` even after a line break. Pages also writes `--- | ---`
   as `\--- | ---` so a line like `Name | Age` above it stays text.
   Import and multiline plain-text paste remove the escape and keep each
-  nonblank line as a separate paragraph.
+  nonblank line as a separate paragraph. A link or a mark over several
+  lines is written on each of them, so each paragraph keeps it.
 - **Markdown dividers.** Import and multiline plain-text paste read `- - -`,
   `* * *` and `_ _ _` as dividers, with or without spaces or tabs between
   the marks. When you copy or download Markdown, Pages writes a paragraph
@@ -232,6 +233,7 @@ with them too. A block left with no words gives its id to the first block that t
 holds no words and no block puts nothing in, and what is selected stays. A picture in rich text
 goes in, as a block, where its bytes are in the text itself (a `data:` address in base64 of a PNG, JPEG, GIF or WebP).
 Pages takes no other picture into its files, and says how many were left out.
+Words in `<del>`, `<s>` or `<strike>` are struck. A list whose items all start with a checkbox is to-dos, with their ticks.
 
 Several lines, or a block such as a picture, a table or a heading, pasted in the middle of a block's words give the
 words after them another id. A comment on those words stays with the words before the place, and its own are no longer
@@ -247,7 +249,8 @@ marked. Undo brings the mark back.
 A table pasted from a spreadsheet or web page as HTML is one table block. Empty cells stay empty, and a merged
 cell's words go in its top left cell. A caption is a line above the table. Line breaks and paragraphs in a cell
 start new lines. Pages reads a one-column table or one with a heading, list, picture or another table in a cell as
-page layout. If a table exceeds 200 rows or 20 columns, the whole paste is refused. A cell holds plain words: bold
+page layout. If a table exceeds 200 rows, 20 columns or 20,000 characters (with the JSON it is kept as), all that is
+pasted goes in as its plain text, or is refused where it has none. A cell holds plain words: bold
 and links in it are lost.
 
 After a block that holds no caret (a table, a rule, a picture), the caret is at the start of the words that follow,

@@ -150,10 +150,12 @@ async function purge(t: TrashFile): Promise<void> {
 
 /**
  * Delete forever and Empty Trash: deletes each of these for good, the ones the person was asked about. One put back
- * elsewhere since stays, one deleted already is nothing to do, and the rest go on. Says so when some stayed.
+ * elsewhere since stays, one deleted already is nothing to do, and the rest go on, also past one that fails. Says so when some
+ * stayed, and throws the first failure, with the names of all that failed. Signed out, none of the rest is tried.
  */
 export async function purgeFiles(list: TrashFile[]): Promise<void> {
   const kept: TrashFile[] = [];
+  const undone: { t: TrashFile; e: unknown }[] = [];
   try {
     for (const t of list) {
       try {
@@ -161,7 +163,8 @@ export async function purgeFiles(list: TrashFile[]): Promise<void> {
       } catch (e) {
         const code = e instanceof CloudError || e instanceof SessionError ? e.code : undefined;
         if (code === "not-in-trash" || code === "trashed-again") kept.push(t);
-        else if (code !== "no-actor" && code !== "no-session") throw e;
+        else if (code === "signed-out") throw e;
+        else if (code !== "no-actor" && code !== "no-session") undone.push({ t, e });
       }
     }
   } finally {
@@ -169,4 +172,9 @@ export async function purgeFiles(list: TrashFile[]): Promise<void> {
   }
   // A problem when nothing of what was asked happened.
   if (kept.length) say(kept.length === 1 ? `${kept[0]!.title} was put back elsewhere, so it wasn't deleted.` : `${kept.length} items were put back elsewhere, so they weren't deleted.`, kept.length === list.length);
+  if (!undone.length) return;
+  const { e } = undone[0]!;
+  if (list.length === 1) throw e;
+  const text = `Failed for: ${named(undone.map(({ t }) => t.title))}. ${e instanceof Error ? e.message : String(e)}`;
+  throw e instanceof CloudError ? new CloudError(e.code, text, e.details, e.final, e.lost) : new Error(text);
 }

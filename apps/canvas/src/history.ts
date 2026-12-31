@@ -128,9 +128,9 @@ export function useBoardHistory({
     dropStep: (step: Step) => {
       steps.current = steps.current.filter((s) => s !== step);
     },
-    /** Drops the steps that are about this item alone, one that came to nothing. */
+    /** Drops the steps, done and undone, that are about this item alone, one that came to nothing. */
     dropItem: (id: string) => {
-      steps.current = steps.current.filter(({ redo }) => ![...[...(redo.add ?? []), ...(redo.change ?? [])].map((of) => of.id), ...(redo.remove ?? [])].every((of) => of === id));
+      for (const stack of [steps, undone]) stack.current = stack.current.filter(({ redo }) => ![...[...(redo.add ?? []), ...(redo.change ?? [])].map((of) => of.id), ...(redo.remove ?? [])].every((of) => of === id));
     },
   };
 }
