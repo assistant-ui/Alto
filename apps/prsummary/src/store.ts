@@ -4,7 +4,7 @@
 // summaries stay in this browser's localStorage.
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import type { MoveIn, MoveWords, Part } from "alto-ui/move-in";
-import { MAX, newer, sameRef, type Saved } from "../shared/saved";
+import { MAX, newer, sameRef, without, type Saved } from "../shared/saved";
 
 export { newer, sameRef, type Saved };
 
@@ -18,7 +18,8 @@ export interface Store {
   summaries(): Promise<Saved[]>;
   /** Keeps `entry` in place of its PR's, unless a later read's is there (not `replacing`). Answers the list. */
   put(entry: Saved, replacing?: Saved): Promise<Saved[]>;
-  remove(key: string): Promise<Saved[]>;
+  /** Refused when it was written again since. */
+  remove(s: Saved): Promise<Saved[]>;
   /** Calls `onChange` with the list when another window changes it; answers the unsubscribe. */
   watch(onChange: (list: Saved[]) => void): () => void;
 }
@@ -42,7 +43,7 @@ function browserStore(): Store {
   return {
     summaries: async () => kept(),
     put: async (entry, replacing) => change((list) => (list.some(newer(entry, replacing)) ? list : [entry, ...list.filter((p) => !sameRef(p.ref, entry.ref))])),
-    remove: async (key) => change((list) => list.filter((p) => p.key !== key)),
+    remove: async ({ key, at }) => change((list) => without(list, key, at)),
     watch(onChange) {
       const listener = (e: StorageEvent) => e.key === SUMMARIES && onChange(kept());
       window.addEventListener("storage", listener);
@@ -61,7 +62,7 @@ function fileStore(worker: LiveWorker): Store {
     worker,
     summaries: () => worker.call<Saved[]>("list"),
     put: async (entry, replacing) => said(await worker.call<Saved[]>("put", entry, replacing && { key: replacing.key, at: replacing.at })),
-    remove: async (key) => said(await worker.call<Saved[]>("remove", key)),
+    remove: async ({ key, at }) => said(await worker.call<Saved[]>("remove", key, at)),
     watch(onChange) {
       const changed = () => void worker.call<Saved[]>("list").then(onChange, () => {});
       channel.addEventListener("message", changed);
