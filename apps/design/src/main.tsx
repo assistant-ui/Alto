@@ -105,6 +105,7 @@ function File({ worker }: { worker: LiveWorker }) {
   const working = useAssistant(assistant, (a) => a.turns.some(isBusy));
   const [toasts, say] = useState<Toast[]>([]);
   const words = useRefusedWords();
+  const offer = useRef<ReturnType<typeof offerDesign>>(undefined);
   const [sending] = useState(() => new Sending());
   /** How many Undos, Redos and changes to the pages aren't answered. They show here only once they are. */
   const [waiting, wait] = useState(0);
@@ -162,7 +163,10 @@ function File({ worker }: { worker: LiveWorker }) {
     try {
       const open = follow();
       const receipt = await send(revision, changes, uid());
-      if (!Array.isArray(changes)) open(receipt.page);
+      if (!Array.isArray(changes)) {
+        open(receipt.page);
+        offer.current?.undid();
+      }
     } catch (e) {
       if (Array.isArray(changes)) {
         const written: Record<string, string> = {};
@@ -230,10 +234,14 @@ function File({ worker }: { worker: LiveWorker }) {
   const altos = ready && !working;
   const known = !!state;
   // Alto's works on the same, on whichever page is open.
-  useEffect(() => known && ready ? offerDesign(() => {
-    if (!assistant.desk) throw new Error("The page is still loading. Try again in a moment.");
-    return assistant.desk;
-  }, canEdit) : undefined, [known, ready, canEdit, assistant]);
+  useEffect(() => {
+    if (!known || !ready) return;
+    const one = offer.current = offerDesign(() => {
+      if (!assistant.desk) throw new Error("The page is still loading. Try again in a moment.");
+      return assistant.desk;
+    }, canEdit);
+    return () => (offer.current = undefined, one.stop());
+  }, [known, ready, canEdit, assistant]);
   return <>
     {working && canEdit && <div className="pill is-words design-working" role="status"><ShimmerText>Working on the design…</ShimmerText></div>}
     {waiting > 0 && live && !working && <div className="pill is-words design-working is-late" role="status"><ShimmerText>Saving…</ShimmerText></div>}

@@ -14,13 +14,13 @@ export function wordList(text: string): string[] {
   return list;
 }
 
-/** A text's lines, or the words of one that is a single line. */
+/** A text's lines, or its words where one of the two is a single line. */
 const piecesOf = (text: string, single: boolean): string[] => (single ? wordList(text) : text.split("\n").filter((l) => l.trim()));
 /** Whether words somebody wrote (a file, a block, a title) are lost, from what is there to what will be: all of it, more than half its length, or more than half of its lines. */
 export function losing(was: string | undefined, now: string | undefined): boolean {
   if (was === undefined || was === now) return false;
   if (now === undefined || now.length < was.length / 2) return true;
-  const single = !was.trim().includes("\n");
+  const single = !was.trim().includes("\n") || !now.trim().includes("\n");
   const old = piecesOf(was, single);
   const left = new Map<string, number>();
   for (const one of piecesOf(now, single)) left.set(one, (left.get(one) ?? 0) + 1);

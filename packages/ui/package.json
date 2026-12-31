@@ -30,6 +30,7 @@
     "./ask-field": "./src/assistant/ask-field.tsx",
     "./flag": "./src/assistant/flag.tsx",
     "./last-answer": "./src/assistant/last-answer.ts",
+    "./undone": "./src/assistant/undone.ts",
     "./assistant": "./src/assistant/assistant.ts",
     "./assistant-look": "./src/assistant/assistant-look.ts",
     "./tool-input": "./src/assistant/tool-input.ts",

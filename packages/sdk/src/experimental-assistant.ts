@@ -56,7 +56,7 @@ export interface Offer {
   starters?: string[];
   /** Something is selected in what this page shows, which the person may mean by "this". Only Alto's assistant hears it, and only that it is so: its tools' answers say what. */
   selected?: boolean;
-  /** The person took back something the assistant changed here, or made it again, since it last read. */
+  /** The person pressed Undo or Redo here since the assistant last read, so what it changed may be gone, or back. */
   undone?: boolean;
 }
 /** What an offer says of now, each only where it is so. */

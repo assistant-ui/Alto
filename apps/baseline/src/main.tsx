@@ -127,7 +127,12 @@ function Notes({ worker }: { worker: LiveWorker }) {
   const desk = useRef<Desk>(assistant.desk);
   desk.current = assistant.desk;
   const here = !!state;
-  useEffect(() => (here ? offerNotes(() => desk.current, canEdit, (...made) => assistant.onChanged?.(...made)) : undefined), [here, canEdit, assistant]);
+  const offer = useRef<ReturnType<typeof offerNotes>>(undefined);
+  useEffect(() => {
+    if (!here) return;
+    const one = (offer.current = offerNotes(() => desk.current, canEdit, (...made) => assistant.onChanged?.(...made)));
+    return () => ((offer.current = undefined), one.stop());
+  }, [here, canEdit, assistant]);
   /** The note Remove asks about, as it is while it asks: what somebody else changes meanwhile doesn't go with it. */
   const [removing, setRemoving] = useState<{ id: number; text: string; picture: Saw["picture"] | Promise<Saw["picture"]> }>();
   /** What the assistant wrote that the person hasn't seen to: each of its changes, in the order it made them. */
@@ -185,6 +190,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
   /** Takes back what the assistant wrote in its last answer. What somebody wrote in a note since stays, and so does a note it added that has some. */
   const unwrite = () => {
     setFlags((all) => all.filter((wrote) => !last.includes(wrote)));
+    offer.current?.undid();
     void run(() =>
       Promise.all(
         flagged.map(async (note) => {

@@ -119,7 +119,10 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, picture: (u
       const seen = [[all.filter((n) => n.src || n.fill).length, "picture"], [all.filter((n) => n.vector).length, "drawing"]].flatMap(([n, what]) => (n ? n + " " + what + (n === 1 ? "" : "s") : []));
       return {
         title: "Delete " + gone.length + (gone.length === 1 ? " layer" : " layers") + (inside ? " and the " + inside + " inside" : "") + (seen.length ? ", with " + seen.join(" and ") : ""),
-        lines: gone.flatMap((node) => [node.name, ...layers([node]).flatMap((n) => hasText(doc, n) && shownText(doc, n) || [])].map((was) => ({ was }))),
+        lines: gone.flatMap((node) => {
+          const words = layers([node]).flatMap((n) => hasText(doc, n) && shownText(doc, n) || []);
+          return (words.length ? words : [node.name]).map((was) => ({ was }));
+        }),
         loses: true,
       };
     }
