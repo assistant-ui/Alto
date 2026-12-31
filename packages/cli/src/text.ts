@@ -96,6 +96,21 @@ export const projectPath = (doc: Pick<DocumentResponse, "projects">, id: string)
   for (let at = doc.projects.find((p) => p.id === id); at && names.length < 20; at = at.parent ? doc.projects.find((p) => p.id === at!.parent) : undefined) names.unshift(at.name);
   return names.join("/") || id;
 };
+/**
+ * The name of the category a task shows in, as the board works it out: its own, else the one of its project (the nearest
+ * above that has one), else Other. Undefined on a board with no categories.
+ */
+export const categoryName = (doc: Pick<DocumentResponse, "projects" | "settings">, task: Pick<Task, "category" | "project">): string | undefined => {
+  const lanes = doc.settings.lanes ?? [];
+  if (!lanes.length) return undefined;
+  let id = task.category;
+  const seen = new Set<string>();
+  for (let at = doc.projects.find((p) => p.id === task.project); !id && at && !seen.has(at.id); at = doc.projects.find((p) => p.id === at!.parent)) {
+    seen.add(at.id);
+    id = at.lane;
+  }
+  return lanes.find((l) => l.id === id)?.name ?? "Other";
+};
 const phaseName = (phase: string) => PHASE_NAMES[phase] ?? phase;
 
 /** An ending's name as people read it: the wire value `dropped` is the page's Cancelled. */
