@@ -93,7 +93,7 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
       if (entry) {
         step.to = to;
         // It may never arrive: another navigation took its place.
-        window.navigation.traverseTo(entry.key).committed.catch(() => step === going[0] && cancelSteps());
+        window.navigation.traverseTo(entry.key).committed?.catch(() => step === going[0] && cancelSteps());
         return;
       }
       going.shift();

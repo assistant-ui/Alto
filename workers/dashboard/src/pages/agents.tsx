@@ -2046,7 +2046,7 @@ function OpenConnection({ where, toolAccess, onOpen, onCancel }: { where: Where;
       setBusy(false);
     }
   };
-  const added = (id: string) => left.current || onOpen(id, alias || undefined, label.trim() || hostOf(url), access);
+  const added = (id: string) => (left.current ? undefined : onOpen(id, alias || undefined, label.trim() || hostOf(url), access));
   if (adding) {
     return (
       <form
