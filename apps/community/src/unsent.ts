@@ -121,6 +121,8 @@ export type Words = { text?: string; over?: { message: Message; at?: number }; t
 export const unsent = {
   /** The messages on their way. */
   sending: [] as { stream: string; text: string }[],
+  /** There are files attached to a message not sent, or words whose place is gone, till their notice is closed. */
+  held: false,
   /** What a message is being changed to; nothing once it was saved or given up. */
   type(stream: string, words?: Words) {
     if (words?.text) typed[stream] = words;
@@ -144,6 +146,8 @@ export const unsent = {
     unsent.type(stream);
     return words.filter((t) => t.trim()).join("\n");
   },
+  /** Whether anything is on this page alone, as Alto asks before it restarts the page. A new kind of kept words is counted here. */
+  onlyHere: () => unsent.sending.length > 0 || unsent.held || Object.keys(typed).length > 0 || !keepDrafts(),
   /** All of it, for somebody who was removed. */
   all(posted: Posted): string[] {
     const forums = [...new Set([...Object.keys(open), ...own.keys(POST())])];

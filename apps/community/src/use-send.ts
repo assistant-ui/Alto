@@ -94,7 +94,8 @@ export function useSend({
     streams.current = now;
   }, [state.channels, state.threads]);
   const uploads = useUploads(worker, (id) => send.discard(id), problem);
-  const hasUnsent = pending.some((p) => p.status !== "sent") || uploads.uploads.length > 0 || lost.length > 0;
+  const held = uploads.uploads.length > 0 || lost.length > 0;
+  useEffect(() => void (unsent.held = held), [held]);
 
   const sendMessage = (channelId: string, streamId: string, text: string, replyTo?: Answered) => {
     const files = uploads.uploads.filter((u) => u.stream === streamId);
@@ -104,5 +105,5 @@ export function useSend({
   const arrived = (ids: string[]) => setPending((all) => all.filter((p) => !ids.includes(p.id)));
   const dismissLost = (id: number) => setLost((all) => all.filter((t) => t.id !== id));
 
-  return { pending, returned, lost, uploads, hasUnsent, post, sendMessage, arrived, keepLost, dismissLost };
+  return { pending, returned, lost, uploads, post, sendMessage, arrived, keepLost, dismissLost };
 }
