@@ -36,6 +36,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   with `target="_top"` or `_parent` opens in the app's frame; in Chrome it did nothing. `alto.openExternal` takes such a
   page's address too. On another site that shows the app all of this is as before. This holds for every app, whatever
   version it is built with, and needs no new build.
+- What `alto.embed`, `alto.embedFile` and `alto.embedData` show also stays over its slot when the slot moves and nothing
+  changes size, all the way through a slide: a drawer, a dialog, a carousel, a box with a new `transform`, margin, `top`
+  or `left`. Your app needs a new build for this. An animation without an end isn't followed. `element.animate()` and a
+  `:hover` or `:checked` without a transition are noticed only when something else in the page changes.
 
 ## 0.0.19
 

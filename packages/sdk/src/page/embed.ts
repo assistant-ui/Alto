@@ -158,15 +158,25 @@ function followSlots() {
   const paths = new Set<Node>();
   let frame = 0;
   let changed = true;
+  // A slide resizes nothing, so look at every frame until it ends. Leave out one that never does: a pulse would keep us looking.
+  const slides = ({ playState, effect }: Animation) => {
+    const box = (effect as KeyframeEffect | null)?.target;
+    return playState === "running" && !!box?.parentNode && (paths.has(box) || paths.has(box.parentNode)) && Number.isFinite(effect?.getComputedTiming().endTime);
+  };
   const send = () => {
     const boxes = new Map<Element, DOMRect>();
     for (const [place, slot] of slots) {
       if (detached.has(slot) && slot.isConnected) refresh();
       place(boxes);
     }
+    if (document.getAnimations().some(slides)) later();
   };
   const sizes = new ResizeObserver(send);
-  const watch = (child: Element) => sizes.observe(child, { box: "border-box" });
+  const watch = (child: Element) => {
+    sizes.observe(child, { box: "border-box" });
+    // A new margin or transform resizes nothing. These options replace the ones an ancestor already has.
+    children.observe(child, { attributes: true, childList: paths.has(child) });
+  };
   const children = new MutationObserver((records) => {
     if (changed) return;
     // A list can grow every frame. Only a slot or ancestor moving needs a new walk.
@@ -197,7 +207,7 @@ function followSlots() {
       }
       for (let el = slot.parentElement; el && !paths.has(el); el = el.parentElement) {
         paths.add(el);
-        children.observe(el, { childList: true });
+        children.observe(el, { childList: true, attributes: true });
         for (const child of el.children) watch(child);
       }
     }
@@ -213,6 +223,9 @@ function followSlots() {
   const { signal } = events;
   addEventListener("scroll", later, { capture: true, passive: true, signal });
   addEventListener("resize", later, { signal });
+  // :hover or a late style sheet can start a slide without changing an attribute.
+  addEventListener("transitionstart", later, { capture: true, signal });
+  addEventListener("animationstart", later, { capture: true, signal });
   // Text directly in a fixed-size parent can wrap without resizing any element. WebKit can skip loadingdone.
   const fonts = () => void document.fonts.ready.then(() => !signal.aborted && later());
   document.fonts.addEventListener("loading", fonts, { signal });
