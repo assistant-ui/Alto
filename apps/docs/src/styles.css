@@ -4,6 +4,7 @@
 @import "./base/base.css";
 @import "alto-ui/kit/shared.css";
 @import "alto-ui/kit/toasts.css";
+@import "alto-ui/kit/waiting.css";
 @import "alto-ui/print.css";
 
 html, body, #root, .docs { height: 100%; }
@@ -11,11 +12,3 @@ body { margin: 0; background: var(--os-surface); }
 
 .docs-outline { width: 240px; padding: var(--os-space-12); }
 .docs-problem { margin: 0; padding: var(--os-space-48) var(--os-space-24); color: var(--os-ink-muted); text-align: center; }
-
-/* The kit's Waiting, before the document comes, in the Base system's look. */
-.alone { box-sizing: border-box; display: grid; place-content: center; justify-items: center; gap: var(--os-space-12); height: 100%; padding: var(--os-space-24); color: var(--os-ink-secondary); text-align: center; }
-.alone > p { margin: 0; }
-.alone > .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.alone > .outline-btn { height: 32px; padding: 0 var(--os-space-16); border: 0; border-radius: var(--os-radius-full); background: transparent; box-shadow: inset 0 0 0 1px var(--os-line-strong); color: var(--os-ink); font: inherit; cursor: pointer; }
-.alone > .outline-btn:hover { background: var(--os-hover); }
-.alone > .outline-btn:focus-visible { outline: 2px solid var(--os-ink); outline-offset: 2px; }
