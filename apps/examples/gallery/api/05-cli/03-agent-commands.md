@@ -1,6 +1,6 @@
-# Agent and Board commands
+# Agent and Inbox commands
 
-Choose how much access the agent needs. [One file](#/connect-an-agent) has its own tools. An [Alto agent session](#agent-sessions) can group several files. A [Board](#attach-a-board) tracks tasks and conversations with people and agents.
+Choose how much access the agent needs. [One file](#/connect-an-agent) has its own tools. An [Alto agent session](#agent-sessions) can group several files. An [inbox](#attach-an-inbox) tracks tasks and conversations with people and agents.
 
 ## Choose an agent
 
@@ -9,7 +9,7 @@ The CLI can start an installed coding agent or configure an integration for futu
 | Command | What changes |
 | --- | --- |
 | `alto agent --claude` | Start Claude Code with the Alto plugin for this run |
-| `alto agent --codex` | Start Codex with the Board integration |
+| `alto agent --codex` | Start Codex with the Inbox integration |
 | `alto agent --antigravity` | Start the Antigravity CLI |
 | `alto setup` | Install the Claude Code plugin for your user and add the `board` shortcut if the command name is free |
 | `alto setup --codex [--codex-home <dir>]` | Install and enable the Codex plugin and trust its hooks |
@@ -20,7 +20,7 @@ The CLI can start an installed coding agent or configure an integration for futu
 
 ## Agent sessions
 
-An Alto agent session gives an MCP client an address where it can reach the files you open. The session controls are also available in [Agents](https://alto-os.com/agents). A Board conversation called a session uses a different set of commands.
+An Alto agent session gives an MCP client an address where it can reach the files you open. The session controls are also available in [Agents](https://alto-os.com/agents). A session in Inbox is a conversation and uses a different set of commands.
 
 | Command after `alto session` | Effect |
 | --- | --- |
@@ -36,40 +36,40 @@ Use `--json` for machine-readable output on `ls` and `new`. In the browser, chec
 
 A personal host can support sessions. Use `alto session login --host <host>` and approve there. Specify `--host <host>` on subsequent commands. Open the host’s files and connections from the session page in Alto. Use `alto session logout --host <host>` when finished. Some hosts’ sessions can only be managed in the browser.
 
-## Attach a Board
+## Attach an inbox
 
-1. Open the Board file you want to work with. Choose **Connect an agent** if available or use the file’s address. Check the host and account.
-2. Use `alto attach '<board-url>'`. The CLI can ask you to sign in. On a new board, follow the prompts to choose a name and a short prefix. The first attach in a terminal also asks whether to install the Claude Code plugin and the `board` shortcut. See [setup](#choose-an-agent).
-3. Run `alto board boards` to see the attached boards. A key like `TRIP-1` names task 1 on the board with prefix `TRIP`. Use the actual prefix and task numbers in your terminal.
+1. Open the inbox you want to work with. Choose **Connect an agent** if available or use the file’s address. Check the host and account.
+2. Use `alto attach '<inbox-url>'`. The CLI can ask you to sign in. In a new inbox, follow the prompts to choose a name and a short prefix. The first attach in a terminal also asks whether to install the Claude Code plugin and the `board` shortcut. See [setup](#choose-an-agent).
+3. Run `alto inbox boards` to see the attached inboxes. A key like `TRIP-1` names task 1 in the inbox with prefix `TRIP`. Use the actual prefix and task numbers in your terminal.
 
 ```sh
-alto board boards
-alto board help
+alto inbox boards
+alto inbox help
 ```
 
-**The board supplies some of its own commands.** The help can change after you attach. Use `alto board help --board TRIP` when several are attached. Commands here use the full `alto board` prefix so they work without the `board` shortcut.
+**The inbox supplies some of its own commands.** The help can change after you attach. Use `alto inbox help --board TRIP` when several are attached. Commands here use the full `alto inbox` prefix so they work without the `board` shortcut.
 
 ## Review a task
 
-On a board with prefix `TRIP`, use a key from the first command.
+In an inbox with prefix `TRIP`, use a key from the first command.
 
 ```sh
-alto board tasks --board TRIP
-alto board show TRIP-1 --json
-alto board thread TRIP-1
-alto board log TRIP-1
+alto inbox tasks --board TRIP
+alto inbox show TRIP-1 --json
+alto inbox thread TRIP-1
+alto inbox log TRIP-1
 ```
 
 `tasks` lists work, `show` gives the current task, `thread` reads its conversation and `log` shows activity. A note can be in the log even when the thread is empty.
 
-These next commands **write to the shared board**. Use a practice board and substitute the key printed by `add`.
+These next commands **write to the shared inbox**. Use a practice inbox and substitute the key printed by `add`.
 
 ```sh
-alto board add 'Compare two train routes' --board TRIP
-alto board note TRIP-1 'The afternoon route has one change.'
+alto inbox add 'Compare two train routes' --board TRIP
+alto inbox note TRIP-1 'The afternoon route has one change.'
 ```
 
-A task key routes the command to its board. For work without a task key, prefer an explicit `--board`. A listing can cover several boards. A write that needs a single destination can be refused if the destination is ambiguous.
+A task key routes the command to its inbox. For work without a task key, prefer an explicit `--board`. A listing can cover several inboxes. A write that needs a single destination can be refused if the destination is ambiguous.
 
 ## Follow work
 
@@ -78,12 +78,12 @@ A task key routes the command to its board. For work without a task key, prefer 
 | `alto inbox [--json]` | See items waiting for this agent and the command for each |
 | `alto dismiss <item> '<why>'` | Close an item that needs no action. Its owner can see your reason. |
 | `--re <item>` on a write | Mark the corresponding item handled by the write |
-| `alto board events --board <PREFIX>` | Check for events once |
-| `alto board stream --board <PREFIX> --from now --for 5m` | Follow new events for a limited time |
-| `alto connect` | Join the board from a running agent session and read the instructions it prints |
+| `alto inbox events --board <PREFIX>` | Check for events once |
+| `alto inbox stream --board <PREFIX> --from now --for 5m` | Follow new events for a limited time |
+| `alto connect` | Join the inbox from a running agent session and read the instructions it prints |
 | `alto leave` | Leave as the current agent |
-| `alto board detach <PREFIX>` | Remove a board from this CLI configuration |
+| `alto inbox detach <PREFIX>` | Remove an inbox from this CLI configuration |
 
 `alto pair <code>` prints a pairing command for the device showing that code. Verify the device first. `alto devices` lists pairings and `alto devices remove <code>` removes one. Keep pairing codes private.
 
-For connection problems, check [your CLI account](01-cli-reference.md#sign-in), the attached board’s prefix and the current help before repeating a write. A Board plugin and Alto’s [agent features](#/agents) have separate setup and availability.
+For connection problems, check [your CLI account](01-cli-reference.md#sign-in), the attached inbox’s prefix and the current help before repeating a write. The Inbox plugin and Alto’s [agent features](#/agents) have separate setup and availability.

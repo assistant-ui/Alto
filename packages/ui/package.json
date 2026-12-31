@@ -2,7 +2,7 @@
   "name": "alto-ui",
   "private": true,
   "version": "0.0.1",
-  "description": "Alto's look for apps: nomOS's and the Board's tokens (light and dark), Geist, and their components, on React, Radix and Tailwind v4",
+  "description": "Alto's look for apps: nomOS's and Inbox's tokens (light and dark), Geist, and their components, on React, Radix and Tailwind v4",
   "type": "module",
   "sideEffects": [
     "**/*.css",
