@@ -54,6 +54,9 @@ export function fileAddress(id: string): string | undefined {
   return byId.get(id)?.shown;
 }
 
+/** The cloud's address of a file as a URL has it: a folder or file named "-" as "%2D", which isn't the "/-" of splitAddress. */
+export const addressInUrl = (path: string): string => path.replace(/\/-(?=\/|$)/g, "/%2D");
+
 /** A pathname as a file's address (what the cloud resolves) and the app's page after "/-" ("/runs/3"; none at the root). */
 export function splitAddress(pathname: string): { address: string; page?: string } {
   const cut = pathname.search(/\/-(\/|$)/);
