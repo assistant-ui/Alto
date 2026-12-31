@@ -110,7 +110,7 @@ The footer and `read` explain formula errors.
 | `#REF!` | A reference outside the sheet or a circular reference |
 | `#DIV/0!` | Division by zero or an average with no numbers |
 | `#NAME?` | An unknown function or name |
-| `#VALUE!` | Text where a number goes or a text result over 5000 characters |
+| `#VALUE!` | Text where a number goes, also empty text (`=""`, or only spaces), which `SUM` and the like leave out of a range; or a text result over 5000 characters |
 | `#NUM!` | A calculation outside the finite numeric range |
 | `#N/A` | The wrong number of arguments |
 | `#ERROR!` | Invalid syntax or a formula nested more than 256 levels deep |
