@@ -436,7 +436,7 @@ const SheetsHost = resource((file: SheetsFile) => {
   }
   const MOVES_PARAM = { type: "integer", description: "The `moves` of the read you have these addresses from, not of a later one: the change is made where those cells are now, or refused if they can't be followed." };
 
-  const REV_PARAM = { type: "string", description: "The `rev` of each read that showed those cells, with spaces between. Needed when one of them has something in it. A rev no longer counts once any cell of its read has changed: read just the cells to go, then." };
+  const REV_PARAM = { type: "string", description: "The `rev` of each read that showed those cells, with spaces between. Needed when one of them has something in it. A rev no longer counts once a cell changed, or rows were added, removed or moved, in what you read: read it again, or just the cells to go." };
 
   const mcp = useMcpServer({
     name: "sheets",
