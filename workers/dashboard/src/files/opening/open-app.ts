@@ -6,7 +6,10 @@ import { pressedInAlto } from "../../runtime/permissions/first-open";
 import { backendApp } from "../../runtime/backend/app";
 import { newLiveWorker } from "../../runtime/live-workers/files";
 import { CloudError } from "../../platform/cloud/request";
+import { personHere } from "../../account/person-here";
+import { signingIn } from "../../account/sign-in/sign-in";
 import { findLiveWorkerLiveFile, liveFilesOf, hiddenLiveWorkers, type LiveFile } from "../livefile/records";
+import { untouched } from "../livefile/blank";
 import { newLiveFile } from "../livefile/create";
 import { rememberHome } from "../livefile/hosts";
 import { firstClass } from "../picker/picker";
@@ -148,5 +151,25 @@ async function homeOf(app: InstalledApp): Promise<string | undefined> {
     await rememberHome(app.bundleId, hostOf(liveWorker), liveWorker);
     await wentWithout(id, without);
     return id;
+  }
+}
+
+/**
+ * The home file that takes the tab of `g`, which began in its page before the person signed in and is untouched still: theirs, if
+ * a host says that it has one (homeAt), in time or, with `late`, whenever it does. None is made, and nothing is asked of them.
+ * With nobody signed in, no host is asked.
+ */
+export async function homeInstead(app: InstalledApp, g: LiveFile, late = false): Promise<string | undefined> {
+  if (!app.home || !untouched(g) || !(signingIn() || personHere())) return undefined;
+  const hosts = askHosts(app);
+  for (;;) {
+    const at = await homeAt(app, hosts);
+    if ("liveFile" in at) return at.liveFile;
+    if (at.liveWorker) {
+      const id = await liveFileForLiveWorker(app, at.liveWorker);
+      await rememberHome(app.bundleId, hostOf(at.liveWorker), at.liveWorker);
+      return id;
+    }
+    if (!late || !(await hosts.next())) return undefined;
   }
 }
