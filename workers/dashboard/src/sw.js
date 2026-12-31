@@ -17,9 +17,10 @@
 // Updates: a new build installs in the background and waits until every
 // open page agrees (src/shell/pwa.ts, a shared Web Lock): at once where no app is
 // open or opening and nothing was just clicked, else once the page is hidden
-// and its work done, with its toast meanwhile. Then one posts
-// SKIP_WAITING and each reloads into it, so activate deletes caches no tab
-// still runs on. Otherwise it takes over once every Alto window has closed.
+// and neither its work nor what the open apps hold would be lost, with its toast
+// meanwhile. Then one posts SKIP_WAITING and each reloads into it, so activate
+// deletes caches no tab still runs on. Otherwise it takes over once every Alto
+// window has closed.
 
 const VERSION = self.__ALTO_VERSION__;
 const PRECACHE = self.__ALTO_PRECACHE__;

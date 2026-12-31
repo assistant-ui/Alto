@@ -741,8 +741,8 @@ export const alto = {
     return ask("alto:restart", {}, 10_000);
   },
   /**
-   * Alto is about to start the app again by itself (a new build of it, or its move to a new address) and asks whether it
-   * may: `fn` can save first, and its answer is the app's word on what the person did here.
+   * Alto is about to start the app again by itself (a new build of it, its move to a new address, or a new version of
+   * Alto) and asks whether it may: `fn` can save first, and its answer is the app's word on what the person did here.
    *
    *   alto.onRestart(async () => {
    *     await saveDrafts();

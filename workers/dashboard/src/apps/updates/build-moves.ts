@@ -12,7 +12,7 @@ const QUIET_MS = 5000;
 /** One where the person has the caret or an open menu, once it wasn't touched for this long: what they type next would go nowhere. */
 const PLACED_MS = 10 * 60_000;
 /** One nobody looks at, once what was typed last had this long to be saved. */
-const AWAY_MS = 2000;
+export const AWAY_MS = 2000;
 const ASK_MS = 1000;
 /** An app that said "not now" is asked again this much later: it may save each time. */
 export const APP_ASK_MS = 5000;
@@ -55,9 +55,9 @@ function askPage(frame: HTMLIFrameElement, type: string, ms: number, more?: Reco
 /** What a page holds: `waiting`, `owes` and `text` as the page's agent says ("dropped": all it owes is text whose field went); `placed`: the person has the caret or an open menu there, `untouched`: which the app put there itself; `asks`: its app has a say (alto.onRestart). */
 export type Use = { idle: number; waiting?: Waits; owes?: "unsent" | "dropped"; text: boolean; placed: boolean; untouched: boolean; asks: boolean };
 
-/** What the page in `frame` holds; undefined when it doesn't say. */
-export async function askUse(frame: HTMLIFrameElement): Promise<Use | undefined> {
-  const d = await askPage(frame, "alto:use", ANSWER_MS);
+/** What the page in `frame` holds; undefined when it doesn't say in `ms`. */
+export async function askUse(frame: HTMLIFrameElement, ms = ANSWER_MS): Promise<Use | undefined> {
+  const d = await askPage(frame, "alto:use", ms);
   // One from before it could say what it owes its host doesn't know: it stays.
   if (typeof d?.owes !== "boolean") return undefined;
   return { idle: Number(d.idle), asks: d.asks === true, text: d.text === true, placed: d.placed === true, untouched: d.untouched === true, ...(d.owes && { owes: d.dropped === true ? "dropped" : "unsent" }), ...(typeof d.waiting === "string" && { waiting: d.waiting as Waits }) };
@@ -107,6 +107,8 @@ const guess = ({ waiting, owes }: Use): Waits | undefined => waiting ?? owes;
 interface Held {
   frames: () => HTMLIFrameElement[];
   working: () => boolean;
+  /** How long a page has for an answer, and its app to save, if not ANSWER_MS and APP_ANSWER_MS. */
+  answerMs?: number;
 }
 
 /** What goes on however long, and says nothing of what else a page holds. */
@@ -121,7 +123,7 @@ async function heldBy(o: Held, quiet: number, each = false): Promise<{ why?: Wai
   if (o.working()) return { why: "call", idle: 0, all: [], saved: false };
   const frames = o.frames();
   const look = async (said?: (boolean | undefined)[]) => {
-    const all = (await Promise.all(frames.map(askUse))).map((use, i): Frame => {
+    const all = (await Promise.all(frames.map((f) => askUse(f, o.answerMs)))).map((use, i): Frame => {
       if (!use) return { why: "unknown", saved: false };
       const word = said?.[i];
       const why = busy(use) ?? (word === false ? "app" : word || (use.asks && !said) ? undefined : guess(use)) ?? (use.idle >= (use.placed && !each ? Math.max(quiet, PLACED_MS) : quiet) ? undefined : "touched");
@@ -133,7 +135,7 @@ async function heldBy(o: Held, quiet: number, each = false): Promise<{ why?: Wai
   // Nothing else holds them: an app that wants a say is asked, and may save first. Then the pages once more, as the
   // person may have come back meanwhile.
   const ask = now.all.map((f) => !f.why && f.use?.asks);
-  if (ask.some(Boolean) && now.all.every((f) => (each ? STEADY.has(f.why) : !f.why))) now = await look(await Promise.all(ask.map((yes, i) => (yes ? askApp(frames[i]!) : undefined))));
+  if (ask.some(Boolean) && now.all.every((f) => (each ? STEADY.has(f.why) : !f.why))) now = await look(await Promise.all(ask.map((yes, i) => (yes ? askApp(frames[i]!, o.answerMs) : undefined))));
   // Work that began while the pages answered counts too.
   const working = o.working();
   return { ...now, why: now.why ?? (working ? "call" : undefined), saved: !working && now.all.every((f) => f.saved) };
@@ -142,10 +144,11 @@ async function heldBy(o: Held, quiet: number, each = false): Promise<{ why?: Wai
 /** Whether the person had a place in one, which goes with its page: one the app put there itself, its new page does again. */
 const placedIn = (all: Frame[]) => all.some((f) => f.use?.placed && !f.use.untouched);
 
-/** What holds `frames` on what they run: no `why` once none waits and none was touched for `quiet` ms. `placed`: placedIn. */
-export async function blockedBy(o: Held, quiet: number): Promise<{ why?: Waits; placed: boolean }> {
-  const { why, all } = await heldBy(o, quiet);
-  return { why, placed: placedIn(all) };
+/** What holds `frames` on what they run: no `why` once none waits and none was touched for `quiet` ms. `placed`: placedIn. `silent`: those whose page gave no answer. */
+export async function blockedBy(o: Held, quiet: number): Promise<{ why?: Waits; placed: boolean; silent: HTMLIFrameElement[] }> {
+  const frames = o.frames();
+  const { why, all } = await heldBy({ ...o, frames: () => frames }, quiet);
+  return { why, placed: placedIn(all), silent: frames.filter((_, i) => all[i] && !all[i].use) };
 }
 
 /**

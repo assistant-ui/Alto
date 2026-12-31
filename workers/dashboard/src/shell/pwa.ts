@@ -1,10 +1,12 @@
 // Alto as an installed app: the dashboard's service worker
 // (production builds only), its updates (applied once every tab agrees: at once when nothing is in use or running,
-// else when the page is hidden and its work done). Alto doesn't offer to be installed so: it offers Alto for Mac,
-// and what a browser offers by itself is the browser's.
+// else when the page is hidden, its work is done and the open apps' pages hold nothing a reload would lose). Alto doesn't
+// offer to be installed so: it offers Alto for Mac, and what a browser offers by itself is the browser's.
 import { useSyncExternalStore } from "react";
 import { serviceWorkers } from "../../../sandbox/src/service-worker";
+import { APP_ASK_MS, AWAY_MS, blockedBy, lastWord } from "../apps/updates/build-moves";
 import { fileShellError } from "../platform/telemetry/error-filing";
+import { openFrames } from "../runtime/sandbox/erase";
 import { reportMessage } from "../../../../packages/protocol/src/error-reports";
 import { appsInUse } from "./tabs/tabs";
 import { onActivity, workInFlight } from "./tabs/work";
@@ -125,7 +127,8 @@ async function register() {
       if (runs) return current(sw);
       pending(sw);
       // A tab left open keeps no old Alto: the update applies at once when nothing is in use, else when the page is
-      // next hidden, with its toast meanwhile. Open apps come back (tabs are kept) and relaunch.
+      // next hidden and nothing in it would be lost, with its toast meanwhile. Open apps come back (tabs are kept) and
+      // relaunch.
       applyWhenQuiet();
     };
     void check();
@@ -156,41 +159,42 @@ let watchingVisibility = false;
 const inUse = () => !!opening || appsInUse() || Date.now() - lastInput < INPUT_QUIET_MS;
 /** A reload now would cut off work still running: an app's AI call, voice or dialog, or a bundle upload. */
 const working = workInFlight;
+/** Every app's page open here, in a tab or beside one. */
+const appPages = () => [...openFrames().values()].flatMap((its) => [...its]);
 
 /**
  * Agrees to the waiting version at once when nothing is in use or running, and else each time the page is hidden
- * (another tab, app or the screen off) once its work has finished. Coming back to the page or any input takes the
- * agreement back while other tabs still hold the update.
+ * (another tab, app or the screen off) once nothing in it would be lost (whenIdle). Coming back to the page or any input
+ * takes the agreement back while other tabs still hold the update.
  */
 function applyWhenQuiet() {
-  if (asked || (!inUse() && !working())) agree();
+  if (asked) agree();
   // Already hidden: no visibilitychange comes to wait on.
-  else if (document.visibilityState === "hidden") whenIdle();
+  else if (document.visibilityState === "hidden" || !inUse()) void whenIdle();
   watchQuiet();
 }
 
 function watchQuiet() {
   if (watchingVisibility) return;
   watchingVisibility = true;
-  document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? withdraw() : whenIdle()));
+  document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? withdraw() : void whenIdle()));
   // Activity after this tab agreed (an app frame waking or opening, work starting) takes the agreement back;
-  // hidden, it agrees again once its work is done.
-  onActivity(() => {
-    withdraw();
-    whenIdle();
-  });
+  // hidden, it agrees again once its work is done. A look that still runs there goes on, and sees that work: it may be
+  // an app's that saves because it was asked, and would be asked again for it without end.
+  onActivity(() => (document.visibilityState === "visible" ? withdraw() : agreed && void whenIdle()));
 }
 
 /** The new version's worker controls this page now: from here on, nothing needs the lock and every move is a reload. */
 let moved = false;
 
 /**
- * The new version took over this page. A tab that agrees now (decided from its state at this moment) reloads into it.
- * One in use, whether it activated the update, took its agreement back, or never saw the update arrive, stays as it
- * is with the update's toast, and reloads on Update or once it is hidden and its work done (agree).
+ * The new version took over this page. A hidden tab that activated it has just asked its apps' pages, which may take long to
+ * answer again, so it reloads unless work began since. Any other decides now, from its state at this moment: it may have
+ * agreed long ago, and one in front hears nothing of what is typed in an app's page. One in use, whether it activated the
+ * update, took its agreement back, or never saw the update arrive, stays as it is with the update's toast, and reloads on
+ * Update or once it is hidden and nothing in it would be lost.
  */
 async function claimed(sw: ServiceWorker) {
-  const reload = (agreed || activating) && !inUseNow();
   activating = false;
   agreed = false;
   clearTimeout(retry);
@@ -198,17 +202,35 @@ async function claimed(sw: ServiceWorker) {
   // Already its version (the first install, or a page loaded after the deploy): nothing to move to.
   if (await runsThisPage(sw)) return pending(null);
   moved = true;
-  // Decided again after the worker answered: an app opened or work started meanwhile keeps the page, with Update.
-  if (reload && !inUseNow()) return location.reload();
   pending(sw);
-  watchQuiet();
-  if (document.visibilityState === "hidden") whenIdle();
+  if (decided === looks && document.visibilityState === "hidden" && !working()) agree();
+  else applyWhenQuiet();
 }
 
-function whenIdle() {
-  if (!waiting || document.visibilityState !== "hidden") return;
-  if (working()) return void setTimeout(whenIdle, 1000);
-  agree();
+/** The look that counts (whenIdle): the next one ends it, and so does all that takes an agreement back. */
+let looks = 0;
+/** The one that let this tab activate the new version. */
+let decided = -1;
+/** How long an app's page in a hidden window has for an answer: the browser runs those last, so on a busy computer one that is well may need most of it. */
+const HIDDEN_ANSWER_MS = 60_000;
+
+/**
+ * Agrees once no work runs and the open apps' pages hold nothing a reload would lose, by the rules of an app's own update
+ * (blockedBy): an app that has a say (alto.onRestart) may save first, or say "not now". Hidden, the page looks again until
+ * then, without those that gave no answer twice (`silent` names one for each time): they went wrong, and one that was only
+ * still loading hears the second question. In front it looks once: no app's tab is awake there (inUse), but an app's own
+ * start page, say, runs all the same.
+ */
+async function whenIdle(silent: HTMLIFrameElement[] = []) {
+  withdraw();
+  const look = looks;
+  if (!waiting) return;
+  const hidden = document.visibilityState === "hidden";
+  const frames = () => appPages().filter((f) => silent.filter((s) => s === f).length < 2);
+  const held = await blockedBy({ frames, working, answerMs: hidden ? HIDDEN_ANSWER_MS : undefined }, hidden ? AWAY_MS : INPUT_QUIET_MS);
+  if (look !== looks) return;
+  if (!held.why) return agree();
+  if (hidden) setTimeout(() => look === looks && void whenIdle([...silent, ...held.silent]), held.why === "app" ? APP_ASK_MS : 1000);
 }
 
 // The new version's worker deletes the old version's caches as it activates, and a tab still running the old version
@@ -240,20 +262,26 @@ function agree() {
   if (!navigator.locks) return void ((activating = true), activate());
   shellHeld = false;
   releaseShell();
-  void shellGone.then(tryActivate);
+  void shellGone.then(() => tryActivate());
 }
 
-function tryActivate() {
+/** `waited`: for another tab, since this one agreed. */
+function tryActivate(waited = false) {
   clearTimeout(retry);
   if (!agreed || activating) return;
   void navigator.locks.request(SHELL_LOCK, { ifAvailable: true }, (lock) => {
     if (!lock) {
-      if (agreed) retry = setTimeout(tryActivate, 1000);
+      if (agreed) retry = setTimeout(tryActivate, 1000, true);
       return;
     }
     if (!agreed) return;
-    // Decided from the state now: an app that woke with no event to say so takes the agreement back here.
-    if (inUseNow()) return void withdraw();
+    // Decided from the state now: an app that woke with no event to say so takes the agreement back here, and so does a
+    // wait for another tab, in which the apps' pages may have come to hold something. They are asked anew without this
+    // lock: every other tab would wait behind it.
+    if (!asked && (waited || working() || (document.visibilityState === "visible" && inUse()))) {
+      withdraw();
+      return applyWhenQuiet();
+    }
     activating = true;
     activate();
     // Held until the new version takes over this page (claimed).
@@ -267,11 +295,10 @@ let asked = false;
 let askedAt = 0;
 /** How long Update waits for its update to activate before reloading anyway, into the newest page from the network. */
 const RELOAD_WAIT_MS = 1000;
-/** Still agreeing at the moment of activation: hidden, or visible and quiet; with no work in flight either way. */
-const inUseNow = () => !asked && (working() || (document.visibilityState === "visible" && inUse()));
 
-/** Takes the agreement back, unless the update is already activating: this tab holds "appos-shell" again. */
+/** Takes the agreement back, unless the update is already activating: this tab holds "appos-shell" again. A look that still runs gives none. */
 function withdraw() {
+  looks++;
   if (!agreed || activating || asked) return;
   agreed = false;
   clearTimeout(retry);
@@ -323,6 +350,7 @@ function current(sw: ServiceWorker) {
  */
 function pending(sw: ServiceWorker | null) {
   if (sw !== waiting) {
+    looks++;
     agreed = false;
     activating = false;
     // An Update pressed in the last second means "update me": it carries over to this newer version. One pressed
@@ -338,15 +366,19 @@ function pending(sw: ServiceWorker | null) {
 }
 
 function activate() {
+  decided = looks;
   waiting?.postMessage({ type: "SKIP_WAITING" });
 }
 
 /**
- * Update, or Reload to update among the notifications: this tab agrees, and if another tab still runs the old version and keeps the new one
- * waiting, this one reloads anyway, into the newest page from the network, still under the old worker.
+ * Update, or Reload to update among the notifications: each open app that has a say gets a moment to save, and this tab
+ * agrees whatever it answers. If another tab still runs the old version and keeps the new one waiting, this one reloads
+ * anyway, into the newest page from the network, still under the old worker.
  */
-export function applyUpdate() {
+export async function applyUpdate() {
+  await lastWord(appPages());
   if (!waiting) return location.reload();
+  // Not before: a newer version that comes while the apps still save would start at once.
   asked = true;
   askedAt = Date.now();
   agree();

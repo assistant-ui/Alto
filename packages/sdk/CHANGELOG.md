@@ -51,6 +51,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   a frame. `navigation.entries()`, `canGoBack` and `canGoForward` know the steps the page has seen since it loaded. A site
   that embeds such an app hears of its steps in `onLocation` too. This holds for every app, whatever version it is built
   with, and needs no new build.
+- When Alto loads its window again for a new version of itself, it asks your app first, as for a new build of the app:
+  unsaved text, sound, a recording, a running call or a `false` from `alto.onRestart` keeps the window, and on Update your
+  listener gets a moment to save. Before, all of that was lost as soon as the person looked at another tab. This holds for
+  every app, whatever version it is built with, and needs no new build.
 
 ## 0.0.19
 
