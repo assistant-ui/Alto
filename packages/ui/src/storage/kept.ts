@@ -30,8 +30,8 @@ const hears = new Set<() => void>();
 const tell = () => hears.forEach((fn) => fn());
 /** `fn` hears when what noRoom answers may have changed. */
 export const onNoRoom = (fn: () => void) => (hears.add(fn), () => void hears.delete(fn));
-/** Whether something this page keeps under a key that `is` says is only in the page, as storage had no room for it. Not where storage is blocked. */
-export const noRoom = (is: (key: string) => boolean) => [...here].some(([key, own]) => own.full && is(key));
+/** The first key that `is` says, whose value is only in this page, as storage had no room for it. Not where storage is blocked. */
+export const noRoom = (is: (key: string) => boolean): string | undefined => [...here].find(([key, own]) => own.full && is(key))?.[0];
 const waits = (own: { timer?: unknown; refused?: true }) => own.timer !== undefined || !!own.refused;
 
 /** What storage has under `key` now; undefined where it has nothing, or can't be read. */
