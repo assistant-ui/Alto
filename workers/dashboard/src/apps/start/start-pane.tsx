@@ -814,7 +814,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
                 )}
                 {renaming && (
                   <LazyPart name="rename" title="The dialog" onFail={() => setRenaming(null)}>
-                    <RenameDialog name={renaming.entry.name} onClose={() => setRenaming(null)} onRename={(name) => act(change(renaming, "rename", { name }))} />
+                    <RenameDialog name={renaming.entry.name} onClose={() => setRenaming(null)} onRename={(name) => (setFailed(null), change(renaming, "rename", { name }).finally(() => setRelist((n) => n + 1)))} />
                   </LazyPart>
                 )}
                 {menu?.file && (
