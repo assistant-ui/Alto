@@ -1,11 +1,11 @@
-// assistant-ui/inbox packages/board-engine/src/nomos/packages/domain/src/pasted.ts at b1788da3e073be907e2b21743ce80879ad66cdb2: change it there, then pnpm -C packages/cli sync:pasted.
+// assistant-ui/inbox packages/inbox-engine/src/nomos/packages/domain/src/pasted.ts at af5119734f728801c18cbb6025bdb669cc60c380: change it there, then pnpm -C packages/cli sync:pasted.
 /**
  * The pasted parts of a person's message as an agent reads them: each between PASTED_OPEN and PASTED_CLOSE, what they
- * typed outside. The page keeps the parts as runs of the text (`pasted`, as it keeps dictated ones: board-ui's
+ * typed outside. The page keeps the parts as runs of the text (`pasted`, as it keeps dictated ones: inbox-ui's
  * shared/transcribed.ts); this is their one written form, in the protocol's `text` and in what the person's device signs
  * (signing.ts), so the marks are signed with the words and an agent on any CLI, or over MCP, reads them. That marked
  * text is the one a person's words are passed on as, everywhere: only where people read them do the page
- * (apps/board/src/ui/adapter/words.ts) and a notice (engine.ts) take the marks out, so a place that forgets shows a tag, and never
+ * (apps/inbox/src/ui/adapter/words.ts) and a notice (engine.ts) take the marks out, so a place that forgets shows a tag, and never
  * hands an agent pasted words as the person's own. Text is cut with clipPasted (or clip, clipLine: they use it).
  *
  * In a marked text every other `<pasted>` or `</pasted>` has its `<` written `&lt;`, so what was pasted can neither end
@@ -13,8 +13,8 @@
  * with nothing pasted is left exactly as it is.
  *
  * Pure, with no imports: the page, the board and the CLI all use it, and must write the same bytes. The one file is
- * packages/board-engine/src/nomos/packages/domain/src/pasted.ts; packages/cli/src/pasted.ts is it again, for
- * the CLI, which stands alone: board-engine's build writes that one (scripts/build.mjs). Change the engine's.
+ * packages/inbox-engine/src/nomos/packages/domain/src/pasted.ts; packages/cli/src/pasted.ts is it again, for
+ * the CLI, which stands alone: inbox-engine's build writes that one (scripts/build.mjs). Change the engine's.
  */
 export const PASTED_OPEN = "<pasted>";
 export const PASTED_CLOSE = "</pasted>";

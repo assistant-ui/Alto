@@ -1,5 +1,5 @@
 // src/pasted.ts, how a person's pasted words are marked, is the Board engine's file (assistant-ui/inbox
-// packages/board-engine/src/nomos/packages/domain/src/pasted.ts): the page, the board and this CLI must write the same
+// packages/inbox-engine/src/nomos/packages/domain/src/pasted.ts): the page, the board and this CLI must write the same
 // bytes, so it is changed there and taken here at one commit of inbox's main. This writes it under a line that names
 // the commit; pasted.json records the commit and the SHA-256 of the file as written. The pre-push hook refuses a push
 // to main while the file was edited here (--verify).
@@ -15,7 +15,7 @@ const cli = resolve(import.meta.dirname, "..");
 const MANIFEST = join(cli, "pasted.json");
 const FILE = join(cli, "src/pasted.ts");
 const REPO = "assistant-ui/inbox";
-const PATH = "packages/board-engine/src/nomos/packages/domain/src/pasted.ts";
+const PATH = "packages/inbox-engine/src/nomos/packages/domain/src/pasted.ts";
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
 if (process.argv[2] === "--verify") {
