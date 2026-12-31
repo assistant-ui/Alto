@@ -50,17 +50,32 @@ export function nameFor(title: string, taken: readonly string[]): string {
   for (let i = name === "registry" ? 2 : 1; ; i++) if (!taken.includes(i === 1 ? name : `${name}-${i}`)) return i === 1 ? name : `${name}-${i}`;
 }
 
+/** What a file of code imports, as written. */
+const importsOf = ({ path, text }: SandboxFile): string[] =>
+  /\.[jt]sx?$/.test(path) ? [...text.matchAll(/^[ \t]*(?:import|export)\b(?:[^"';]*?\bfrom\b)?\s*["']([^"']+)["']/gm)].map(([, id]) => id!) : [];
+
 /** The npm packages code imports, by name. React is the project's own. */
 export function packagesOf(files: readonly SandboxFile[]): string[] {
   const found = new Set<string>();
-  for (const { path, text } of files) {
-    if (!/\.[jt]sx?$/.test(path)) continue;
-    for (const [, id] of text.matchAll(/^[ \t]*(?:import|export)\b(?:[^"';]*?\bfrom\b)?\s*["']([^"']+)["']/gm)) {
-      const name = /^(@[a-z0-9-][\w.-]*\/[\w.-]+|[a-z0-9][\w.-]*)(\/|$)/.exec(id!)?.[1];
-      if (name && name !== "react" && name !== "react-dom") found.add(name);
-    }
+  for (const id of files.flatMap(importsOf)) {
+    const name = /^(@[a-z0-9-][\w.-]*\/[\w.-]+|[a-z0-9][\w.-]*)(\/|$)/.exec(id)?.[1];
+    if (name && name !== "react" && name !== "react-dom") found.add(name);
   }
   return [...found].sort();
+}
+
+/** What a component imports by a relative path that none of the files it installs is at. A path out of its folder is the project's own. */
+export function lostIn(files: readonly SandboxFile[]): string[] {
+  const own = files.filter((f) => f.path !== EXAMPLE);
+  const there = new Set(own.flatMap(({ path }) => [path, path.replace(/\.([jt]sx?|json)$/, ""), path.replace(/(^|\/)index\.\w+$/, "")]));
+  return own.flatMap((file) =>
+    importsOf(file)
+      .filter((id) => {
+        const at = id.startsWith(".") && /^\/own\/(.*?)(\.jsx?|\/)?$/.exec(new URL(id, `file:///own/${file.path}`).pathname);
+        return at && !there.has(at[1]!) && !there.has(at[1]! + (at[2] ?? ""));
+      })
+      .map((id) => `${id} (in ${file.path})`),
+  );
 }
 
 /** The component as shadcn's command reads it: its files land together in components/<name>. */
