@@ -73,8 +73,15 @@ export async function expandSet(include: string, f: typeof fetch): Promise<Expan
   };
 }
 
-/** What `scopes` allow together, each include taken apart (expandSet). */
-export async function permissionsOf(scopes: readonly string[], f: typeof fetch): Promise<ScopePermissions> {
-  const each = await Promise.all(scopes.map(async (s) => (atprotoScope(s)?.kind === "include" ? (await expandSet(s, f)).scopes : [s])));
-  return new ScopePermissions(each.flat());
+/** What `scopes` allow together, each include taken apart (expandSet): the permissions, and the scopes they are of. */
+export async function permissionsOf(scopes: readonly string[], f: typeof fetch): Promise<{ may: ScopePermissions; scopes: string[] }> {
+  const each = (await Promise.all(scopes.map(async (s) => (atprotoScope(s)?.kind === "include" ? (await expandSet(s, f)).scopes : [s])))).flat();
+  return { may: new ScopePermissions(each), scopes: each };
 }
+
+/** The services `scopes` allow method `lxm` at, "*" for any. */
+export const servicesOf = (scopes: readonly string[], lxm: string): string[] =>
+  scopes.flatMap((s) => {
+    const p = RpcPermission.fromString(s);
+    return p && (p.lxm.includes(lxm as never) || p.lxm.includes("*")) ? [p.aud] : [];
+  });

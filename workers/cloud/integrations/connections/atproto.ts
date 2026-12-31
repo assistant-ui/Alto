@@ -30,7 +30,7 @@ import {
 import type { ScopePermissions } from "@atproto/oauth-scopes";
 import { OWN_SERVER_METHOD, atprotoScope, parseAtproto } from "../../../../packages/app-bundle/src/swbn/manifest";
 import { atprotoClientMetadata, signInScope } from "./atproto-client";
-import { permissionsOf } from "./atproto-sets";
+import { permissionsOf, servicesOf } from "./atproto-sets";
 import { log } from "../../platform/log";
 import { ANSWER_MS, CONNECT_TTL_MS, MAX_BLOB, MAX_REQUEST_BODY, PROVIDER_REFUSALS, Refusal, SIGN_IN_MS, noAnswer, type CheckedRequest, type ProviderSession, type Provider, type RefusalCode, type SessionStore, type Who } from "./connections";
 
@@ -38,8 +38,13 @@ const REFUSALS = PROVIDER_REFUSALS.atproto;
 
 const refusal = (code: RefusalCode, message = REFUSALS[code]) => new Refusal(code, message);
 
-/** The repo's writes, and the action each needs of a repo scope. */
-const WRITES = { "com.atproto.repo.createRecord": "create", "com.atproto.repo.putRecord": "update", "com.atproto.repo.deleteRecord": "delete" } as const;
+/** The repo's writes, and the actions each needs of a repo scope: putRecord makes the record when there is none. */
+const WRITES = { "com.atproto.repo.createRecord": ["create"], "com.atproto.repo.putRecord": ["create", "update"], "com.atproto.repo.deleteRecord": ["delete"] } as const;
+/**
+ * Methods the person's server runs itself for whichever service a call names (Bluesky's preferences), checking the
+ * sign-in's grant at its own service: an app holds each service the sign-in has it at, or it would use another app's.
+ */
+const RUN_BY_PDS = new Set(["app.bsky.actor.getPreferences", "app.bsky.actor.putPreferences"]);
 const UPLOAD = "com.atproto.repo.uploadBlob";
 const XRPC = /^\/xrpc\/([a-zA-Z][a-zA-Z0-9.-]{2,316})$/;
 const ANSWER_HEADERS = ["content-type", "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset", "retry-after"];
@@ -72,7 +77,8 @@ async function checkRequest(req: unknown, scopes: readonly string[], who: Who, f
   const nsid = XRPC.exec(url.pathname)?.[1];
   if (!nsid) throw refusal("scope", `${REFUSALS.scope} It doesn't send ${url.pathname.slice(0, 120)}.`);
   const method = (typeof r.method === "string" ? r.method : "GET").toUpperCase();
-  const [app, signIn] = await Promise.all([permissionsOf(scopes, f), permissionsOf(who.scopes ?? LEGACY_SCOPES, f)]);
+  const [own, held] = await Promise.all([permissionsOf(scopes, f), permissionsOf(who.scopes ?? LEGACY_SCOPES, f)]);
+  const [app, signIn] = [own.may, held.may];
   /** Throws unless the app may (`what`, as it would declare it), and the sign-in has it. */
   const allowed = (may: (p: ScopePermissions) => boolean, what: string) => {
     if (!may(app)) throw refusal("scope", `This app may not do that: it doesn't declare ${what.slice(0, 200)} in alto.connections.atproto, or the user allowed it before it did (they allow it again in Alto Settings).`);
@@ -90,8 +96,8 @@ async function checkRequest(req: unknown, scopes: readonly string[], who: Who, f
     if (!input) throw refusal("bad-request", "body is a JSON object.");
     if (input.repo !== undefined && input.repo !== who.id) throw refusal("bad-request", "Alto publishes to the person's own repo. Leave repo out.");
     const collection = typeof input.collection === "string" ? input.collection.slice(0, 317) : "";
-    const action = WRITES[nsid as keyof typeof WRITES];
-    allowed((p) => p.allowsRepo({ collection: collection as never, action }), `repo:${collection}?action=${action}`);
+    const actions = WRITES[nsid as keyof typeof WRITES];
+    allowed((p) => actions.every((action) => p.allowsRepo({ collection: collection as never, action })), `repo:${collection}?${actions.map((a) => `action=${a}`).join("&")}`);
     return { method: "POST", url, headers: new Headers({ "content-type": "application/json" }), body: JSON.stringify({ ...input, repo: who.id }) };
   }
   if (nsid === UPLOAD) {
@@ -115,6 +121,10 @@ async function checkRequest(req: unknown, scopes: readonly string[], who: Who, f
   const proxy = headerOf(r.headers, "atproto-proxy") ?? (services.length === 1 ? services[0] : undefined);
   if (!proxy) throw refusal(services.length ? "bad-request" : "scope", services.length ? `This app may call ${nsid} at more than one service: name one in atproto-proxy.` : `This app may not call ${nsid.slice(0, 120)}: it declares no rpc:${nsid.slice(0, 120)}?aud=<service> in alto.connections.atproto, or the user allowed it before it did.`);
   allowed((p) => p.allowsRpc({ lxm: nsid as never, aud: proxy as never }), `rpc:${nsid}?aud=${proxy}`);
+  if (RUN_BY_PDS.has(nsid)) {
+    const elsewhere = servicesOf(held.scopes, nsid).filter((aud) => aud === "*" || !app.allowsRpc({ lxm: nsid as never, aud: aud as never }));
+    if (elsewhere.length) throw refusal("scope", `${nsid} runs on the account's own server, where the sign-in has it for another app too (${elsewhere[0]!.slice(0, 120)}). This app may call it only where it declares every service the sign-in has it at.`);
+  }
   const headers = new Headers({ "atproto-proxy": proxy });
   if (method === "GET") {
     if (r.body !== undefined && r.body !== null) throw refusal("bad-request", "GET has no body.");

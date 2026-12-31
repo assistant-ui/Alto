@@ -5,14 +5,15 @@ import { atprotoScope } from "../../../../../packages/app-bundle/src/swbn/manife
 import type { ExpandedSet } from "../../../../cloud/integrations/connections/atproto-sets";
 import { CAPABILITIES } from "./permissions";
 
-/** A service by its DID: did:web's host, the DID itself otherwise. */
+/** A service by its DID: did:web's host (its port's ":" spelled out), the DID itself otherwise. Nothing else is decoded. */
 const serviceName = (aud: string) => {
   const did = aud.split("#")[0]!;
-  return did.startsWith("did:web:") ? decodeURIComponent(did.slice("did:web:".length)) : did;
+  const host = did.startsWith("did:web:") ? did.slice("did:web:".length).replace(/%3A/gi, ":") : "";
+  return /^[a-z0-9.-]+(:\d+)?$/i.test(host) ? host : did;
 };
 
-/** Who publishes a set: its NSID's domain, "app.bsky.authFullApp" from bsky.app. */
-const publisherOf = (nsid: string) => nsid.split(".").slice(0, 2).reverse().join(".");
+/** Who publishes a set: its NSID's whole authority, "app.bsky.authFullApp" from bsky.app, never a shorter domain. */
+const publisherOf = (nsid: string) => nsid.split(".").slice(0, -1).reverse().join(".");
 
 const BLOB_KINDS: Record<string, string> = { image: "images", audio: "audio", video: "videos", text: "text files" };
 const blobWords = (accept: string) => {
