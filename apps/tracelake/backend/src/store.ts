@@ -131,6 +131,8 @@ function frameSize(frame: Uint8Array): number | undefined {
 
 export class Store {
   readonly #sql: Sql;
+  /** The last append of each log: two at one offset would both find it held, and both be written. */
+  readonly #appending = new Map<string, Promise<unknown>>();
   #listeners = new Set<(s: Session, deleted?: true) => void>();
 
   constructor(sql: Sql) {
@@ -205,7 +207,17 @@ export class Store {
    * Refuses (Refusal) a frame at the wrong offset with what is held, a machine someone else imports (unless `by` is the
    * owner), a path no converter knows, and a frame that isn't one or holds too much.
    */
-  async append(blobs: Blobs, input: { machine: unknown; agent: unknown; path: unknown; offset: unknown }, frame: Uint8Array, by: { user: string; owner: boolean }): Promise<{ size: number }> {
+  append(blobs: Blobs, input: { machine: unknown; agent: unknown; path: unknown; offset: unknown }, frame: Uint8Array, by: { user: string; owner: boolean }): Promise<{ size: number }> {
+    const { machine, agent, path } = input;
+    // Not a file sent whole: refused at its offset it starts over, and two in turn would each start the other over, on and on.
+    if (typeof agent !== "string" || typeof path !== "string" || !fromTable(agentFiles, agent)?.roleOf(path)?.log) return this.#append(blobs, input, frame, by);
+    const file = JSON.stringify([machine, agent, path]);
+    const run = (this.#appending.get(file) ?? Promise.resolve()).catch(() => {}).then(() => this.#append(blobs, input, frame, by));
+    this.#appending.set(file, run);
+    return run.finally(() => this.#appending.get(file) === run && this.#appending.delete(file));
+  }
+
+  async #append(blobs: Blobs, input: { machine: unknown; agent: unknown; path: unknown; offset: unknown }, frame: Uint8Array, by: { user: string; owner: boolean }): Promise<{ size: number }> {
     const now = Date.now();
     const { machine, agent, path } = input;
     const offset = Number(input.offset);
