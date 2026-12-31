@@ -12,11 +12,11 @@ import { shortcutKey } from "alto-ui/keys";
 import { codeKey } from "alto-ui/use-code-text";
 import { plural } from "./ui";
 import { BranchPicker } from "./branch-picker";
-import { bytesOf, changes, countEdit, put, stage, stageText, undo } from "./changes";
+import { baseOf, bytesOf, changes, countEdit, put, stage, stageText, undo } from "./changes";
 import { baseName, committed, head, parentDir, statusOf } from "./committed";
 import { Crumbs } from "./crumbs";
 import { download } from "./import-export";
-import { began, keepEdit, keptEdit } from "./kept-edits";
+import { began, type Began, keepEdit, keptEdit } from "./kept-edits";
 import { LatestLine } from "./latest-line";
 import { isMarkdown, Markdown } from "./markdown-view";
 import { openPath } from "./navigation";
@@ -98,7 +98,7 @@ export function Editor({
 export async function fileView(p: string): Promise<ReactNode> {
   const at = head;
   // Both read `head` at once: it may be another by the first answer.
-  const [st, data, there] = await Promise.all([statusOf(p), bytesOf(p), committed(parentDir(p))]);
+  const [st, data, there, base] = await Promise.all([statusOf(p), bytesOf(p), committed(parentDir(p)), baseOf(at, p)]);
   const link = data && there.get(baseName(p))?.mode === "120000" && (
     <Marks>{isTarget(data) ? "This is a symbolic link. Its text is the path it goes to." : "This was a symbolic link. Your text isn't a path, so it will be committed as a file."}</Marks>
   );
@@ -122,7 +122,7 @@ export async function fileView(p: string): Promise<ReactNode> {
               }
             />
           )}
-          {await fileBox(at, p, data, st, link)}
+          {await fileBox(at, p, data, base, st, link)}
         </>
       )}
     </div>
@@ -131,7 +131,7 @@ export async function fileView(p: string): Promise<ReactNode> {
 
 export const Editing = ({ children }: { children: ReactNode }) => <span className="flex items-center gap-2 text-muted-foreground [&_svg]:size-4">{children}</span>;
 
-async function fileBox(at: string | undefined, p: string, data: Uint8Array | null, st: Status | undefined, link: ReactNode): Promise<ReactNode> {
+async function fileBox(at: string | undefined, p: string, data: Uint8Array | null, base: Began["base"], st: Status | undefined, link: ReactNode): Promise<ReactNode> {
   if (data === null)
     return (
       <Box
@@ -157,16 +157,17 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
   if (text !== undefined && left && canWrite) setEditing(true);
   if (text !== undefined && editing) {
     let area: HTMLTextAreaElement | null = null;
-    const from = () => (area && began.get(area)?.path === p ? began.get(area)!.text : text.replace(/\r\n?/g, "\n"));
+    const opened: Began = left ? { was: left.was, base: left.base } : { was: text.replace(/\r\n?/g, "\n"), base };
+    const from = () => (area && began.get(area)?.path === p ? began.get(area)! : opened);
     const done = async (value: string) => {
       // Back at the text it began from (a text box reads CRLF as LF): nothing to stage, and a save still finishing
       // stages nothing either, as with Cancel; a draft another window kept meanwhile stands. A later edit came first: it stands.
-      if (value === from()) countEdit();
+      if (value === from().was) countEdit();
       else {
         // Theirs from another window or device, come in while this was typed: it stays, beside this one.
         const other = changes.get(p);
         const its = other && new TextDecoder().decode(other).replace(/\r\n?/g, "\n");
-        if (other && its !== from() && its !== value) put(beside(p, "other device", changes), other, null);
+        if (other && its !== from().was && its !== value) put(beside(p, "other device", changes), other, null);
         if (!(await stageText(at, p, value, data, from()))) return;
       }
       keepEdit(on, p);
@@ -201,12 +202,12 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
           name={p}
           ref={(e) => {
             area = e;
-            if (e && began.get(e)?.path !== p) began.set(e, { path: p, text: left?.was ?? text.replace(/\r\n?/g, "\n") });
+            if (e && began.get(e)?.path !== p) began.set(e, { path: p, ...opened });
           }}
           text={left?.text ?? text}
           label={showMarks(`Edit ${p}`)}
           onDone={(value) => done(value).catch(fail)}
-          onInput={(value) => keepEdit(on, p, { was: from(), text: value })}
+          onInput={(value) => keepEdit(on, p, { was: from().was, base: from().base, text: value })}
         />
       </Box>
     );

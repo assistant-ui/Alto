@@ -5,7 +5,9 @@ import { id } from "./repository";
 import { branch, path, setIsFile, setPath } from "./state";
 
 /** The files being edited and their text, kept for the person alone (alto-ui/own-kept) until Done or Cancel: a repository's together, the last one typed in first. */
-type KeptEdit = { branch: string; path: string; was: string; text: string };
+type KeptEdit = { branch: string; path: string; text: string } & Began;
+/** The file's text an edit began from, and the file's id on the commit that text is of or was changed on (changes.ts baseOf). */
+export type Began = { was: string; base?: string | null };
 const editKeyOf = (repo: string) => `codestorage:edit:${repo}`;
 export const editKey = () => editKeyOf(id);
 /** One alone is from before there were several (Dec 28, 2026). None is left after January 28, 2027 (alto-ui/kept KEEP_DAYS). */
@@ -63,7 +65,7 @@ export async function reopen(): Promise<boolean> {
 }
 
 /**
- * The file's text each open editor began from (a kept edit's `was`, else the text it opened with): another window's
+ * What each open editor began from (a kept edit's, else the file it opened with): another window's
  * draft can change the file under an editor whose text stays as it was.
  */
-export const began = new WeakMap<HTMLTextAreaElement, { path: string; text: string }>();
+export const began = new WeakMap<HTMLTextAreaElement, Began & { path: string }>();
