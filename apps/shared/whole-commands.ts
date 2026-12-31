@@ -27,7 +27,9 @@ export function wholeCommands<T extends Statewire.Commands>(file: { atomic: Atom
       } catch (e) {
         if (ctl.snapshot() !== before) ctl.apply([{ op: "replace", path: [], value: before }]);
         back?.();
-        throw e;
+        // The platform says why, for people. All of it went back, so nobody has to look whether it was saved.
+        const [, full] = /^storage-full: (.+)/s.exec(e instanceof Error ? e.message : "") ?? [];
+        throw full ? new StatewireReject(`This change wasn't saved. ${full}`, { code: "storage-full" }) : e;
       }
       if (refused) throw refused;
       return out;
