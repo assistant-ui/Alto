@@ -183,7 +183,7 @@ async function liveRelease(file) {
 
 /**
  * Alto Agent Host (`alto agent-host`, src/agent-host.ts; its installer at /linux): built in another repository, so this
- * one names one build of it, agent-host.json ({ version, sha256, url, commit: the commit there it was packed from, to pack it again and compare }), and the site serves exactly those bytes:
+ * one names one build of it, agent-host.json ({ version, sha256, url, commit: the commit there it was packed from, which packs to the same bytes again }), and the site serves exactly those bytes:
  * `alto-agent-host.tgz`, which release it is, `alto-agent-host.json`, and the installer inside it, `alto-agent-host.sh`.
  * Wherever the bytes come from, they are taken only when their SHA-256 is the one this commit names. The sign step signs
  * the release with the CLI's release key, in a domain of its own (release.ts), and a pin that didn't change keeps the
@@ -218,13 +218,15 @@ async function packHost(out) {
   if (!bytes) throw new Error(`The file agent-host.json names couldn't be had: ${tried.join("; ")}.`);
   const file = join(out, `${HOST}.tgz`);
   writeFileSync(file, bytes);
-  const inside = (path) => execFileSync("tar", ["-xzOf", file, `package/${path}`], { maxBuffer: 16 * 1024 * 1024 });
+  const inside = (path) => fileOf(bytes, `package/${path}`);
   if (JSON.parse(inside("package.json").toString()).version !== pin.version) throw new Error(`The file agent-host.json names isn't Alto Agent Host ${pin.version}.`);
   sameKeys(inside("install.sh"));
   writeFileSync(join(out, `${HOST}.sh`), inside("install.sh"));
   const was = await liveHost();
   // Never an older one than the site serves: a fresh server would get it.
   if (was?.name === HOST && typeof was.version === "string" && olderThan(pin.version, was.version)) throw new Error(`agent-host.json names Alto Agent Host ${pin.version}, older than the ${was.version} the site serves.`);
+  // Nor another file under the same version: a server that has it keeps the files it has, and says all is well.
+  if (was?.name === HOST && was.version === pin.version && was.sha256 !== pin.sha256) throw new Error(`agent-host.json names another file as Alto Agent Host ${pin.version} than the site serves (SHA-256 ${was.sha256}): pack it as the next version.`);
   const said = was && { name: was.name, version: was.version, build: was.build };
   if (was?.name === HOST && was.version === pin.version && was.sha256 === pin.sha256 && verifyRelease(bytes, said, was.signature, RELEASE_KEYS, AGENT_HOST_DOMAIN)) {
     writeFileSync(join(out, `${HOST}.json`), `${JSON.stringify(was, null, 2)}\n`);
@@ -242,19 +244,26 @@ const olderThan = (a, b) => {
   return false;
 };
 
-/** One file of a .tgz that this script's own tar wrote or npm's did, by its plain name: node's own code alone, for the sign step. */
+/**
+ * One file of a .tgz as Alto Agent Host's pack.mjs writes it (plain ustar, files alone), by its name: node's own code
+ * alone, for the sign step. Anything else in it is refused, and a second file of that name: tar unpacks the last one,
+ * so what is checked here would not be what is installed.
+ */
 function fileOf(tgz, name) {
   const tar = gunzipSync(tgz, { maxOutputLength: 4 * MAX_HOST_BYTES });
+  const found = [];
   for (let at = 0; at + 512 <= tar.length; ) {
     const header = tar.subarray(at, at + 512);
     if (header.every((b) => b === 0)) break;
     const text = (start, length) => header.subarray(start, start + length).toString("utf8").replace(/\0[\s\S]*$/, "");
-    const size = Number.parseInt(text(124, 12).trim() || "0", 8);
-    if (!Number.isFinite(size) || size < 0) break;
-    if (text(0, 100) === name && ["0", ""].includes(text(156, 1))) return Buffer.from(tar.subarray(at + 512, at + 512 + size));
+    const path = [text(345, 155), text(0, 100)].filter(Boolean).join("/");
+    const size = /^[0-7]+$/.test(text(124, 12)) ? Number.parseInt(text(124, 12), 8) : -1;
+    if (text(156, 1) !== "0" || size < 0 || !path.startsWith("package/") || path.split("/").some((part) => ["", ".", ".."].includes(part))) throw new Error(`The release has something that isn't a plain file of its own: ${JSON.stringify(path)}.`);
+    if (path === name) found.push(Buffer.from(tar.subarray(at + 512, at + 512 + size)));
     at += 512 + Math.ceil(size / 512) * 512;
   }
-  throw new Error(`The release has no ${name}.`);
+  if (found.length !== 1) throw new Error(`The release has ${found.length || "no"} ${name}${found.length > 1 ? " files" : ""}.`);
+  return found[0];
 }
 
 /**
@@ -269,14 +278,21 @@ function sameKeys(installer) {
   if (JSON.stringify(theirs) !== JSON.stringify([...RELEASE_KEYS].sort())) throw new Error(`Alto Agent Host's installer trusts other release keys than this CLI (its KEYS line, against src/release.ts RELEASE_KEYS): ${theirs.length ? theirs.join(" ") : "none found"}. Pin a release packed with the same keys (docs/release-keys.md).`);
 }
 
-/** The live site's Alto Agent Host release, or undefined: read from the site itself (the runner's ALTO_CLI_LIVE knows the CLI's alone). */
+/**
+ * The live site's Alto Agent Host release, or undefined when it serves none: read from the site itself (the runner's
+ * ALTO_CLI_LIVE knows the CLI's alone). A site that doesn't answer doesn't stop the deploy, which may be what mends it,
+ * and the log says what wasn't checked.
+ */
 async function liveHost() {
   const live = process.env.ALTO_CLI_LIVE_URL;
   if (!live) return undefined;
   try {
     const res = await fetch(new URL(`${HOST}.json`, live), { cache: "no-store", signal: AbortSignal.timeout(5000) });
-    return res.ok ? await res.json() : undefined;
-  } catch {
+    if (res.ok) return await res.json();
+    if (res.status === 404) return undefined;
+    throw new Error(`it answered ${res.status}`);
+  } catch (error) {
+    console.log(`::warning::Couldn't read which Alto Agent Host the site serves (${error.message}): not checked that agent-host.json's isn't older, or another file under the same version.`);
     return undefined;
   }
 }
