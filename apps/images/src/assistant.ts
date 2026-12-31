@@ -18,7 +18,7 @@ type Desk = {
     unpaint: (ids: string[]) => Promise<unknown>;
     mark: (marks: Mark[]) => Promise<unknown>;
     unmark: (ids: string[]) => Promise<unknown>;
-    /** A new picture from words, or this one changed as they say. False where the person stopped it. */
+    /** A new picture from words, or this one changed as they say. False when stopped or the save wasn't confirmed. */
     make: (words: string, change: boolean, shape?: string) => Promise<boolean>;
     comment: (place: { x: number; y: number; w?: number; h?: number }, text: string) => Promise<unknown>;
   };
@@ -111,7 +111,7 @@ export class PictureAssistant extends Assistant {
           additionalProperties: false,
         },
         act: async ({ words, change, shape }: { words: string; change: boolean; shape?: string }) => {
-          if (!(await now().does.make(words, change, shape))) throw new Error("The person stopped it, or it is made and couldn't be kept yet: the page then offers them Try again. Don't make another unless they ask.");
+          if (!(await now().does.make(words, change, shape))) throw new Error("The person stopped it, or the picture is made and the file didn't confirm it. In that case the page offers Try again. Don't make another unless they ask.");
           return { said: change ? "Changed the picture" : "Made a new picture", changed: true, answer: { done: true } };
         },
       }),

@@ -40,6 +40,7 @@ export type State = { picture: Picture | null; versions: Version[]; look: Look; 
 export type Commands = {
   begin(id: string, name: string, type: string, size: number): { id: string };
   /**
+   * Repeating a saved id returns that picture without changing which version is shown.
    * `saw`: the id of the original there was for whoever puts this one in its place, "" for none (alto-ui/as-seen); another one put here since stays.
    * `from`: the original this one was made out of, as it showed: the marks and comments on it go along.
    */
@@ -153,6 +154,7 @@ const ImagesHost = resource((file: ImagesFile) => {
       mayWrite(this, "put a picture here");
       const there = state.picture;
       if (there?.id === id) return there;
+      if (state.versions.some((one) => one.id === id)) return onto(id).picture!;
       if (!asSeen(there?.id ?? "", saw)) reject("Someone has put another picture here since, so it stays.", "changed");
       const size = sizeOf(full);
       const along = there && from === there.id ? carried(state.look, { w: there.w, h: there.h }, size) : undefined;

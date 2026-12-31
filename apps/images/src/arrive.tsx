@@ -2,7 +2,7 @@
 import { Upload04Icon } from "@hugeicons/core-free-icons";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { onRestart } from "alto-ui/restart";
-import { errorText } from "alto-ui/error-text";
+import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
 import { formatSize } from "alto-ui/files";
 import { commenting, Icon, IconButton, ImageGeneration, type Toast } from "alto-ui/kit";
 import { MAX_BYTES, PART } from "alto-ui/original";
@@ -25,6 +25,7 @@ const startOf = ({ prompt, shape }: Template): Start => ({ words: prompt, shape:
 
 type Sending = { url: string; name: string; share: number; stop?: () => void };
 type Making = { words: string; ratio: string; change: boolean; stop: () => void };
+type Retry = { id: string; taken: Awaited<ReturnType<typeof takeIn>>; finish: boolean };
 
 type ArriveInput = {
   worker: LiveWorker;
@@ -52,26 +53,45 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
   const busy = !!sending || !!making;
 
   /** `made`: by a model, out of the picture `from`. That one stays among the versions, so it goes in place of whichever is here by then. */
-  async function bring(given: File, { made, from }: { made?: AbortController; from?: string } = {}): Promise<boolean> {
+  async function bring(given: File, { made, from, retry }: { made?: AbortController; from?: string; retry?: Retry } = {}): Promise<boolean> {
     if (sending) return false;
-    const id = crypto.randomUUID();
+    const id = retry?.id ?? crypto.randomUUID();
     // What it takes the place of, as this was asked.
-    const saw = wire.getState()?.picture?.id ?? "";
+    const now = wire.getState();
+    if (retry && (now?.picture?.id === id || now?.versions.some((one) => one.id === id))) return true;
+    const saw = now?.picture?.id ?? "";
     const stopping = made ?? new AbortController();
     let url: string | undefined;
+    let taken = retry?.taken;
+    let checking = retry?.finish ?? false;
+    let finishing = false;
     try {
-      const { file, size, resized } = await takeIn(given);
+      taken ??= await takeIn(given);
+      const { file, size, resized } = taken;
       if (file.size > MAX_BYTES) throw new Error(`${given.name} is ${formatSize(file.size)}. A picture is at most ${MAX_BYTES / PART} MB.`);
       url = URL.createObjectURL(file);
+      const finish = () => wire.commands.finish(id, size, made ? undefined : saw, from);
+      // The file may be ahead of the page. Only send the bytes again if it has given up the upload.
+      if (checking) {
+        setSending({ url, name: given.name, share: 1 });
+        try {
+          await finish();
+          return true;
+        } catch (e) {
+          if (refusedAs(e) !== "no-upload") throw e;
+          checking = false;
+        }
+      }
       setSending({ url, name: given.name, share: 0, stop: () => stopping.abort() });
       await upload(worker, wire.commands, id, file, {
         stopping,
         onProgress: (share) => setSending((was) => was && { ...was, share }),
         finish: () => {
+          finishing = true;
           setSending((was) => was && { ...was, stop: undefined });
           mine.current = { id, file };
           own.current = id;
-          return wire.commands.finish(id, size, made ? undefined : saw, from);
+          return finish();
         },
       });
       if (saw) swapped(saw, id);
@@ -81,13 +101,19 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
       return true;
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") return false;
-      if (!made || !url) return problem(e), false;
-      // Nobody has this one but the page, and another costs again: it stays here until it is in the file, or they let it go.
+      if (!made || !url || !taken) return problem(e), false;
+      const unsure = checking || carriedOut(e) === "maybe";
+      const next = { id, taken, finish: checking || (finishing && unsure) };
+      const again = () => {
+        if (going.current) return;
+        close();
+        void bring(given, { made: new AbortController(), from, retry: next });
+      };
       const close = say({
-        text: "The picture is made, but it isn't in the file yet",
+        text: unsure ? "The picture is made" : "The picture is made, but it isn't in the file yet",
         detail: errorText(e),
         problem: true,
-        action: { label: "Try again", stays: true, run: () => void (going.current || (close(), bring(given, { made: new AbortController(), from }))) },
+        action: { label: "Try again", stays: true, run: again },
       });
       return false;
     } finally {
@@ -108,7 +134,7 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
     // A call is at most 4 MB, in base64.
     return whole && whole.size < 2_500_000 ? whole : fileOf(shown!.painted, look, shown!.full, [], { by, kind: "jpeg", quality: 0.9 });
   };
-  /** Asks a model for a picture and puts it here. `from`: the one to change (toChange), which shows; without it a new one. Throws why there is none; false where it was stopped. */
+  /** Asks a model for a picture and puts it here. `from`: the one to change (toChange), which shows; without it a new one. False when stopped or the save wasn't confirmed. */
   const generate = async ({ words, from, model = pickedModel().id, shape = pickedShape() }: { words: string; from?: NonNullable<State["picture"]> } & Partial<Pick<Ask, "model" | "shape">>): Promise<boolean> => {
     if (busy) throw new Error("A picture is on its way here already.");
     const stopping = new AbortController();
