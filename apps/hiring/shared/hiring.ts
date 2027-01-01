@@ -27,7 +27,6 @@ export const STAGE_IDS = HIRING_STAGES.map((s) => s.id);
 export const OPEN_STAGES: readonly HiringStage[] = HIRING_STAGES.filter((s) => s.open).map((s) => s.id);
 /** The stages a candidate waits on a person's decision in. */
 export const HIRING_WAITING: ReadonlySet<HiringStage> = new Set(["new", "screened"]);
-export const isStage = (s: unknown): s is HiringStage => typeof s === "string" && (STAGE_IDS as string[]).includes(s);
 /** Who did something: a person on the page, an agent through the file's tools, or nobody (an application that came in by itself). */
 export type HiringActor = "person" | "agent" | "auto";
 

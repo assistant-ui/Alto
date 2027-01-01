@@ -256,7 +256,7 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
             );
           })}
 
-          {inviting && whole && !c.interview?.outbox && !c.inviteAskedAt && <InviteEditor c={whole} settings={settings} onClose={() => setInviting(false)} onSend={invite} />}
+          {inviting && whole && !(c.interview && !c.interview.sentAt) && !c.inviteAskedAt && <InviteEditor c={whole} settings={settings} onClose={() => setInviting(false)} onSend={invite} />}
 
           <Section title="Screening">
             {c.summary ? (

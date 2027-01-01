@@ -92,11 +92,6 @@ export function afterIt(c: Pick<Candidate, "stage" | "stageAt" | "interview" | "
 const DAY = 86_400_000;
 /** Put off, they come back on top after this long. */
 export const LATER_MS = DAY;
-/** A no is sent at the earliest this long after the decision and after their last message. */
-export const NO_AFTER_MS = 12 * 60 * 60_000;
-/** When a no that is decided now may go out. */
-export const noGoesAt = (c: Pick<Candidate, "messages">, decided: number) => new Date(Math.max(decided, ...c.messages.filter((m) => m.from === "candidate").map((m) => Date.parse(m.at))) + NO_AFTER_MS).toISOString();
-
 /** "3 hours ago". */
 export function agoWords(iso: string, now: number) {
   const min = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
@@ -177,10 +172,11 @@ function stands(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offe
   const place: Place = call.n === 1 ? "first" : "second";
   const question = call.n === 1 ? "next round?" : `${offerWord(settings).toLowerCase()} or no?`;
   const at = call.at ?? c.stageAt;
+  const later = call.later && now - Date.parse(call.later) < LATER_MS ? call.later : undefined;
   if (call.booked && !past(call.booked) && !call.over) return { place, turn: "none", line: when(call.booked.start ?? call.booked.at), since: call.booked.at };
   if (call.over || call.booked) {
     const since = call.over ?? call.booked!.end ?? call.booked!.start ?? call.booked!.at;
-    if (call.later && now - Date.parse(call.later) < LATER_MS) return { place, turn: "you", line: "call done, you decide later", since: call.later, press: "called", later: true };
+    if (later) return { place, turn: "you", line: "call done, you decide later", since: later, press: "called", later: true };
     // By the clock alone, nobody knows that it took place.
     return { place, turn: "you", line: `${call.over ? "call done" : "the call's time is over"}: ${question}`, since, press: "called" };
   }
@@ -192,6 +188,7 @@ function stands(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offe
   const invited = call.invited ?? (call.n === 1 ? c.interview?.sentAt : undefined);
   if (invited) return { place, turn: "them", line: `invited ${ago(invited)}, no time picked yet`, since: invited };
   // Nothing tells of an invite or a call: whoever knows says it.
+  if (later) return { place, turn: "you", line: "no call is known, you decide later", since: later, press: "called", later: true };
   return { place, turn: "you", line: `no call is known: ${question}`, since: at, press: "called" };
 }
 
