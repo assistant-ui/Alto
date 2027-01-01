@@ -133,7 +133,8 @@ in ASCII letters is read out of such text: `メールはtaro@example.comまで` 
 
 **Numbers & prices** keeps signs in `+3.50`, `−10%`, `+€5` and `$+80`. In `2+3`, it returns `2` and `3`.
 It reads numbers next to Japanese, Chinese and Korean letters, as in `合計1200円`, but not ones joined to letters of
-other scripts, such as `iPhone15`.
+other scripts, such as `iPhone15`. A `−` or `+` after such a letter is kept (`前年比−10%`), a hyphen isn't: in `コロナ-19`
+it joins the two.
 It keeps fractions (`1/2`, `1⁄2`, `⅝`) and mixed numbers (`4⅜`, `1 1/2`, `-4 3⁄4`) as written.
 It keeps ranges such as `.5–.75`, `1 1/2–2 1/2` and `2e-6–3e-4` as one item each.
 Ranges like `10%–20%` and `1‰–2‰` also stay whole. A space in `10% 20%` separates two items.
