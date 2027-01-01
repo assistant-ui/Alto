@@ -215,8 +215,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   /** No longer: it is sent, or was there. */
   const sentAfterAll = () => setToasts((all) => (all.some((t) => t.unsent) ? all.filter((t) => !t.unsent) : all));
   const [deleting, setDeleting] = useState<Head>();
-  /** The one being named, whose words stay in the dialog as it closes. */
-  const [naming, setNaming] = useState<{ open: boolean; chat?: Head; title: string }>({ open: false, title: "" });
+  /** The one being named. */
+  const [naming, setNaming] = useState<{ open: boolean; chat?: Head }>({ open: false });
   // Good news goes by itself; a problem stays until it is closed, and what is under way until it is done.
   useEffect(() => {
     if (!toasts.length || toasts.some((t) => t.problem || t.busy)) return;
@@ -730,11 +730,9 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   }
 
   const mark = (chat: Head, as: Parameters<Commands["mark"]>[1]) => commands.mark(chat.id, as).catch(problem);
-  function rename(e: FormEvent) {
-    e.preventDefault();
-    if (!naming.title.trim()) return;
+  function rename(title: string) {
     setNaming({ ...naming, open: false });
-    if (naming.title.trim() !== naming.chat!.title) void mark(naming.chat!, { title: naming.title });
+    if (title.trim() !== naming.chat!.title) void mark(naming.chat!, { title });
   }
   function archive(chat: Head) {
     if (chat.archived) return void mark(chat, { archived: false });
@@ -764,7 +762,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     }
   }
   const does: Does = {
-    onRename: (chat) => setNaming({ open: true, chat, title: chat.title }),
+    onRename: (chat) => setNaming({ open: true, chat }),
     onPin: (chat) => void mark(chat, { pinned: !chat.pinned }),
     onFork: (chat) => void fork(chat),
     onArchive: archive,
@@ -1156,26 +1154,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
           {!fresh && !watching && composer}
         </section>
       </Panels>
-      <Dialog
-        open={naming.open}
-        onOpenChange={(on) => setNaming((now) => ({ ...now, open: on }))}
-        title="Rename conversation"
-        foot={
-          <>
-            <button type="button" className="outline-btn" onClick={() => setNaming((now) => ({ ...now, open: false }))}>Cancel</button>
-            <button type="submit" form="name-chat" className="solid-btn" disabled={!naming.title.trim()}>Rename</button>
-          </>
-        }
-      >
-        <form id="name-chat" onSubmit={rename}>
-          <label className="panel-named">
-            <span>Name</span>
-            <span className="field">
-              <input autoComplete="off" maxLength={MAX_TITLE} value={naming.title} onFocus={(e) => e.target.select()} onChange={(e) => setNaming((now) => ({ ...now, title: e.target.value }))} />
-            </span>
-          </label>
-        </form>
-      </Dialog>
+      <Naming {...naming} onOpenChange={(open) => setNaming((now) => ({ ...now, open }))} onName={rename} />
       <Confirm open={!!deleting} onOpenChange={(on) => !on && setDeleting(undefined)} title="Delete this conversation?" action="Delete" onAction={() => void remove(deleting!)}>
         It is gone on all your devices{deleting?.original !== undefined ? ", its original too" : ""}.{deleting?.made ? ` The draft of ${deleting.made.name} stays in Library.` : ""}{old?.here.some(({ id }) => idOf(id) === deleting?.id) ? " This browser keeps its copy from Alto's earlier chat, in the list." : ""}
       </Confirm>
@@ -1184,6 +1163,40 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       </Confirm>
       <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
     </>
+  );
+}
+
+/** The dialog that names a conversation. What is typed is in here alone: the page behind it isn't drawn again for each key. */
+function Naming({ open, chat, onOpenChange, onName }: { open: boolean; chat?: Head; onOpenChange: (open: boolean) => void; onName: (title: string) => void }) {
+  /** The words stay as it closes. */
+  const [now, setNow] = useState({ open, title: "" });
+  if (open !== now.open) setNow({ open, title: open ? chat!.title : now.title });
+  const { title } = now;
+  const name = (e: FormEvent) => {
+    e.preventDefault();
+    if (title.trim()) onName(title);
+  };
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Rename conversation"
+      foot={
+        <>
+          <button type="button" className="outline-btn" onClick={() => onOpenChange(false)}>Cancel</button>
+          <button type="submit" form="name-chat" className="solid-btn" disabled={!title.trim()}>Rename</button>
+        </>
+      }
+    >
+      <form id="name-chat" onSubmit={name}>
+        <label className="panel-named">
+          <span>Name</span>
+          <span className="field">
+            <input autoComplete="off" maxLength={MAX_TITLE} value={title} onFocus={(e) => e.target.select()} onChange={(e) => setNow({ open, title: e.target.value })} />
+          </span>
+        </label>
+      </form>
+    </Dialog>
   );
 }
 
