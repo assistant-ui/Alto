@@ -53,7 +53,7 @@ export type Turn = "you" | "agent" | "them" | "none";
 export type Press = "screened" | "called" | "no";
 export type Standing = { place: Place; turn: Turn; line: string; /** Since when it is as the line says. */ since: string; /** Since when they are at this place. */ at: string; press?: Press; /** They put it off: it waits for them, but not on top. */ later?: true };
 
-type Call = { n: 1 | 2; /** Since when they are at it. */ at?: string; invited?: string; requested?: Happened; booked?: Happened; cancelled?: string; /** It took place: since when that is known, and when it was. */ over?: string; had?: string; missed?: string; later?: string; /** They were asked for another time, and haven't answered. */ asked?: string };
+type Call = { n: 1 | 2; /** When they last came to it (since when they are at the first: firstSince). */ at?: string; invited?: string; requested?: Happened; booked?: Happened; cancelled?: string; /** It took place: since when that is known, and when it was. */ over?: string; had?: string; missed?: string; later?: string; /** They were asked for another time, and haven't answered. */ asked?: string };
 type Booking = Happened | undefined;
 /** Whether a cancellation is of this booking. One that was moved leaves its old booking behind, whose cancellation is no news. */
 const callsOff = (cancelled: Happened, booking: Booking) => !cancelled.ref || !booking?.ref || cancelled.ref === booking.ref;
@@ -102,18 +102,21 @@ export function callOf(happened: readonly Happened[] | undefined): Call {
   const calls: Record<1 | 2, Call> = { 1: { n: 1 }, 2: { n: 2 } };
   let n: 1 | 2 = 1;
   for (const h of happened ?? []) {
-    const back = h.what === "first" && n === 2;
     if (h.what === "first" || h.what === "second") n = h.what === "first" ? 1 : 2;
-    // Back from the second call, it is as they left it (since when they are at it: firstSince).
-    if (!back || Object.keys(calls[1]).length === 1) calls[n] = afterEvent(calls[n], h);
+    calls[n] = afterEvent(calls[n], h);
   }
   return calls[n];
 }
-/** Back from the second call, people are at the first since they came to it; if they never were, since the move. They came to it, or straight to the second, as their stage says. */
+/**
+ * Back from the second call, people are at the first since they first came to it; if they never were, since the move. They
+ * came to it, or straight to the second, as their stage says, and an undone offer or no dates that anew: a move to it that
+ * is known from before counts then.
+ */
 const firstSince = ({ stageAt, happened }: Pick<Candidate, "stageAt" | "happened">) => {
   const moves = (happened ?? []).filter((h) => h.what === "first" || h.what === "second");
   const straight = moves.findLast((h) => Date.parse(h.at) <= Date.parse(stageAt))?.what === "second";
-  return (straight && moves.find((h) => h.what === "first" && Date.parse(h.at) > Date.parse(stageAt))?.at) || stageAt;
+  const first = moves.find((h) => h.what === "first")?.at;
+  return first && (straight || Date.parse(first) < Date.parse(stageAt)) ? first : stageAt;
 };
 /** Since when they are at the call they are at. */
 const atSince = (c: Pick<Candidate, "stageAt" | "happened">, call: Call) => (call.n === 1 ? firstSince(c) : (call.at ?? c.stageAt));
