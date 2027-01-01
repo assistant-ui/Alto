@@ -30,7 +30,7 @@ export function Crumbs({ v }: { v: Snapshot }) {
       );
     const id = drop ? `crumb:${drop.folder}` : "";
     return (
-      <Button key={`${label}:${JSON.stringify(to)}`} variant="ghost" size="sm" className={cn("min-w-0 px-1.5 text-body text-muted-foreground", v.over === id && id && DROP)} onClick={() => go(to)} {...(drop && dropProps(id, drop.host, drop.folder))}>
+      <Button key={`${label}:${JSON.stringify(to)}`} variant="ghost" size="sm" title={label} className={cn("min-w-0 px-1.5 text-body text-muted-foreground", to.level !== "hosts" && "shrink", v.over === id && id && DROP)} onClick={() => go(to)} {...(drop && dropProps(id, drop.host, drop.folder))}>
         <span className="truncate">{label}</span>
       </Button>
     );
@@ -55,7 +55,7 @@ export function Crumbs({ v }: { v: Snapshot }) {
     }
   }
   return (
-    <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-0.5 text-body max-sm:min-h-bar max-sm:basis-full">
+    <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-0.5 text-body max-lg:min-h-bar max-lg:basis-full">
       {parts}
     </nav>
   );
@@ -124,7 +124,7 @@ export function Tools({ v, finding }: { v: Snapshot; finding: boolean }) {
         ))}
       </div>,
     );
-  return <div className="flex shrink-0 items-center gap-0.5 max-sm:pb-1.5">{out}</div>;
+  return <div className="flex shrink-0 items-center gap-0.5 max-lg:pb-1.5">{out}</div>;
 }
 
 /**
@@ -139,8 +139,8 @@ export function Search({ v, found }: { v: Snapshot; found?: Found }) {
     document.getElementById(`found-${i}`)?.scrollIntoView({ block: "nearest" });
   };
   return (
-    // Last in the bar on a wide screen, so it stays put as the tools beside it change; first under the path on a phone.
-    <div role="search" className="w-60 shrink-0 sm:order-last max-sm:w-auto max-sm:min-w-0 max-sm:flex-1 max-sm:pb-1.5">
+    // Last in the bar on a wide screen, so it stays put as the tools beside it change; first under the path on a narrower one.
+    <div role="search" className="w-60 shrink-0 lg:order-last max-lg:w-auto max-lg:min-w-0 max-lg:flex-1 max-lg:pb-1.5">
       <div className="relative">
         <SearchIcon aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input

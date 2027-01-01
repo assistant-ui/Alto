@@ -226,8 +226,8 @@ function Files() {
   return (
     <div className="min-h-dvh text-body">
       <header className="sticky top-0 z-10 border-b bg-background pt-[env(safe-area-inset-top)]">
-        {/* On a phone the tools go under the path, so the path reads in full. */}
-        <div className="mx-auto flex h-bar max-w-5xl items-center gap-2 px-gutter max-sm:h-auto max-sm:flex-wrap">
+        {/* Where one row has no room for both, the tools go under the path, so the path reads in full. */}
+        <div className="mx-auto flex h-bar max-w-5xl items-center gap-2 px-gutter max-lg:h-auto max-lg:flex-wrap">
           <Crumbs v={v} />
           <Search v={v} found={found} />
           <Tools v={v} finding={!!found} />
