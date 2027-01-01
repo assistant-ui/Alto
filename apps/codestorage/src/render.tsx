@@ -17,12 +17,13 @@ import { historyIsFile, historyPath } from "./navigation";
 import { NewFile } from "./new-file";
 import { reposView } from "./repos-view";
 import { repo } from "./repository";
+import { openPages } from "./staged";
 import { branch, creating, editing, isFile, page, path, redraw, setBranchNames, setDefaultBranch, setDescription, setPage, shownCommit, started, view } from "./state";
 import { Empty, NOTE, PAGE } from "./ui";
 
 async function codeView(unasked: boolean): Promise<ReactNode> {
   if (!head && !changes.size && creating === undefined) return <Start />;
-  if (creating !== undefined) return <NewFile dir={creating} />;
+  if (creating !== undefined) return <NewFile dir={creating} open={await openPages()} />;
   return isFile ? fileView(path) : folderView(path, unasked);
 }
 

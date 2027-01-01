@@ -8,17 +8,17 @@ import { changes, draftSoon, enc, put } from "./changes";
 import { baseName, committed, parentDir } from "./committed";
 import { Crumbs } from "./crumbs";
 import { Editing, Editor } from "./file-view";
-import { keepNew, keptNew } from "./kept-edits";
+import { keepNew, leftNew } from "./kept-edits";
 import { go, openPath } from "./navigation";
 import { fail, say } from "./say";
 import { branch, setCreating } from "./state";
 import { Box, Grow, PAGE, TOOLBAR } from "./ui";
 
-export function NewFile({ dir }: { dir: string }) {
+export function NewFile({ dir, open }: { dir: string; open: ReadonlySet<string | undefined> }) {
   const name = useRef<HTMLInputElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
-  // The branch it was opened on, and what was left there before Done or Cancel.
-  const [{ on, left }] = useState(() => ({ on: branch, left: keptNew(branch, dir) }));
+  // Keep writing to the same draft while the editor is open.
+  const [{ on, left }] = useState(() => leftNew(branch, dir, open));
   /** The name typed so far. */
   const [named, setNamed] = useState(left?.name ?? "");
   const keep = () => {

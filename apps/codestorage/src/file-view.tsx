@@ -12,7 +12,7 @@ import { shortcutKey } from "alto-ui/keys";
 import { codeKey } from "alto-ui/use-code-text";
 import { plural } from "./ui";
 import { BranchPicker } from "./branch-picker";
-import { baseOf, bytesOf, changes, countEdit, put, stageDelete, stageText, undo } from "./changes";
+import { baseOf, bytesOf, changes, countEdit, enc, put, stageDelete, stageText, undo } from "./changes";
 import { baseName, committed, head, parentDir, statusOf } from "./committed";
 import { Crumbs } from "./crumbs";
 import { download } from "./import-export";
@@ -113,30 +113,24 @@ export async function fileView(p: string): Promise<ReactNode> {
         <Crumbs p={p} file />
         <IconButton icon={Copy} label="Copy the path" onClick={() => void copy(p, "path")} />
       </div>
-      {data === undefined ? (
-        <NotHere p={p} />
-      ) : (
-        <>
-          {st !== "added" && (
-            <Box
-              head={
-                <Boundary of={head} instead={<span className={NOTE}>This couldn't be shown.</span>}>
-                  <LatestLine target={p} file />
-                </Boundary>
-              }
-            />
-          )}
-          {await fileBox(at, p, data, base, st, linkNote(there, p, data))}
-        </>
+      {data !== undefined && st !== "added" && (
+        <Box
+          head={
+            <Boundary of={head} instead={<span className={NOTE}>This couldn't be shown.</span>}>
+              <LatestLine target={p} file />
+            </Boundary>
+          }
+        />
       )}
+      {await fileBox(at, p, data, base, st, linkNote(there, p, data))}
     </div>
   );
 }
 
 export const Editing = ({ children }: { children: ReactNode }) => <span className="flex items-center gap-2 text-muted-foreground [&_svg]:size-4">{children}</span>;
 
-async function fileBox(at: string | undefined, p: string, data: Uint8Array | null, base: Began["base"], st: Status | undefined, link: ReactNode): Promise<ReactNode> {
-  if (data === null)
+async function fileBox(at: string | undefined, p: string, bytes: Uint8Array | null | undefined, base: Began["base"], st: Status | undefined, link: ReactNode): Promise<ReactNode> {
+  if (bytes === null)
     return (
       <Box
         label={showMarks(p)}
@@ -153,12 +147,14 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
         <p className={cn(BOX_BODY, "text-muted-foreground")}>Deleted in your changes. Commit to delete it, or restore it.</p>
       </Box>
     );
+  const shown = branch;
+  const { left, other } = canWrite ? await leftEdit(shown, p) : {};
+  // Keep using the draft's key. The default branch may have no copy of the file the edit began on.
+  const on = left?.branch ?? shown;
+  const data = bytes ?? (left && on !== shown ? enc(left.was) : undefined);
+  if (!data) return <NotHere p={p} />;
   const text = asText(data);
-  /** The branch this editor is of: another may be picked while it is still there. */
-  const on = branch;
-  // An edit left open when Alto put the tab to sleep (or the page went): its editor again, with what was typed.
-  const { left, other } = canWrite ? await leftEdit(on, p) : {};
-  if (text !== undefined && left && branch === on) setEditing(true);
+  if (text !== undefined && left && branch === shown) setEditing(true);
   if (text !== undefined && editing) {
     let area: HTMLTextAreaElement | null = null;
     const opened: Began = left ? { was: left.was, base: left.base } : { was: text.replace(/\r\n?/g, "\n"), base };

@@ -12,7 +12,7 @@ import { withEnds } from "alto-ui/line-hunks";
 import { named } from "alto-ui/named";
 import { plural } from "./ui";
 import { baseName, committed, going, head, isCommitted, oidAt, parentDir, show, showAt, treeAt } from "./committed";
-import { type Began, changeEdits, editKey, isOf, type KeptEdits, listOf, reopen } from "./kept-edits";
+import { type Began, changeEdits, editKey, isOf, joinNew, type KeptEdits, listOf, reopen } from "./kept-edits";
 import { openPath, showAgain, shut, unborn } from "./navigation";
 import { render } from "./render";
 import { id, local, repo, server } from "./repository";
@@ -502,6 +502,7 @@ export const own: Own = ownKept({
     if (over) return startAgain();
     // The commit bar knows its author, and the changes are theirs.
     if (started) void followStaged().then(() => render(true), fail);
+    joinNew(now);
     if (now.has(editKey())) return own.change<KeptEdits>(editKey(), (_, there) => [...listOf(now.get(editKey()) as KeptEdits), ...listOf(there)]);
     if (started) void reopen().then((there) => (there ? render(true) : undefined));
   },

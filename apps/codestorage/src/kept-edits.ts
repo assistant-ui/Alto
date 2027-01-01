@@ -3,7 +3,7 @@ import { forget, noRoom } from "alto-ui/kept";
 import { bytesOf, own, THIS_PAGE } from "./changes";
 import { id } from "./repository";
 import { openPages, pageLock } from "./staged";
-import { branch, path, setIsFile, setPath } from "./state";
+import { branch, branchNames, canWrite, creating, defaultBranch, path, setCreating, setIsFile, setPath, view } from "./state";
 
 /** The files being edited and their text, kept for the person alone (alto-ui/own-kept) until Done or Cancel: a repository's together, the last one typed in first. Each page has its own of a file (`by`), and keeps and drops only that. */
 type KeptEdit = { branch: string; path: string; text: string; by?: string } & Began;
@@ -20,17 +20,19 @@ export const changeEdits = (to: (all: KeptEdit[]) => KeptEdit[]) =>
     const all = to(listOf(kept));
     return all.length ? all : undefined;
   });
-const isMine = (k: KeptEdit) => k.by === THIS_PAGE;
+const isMine = (k: { by?: string }) => k.by === THIS_PAGE;
 /** Of the file `p` on the branch `on`; none: it is done with. */
 export const keepEdit = (on: string, p: string, edit?: Omit<KeptEdit, "branch" | "path" | "by">) => {
-  if (!edit) closed.add(`${on}:${p}`);
+  if (!edit) closed.add(`${shownOn(on)}:${p}`);
   changeEdits((all) => [...(edit ? [{ branch: on, path: p, by: THIS_PAGE, ...edit }] : []), ...all.filter((k) => !(isMine(k) && isOf(on, p)(k)))]);
 };
 /** The files whose editor was closed in this page: another edit of one doesn't open by itself then, as if Cancel did nothing. */
 const closed = new Set<string>();
-const isOpenIn = (open: ReadonlySet<string | undefined>) => (k: KeptEdit) => k.by !== undefined && open.has(pageLock(k.by));
+const isOpenIn = (open: ReadonlySet<string | undefined>) => (k: { by?: string }) => k.by !== undefined && open.has(pageLock(k.by));
+/** A draft whose branch disappeared opens on the default branch. An empty branch list says nothing yet. */
+const shownOn = (on: string) => (branchNames.length && !branchNames.includes(on) ? defaultBranch : on);
 /** The edits of `p` on `on`, the last typed in first. */
-const editsOf = (on: string, p: string) => listOf(own.kept<KeptEdits>(editKey())).filter(isOf(on, p));
+const editsOf = (on: string, p: string) => listOf(own.kept<KeptEdits>(editKey())).filter((k) => k.path === p && shownOn(k.branch) === on);
 /** The edit `k` in this page's editor from now on. One of a page that is still open stays that page's, too. */
 function take(k: KeptEdit, isOpen: boolean): KeptEdit {
   const mine = { ...k, by: THIS_PAGE };
@@ -55,13 +57,50 @@ export async function leftEdit(on: string, p: string): Promise<{ left?: KeptEdit
   const left = all.find(isMine) ?? (gone && take(gone, false));
   return { left, other: left || !all.length ? undefined : isOpen(all[0]!) ? "open" : "gone" };
 }
-/** A new file being written in the folder `dir` on the branch `on`, kept as an edit is. */
-type KeptNew = { name: string; text: string };
+/** A new file per page in a folder. A single file from before page ids belongs to the first page to reopen it. */
+type KeptNew = { name: string; text: string; by?: string };
+type NewFiles = KeptNew | KeptNew[];
+const filesOf = (kept: NewFiles | undefined) => (Array.isArray(kept) ? kept : kept ? [kept] : []);
 const newKeysOf = (repo: string) => `codestorage:new:${repo}:`;
 const newKey = (on: string, dir: string) => `${newKeysOf(id)}${on}:${dir}`;
-export const keptNew = (on: string, dir: string) => own.kept<KeptNew>(newKey(on, dir));
-/** None: it is done with. */
-export const keepNew = (on: string, dir: string, file?: KeptNew) => own.keep(newKey(on, dir), file);
+/** When the account becomes known, join what was typed while waiting with the drafts already there. */
+export function joinNew(now: ReadonlyMap<string, unknown>) {
+  for (const [key, value] of now) {
+    if (!key.startsWith(newKeysOf(id)) || !Array.isArray(value)) continue;
+    own.change<NewFiles>(key, (_, there) => [...value, ...filesOf(there)]);
+  }
+}
+const newFiles = (on: string, dir: string) => filesOf(own.kept<NewFiles>(newKey(on, dir)));
+export const keptNew = (on: string, dir: string) => newFiles(on, dir).find(isMine);
+/** None: this page is done with its file. */
+export function keepNew(on: string, dir: string, file?: KeptNew) {
+  own.change<NewFiles>(newKey(on, dir), (was) => {
+    const others = filesOf(was).filter((k) => !isMine(k));
+    return file ? [{ ...file, by: THIS_PAGE }, ...others] : others.length ? others : undefined;
+  });
+}
+/** A branch has no ":" in its name. The folder may have several. */
+const locationOf = (suffix: string) => ({ on: suffix.slice(0, suffix.indexOf(":")), dir: suffix.slice(suffix.indexOf(":") + 1) });
+const lostFolders = () => own.keys(newKeysOf(id)).map(locationOf).filter(({ on }) => shownOn(on) !== on);
+/** Resume this page's file first, else one left by a page that closed. Keep using its key until Done or Cancel. */
+export function leftNew(on: string, dir: string, open: ReadonlySet<string | undefined>) {
+  const isOpen = isOpenIn(open);
+  const folders = [on];
+  if (on === defaultBranch) {
+    for (const at of lostFolders()) if (at.dir === dir) folders.push(at.on);
+  }
+  for (const from of folders) {
+    const left = keptNew(from, dir);
+    if (left) return { on: from, left };
+  }
+  for (const from of folders) {
+    const left = newFiles(from, dir).find((k) => !isOpen(k));
+    if (!left) continue;
+    own.change<NewFiles>(newKey(from, dir), (was) => filesOf(was).map((k) => k.by === left.by ? { ...k, by: THIS_PAGE } : k), "now");
+    return { on: from, left };
+  }
+  return { on, left: undefined };
+}
 /** Drops all of these of the repository `repo`, whoever's: the person deleted it. */
 export const forgetEdits = (repo: string) => forget((key) => key.endsWith(` ${editKeyOf(repo)}`) || key.includes(` ${newKeysOf(repo)}`));
 /**
@@ -71,29 +110,39 @@ export const forgetEdits = (repo: string) => forget((key) => key.endsWith(` ${ed
 export function onlyHere(): { on: string; path?: string; dir?: string } | undefined {
   const key = noRoom((k) => / codestorage:(edit|new):/.test(k));
   if (!key) return undefined;
-  // A branch has no ":" in its name.
-  const [, on, dir] = /^([^:]*):(.*)$/s.exec(key.split(` ${newKeysOf(id)}`)[1] ?? "") ?? [];
-  if (on !== undefined && dir !== undefined) return { on, dir, path: keptNew(on, dir)?.name ?? "" };
+  const suffix = key.split(` ${newKeysOf(id)}`)[1];
+  if (suffix) {
+    const { on, dir } = locationOf(suffix);
+    return { on: shownOn(on), dir, path: keptNew(on, dir)?.name ?? "" };
+  }
   const all = listOf(own.kept<KeptEdits>(editKey()));
   const last = all.find(isMine) ?? all[0];
-  return { on: last?.branch ?? branch, path: last?.path };
+  return { on: last ? shownOn(last.branch) : branch, path: last?.path };
 }
 alto.onRestart(() => (onlyHere() ? false : undefined));
-/** Goes to the file last typed in, unless they have gone to another one. An edit of a file that isn't there now waits for it. */
+/** Reopen a file left unfinished. A deleted branch may have been the only one with the file or folder. */
 export async function reopen(): Promise<boolean> {
   const at = path;
   const isOpen = isOpenIn(await openPages());
   if (path !== at) return false;
   for (const left of listOf(own.kept<KeptEdits>(editKey()))) {
-    if (left.branch !== branch || (path && left.path !== path)) continue;
+    if (shownOn(left.branch) !== branch || (path && left.path !== path)) continue;
     // Another page is at it.
     if (!isMine(left) && isOpen(left)) continue;
-    const data = await bytesOf(left.path).catch(() => undefined);
+    const data = await bytesOf(left.path).catch(() => null);
     if (path !== at) return false;
-    if (!data) continue;
+    if (data === null || (!data && left.branch === branch)) continue;
     setPath(left.path);
     setIsFile(true);
     return true;
+  }
+  if (!path && view === "code" && creating === undefined && canWrite && branch === defaultBranch) {
+    for (const { on, dir } of lostFolders()) {
+      if (!newFiles(on, dir).some((k) => isMine(k) || !isOpen(k))) continue;
+      setPath(dir);
+      setCreating(dir);
+      return true;
+    }
   }
   return false;
 }

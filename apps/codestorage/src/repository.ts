@@ -12,7 +12,7 @@ import { reopen } from "./kept-edits";
 import { render } from "./render";
 import { nameFile, NEW_NAME, rename, typedName } from "./repo-name";
 import { say } from "./say";
-import { canWrite, meta, redraw, setCanWrite, setMeta, setOpenFailed, setStarted } from "./state";
+import { canWrite, meta, redraw, setBranchNames, setCanWrite, setDefaultBranch, setMeta, setOpenFailed, setStarted } from "./state";
 
 export let id = "dev";
 export let repo: Repo<RepoFs> | ServerRepo;
@@ -105,7 +105,10 @@ async function start() {
   } catch {
     /* none */
   }
-  await show(remembered && names.includes(remembered) ? remembered : await repo.defaultBranch());
+  const def = await repo.defaultBranch();
+  setDefaultBranch(def);
+  setBranchNames(names);
+  await show(remembered && names.includes(remembered) ? remembered : def);
   // A person's once it is known who it is (followStaged).
   await saveStaged();
   void nameFile();
