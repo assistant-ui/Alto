@@ -1,4 +1,5 @@
 import { normalize, STORE_PAGE } from "../../store";
+import { parseLiveWorkerId } from "../../../../packages/protocol/src/live-workers";
 import { isLandingPage } from "../../members-only";
 import { PAGE_NAMES } from "../../../../packages/protocol/src/shell-pages";
 import { NEW_HOST, newDid, oldDocument, servedOnNew } from "../../app-moves";
@@ -25,21 +26,32 @@ function toBundle(did: string, hash: string): Response {
 const KNOWN_SPA_ROUTE = new RegExp(`^/(?:${PAGE_NAMES.filter((p) => p !== "apps" && p !== "explore").join("|")})(?:/|$)`, "i");
 const APP_TAB_SPA_ROUTE = /^\/apps\/(?:start-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/|$)/i;
 
-/** A file's address under /apps/ and Mint's /mint/, which no page of the shell has; .swbn: a bundle's before Alto bundles, in old links. */
-const APP_FILE = /^\/(?:apps|mint)\/.+\.(?:json|s?wbn)$/;
+/** Whether the address is one of the shell's pages under /apps: Apps' own, a tab's (an open file's, a start page's, a new tab's), or a file's on a host by its id (app-route.tsx). */
+function isAppsPage(pathname: string): boolean {
+  const at = normalize(pathname);
+  if (/^\/apps(?:\/new-tab)?\/?$/.test(at) || STORE_PAGE.test(at) || APP_TAB_SPA_ROUTE.test(at)) return true;
+  try {
+    return !!parseLiveWorkerId(decodeURIComponent(/^\/apps\/([^/]+)/i.exec(pathname)?.[1] ?? ""));
+  } catch {
+    return false;
+  }
+}
 
 /**
  * An app's files under /apps/ from the App Store's uploads: its feed, its stable bundle
  * (the newest build), and its CLI from the newest build. Every other path is a static
  * file (DID documents, icons, the catalog).
- * A feed, a bundle or another file of an app that isn't there (/apps/<app>/feed.json, /mint/<store>/<app>/<app>.wbn) is a
- * 404: the assets answer it with the shell's page, which a program reads as a broken file. Not a path inside an app's tab, which is a page.
+ * Under /apps/ and Mint's /mint/ only isAppsPage's addresses are pages: what isn't there is a 404, whatever it ends in,
+ * never the page the assets answer with, which a program reads as a broken file. To a browser at one name alone
+ * (/apps/<name>) the shell says so itself.
  */
 export async function appFile(request: Request, env: Env): Promise<Response> {
   const res = await fileAt(request, env);
   const { pathname } = new URL(request.url);
   const page = res.status === 200 && (res.headers.get("Content-Type") ?? "").startsWith("text/html");
-  return page && APP_FILE.test(normalize(pathname)) && !APP_TAB_SPA_ROUTE.test(pathname) ? NOT_FOUND() : res;
+  const at = normalize(pathname);
+  if (!page || !/^\/(?:apps|mint)\//.test(at) || isAppsPage(pathname)) return res;
+  return isPageLoad(request) && /^\/apps\/[^/.]+\/?$/.test(at) ? new Response(res.body, { status: 404, headers: res.headers }) : NOT_FOUND();
 }
 
 async function fileAt(request: Request, env: Env): Promise<Response> {
@@ -50,9 +62,7 @@ async function fileAt(request: Request, env: Env): Promise<Response> {
     (clean === "/" ||
       KNOWN_SPA_ROUTE.test(clean) ||
       isLandingPage(clean) ||
-      STORE_PAGE.test(clean) ||
-      /^\/apps\/?$/i.test(clean) ||
-      APP_TAB_SPA_ROUTE.test(clean) ||
+      isAppsPage(pathname) ||
       (isPageLoad(request) && Boolean(parseResourcePath(clean, ""))))
   ) {
     const shell = await loadShellHtml(env, request.url);
