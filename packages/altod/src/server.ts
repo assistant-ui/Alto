@@ -654,7 +654,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
 
   /**
    * A call by the program altod runs in, which has checked who it is from: an alto-host/v1 request, answered as a
-   * shell's is. In process only: no route leads here, and nothing in the request says who it is from.
+   * shell's is, or one for a kept build (bundle). In process only: no route leads here, and nothing in the request says who it is from.
    */
   const asOwner = async (request: Request, caller: UnstableCaller = {}): Promise<Response> => {
     if (!program) throw new Error("unstable_asOwner needs unstable_owner.");

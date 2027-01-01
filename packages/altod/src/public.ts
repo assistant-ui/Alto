@@ -40,7 +40,7 @@ export interface Altod {
   /**
    * A call by the program altod runs in, which has checked who it is from: a request on alto-host/v1
    * (`<origin>/alto-host/v1/actor/<file id>/…`, `/bundles/<hash>`, `/actors`, `/files`), answered as a shell's is, or one
-   * for a kept build at the address `/files` lists (`<origin>/apps/<hash>.wbn`), which needs no caller. A call to a file
+   * for a kept build at the address `/files` lists (`<origin>/apps/<hash>.wbn`). A call to a file
    * that names no build in x-alto-client-hash runs on the one the file has. Needs unstable_owner.
    */
   unstable_asOwner(request: Request, caller?: UnstableCaller): Promise<Response>;
@@ -69,7 +69,10 @@ export interface UnstableOwner {
 
 /** Who a call in process is from: the owner, whom the calling program checked itself. */
 export interface UnstableCaller {
-  /** The app whose files it may reach, by its DID: never the request's own word. Left out, only the list of files answers. */
+  /**
+   * The app whose files it may reach, by its DID: never the request's own word. Without it, only what
+   * names no app answers: `/files`, `/logins` and the kept builds.
+   */
   app?: string;
   /** The web origin it came from, where the program checked that. The app sees it as Origin, and in env.alto.origins. */
   origin?: string;
