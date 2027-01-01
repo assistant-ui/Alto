@@ -21,6 +21,8 @@ allowBuilds:
 # minimumReleaseAgeExclude as name@version.
 minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
+  # @assistant-ui/pinboard 0.21.11 (Jan 1 UTC), assistant-ui's own: a call into a box can have a time limit of its own. Can go after Jan 4.
+  - "@assistant-ui/pinboard@0.21.11"
   # statewire 0.38.13 (Dec 31 UTC), assistant-ui's own: keeps what waits together under 1 MB a frame and refuses
   # a command over 8 MB by itself. Can go after Jan 3.
   - "statewire@0.38.13"
