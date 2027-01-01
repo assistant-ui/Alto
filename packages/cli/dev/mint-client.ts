@@ -6,8 +6,9 @@
 //
 // The sign-in is the Alto CLI's device login (deviceHeaders), or MINT_TOKEN, an accounts access
 // token (a CI job's).
+import { AccountsRequestError } from "aui-auth";
 import { deviceHeaders } from "../src/auth.ts";
-import { fetchMessage } from "../src/printable.ts";
+import { fetchMessage, saidLine } from "../src/printable.ts";
 import { ownSite } from "../src/site.ts";
 import { innerBundle, toAppBundle } from "../../app-bundle/src/swbn/integrity.ts";
 import { withSignatures } from "../../app-bundle/src/swbn/sections.ts";
@@ -21,7 +22,7 @@ const WHOLE_MAX = 30 * 1024 * 1024;
 /** Parts sent at once. */
 const AT_ONCE = 4;
 
-/** Mint couldn't be asked, or couldn't say: the network, or a 5xx. */
+/** Mint couldn't be asked, or couldn't say: the network, a 5xx, or a sign-in that couldn't be renewed. */
 export class MintUnreachable extends Error {}
 /** Mint answered no: not signed in, no key for the app, a build that wouldn't run. */
 export class MintRefused extends Error {
@@ -46,11 +47,24 @@ export interface MintSigned {
 
 /**
  * The sign-in's headers for one request: MINT_TOKEN's as a bearer to MINT_HOST alone (whoever calls, the token goes to no
- * other host), else this machine's device login for `host` (throws SignedOut).
+ * other host), else this machine's device login for `host` (throws SignedOut; MintUnreachable for a renewal that failed
+ * with the login still good).
  */
 export async function mintHeaders(host: string, method: string, url: string): Promise<Record<string, string>> {
   if (process.env.MINT_TOKEN && new URL(url).origin === new URL(MINT_HOST).origin) return { authorization: `Bearer ${process.env.MINT_TOKEN}` };
-  return deviceHeaders(host, method, url);
+  try {
+    return await deviceHeaders(host, method, url);
+  } catch (e) {
+    // The status alone, not the provider's words for it.
+    let why: string;
+    if (e instanceof AccountsRequestError) why = `it answered ${e.status}`;
+    else if (e instanceof TypeError && e.message === "fetch failed") why = saidLine(fetchMessage(e), 100);
+    else if (e instanceof TypeError && e.message === "terminated") why = "connection closed during the reply";
+    else if (e instanceof DOMException && e.name === "TimeoutError") why = "timed out";
+    else throw e;
+    // The caller sends its request only once it has these headers.
+    throw new MintUnreachable(`Alto didn't renew your sign-in (${why}). The request wasn't sent. It's safe to run it again.`);
+  }
 }
 
 async function send(host: string, path: string, init: RequestInit): Promise<Response> {
