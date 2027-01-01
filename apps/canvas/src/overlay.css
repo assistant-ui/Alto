@@ -9,6 +9,10 @@
   position: absolute;
   border: 1.5px solid var(--navy);
 }
+/* The frames of each of several, from the board's corner. */
+.cv-parts {
+  position: absolute;
+}
 .cv-sel.is-part {
   border-width: 1px;
   opacity: 0.5;

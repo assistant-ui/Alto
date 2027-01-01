@@ -4,7 +4,7 @@
 // at every zoom.
 import { AiSparklesIcon, RotateClockwiseIcon } from "@hugeicons/core-free-icons";
 import { Icon } from "alto-ui/kit";
-import type { CSSProperties } from "react";
+import { memo, type CSSProperties } from "react";
 import type { Color, Item, Peer } from "../shared/board";
 import type { View } from "./viewport";
 import { boundsOf, endsOf, union, type Box, type ById, type Guide, type Pt } from "../shared/geometry";
@@ -78,7 +78,11 @@ export function Overlay({
       {joining && <span className="cv-sel is-join" style={at(joining, joining.rot)} />}
       {band && <span className="cv-band" style={at(band)} />}
       {/* Each of several, lightly, and one frame around them all. */}
-      {picked.length > 1 && picked.map((item) => <span key={item.id} className="cv-sel is-part" style={item.kind === "line" ? at(boundsOf(item, byId)) : at(item, item.rot)} />)}
+      {picked.length > 1 && (
+        <div className="cv-parts" style={{ left: view.x, top: view.y }}>
+          <Parts picked={picked} byId={byId} k={view.k} />
+        </div>
+      )}
       {ends
         ? handles && (["a", "b"] as const).map((end) => <span key={end} className="cv-handle" data-handle={end} style={{ left: ends[end].x * view.k + view.x, top: ends[end].y * view.k + view.y }} />)
         : box && (
@@ -101,6 +105,14 @@ export function Overlay({
     </div>
   );
 }
+
+/** The frames of several picked items, from the board's corner. Its own component, moved as one, so that panning, which changes none of them, draws none again. */
+const Parts = memo(function Parts({ picked, byId, k }: { picked: readonly Item[]; byId: ById; k: number }) {
+  return picked.map((item) => {
+    const box = item.kind === "line" ? boundsOf(item, byId) : item;
+    return <span key={item.id} className="cv-sel is-part" style={{ left: box.x * k, top: box.y * k, width: box.w * k, height: box.h * k, rotate: item.kind !== "line" && item.rot ? `${item.rot}deg` : undefined }} />;
+  });
+});
 
 /** Someone's cursor on the board, with their name. An agent's has a mark beside it, so no name it gives itself passes for a person's. */
 function Cursor({ id, at, view, color, name, agent, unverified }: { id: string; at: Pt; view: View; color: Color; name: string; agent?: boolean; unverified?: boolean }) {

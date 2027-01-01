@@ -99,12 +99,13 @@ export function Stage({ items, peers, mine, picked, joining, view, ...rest }: St
   const byId: ById = useMemo(() => new Map(drawn.map((item) => [item.id, item])), [drawn]);
   const others = moving ? peers.map((peer) => ({ ...peer, cursor: peer.cursor && (glide.at(`cursor:${peer.id}`, now) ?? peer.cursor) })) : peers;
   const { parts, editing, faint, ready, pictures, onText, onLong, onFit, ...over } = rest;
+  const chosen = useMemo(() => (editing ? [] : picked.flatMap((id) => byId.get(id) ?? [])), [picked, byId, editing]);
   return (
     <>
       <div className="cv-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}>
         <World items={drawn} byId={byId} parts={parts} editing={editing} faint={faint} ready={ready} pictures={pictures} onText={onText} onLong={onLong} onFit={onFit} />
       </div>
-      <Overlay {...over} view={view} picked={editing ? [] : picked.flatMap((id) => byId.get(id) ?? [])} byId={byId} joining={joining ? byId.get(joining) : undefined} peers={others} />
+      <Overlay {...over} view={view} picked={chosen} byId={byId} joining={joining ? byId.get(joining) : undefined} peers={others} />
     </>
   );
 }
