@@ -1,5 +1,0 @@
-{
-  "extends": "./tsconfig.json",
-  "include": ["workers/cloud", "workers/dashboard", "workers/sandbox"],
-  "exclude": ["workers/**/vite*.config.ts", "workers/cloud/for-hosts"]
-}
