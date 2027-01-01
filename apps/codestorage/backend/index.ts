@@ -335,7 +335,13 @@ export class Repo extends DurableObject<Env> {
       }
       return json({ head: await repo.defaultBranch(), branches, name: this.title() ?? null, description: await repo.description(), role: caller.roles[0] });
     }
-    if (method === "GET" && path === "/log") return json((await repo.log(q("branch"), Math.min(Number(q("depth")) || 300, 1000), q("path") || undefined)).map(leanCommit));
+    if (method === "GET" && path === "/log") {
+      const log = await repo.log(q("branch"), Math.min(Number(q("depth")) || 300, 1000), q("path") || undefined);
+      const res = json(log.map(leanCommit));
+      // Beside the list, which stays as a page from before this reads it.
+      if (log.cut) res.headers.set("x-history-cut", "1");
+      return res;
+    }
     // Calls about a commit by its id answer only for a commit a ref reaches: a deleted branch's commits (and what's in
     // them) are no one's to read, as git won't fetch them either.
     const commitArg = method === "GET" ? (["/last", "/activity", "/languages", "/tree", "/file"].includes(path) ? q("commit") : parts[0] === "commit" || parts[0] === "changes" ? parts[1] : parts[0] === "blob" ? q("commit") : undefined) : undefined;
