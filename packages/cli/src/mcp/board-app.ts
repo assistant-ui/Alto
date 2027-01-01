@@ -4,8 +4,8 @@
  * A task key names its inbox (`alto inbox show AUI-12`), `--board <PREFIX>` names one, a tool that lists across inboxes
  * (`tasks`) runs on each. No workspace here: the inboxes attached here (boards.json).
  *
- * What isn't a tool yet runs in the Inbox module as before: the commands it has itself (its LOCAL: stream,
- * hook, session, thread, triage, agent, …) and `add --message`, told from their words alone, so they
+ * What isn't a tool runs in the Inbox module: the commands it has itself (its LOCAL: stream, hook, agent, move --to, …;
+ * session, thread and triage, which check their owner's words here) and `add --message`, told from their words alone, so they
  * never touch the network to be routed. While the workspace can't be reached (asked for 15 s, then for a minute without a wait: spanToolNames) the inboxes
  * attached here are asked directly. `alto inbox --help` lists the tools.
  *

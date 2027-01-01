@@ -114,12 +114,15 @@ export async function connect(file: McpFile, caller: McpCaller, wait: Wait, head
       if (!away(error) || waited >= wait.ms) throw error;
       if (!said && waited > SAY_WAIT_MS) {
         said = true;
-        wait.say(`${(error as Error).message.replace(", so nothing was sent.", ".")} Asking again, for up to ${Math.round(wait.ms / 1000)} s.`);
+        wait.say(`${(error as Error).message} Asking again, for up to ${Math.round(wait.ms / 1000)} s.`);
       }
       await new Promise((r) => setTimeout(r, Math.min(pause, wait.ms - waited)));
     }
   }
 }
+
+/** A file that took no connection, so the call it was for never went to it. */
+class NotReached extends Error {}
 
 async function connecting(file: McpFile, caller: McpCaller, headers: Record<string, string>, send?: typeof fetch): Promise<Client> {
   try {
@@ -139,7 +142,7 @@ async function connecting(file: McpFile, caller: McpCaller, headers: Record<stri
     }
     const restart = restarting(error);
     const why = restart ? `HTTP ${restart.status}` : causeMessage(causes(error).at(-1), String(error));
-    throw new Error(`${called(file)}'s MCP server didn't answer (${why}), so nothing was sent.`, { cause: restart ?? error });
+    throw new NotReached(`${called(file)}'s MCP server didn't answer (${why}).`, { cause: restart ?? error });
   }
 }
 
@@ -268,13 +271,14 @@ type Told = { name: string; text?: string; error?: string; value?: unknown };
 /** Tells the files a root's answer names (`alto/relay`) what it asks to, at the address the root lists each under. */
 async function relay(asked: unknown, root: McpFile, rootTools: Tool[], meta: Record<string, unknown> | undefined, o: SpanOptions): Promise<Told[]> {
   if (!Array.isArray(asked) || !asked.length) return [];
-  const listed = await partsOf(root, rootTools, { ...o, part: undefined }, true);
+  // What was asked of the root is done: a list that can't be read only leaves each of these untold.
+  const listed = await partsOf(root, rootTools, { ...o, part: undefined }, true).catch((error: unknown) => ({ parts: [], error: error instanceof Error ? error.message : String(error) }));
   return Promise.all(
     (asked as { name?: unknown; url?: unknown; tool?: unknown; args?: unknown }[]).map(async (to): Promise<Told> => {
       const name = String(to?.name).slice(0, 40);
       try {
         const part = listed?.parts.find((p) => p.name === to.name && p.url === to.url);
-        if (!part) throw new Error("it isn't one of the files listed");
+        if (!part) throw new Error(listed?.error ? `the list of files couldn't be read: ${listed.error}` : "it isn't one of the files listed");
         const find = async (fresh: boolean) => (await toolsOf(part, o, fresh)).tools.find((t) => t.name === to.tool && t._meta?.["alto/relayed"] === true);
         const t = (await find(false)) ?? (await find(true));
         if (!t) throw new Error(`it takes no ${String(to.tool).slice(0, 60)}`);
@@ -728,6 +732,8 @@ async function runTools(command: string, span: Span, given: readonly string[], i
               // One of several files that is away holds the others' answers up for a while only.
               const answer = await callOn(file, t, args, ctx.meta, across ? { ...o, wait: { ...o.wait, ms: LOOK_WAIT_MS } } : o, key).catch((error: unknown): Result => {
                 const r = refusalIn(error);
+                // True only of a write that is the command's one call, with no file uploaded for it before.
+                if (error instanceof NotReached && !across && !uploads.length && t.annotations?.readOnlyHint !== true) throw new Error(`${error.message} Nothing was sent.`, { cause: error });
                 if (!r || across === "merge" || across === "lines") throw error;
                 refused = r;
                 return { content: [{ type: "text", text: refused.message }], isError: true };
