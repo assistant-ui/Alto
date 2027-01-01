@@ -105,7 +105,11 @@ export type Peer = Presence & { id: string; user: string; name: string; color: C
 /** What the agents on the board call themselves, by their peer's id: those the person who asks may see. `unverified`: nobody checked it. */
 export type AgentNames = Record<string, { name: string; unverified: boolean }>;
 
-export type State = { items: Item[]; settings: Settings; peers?: Peer[] };
+/** `missing`: the pictures that items show and whose data the file no longer has (it keeps MAX_IMAGES). A page that has it sends it. */
+export type State = { items: Item[]; settings: Settings; peers?: Peer[]; missing?: string[] };
+
+/** The pictures `items` show, by name. */
+export const shownIn = (items: readonly Item[]): Set<string> => new Set(items.flatMap((i) => (i.kind === "image" ? [i.image] : [])));
 
 /** The most a board keeps, so the page can hold it all: items, the numbers in all its pen strokes, and pictures. */
 export const MAX_ITEMS = 3000;

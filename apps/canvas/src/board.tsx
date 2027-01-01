@@ -2,14 +2,13 @@
 // is drawn is the board's state with this person's gesture in hand laid over it (a drag, a stroke half drawn); a
 // gesture becomes commands only when it is let go, as one step of undo. The bar, the tools, what is over the
 // selection and the settings are their own files, and get what they need from here.
-import type { Queued } from "alto-ui/begun";
 import { errorText } from "alto-ui/error-text";
 import { composing, shortcutKey } from "alto-ui/keys";
 import { Confirm, pastedFiles, Toasts, useNarrow, type Connection, type Toast } from "alto-ui/kit";
 import { onRestart } from "alto-ui/restart";
 import { useTemplateAsked } from "alto-ui/templates";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { MAX_CHARS, MAX_IMAGES, MAX_ITEMS, settle, type Item, type Kind, type LiveBox, type Presence, type Settings, type Shape, type State } from "../shared/board";
+import { MAX_CHARS, MAX_IMAGES, MAX_ITEMS, settle, shownIn, type Item, type Kind, type LiveBox, type Presence, type Settings, type Shape, type State } from "../shared/board";
 import type { Commands } from "../backend/src/host";
 import { R, align, boundsOf, distribute, touches, union, type ById, type Edge, type Pt } from "../shared/geometry";
 import { GenerateDialog, useAiBoard } from "./ai-board";
@@ -31,8 +30,8 @@ import { useEvent } from "./use-event";
 import { K_MAX, K_MIN, useBoardViewport, useCaretInSight } from "./viewport";
 import { hasWords, useBoardWords } from "./words";
 
-/** The board's commands, as the page sends them: the file's, or this browser's own, whose answer may say less. */
-export type Send = { [K in keyof Commands]: (...args: Parameters<Commands[K]>) => Promise<Partial<ReturnType<Commands[K]>> | Queued | void> };
+/** The board's commands, as the page sends them: the file's, or this browser's own. */
+export type Send = { [K in keyof Commands]: (...args: Parameters<Commands[K]>) => Promise<unknown> };
 export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "shape" | "line" | "arrow" | "text" | "note";
 
 /** A board in this browser has no connection to lose. */
@@ -270,7 +269,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     if (full(of.length)) return addWords(text, { x: at.x - 120, y: at.y });
     /** Its pictures by their names here: a new one each, or the same where the board shows that picture already. */
     const names = new Map<string, string>();
-    const shown = new Set(items.flatMap((i) => (i.kind === "image" ? [i.image] : [])));
+    const shown = shownIn(items);
     const was = acts.current;
     try {
       for (const image of new Set(of.flatMap((i) => (i.kind === "image" ? [i.image] : [])))) names.set(image, shown.has(image) && (await pictures(image)) === images[image] ? image : newId());

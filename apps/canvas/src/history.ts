@@ -1,6 +1,5 @@
 // Board undo/redo history, operation dispatch, and local edit tracking (which items this page
 // touched for text fitting, and which items moved locally so they snap instead of gliding).
-import { Queued } from "alto-ui/begun";
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { useRef, useState } from "react";
 import { settle, type Item } from "../shared/board";
@@ -10,9 +9,6 @@ import { batches, changesNothing, inverse, removals, sawIn, unlessChanged, type 
 
 /** One step of undo: what was done, and what takes it back. */
 export type Step = { undo: Op; redo: Op };
-
-/** What the file answered, where it has. */
-const said = <T,>(answer: T | Queued | void): T | undefined => (answer instanceof Queued ? undefined : (answer ?? undefined));
 
 /** What the file says of a change: the items it changed, and those where somebody else's words stand above the first ones from here. */
 export type Changed = (ids: string[] | undefined, below: string[] | undefined) => void;
@@ -57,12 +53,11 @@ export function useBoardHistory({
     const refused: unknown[] = [];
     for (const { id } of op.add ?? []) adding.current.add(id);
     // A step's commands all go at once, in order: one held for an answer would land after an Undo or Redo pressed meanwhile.
-    // A picture's add may be made again with its data (main.tsx withPictures), after the change: no step changes what it adds.
     const added = batches(op.add ?? []).map((batch) => add(batch).catch((e: unknown) => refused.push(e)));
-    const changed = op.change?.length ? send.change(op.change, op.was).then(said) : undefined;
+    const changed = op.change?.length ? (send.change(op.change, op.was) as Promise<{ ids?: string[]; below?: string[] } | undefined>) : undefined;
     const removed = (op.remove?.length ? removals(op.remove, op.saw) : []).map((ids) => {
       const saw = op.saw && Object.fromEntries(ids.flatMap((id) => (op.saw![id] === undefined ? [] : [[id, op.saw![id]!]])));
-      return send.remove(ids, saw).then(said);
+      return send.remove(ids, saw) as Promise<{ kept?: string[] } | undefined>;
     });
     const [made, answers] = await Promise.all([changed, Promise.all(removed)]);
     if (changed) onChanged?.(made?.ids, made?.below);

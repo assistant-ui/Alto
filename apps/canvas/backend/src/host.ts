@@ -21,7 +21,7 @@ import { useEffect, useState } from "react";
 import { useMcpEvent, useMcpServer } from "statewire/mcp";
 
 import type { Pt } from "../../shared/geometry";
-import { addItems, changeItems, FAR, itemOf, MAX_BOARD_POINTS, MAX_IMAGE_CHARS, MAX_IMAGES, MAX_ITEMS, MAX_PRESENT, pointsOf, removeItems, settingsOf, type Color, type Item, type LiveBox, type AgentNames, type Patch, type Peer, type Presence, type Settings, type State } from "../../shared/board";
+import { addItems, changeItems, FAR, itemOf, MAX_BOARD_POINTS, MAX_IMAGE_CHARS, MAX_IMAGES, MAX_ITEMS, MAX_PRESENT, pointsOf, removeItems, settingsOf, shownIn, type Color, type Item, type LiveBox, type AgentNames, type Patch, type Peer, type Presence, type Settings, type State } from "../../shared/board";
 import { brief, canvasMcpTools, ITEM, MCP_INSTRUCTIONS, tipOf } from "./mcp";
 import type { Store } from "./store";
 import type { Atomic } from "../../../shared/statewire-app";
@@ -87,8 +87,18 @@ interface CanvasFile {
   atomic: Atomic;
 }
 
+/** The pictures shown whose data isn't here: none is no field. */
+const missingFrom = ({ items }: Pick<State, "items">, board: Store): Pick<State, "missing"> => {
+  const kept = new Set(board.imageIds());
+  const missing = [...shownIn(items)].filter((name) => !kept.has(name));
+  return missing.length ? { missing } : {};
+};
+
 const CanvasHost = resource((file: CanvasFile) => {
-  const [state, ctl] = useStatewireState<State>(() => ({ items: file.board.items(), settings: file.board.settings(), peers: [] }));
+  const [state, ctl] = useStatewireState<State>(() => {
+    const items = file.board.items();
+    return { items, settings: file.board.settings(), peers: [], ...missingFrom({ items }, file.board) };
+  });
   const [here] = useState(() => ({ peers: new Map<StatewireHost.Attach, Peer>(), timer: undefined as ReturnType<typeof setTimeout> | undefined, told: 0 }));
   const added = useMcpEvent({ description: "A new item, added on the page or by an agent. A stroke comes with the count of its points.", payload: ITEM });
   const { emit } = added;
@@ -155,6 +165,14 @@ const CanvasHost = resource((file: CanvasFile) => {
     tell();
   };
 
+  /** Which pictures the pages are asked for: each time what is shown or kept changes. */
+  const ask = () => {
+    const { missing } = missingFrom(state, file.board);
+    if (missing?.join() === state.missing?.join()) return;
+    if (missing) state.missing = missing;
+    else delete state.missing;
+  };
+
   /** A command's list, or its refusal. */
   const listOf = <T,>(list: unknown, what: string): T[] => {
     if (!Array.isArray(list) || list.length > MAX_ITEMS) throw new StatewireReject(`Send ${what} as a list of at most ${MAX_ITEMS}.`, { code: "no-list" });
@@ -168,7 +186,6 @@ const CanvasHost = resource((file: CanvasFile) => {
     add(items: Item[]) {
       writing(this, "add to it");
       const there = new Set(state.items.map((i) => i.id));
-      const pictures = new Set(file.board.imageIds());
       let top = Math.floor(state.items.at(-1)?.z ?? 0);
       let points = state.items.reduce((n, i) => n + pointsOf(i), 0);
       const fresh: Item[] = [];
@@ -177,17 +194,18 @@ const CanvasHost = resource((file: CanvasFile) => {
         if (typeof item === "string") throw new StatewireReject(item, { code: "bad-item" });
         // One already there answers as added: a retry, or an undo done again, adds nothing.
         if (there.has(item.id)) continue;
-        if (item.kind === "image" && !pictures.has(item.image)) throw new StatewireReject("That picture isn't on the board. An image item can only show a picture a person has already put there.", { code: "no-image" });
         item.z ??= ++top;
         points += pointsOf(item);
         fresh.push(item);
       }
       if (state.items.length + fresh.length > MAX_ITEMS) throw new StatewireReject(`A board keeps at most ${MAX_ITEMS} items. Remove some first.`, { code: "full" });
+      if (fresh.some((i) => i.kind === "image") && shownIn([...state.items, ...fresh]).size > MAX_IMAGES) throw new StatewireReject(`A board keeps at most ${MAX_IMAGES} pictures. Remove some first.`, { code: "full" });
       if (fresh.length && points > MAX_BOARD_POINTS) throw new StatewireReject("This board has all the pen strokes it can keep. Erase some first.", { code: "full" });
       for (const item of addItems(state, fresh)) {
         file.board.put(item);
         file.events.emit("added", brief(item), this.caller);
       }
+      ask();
       return { ids: fresh.map((i) => i.id) };
     },
     change(changes: Patch[], was?: Record<string, string>) {
@@ -196,12 +214,14 @@ const CanvasHost = resource((file: CanvasFile) => {
       if (typeof made === "string") throw new StatewireReject(made, { code: "bad-item" });
       const { items, below } = made;
       for (const item of items) file.board.put(item);
+      ask();
       return { ids: items.map((i) => i.id), ...(below.length && { below }) };
     },
     remove(ids: string[], saw?: Record<string, string>) {
       writing(this, "remove from it");
       // One already gone answers as removed: a retry after a lost answer isn't an error.
       for (const id of removeItems(state, listOf<string>(ids, "the ids"), saw)) file.board.remove(id);
+      ask();
       const kept = ids.filter((id) => state.items.some((i) => i.id === id));
       return { ids, ...(kept.length && { kept }) };
     },
@@ -222,12 +242,13 @@ const CanvasHost = resource((file: CanvasFile) => {
       if (kept.includes(id)) return { id };
       if (kept.length >= MAX_IMAGES) {
         // The oldest that no item shows makes room, one just sent whose item isn't added yet too: they are kept so that an undo can bring their item back.
-        const shown = new Set(state.items.flatMap((i) => (i.kind === "image" ? [i.image] : [])));
+        const shown = shownIn(state.items);
         const unused = kept.filter((k) => !shown.has(k)).slice(0, kept.length - MAX_IMAGES + 1);
         if (!unused.length) throw new StatewireReject(`A board keeps at most ${MAX_IMAGES} pictures. Remove some first.`, { code: "full" });
         for (const k of unused) file.board.removeImage(k);
       }
       file.board.putImage(id, data);
+      ask();
       return { id };
     },
     /**
@@ -245,7 +266,7 @@ const CanvasHost = resource((file: CanvasFile) => {
   const mcp = useMcpServer({
     name: "canvas",
     instructions: MCP_INSTRUCTIONS,
-    tools: canvasMcpTools({ state, worked, commands, sent: (caller, does, list, what) => (writing((caller.claims as AltoClaims).roles, does), listOf(list, what)) }),
+    tools: canvasMcpTools({ state, worked, commands, pictures: () => file.board.imageIds(), sent: (caller, does, list, what) => (writing((caller.claims as AltoClaims).roles, does), listOf(list, what)) }),
     events: { added },
     eventStore: file.events.store,
   });

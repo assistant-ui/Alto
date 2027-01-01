@@ -14,8 +14,7 @@ import { tryAgain } from "../../shared/open-file";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useLiveBoard } from "../../shared/use-live-board";
 import { useAppName } from "alto-ui/app-name";
-import { refusedAs } from "alto-ui/error-text";
-import { Queued, type Sent } from "alto-ui/begun";
+import type { Sent } from "alto-ui/begun";
 import { shownInside, useProfiles } from "alto-ui/here";
 import { templateOnCard } from "alto-ui/templates";
 import { Bar, Icon, Skeleton, SkeletonReveal, Waiting } from "alto-ui/kit";
@@ -140,26 +139,38 @@ function LiveBoard(board: LiveBoardFile) {
     for (const id of agents.split(" ")) asked.current.add(id);
     void worker.call<AgentNames>("agentNames").then(setAgentNames, () => {});
   }, [worker, agents]);
-  // A picture's data comes from the file once; one put up here is known already.
-  const known = useRef(new Map<string, Promise<string | null>>(Object.entries(images.current).map(([id, data]) => [id, Promise.resolve(data)])));
-  const pictures = useCallback(
-    (id: string) => {
-      if (!known.current.has(id)) {
-        const asked = worker.call<string | null>("image", id);
-        known.current.set(id, asked);
-        void asked.then((data) => data && (images.current = { ...images.current, [id]: data }), () => {});
+  const missing = state?.missing?.join(" ");
+  // A picture's data comes from the file once; one put up here is known already. One it didn't have is asked for again once what it is missing changes.
+  const pictures = useMemo(() => {
+    const asked = new Map<string, Promise<string | null>>();
+    return (id: string) => {
+      if (images.current[id]) return Promise.resolve(images.current[id]);
+      if (!asked.has(id)) {
+        const answer = worker.call<string | null>("image", id);
+        asked.set(id, answer);
+        void answer.then((data) => data && (images.current = { ...images.current, [id]: data }), () => {});
       }
-      return known.current.get(id)!;
-    },
-    [worker],
-  );
+      return asked.get(id)!;
+    };
+  }, [worker, missing]);
   /** What the board started with is on its way into the file. */
   const sown = useRef(!first);
-  const mended = useMemo(() => withPictures(sent, (id) => images.current[id]), [sent]);
-  const send = useRef<Send>(mended);
-  send.current = first ? sowing(mended, first, sown) : mended;
+  const send = useRef<Send>(sent);
+  send.current = first ? sowing(sent, first, sown) : sent;
+  // An Undo can bring a picture back whose data the file has let go of: whichever page has it sends it, once for each time it is asked for.
+  const given = useRef<string[]>([]);
+  useEffect(() => {
+    const asked = missing?.split(" ") ?? [];
+    given.current = given.current.filter((id) => asked.includes(id));
+    if (!canEdit) return;
+    for (const id of asked) {
+      const data = images.current[id];
+      if (!data || given.current.includes(id)) continue;
+      given.current.push(id);
+      void send.current.image(id, data).catch((e: unknown) => alto.reportError("picture-not-given", e));
+    }
+  }, [missing, canEdit]);
   const keepPicture = useCallback((id: string, data: string) => {
-    known.current.set(id, Promise.resolve(data));
     images.current = { ...images.current, [id]: data };
     return send.current.image(id, data);
   }, []);
@@ -224,62 +235,9 @@ function wholeOf({ items, settings }: State, images: Record<string, string>): Se
     ...(Object.keys(own).length ? [{ method: "settings", params: [own] }] : []),
   ];
 }
-/**
- * `commands`, with an add the file refuses as it no longer has one of its pictures (it keeps MAX_IMAGES) made again: a
- * picture after the other, each with its data from this page (`dataOf`) where the file has let go of it, then the rest.
- * So whatever adds a picture, a paste, Undo or Redo, needs no way of its own for that.
- */
-function withPictures(commands: Send, dataOf: (id: string) => string | undefined): Send {
-  /** What each add still has to put on the board, by id: what is removed meanwhile (an Undo) isn't added again. */
-  const adding = new Set<Set<string>>();
-  /** A picture's add may be refused, so it is over only once the file has answered, also where it waits in a queue (alto-ui/begun). */
-  const put = async (items: Item[]) => {
-    const answer = await commands.add(items);
-    if (answer instanceof Queued && items.some((item) => item.kind === "image")) await answer.answer;
-  };
-  const add = async (items: Item[], wanted: Set<string>): Promise<void> => {
-    const left = items.filter((item) => wanted.has(item.id));
-    if (!left.length) return;
-    try {
-      return await put(left);
-    } catch (e) {
-      if (refusedAs(e) !== "no-image") throw e;
-    }
-    const [one, ...more] = left;
-    if (one?.kind === "image" && !more.length) {
-      const data = dataOf(one.image);
-      if (!data) throw new Error("This board no longer has that picture, so it can't come back. Add it again if you still have it.");
-      await commands.image(one.image, data);
-      return wanted.has(one.id) ? put(left) : undefined;
-    }
-    // One that can't come back keeps none of the others away, and is said at the end.
-    const refused: unknown[] = [];
-    for (const item of left) if (item.kind === "image") await add([item], wanted).catch((e: unknown) => refused.push(e));
-    await add(left.filter((item) => item.kind !== "image"), wanted);
-    if (refused.length) throw refused[0];
-  };
-  return {
-    async add(items) {
-      const wanted = new Set(items.map((item) => item.id));
-      adding.add(wanted);
-      try {
-        return await add(items, wanted);
-      } finally {
-        adding.delete(wanted);
-      }
-    },
-    remove(ids, saw) {
-      for (const wanted of adding) for (const id of ids) wanted.delete(id);
-      return commands.remove(ids, saw);
-    },
-    change: (changes, was) => commands.change(changes, was),
-    settings: (patch) => commands.settings(patch),
-    image: (id, data) => commands.image(id, data),
-  };
-}
 /** `commands`, the first of which puts what the board started with into its file before it. */
 const sowing = (commands: Send, first: State, sown: { current: boolean }): Send => {
-  const after = <A extends unknown[], R>(send: (...args: A) => Promise<R>) => (...args: A) => {
+  const after = <A extends unknown[]>(send: (...args: A) => Promise<unknown>) => (...args: A) => {
     if (!sown.current) {
       sown.current = true;
       // One the file refuses is said by the change that comes after it.
@@ -290,12 +248,11 @@ const sowing = (commands: Send, first: State, sown: { current: boolean }): Send 
   return { add: after(commands.add), change: after(commands.change), remove: after(commands.remove), settings: after(commands.settings), image: after(commands.image) };
 };
 
-const nothing = async () => undefined;
-const noPicture = async () => null;
+const nothing = async () => null;
 /** A template as the board it makes, for a card of it on Alto's start page: only to look at, and no file's. */
 function TemplateBoard({ items }: { items: Item[] }) {
   const [state] = useState<State>(() => ({ items, settings: DEFAULTS }));
-  return <Board state={state} send={{ add: nothing, change: nothing, remove: nothing, settings: nothing, image: nothing }} canEdit={false} connection={HERE} pictures={noPicture} keepPicture={nothing} onShare={nothing} />;
+  return <Board state={state} send={{ add: nothing, change: nothing, remove: nothing, settings: nothing, image: nothing }} canEdit={false} connection={HERE} pictures={nothing} keepPicture={nothing} onShare={nothing} />;
 }
 
 type Other = { link: LiveText } | { template: Item[] };

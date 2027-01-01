@@ -48,11 +48,14 @@ export function canvasMcpTools({
   state,
   worked,
   commands,
+  pictures,
   sent,
 }: {
   state: State;
   worked: (caller: StatewireHost.Caller, ids: string[], at?: Pt) => void;
   commands: McpCommands<Commands, "add" | "change" | "remove" | "settings">;
+  /** The pictures whose data the board has, by name. */
+  pictures: () => string[];
   /** The list an agent sent, or the command's own refusal: asked for before anything here goes through it. */
   sent: <T>(caller: StatewireHost.Caller, does: string, list: unknown, what: string) => T[];
 }) {
@@ -95,6 +98,7 @@ export function canvasMcpTools({
         const taken = new Set<string>();
         for (const item of named) {
           known(KINDS.find((kind) => kind === item.kind), item, "added");
+          if (item.kind === "image" && !pictures().includes(item.image)) throw new StatewireReject("That picture isn't on the board. An image item can only show a picture a person has already put there.", { code: "no-image" });
           // Compare as the board keeps it. The page fits the height to the words and the board gives it a place in the pile.
           const there = first.get(item.id);
           if (!there) first.set(item.id, item);
