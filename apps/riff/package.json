@@ -2,7 +2,7 @@
   "name": "riff",
   "private": true,
   "version": "0.0.0",
-  "description": "Riff on Alto: maps your conversation as you talk, all on this device",
+  "description": "Riff on Alto: maps your conversation as you talk",
   "type": "module",
   "scripts": {
     "dev": "vite",

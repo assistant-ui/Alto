@@ -83,7 +83,7 @@ function Try({ app, seen }: { app: InstalledApp; seen: boolean }) {
           <iframe ref={frame} referrerPolicy="no-referrer" title={`${app.name}, in a sandbox`} />
         </SkeletonReveal>
       </div>
-      <small>A copy of {app.name} to try. What you do in it stays on this device, in none of your files.</small>
+      <small>A copy of {app.name} to try. Don't keep anything in it: it isn't meant to stay.</small>
     </>
   );
 }

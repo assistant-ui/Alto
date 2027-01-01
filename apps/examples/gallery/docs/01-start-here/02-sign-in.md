@@ -25,7 +25,7 @@ Alto checks that you’re still a member. If you leave the server, you’ll need
 
 Sign in to your own account **in the browser and profile where you started**. Another device can’t fetch work saved only here.
 
-**A draft in Canvas or Stickies.** The draft open in the tab where you choose **Sign in** goes to your account by itself. If this browser has other drafts, Alto names them and asks: **Add it**, **Delete it** or **Not now**. After **Not now** a draft stays in this browser and is deleted 24 hours after it was last open.
+**A draft in Canvas or Stickies.** The draft open in the tab where you choose **Sign in** goes to your account by itself. If this browser has other drafts, Alto names them and asks: **Add it**, **Delete it** or **Not now**. After **Not now** a draft stays on Alto’s servers, where only this browser can open it, and is deleted 24 hours after it was last open.
 
 If Alto says the draft was deleted but you can still see your work, keep the tab open. Choose **Sign in to keep it** above the board, or any other **Sign in** in Alto. Alto makes a new board in your account from what’s still on the page.
 
