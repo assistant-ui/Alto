@@ -51,9 +51,10 @@ export default function Media(props: ViewerProps & { audio?: boolean }) {
             element.onLoadedMetadata(e);
           }}
           // A file unreadable from the start can fail after its metadata too, so what tells them apart is whether it got anywhere.
+          // With no length yet, the player may still be seeking to the end for one (a browser's recording), which is not playing.
           onError={(e) => {
             const what = audio ? "recording" : "video";
-            if (e.currentTarget.currentTime > 0) onFail(`This ${what} stopped partway.`);
+            if (length > 0 && e.currentTarget.currentTime > 0) onFail(`This ${what} stopped partway.`);
             else onFail(`This browser can't play this ${what}.`, "none");
           }}
         />
