@@ -68,9 +68,9 @@ export class RelayQueue {
     return found;
   }
 
-  /** When the first put-aside delivery is due, or null when none is put aside. */
-  nextDue(): number | null {
-    return this.sql.exec(`SELECT min(due) AS due FROM deliveries`).toArray()[0]!.due as number | null;
+  /** When there is one to give next: now when one waits, else when the first put aside is due; null when there is none. */
+  nextAt(now = Date.now()): number | null {
+    return this.sql.exec(`SELECT min(coalesce(due, ?)) AS at FROM deliveries`, now).toArray()[0]!.at as number | null;
   }
 
   /** The oldest delivery's arrival, or null: keepMs from it, the alarm drops it. */

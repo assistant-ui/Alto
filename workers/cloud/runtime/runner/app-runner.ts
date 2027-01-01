@@ -3,7 +3,7 @@
 import { cut } from "../../../../packages/protocol/src/cut";
 import { GUEST_READ_MOST, GUEST_READING_ROWS, GUEST_CPU_SLACK_MS, GUEST_LOST_SLACK_MS, guestBudget, guestMessagesMs, guestExit, guestFacet, guestRows, guestRequest, guestTaken, guestUnheard, guestUnsaidCpu, type GuestAccount, type GuestEnded } from "../../files/guests/account";
 import { pendingIndex, type Entry } from "../../files/drive/pending-index";
-import { appRunner, appStore, keptDid, publicDid, storageDid, type StorageDid } from "../../identity/did/did-alias";
+import { appRunner, appStore, hookQueue, keptDid, publicDid, storageDid, type StorageDid } from "../../identity/did/did-alias";
 import { named } from "../../agents/sessions/agentbase";
 import { SESSION_ID } from "../../agents/sessions/protocol";
 import { randomId } from "../../b64";
@@ -26,6 +26,8 @@ import { NotReached, SCHEDULE_LIMITS, Schedules } from "../schedules/schedules";
 import { GUEST, GUEST_COST, GUEST_NO_MS, GUEST_SLICE_MS, askAgainAt, isGuest, nextDay } from "../../files/guests/guest-id";
 import { refusedNoticeKey, storageNoticeKey } from "../../files/storage/storage-warning";
 import { overlap } from "../overlap";
+import { hookDigest } from "../hook-queue";
+import { HOOK_KEY } from "../../names";
 import { DAY_OVER, DRAFT_PAGES_FULL } from "../../../../packages/protocol/src/guest-calls";
 import { HAND_OVER, HOLDS_KEYS, NO_ASK, NOT_ASKED, NOT_LEFT, OFF, STILL, acceptedNotice, agentsNotice, declinedNotice, handOverOn, handedNotice, leftNotice, no, stoppedNotice, tookBackNotice, willingNotice, yoursNotice, type Declined, type HandOver, type HandOverLook, type Handed, type Left, type No } from "../../files/sharing/hand-over";
 import { appNoticeKey, noticeRecipient, noticeText } from "../../push";
@@ -381,6 +383,7 @@ export class AppRunner extends DurableObject<Env> {
     this.#fileExport.dropSpool(this.#kv.get<string>("exporting"));
     this.#dropCopies();
     void this.#shut();
+    if (this.#kv.get("hook") !== undefined) this.#tellHook();
     // The object before this one ended with something on its way to the index.
     if (this.#pendingIndex.read()) this.ctx.waitUntil(this.#wakeForIndex().catch((e) => log("index-wake-error", { message: e instanceof Error ? e.message : String(e) })));
   }
@@ -579,7 +582,7 @@ export class AppRunner extends DurableObject<Env> {
     const started = Date.now();
     const shut = this.#shut();
     const restoring = () => fail("restoring", new FileRestoring().message, 503);
-    const hook = request.headers.get("x-alto-hook");
+    const hook = request.headers.get(HOOK_KEY);
     if (hook !== null) return (await shut) ? restoring() : this.#noSignIn.webhook(request, hook);
     let asked: Call;
     try {
@@ -1025,7 +1028,7 @@ export class AppRunner extends DurableObject<Env> {
       const wake = this.#trashUnindexed(title);
       // Trash closes it to the web, as closing does: restored, it is closed, its webhook URL and signed URLs gone.
       this.#kv.delete("open-web");
-      this.#kv.delete("hook");
+      this.#endHook();
       // Its live connections end with it, and its invites: nobody can answer one now.
       this.#stopFacet();
       await wake;
@@ -1895,6 +1898,7 @@ export class AppRunner extends DurableObject<Env> {
    */
   async #purge(meta: Meta, whole = false): Promise<Purged> {
     this.#kv.put("meta", { ...meta, purging: true } satisfies Meta);
+    this.#endHook();
     // Its sign-ins end at their providers, while its app can still say which they are.
     const notEnded = meta.forking ? 0 : await this.#signOutAll();
     // Invites of a file trashed before Trash ended them.
@@ -4225,7 +4229,10 @@ export class AppRunner extends DurableObject<Env> {
     kv.put("connections", Object.fromEntries(Object.entries(bound).filter(([, by]) => by !== from)));
     // What the owner before knew of links: all there were (#linksLost).
     kv.put("hand-links", { ...kv.get<Record<string, string[]>>("hand-links"), [from]: liveLinks(kv.get<Record<string, Link>>("links") ?? {}, Date.now()).map((l) => l.id) });
-    if (!keepOpen) for (const key of ["open-web", "hook"]) kv.delete(key);
+    if (!keepOpen) {
+      kv.delete("open-web");
+      this.#endHook();
+    }
     const handed: Handed = {
       id,
       from,
@@ -5263,10 +5270,42 @@ export class AppRunner extends DurableObject<Env> {
     if (!key) {
       key = randomId(24);
       this.#kv.put("hook", key);
+      this.#tellHook();
       log("webhook-url", { app: meta.app, class: meta.className });
     }
     const origin = shellOrigins(this.env)[0] ?? "";
     return `${origin}/api/cloud/hook/${encodeURIComponent(meta.app)}/${this.#id(meta)}/${key}`;
+  }
+
+  /** The webhook URL's end: what is kept of its deliveries goes too. */
+  #endHook() {
+    if (this.#kv.delete("hook")) this.#tellHook();
+  }
+
+  /** The key HookQueue was last told by this object (null: none); undefined while it isn't sure to know. */
+  #hookTold?: string | null;
+  #hookTelling: Promise<void> = Promise.resolve();
+  /**
+   * Tells HookQueue the digest of the key as it is then, one call after the other, so the last says what is true. A key
+   * it didn't hear of is told again at the next delivery, or as the object starts. An end it didn't hear of isn't: what
+   * it keeps then gets this object's 404, and goes.
+   */
+  #tellHook() {
+    const meta = this.#meta()!;
+    this.#hookTelling = this.#hookTelling.then(async () => {
+      try {
+        // Being restored, its rows are another moment's: it starts again after, and tells then.
+        if (await this.#shut()) return;
+        const key = this.#kv.get<string>("hook") ?? null;
+        if (key === this.#hookTold) return;
+        this.#hookTold = undefined;
+        await hookQueue(this.ctx.exports, meta.app, meta).know(key === null ? null : await hookDigest(key));
+        this.#hookTold = key;
+      } catch (e) {
+        log("hook-tell-failed", { message: e instanceof Error ? e.message.slice(0, 200) : String(e) });
+      }
+    });
+    this.ctx.waitUntil(this.#hookTelling);
   }
 
   /**
@@ -5318,6 +5357,7 @@ export class AppRunner extends DurableObject<Env> {
     meta: () => this.#meta(),
     running: () => this.#running(),
     webhookKey: () => this.#kv.get<string>("hook"),
+    tellHook: () => this.#tellHook(),
     hooksTaken: {
       has: (id) => !!this.#kv.get<string[]>("hooks-taken")?.includes(id),
       add: (id) => this.#kv.put("hooks-taken", [...(this.#kv.get<string[]>("hooks-taken") ?? []), id].slice(-HOOKS_TAKEN)),
@@ -5391,7 +5431,7 @@ export class AppRunner extends DurableObject<Env> {
       if (!this.#kv.get("open-web")) this.#kv.put("open-web", { at: Date.now() });
     } else {
       this.#kv.delete("open-web");
-      this.#kv.delete("hook");
+      this.#endHook();
       // Its open-web and signed-URL event streams end with it.
       for (const cut of [...(this.#streams.get("web") ?? [])]) cut();
     }

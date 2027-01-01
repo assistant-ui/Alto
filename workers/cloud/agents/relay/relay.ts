@@ -158,7 +158,7 @@ export class HookRelay extends DurableObject {
           this.#waiters.delete(done);
           resolve();
         };
-        const due = this.#queue.nextDue();
+        const due = this.#queue.nextAt();
         const timer = setTimeout(done, Math.min(Math.min(waitS, RELAY_LIMITS.waitS) * 1000, due === null ? Infinity : Math.max(due - Date.now(), 0)));
         this.#waiters.add(done);
       });

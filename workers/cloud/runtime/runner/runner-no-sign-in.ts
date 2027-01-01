@@ -16,6 +16,8 @@ interface WebFile {
   meta(): Pick<Meta, "app" | "className" | "deleted"> | undefined;
   running(): Pick<Deployed, "backend" | "openWeb"> | undefined;
   webhookKey(): string | undefined;
+  /** Sees to it that what keeps deliveries knows that key. */
+  tellHook(): void;
   /** The ids of the deliveries the app took last (HOOK_ID). */
   hooksTaken: { has(id: string): boolean; add(id: string): void };
   openWebGrant(): Promise<{ at: number } | undefined>;
@@ -83,6 +85,7 @@ export class RunnerNoSignIn {
     const want = this.#file.webhookKey();
     if (!meta || meta.deleted !== undefined || !want || !timingSafeEqual(key, want) || !this.#file.running()) return none();
     if (!(await this.#file.openWebGrant())) return none();
+    this.#file.tellHook();
     const id = request.headers.get(HOOK_ID);
     if (id === null) return this.#deliver(request, meta.app, meta.className, id);
     if (this.#file.hooksTaken.has(id)) return json({ ok: true });

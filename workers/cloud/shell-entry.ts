@@ -46,7 +46,7 @@ import { agentsRoute } from "./agents/sessions/routes";
 import { assistantFilesRoute } from "./agents/assistant-files";
 import { agentbaseHostRoute, linesOn, named, registerHost } from "./agents/sessions/agentbase";
 import { pushRoute } from "./push-routes";
-import { HOOK_ID, STORE_CATALOG } from "./names";
+import { HOOK_ID, HOOK_KEY, STORE_CATALOG } from "./names";
 import { NOT_OFFERED, isOffered } from "./apps/store/offers";
 import type { DriveOp } from "./files/drive/owner";
 import { type Env, LIMITS, shellOrigins } from "./platform/config";
@@ -784,7 +784,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       if (!body) return fail("too-big", "Webhook bodies are capped at 1 MB.", 413);
       const headers = new Headers(request.headers);
       for (const k of ["x-alto-call", "content-length", "transfer-encoding"]) headers.delete(k);
-      headers.set("x-alto-hook", hook[3]);
+      headers.set(HOOK_KEY, hook[3]);
       const id = randomId(16);
       headers.set(HOOK_ID, id);
       const file = { app: await storageDid(this.ctx.exports, did), className: target.className, name: target.name };

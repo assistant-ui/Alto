@@ -37,7 +37,7 @@ export function toBase64Url(bytes: Uint8Array): string {
 }
 
 /** Decodes base64 or base64url, padded or not. Throws on anything else. */
-export function fromBase64(text: string): Uint8Array {
+export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
   const clean = text.trim();
   if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(clean)) throw new Error("not base64");
   const std = clean.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
