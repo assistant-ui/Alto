@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
 // Only the runner has a clean checkout of the commit it names. A shallow checkout has its whole tree.
 export function inputs() {
@@ -28,6 +28,15 @@ export function inputs() {
     }
     return hash.digest("hex");
   };
+}
+
+export function workerSources(bundleDir, manifest) {
+  try {
+    const map = JSON.parse(readFileSync(join(bundleDir, manifest.mainModule + ".map"), "utf8"));
+    return map.sources.map((path) => relative(process.cwd(), resolve(bundleDir, map.sourceRoot ?? "", path))).filter((p) => !p.includes("node_modules/"));
+  } catch {
+    return [];
+  }
 }
 
 export function digest(dir) {

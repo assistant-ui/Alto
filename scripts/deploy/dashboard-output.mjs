@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { cpSync, existsSync, readFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { cpSync, existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { cleanBuildOutputDir, getWorkerAssetsDir, getWorkerBundleDir, readBuildOutput, writeRootConfig, writeWorkerConfig } from "@cloudflare/build-output-utils";
 import { loadAndParseConfig } from "@cloudflare/config";
 import { cf } from "./promote.mjs";
-import { cachedBuild, digest, inputs } from "./cache.mjs";
+import { cachedBuild, digest, inputs, workerSources } from "./cache.mjs";
 
 /** Both configs have passed checkConfigsMatch. Only the Worker identity and routes differ. */
 export async function dashboardOutput(configs, dist) {
@@ -28,8 +28,7 @@ export async function dashboardOutput(configs, dist) {
     const { bundleDir, assetsDir, config } = workers.default;
     if (!bundleDir || !assetsDir || !config.manifest || digest(assetsDir) !== assets) return;
     output = { rootConfig, manifest: config.manifest };
-    const map = JSON.parse(readFileSync(join(bundleDir, config.manifest.mainModule + ".map"), "utf8"));
-    const sources = map.sources.map((path) => relative(process.cwd(), resolve(bundleDir, map.sourceRoot ?? "", path)));
+    const sources = workerSources(bundleDir, config.manifest);
     if (sources.includes("workers/dashboard/worker.ts")) cache.save(sources, output);
   }
   if (output.rootConfig.settings?.accountId !== configs[0].account_id) return;

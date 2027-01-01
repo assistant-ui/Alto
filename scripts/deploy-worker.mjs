@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { readBuildOutput } from "@cloudflare/build-output-utils";
+import { digest, inputs, workerSources } from "./deploy/cache.mjs";
 import { NETWORK_EXIT, NETWORK_SAID, networkFailed } from "./deploy/network.mjs";
 import { cf, promote, uploadedVersion, workerConfig } from "./deploy/promote.mjs";
 
@@ -68,6 +69,21 @@ function stopForNetwork(why) {
 
 /** What goes live, uploaded already when it can be: { action: "unchanged" | "version" | "deploy", fingerprint, … }. */
 async function upload() {
+  const livePromise = liveVersion();
+  const key = mode === "upload" && inputs();
+  const tooling = key && rawConfig.assets && (await import(pathToFileURL(resolve(dir, "wrangler.config.ts")))).default;
+  const assets = tooling ? digest(resolve(dir, tooling.assetsDirectory)) : undefined;
+  const source = (reads, fingerprint) => key(basename(dir), reads, { rawConfig, migrations, assets, fingerprint });
+  const receipt = planPath + ".inputs";
+  if (key && existsSync(receipt)) {
+    try {
+      const last = JSON.parse(readFileSync(receipt, "utf8"));
+      if (last.source === source(last.reads, last.fingerprint) && (await livePromise).tag === last.fingerprint) {
+        console.log(`${rawConfig.name} is unchanged (${last.fingerprint}); not deploying.`);
+        return { action: "unchanged", fingerprint: last.fingerprint };
+      }
+    } catch {}
+  }
   const files = (dir) =>
     readdirSync(dir, { recursive: true, withFileTypes: true })
       .filter((e) => e.isFile())
@@ -85,7 +101,6 @@ async function upload() {
   };
   const hash = createHash("sha256");
   const add = (label, data) => hash.update(`${label}\0${data.length}\0`).update(data);
-  const livePromise = liveVersion();
   await build();
   const { rootConfig, workers } = await readBuildOutput(resolve(dir));
   const { config, bundleDir, assetsDir } = workers.default;
@@ -99,6 +114,16 @@ async function upload() {
   await esbuild.stop();
   if (assetsDir) for (const f of files(assetsDir)) add(`assets/${relative(assetsDir, f)}`, readFileSync(f));
   const fingerprint = `${hash.digest("hex").slice(0, 16)}${configHash}`;
+  if (key) {
+    const reads = workerSources(bundleDir, manifest);
+    if (reads.includes(join(dir, rawConfig.main))) {
+      try {
+        writeFileSync(receipt, JSON.stringify({ reads, source: source(reads, fingerprint), fingerprint }));
+      } catch (error) {
+        console.warn(`Could not keep Worker inputs: ${error.message}`);
+      }
+    }
+  }
   const live = await livePromise;
   if (live.network) stopForNetwork(live.error);
 

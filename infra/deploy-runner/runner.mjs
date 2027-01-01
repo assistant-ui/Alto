@@ -32,7 +32,7 @@
 //
 // Each run is a line of logs/runs.jsonl (its phases' times) and a line of logs/runner.log; its whole output is
 // logs/runs/<sha>.log, and a commit's later runs <sha>-2.log and on, so a failed run's stays. A failed
-// deploy's line says "deploy failed", and one says "deploy slow" when the last ten took longer than they may (LIMITS): nomOS's error sources read both from the Mac.
+// deploy's line says "deploy failed", and one says "deploy slow" when a push or the rolling distribution exceeds its budget (LIMITS): nomOS's error sources read both from the Mac.
 // GET / is the runner's state and last runs, and which of its own files aren't main's (`outdated`); POST /kick deploys main now (even when deployed already, with the pre-push hook's header); GET /main is
 // main's head on GitHub (the deploy asks it); GET /reads is what the deployed commit's shell was built from (pnpm land asks it); POST /prepush with a sha is the pre-push hook's.
 import { spawn } from "node:child_process";
@@ -330,6 +330,7 @@ let current;
 const recent = readRecent();
 
 function kick(reason) {
+  if (!reason.force && reason.after && (pending.some((r) => r.after === reason.after) || (current?.sha === reason.after && current.phase !== "confirm"))) return;
   pending.push({ ...reason, at: Date.now() });
   dirty = true;
   if (!running) void loop();
@@ -341,6 +342,7 @@ async function loop() {
     dirty = false;
     const reasons = pending;
     pending = [];
+    current = undefined;
     try {
       await deploy(reasons);
     } catch (e) {
@@ -615,6 +617,19 @@ async function deploy(reasons) {
   }
   current = { sha, startedAt: new Date(t0).toISOString(), phase: "fetch", ...(prepush && { prepush: true }) };
   const record = { sha, log: out, startedAt: new Date(t0).toISOString(), reasons, times, parts: {}, ...(prepush && { prepush: true }) };
+  const event = reasons.find((r) => r.after === sha);
+  if (event) {
+    record.queued = Math.max(0, t0 - event.at);
+    if (event.pushedAt) record.eventAfter = event.at - event.pushedAt;
+  }
+  // A queued delivery may be delayed or out of order. Only main itself can supersede the running commit.
+  const moved = async () => {
+    if (!pending.some((r) => r.after && r.after !== sha)) return false;
+    const head = await remoteHead().catch(() => undefined);
+    if (!head || head === sha) return false;
+    record.superseded = head;
+    return true;
+  };
   try {
     // Each user's own checkout of the commit: init (once), fetch, check out, clean (node_modules stay).
     const checkout = async (as) => {
@@ -660,7 +675,8 @@ async function deploy(reasons) {
     // key alone) and deploy (the two Cloudflare tokens alone) as deployer, from deployer's checkout, with the build's output
     // (ARTIFACTS and the CLI's release) copied in by root. The build's code can change its own tree, node_modules and
     // pnpm store, never deployer's: what runs with a secret is the commit's files and the lockfile's packages.
-    const base = { ALTO_DEPLOY_SHA: sha, CLOUDFLARE_ACCOUNT_ID: ACCOUNT, ALTO_CLI_LIVE: await liveCli() };
+    const releases = liveCli();
+    const base = { ALTO_DEPLOY_SHA: sha, CLOUDFLARE_ACCOUNT_ID: ACCOUNT };
     const step = async (name, as, env) => {
       if (name !== "pack") current.phase = name;
       const start = Date.now();
@@ -701,9 +717,11 @@ async function deploy(reasons) {
       if (failed) throw failed.reason;
     };
     await settled(builder.then(async () => {
+      base.ALTO_CLI_LIVE = await releases;
       lap("checkout and install");
-      await step("build", "builder", {});
+      if (!(await moved())) await step("build", "builder", {});
     }), deployer);
+    if (record.superseded || (await moved())) return;
     current.phase = "copy";
     await stopUser("builder");
     await copyArtifacts(out);
@@ -735,6 +753,7 @@ async function deploy(reasons) {
         } else await check;
         lap("check");
       }
+      if (!deployed && (await moved())) return;
       if (!deployed) await step("sign", "deployer", { ALTO_CLI_RELEASE_KEY: releaseKey });
     }
     deployed ??= await publish(record.siteAt ? "release" : "deploy");
@@ -762,7 +781,7 @@ async function deploy(reasons) {
     } catch {}
     const liveAt = Date.now();
     // The push of this sha, when its event came: GitHub's pushed_at is whole seconds, so push to live is ±1 s.
-    const push = reasons.find((r) => r.after === sha && r.pushedAt);
+    const push = event?.pushedAt ? event : undefined;
     Object.assign(record, { ok: true, total: liveAt - t0, liveAt: new Date(liveAt).toISOString(), ...(push && { pushToLive: liveAt - push.pushedAt, eventAfter: push.at - push.pushedAt }) });
     // A pre-push run: from GitHub having the commit (its first sight of it) to live.
     if (record.confirmedAt) record.confirmedToLive = liveAt - Date.parse(record.confirmedAt);
@@ -794,32 +813,41 @@ async function deploy(reasons) {
 
 const secs = (ms) => `${(ms / 1000).toFixed(1)}s`;
 
-/**
- * How long each part of a deploy may take, in seconds: what it takes, with some room. A step added to the deploy costs
- * every deploy after it, and nobody notices one second. One passed on purpose is raised here, in the change that does it.
- */
-const LIMITS = {
-  "the build": [5, (run) => run.times.build],
-  "the deploy step": [15, (run) => run.times.deploy],
-  "push to live": [20, (run) => run.pushToLive ?? run.confirmedToLive],
-};
-/**
- * The median of the last ten deploys, for each of LIMITS, against its limit: one line when it is first passed, and the
- * same after "over: " once it is kept again. Never one per deploy.
- */
-function keepTime({ times, pushToLive, confirmedToLive }) {
-  const last = [...(state.lastTimes ?? []), { times, pushToLive, confirmedToLive }].slice(-10);
-  const slow = { ...state.slow };
-  for (const [what, [limit, of]] of Object.entries(LIMITS)) {
-    const took = last.map(of).filter((ms) => ms !== undefined).sort((a, b) => a - b);
-    if (took.length < 10) continue;
-    const median = (took[4] + took[5]) / 2;
-    const late = median > limit * 1000;
-    if (late === !!slow[what]) continue;
-    slow[what] = late;
-    log(`${late ? "" : "over: "}deploy slow: ${what}, the median of the last ten (${secs(median)}, limit ${limit}s: runner.mjs LIMITS)`);
+// Main's confirmation is the start of a local push. A remote push includes delivery and time in the queue.
+const LIMITS = { p50: 6000, p95: 8000, p99: 10000 };
+
+function keepTime(record) {
+  const elapsed = record.confirmedToLive ?? record.pushToLive;
+  if (elapsed === undefined) return;
+  const { parts, times, sha } = record;
+  const at = sha.slice(0, 8);
+  const unchanged = ["cloud", "sandbox", "dashboard promote"].every((part) => parts[part]?.skipped);
+  const kind = record.releases ? "release" : unchanged ? "unchanged" : "site";
+  const budget = kind === "unchanged" ? 1000 : LIMITS.p99;
+  if (elapsed > budget) {
+    const phases = Object.entries(times).filter(([name]) => name !== "confirm");
+    if (!record.confirmedAt) phases.push(["delivery", record.eventAfter ?? 0], ["queue", record.queued ?? 0]);
+    const [name, ms] = phases.sort((a, b) => b[1] - a[1])[0];
+    record.overBudget = { kind, budget, elapsed, longest: name, ms };
+    log(`deploy budget: ${at} ${kind} ${secs(elapsed)}; longest phase ${name} ${secs(ms)}`);
   }
-  state = { ...state, lastTimes: last, slow };
+  const slow = { ...state.slow };
+  const signal = (key, late, detail) => {
+    if (late || slow[key]) log(`${late ? "" : "over: "}deploy slow: ${key}, ${detail}`);
+    slow[key] = late;
+  };
+  signal("single push", elapsed > 15000, `${at} ${kind} ${secs(elapsed)} (limit 15s)`);
+  const samples = { ...state.samples, [kind]: [...(state.samples?.[kind] ?? []), elapsed].slice(-100) };
+  const sorted = [...samples[kind]].sort((a, b) => a - b);
+  const stats = Object.fromEntries(Object.keys(LIMITS).map((p) => [p, sorted[Math.ceil(sorted.length * Number(p.slice(1)) / 100) - 1]]));
+  record.latency = { kind, count: sorted.length, ...stats };
+  if (sorted.length === 100 && kind === "site") {
+    for (const [p, limit] of Object.entries(LIMITS)) {
+      const key = "site " + p;
+      if ((stats[p] > limit) !== !!slow[key]) signal(key, stats[p] > limit, `${secs(stats[p])} over 100 pushes (limit ${secs(limit)})`);
+    }
+  }
+  state = { ...state, samples, slow };
   saveState(state);
 }
 
@@ -879,7 +907,13 @@ async function report(record, reasons) {
     ...Object.entries(record.times).map(([k, v]) => `| ${k} | ${secs(v)} |`),
     ...Object.entries(record.parts).map(([k, v]) => `| ${k} | ${v.skipped ? "unchanged, " : ""}${secs(v.ms)} |`),
   ];
+  if (record.eventAfter !== undefined) phases.push(`| delivery | ${secs(record.eventAfter)} |`);
+  if (record.queued !== undefined) phases.push(`| queue | ${secs(record.queued)} |`);
   if (record.siteAt) phases.push(`| site live | ${secs(Date.parse(record.siteAt) - at(record.sha))} |`);
+  if (record.latency) {
+    const { kind, count, p50, p95, p99 } = record.latency;
+    phases.push("", `${kind} (last ${count}) · P50 ${secs(p50)} · P95 ${secs(p95)} · P99 ${secs(p99)}`);
+  }
   const liveAt = record.ok ? Date.parse(record.liveAt) : undefined;
   const checks = checksOf(record, reasons, { recent, state, times: { live: record.ok && secs(liveAt - at(record.sha)), phases: phases.join("\n") } });
   for (const { sha, conclusion, title, summary } of checks) await post(sha, conclusion, title, summary, sha === record.sha ? liveAt : undefined);
@@ -905,7 +939,11 @@ function onDelivery({ event, delivery, signature, body }, via) {
   if (event !== "push") return 204;
   const push = JSON.parse(body);
   if (push.ref !== `refs/heads/${BRANCH}` || push.deleted) return 204;
-  pushSeen.get(push.after)?.();
+  const confirm = pushSeen.get(push.after);
+  if (confirm) {
+    confirm();
+    return 202;
+  }
   kick({ why: `push ${String(push.after).slice(0, 8)} via ${via}`, delivery, after: push.after, pushedAt: typeof push.repository?.pushed_at === "number" ? push.repository.pushed_at * 1000 : undefined });
   return 202;
 }
