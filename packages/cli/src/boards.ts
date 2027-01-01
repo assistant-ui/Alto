@@ -4,6 +4,7 @@ import { BoardClient, type Identity, type OnWait } from "./client.ts";
 import { boards, type BoardEntry } from "./config.ts";
 import { Usage } from "./args.ts";
 import { identityOf } from "./identity.ts";
+import { clashOf } from "./places.ts";
 import { TASK_KEY_PATTERN } from "./protocol.ts";
 import { DEFAULT_SITE, OLD_SITE } from "./site.ts";
 
@@ -18,6 +19,9 @@ const plainUrl = (url: string) => url.replace(/\/+$/, "").replace(`${OLD_SITE}/`
 
 /** Whether two URLs name the same inbox, or the same file of another app. */
 export const sameBoardUrl = (a: string, b: string) => plainUrl(a) === plainUrl(b);
+
+/** Whether two URLs are on one host: the Alto site's two addresses are one. */
+export const sameHost = (a: string, b: string) => sameBoardUrl(`${new URL(a).origin}/-`, `${new URL(b).origin}/-`);
 
 /** Whether an inbox is attached here. */
 export const anyAttached = () => Object.keys(boards()).length > 0;
@@ -43,6 +47,8 @@ export function boardFor(onWait: OnWait, options: { key?: string; board?: string
   const wanted = options.board?.toUpperCase() ?? (options.key && TASK_KEY_PATTERN.test(options.key.toUpperCase()) ? options.key.toUpperCase().split("-")[0] : undefined);
   if (wanted) {
     const found = all.find((b) => b.prefix === wanted);
+    const clash = found && clashOf(found.prefix, found.entry.url);
+    if (clash) throw new Usage(clash);
     if (!found) throw new Usage(`No attached inbox has the prefix ${wanted}. Attached: ${all.map((b) => b.prefix).join(", ")}.`);
     return found;
   }

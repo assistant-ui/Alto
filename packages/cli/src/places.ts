@@ -12,20 +12,40 @@ import { Refused, refusedByCaller, type OnWait } from "./client.ts";
 import type { BoardEntry } from "./config.ts";
 import { identityOf } from "./identity.ts";
 import { causeMessage } from "./printable.ts";
-import { keptOfRoot, namesRoot } from "./mcp/app.ts";
+import { forgetFiles, keptOfRoot, namesRoot } from "./mcp/app.ts";
 import { shellWord } from "./shell.ts";
 import { INBOX } from "./text.ts";
 import { personalTriage } from "./triage.ts";
 import { isUpdateRequired } from "./update.ts";
+import { sameInbox } from "./workspace.ts";
 
 export const NO_WORKSPACE = `No workspace of yours is attached here. Run: ${cmd("workspace")} attach <url>   (its URL, from the Inbox page's Your workspace)`;
 
-const keptOf = (workspace: BoardEntry) => keptOfRoot(`${workspace.url.replace(/\/+$/, "")}/mcp`);
+const endpointOf = (workspace: BoardEntry) => `${workspace.url.replace(/\/+$/, "")}/mcp`;
+const keptOf = (workspace: BoardEntry) => keptOfRoot(endpointOf(workspace));
+/** The workspace's links changed here: they are read again before they are next used. */
+export function forgetLinks(): void {
+  const workspace = personalTriage();
+  if (workspace) forgetFiles(endpointOf(workspace));
+}
+
+/** What is said, and nothing sent, where a prefix is one inbox attached here (`here`) and another the workspace links. */
+export const twoInboxes = (prefix: string, here: string, linked: string): string =>
+  `${prefix} is two inboxes: the one attached here (${new URL(here).host}) and the one your workspace links (${new URL(linked).host}):\n  attached: ${here}\n  linked:   ${linked}\nNothing was sent. Let the wrong one go: ${cmd("detach")} ${shellWord(prefix)} (the attached one), or ${cmd("workspace")} unlink ${shellWord(prefix)} (the linked one).`;
+/** Whether the inbox attached here under `prefix` shares it with another the workspace links, as last kept: twoInboxes, or undefined. */
+export function clashOf(prefix: string, here: string): string | undefined {
+  const workspace = personalTriage();
+  const other = workspace && keptOf(workspace).files.find((f) => f.name.toUpperCase() === prefix.toUpperCase() && !sameInbox(f.url, here));
+  return other && twoInboxes(prefix, here, other.url);
+}
 /**
  * What names the workspace: these three always, so that no inbox gets what was meant for it where none is attached or its
  * server lists no names, and those its server gives it (`alto/root`), as last kept.
  */
 const workspaceNames = (workspace: BoardEntry | undefined) => ["TRIAGE", INBOX, "WORKSPACE", ...(workspace ? keptOf(workspace).names : [])];
+
+/** Whether `name` is one of the workspace's, whatever inboxes there are: no inbox is attached under one. */
+export const isWorkspaceName = (name: string): boolean => namesRoot(name, workspaceNames(personalTriage()), []);
 
 /**
  * Whether a stream's `--board <name>` is the workspace's lane: one of its names, unless an inbox has that prefix (one of
@@ -33,7 +53,7 @@ const workspaceNames = (workspace: BoardEntry | undefined) => ["TRIAGE", INBOX, 
  */
 export function namesWorkspace(name: string, prefixes: readonly string[]): boolean {
   const workspace = personalTriage();
-  return namesRoot(name, workspaceNames(workspace), [...prefixes, ...(workspace ? keptOf(workspace).files : [])]);
+  return namesRoot(name, workspaceNames(workspace), [...prefixes, ...(workspace ? keptOf(workspace).files.map((f) => f.name) : [])]);
 }
 
 /**

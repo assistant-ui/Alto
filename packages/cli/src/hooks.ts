@@ -79,6 +79,7 @@ import { pluginKey, streamAlive } from "./listening.ts";
 import { pickLook, type Look } from "./names.ts";
 import { agentIn, bindRun, liveLooks, openRuns } from "./runs.ts";
 import { goodbye, lapse } from "./presence.ts";
+import { clashOf } from "./places.ts";
 import { printable } from "./printable.ts";
 import { lines, newEvents } from "./stream.ts";
 import { answerAdvice, clip, stepText, word } from "./text.ts";
@@ -189,6 +190,9 @@ function launchTask(input: HookInput, state: SessionState | undefined, session: 
   const run = state && runsOf(state, state.within?.[launcher] ?? launcher)[0];
   return run ? { key: run.key, launcher, inherited: true } : { launcher };
 }
+
+/** The prefixes a key may name its inbox by: not one that another inbox has too (places.ts clashOf). */
+const prefixesOf = (boards: Attached[]) => boards.filter((b) => !clashOf(b.prefix, b.entry.url)).map((b) => b.prefix);
 
 /** Agent `id`'s runs as the session knows them: the ones bound here, and any bound to it by hand, as last looked. */
 const runsOf = (state: SessionState, id: string): RunRef[] => [...(state.runs?.[id] ?? []), ...(state.handRuns?.runs[id] ?? [])];
@@ -318,7 +322,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       if (!isAgentTool(input.tool_name) || !state) return { code: 0 };
       // Launched from inside a sub-agent: that one is bound first, so a launch that names no task takes its task.
       if (input.agent_id && input.agent_id !== session) state = await bindOwn(session, state, boards, input, input.agent_id, agent);
-      const launch = launchTask(input, state, session, boards.map((b) => b.prefix));
+      const launch = launchTask(input, state, session, prefixesOf(boards));
       if (state.kind === "named" && harness === "claude-code") {
         const why = await accountedOf(launch, boards, state.name, () => textsOf(session, boards));
         if (why) return { code: 0, stdout: refuse(why) };
@@ -364,7 +368,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
         // The launch's answer names the agent it started: bound now (a background launch), unless it already ended.
         const id = agentIdOf(input.tool_response);
         const status = (input.tool_response as { status?: string } | undefined)?.status;
-        const launch = launchTask(input, state, session, boards.map((b) => b.prefix));
+        const launch = launchTask(input, state, session, prefixesOf(boards));
         const key = launch.key;
         if (id && key && !state.runs?.[id] && !state.within?.[id] && status !== "completed") {
           const parent = launch.launcher === session ? undefined : launch.launcher;
@@ -384,7 +388,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       // An inbox attached during the session (in another terminal): it is on it from this prompt on, with its start's guide.
       const late = unregistered(state, boards).length ? await register(session, state, unregistered(state, boards), cwd, harness, options, true) : undefined;
       if (late) reread();
-      const key = state && taskOfPrompt(input.prompt, boards.map((b) => b.prefix));
+      const key = state && taskOfPrompt(input.prompt, prefixesOf(boards));
       const own = state?.runs?.[session] ?? [];
       if (state && key && !own.some((r) => r.key === key)) {
         // A session works one task at a time: a prompt that puts it on another ends its run on the last one.

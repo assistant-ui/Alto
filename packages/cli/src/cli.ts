@@ -5,8 +5,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { plainName, savedName, sentAs } from "./file-name.ts";
 import { BOOLEANS, Usage, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
 import { textFromStdin } from "./stdin-text.ts";
-import { SignedOut, auth, bearer, hostOf, isLoopback, loginCommand, saveToken, signIn, signIns, signInAt, userName } from "./auth.ts";
-import { NONE, anyAttached, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, type Attached } from "./boards.ts";
+import { BOARD_APP, SignedOut, auth, bearer, hostOf, isLoopback, loginCommand, saveToken, signIn, signIns, signInAt, userName } from "./auth.ts";
+import { NONE, anyAttached, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, sameHost, type Attached } from "./boards.ts";
 import { BoardClient, LOOK_WAIT_MS, Refused, agentAt, agentSays, refusedByCaller, type TaskRead } from "./client.ts";
 import { boards, configDir, dropSessionState, forgetPositions, position, readJson, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
 import { register, registerWith, runHook } from "./hooks.ts";
@@ -25,11 +25,12 @@ import { runAntigravity, runListen } from "./antigravity-wake.ts";
 import { CodexError } from "./codex.ts";
 import { runCodexWake } from "./codex-wake.ts";
 import { settledSteps } from "./settled.ts";
+import { DEFAULT_SITE, siteOf } from "./site.ts";
 import { TRIAGE_LANE, triageClient, personalTriage, savePersonalTriage } from "./triage.ts";
-import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type WorkspaceInfo } from "./workspace.ts";
+import { WorkspaceClient, actorOfUrl, findWorkspace, sameInbox, workspaceText, type WorkspaceInfo } from "./workspace.ts";
 import { SESSION_ID, STAYS_IN_SESSION, sessionText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
 import { findAttachment } from "./attachment.ts";
-import { NO_WORKSPACE, namesWorkspace, said } from "./places.ts";
+import { NO_WORKSPACE, forgetLinks, isWorkspaceName, namesWorkspace, said } from "./places.ts";
 import { readSecret, redact, redactedText } from "./redact.ts";
 import { TASK_KEY_PATTERN, type Agent, type Conversation, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
 import { DEFAULT_ROUTING, ROUTING_TEMPLATES } from "./routing.ts";
@@ -431,11 +432,8 @@ const PREFIX = /^[A-Z][A-Z0-9]{1,9}$/;
 /** Refuses a prefix that no inbox can be kept under: one no key can start with, or a name of the workspace's. */
 function checkPrefix(prefix: string): void {
   if (!PREFIX.test(prefix)) throw new Usage(`${JSON.stringify(prefix).slice(0, 40)} isn't a task prefix (2–10 capitals or digits, a capital first), so this inbox can't be attached.`);
-  if (namesWorkspace(prefix, [])) throw new Usage(`${prefix} is a name of your workspace, so no inbox can be attached as ${prefix}.`);
+  if (isWorkspaceName(prefix)) throw new Usage(`${prefix} is a name of your workspace, so no inbox can be attached as ${prefix}.`);
 }
-
-/** Whether two CLI URLs are one inbox: a personal host writes its id with the host's name before it, or without. */
-const sameInbox = (a: string, b: string) => sameBoardUrl(a, b) || (sameBoardUrl(`${hostOf(a)}/-`, `${hostOf(b)}/-`) && actorOfUrl(a) !== undefined && actorOfUrl(a) === actorOfUrl(b));
 
 /**
  * Refuses to keep the inbox at `url` under `prefix` when that name is taken: by the workspace (checkPrefix), or by another
@@ -517,7 +515,10 @@ async function attach(io: Out, args: Args, human = true, closing = true): Promis
 
 /**
  * The person's own workspace, with `alto inbox attach` (AUI-243): found beside the inbox (workspace.ts findWorkspace) and
- * attached as `alto inbox workspace attach` attaches it, so its sessions reach the agent on `alto inbox stream`.
+ * attached as `alto inbox workspace attach` attaches it, so its sessions reach the agent on `alto inbox stream`. By itself
+ * only where the host's word is good for whose it is: Inbox's own app on the Alto site (ALTO_SITE's too), or a host on
+ * this machine. Another host would name its own workspace as the person's, and that one then says which inboxes are
+ * theirs and gets what is meant for it: there the command that attaches it is printed.
  * One attached here already stays as it is. The workspace's other inboxes are only named (`alto inbox workspace attach`
  * attaches them). Nothing found, or the host doesn't answer: the inbox is attached all the same.
  */
@@ -525,6 +526,8 @@ async function attachOwnWorkspace(io: Out, board: BoardEntry): Promise<void> {
   if (personalTriage()) return void io.out("Your workspace: attached here already (your sessions reach your agent).");
   const url = await findWorkspace(board).catch(() => undefined);
   if (!url) return;
+  const site = sameHost(url, DEFAULT_SITE) || hostOf(url) === hostOf(siteOf());
+  if (!isLoopback(url) && !(site && url.includes(`/app/${encodeURIComponent(BOARD_APP)}/actor/`))) return void io.out(`${hostOf(url)} says your workspace is there too. If that host is yours, attach it, so that your sessions reach your agent: ${cmd("workspace")} attach ${shellWord(url)}`);
   const entry: BoardEntry = { url, name: "Workspace" };
   let info: WorkspaceInfo;
   try {
@@ -615,6 +618,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     const prefix = need(rest[0], "an inbox's prefix").toUpperCase();
     if (sub === "unlink") {
       const { changed } = await client.workspaceCommand("workspace.unlink", { prefix });
+      forgetLinks();
       print(io, args, { ok: true, changed }, () => (changed ? `${prefix} is out of your workspace (its tasks stay where they are).` : `${prefix} wasn't in your workspace.`));
       return 0;
     }
@@ -623,6 +627,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     const actor = actorOfUrl(board.url);
     // Its prefix, URL and actor: the name is the inbox's own (apps/inbox/src/actor/workspace.ts LinkedBoard).
     const { changed, board: linked } = await client.workspaceCommand("workspace.link", { prefix, url: board.url.replace(/\/+$/, ""), ...(actor && { actor }) });
+    forgetLinks();
     print(io, args, { ok: true, changed, board: linked }, () => (changed ? `Linked ${board.name} (${prefix}) into your workspace.` : `${board.name} (${prefix}) is in your workspace already.`));
     return 0;
   }

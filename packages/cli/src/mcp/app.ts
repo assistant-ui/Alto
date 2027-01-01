@@ -148,8 +148,11 @@ async function connecting(file: McpFile, caller: McpCaller, headers: Record<stri
   }
 }
 
-/** A command's files: the root that lists the others (none: only `parts`), and the files it lists, by name. */
-export type Span = { root?: McpFile; parts: (McpFile & { name: string })[]; flag?: string };
+/**
+ * A command's files: the root that lists the others (none: only `parts`), and the files it lists, by name. `clash`: why
+ * the name could mean another file too. Nothing is sent to one then, whoever asks.
+ */
+export type Span = { root?: McpFile; parts: (McpFile & { name: string; clash?: string })[]; flag?: string };
 
 /** What the command's caller adds: who calls on each file, and what it does around a call (an app's own effects). */
 export type SpanOptions = {
@@ -335,10 +338,12 @@ function namesOf(lister: Tool | undefined): string[] {
   return Array.isArray(names) ? names.filter((n): n is string => typeof n === "string") : [];
 }
 /** The same, and the files it lists, as last kept, however old, without asking the root: none kept, none. */
-export const keptOfRoot = (endpoint: string): { names: string[]; files: string[] } => ({
+export const keptOfRoot = (endpoint: string): { names: string[]; files: { name: string; url: string }[] } => ({
   names: namesOf((readJson<{ tools?: Tool[] }>(cacheFile(endpoint), {}).tools ?? []).find((t) => typeof t._meta?.["alto/files"] === "string")),
-  files: (readJson<{ files?: { name: string }[] }>(cacheFile(`${endpoint}#files`), {}).files ?? []).map((f) => f.name),
+  files: readJson<{ files?: { name: string; url: string }[] }>(cacheFile(`${endpoint}#files`), {}).files ?? [],
 });
+/** Lets go of the files kept for a root, after its list changed. */
+export const forgetFiles = (endpoint: string): void => rmSync(cacheFile(`${endpoint}#files`), { force: true });
 /** Whether `named` is the root: one of its names, and no file's. A file of that name comes first, so `files` is every one known. */
 export function namesRoot(named: string, names: readonly string[], files: readonly string[]): boolean {
   const same = (n: string) => n.toUpperCase() === named.toUpperCase();
@@ -561,16 +566,18 @@ async function spanTools(span: Span, o: SpanOptions, fresh = false): Promise<{ t
   let partTools: Tool[] = [];
   let instructions = rootListed?.instructions;
   let refusal: unknown;
-  for (const part of parts) {
+  const clear = parts.filter((p) => !p.clash);
+  if (!clear.length && parts.length) throw new Usage(parts[0]!.clash!);
+  for (const part of clear) {
     try {
       // One of several answers for them all: only the last is waited for.
-      const listed = await toolsOf(part, part === parts.at(-1) ? o : { ...o, wait: { ...o.wait, ms: 0 } });
+      const listed = await toolsOf(part, part === clear.at(-1) ? o : { ...o, wait: { ...o.wait, ms: 0 } });
       partTools = listed.tools;
       instructions ??= listed.instructions;
       break;
     } catch (error) {
       if (error instanceof SignedOut || refusalIn(error)) refusal = error;
-      if (part === parts.at(-1)) throw refusal ?? error;
+      if (part === clear.at(-1)) throw refusal ?? error;
     }
   }
   // A tool both have (attachment.get) routes as the files' says (alto/across), the root's description and schema kept.
@@ -595,6 +602,7 @@ async function goesAcross(parts: Span["parts"], name: string, how: unknown, word
   if (how !== "merge" && how !== "lines" && how !== "first") return undefined;
   const lists = await Promise.all(
     parts.map(async (part): Promise<{ part: Span["parts"][number]; tools?: Tool[]; error?: unknown }> => {
+      if (part.clash) return { part, error: new Usage(part.clash) };
       try {
         return { part, tools: (await toolsOf(part, { ...o, wait: { ...o.wait, ms: 0 } })).tools };
       } catch (error) {
@@ -671,6 +679,7 @@ export async function fileThatHas(span: Span, tool: string, args: Record<string,
   const asked = await Promise.all(
     places.map(async (part): Promise<{ name: string; has?: true; structuredContent?: unknown; failed?: string }> => {
       const { name } = part;
+      if (part.clash) return { name, failed: part.clash };
       try {
         const result = await callOn(part, { name: tool, annotations: { readOnlyHint: true } }, args, undefined, o);
         if (!result.isError) return { name, has: true, structuredContent: result.structuredContent };
@@ -797,6 +806,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
             const typed = (flag: string) => argv.some((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
             const save = { ...(typed("out") && { out: given.out }), ...(typed("force") && { force: given.force }) };
             const to = await route(t, args);
+            if ("one" in to && "clash" in to.one && to.one.clash) throw new ToolError(String(to.one.clash), "invalid_args");
             const across = "how" in to ? to.how : undefined;
             const places = "one" in to ? [to.one] : across === "first" && span.root && rootTools.has(t.name) ? [{ ...span.root, name: rootNames[0] ?? command }, ...to.go] : to.go;
             const uploads = [];

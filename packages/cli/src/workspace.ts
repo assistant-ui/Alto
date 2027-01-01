@@ -10,7 +10,7 @@
  */
 import { cmd } from "./edition.ts";
 import { bearer } from "./auth.ts";
-import { sameBoardUrl } from "./boards.ts";
+import { sameBoardUrl, sameHost } from "./boards.ts";
 import { BoardClient, agentSays } from "./client.ts";
 import type { BoardEntry } from "./config.ts";
 import type { SessionCommandResult, SessionView } from "./session.ts";
@@ -56,6 +56,12 @@ export function actorOfUrl(url: string): string | undefined {
   if (/^[a-z0-9][a-z0-9.:-]*-[A-Z][A-Za-z0-9_]*-[A-Za-z0-9_-]+$/.test(raw)) return raw;
   return /^[A-Z][A-Za-z0-9_]*-[A-Za-z0-9_-]+$/.test(raw) ? `${parsed.host.toLowerCase()}-${raw}` : undefined;
 }
+
+/** The app a CLI URL names, as the URL writes it. */
+const appOf = (url: string) => /\/app\/([^/]+)\/actor\//.exec(url)?.[1];
+
+/** Whether two CLI URLs are one inbox: a personal host writes its id with the host's name before it, or without. */
+export const sameInbox = (a: string, b: string) => sameBoardUrl(a, b) || (sameHost(a, b) && appOf(a) === appOf(b) && actorOfUrl(a) !== undefined && actorOfUrl(a) === actorOfUrl(b));
 
 /** A workspace's class in the inbox app (its manifest's alto.actors); the first builds named it Inbox. */
 const WORKSPACE_CLASSES = ["Workspace", "Inbox"];

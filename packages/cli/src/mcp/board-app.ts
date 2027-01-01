@@ -21,12 +21,12 @@ import { cmd } from "../edition.ts";
 import { SESSION_ID } from "../session.ts";
 import { viewArgs } from "../view.ts";
 import { textFromStdin } from "../stdin-text.ts";
-import { NO_WORKSPACE } from "../places.ts";
+import { NO_WORKSPACE, clashOf, twoInboxes } from "../places.ts";
 import { INBOX, isTriage, NEXT } from "../text.ts";
 import { shellFlag } from "../shell.ts";
 import { notePosted } from "../trust.ts";
 import { CLI_VERSION } from "../update.ts";
-import { WorkspaceClient } from "../workspace.ts";
+import { WorkspaceClient, sameInbox } from "../workspace.ts";
 import { isLoopback } from "../auth.ts";
 import type { BoardEntry } from "../config.ts";
 import type { Out } from "../host.ts";
@@ -42,12 +42,16 @@ function boardSpan(direct = false): Span {
 }
 
 /** An inbox attached here, at its own address. */
-const partOf = (prefix: string, e: BoardEntry): Span["parts"][number] => ({ name: prefix, url: e.url, command: COMMAND, endpoint: endpointOf(e.url), ...(e.dev !== undefined && { dev: e.dev }) });
+function partOf(prefix: string, e: BoardEntry): Span["parts"][number] {
+  const clash = clashOf(prefix, e.url);
+  return { name: prefix, url: e.url, command: COMMAND, endpoint: endpointOf(e.url), ...(e.dev !== undefined && { dev: e.dev }), ...(clash && { clash }) };
+}
 
-/** An attached inbox's prefix is that inbox, whatever other one the workspace links under it. */
+/** An inbox the workspace links: at the address it is attached here by. Another one attached under its prefix: neither is chosen. */
 const attachedFirst = (part: Span["parts"][number]): Span["parts"][number] => {
   const here = boards()[part.name.toUpperCase()];
-  return here && !sameBoardUrl(here.url, part.url) ? partOf(part.name, here) : part;
+  if (!here || sameBoardUrl(here.url, part.url)) return part;
+  return sameInbox(here.url, part.url) ? partOf(part.name, here) : { ...part, clash: twoInboxes(part.name, here.url, part.url) };
 };
 
 /** A file as the module's client takes it: an inbox's on this machine signs in as the workspace's member does. */
@@ -189,6 +193,7 @@ async function reachable(span: Span, io: Out) {
 export async function askTool<T>(io: Out, board: Attached | undefined, tool: string, args: Record<string, unknown>, waitMs = WRITE_RETRY_MS): Promise<T> {
   const file = board ? partOf(board.prefix, board.entry) : boardSpan().root;
   if (!file) throw new Usage(NO_WORKSPACE);
+  if ("clash" in file && file.clash) throw new Usage(String(file.clash));
   return ask<T>(file, tool, args, optionsFor(io, waitMs));
 }
 
