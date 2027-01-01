@@ -176,7 +176,7 @@ const quoteOf = (text: string): string => clip(text, QUOTE_TEXT);
  * The check of a person's words (AUI-465, the CLI's trust.ts, which this file doesn't load: the inbox reads it too):
  * signed by one of the devices paired on this machine (its name), or the mark that says why not (`unverified`, and the
  * reason's code as trust.ts names it: `why`, what the advice is keyed on). None: not checked
- * (nothing was ever paired here, or the words aren't a person's in person).
+ * (the person's own inbox on a machine with no paired device, own.ts, or words that aren't a person's in person).
  */
 export type Check = { signed: string; unverified?: undefined; why?: undefined } | { unverified: string; why?: string; signed?: undefined };
 
@@ -214,7 +214,7 @@ export type MessageContext = {
   answer?: { said: string; approved?: boolean };
   /** When the same words were delivered before. */
   repeat?: string;
-  /** This machine checks the owner's words (something was paired here): an outcome it didn't verify is the inbox's word. */
+  /** This inbox's word on its owner's words is checked (own.ts checksFor): an outcome that wasn't verified is the inbox's word. */
   checking?: boolean;
 };
 
