@@ -1,5 +1,7 @@
 /** On an agent's call to a file, from this host alone (toApp drops a caller's own): the agent's name. */
 export const AGENT_HEADER = "x-alto-agent";
+/** How long a call to a file may run, in ms, from this host alone as the agent's name is: an agent's tool call has longer than others. */
+export const CALL_TIME_HEADER = "x-alto-call-time";
 /**
  * On the owner program's own call to a file, from callFile alone (it drops any other): a secret of this process, so that
  * no request from outside can carry it. As an x-alto-* header it never reaches the app.

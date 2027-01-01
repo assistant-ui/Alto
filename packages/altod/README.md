@@ -276,11 +276,11 @@ file of the app on this host, also ones made later. Another app needs an approva
 
 The sign-in lasts until it goes unused for 30 days, or you end it: in Alto's Manage accounts, or with `altod devices`
 and `altod revoke <device>`. Its next request is then refused, as is one whose body is still arriving, and a stream it
-has open ends at its next chunk.
+has open ends at its next chunk. A tool call that runs by then runs on, and the agent gets no answer.
 
-A tool that waits for a change (`wait_for_events`, up to 25 seconds) fits in the default `--call-ms` (30 seconds). Past
-that, altod stops the file's box: the call fails, and pages open on the file reconnect. Keep it above 25000 if your
-agents use such a tool.
+A tool call may run for ten minutes, as in Alto Cloud. After ten seconds altod tells the agent that it still runs, so that it
+keeps waiting. Past ten minutes altod stops the file's box: the call fails, and pages open on the file reconnect. An update
+of the file waits up to `--call-ms` for the call and then cuts it off; its deletion does so at once. Anything else an agent asks has `--call-ms` too.
 
 ### Recovering an upgrade
 
@@ -715,7 +715,7 @@ Run `altod help` (or `--help`, `-h`) to list the commands and their options.
   code `2`. Keep the default behind a proxy on the same machine.
 - For `--port` (8787), enter a number from 1 to 65535 using only decimal digits.
 - `--box-memory-mb` (384) limits each box's resident memory, and `--call-ms` (30000) how long a box can take to load
-  the app or answer a call. Pinboard's sandbox sets what they may be. `start` runs an empty box with them first, and
+  the app or answer a call (an agent's tool call has ten minutes). Pinboard's sandbox sets what they may be. `start` runs an empty box with them first, and
   won't serve if the sandbox refuses them or the box can't load and answer within them, saying why.
 - `--max-boxes` (32) limits how many files run at once.
 - `--storage-mb` (256) limits each file's SQLite database in MB (1,048,576 bytes each). A file over a limit

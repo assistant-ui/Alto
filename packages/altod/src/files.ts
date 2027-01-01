@@ -41,7 +41,7 @@ import {
   setDeleteJournal,
   settleBuild,
 } from "./file-database.ts";
-import { AGENT_HEADER, HOST_CALL_HEADER, REFUSAL_HEADER, SCREEN_BUILD_HEADER } from "./http.ts";
+import { AGENT_HEADER, CALL_TIME_HEADER, HOST_CALL_HEADER, REFUSAL_HEADER, SCREEN_BUILD_HEADER } from "./http.ts";
 import type { FileLog } from "./log.ts";
 import { noRoomToOpen } from "./sqlite.ts";
 import type { UnstableOwner } from "./public.ts";
@@ -63,7 +63,7 @@ import { isPlatformHeader, roleCapOf } from "../../protocol/src/cloud-headers.ts
 import { BUILD_CHANGED } from "../../protocol/src/screen-calls.ts";
 
 export interface BoxLimits {
-  /** Wall time for one call into the box, and for starting it. */
+  /** Wall time for one call into the box, but for an agent's tool call (server.ts toolCall), and for starting it. */
   callMs: number;
   /** The box's resident memory before it's stopped. */
   memoryMb: number;
@@ -185,6 +185,8 @@ interface DatabaseIdentities {
 
 // Keep local paths with this wake for logging, out of the response and separate from concurrent calls.
 export const wakeDetail = new AsyncLocalStorage<WakeDetail>();
+/** How long the app's answer to this call may take, where that isn't limits.callMs (CALL_TIME_HEADER). */
+const callTime = new AsyncLocalStorage<number | undefined>();
 
 /** Logs a failure now or, in a wake, leaves it to wakes.ts, which logs each `reason` once. */
 function logFailure(wake: WakeDetail | undefined, reason: string, log: () => void) {
@@ -503,6 +505,8 @@ function openFile(o: FilesOptions) {
     let current: Live | undefined;
     let stopped = false;
     let calls = 0;
+    /** When the last call came in. */
+    let admitted = 0;
     let wake: (() => void) | undefined;
     // One start or switch at a time: two requests that both find a new build mustn't both start a box for it.
     let turn: Promise<unknown> = Promise.resolve();
@@ -593,7 +597,7 @@ function openFile(o: FilesOptions) {
         const origins = [...originsOf(row.did)];
         // A box that ended on its own (a crash, a limit) says so with a SandboxError other than its handler's.
         const send = (r: Request, attachWake?: WakeDetail) =>
-          box.fetch(r).catch((e: unknown) => {
+          box.fetch(r, { callMs: r.headers.has("x-alto-call") ? undefined : callTime.getStore() }).catch((e: unknown) => {
             if (!(e instanceof SandboxError)) throw e;
             if (e.code === "handler-error") logBoxError(e, attachWake);
             else if (attachWake) onStop(e, attachWake);
@@ -702,7 +706,8 @@ function openFile(o: FilesOptions) {
     let failed: { build: string; at: number; why: StartFailed } | undefined;
 
     // Admit calls in turn but run them together. A build switch holds the turn until the old calls answer
-    // (for fetch, at the headers), so no more can enter the old box while it drains.
+    // (for fetch, at the headers), so no more can enter the old box while it drains. One that has longer than callMs is cut
+    // off then: everyone else on the file would wait for it.
     // `only`: a screen's build. No other takes its call, and it starts none.
     const withWorker = async <T>(run: (worker: BoxedLiveWorker) => Promise<T>, only?: string | null): Promise<T> => {
       // A shell may have signed out while we were waiting to switch builds.
@@ -721,8 +726,14 @@ function openFile(o: FilesOptions) {
             }
             break;
           }
-          if (canKeep && calls > 0) {
-            await new Promise<void>((resolve) => (wake = resolve));
+          const left = admitted + o.limits.callMs - performance.now();
+          if (canKeep && calls > 0 && left > 0) {
+            let timer: NodeJS.Timeout | undefined;
+            await new Promise<void>((resolve) => {
+              wake = resolve;
+              timer = setTimeout(resolve, left);
+            });
+            clearTimeout(timer);
             wake = undefined;
           } else {
             await stopForRestart();
@@ -759,6 +770,7 @@ function openFile(o: FilesOptions) {
           }
         }
         calls++;
+        admitted = performance.now();
         return current.worker;
       }).catch((e: unknown) => {
         throw e instanceof StartFailed ? e.why : noBox(e);
@@ -813,6 +825,7 @@ function openFile(o: FilesOptions) {
       const path = url.pathname.slice("/app".length) || "/";
       const headers = new Headers(c.req.raw.headers);
       const caller = callerOf(c.req.raw);
+      const callMs = Number(headers.get(CALL_TIME_HEADER)) || undefined;
       for (const k of Array.from(headers.keys())) if (isPlatformHeader(k)) headers.delete(k);
       headers.set("x-alto-user", caller.user);
       headers.set("x-alto-roles", caller.roles.join(","));
@@ -824,7 +837,7 @@ function openFile(o: FilesOptions) {
       const body = c.req.raw.body === null ? null : await c.req.arrayBuffer();
       const request = new Request(`${o.origin}${path}${url.search}`, { method, headers, body, redirect: "manual" });
       try {
-        const res = await withWorker((worker) => worker.fetch(request));
+        const res = await withWorker((worker) => callTime.run(callMs, () => worker.fetch(request)));
         const response = appAnswer(res, method);
         if (response.body instanceof ReadableStream) {
           const live = current;

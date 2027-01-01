@@ -11,7 +11,7 @@ export interface AltodOptions {
   alwaysOn?: boolean;
   /** Says it's on the owner's own network (alto_local_network): its apps' frames get the local network. */
   localNetwork?: boolean;
-  /** callMs: wall time for one call into a file's box, and for starting it. memoryMb: the box's memory before it's stopped. */
+  /** callMs: wall time for one call into a file's box, but for an agent's tool call, and for starting it. memoryMb: the box's memory before it's stopped. */
   limits?: { callMs?: number; memoryMb?: number };
   /** The most each file's own SQLite may hold: the cloud's 256 MB unless given. */
   storageBytes?: number;

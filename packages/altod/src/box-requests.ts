@@ -1,4 +1,4 @@
-import { AGENT_HEADER, CAPACITY_REFUSAL, REFUSAL_HEADER, fail, json, readBytes, withCors } from "./http.ts";
+import { AGENT_HEADER, CALL_TIME_HEADER, CAPACITY_REFUSAL, REFUSAL_HEADER, fail, json, readBytes, withCors } from "./http.ts";
 import { ROLE_CAP_HEADER, isProxyHeader } from "../../protocol/src/cloud-headers.ts";
 import type { ScreenFrame } from "../../protocol/src/screen-calls.ts";
 
@@ -21,6 +21,8 @@ export interface Caller {
   agent?: string | undefined;
   /** From the program altod runs in (server.ts asOwner), so it may name no build: the file's own runs it. */
   inProcess?: true;
+  /** How long it may run, where that is longer than any other call. */
+  callMs?: number;
   /** That program's own call: the app sees the role `host` beside `owner`. */
   host?: boolean;
 }
@@ -44,9 +46,10 @@ export function boxRequests(maxBoxes: number, callFile: (id: string, request: Re
     // added about them. Pinboard's own headers (pinboard-epoch tears an instance down) are for this process to set, never
     // a caller, and so is the agent.
     const headers = new Headers(request.headers);
-    for (const k of ["authorization", "dpop", "cookie", "host", AGENT_HEADER]) headers.delete(k);
+    for (const k of ["authorization", "dpop", "cookie", "host", AGENT_HEADER, CALL_TIME_HEADER]) headers.delete(k);
     for (const k of Array.from(headers.keys())) if (k.startsWith("pinboard-") || k.startsWith("pinned-") || isProxyHeader(k)) headers.delete(k);
     if (by.agent) headers.set(AGENT_HEADER, by.agent);
+    if (by.callMs) headers.set(CALL_TIME_HEADER, String(by.callMs));
     // The file's own handler reads the cap from the call (files.ts callerOf): a token's is put there, whatever the caller sent.
     if (by.cap) headers.set(ROLE_CAP_HEADER, by.cap);
     // The file's own path, as the shell sent it (already free of dot segments): never decoded and encoded again, which
@@ -77,13 +80,40 @@ export function boxRequests(maxBoxes: number, callFile: (id: string, request: Re
   return { toApp, fromBoxes };
 }
 
+/** An answer's text, of at most `max` bytes and until `signal` aborts: past either it throws, and the box sends no more. */
+export async function textWithin(res: Response, max: number, signal: AbortSignal): Promise<string> {
+  const reader = res.body?.getReader();
+  if (!reader) return "";
+  const stop = () => void reader.cancel(signal.reason).catch(() => {});
+  signal.addEventListener("abort", stop, { once: true });
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) return text + decoder.decode();
+      size += value.byteLength;
+      if (size > max) throw new Error(`the answer was over ${max / 1024 / 1024} MB`);
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch (e) {
+    void reader.cancel(e).catch(() => {});
+    throw e;
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
 /**
  * The app's answer to a `method` call, while the sign-in or app token the call came with lasts (`altod revoke` or
  * `passwd`, from any process, or the token's expiry). Ended by now, a read gets the refusal. Any other call may have
  * taken effect, so it gets a 503 that says so, as the cloud's cutAnswer: callers send a refused one (401) again.
- * Later, the body ends in an error at the first chunk after it.
+ * Later, the body ends in an error at the first chunk after it. `gone`: nobody reads the rest.
  */
-export async function whileValid(res: Response, ended: Ended, method: string): Promise<Response> {
+export async function whileValid(res: Response, ended: Ended, method: string, gone?: () => void): Promise<Response> {
   const refused = ended();
   if (refused) {
     await res.body?.cancel();
@@ -99,9 +129,13 @@ export async function whileValid(res: Response, ended: Ended, method: string): P
         if (done) return c.close();
         if (!ended()) return c.enqueue(value);
         c.error(SIGN_IN_ENDED);
+        gone?.();
         await reader.cancel(SIGN_IN_ENDED);
       },
-      cancel: (reason) => reader.cancel(reason),
+      cancel(reason) {
+        gone?.();
+        return reader.cancel(reason);
+      },
     },
     { highWaterMark: 0 },
   );

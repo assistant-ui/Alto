@@ -9,7 +9,7 @@ import { SandboxError } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
 import { createAlone } from "./alone.ts";
 import { createAgents, signInEnded } from "./agents.ts";
-import { boxRequests, INTERNAL, SIGN_IN_ENDED, whileValid, type Caller } from "./box-requests.ts";
+import { boxRequests, INTERNAL, SIGN_IN_ENDED, textWithin, whileValid, type Caller } from "./box-requests.ts";
 import { buildName, bundleForDownload, keepBundle, keptBuild, runnableBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { withPlainCookies } from "./cookies.ts";
@@ -29,6 +29,7 @@ import {
 import { FileError, boxDir, hostDir, removeFolder } from "./file-database.ts";
 import { AGENT_HEADER, CAPACITY_REFUSAL, HOST_CALL_HEADER, REFUSAL_HEADER, SCREEN_BUILD_HEADER, atOrigin, cors, fail, json, preflight, readBytes } from "./http.ts";
 import {
+  AGENT_CALL_MS,
   AGENT_NAME,
   APP_HEADER,
   BLOB_LIMITS,
@@ -36,11 +37,13 @@ import {
   DISCOVERY_PATH,
   DeployError,
   HOST_API,
+  MAX_ANSWER,
   MAX_BUNDLE_BYTES,
   TokenError,
   appPreflight,
   cliUrlApp,
   directAppOrigin,
+  heldAnswer,
   hostOrigin,
   movedSince,
   parseDid,
@@ -48,6 +51,7 @@ import {
   parseLiveWorkerId,
   rangeAnswer,
   readErrorReports,
+  rpcAnswerOf,
   shellOnlyCall,
   withAppCors,
   type DbatClaims,
@@ -80,7 +84,7 @@ interface StartOptions extends AltodOptions {
 }
 
 export const DEFAULT_MAX_BOXES = 32;
-/** callMs: over the 25 seconds an agent's wait_for_events may take, as a call past it stops the file's box for everyone on it. */
+/** callMs: a call past it stops the file's box for everyone on it. An agent's tool call has longer (toolCall). */
 export const DEFAULT_LIMITS: BoxLimits = { callMs: 30_000, memoryMb: 384 };
 /** The cloud's cap on an RPC's body. */
 const RPC_BYTES = 1024 * 1024;
@@ -91,6 +95,15 @@ const REPORTS_BYTES = 256 * 1024;
 const WAKES_AT_ONCE = 4;
 const USER_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
+/** The id of an MCP message that calls a tool, or undefined for any other. */
+function toolCallOf(message: string): { id: string | number } | undefined {
+  try {
+    const { method, id } = (JSON.parse(message) ?? {}) as { method?: unknown; id?: unknown };
+    return method === "tools/call" && (typeof id === "string" || typeof id === "number") ? { id } : undefined;
+  } catch {
+    return undefined;
+  }
+}
 /** Where kept builds are, each at <hash>.wbn. */
 const BUNDLES = "/apps/";
 /** The door for an app's own calls, with its app token (the spec: `/api/cloud/app/v1/…` on every host). */
@@ -625,12 +638,44 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     if (isUpgrade(request)) return noSockets();
     const gone = await runsOwnBuild(file);
     if (gone) return gone;
-    const res = await toApp(request, file.id, rest, RPC_BYTES, by);
+    const res = await toolCall(request, by, (asked, caller) => toApp(asked, file.id, rest, RPC_BYTES, caller));
     // The app's answer on this host's own origin sets no cookie there, and nothing keeps it (the cloud's sealAnswer).
     res.headers.delete("set-cookie");
     res.headers.set("cache-control", "no-store");
     res.headers.set("x-content-type-options", "nosniff");
     return res;
+  }
+
+  /**
+   * `send`s an MCP message to the app. A tool call may run as long as in the cloud, and its answer goes on as the cloud's
+   * (heldAnswer) once the client has waited ten seconds for it to begin. One that begins sooner passes as it comes.
+   */
+  async function toolCall(request: Request, by: Caller, send: (request: Request, by: Caller) => Promise<Response>): Promise<Response> {
+    if (request.method !== "POST") return send(request, by);
+    const bytes = await readBytes(request, RPC_BYTES);
+    if (!bytes) return fail(413, "too-big", "Request bodies are capped at 1 MB.");
+    const { url, method, headers } = request;
+    const again = new Request(url, { method, headers, body: bytes });
+    const message = new TextDecoder().decode(bytes);
+    const call = toolCallOf(message);
+    if (!call) return send(again, by);
+    const callMs = Math.max(AGENT_CALL_MS, limits.callMs);
+    // The end of the call's time, or of the client's wait.
+    const over = new AbortController();
+    const timer = setTimeout(() => over.abort(new Error("the call's time was over")), callMs);
+    let held = false;
+    let begun: Response | undefined;
+    const whole = send(again, { ...by, callMs }).then(async (res) => {
+      if (held) return Response.json(rpcAnswerOf(await textWithin(res, MAX_ANSWER, over.signal), res.headers.get("content-type"), call.id) ?? null);
+      begun = res;
+      return new Response();
+    });
+    void whole.catch(() => {}).finally(() => clearTimeout(timer));
+    const waited = await heldAnswer(message, headers.get("accept"), whole, (e) => log(`an agent's tool call had no answer: ${printable(e instanceof Error ? e.message : String(e))}`));
+    held = true;
+    if (begun) return begun;
+    waited.headers.set("x-accel-buffering", "no");
+    return whileValid(waited, by.ended, "POST", () => over.abort(new Error("its client went away")));
   }
 
   /** A shell's call, as its sign-in says (signIn.verify). */
