@@ -116,14 +116,13 @@ export function Editor({ component: opened, icon, components, commands, once, co
   };
   /**
    * What the person last had here of their own alone, since something else wrote in it: an assistant, or somebody else's save taken in. Back at
-   * that, by Undo or by hand, it is theirs again. "" for never: it holds what no press covers, however they type on, or it is from a page before this one, which doesn't say who wrote it.
+   * that, by Undo or by hand, it is theirs as it is saved, and not with anything more. "" for never: it holds what no press covers, however they type on, or it is from a page before this one, which doesn't say who wrote it.
    */
   const own = useRef<string | undefined>(runs && !left ? undefined : "");
   const others = (made: Draft, never?: boolean) => {
     own.current = never ? "" : (own.current ?? JSON.stringify(plain(latest.current)));
     setDraft(made);
   };
-  if (own.current && own.current === JSON.stringify(plain(draft))) own.current = undefined;
   // What the assistant writes is drawn at once: its next write is made from it.
   useLayoutEffect(() => onDraw({ name: component?.name, draft: base.version || dirty ? draft : { ...draft, files: [] }, write: (made) => flushSync(() => (setProblem(undefined), others(plain(made)))) }));
   useLayoutEffect(() => () => onDraw(undefined), []);
@@ -175,7 +174,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
         version = now.version;
         if (both.clash) return say({ text: "Somebody else changed the same lines", detail: "Yours are kept here. Look it over, then save again.", problem: true });
       }
-      const typed = own.current === undefined;
+      const typed = own.current === undefined || own.current === JSON.stringify(plain(shown));
       const checked = draftOf(shown);
       const saved = component
         ? { ...component, ...checked, ...(await commands.save(component.id, version, checked)) }
