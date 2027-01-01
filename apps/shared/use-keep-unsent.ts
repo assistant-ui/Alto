@@ -28,7 +28,7 @@ export const joinTyping: Join = ([first], [then]) => {
  *
  * `lost`: the words of such a command that aren't in the file, each by the thing they are for: refused, or with `answer`,
  * the file's, not done for that thing. Undefined for one that changes nothing. A later one of the same thing takes the place of the one before.
- * `keeps` is for useStatewire, and the page shows `toasts`, each until it is closed.
+ * `keeps` is for useStatewire, and the page shows `toasts` (the kit's Toasts).
  */
 export function useKeepUnsent<C extends Statewire.Commands>(worker: LiveWorker, lost: (command: Statewire.CommandUpdate<C>, answer: Awaited<ReturnType<C[keyof C]>> | undefined) => Record<string, string | undefined> | undefined, join?: Join) {
   const [notes] = useState(() => new Map<string, number>());
