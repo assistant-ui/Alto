@@ -82,6 +82,7 @@ import {
   parseRange,
   rangeText,
   Refused,
+  inRange,
   pickedAfter,
   rangeAfter,
   rowAfter,
@@ -133,6 +134,9 @@ const FORMAT_NAMES: [Format | "auto", string, string][] = [
 type Pos = { r: number; c: number };
 /** A key as the grid's key handling reads it: a real one, or one held while rows were on their way. */
 type Key = { key: string; code: string; keyCode: number; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean; preventDefault: () => void };
+/** What the sort menu said as it was pressed: a sort that waits is still that one. */
+type Sorting = { descending: boolean; header: boolean; leave: boolean };
+
 /**
  * One thing done in the grid while this page's own rows were on their way, to be done once they are here. A cell is
  * named as the page showed it then (`n`: the count of row moves it had), and found again from there.
@@ -146,7 +150,7 @@ type Waiting =
   | { do: "header"; at: { r?: number; c?: number }; shift: boolean; n: number }
   | { do: "goto"; g: Range; n: number }
   | { do: "rows"; where: "above" | "below" | "delete" }
-  | { do: "sort"; descending: boolean }
+  | { do: "sort"; as: Sorting }
   | { do: "format"; change: Change }
   | { do: "replay"; back: boolean };
 /**
@@ -758,8 +762,9 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     perform(changes);
   }
 
-  function sort(descending: boolean) {
-    if (hold({ do: "sort", descending }, true) || !commit()) return;
+  function sort(as: Sorting) {
+    if (hold({ do: "sort", as }, true) || !commit()) return;
+    const { descending, header, leave } = as;
     const g = sortArea(cells, sel, active.c, header, leave)?.g;
     if (!g || !canEdit || !Object.keys(sorting(cells, g, active.c, descending)).length) return;
     track(sendSort(g, active.c, descending));
@@ -819,7 +824,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       const [r1, r2] = pickedAfter(w.g.r1, w.g.r2, movesSince(moves, w.n) ?? []);
       if (commit()) selectRange({ ...w.g, r1, r2 });
     } else if (w.do === "rows") rowsAt(w.where);
-    else if (w.do === "sort") sort(w.descending);
+    else if (w.do === "sort") sort(w.as);
     else if (w.do === "format") format(w.change);
     else replay(w.back);
   }
@@ -1196,6 +1201,13 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     setEditing({ ...e, text: e.text.slice(0, spot.at) + ref + e.text.slice(spot.at + spot.length), pointing: { at: spot.at, length: ref.length, anchor, g } });
   }
 
+  /** What a press puts in: `point`, unless the formula's own cell is among them, which it can't read. A drag over that cell takes it in. */
+  function pressPoint(e: Editing, spot: { at: number; length: number }, anchor: Pos, to: Pos): boolean {
+    if (inRange(span(anchor, to), active.r, active.c)) return false;
+    point(e, spot, anchor, to);
+    return true;
+  }
+
   function onPointerDown(e: ReactPointerEvent) {
     // A touch or a pen picks a cell or a heading when it lifts without scrolling (onClick); a drag scrolls.
     if (e.pointerType !== "mouse" || e.button !== 0) return;
@@ -1215,10 +1227,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const edit = editingRef.current;
     const spot = edit && referenceSpot(edit);
     if (edit && spot) {
-      // The formula's own cell, seen beside the bar it is typed in, is none it can read.
-      if (p.r === active.r && p.c === active.c) return;
-      point(edit, spot, shift && edit.pointing ? edit.pointing.anchor : p, p);
-      pointingDrag.current = true;
+      if (pressPoint(edit, spot, shift && edit.pointing ? edit.pointing.anchor : p, p)) pointingDrag.current = true;
       return;
     }
     if (!commit()) return;
@@ -1241,9 +1250,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   function tapCell(p: Pos) {
     const edit = editingRef.current;
     const spot = edit && referenceSpot(edit);
-    const same = p.r === active.r && p.c === active.c;
-    if (edit && spot) return same ? undefined : point(edit, spot, p, p);
-    if (same && !edit && canEdit) return startEdit();
+    if (edit && spot) return void pressPoint(edit, spot, p, p);
+    if (p.r === active.r && p.c === active.c && !edit && canEdit) return startEdit();
     if (!commit()) return;
     select(p, false, false);
     focusGrid();
@@ -1258,15 +1266,15 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   /**
    * A column's letter (`c`), a row's number (`r`) or the corner (neither): all of it is selected; with Shift, from the
-   * active cell's. In a formula being typed a column or a row is a reference, and the corner nothing: it has the formula in it.
+   * active cell's. In a formula being typed it is a reference.
    */
   function headerCell(at: { r?: number; c?: number }, shift: boolean) {
     const edit = editingRef.current;
     const spot = edit && referenceSpot(edit);
     if (edit && spot) {
       const from = shift ? edit.pointing?.anchor : undefined;
-      if (at.c !== undefined) point(edit, spot, { r: 0, c: from?.c ?? at.c }, { r: MAX_ROWS - 1, c: at.c });
-      else if (at.r !== undefined) point(edit, spot, { r: from?.r ?? at.r, c: 0 }, { r: at.r, c: MAX_COLS - 1 });
+      const anchor = at.c !== undefined ? { r: 0, c: from?.c ?? at.c } : at.r !== undefined ? { r: from?.r ?? at.r, c: 0 } : { r: 0, c: 0 };
+      pressPoint(edit, spot, anchor, { r: at.r ?? MAX_ROWS - 1, c: at.c ?? MAX_COLS - 1 });
       return;
     }
     if (!commit()) return;
@@ -1422,7 +1430,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                   </button>
                 }
               >
-                <SortItems cells={cells} sel={sel} col={active.c} header={header} leave={leave} setLeave={setLeave} onSort={sort} />
+                <SortItems cells={cells} sel={sel} col={active.c} header={header} leave={leave} setLeave={setLeave} onSort={(descending) => sort({ descending, header, leave })} />
                 {!picksRows(sel) && (
                   <Item checked={header} keepOpen onSelect={() => setHeader(!header)}>
                     Row 1 is a header
