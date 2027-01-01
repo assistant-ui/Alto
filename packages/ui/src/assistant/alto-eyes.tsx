@@ -1,6 +1,6 @@
-// Alto's own assistant, in the corner of an app that has none of its own any more: its eyes, which open it beside the page,
-// where Alto says that it works in this file (useAltoReady). Elsewhere, as in Alto Mini, for a person who picked another assistant, or
-// while they can't have it work in files, the app shows its own as before (alto-ui/ask-alto).
+// Alto's own assistant, in the corner of an app: its eyes, which open it beside the page. Images has no other. Pages, Design,
+// Baseline and Registry show them where Alto says that it works in this file (useAltoReady), and elsewhere, as in Alto Mini, for a
+// person who picked another assistant, or while they can't have it work in files, their own as before (alto-ui/ask-alto).
 import { alto } from "@alto-os/sdk";
 import { Download01Icon } from "@hugeicons/core-free-icons";
 import { useSyncExternalStore } from "react";

@@ -27,6 +27,8 @@ An app can learn your name, picture and handle when you add it or interact with 
 
 Pages, Design, Registry and Baseline have [assistants of their own](../03-ai-and-agents/01-ask-alto.md#which-assistant-am-i-using). Their chats and unsent drafts stay in this browser for each file. They don’t appear in Chat or on your other devices. Copy out what you want to keep: Safari clears them each time you quit it, and any browser does after 30 days without a new message.
 
+Images used to have one too. Chats from then stay in this browser in the same way, for each picture. Open the picture and choose **Download earlier chats** at the top to keep them as a text file.
+
 Signing out clears the chats and drafts these apps kept here while you were signed in, even if you closed the apps earlier. It also clears what they kept under another host’s sign-in. Leave Alto open for a moment after you sign out so it can finish. If you close it right away, or an app can’t be reached, Alto clears the rest the next time it opens in this browser. Someone who signs in with a different account won’t see them. Conversations in Chat stay in your account.
 
 If your sign-in ends without you signing out, because it ran out or you ended the session from another device, nothing is cleared at that moment. The clean-up happens when an Alto page next opens in that browser. Copies of files go at once. What you wrote and didn’t send stays for a day, so it’s still there if you sign in again in that browser, and is removed after that. It goes sooner if someone else signs out in that browser or opens the same app there.

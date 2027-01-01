@@ -48,7 +48,9 @@ export type OfferedTool = AssistantTool & {
   /**
    * What the tool does with `input`, which nobody checked: its answer, as JSON of at most 240,000 characters. Its `picture` is the data: address of a PNG, JPEG, WebP or GIF.
    * The conversation doesn't keep it. On each call while answering the message, the model sees the newest pictures that fit. Older ones may be left out.
-   * `signal`: the person stopped it. `turn`: the same answer as in `loses`.
+   * `signal`: Alto waits for the answer no more. Its reason is a CloudError. "stopped": the person stopped it, so end what it does. "gone": they look at something else, closed
+   * the panel, or it took over a minute. What they let it begin may go on to its end then, as work that costs money should, and as nobody hears the answer, this page says itself what came of it.
+   * `turn`: the same answer as in `loses`.
    */
   execute(input: any, how: { signal: AbortSignal; turn: string }): unknown;
   /** Looked at right before a call runs: where it answers something, Alto shows the person that, and the call runs only once they allow it. They may take a while, so `execute` checks again that what it changes is as it was read. */
@@ -70,10 +72,13 @@ type OfferNow = { selected?: true; undone?: true };
 export const SAID_NO = "The person said no. Don't try again before their next message.";
 
 type Refusal = { code: string; message: string };
+/** Why Alto waits for a call's answer no more: the person stopped it, or it is done without. */
+export type CallEnd = "stopped" | "gone";
+const ENDED: Record<CallEnd, string> = { stopped: "The person stopped it.", gone: "Alto waits for the answer no more." };
 /** An app's page to Alto. `offer` null: nothing any more. `answer`: what call `id` came to. `losing`: call `id` waits for the person to allow what it takes away. `open`: the person pressed for the panel, "toggle" to close it again where it is open. `listen`: it waits for `ready`. */
 export type FromOffering = { offer: ({ tools: AssistantTool[]; starters: string[] } & OfferNow) | null } | { answer: string; output?: unknown; error?: string } | { losing: string; loss: Loss } | { open: true | "toggle" } | { listen: true };
-/** Alto to an app's page: a call of one of its tools (`turn`: the same for all calls of one answer), or that one is over. `allowed`: the person allows what call `allowed` takes away. `ready`: whether the person's assistant works with what this page offers. */
-export type ToOffering = { call: string; tool: string; input: unknown; turn?: string } | { stop: string } | { allowed: string } | { ready: boolean };
+/** Alto to an app's page: a call of one of its tools (`turn`: the same for all calls of one answer), or that one is over, and `why`. `allowed`: the person allows what call `allowed` takes away. `ready`: whether the person's assistant works with what this page offers. */
+export type ToOffering = { call: string; tool: string; input: unknown; turn?: string } | { stop: string; why: CallEnd } | { allowed: string } | { ready: boolean };
 /** What Alto tells the assistant's page is in front. `id` is Alto's own, one for as long as the app's page runs on its file: what is offered there may change under it. `app`, `file`: their names, of the same tab as the rest. `key`: which file it is, for this person alone: the same each time it is open, and neither its address nor a way to it. */
 export type OfferInFront = { id: string; key: string; app: string; file?: string; tools: AssistantTool[]; starters: string[] } & OfferNow;
 /** The assistant's page to Alto. */
@@ -207,7 +212,7 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
     hearing = true;
     line.hear((m) => {
       if ("call" in m) void run(m.call, m.tool, m.input, m.turn);
-      else if ("stop" in m) running.get(m.stop)?.abort();
+      else if ("stop" in m) running.get(m.stop)?.abort(refused({ code: m.why, message: ENDED[m.why] }));
       else if ("allowed" in m) allowed.get(m.allowed)?.();
       else if ("ready" in m) {
         if (m.ready === ready) return;
@@ -249,9 +254,9 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
       line.say({ open: toggle ? "toggle" : true });
     },
     /**
-     * Whether the person's assistant works in this file, as Alto says it: `fn` hears at once how it stands, which is no until Alto says yes, and then each change, also before
-     * this page offers anything. `opens`: open() opens a panel here. Until Alto answers it doesn't, as in a page that isn't shown in a tab; where it does and the
-     * assistant doesn't work here, the panel has whom they picked, or the way to sign in. Until Alto says so it doesn't, as in a page that isn't shown in a tab, for a person who picked another assistant, or in an app that isn't Alto's own. Returns the unsubscribe.
+     * How it stands with the person's assistant in this file, as Alto says it: `fn` hears it at once, and then each change, also before this page offers anything.
+     * `ready`: the assistant works here. Not for a person who picked another one, and only in Alto's own apps. `opens`: open() opens a panel here. Where the assistant doesn't work here, that
+     * has the one they picked, or the way to sign in. Both are no until Alto answers, which it never does for a page that isn't shown in a tab. Returns the unsubscribe.
      */
     onReady(fn: (ready: boolean, opens: boolean) => void): () => void {
       listen();

@@ -92,15 +92,7 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
         ...about,
         ...rest,
         execute: async (input, how) => {
-          // The person's Stop in the chat ends a picture being made too.
-          const stop = () => desk().does?.stop?.();
-          if (about.outside) how.signal.addEventListener("abort", stop);
-          let answer: unknown;
-          try {
-            answer = await execute(input, how);
-          } finally {
-            how.signal.removeEventListener("abort", stop);
-          }
+          const answer = await execute(input, how);
           if (about.writes !== "nothing") wrote();
           return answer;
         },
@@ -204,12 +196,16 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
               shape: { type: "string", enum: SHAPES.map((one) => one.name.toLowerCase()), description: "Of a new one" },
             },
           }, ["words", "to", "model"]),
-          act: async ({ picture: id, words, to, model, shape }: { picture?: string; words: string; to: string; model: string; shape?: string }) => {
+          act: async ({ picture: id, words, to, model, shape }: { picture?: string; words: string; to: string; model: string; shape?: string }, _seen, _turn, signal) => {
             const does = doing(id ?? undefined);
             const change = to !== "words only";
             if (model !== does.maker(change)) return fail(`Nothing was done: ${does.maker(change)} is the model for that here.`);
             const making = does.make(words, change, shape);
-            const late = new Promise<"late">((done) => setTimeout(done, MAKE_MS, "late"));
+            const late = new Promise<"late">((done) => {
+              setTimeout(done, MAKE_MS, "late");
+              // The person's Stop in the chat ends the picture too. Where they only look at something else it is made to its end: it may be paid for already.
+              signal!.addEventListener("abort", () => (signal!.reason.code === "gone" ? done("late") : desk().does?.stop?.()), { once: true });
+            });
             const made = await Promise.race([making, late]);
             // The page says then what comes of it.
             if (made === "late") making.catch((e: unknown) => desk().problem(e));

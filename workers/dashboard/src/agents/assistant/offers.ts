@@ -9,7 +9,7 @@
 //
 // What an app offers and what its tools answer is that app's words, or those of whoever wrote in the file: the shell
 // passes them on and acts on none of it.
-import type { AssistantTool, FromAssistant, FromOffering, ToAssistant, ToOffering } from "../../../../../packages/sdk/src/experimental-assistant";
+import type { AssistantTool, CallEnd, FromAssistant, FromOffering, ToAssistant, ToOffering } from "../../../../../packages/sdk/src/experimental-assistant";
 import type { InstalledApp } from "../../apps/records/model";
 import type { LiveFile } from "../../files/livefile/records";
 import { loadRoles, onRolesChanged } from "../../account/roles-account";
@@ -57,6 +57,9 @@ export class OfferError extends Error {
   }
 }
 const GONE = () => new OfferError("gone", "The person has something else in front now, so nothing more can be done there. What was under way may have happened: it isn't known.");
+
+/** What a call's signal aborts with as the person stops it: the app is told (CallEnd). Anything else is that nobody waits for it here any more. */
+const STOPPED = "stopped" satisfies CallEnd;
 
 /** What the app of a tab offers now. */
 export interface AppOffer {
@@ -149,8 +152,8 @@ export function frameOffers({ app, file, started, post, tell, open, over }: { ap
         signal.removeEventListener("abort", stop);
         then();
       };
-      const giveUp = (e: Error) => end(() => (post({ type: "alto:experimental-assistant", stop: call }), reject(e)));
-      const stop = () => giveUp(GONE());
+      const giveUp = (e: Error, why: CallEnd = "gone") => end(() => (post({ type: "alto:experimental-assistant", stop: call, why }), reject(e)));
+      const stop = () => giveUp(GONE(), signal.reason === STOPPED ? STOPPED : "gone");
       const wait = () => setTimeout(() => giveUp(new OfferError("failed", "The app took too long to answer. What it was asked to do may still have happened.")), CALL_MS);
       let late = wait();
       let asked = false;
@@ -262,7 +265,7 @@ const SAID_MAX = 50;
 
 /**
  * The assistant's page in the panel: what `front` has it offered, and its calls. Everything ends as another tab comes in
- * front, and as the panel closes. Only Alto's own Chat is offered anything: whatever it reads in a file goes to it, and
+ * front, and as the panel closes: no call begins then, and of one that runs the app is told that nobody waits for it. Only Alto's own Chat is offered anything: whatever it reads in a file goes to it, and
  * another's is somebody else's. And only what Alto's own apps offer: what an app says of its tools is read by the model
  * before the person said anything, so another maker's waits until that comes after their yes. Without `front`, in a tab of
  * its own, it only asks about what a conversation goes on to.
@@ -365,7 +368,7 @@ export function frameUses(front: Front | undefined, app: InstalledApp, post: (m:
         // At once, before the switch is read: the page waits for this to know that Alto answers it at all.
         look();
         void readSwitch();
-      } else if ("drop" in m) (calls.get(String(m.drop))?.stop ?? others.get(String(m.drop)))?.abort();
+      } else if ("drop" in m) (calls.get(String(m.drop))?.stop ?? others.get(String(m.drop)))?.abort(STOPPED);
       else if ("begin" in m && typeof m.begin === "string") {
         const id = m.begin;
         const now = begin(String(m.of), String(m.chat).slice(0, 100), m.worked === true, m.message, press, loose);

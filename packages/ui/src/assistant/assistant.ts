@@ -464,7 +464,7 @@ function saidIn(turns: readonly Turn[]): LanguageModelMessage[] {
 }
 
 /** A tool of an app's own, with what it says of a change before it makes it. `turn`: the answer that calls it. */
-export type OwnTool = Omit<LanguageModelTool, "execute"> & { execute(input: any, how?: { turn: string }): unknown; change?: (input: any) => Change | undefined };
+export type OwnTool = Omit<LanguageModelTool, "execute"> & { execute(input: any, how?: { turn: string; signal?: AbortSignal }): unknown; change?: (input: any) => Change | undefined };
 /**
  * Makes a tool of `act`, which says what it did and answers the model (`seen`: the person read this change before it, and approved it; `turn`: the answer it is for). Whatever that is, no more of it than WHOLE goes. `less`: how to ask for less.
  * A call its schema refuses is stopped before anything else.
@@ -473,7 +473,7 @@ export type OwnTool = Omit<LanguageModelTool, "execute"> & { execute(input: any,
  */
 export const tooling =
   (did: (part: Part) => void, less: string, may?: (change: Change) => Promise<May>) =>
-  ({ act, change, ...about }: Omit<LanguageModelTool, "execute"> & { act: (input: any, seen: boolean, turn: string) => Did | Promise<Did>; change?: (input: any) => Change | undefined }): OwnTool => ({
+  ({ act, change, ...about }: Omit<LanguageModelTool, "execute"> & { act: (input: any, seen: boolean, turn: string, signal?: AbortSignal) => Did | Promise<Did>; change?: (input: any) => Change | undefined }): OwnTool => ({
     ...about,
     ...(change && { change }),
     execute: async (input: unknown, how) => {
@@ -485,7 +485,7 @@ export const tooling =
         did({ did: `Not approved: ${asked.title[0]!.toLowerCase()}${asked.title.slice(1)}`, failed: true });
         throw new Error("The person didn't approve this change, so it wasn't made. Don't try it again, or another way: say so in a sentence, and ask what they want instead.");
       }
-      const { said, answer, changed = !!change } = await act(input, word === "seen", how?.turn ?? "");
+      const { said, answer, changed = !!change } = await act(input, word === "seen", how?.turn ?? "", how?.signal);
       const size = JSON.stringify(answer).length;
       if (size > WHOLE) throw new Error(`That is ${size.toLocaleString("en-US")} characters, and one answer has ${WHOLE.toLocaleString("en-US")} at most. ${less}`);
       did({ did: said, ...(changed && { changed: true }) });

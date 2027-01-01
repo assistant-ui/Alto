@@ -77,8 +77,8 @@ export function offering(): (tool: OwnTool) => Pick<OfferedTool, "inputSchema" |
         return loses ? { title, lines } : many ? { title: `${title}. That makes ${words} words taken away bit by bit`, lines } : undefined;
       },
     }),
-    async execute(input, { turn }) {
-      const answer = await execute(input, { turn });
+    async execute(input, { turn, signal }) {
+      const answer = await execute(input, { turn, signal });
       // One that ends after the next answer began counts for nothing in that.
       if (gone.turn === turn) gone = after.get(input) ?? gone;
       return answer;
