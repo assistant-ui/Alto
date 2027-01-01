@@ -6,7 +6,7 @@ import { errorText } from "alto-ui/error-text";
 import { showMarks } from "alto-ui/hidden-marks";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { ArrowLeft, ArrowUpRight, AtSign, Check, ChevronDown, CodeXml, Ellipsis, FileText, Globe, Loader2, MessageSquare, Send, Sparkles, UserRound, X } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Statewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { candidateLabel, HIRING_ASKS, interviewDraft, OPEN_STAGES, ownHosts, roleTitle, SOURCE_LABELS, type Candidate, type HiringAsk, type HiringFile, type HiringLink, type HiringMessage, type HiringSettings, type HiringSource, type Listed } from "../shared/hiring";
@@ -111,6 +111,8 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
   const [whole, setWhole] = useState<Candidate>();
   const [error, setError] = useState<string | null>(null);
   const [inviting, setInviting] = useState(false);
+  /** The menu's Invite opened the editor. */
+  const opens = useRef(false);
   const ours = useMemo(() => ownHosts(settings, roles), [settings, roles]);
   const agent = agentOf(settings);
   useEffect(() => {
@@ -198,7 +200,16 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
                         <Ellipsis />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-56">
+                    <DropdownMenuContent
+                      align="end"
+                      className="w-56"
+                      // With the editor it opened, the keyboard goes there: the menu had kept it until now.
+                      onCloseAutoFocus={(e) => {
+                        const editor = opens.current && document.querySelector<HTMLElement>("[data-hiring-invite-text]");
+                        opens.current = false;
+                        if (editor) (e.preventDefault(), editor.focus());
+                      }}
+                    >
                       {!c.screenRequestedAt && (
                         <DropdownMenuItem onSelect={() => void screen()} data-hiring-screen>
                           <Sparkles />
@@ -206,7 +217,7 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
                         </DropdownMenuItem>
                       )}
                       {s.place === "screening" && !s.press && !inviteWaits(c) && !c.inviteAskedAt && (!settings.approve || whole) && (
-                        <DropdownMenuItem onSelect={() => (settings.approve ? setInviting(true) : void decide(c, "next"))} data-hiring-invite-anyway>
+                        <DropdownMenuItem onSelect={() => (settings.approve ? ((opens.current = true), setInviting(true)) : void decide(c, "next"))} data-hiring-invite-anyway>
                           <Send />
                           Invite
                         </DropdownMenuItem>
