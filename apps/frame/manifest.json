@@ -9,6 +9,7 @@
     "apis": ["files"],
     "did": "did:web:alto-os.com:apps:frame",
     "movesIn": true,
+    "needsAccount": true,
     "extension": "frame",
     "update": "https://alto-os.com/apps/frame/feed.json",
     "actors": { "Frame": { "main": "backend.js" } },

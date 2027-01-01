@@ -1,7 +1,7 @@
 // A design from before January 1, 2027, when one made signed out was kept in this browser only. It goes into its file's
 // LiveWorker once Alto has made the file in the person's account (the manifest's alto.movesIn), and then leaves here; until
 // then left-here.tsx shows that it is still here. No page makes such a design any more, so this may go from April 1, 2027,
-// with left-here.tsx, movesIn, forgetDesign (storage.ts) and parseDoc.
+// with left-here.tsx, movesIn and needsAccount, forgetDesign (storage.ts) and parseDoc.
 import { markOf } from "alto-ui/as-seen";
 import { type MoveIn, type MoveWords, type Part } from "alto-ui/move-in";
 import { localMatrix, transformPoint } from "../shared/model/geometry";

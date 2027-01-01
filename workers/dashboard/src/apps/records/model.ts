@@ -91,6 +91,8 @@ export interface InstalledApp {
   embeddableFiles?: true;
   /** The signed manifest's alto.movesIn: this build moves in what its frame kept for a device file (moveToHost). */
   movesIn?: true;
+  /** The signed manifest's alto.needsAccount: with movesIn, it makes no new file on this device (files/create.ts keepsFilesOnHosts). */
+  needsAccount?: true;
   /** The signed manifest's alto.connections: what the app uses through Alto. */
   connections?: ConnectionsInfo;
   /** The apps whose pages or files it showed inside its own here (alto.embed, alto.embedFile), by DID: no manifest says so. */
@@ -336,7 +338,7 @@ export const replaced = (name: string) => Object.assign(new Error(`${name} was i
 /** What an app record keeps of its build's manifest: every install and update writes these together. */
 export function manifestFields(m: ManifestInfo): Pick<
   InstalledApp,
-  "version" | "build" | "updateUrl" | "channels" | "heritage" | "home" | "multiple" | "extension" | "startPage" | "placement" | "permissions" | "apis" | "network" | "embeddable" | "embeddableFiles" | "movesIn" | "connections" | "roles"
+  "version" | "build" | "updateUrl" | "channels" | "heritage" | "home" | "multiple" | "extension" | "startPage" | "placement" | "permissions" | "apis" | "network" | "embeddable" | "embeddableFiles" | "movesIn" | "needsAccount" | "connections" | "roles"
 > {
   return {
     version: m.version,
@@ -355,6 +357,7 @@ export function manifestFields(m: ManifestInfo): Pick<
     embeddable: m.embeddable,
     embeddableFiles: m.embeddableFiles,
     movesIn: m.movesIn,
+    needsAccount: m.needsAccount,
     connections: m.connections,
     roles: m.roles,
   };

@@ -78,6 +78,7 @@ Here’s the `alto` object for a shared file app. It needs an actual module expo
 | `multiple: true` | The app can open several hosted files as a workspace. Read `file.actors`. |
 | `placement: "server"` | The app works best on an always-on host. This is a hint when someone creates a file. |
 | `movesIn: true` | Alto can give a device file a worker of your first declared class. Your app [moves the contents and checks the result](11-move-a-file.md). |
+| `needsAccount: true` | Your app has `movesIn` for older device files, but makes new files only in an account or on another host. Signed out, Alto shows **Sign in** instead of **New**. |
 | `server` | A request handler shared across the app. For example, `{ "main": "_alto/server.js", "routes": ["/api/temperature"] }`. [Next.js](../06-developer-tools/04-nextjs-app.md) can generate it. |
 | `network` | The backend must fetch over HTTPS. List up to 32 lowercase hostnames, for example `["api.example.com"]`. Omit for no outbound hosts. `"public"` is broad. |
 | `storage: true` | A LiveWorker needs blob storage and the app may ask for more room for that file. |

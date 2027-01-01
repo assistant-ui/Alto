@@ -33,6 +33,7 @@
 // "alto.templates" lists what a new file can start from, each a name and a page of the app (AppTemplate).
 // "alto.movesIn": true says this build moves in what its frame kept for a file on this device, so the shell may move
 // such a file to a host (workers/dashboard/src/files/move-to-host.ts moveToHost). Without it the file stays on the device.
+// "alto.needsAccount": true, beside movesIn, says that this build makes no new file on a device any more: it only moves in the old ones.
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
 import { bootManifestInfo, findManifestAt, findWbnManifest, type BootManifestInfo, type ManifestJson } from "./boot-manifest.ts";
 import { RESERVED_METHODS } from "../../../protocol/src/screen-calls.ts";
@@ -114,6 +115,11 @@ export interface ManifestInfo extends BootManifestInfo {
    * LiveWorker once the file is on a host, so the shell may move the file there (workers/dashboard/src/files/move-to-host.ts moveToHost).
    */
   movesIn?: true;
+  /**
+   * alto.needsAccount: true, a new file of an app with movesIn takes an account (or a host) all the same: on this device it
+   * only has files from before. Without movesIn an app with LiveWorkers needs one anyway.
+   */
+  needsAccount?: true;
   /** alto.roles: the OS roles the app can fill (packages/app-bundle/src/app-roles.ts), which the person may give it in Settings. */
   roles?: RoleName[];
   /**
@@ -547,6 +553,7 @@ export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
     }
     if (fields.embeddableFiles === true) out.embeddableFiles = true;
     if (fields.movesIn === true) out.movesIn = true;
+    if (fields.needsAccount === true) out.needsAccount = true;
     if (fields.startPage === true) out.startPage = true;
     const templates = parseTemplates(fields.templates);
     if (templates) out.templates = templates;

@@ -12,6 +12,7 @@ import { MenuItem } from "../../components/menu";
 import { PanelCover, panelRows, panelFoot } from "../../shell/panels/page-panels";
 import type { InstalledApp } from "../records/model";
 import { startsAsDraft } from "../../files/drafts/drafts";
+import { keepsFilesOnHosts } from "../../files/create";
 import { beginsInPage } from "../../files/drafts/guest-files";
 import { isUnread, useAccount } from "../../account/session";
 import { DRAFT_LASTS } from "../../lib/guest";
@@ -44,6 +45,8 @@ export function NewFilePanel({ app, hosts, folders, busy, onMake, onOpen, onClos
   const drafts = host === DEVICE && account.status === "signed-out" && beginsInPage(app);
   // The same while Alto can't read who is signed in (begunInstead): it is whoever's that is, once it can.
   const waits = host === DEVICE && isUnread(account) && beginsInPage(app);
+  // Nor does one that keeps its files on hosts alone ever have one on this device, whatever can't be reached now.
+  const inCloud = drafts || waits || (host === DEVICE && keepsFilesOnHosts(app));
   const unnamed = host === CLOUD && !folder && startsAsDraft(app) ? "Untitled" : app.name;
   return (
     <form
@@ -93,8 +96,8 @@ export function NewFilePanel({ app, hosts, folders, busy, onMake, onOpen, onClos
               </RowChoice>
             ) : (
               <span className="flex items-center gap-1.5 text-kit-ink-2">
-                <HostIcon host={drafts || waits ? CLOUD : host} size={16} />
-                {drafts ? "Alto cloud, as a draft" : hostLabel(waits ? CLOUD : host)}
+                <HostIcon host={inCloud ? CLOUD : host} size={16} />
+                {drafts ? "Alto cloud, as a draft" : hostLabel(inCloud ? CLOUD : host)}
               </span>
             )}
           </SettingsRow>

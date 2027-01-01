@@ -22,10 +22,10 @@ import { quotedName } from "../../../../packages/protocol/src/shown-name";
 
 /**
  * Whether the app has nowhere to keep a file without an account: its files are LiveWorkers, and it moves none in that
- * its frame kept on this device (alto.movesIn), so a file there would hold nothing. Signed out, such an app opens on its
+ * its frame kept on this device (alto.movesIn), or only those from before (alto.needsAccount), so a new file there would hold nothing. Signed out, such an app opens on its
  * start page, which says so (apps/start/start-pane.tsx).
  */
-export const keepsFilesOnHosts = (app: InstalledApp): boolean => !app.remote && !app.movesIn && !!firstClass(app);
+export const keepsFilesOnHosts = (app: InstalledApp): boolean => !app.remote && (!app.movesIn || !!app.needsAccount) && !!firstClass(app);
 
 /**
  * Whether the cloud was never asked for a new file, so made none: who is signed in, or the app's token, couldn't be read, or

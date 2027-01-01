@@ -8,7 +8,8 @@ import type { LiveFile } from "./records";
 /** On this device, and nowhere else: neither on a host, nor shared by link, nor begun in its page. */
 export const alone = (g: LiveFile) => g.kind === "local" && !g.actor && !g.actors && !g.live && !g.unmade;
 
-export const isBlank = (app: InstalledApp, g: LiveFile): boolean => alone(g) && keepsFilesOnHosts(app);
+/** Never one of an app that moves files in (alto.movesIn): what was made in it before may still be on this device. */
+export const isBlank = (app: InstalledApp, g: LiveFile): boolean => alone(g) && !app.movesIn && keepsFilesOnHosts(app);
 
 /** Nobody put anything on it since it began in its page (LiveFile.unmade), nor gave it a name. */
 export const untouched = (g: LiveFile) => g.unmade === "untouched" && !g.named;
