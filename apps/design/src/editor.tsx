@@ -314,8 +314,9 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
         hold(true);
         return;
       }
-      if (mod && k === "b") { event.preventDefault(); toggleLayers(); return; }
-      if (mod && k === "i" && selected) { event.preventDefault(); inspect(!right); return; }
+      // Once for a key that is held, here and below.
+      if (mod && k === "b") { event.preventDefault(); if (!event.repeat) toggleLayers(); return; }
+      if (mod && k === "i" && selected) { event.preventDefault(); if (!event.repeat) inspect(!right); return; }
       if (!mod && !event.altKey && !event.repeat) {
         if (k === "v" || k === "h") return pan(k === "h");
         if (event.code === "Digit1" && event.shiftKey) return center({ id: "" });
@@ -340,7 +341,6 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
       const does = mod && k === "g" && current?.parent ? () => void run(event.shiftKey ? ungroup : group) : mod && k === "d" && selected ? copy : selected && (k === "delete" || k === "backspace") ? askRemove : undefined;
       if (!does) return;
       event.preventDefault();
-      // Once for a key that is held.
       if (!event.repeat) does();
     };
     addEventListener("keydown", key);
