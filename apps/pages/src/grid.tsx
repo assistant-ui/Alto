@@ -31,8 +31,8 @@ function keyed(text: string, was: Keyed[]): Keyed[][] {
   const says = (cells: Cell[]) => cells.map(({ name, html }) => JSON.stringify([name, html]));
   const [before, after] = [says(was), says(rows.flat())];
   const only = (all: string[], one: string) => (all.indexOf(one) === all.lastIndexOf(one) ? all.indexOf(one) : -1);
-  // As many as there were, and none that stayed as it was is elsewhere: boxes were only written in.
-  const inPlace = before.length === after.length && before.every((one, i) => one === after[i] || !after.includes(one));
+  // As many as there were, and none that isn't as it was has come elsewhere: boxes were only written in. One like it that was there already is another.
+  const inPlace = before.length === after.length && before.every((one, i) => one === after[i] || !after.some((now, j) => now === one && before[j] !== one));
   let i = 0;
   return rows.map((row) => row.map((cell) => {
     const at = inPlace ? i : only(after, after[i]!) < 0 ? -1 : only(before, after[i]!);
