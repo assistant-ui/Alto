@@ -25,7 +25,8 @@
 // Wire (the sandbox's boot page has the boot side, Alto's shell has Alto's):
 //   host -> frame a direct open of the app's page (directOpenUrl), when this page holds the bundle's hash and start
 //                 path from an earlier visit and the identity needs no fresh read; the service worker serves it
-//   frame -> host alto:empty   the direct open found nothing stored: the boot page below, from the source
+//   frame -> host alto:empty   the direct open found nothing stored, or the browser came back to the boot page (in Chrome, where
+//                 this page's history got a step while the app booted): the boot page below, from the source
 //   boot -> host  alto:ready
 //   host -> boot  alto:prepare { did }   a first visit's early boot page, while the bundle still streams: the DID read starts
 //   host -> boot  alto:remote { url, start, path? }   an app from a URL (`bundle: { remote }`)
@@ -807,7 +808,8 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       fail(new EmbedError(typeof d.code === "string" ? d.code : "sandbox", String(d.message ?? "The sandbox refused the app.")));
     },
     onEmpty: () => {
-      // Direct open found nothing stored (or Firefox, whose ancestorOrigins doesn't name this page): clear cached primaryPath and boot normally.
+      // Direct open found nothing stored (or Firefox, whose ancestorOrigins doesn't name this page), or the browser came back
+      // to the boot page: clear cached primaryPath and boot normally.
       resetReveal();
       directTarget = undefined;
       if (cacheKey) setEmbedPrimaryPath(cacheKey, undefined);

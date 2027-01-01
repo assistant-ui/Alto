@@ -17,6 +17,10 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
   had the old data again. That happened on a busy device, for example right after the browser was started, and each time in a
   page that Chrome had loaded ahead (prerendering). What someone did in such an empty app stays in the second copy's storage.
   It can still happen when a page loaded ahead replaces one that has the app open and is busy for over 0.2 seconds as it goes.
+- In Chrome, an app no longer stays on "Waiting for app…" for good after the browser's Back. That happened when your page
+  added a step to its history, as a change of route does, while the app was opening there for the first time. Chrome still
+  takes the frame back to the page from before the app, but now the app opens in it again. It starts over, so what someone
+  typed in it and didn't save is gone. This is in Alto's sandbox and needs no new version.
 
 ## 0.0.17
 

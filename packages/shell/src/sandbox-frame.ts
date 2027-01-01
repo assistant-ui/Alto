@@ -128,12 +128,14 @@ type DocState = "app" | "navigating" | "boot";
 type OpenRefusal = { error: string; message: string };
 
 // The boot page's messages, from any other document (the app's own page, on the same origin and window): ignored.
-// Its alto:ready may come before its load (it waits for it), and so may an error (an origin that can't run apps).
+// Its alto:ready may come before its load (it waits for it), and so may an error (an origin that can't run apps). Its
+// alto:go comes after alto:loaded, when the frame counts as the app's: one from the app's page opens that app's page again.
 const BOOT_STATES: Record<string, readonly DocState[]> = {
   "alto:ready": ["navigating", "boot"],
   "alto:error": ["navigating", "boot"],
   "alto:need-bundle": ["boot"],
   "alto:loaded": ["boot"],
+  "alto:go": ["app"],
 };
 
 export interface SandboxFrameOptions {
@@ -141,6 +143,11 @@ export interface SandboxFrameOptions {
   flags?: string;
   /** Initial color scheme preference for the frame's CSS color-scheme. Default "system". */
   colorScheme?: ColorSchemePreference;
+  /**
+   * After a boot the app's page opens in a new window of the frame, where the boot page asks for it (alto:go: in Chrome, and
+   * boot.ts navigate says why). The frame is empty for a moment then: only for one that nobody sees until the app shows.
+   */
+  renews?: boolean;
   /** Boot page has loaded and announced alto:ready; send the open/load command now. */
   onBootReady: (post: FramePost) => void;
   /** Boot page asked for the whole bundle bytes (alto:need-bundle). */
@@ -150,8 +157,9 @@ export interface SandboxFrameOptions {
   /** Boot page reported an error (alto:error). */
   onBootError: (data: BootErrorData, post: FramePost) => void;
   /**
-   * Direct open found nothing stored (or Firefox, whose ancestorOrigins doesn't name this page); fall back to booting. The
-   * MAX_EMPTY-th time in a row, with no word from the app between, it is onStuck instead: booting again would go on for ever.
+   * Direct open found nothing stored (or Firefox, whose ancestorOrigins doesn't name this page), or the browser came back to
+   * the boot page, where the app was; fall back to booting. The MAX_EMPTY-th time in a row, with no word from the app
+   * between, it is onStuck instead: booting again would go on for ever.
    */
   onEmpty?: () => void;
   onStuck: (error: BootErrorData & { code: StuckCode }, reason: EmptyReason | "unknown") => void;
@@ -367,10 +375,10 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
           options.onNeedBundle?.(post);
           return;
         case "alto:loaded":
-          // The boot page navigates to the app once it hears back: from here on the frame is the app's.
+          // The boot page navigates to the app once it hears back, or says alto:go: from here on the frame is the app's.
           doc = "app";
           expectAppLoad = true;
-          post({ type: "alto:loaded:reply" });
+          post({ type: "alto:loaded:reply", ...(options.renews && { goes: true }) });
           options.onBootLoaded(
             {
               hash: typeof data.hash === "string" ? data.hash : undefined,
@@ -383,6 +391,9 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
             },
             post,
           );
+          return;
+        case "alto:go":
+          if (options.renews && expectAppLoad && typeof data.url === "string" && data.url.startsWith(`${origin}/`)) renew(data.url);
           return;
         case "alto:error":
           if (bootUrl && !staleRetried && staleBootPage(bootUrl, readyBoot)) {

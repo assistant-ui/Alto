@@ -32,8 +32,8 @@ import { postToShell } from "../../../packages/protocol/src/shell-requests.ts";
  *   - a frame the boot page named (boot.ts markFrame) with this origin's token, kept in its sessionStorage, and the
  *     parent the boot page checked (frame-policy.ts), which must be the one this origin recorded (`parent`);
  *   - or a frame the page this origin was opened for (`parent`, the boot page's record, store.ts readOriginMeta) opened
- *     right at the app's page (a shell's quick open, without the boot page): the browser names that page as the
- *     frame's parent in location.ancestorOrigins (Chromium, WebKit). Never document.referrer, which the page's
+ *     right at the app's page (a shell's quick open, without the boot page, or after its alto:go): the browser names that
+ *     page as the frame's parent in location.ancestorOrigins (Chromium, WebKit). Never document.referrer, which the page's
  *     referrer policy empties (shells frame apps with no-referrer). For such a frame Firefox says "null" in
  *     ancestorOrigins: there a quick open says alto:empty, and the shell boots the long way.
  * Anything else (an app framing another app's page, on its own origin or on a copy made for another parent) stops,

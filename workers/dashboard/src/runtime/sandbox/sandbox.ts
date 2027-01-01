@@ -1011,6 +1011,8 @@ export function launch(
   }, {
     // The shell's theme: a choice is the frame's; System, the device's, as the shell's color scheme takes "system".
     colorScheme: theme(),
+    // A frame under a cover (`paints`) may be empty for a moment.
+    renews: paints,
     onDocumentLoad: () => {
       // Another page of the app's: what the last one said of itself is over, and this one says its own.
       visibility.documentLoaded();

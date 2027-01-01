@@ -4,6 +4,7 @@ import { BUNDLE_HASH, isSigned, isWebBundle } from "../../../packages/app-bundle
 import { formatKey } from "../../../packages/app-bundle/src/swbn/keys";
 import { normalizeAppUrl } from "../../../packages/protocol/src/remote-app-url";
 import { STORAGE_BLOCKED, STORAGE_BLOCKED_MESSAGE } from "../../../packages/protocol/src/storage-blocked";
+import type { EmptyMessage } from "../../../packages/protocol/src/empty-reason";
 import { BOOT_LOCK, BOOT_VERSION, FRAME_TOKEN_KEY, KEEP_LABEL, OPEN_PATH, originLabel, sealedHost } from "./config";
 import { hold, type Hold } from "./sealed";
 import { registerAppWorker } from "./service-worker";
@@ -54,7 +55,11 @@ import { bundleBatch, cacheStorageBytes, checkedBundleUrl, DEV_ORIGINS, primeScr
 //   reloads use it to stay on the page the app was showing.
 //   boot   -> parent  alto:loaded { hash, primaryPath, identity }, then
 //                     navigates once the parent answers
-//   parent -> boot    alto:loaded:reply   the parent took it (or LOADED_WAIT_MS passed)
+//   parent -> boot    alto:loaded:reply { goes? }   the parent took it (or LOADED_WAIT_MS passed). `goes`: it takes alto:go
+//   boot   -> parent  alto:go { url }   in Chrome, in place of navigating: the parent opens `url`, the app's page, in a new
+//                     window of the frame (navigate)
+//   boot   -> parent  alto:empty { reason }   after alto:ready, where the browser came back to this page: a parent whose app
+//                     was here boots it again
 //   boot   -> parent  alto:error { message, code }  code "storage-blocked": the browser gives this frame no storage
 //                     (packages/protocol/src/storage-blocked.ts), so nothing opens here until the person allows it
 //   parent -> boot    alto:stage { bundle, apply, current?, trust? }  an update
@@ -146,6 +151,7 @@ let key: string | undefined;
 
 /** How long the boot page waits for alto:loaded:reply before it navigates anyway. */
 const LOADED_WAIT_MS = 1000;
+const CHROME = navigator.userAgent.includes("Chrome/");
 
 function say(text: string) {
   status.textContent = text;
@@ -182,8 +188,8 @@ let preparing = false;
 let prepared: { did: string; at: number; fetcher: typeof browserDidFetch } | undefined;
 /** alto:prepare's lookup of `did`'s publisher, if it was for that DID and is under 5 seconds old. */
 const preparedFor = (did: unknown) => (prepared && prepared.did === did && performance.now() - prepared.at < 5000 ? prepared.fetcher : undefined);
-/** Resolves the wait in navigate() when the parent answers alto:loaded. */
-let loadedTaken: (() => void) | undefined;
+/** Resolves the wait in navigate() when the parent answers alto:loaded, with whether it takes alto:go. */
+let loadedTaken: ((goes: boolean) => void) | undefined;
 
 /** What alto:loaded tells the parent. */
 interface Loaded {
@@ -280,19 +286,25 @@ async function navigate(
         openStore().then((db) => writeBinding(db, delta).finally(() => db.close()))
       : Promise.resolve();
   const [, reg] = await Promise.all([writeMeta, workerReady(), pageLoaded]);
-  const taken = new Promise<void>((r) => {
+  const taken = new Promise<boolean>((r) => {
     loadedTaken = r;
-    setTimeout(r, LOADED_WAIT_MS);
+    setTimeout(r, LOADED_WAIT_MS, false);
   });
   reply(origin, { type: "alto:loaded", ...loaded });
-  await Promise.all([taken, handoff ? handoffStream(reg, loaded.hash, handoff) : undefined]);
+  const [goes] = await Promise.all([taken, handoff ? handoffStream(reg, loaded.hash, handoff) : undefined]);
   // Only local requests: the service worker answers each from what it keeps.
   if (head) await primeScripts(head).catch(() => {});
-  markFrame(origin);
   // A sealed page takes no redirect, which the quick open answers with (sw.ts).
   // The bundle names its primary path. With the origin in front of one that begins with "/", it stays on this origin.
   const to = path ?? (loaded.primaryPath.startsWith("/") ? loaded.primaryPath : "/");
-  location.replace(location.origin + (SEALED ? to : checkedOpen(loaded, to)));
+  const url = location.origin + (SEALED ? to : checkedOpen(loaded, to));
+  // Chrome keeps, for each step of the window's history, the page this frame was on. A step made while this page is here (Alto
+  // goes to the app's tab after a second) leaves it in the step before, and Back would load it in place of the app's. So
+  // there the parent opens the app's page, in a new window of the frame, which no step has a page for. That window has no
+  // name: the app's page knows its parent there by the browser's word alone (inject.ts), which this page sees too.
+  if (goes && CHROME && location.ancestorOrigins[0] === origin) return reply(origin, { type: "alto:go", url });
+  markFrame(origin);
+  location.replace(url);
 }
 
 /**
@@ -650,7 +662,7 @@ window.addEventListener("message", (event) => {
 /** One message from the parent, `origin`, already checked: from the frame's parent, which may send it. */
 async function handle(origin: string, message: unknown) {
   if ((message as { type?: unknown } | null)?.type === "alto:loaded:reply") {
-    loadedTaken?.();
+    loadedTaken?.((message as { goes?: unknown }).goes === true);
     return;
   }
   const data = message as {
@@ -976,4 +988,8 @@ if (window.parent === window) {
   void navigator.locks?.request(BOOT_LOCK, { mode: "shared" }, () => new Promise(() => {})).catch(() => {});
   // Nothing in it but that this page is ready and what it can read, so it may go to whatever page frames it.
   window.parent.postMessage({ type: "alto:ready", boot: BOOT_VERSION }, "*");
+  // The browser came back to this page (navigate): a parent whose app was here heeds no alto:ready, and boots it again on this.
+  // One that waits for this page doesn't heed this.
+  const [load] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  if (load?.type === "back_forward") window.parent.postMessage({ type: "alto:empty", reason: "none" } satisfies EmptyMessage, "*");
 }
