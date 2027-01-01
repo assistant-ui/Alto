@@ -22,9 +22,9 @@ export function GlassButton({ icon, label, main, expanded, onClick, children }: 
   );
 }
 
-/** Icon buttons that do things of one kind, on one piece of glass. Never words and icons on the same piece. */
-export function GlassGroup({ children }: { children: ReactNode }) {
-  return <Glass className="glass-group">{children}</Glass>;
+/** Icon buttons that do things of one kind, on one piece of glass. Never words and icons on the same piece. `frosted`: over fine detail, such as a map, that would show through clear glass. */
+export function GlassGroup({ frosted, children }: { frosted?: boolean; children: ReactNode }) {
+  return <Glass frosted={frosted} className="glass-group">{children}</Glass>;
 }
 
 /** A button on glass that grows into its menu. Its rows are `Item`s. */

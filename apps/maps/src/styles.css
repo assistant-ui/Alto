@@ -1,0 +1,155 @@
+/* The look is the kit's (alto-ui/kit.css, .claude/skills/alto-app/design.md). Below is only Maps's own. */
+@import "alto-ui/kit.css";
+
+.pill > img {
+  width: 18px;
+  height: 18px;
+}
+
+/* The map fills the window, on the ground until its first tiles are drawn. MapLibre's own CSS places the inner one. */
+.map {
+  position: fixed;
+  inset: 0;
+  background: var(--ground);
+}
+.map > div {
+  height: 100%;
+}
+.map canvas:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: -2px;
+}
+
+/* Search floats beside the file's name, as a pill of its own; on a phone it is a row under the bar. */
+.search {
+  width: 320px;
+}
+.search .field {
+  border-color: transparent;
+  background: var(--surface);
+  box-shadow: var(--shadow-pill);
+}
+@media (max-width: 720px) {
+  .search {
+    position: fixed;
+    inset: 47px 8px auto;
+    width: auto;
+  }
+}
+
+/* A place found: a navy dot in a ring of the surface, over where it is. */
+.map-pin {
+  width: 18px;
+  height: 18px;
+  border: 4px solid var(--surface);
+  border-radius: 999px;
+  background: var(--navy);
+  box-shadow: var(--shadow-pill);
+}
+
+/* The compass, 3D, zoom and the map's credits, at the right over the map's foot; beside the place panel while it is open. */
+.map-controls {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: end;
+  gap: 8px;
+  transition: right 300ms var(--ease);
+}
+.map-controls:has(+ .map-credits) {
+  bottom: 48px;
+}
+.map-controls.is-beside {
+  right: calc(296px + 20px);
+}
+.map-controls .glass-group {
+  flex-direction: column;
+  height: auto;
+}
+/* The compass folds away when the map faces north, with the gap under it. */
+.map-controls > .fold:not([data-open]) {
+  margin-bottom: -8px;
+}
+@media (max-width: 720px) {
+  .map-controls:has(+ .map-credits) {
+    bottom: 84px;
+  }
+  .map-controls.is-beside {
+    display: none;
+  }
+}
+
+/* Who the data is from, as small print at the foot, on a wash of the ground so it reads over any map; in a pop once the map moves. */
+.map-credits {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  padding: 2px 8px;
+  border-top-left-radius: 8px;
+  background: color-mix(in srgb, var(--ground) 72%, transparent);
+}
+.credits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+}
+.credits > span {
+  flex-basis: 100%;
+}
+.pop .credits {
+  max-width: 260px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+}
+.credits a {
+  white-space: nowrap;
+  color: inherit;
+  text-decoration: none;
+}
+.credits a:is(:hover, :focus-visible) {
+  color: var(--ink);
+}
+
+/* The place panel is only as tall as what is in it: beside the map at the top, or a sheet at the foot on a phone. */
+.panel:has(.place) {
+  bottom: auto;
+}
+.panel:has(.place) .panel-body {
+  padding-bottom: 16px;
+}
+.panel.is-sheet:has(.place) {
+  top: auto;
+  bottom: 8px;
+}
+.place {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  line-height: 20px;
+}
+/* Beside the map the panel's body leaves its right edge to a scrollbar; a sheet's has its own padding. */
+.panel:not(.is-sheet) .place {
+  padding-right: 16px;
+}
+.place-at {
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.alone {
+  display: grid;
+  place-items: center;
+  height: 100dvh;
+  padding: 0 24px;
+  color: var(--ink-3);
+  text-align: center;
+}

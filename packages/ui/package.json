@@ -152,7 +152,8 @@
     "./vite": {
       "types": "./vite.d.ts",
       "default": "./vite.js"
-    }
+    },
+    "./fonts/*": "./fonts/*"
   },
   "peerDependencies": {
     "react": "^19.0.0",

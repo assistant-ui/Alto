@@ -18,3 +18,5 @@ apps/code/public/linux/
 cloud-out/
 # An app's server secrets for `alto secrets`: never committed.
 apps/*/.env
+# Maps's PMTiles, cut or downloaded by apps/maps/tiles.sh: too big to commit, and refetched in seconds.
+apps/maps/tiles/
