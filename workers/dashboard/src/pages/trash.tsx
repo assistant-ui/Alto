@@ -67,7 +67,7 @@ export function Trash() {
   }, [again]);
   const changed = () => setAgain((n) => n + 1);
   const list = Array.isArray(files) ? files : [];
-  // Its row goes at once: pressed again while the list is read anew, a session would be refused, though it is back.
+  // Its row goes at once, not only once the list is read anew: pressed again meanwhile, a file would be restored twice (restoreFile).
   const putBack = (file: TrashFile) =>
     void restoreFile(file).then(() => {
       setFiles((had) => (Array.isArray(had) ? had.filter((t) => t.key !== file.key) : had));

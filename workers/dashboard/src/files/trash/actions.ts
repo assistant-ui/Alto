@@ -113,7 +113,7 @@ const restoring = new Map<string, Promise<string>>();
 
 /** Restore: back in Files, with its title, or the next free one where another file has that by now. Resolves to the one it has. */
 export function restoreFile(t: TrashFile): Promise<string> {
-  // Asked again while on its way, it is the same restore: a session's second one is refused, though the first did it.
+  // Asked again while on its way, it is the same restore: a second one would keep another record of a file in this browser (createLiveFile).
   let going = restoring.get(t.key);
   if (!going) restoring.set(t.key, (going = restore(t).finally(() => restoring.delete(t.key))));
   return going;
