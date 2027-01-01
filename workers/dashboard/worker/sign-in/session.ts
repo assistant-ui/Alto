@@ -4,7 +4,7 @@ import { createAuth, resolveEnvironment, tokenCookieNames, type AuiJson } from "
 import aui from "../aui.json";
 import { membersOnly, refusal } from "../../members-only";
 import { END_SIGN_IN, SIGNED_IN_COOKIE } from "../../../../packages/protocol/src/cloud-headers";
-import { earlyDue, earlyMark, emailVerifiedIn, dropsToken, renewOnce, withoutBody, type RenewalStore, type TokenNames } from "./renewal";
+import { emailVerifiedIn, dropsToken, renewOnce, withoutBody, type RenewalStore, type TokenNames } from "./renewal";
 import { signInUnread, signInUnsure } from "./sign-in-state";
 import { withKeptKeys } from "../../../cloud/identity/auth/accounts-keys";
 import { endBrokerCookie } from "../dbat/dbat";
@@ -79,7 +79,7 @@ export function issuerOf(env: Env, request: Request): string | undefined {
  * settles. waitUntil keeps this request alive until its part is done, so a load it started always finishes.
  */
 export function sessionOf(request: Request, env: Env, ctx: Ctx) {
-  const resolving = renewOnce(withoutBody(request), renewals(env), names(request, env), verifyFor(env, request), (r) => authFor(env, request).resolve(r), (r) => r.setCookies, (p) => ctx.waitUntil(p)).then(async ({ result, setCookies, own, stale }) => ({
+  const resolving = renewOnce(withoutBody(request), renewals(env), names(request, env), verifyFor(env, request), (r) => authFor(env, request).resolve(r), (r) => r.setCookies, (p) => ctx.waitUntil(p)).then(({ result, setCookies, stale }) => ({
     ...result,
     // Only a browser's sign-in names a web session: a CLI's device login token, put in the cookie, signs nobody in.
     session: result.session?.principal.sessionId ? result.session : null,
@@ -87,7 +87,7 @@ export function sessionOf(request: Request, env: Env, ctx: Ctx) {
     resolvedWithoutWebSession: !!result.session && !result.session.principal.sessionId,
     /** Who is signed in couldn't be read just now: answered with unread(), never as signed out. */
     unread: signInUnread({ signedIn: !!result.session, stale, dropped: result.refused || dropsToken(setCookies, names(request, env)), hasTokenCookie: hasTokenCookie(request, names(request, env)) }),
-    setCookies: [...setCookies, ...(await earlyMark(own, names(request, env)))],
+    setCookies,
   }));
   ctx.waitUntil(resolving.catch(() => {}));
   return resolving;
@@ -125,27 +125,6 @@ function renewals(env: Env): RenewalStore {
   };
 }
 
-/**
- * An open page's ask to renew its sign-in before anything waits for that (src/account/early-renewal.ts). Answers how long
- * the sign-in's access token is good for (`left`, ms), renewed now if it is time and may be (earlyDue).
- * It only ever lengthens what accounts still grants: refused (signed out elsewhere, ended) or unanswered, the browser's
- * cookies stay as they are, and the sign-in ends when it would have without this, by the next request that is due.
- */
-export async function renewEarly(request: Request, env: Env, ctx: Ctx): Promise<Response> {
-  const answer = (left: number, status = 200) => Response.json({ left }, { status, headers: { "Cache-Control": "no-store" } });
-  if (request.headers.get("origin") !== new URL(request.url).origin) return answer(0, 403);
-  const n = names(request, env);
-  const { left, due } = await earlyDue(request, n, verifyFor(env, request));
-  if (!due) return answer(left);
-  const renewing = renewOnce(withoutBody(request), renewals(env), n, verifyFor(env, request), (r) => authFor(env, request).resolve(r), (r) => r.setCookies, (p) => ctx.waitUntil(p), true);
-  ctx.waitUntil(renewing.catch(() => {}));
-  const { result, setCookies, own, stale } = await renewing;
-  if (!result.session || stale) return answer(left);
-  const out = answer(result.session.expiresAt - Date.now());
-  for (const c of [...setCookies, ...(await earlyMark(own, n))]) out.headers.append("Set-Cookie", c);
-  return out;
-}
-
 /** Whether aui-auth's answer to /api/auth/session says nobody is signed in only because it couldn't be read. */
 async function sessionUnread(request: Request, env: Env, res: Response, setCookies: string[], stale: boolean): Promise<boolean> {
   if (new URL(request.url).pathname !== "/api/auth/session" || !res.ok) return false;
@@ -178,13 +157,11 @@ export async function authRoute(asked: Request, env: Env, ctx: Ctx): Promise<Res
   const request = ends ? new Request(new URL("/api/auth/logout", asked.url), asked) : asked;
   const handling = renewOnce(request, renewals(env), names(request, env), verifyFor(env, request), (r) => authFor(env, request).handle(r), (res) => res?.headers.getSetCookie() ?? [], (p) => ctx.waitUntil(p));
   ctx.waitUntil(handling.catch(() => {}));
-  const { result, setCookies, own, stale } = await handling;
+  const { result, setCookies, stale } = await handling;
   if (!result) return null;
   const said = (await sessionUnread(request, env, result, setCookies, stale)) ? unread() : await withConfirmed(request, env, result, setCookies);
   const { pathname } = new URL(request.url);
   const res = pathname === "/api/auth/session" ? namingGuest(request, said) : said;
-  // Not for a new sign-in, which may still be bound to its device, nor for a renewal with a device's proof.
-  if (pathname === "/api/auth/session") setCookies.push(...(await earlyMark(own, names(request, env))));
   // Starting to sign in counts as opening the drafts made without an account: they are there when the person is back.
   const guest = pathname === "/api/auth/login" ? guestIn(request) : undefined;
   if (guest) ctx.waitUntil(Promise.resolve(env.CLOUD?.guestSeen?.(guest)).catch(() => {}));

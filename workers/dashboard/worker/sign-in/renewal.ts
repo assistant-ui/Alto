@@ -217,40 +217,6 @@ function answerCookies(prepared: Prepared, setCookies: string[], names: TokenNam
   return [...prepared.setCookies, ...setCookies];
 }
 
-/**
- * The mark of a sign-in the page may renew early (renewEarly): a hash of its refresh token, set with each token that a
- * renewal without a device's proof gave. A sign-in bound to a device (DBSC) is renewed by the browser itself, with that
- * proof; asked for without it, accounts refuses, and a sign-in is bound right after it began or never. So the first
- * such renewal of a sign-in shows that it isn't bound, and its next ones may come early.
- */
-const markOf = (refreshToken: string) => sha256Hex(bytes(`alto-early:${refreshToken}`));
-const markName = (names: TokenNames) => (names.refreshToken.startsWith("__Host-") ? "__Host-alto.early" : "alto.early");
-
-/** The mark for the refresh token a request's own renewal gave (renewOnce's `own`), as a Set-Cookie; none when it gave none. One taken from another request may be from a renewal with a device's proof. */
-export async function earlyMark(own: string[], names: TokenNames): Promise<string[]> {
-  const next = setRefreshToken(own, names);
-  if (!next) return [];
-  const name = markName(names);
-  return [[`${name}=${await markOf(next)}`, "Path=/", "SameSite=Lax", `Max-Age=${REFRESH_COOKIE_SECONDS}`, "HttpOnly", ...(name.startsWith("__Host-") ? ["Secure"] : [])].join("; ")];
-}
-
-/** How long before its access token ends a marked sign-in may be renewed early: later than that, and until REFRESH_MARGIN_MS. */
-const EARLY_MS = 150_000;
-
-/** How long the request's access token is good for still (0: none that verifies), and whether now is the time to renew it early. */
-export async function earlyDue(request: Request, names: TokenNames, verify: Verify): Promise<{ left: number; due: boolean }> {
-  const header = request.headers.get("cookie");
-  const { at, rt } = tokenCookies(header, names);
-  const left = at && (await verify(at.value).catch(() => false)) ? Math.max(0, (expiresAt(at.value) ?? 0) - Date.now()) : 0;
-  const mark = cookiePairs(header).find(([name]) => name === markName(names))?.[1];
-  return { left, due: left > REFRESH_MARGIN_MS && left <= EARLY_MS && !!rt && mark === (await markOf(rt.value)) };
-}
-
-/** The request without its access token, which has aui-auth renew. */
-function withoutAccess(request: Request, names: TokenNames): Request {
-  return withCookieHeader(request, cookiePairs(request.headers.get("cookie")).filter(([name]) => name !== names.accessToken).map(([n, v]) => `${n}=${v}`).join("; "));
-}
-
 /** The refresh token a request would renew with now (its access token is missing, due or doesn't verify), else undefined. */
 async function renewalDue(request: Request, names: TokenNames, verify: Verify): Promise<string | undefined> {
   const now = Date.now();
@@ -290,9 +256,7 @@ function underwayNow(refreshToken: string): Promise<string[]> | undefined {
  * The record is written while the answer is on its way: `waitUntil`, the request's own, keeps it alive for that. Until it
  * is there, this isolate answers the spent token from `underway`, and accounts answers it elsewhere with the same new one
  * (its 60-second grace).
- * `early`: renews though the access token is good still (earlyDue said so); all the rest is the same.
- * Answers what `run` answered, the Set-Cookies to send, `own`: those of them this request's own run set, not taken from
- * another's renewal or from the record, and `stale`: the request is older than the browser's cookies.
+ * Answers what `run` answered, the Set-Cookies to send, and `stale`: the request is older than the browser's cookies.
  */
 export async function renewOnce<T>(
   request: Request,
@@ -302,11 +266,10 @@ export async function renewOnce<T>(
   run: (request: Request) => Promise<T>,
   setCookiesOf: (result: T) => string[],
   waitUntil: (promise: Promise<unknown>) => void,
-  early = false,
-): Promise<{ result: T; setCookies: string[]; own: string[]; stale: boolean }> {
+): Promise<{ result: T; setCookies: string[]; stale: boolean }> {
   // Whatever reads the cookies from here on (this file, aui-auth) reads the same ones, none a planted __Host- look-alike.
   request = withPlainCookies(request);
-  const due = early ? tokenCookies(request.headers.get("cookie"), names).rt?.value : await renewalDue(request, names, verify);
+  const due = await renewalDue(request, names, verify);
   const running = due ? underwayNow(due) : undefined;
   if (running) {
     const set = await running.catch(() => [] as string[]);
@@ -315,7 +278,7 @@ export async function renewOnce<T>(
       const others = cookiePairs(request.headers.get("cookie")).filter(([name]) => !isTokenName(name, names));
       const header = [...others.map(([n, v]) => `${n}=${v}`), ...[...fresh].map(([n, v]) => `${n}=${v}`)].join("; ");
       const result = await run(withCookieHeader(request, header));
-      return { result, setCookies: [...set.filter((c) => isTokenCookie(c, names)), ...setCookiesOf(result)], own: [], stale: false };
+      return { result, setCookies: [...set.filter((c) => isTokenCookie(c, names)), ...setCookiesOf(result)], stale: false };
     }
   }
   // The first request to renew with a token here leads; later ones (above) take its cookies.
@@ -326,14 +289,13 @@ export async function renewOnce<T>(
   let written: Promise<void> | undefined;
   try {
     const prepared = await prepare(request, store, names, due);
-    // A stale one never renews: the browser has newer cookies already.
-    const result = await run(early && !prepared.stale ? withoutAccess(prepared.request, names) : prepared.request);
+    const result = await run(prepared.request);
     const set = setCookiesOf(result);
     written = record(store, prepared.spends, set, names).catch((e) => console.error("renewal-record", e instanceof Error ? e.message : String(e)));
     waitUntil(written);
     const answer = answerCookies(prepared, set, names);
     finish(answer);
-    return { result, setCookies: answer, own: prepared.stale ? [] : set, stale: prepared.stale };
+    return { result, setCookies: answer, stale: prepared.stale };
   } finally {
     if (leads) {
       finish([]);
