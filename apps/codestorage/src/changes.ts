@@ -18,12 +18,14 @@ import { render } from "./render";
 import { id, local, repo, server } from "./repository";
 import { fail, say } from "./say";
 import {
+  bar,
   branch,
   canWrite,
   editing,
   isFile,
   path,
   redraw,
+  setBar,
   setCanWrite,
   setCreating,
   setEditing,
@@ -485,6 +487,9 @@ export const own: Own = ownKept({
     // At once: until the page is made again, a key could still go into theirs.
     if (editing) setPage({ place: "", node: null });
     setEditing(false);
+    // The author's fields are theirs, too: the bar is drawn anew, with none of what was typed there.
+    setEditingAuthor(false);
+    if (bar) setBar({ ...bar, n: bar.n + 1 });
     redraw();
     void render();
   },
