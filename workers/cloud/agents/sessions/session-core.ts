@@ -358,6 +358,11 @@ export interface SessionCaller {
   grant: string;
   client: string;
   exp: number;
+  /**
+   * Less than an agent of the person's otherwise may: `files` calls no connection's tool, `reads` besides only what says
+   * readOnlyHint, of the session's own tools and the files'. The place says so at every call.
+   */
+  only?: "files" | "reads";
 }
 
 type Rpc = { jsonrpc?: string; id?: number | string | null; method?: string; params?: Record<string, unknown> };
@@ -1662,11 +1667,11 @@ export class SessionCore {
     return files.available(this.#meta()!.owner, MAX_AVAILABLE);
   }
 
-  /** cc: the client is Claude Code (#fromClaudeCode), which is also offered wait_for_events. */
-  #tools(cc: boolean) {
+  /** The session's own tools. cc: the client is Claude Code (#fromClaudeCode), which is also offered wait_for_events. */
+  #ownTools(cc: boolean) {
     // A place without files (a host's session) opens connections only, which the person opens and closes: its
     // files.list names what is open, and there is nothing for an agent to open or close.
-    const own = [
+    return [
       {
         name: "files.list",
         description: this.#place.files
@@ -1704,22 +1709,26 @@ export class SessionCore {
         inputSchema: EVENT_NAME,
         _meta: { [POSITIONALS]: ["event"] },
       },
+      ...(cc ? [{
+        name: "wait_for_events",
+        description:
+          "Waits for the events this session is subscribed to (events.subscribe) and returns { events, cursor }: each { name: <alias>.<event>, data, … }, as the notifications carry them. Pass cursor back as since on your next call: that says you have those, and only newer ones come. Without since it goes on after the last cursor you passed, so what came while you were off comes too, and what you didn't confirm comes again. It returns as soon as there is one, or with none after timeout_s (default 30, at most 55); call it again to keep waiting. At most 100 events a call (hasMore: more wait). truncated: some are gone, so read the files' state.",
+        inputSchema: { type: "object", properties: { timeout_s: { type: "number", minimum: 0, maximum: WAIT_S.max }, since: { type: "string" } } },
+        annotations: { readOnlyHint: true },
+      }] : []),
     ];
+  }
+
+  #tools(cc: boolean) {
+    const own = this.#ownTools(cc);
     const files = this.#files().flatMap((f) =>
       visible(f).map((t) => {
         const { faults: _, ...readable } = readableTool(t);
         return { name: `${f.alias}.${t.name}`, description: noticeText(`[${f.alias}: ${f.name}] ${t.description ?? ""}`, true), ...readable };
       }),
     );
-    const wait = {
-      name: "wait_for_events",
-      description:
-        "Waits for the events this session is subscribed to (events.subscribe) and returns { events, cursor }: each { name: <alias>.<event>, data, … }, as the notifications carry them. Pass cursor back as since on your next call: that says you have those, and only newer ones come. Without since it goes on after the last cursor you passed, so what came while you were off comes too, and what you didn't confirm comes again. It returns as soon as there is one, or with none after timeout_s (default 30, at most 55); call it again to keep waiting. At most 100 events a call (hasMore: more wait). truncated: some are gone, so read the files' state.",
-      inputSchema: { type: "object", properties: { timeout_s: { type: "number", minimum: 0, maximum: WAIT_S.max }, since: { type: "string" } } },
-      annotations: { readOnlyHint: true },
-    };
     // A file opened under the alias "events" before that was the session's own.
-    return [...own, ...(cc ? [wait] : []), ...files.filter((t) => !own.some((o) => o.name === t.name))];
+    return [...own, ...files.filter((t) => !own.some((o) => o.name === t.name))];
   }
 
   /**
@@ -1780,7 +1789,7 @@ export class SessionCore {
     const fixed = new URL(request.url).pathname.endsWith(STATIC_SUFFIX);
     const cc = this.#fromClaudeCode(g.id, request);
     try {
-      return json(rpcResult(msg.id, await this.#answer(msg, g, fixed, cc, request)));
+      return json(rpcResult(msg.id, await this.#answer(msg, g, fixed, cc, request, caller.only)));
     } catch (e) {
       if (e instanceof RpcError) return json(rpcError(msg.id, e.code, e.message));
       throw e;
@@ -1788,7 +1797,7 @@ export class SessionCore {
   }
 
   /** One JSON-RPC request. fixed: the session's /static, whose tools are only list and call (STATIC_TOOLS). cc: #fromClaudeCode. */
-  async #answer(msg: Rpc, g: AgentGrant, fixed: boolean, cc: boolean, request: Request): Promise<unknown> {
+  async #answer(msg: Rpc, g: AgentGrant, fixed: boolean, cc: boolean, request: Request, only: SessionCaller["only"]): Promise<unknown> {
     const p = msg.params ?? {};
     const plain = fixed ? undefined : await this.#plainNames(cc, request);
     switch (msg.method) {
@@ -1820,9 +1829,9 @@ export class SessionCore {
         const name = String(p.name ?? "");
         const args = (p.arguments ?? {}) as Record<string, unknown>;
         const signal = request.signal;
-        if (!fixed) return this.#callTool([...(plain ?? [])].find(([, called]) => called === name)?.[0] ?? name, args, g, cc, signal, () => this.#plainNames(cc, request));
+        if (!fixed) return this.#callTool([...(plain ?? [])].find(([, called]) => called === name)?.[0] ?? name, args, g, cc, signal, only, () => this.#plainNames(cc, request));
         if (name === "list") return textResult({ tools: this.#tools(cc) });
-        if (name === "call") return typeof args.name === "string" ? this.#callTool(args.name, (args.arguments ?? {}) as Record<string, unknown>, g, cc, signal) : textResult("Send { name, arguments }: a tool's name, as list gives it.", true);
+        if (name === "call") return typeof args.name === "string" ? this.#callTool(args.name, (args.arguments ?? {}) as Record<string, unknown>, g, cc, signal, only) : textResult("Send { name, arguments }: a tool's name, as list gives it.", true);
         return textResult(`No tool ${name} here: list and call.`, true);
       }
       case "events/list":
@@ -1861,8 +1870,11 @@ export class SessionCore {
   }
 
   /** plain: the tools' names as the client takes them, when it takes others (#plainNames). */
-  async #callTool(name: string, args: Record<string, unknown>, g: AgentGrant, cc: boolean, signal: AbortSignal, plain?: () => Promise<Map<string, string> | undefined>): Promise<unknown> {
-    // Offered to Claude Code alone (#tools); anyone else is told there's no such tool, below.
+  async #callTool(name: string, args: Record<string, unknown>, g: AgentGrant, cc: boolean, signal: AbortSignal, only: SessionCaller["only"], plain?: () => Promise<Map<string, string> | undefined>): Promise<unknown> {
+    const own: { annotations?: { readOnlyHint?: boolean } } | undefined = this.#ownTools(cc).find((t) => t.name === name);
+    // Not events.subscribe: the session hears a file in the role it was opened with, and for all its agents.
+    if (own && only === "reads" && own.annotations?.readOnlyHint !== true) return onlyReads(name);
+    // Offered to Claude Code alone (#ownTools); anyone else is told there's no such tool, below.
     if (name === "wait_for_events" && cc) return textResult(await this.#wait(args, signal, g.id));
     if (name === "files.list") {
       // The tools its switches leave on, as tools/list lists them (visible).
@@ -1906,7 +1918,7 @@ export class SessionCore {
     if (name.startsWith("events.") && ["list", "subscribe", "unsubscribe"].includes(name.slice(7))) return this.#eventsTool(name.slice(7), args, g);
     const split = splitTool(name);
     if (!split) return textResult(`No tool ${name} in this session.`, true);
-    return this.#relay(split.alias, split.tool, args, g);
+    return this.#relay(split.alias, split.tool, args, g, only);
   }
 
   /** events.list, events.subscribe and events.unsubscribe. */
@@ -1937,12 +1949,14 @@ export class SessionCore {
   }
 
   /** A call to an open file's tool, as its owner's agent, capped at the role it was opened with. */
-  async #relay(alias: string, tool: string, args: Record<string, unknown>, g: AgentGrant): Promise<unknown> {
+  async #relay(alias: string, tool: string, args: Record<string, unknown>, g: AgentGrant, only: SessionCaller["only"]): Promise<unknown> {
     const f = this.#file(alias);
     if (!f) return textResult(`No file is open as "${alias}" in this session.`, true);
     const listed = f.tools.find((t) => t.name === tool);
     if (!listed) return textResult(`${f.name} has no tool ${tool}.`, true);
     if (!visible(f).some((t) => t.name === tool)) return textResult(f.viewing && listed.annotations?.readOnlyHint !== true ? `${alias} is open to view only here, and ${tool} may change it.` : `${alias}.${tool} is off in this session.`, true);
+    if (only && f.kind) return textResult(`${alias} is a connection, which you can't use here.`, true);
+    if (only === "reads" && listed.annotations?.readOnlyHint !== true) return onlyReads(`${alias}.${tool}`);
     const started = Date.now();
     const row = { at: started, file: alias, tool, by: { name: g.name, grant: g.id }, ok: false, ms: 0, detail: logDetail(args, noAnswer("POST").message) };
     const key = `${CALLING}${crypto.randomUUID()}`;
@@ -2240,6 +2254,8 @@ function visible(f: OpenFile): UpTool[] {
   const allowed = toolFilter(f);
   return f.tools.filter((t) => allowed(t.name, t.annotations?.readOnlyHint === true));
 }
+
+const onlyReads = (name: string) => textResult(`You may only read here, and ${name} may change something. The person you work for can allow changes on the session's page in Alto.`, true);
 
 /** An error result's text. */
 function errorText(result: unknown): string {

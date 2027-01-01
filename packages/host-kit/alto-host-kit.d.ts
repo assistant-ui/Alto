@@ -1243,6 +1243,11 @@ export interface SessionCaller {
   grant: string;
   client: string;
   exp: number;
+  /**
+   * Kit 96: less than an agent of the person's otherwise may: `files` calls no connection's tool, `reads` besides only what says
+   * readOnlyHint, of the session's own tools and the files'. The place says so at every call.
+   */
+  only?: "files" | "reads";
 }
 /** One relayed call, as the session's log keeps it. */
 export interface CallRow {
