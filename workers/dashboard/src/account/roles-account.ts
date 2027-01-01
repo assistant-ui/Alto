@@ -1,5 +1,6 @@
 // The person's OS roles in their Alto account, for Settings' Roles section: which app holds
 // each one. Only Settings changes them; no app can.
+import { onPageBack } from "alto-ui/on-page-away";
 import { accountResource } from "./account-resource";
 import { personNow } from "./session";
 import type { RoleName, RolesState } from "../../../../packages/app-bundle/src/app-roles";
@@ -9,11 +10,11 @@ const roles = accountResource<RolesState>("roles");
 export const loadRoles = roles.load;
 
 let rereads = false;
-/** Calls `fn` as the roles may have changed, on another device too: they are read again, once for everyone, as this tab is shown. */
+/** Calls `fn` as the roles may have changed, on another device too: they are read again, once for everyone, as the person comes back to this window. */
 export function onRolesChanged(fn: () => void): () => void {
   if (!rereads) {
     rereads = true;
-    document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && void roles.load(true));
+    onPageBack(() => void roles.load(true));
   }
   return roles.onChanged(fn);
 }
