@@ -10,6 +10,7 @@ import { BOARD_APP, addressOf } from "./address.ts";
 import { Usage } from "./args.ts";
 import { SignedOut, bearer, deviceHeaders, forgetToken, loginCommand } from "./auth.ts";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
+import { fetch } from "./fetch.ts";
 import { join } from "node:path";
 
 export type Surface =

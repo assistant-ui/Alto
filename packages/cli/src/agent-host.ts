@@ -22,6 +22,7 @@ import type { Out } from "./host.ts";
 import { AGENT_HOST_DOMAIN, RELEASE_KEYS, sha256Of, verifyRelease } from "./release.ts";
 import { fileIn } from "./self-update.ts";
 import { siteOf } from "./site.ts";
+import { fetch } from "./fetch.ts";
 
 const NAME = "alto-agent-host";
 /** The command its installer leaves: root's, for everybody, or this user's own. Never looked up on the PATH. */

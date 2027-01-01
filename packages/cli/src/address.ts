@@ -12,6 +12,7 @@
 import { Usage } from "./args.ts";
 import { BOARD_APP, SignedOut, deviceHeaders, loginCommand } from "./auth.ts";
 import { boards, saveBoards } from "./config.ts";
+import { fetch } from "./fetch.ts";
 
 // An address must name one of Inbox's files.
 export { BOARD_APP };

@@ -14,6 +14,7 @@ import { sameBoardUrl, sameHost } from "./boards.ts";
 import { BoardClient, agentSays } from "./client.ts";
 import type { BoardEntry } from "./config.ts";
 import type { SessionCommandResult, SessionView } from "./session.ts";
+import { fetch } from "./fetch.ts";
 
 /** An inbox the workspace links (apps/inbox/src/actor/workspace.ts LinkedBoard): `name` only as last kept; the inbox's own is shown. */
 export type LinkedBoard = { prefix: string; name?: string; url: string; actor?: string; linkedAt: number };

@@ -16,7 +16,7 @@ import { BoardClient, LOOK_WAIT_MS, WRITE_RETRY_MS } from "../client.ts";
 import { main as boardModule, LOCAL } from "../cli.ts";
 import { envSession, identityOf } from "../identity.ts";
 import { personalTriage } from "../triage.ts";
-import { answered, asOf, ask, fileThatHas, partsOf, readSpan, runSpan, spelled, toolNamed, waitFor, whyFailed, type McpFile, type Reading, type Span, type SpanOptions } from "./app.ts";
+import { TRY_MS, answered, asOf, ask, fileThatHas, partsOf, readSpan, runSpan, spelled, toolNamed, waitFor, whyFailed, type McpFile, type Reading, type Span, type SpanOptions } from "./app.ts";
 import { cmd } from "../edition.ts";
 import { SESSION_ID } from "../session.ts";
 import { viewArgs } from "../view.ts";
@@ -193,7 +193,7 @@ async function reachable(io: Out, given?: readonly string[]): Promise<Reading> {
   const look = !given?.some((a) => !a.startsWith("-"));
   // One wait for all of it: those attached here are asked for as long as the workspace and its inboxes left of it.
   const wait = waitFor(look ? LOOK_WAIT_MS : WRITE_RETRY_MS, io.err);
-  const first = direct ? { ...wait, until: Math.min(wait.until, Date.now() + LOOK_WAIT_MS) } : wait;
+  const first = direct ? { ...wait, until: Math.min(wait.until - TRY_MS, Date.now() + LOOK_WAIT_MS) } : wait;
   let settled = !direct;
   let why: unknown;
   try {

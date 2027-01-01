@@ -21,6 +21,7 @@ import { bearer, deviceHeaders, forgetToken } from "./auth.ts";
 import { shellWord } from "./shell.ts";
 import { Refused, answerOf, hostOrigin, type Out } from "./host.ts";
 import { DEFAULT_SITE, OLD_SITE, signedInSite } from "./site.ts";
+import { fetch } from "./fetch.ts";
 
 const ROUTE = "/api/cloud/cli/drive";
 

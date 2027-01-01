@@ -37,6 +37,7 @@ import { defaultCredentialsFile } from "aui-auth/cli";
 import { Refused, answerOf, hostOrigin, personalSignIn, type Out } from "./host.ts";
 import { shellWord } from "./shell.ts";
 import { signedInSite } from "./site.ts";
+import { fetch } from "./fetch.ts";
 
 const ROUTE = "/api/cloud/cli/agents";
 /** On a personal host that runs agent sessions. */
@@ -67,7 +68,7 @@ async function placeOf(host: string): Promise<Place> {
 /** This machine's sign-in on a personal host for its agent sessions: its own, beside the host's other sign-ins. */
 const sessionsLogin = (host: string, notice?: (line: string) => void) => personalSignIn(host, `openid profile offline_access ${SESSIONS_SCOPE}`, defaultCredentialsFile(host, `${host} sessions`), notice);
 
-async function call(place: Place, path: string, method = "GET", body?: unknown): Promise<any> {
+async function call(place: Place, path: string, method = "GET", body?: unknown, answerMs?: number): Promise<any> {
   const { host } = place;
   const to = `${host}${place.personal ? HOST_ROUTE : ROUTE}${path}`;
   let auth: Record<string, string>;
@@ -80,7 +81,7 @@ async function call(place: Place, path: string, method = "GET", body?: unknown):
     method,
     headers: { ...auth, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
+  }, answerMs);
   if (place.personal && res.status === 401) throw new SignedOut(host, `${host} no longer takes this machine's sign-in for sessions. Run: alto session login --host ${shellWord(host)}`);
   if (place.personal && res.status === 403) {
     const answer = (await res.clone().json().catch(() => null)) as { error?: unknown } | null;
@@ -88,6 +89,9 @@ async function call(place: Place, path: string, method = "GET", body?: unknown):
   }
   return answerOf(host, res);
 }
+
+/** Opening a file waits for its tools, which the session gives two minutes. */
+const OPEN_MS = 130_000;
 
 /** A grant's key here: the session's id in the cloud (as before), the host's origin and the id on a personal host. */
 const grantKey = (place: Place, id: string) => (place.personal ? `${place.host} ${id}` : id);
@@ -251,7 +255,7 @@ export async function sessionCommand(argv: string[], io: Out): Promise<number> {
     case "open": {
       const id = idOf(pos[0]);
       if (!pos[1]) throw new Usage("Usage: alto session open <id> <address> [--as <alias>] [--view]");
-      const { session } = (await call(at, `/${id}/files`, "POST", { path: pos[1], ...(flag(args, "as") ? { alias: flag(args, "as") } : {}), ...(has(args, "view") ? { role: "viewer" } : {}) })) as { session: View };
+      const { session } = (await call(at, `/${id}/files`, "POST", { path: pos[1], ...(flag(args, "as") ? { alias: flag(args, "as") } : {}), ...(has(args, "view") ? { role: "viewer" } : {}) }, OPEN_MS)) as { session: View };
       io.out(json ? JSON.stringify({ session }) : session.files.map((f) => `${f.alias}  ${f.name}  ${f.role}  ${f.tools.length} tools, ${f.events.length} events`).join("\n"));
       return 0;
     }

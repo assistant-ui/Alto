@@ -11,6 +11,7 @@ import { callersMistake } from "./exit.ts";
 import type { TriageLaneEvent } from "./triage.ts";
 import type { HookTexts, Part, Served } from "./prompts.ts";
 import { BOARD_PROTOCOL, CLI_CONTRACT, type BoardDevice, type BoardEvent, type Conversation, type DocumentResponse, type CommandResult, type LogEntry, type Refusal, type Task } from "./protocol.ts";
+import { fetch, repeatable } from "./fetch.ts";
 
 /** A task by its key, with its log. `category`: the name of the one it shows in, as the inbox works it out (none: it has no categories). */
 export type TaskRead = { task: Task; log: LogEntry[]; category?: string };
@@ -276,7 +277,8 @@ export class BoardClient {
     this.onWait = onWait;
     this.identity = entry.dev === undefined ? underSignIn(identity, signInAgentOf(entry.url)) : identity;
     // No redirect is followed: a request says who asks and what, for this file's host alone.
-    this.fetcher = (input, init) => fetcher(input, { ...init, redirect: "error" });
+    // A write has its key, and says itself when it may have happened (WriteUnknown).
+    this.fetcher = repeatable((input, init) => fetcher(input, { ...init, redirect: "error" }));
   }
 
   /** A client of the same inbox that acts as `identity` and waits as this one does: for who is given one, and so never picks its own. */

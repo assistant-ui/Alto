@@ -30,6 +30,7 @@ import { Refused, Unanswered, type BoardClient, type LaneHandlers, type LaneRow,
 import { inconclusive } from "../exit.ts";
 import type { Refusal } from "../protocol.ts";
 import { CLI_VERSION } from "../update.ts";
+import { NoAnswer } from "../fetch.ts";
 
 const PROTOCOL_VERSION = "2026-07-28";
 const EVENTS = "io.modelcontextprotocol/events";
@@ -111,7 +112,7 @@ async function* messages(response: Response): AsyncGenerator<Message> {
 const missing = (status: number, method: string) => status === 404 || status === 405 || status === 501 || (method === "tools/call" && status === 413);
 
 /** One request answered with its result; an MCP error throws. `undefined`: the server doesn't serve it. */
-async function call(client: BoardClient, method: string, params: Record<string, unknown>, signal: AbortSignal, name?: string): Promise<Record<string, unknown> | undefined> {
+async function call(client: BoardClient, method: string, params: Record<string, unknown>, signal: AbortSignal | undefined, name?: string): Promise<Record<string, unknown> | undefined> {
   const body = request(method, params);
   const response = await client.mcp(body, headersFor(method, name), signal);
   if (missing(response.status, method)) {
@@ -134,7 +135,7 @@ async function call(client: BoardClient, method: string, params: Record<string, 
 }
 
 /** What a server serves: its tools and lane event types (served), kept a while; undefined when it serves no MCP. */
-async function servedBy(client: BoardClient, signal: AbortSignal): Promise<Served | undefined> {
+async function servedBy(client: BoardClient, signal?: AbortSignal): Promise<Served | undefined> {
   const key = keyOf(client);
   const kept = known.get(key);
   if (kept && kept.until > Date.now()) return kept.served;
@@ -180,9 +181,10 @@ function decodeToolResult(name: string, result: Record<string, unknown>): unknow
  * server has no such tool or won't take the call this large.
  */
 export async function callTool(client: BoardClient, name: string, args: Record<string, unknown>): Promise<unknown> {
-  const signal = new AbortController().signal;
-  if (!(await servedBy(client, signal))?.tools.has(name)) return "unserved";
-  const result = await call(client, "tools/call", { name, arguments: args }, signal, name);
+  if (!(await servedBy(client))?.tools.has(name)) return "unserved";
+  const result = await call(client, "tools/call", { name, arguments: args }, undefined, name).catch((error: unknown) => {
+    throw error instanceof NoAnswer ? new NoAnswer(error.host, true) : error;
+  });
   if (!result) return "unserved";
   return decodeToolResult(name, result);
 }
@@ -227,7 +229,6 @@ export async function callDirect(client: BoardClient, name: string, args: Record
  * replays (REPLAY_MAX). "unserved" where the server has no `events` tool or no MCP: the read goes to GET events.
  */
 export async function readLane(client: BoardClient, from: number | "now", signal?: AbortSignal): Promise<{ events: LaneRow[]; seq: number; head: number } | "unserved"> {
-  const ended = signal ?? new AbortController().signal;
   let first: LaneRead;
   try {
     const answer = await callDirect(client, "events", { from });
@@ -243,15 +244,15 @@ export async function readLane(client: BoardClient, from: number | "now", signal
   let page = first;
   for (;;) {
     events.push(...page.events.slice(0, REPLAY_MAX - events.length));
-    if (page.events.length < PAGE || events.length >= REPLAY_MAX || ended.aborted) break;
-    page = await read(client, page.events.at(-1)!.seq, false, ended);
+    if (page.events.length < PAGE || events.length >= REPLAY_MAX || signal?.aborted) break;
+    page = await read(client, page.events.at(-1)!.seq, false, signal);
   }
   const last = events.at(-1)?.seq ?? 0;
   return { events, seq: Math.max(typeof from === "number" ? from : 0, first.seq, last), head: Math.max(first.head, last) };
 }
 
 /** Every page of a list (`tools/list`, `events/list`): its items, or undefined when the server doesn't serve it. */
-async function listed(client: BoardClient, method: string, key: string, signal: AbortSignal): Promise<Record<string, unknown>[] | undefined> {
+async function listed(client: BoardClient, method: string, key: string, signal?: AbortSignal): Promise<Record<string, unknown>[] | undefined> {
   const items: Record<string, unknown>[] = [];
   let cursor: unknown;
   do {
@@ -264,7 +265,7 @@ async function listed(client: BoardClient, method: string, key: string, signal: 
 }
 
 /** The `events` tool's answer: the lane from `from`, and with `open` what waits. */
-async function read(client: BoardClient, from: number | "now", open: boolean, signal: AbortSignal): Promise<LaneRead> {
+async function read(client: BoardClient, from: number | "now", open: boolean, signal?: AbortSignal): Promise<LaneRead> {
   const result = await call(client, "tools/call", { name: "events", arguments: { from, ...(open && { open: true }) } }, signal, "events");
   if (!result) throw new LaneError("events: not served");
   const content = result.content as { type?: string; text?: string }[] | undefined;

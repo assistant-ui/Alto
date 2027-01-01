@@ -51,6 +51,7 @@ import { refreshPlugin, retireOldPackage } from "./setup.ts";
 import { removeBoardCommand } from "./on-path.ts";
 import { siteOf } from "./site.ts";
 import { CLI_DIR, RUNNING_DIR, autoUpdateOff, contractOnDisk, installOf, newerVersion, updateCommand } from "./update.ts";
+import { fetch } from "./fetch.ts";
 
 export { cliName };
 

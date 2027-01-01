@@ -29,6 +29,7 @@ import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import { inconclusive } from "./exit.ts";
 import { shellWord } from "./shell.ts";
 import { DEFAULT_SITE, OLD_SITE, siteOf } from "./site.ts";
+import { fetch, repeatable } from "./fetch.ts";
 
 const REFRESH_BEFORE_MS = 5 * 60_000;
 const CLI_PATH = "/api/cloud/cli/";
@@ -433,7 +434,7 @@ export async function bearer(entry: BoardEntry, fetcher: typeof fetch = fetch, s
   if (cached && cached.expiresAt - REFRESH_BEFORE_MS > Date.now()) return cached.token;
   const host = hostOf(entry.url);
   const route = tokenRoute(entry.url);
-  const response = await fetcher(route, {
+  const response = await repeatable(fetcher)(route, {
     method: "POST",
     headers: { ...(await deviceHeaders(entry.url, "POST", route, fetcher, sleep)), "content-type": "application/json" },
     body: JSON.stringify({ url: entry.url }),

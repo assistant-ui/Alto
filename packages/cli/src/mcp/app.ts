@@ -42,6 +42,7 @@ import { causeMessage } from "../printable.ts";
 import { callersMistake, inconclusive } from "../exit.ts";
 import type { Out } from "../host.ts";
 import type { FileEntry } from "../surface.ts";
+import { fetch } from "../fetch.ts";
 
 type Tool = { name: string; title?: string; description?: string; inputSchema: { type?: string; properties?: Record<string, unknown>; required?: string[] }; annotations?: Record<string, unknown>; _meta?: Record<string, unknown> };
 type Content = { type: string; text?: string; uri?: string; name?: string; mimeType?: string; _meta?: Record<string, unknown>; resource?: { uri?: string; mimeType?: string; blob?: string; _meta?: Record<string, unknown> } };
@@ -79,7 +80,7 @@ const toolRefusal = (result: Result): Refusal | undefined => {
 };
 
 /** One that takes the connection and never answers holds a try up until the deadline, and this long where that is over. */
-const TRY_MS = 5_000;
+export const TRY_MS = 5_000;
 const tryMs = (wait: Wait) => Math.max(wait.until - Date.now(), TRY_MS);
 
 async function connectOnce(file: McpFile, caller: McpCaller, wait: Wait, headers: Record<string, string>, send?: typeof fetch): Promise<Client> {
@@ -88,7 +89,7 @@ async function connectOnce(file: McpFile, caller: McpCaller, wait: Wait, headers
   // Only while it connects: a call may take longer.
   const late = new AbortController();
   const timer = setTimeout(() => late.abort(new Error("it didn't answer in time")), tryMs(wait));
-  const fetcher: typeof fetch = (url, init) => (send ?? fetch)(url, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, late.signal]) : late.signal });
+  const fetcher: typeof fetch = (url, init) => (send ?? fetch)(url, { ...init, signal: AbortSignal.any([late.signal, ...[init?.signal, wait.stop].filter((s) => !!s)]) });
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(file.endpoint), { fetch: fetcher, requestInit }));
     return client;
@@ -100,8 +101,8 @@ async function connectOnce(file: McpFile, caller: McpCaller, wait: Wait, headers
 /** Whether a failed connect was the server refusing the token (401, 403), not the server or the network failing. */
 const tokenRefused = (error: unknown) => /\b(401|403)\b|unauthori[sz]ed|forbidden/i.test(error instanceof Error ? `${error.message} ${String((error as { code?: unknown }).code ?? "")}` : String(error));
 
-/** Until when a file that is away is asked again (each is asked once in any case), for all steps that share it, and where a long wait is said. */
-export type Wait = { until: number; say: (line: string) => void };
+/** Until when a file that is away is asked again (each is asked once in any case), for all steps that share it, and where a long wait is said. `stop`: its answer isn't needed any more. */
+export type Wait = { until: number; say: (line: string) => void; stop?: AbortSignal };
 export const waitFor = (ms: number, say: Wait["say"]): Wait => ({ until: Date.now() + ms, say });
 const waits = (start: number, { until }: Wait) => `for up to ${Math.round((until - start) / 1000)} s`;
 /** What a file is called in what is said of it: its name in a span (an inbox's prefix), else its command. */
@@ -123,12 +124,15 @@ export async function connect(file: McpFile, caller: McpCaller, wait: Wait, head
       return await connecting(file, caller, wait, headers, send);
     } catch (error) {
       const now = Date.now();
-      if (!away(error) || now >= wait.until) throw error;
+      if (!away(error) || now >= wait.until || wait.stop?.aborted) throw error;
       if (!said && now - start > SAY_WAIT_MS) {
         said = true;
         wait.say(`${(error as Error).message} Asking again, ${waits(start, wait)}.`);
       }
-      await new Promise((r) => setTimeout(r, Math.min(pause, wait.until - now)));
+      await new Promise<void>((done) => {
+        const timer = setTimeout(done, Math.min(pause, wait.until - now));
+        wait.stop?.addEventListener("abort", () => (clearTimeout(timer), done()), { once: true });
+      });
     }
   }
 }
@@ -204,16 +208,21 @@ export const cacheFile = (endpoint: string) => join(configDir(), "mcp-tools", `$
 
 type Listed = { tools: Tool[]; instructions?: string };
 
+function keptTools(file: McpFile): Listed | undefined {
+  const { at, tools, instructions } = readJson<Partial<Listed> & { at?: number }>(cacheFile(file.endpoint), {});
+  return tools && typeof at === "number" && Date.now() - at < TOOLS_KEPT_MS ? { tools, ...(typeof instructions === "string" && { instructions }) } : undefined;
+}
+
 /** A file's tools, and what its server says of itself (its MCP `instructions`), as last listed within TOOLS_KEPT_MS, else listed now (and kept). */
 async function toolsOf(file: McpFile, o: SpanOptions, fresh = false): Promise<Listed> {
-  const kept: { at?: number; tools?: Tool[]; instructions?: string } = fresh ? {} : readJson(cacheFile(file.endpoint), {});
-  if (kept.tools && typeof kept.at === "number" && Date.now() - kept.at < TOOLS_KEPT_MS) return { tools: kept.tools, ...(typeof kept.instructions === "string" && { instructions: kept.instructions }) };
+  const kept = fresh ? undefined : keptTools(file);
+  if (kept) return kept;
   const client = await connect(file, o.caller, o.wait, o.headers?.(file) ?? {}, o.send?.(file));
   try {
     const tools: Tool[] = [];
     let cursor: string | undefined;
     do {
-      const page = (await client.listTools(cursor ? { cursor } : {}, { timeout: tryMs(o.wait) })) as { tools: Tool[]; nextCursor?: string };
+      const page = (await client.listTools(cursor ? { cursor } : {}, { timeout: tryMs(o.wait), ...(o.wait.stop && { signal: o.wait.stop }) })) as { tools: Tool[]; nextCursor?: string };
       tools.push(...page.tools);
       cursor = page.nextCursor;
     } while (cursor);
@@ -546,9 +555,9 @@ async function writeFiles(result: Result, from: McpFile, args: Record<string, un
  * What one command knows of its span: read once, and every step of it goes by this. `tools`: the root's, then the files'
  * (the first one's: one app's files serve the same tools). `unread`: why the files' aren't among them; the root's stand
  * all the same. `own`: the command is one the root does by itself. `instructions`: what the server whose tools lead says
- * of itself, the root's, else that file's.
+ * of itself, the root's, else that file's. `silent`: the files asked for them that gave no answer.
  */
-export type Reading = { span: Span; listing: boolean; own: boolean; tools: Tool[]; rootTools: Set<string>; rootNames: string[]; parts: Span["parts"]; files?: Files; flag?: string; instructions?: string; unread?: unknown };
+export type Reading = { span: Span; listing: boolean; own: boolean; tools: Tool[]; rootTools: Set<string>; rootNames: string[]; parts: Span["parts"]; files?: Files; flag?: string; instructions?: string; unread?: unknown; silent?: string };
 
 /** Whether a failure is an answer (a sign-in, a refusal, a clash: Usage), not a file that is away. */
 export const answered = (error: unknown) => error instanceof SignedOut || error instanceof Usage || !!refusalIn(error);
@@ -596,30 +605,36 @@ async function readTools(span: Span, o: SpanOptions, given?: readonly string[]):
     if (!rootTools.length) throw why;
     unread = why;
   };
-  let partTools: Tool[] = [];
-  let instructions = lead?.instructions;
+  let listed: Listed | undefined;
   let refusal: unknown;
+  const silent: string[] = [];
   const clear = alone ? [] : parts.filter((p) => !p.clash);
   if (!alone && !clear.length && parts.length) miss(new Usage(parts[0]!.clash!));
-  for (const part of clear) {
+  // One of several answers for them all, the first in the list that does. Asked all at once, and only the last again.
+  const stop = new AbortController();
+  const ask = (part: McpFile) => toolsOf(part, { ...o, wait: { ...o.wait, stop: stop.signal, ...(part !== clear.at(-1) && { until: 0 }) } });
+  const asked = clear[0] && keptTools(clear[0]) ? [ask(clear[0])] : clear.map(ask);
+  for (const answer of asked) answer.catch(() => {});
+  for (const [i, answer] of asked.entries()) {
     try {
-      // One of several answers for them all: only the last is waited for.
-      const listed = await toolsOf(part, part === clear.at(-1) ? o : { ...o, wait: { ...o.wait, until: 0 } });
-      partTools = listed.tools;
-      instructions ??= listed.instructions;
+      listed = await answer;
       break;
     } catch (error) {
       if (error instanceof SignedOut || refusalIn(error)) refusal = error;
-      if (part === clear.at(-1)) miss(refusal ?? error);
+      else silent.push(clear[i]!.name);
+      if (i === asked.length - 1) miss(refusal ?? (silent.length > 1 ? new NotReached(`${silent.join(", ")} didn't answer.`, { cause: error }) : error));
     }
   }
+  stop.abort();
+  const partTools = listed?.tools ?? [];
+  const instructions = lead?.instructions ?? listed?.instructions;
   // A tool both have (attachment.get) routes as the files' says (alto/across), the root's description and schema kept.
   const roots = rootTools.map((t) => {
     const hints = partTools.find((part) => part.name === t.name)?._meta;
     return hints ? { ...t, _meta: { ...t._meta, ...hints } } : t;
   });
   const tools = [...roots, ...partTools.filter((t) => !names.has(t.name))].filter(isCommand);
-  return { span, listing, own, tools, rootTools: names, rootNames, parts, ...(files && { files }), ...(flag && { flag }), ...(instructions !== undefined && { instructions }), ...(unread !== undefined && { unread }) };
+  return { span, listing, own, tools, rootTools: names, rootNames, parts, ...(files && { files }), ...(flag && { flag }), ...(instructions !== undefined && { instructions }), ...(unread !== undefined && { unread }), ...(silent.length && { silent: silent.join(", ") }) };
 }
 
 /** What goes with an answer by a root's list of files that it didn't give now, and why it didn't; else nothing. */
@@ -928,7 +943,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
   const wrong = code === 2 && !called ? toolNamed(argv, tools) : undefined;
   if (wrong) await runCli(kit as never, { ...cli, argv: [...wrong.name.split("."), "--help"], stdout: (line) => io.err(`\n${line}`) });
   if (listing && unread !== undefined) io.err(`Your ${flag ?? "file"}s' commands aren't among these: ${whyFailed(unread)}`);
-  else if (listing && old()) io.err(old().trim());
+  else if (listing && (old() || read.silent)) io.err(`${read.silent ? `${read.silent} didn't answer.` : ""}${old()}`.trim());
   if (!argv.length && o.footer) io.out(o.footer);
   return code || (untold ? 1 : 0);
 }

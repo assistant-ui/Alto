@@ -29,6 +29,7 @@ import { SignedOut, approval, discoverIssuer, hostIssuer, isLoopback, keptSignIn
 import { configDir, readJson } from "./config.ts";
 import { shellWord } from "./shell.ts";
 import { signedInSite } from "./site.ts";
+import { fetch } from "./fetch.ts";
 
 /** The actions a host sign-in asks for: what `alto host` does, and nothing else. */
 const HOST_SCOPES = ["apps:list", "files:create"] as const;
