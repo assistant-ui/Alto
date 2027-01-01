@@ -10,6 +10,7 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 - Experimental: a page with `unstable_dbatBroker` also hears that the person took your site's access back while it is open
   (`onSignInRequired`), and, once apps get tokens again, `onReady`: hide your button then. The host does this: no update is
   needed.
+
 ## 0.0.21
 
 - Experimental: `unstable_dbatBroker` calls `onSignInRequired` also when the person's sign-in ends while your page is open, as

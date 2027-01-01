@@ -266,7 +266,7 @@ function page(
   { status = 200, script, frame = false, setCookies = [], formTo = "" }: { status?: number; script?: string; frame?: boolean; setCookies?: string[]; formTo?: string } = {},
 ): Response {
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${esc(title)}</title><style>
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin"><title>${esc(title)}</title><style>
 :root{color-scheme:light dark;--fg:#111;--muted:#666;--bg:#fff;--line:#ddd;--accent:#111;--on-accent:#fff}
 @media (prefers-color-scheme:dark){:root{--fg:#eee;--muted:#999;--bg:#111;--line:#333;--accent:#eee;--on-accent:#111}}
 body{margin:0;font:15px/1.5 system-ui,sans-serif;color:var(--fg);background:var(--bg)}
@@ -281,7 +281,8 @@ body.frame main{margin:0;padding:6px 8px;max-width:none}body.frame .row{margin:0
   const h = new Headers({
     "content-type": "text/html; charset=utf-8",
     ...NO_STORE,
-    "referrer-policy": "no-referrer",
+    // No other site hears of this page. Not "no-referrer": Allow's own form would then come from origin "null", and count as signed out.
+    "referrer-policy": "same-origin",
     "x-content-type-options": "nosniff",
     // The broker is framed by any shell; every other page is top-level only (Section 7: consent never in a frame).
     "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'${formTo ? ` ${formTo}` : ""}; base-uri 'none'; frame-ancestors ${frame ? "*" : "'none'"}`,
