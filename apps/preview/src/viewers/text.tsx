@@ -56,6 +56,12 @@ export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
         {text !== undefined && (Document && reading ? <Document text={text} /> : <Code bare code={text} language={size <= COLORED ? language : ""} title={name} />)}
         {size > MOST && <p className="quiet">This is its first 2 MB. Download it for the rest.</p>}
       </main>
+      {/* Out of sight: as high as the code is on paper, for the height Alto prints (text.css). */}
+      {text !== undefined && !reading && (
+        <div className="code-block is-bare on-sheet" aria-hidden>
+          <pre>{text}</pre>
+        </div>
+      )}
       {text !== undefined && (
         <Tools label="Text">
           {Document && (
