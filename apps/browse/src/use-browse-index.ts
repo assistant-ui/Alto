@@ -45,13 +45,16 @@ export function useBrowseIndex(say: Say) {
     }
   }, []);
   const trashReads = useRef(0);
-  const load = useCallback(async () => {
+  /** One that can't be read again stays as it was. */
+  const readTrash = useCallback(() => {
     const n = ++trashReads.current;
-    // One that can't be read again stays as it was.
     void alto.files.trash().then((files) => void (n === trashReads.current && setBinned(files)), () => void (n === trashReads.current && setBinned((was) => was ?? "failed")));
+  }, []);
+  const load = useCallback(async () => {
+    readTrash();
     setListed(settled);
     await list();
-  }, [list]);
+  }, [list, readTrash]);
   // A host was still being asked, or an app's files, or who is in the shared ones: again in a moment, until each has answered or been given up on.
   // An app that didn't answer is asked again too, a few times, each after a longer wait.
   const tries = useRef(0);
@@ -68,11 +71,12 @@ export function useBrowseIndex(say: Say) {
     // Back from another app: what changed there.
     const back = () => void (document.visibilityState === "visible" && load());
     document.addEventListener("visibilitychange", back);
-    // Back from Alto's own sidebar beside this: what was pinned or unpinned there.
-    const beside = () => void list();
+    // Back from Alto's own sidebar beside this, or a window beside it: what was pinned there, deleted or put back. What is in Trash hides
+    // from the lists (withoutTrashed), so it is read with them.
+    const beside = () => (readTrash(), void list());
     window.addEventListener("focus", beside);
     return () => (document.removeEventListener("visibilitychange", back), window.removeEventListener("focus", beside));
-  }, [load, list]);
+  }, [load, list, readTrash]);
 
   /** Does it, says why if it couldn't, and lists again either way. A no to Alto's own question is not a failure. */
   async function run(work: () => Promise<unknown>, failing: string) {
