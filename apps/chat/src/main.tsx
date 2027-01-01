@@ -171,9 +171,9 @@ interface Run {
 /**
  * Chat's pages in this browser: the one in a tab and the one in the assistant's panel. The one that answers tells the
  * others how far it is, as another may be what the person looks at: the panel, once a new app is shown beside it. `over`: what
- * it came to, which is being saved; `now` is null once it is.
+ * it came to, which is being saved; `now` is null once it is, and `changed` where the file has another's in its place.
  */
-type Told = { chat: string; now: Progress | null } | { chat: string; over: Answer } | { stop: string } | { look: string };
+type Told = { chat: string; now: Progress | null; changed?: boolean } | { chat: string; over: Answer } | { stop: string } | { look: string };
 const pages = new BroadcastChannel("chat-pages");
 const tellPages = (what: Told) => pages.postMessage(what);
 
@@ -339,8 +339,10 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
         const { chat, over } = data;
         if (now.current.held[chat]) put(chat, over);
         setOthers((all) => (all[chat] ? { ...all, [chat]: { ...all[chat], over: true } } : all));
-      } else if (!data.now) setOthers(({ [data.chat]: _, ...rest }) => rest);
-      else {
+      } else if (!data.now) {
+        if (data.changed) readAnew(data.chat);
+        setOthers(({ [data.chat]: _, ...rest }) => rest);
+      } else {
         const { chat, now: next } = data;
         const there = now.current.others[chat];
         if (there) there.now.set(next);
@@ -390,6 +392,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     const next = messages.some((m) => m.id === message.id) ? messages.map((m) => (m.id === message.id ? message : m)) : [...messages, message];
     return { ...all, [chat]: { ...(all[chat] ?? { rev: 0 }), messages: next } };
   });
+  /** What this page shows of `chat` isn't what the file has: it is read again. */
+  const readAnew = (chat: string) => setHeld((all) => (all[chat] ? { ...all, [chat]: { ...all[chat], rev: -1 } } : all));
   const save = async (chat: string, message: Message, how: { run?: string; over?: string } = {}) => {
     const turn = how.run ?? message.id;
     (sent.current[chat] ??= new Set()).add(turn);
@@ -485,13 +489,14 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     setRuns((all) => ({ ...all, [chat]: { ...all[chat]!, over: true } }));
     tellPages({ chat, over: last });
     await writing.catch(() => {});
+    let changed = false;
     await save(chat, last, how).catch((e: unknown) => {
       // What stays is shown.
-      if (refusedAs(e) === "changed") setHeld((all) => (all[chat] ? { ...all, [chat]: { ...all[chat], rev: -1 } } : all));
+      if ((changed = refusedAs(e) === "changed")) readAnew(chat);
       unlessDeleted(carriedOut(e) ? new Error("An answer may not be saved whole, as your account didn't confirm it. Copy it if you need it.") : e);
     });
     done();
-    tellPages({ chat, now: null });
+    tellPages({ chat, now: null, changed });
     setRuns(({ [chat]: _, ...rest }) => rest);
   }
 
@@ -675,7 +680,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     try {
       await save(chat, closed, { run: newId(), over: markOf(last) });
     } catch (e) {
-      if (refusedAs(e) === "changed") setHeld((all) => (all[chat] ? { ...all, [chat]: { ...all[chat], rev: -1 } } : all));
+      if (refusedAs(e) === "changed") readAnew(chat);
       else problem(e);
       return false;
     }
