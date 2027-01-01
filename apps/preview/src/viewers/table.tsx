@@ -1,6 +1,7 @@
 // Tables (CSV, TSV): the first row names the columns, and a press on a name sorts by it. Only the rows in sight are
-// drawn, so a long table scrolls as a short one does. A cell that is cut short is whole at the foot once it is pressed,
-// or chosen from the keyboard: Enter chooses one, and the arrows go on from it.
+// drawn, so a long table scrolls as a short one does; for paper, every row up to PRINTED is. A cell that is cut short
+// is whole at the foot once it is pressed, or chosen from the keyboard: Enter chooses one, and the arrows go on from it.
+import "alto-ui/print.css";
 import "./table.css";
 import { ArrowDown01Icon, ArrowUp01Icon } from "@hugeicons/core-free-icons";
 import { Icon, IconButton } from "alto-ui/kit";
@@ -18,6 +19,8 @@ import { NotUtf8, Tools, useKeys, useWhole, type ViewerProps } from "../viewer";
 
 const ROW = 32;
 const MOST = 100 * 1024 * 1024;
+/** The rows drawn for paper, at most: Alto prints a page up to 100,000 px high, which holds this many with the names and what says there are more. */
+const PRINTED = 3100;
 
 /** The rows of a table's text. Quoted cells may hold the separator, line breaks and doubled quotes. Between tabs, a quote that isn't around a whole cell is a letter of it. */
 export function parse(text: string, by: string): string[][] {
@@ -95,7 +98,9 @@ export default function Table(props: ViewerProps) {
   const [signs, setSigns] = useState<ReturnType<typeof decimalSignsOf>>([]);
   const [sort, setSort] = useState<{ column: number; down: boolean }>();
   const [picked, setPicked] = useState<{ row: string[]; column: number }>();
-  const scroller = useRef<HTMLDivElement>(null);
+  /** While it is printed. */
+  const [paper, setPaper] = useState(false);
+  const scroller = useRef<HTMLElement>(null);
   const [view, setView] = useState({ top: 0, height: 800 });
   const tell = useRef({ onReady, onFail });
   tell.current = { onReady, onFail };
@@ -158,6 +163,18 @@ export default function Table(props: ViewerProps) {
     return all.sort((a, b) => order(a[sort.column] ?? "", b[sort.column] ?? "", sort.down, read));
   }, [rows, signs, sort]);
 
+  // A print is laid out as the event leaves the page, so the rows are drawn before it returns.
+  useEffect(() => {
+    const before = () => flushSync(() => setPaper(true));
+    const after = () => setPaper(false);
+    window.addEventListener("beforeprint", before);
+    window.addEventListener("afterprint", after);
+    return () => {
+      window.removeEventListener("beforeprint", before);
+      window.removeEventListener("afterprint", after);
+    };
+  }, []);
+
   // Select all has only the rows drawn, and each cell on a line of its own. Its copy is every row, as they are sorted.
   useEffect(() => {
     const onCopy = (e: ClipboardEvent) => {
@@ -172,8 +189,8 @@ export default function Table(props: ViewerProps) {
     return () => document.removeEventListener("copy", onCopy);
   }, [rows, body]);
 
-  const from = Math.max(0, Math.floor(view.top / ROW) - 10);
-  const to = Math.min(body.length, Math.ceil((view.top + view.height) / ROW) + 10);
+  const from = paper ? 0 : Math.max(0, Math.floor(view.top / ROW) - 10);
+  const to = Math.min(body.length, paper ? PRINTED : Math.ceil((view.top + view.height) / ROW) + 10);
   const grid = { gridTemplateColumns: columns.map((c) => `${c.width}px`).join(" ") };
   const value = picked && (picked.row[picked.column] ?? "");
   /** Puts the chosen cell away. What was pressed for it may go with it, so the table takes the focus. */
@@ -206,13 +223,19 @@ export default function Table(props: ViewerProps) {
   });
   return (
     <div className="table">
-      <div ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length} aria-keyshortcuts="Enter">
+      <main ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length} aria-keyshortcuts="Enter">
+        {/* Above the rows: the table's last child is them (onCopy), and an end that Alto cuts off doesn't take it. */}
+        {paper && body.length > PRINTED && (
+          <p className="table-cut">
+            Only the first {PRINTED.toLocaleString()} of {body.length.toLocaleString()} rows are printed. Download the file for the rest.
+          </p>
+        )}
         <div className="table-head" role="row" style={grid}>
           {columns.map((c, i) => {
             const on = sort?.column === i ? sort : undefined;
             return (
               <div key={i} role="columnheader" aria-sort={on ? (on.down ? "descending" : "ascending") : "none"}>
-                <button type="button" className={c.number ? "is-number" : undefined} onClick={() => setSort(on?.down ? undefined : { column: i, down: !!on })}>
+                <button type="button" className={c.number ? "on-paper is-number" : "on-paper"} onClick={() => setSort(on?.down ? undefined : { column: i, down: !!on })}>
                   <span>{c.name || `Column ${i + 1}`}</span>
                   {on && <Icon name={on.down ? ArrowDown01Icon : ArrowUp01Icon} size={14} />}
                 </button>
@@ -231,7 +254,7 @@ export default function Table(props: ViewerProps) {
             </div>
           ))}
         </div>
-      </div>
+      </main>
       {value ? (
         // The tip of the button in focus keeps the first Escape from useKeys.
         <div className="cell card" onKeyDown={(e) => e.key === "Escape" && close()}>

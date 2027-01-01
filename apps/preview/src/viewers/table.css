@@ -85,3 +85,16 @@
   overflow-wrap: anywhere;
   user-select: text;
 }
+
+.table-cut {
+  padding: 6px 18px;
+}
+@media print {
+  /* As high as the rows drawn, not as all there are. */
+  .table-scroll > [role="rowgroup"] {
+    height: auto !important;
+  }
+  .table-row {
+    break-inside: avoid;
+  }
+}
