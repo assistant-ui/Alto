@@ -138,6 +138,18 @@ export class Uploads {
     });
   }
 
+  /** The JSON an upload's parts are, at most `max` bytes: what a call says that is past the 1 MB a request carries. They go. */
+  json(id: string, max: number): unknown {
+    try {
+      if (this.#uploaded(id) > max) throw new BodyTooLarge(max);
+      const parts = this.#rows(`SELECT n, data FROM uploads WHERE id = ? ORDER BY n`, id);
+      if (!parts.length || parts.some((p, i) => Number(p.n) !== i)) throw new Error("This upload's parts aren't all here: send it again.");
+      return JSON.parse(new TextDecoder().decode(concat(parts.map((p) => new Uint8Array(p.data as ArrayBuffer)))));
+    } finally {
+      this.#rows(`DELETE FROM uploads WHERE id = ?`, id);
+    }
+  }
+
   /** The bytes of an upload's parts so far. */
   #uploaded(id: string): number {
     return Number(this.#rows(`SELECT COALESCE(SUM(LENGTH(data)), 0) AS n FROM uploads WHERE id = ?`, id)[0]?.n ?? 0);

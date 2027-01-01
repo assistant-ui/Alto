@@ -417,9 +417,11 @@ export class Repo extends DurableObject<Env> {
       for (const file of unframeFiles(await readBody(request, CALL_MAX))) oids.push(await repo.writeBlob(file));
       return json({ oids });
     }
-    if (method === "POST" && parts[0] === "upload" && parts.length === 3) return this.#uploads.handle(request, repo, parts[1], parts[2], caller.user);
-    if (method === "POST" && path === "/commit") {
-      const body = (await request.json()) as { branch?: unknown; expect?: unknown; message?: unknown; author?: Author; changes?: Record<string, unknown>; timezoneOffset?: unknown };
+    // A commit of thousands of files comes up in parts, as their paths and ids alone are past the 1 MB a request carries.
+    const inParts = parts[0] === "upload" && parts[2] === "commit";
+    if (method === "POST" && parts[0] === "upload" && parts.length === 3 && !inParts) return this.#uploads.handle(request, repo, parts[1], parts[2], caller.user);
+    if (method === "POST" && (path === "/commit" || inParts)) {
+      const body = (inParts ? this.#uploads.json(parts[1], CALL_MAX) : await request.json()) as { branch?: unknown; expect?: unknown; message?: unknown; author?: Author; changes?: Record<string, unknown>; timezoneOffset?: unknown };
       if (typeof body.branch !== "string" || typeof body.message !== "string" || !body.author?.name || !body.author.email || !body.changes) {
         return error(400, "bad-request", "Send { branch, expect, message, author, changes }.");
       }

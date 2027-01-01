@@ -226,8 +226,8 @@ export class ServerRepo {
     return new Uint8Array(await (await this.res(`/blob/${oid}?commit=${commit}`)).arrayBuffer());
   }
 
-  /** Sends bytes up in parts; then `finish` ("blob" or "bundle") on the server. */
-  private async upload<T>(data: Uint8Array, finish: "blob" | "bundle"): Promise<T> {
+  /** Sends bytes up in parts; then `finish` on the server: they are a file, a bundle, or what a commit past PART says. */
+  private async upload<T>(data: Uint8Array, finish: "blob" | "bundle" | "commit"): Promise<T> {
     const id = uploadId();
     for (let at = 0, n = 0; at < data.byteLength || n === 0; at += PART, n++) {
       await this.res(`/upload/${id}/${n}`, { method: "POST", body: data.slice(at, at + PART) });
@@ -271,7 +271,9 @@ export class ServerRepo {
     try {
       for (let on = expect, tries = 1; ; tries++) {
         try {
-          return (await this.post<{ oid: string }>("/commit", { branch, expect: on, message, author, changes: files, timezoneOffset: new Date().getTimezoneOffset() })).oid;
+          const said = { branch, expect: on, message, author, changes: files, timezoneOffset: new Date().getTimezoneOffset() };
+          const bytes = new TextEncoder().encode(JSON.stringify(said));
+          return (await (bytes.byteLength > PART ? this.upload<{ oid: string }>(bytes, "commit") : this.post<{ oid: string }>("/commit", said))).oid;
         } catch (e) {
           const now = e instanceof MovedError && tries < COMMIT_TRIES ? await again() : undefined;
           if (!now) throw e;
