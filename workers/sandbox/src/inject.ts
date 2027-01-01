@@ -1080,13 +1080,30 @@ function companionRelay(app: string) {
 export const companionRelayScript = (app: string) => `${hideWorkerScript()}(${companionRelay.toString()})(${JSON.stringify(app)});`;
 
 /**
+ * Runs inside every page of the app, its own frames too, before the agent. Chromium has its file dialogs on every `window`,
+ * but refuses them unless the page at the top of the tab is on the same origin, whatever the frame is allowed. Where it
+ * refuses them, the app doesn't find them, as in Firefox and Safari, and takes the other way it has: a link with
+ * `download`, an <input type="file">. Kept free of imports: it is stringified.
+ */
+function hideFileDialogs() {
+  try {
+    // Throws for a page on any other origin.
+    if (window.top!.location.origin === location.origin) return;
+  } catch {
+    // In Alto, or on a site that embeds the app.
+  }
+  for (const name of ["showOpenFilePicker", "showSaveFilePicker", "showDirectoryPicker"]) Reflect.deleteProperty(window, name);
+}
+
+/**
  * The agent, for an origin opened for `parent` (none recorded: null), and with `companion` (the app's companion origin)
  * the companionResponder, as one script's source. The links to the app's files (downloads.ts) come with it, and before it
- * what Firefox needs for a fetch with `keepalive` (keepalive.ts) and what hides the worker from the app (hide-worker.ts).
+ * what Firefox needs for a fetch with `keepalive` (keepalive.ts) and what hides the worker (hide-worker.ts) and the file
+ * dialogs from the app.
  */
 export function agentSource(parent: string | null, companion?: string): string {
   const agent = `(${altoAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}), ${JSON.stringify(FRAME_TOKEN_KEY)}, ${watchSlowSpots.toString()}, ${watchPageReports.toString()}, ${watchUse.toString()}, ${watchBlank.toString()}, ${atLinkClick.toString()}, ${postToShell.toString()});`;
   // After the agent, which throws on a page it stops: that page answers nobody.
   const responder = companion ? `(${companionResponder.toString()})(${JSON.stringify(companion)}, ${JSON.stringify(COMPANION_PATH)});` : "";
-  return keepaliveScript() + hideWorkerScript() + agent + downloadsScript() + responder;
+  return keepaliveScript() + hideWorkerScript() + `(${hideFileDialogs.toString()})();` + agent + downloadsScript() + responder;
 }

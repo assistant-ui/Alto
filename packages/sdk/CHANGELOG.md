@@ -110,6 +110,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   to its own next page, and nearly all of it when the app had asked for nothing in the last half minute. So were the last
   saves by `alto.backend.fetch` and `liveWorker.fetch`, with what somebody typed right before a reload. This holds for
   every app, whatever version it is built with, and needs no new build.
+- In Chrome, an app in Alto, or on a site that embeds it, no longer finds `showSaveFilePicker()`, `showOpenFilePicker()`
+  and `showDirectoryPicker()`, as in Firefox and Safari. Chrome refuses these dialogs in a frame of another site. Before,
+  an app that looked for them got a `SecurityError` at each press and could neither save nor open a file. Now it takes
+  the way it has for browsers without them, such as a link with `download` or an `<input type="file">`. In a tab of its
+  own, an app keeps them. This holds for every app, whatever version it is built with, and needs no new build.
 
 ## 0.0.19
 

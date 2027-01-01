@@ -147,7 +147,7 @@ Startup scripts can delay delivery of the worker’s messages until `DOMContentL
 
 Use a regular link such as `<a href="/sample.txt" download="notes.txt">Save notes</a>`. Include `sample.txt` in the bundle or serve it from the app. A filename in `Content-Disposition` takes precedence over the one in the link.
 
-Click the link to test it. The browser’s **Save link as** command can skip the page script. For a file the app generates in memory, give the link a `blob:` URL and set `download` to the suggested filename.
+Click the link to test it. The browser’s **Save link as** command can skip the page script. For a file the app generates in memory, give the link a `blob:` URL and set `download` to the suggested filename. Chrome’s `showSaveFilePicker()`, `showOpenFilePicker()` and `showDirectoryPicker()` aren’t there in an app’s frame, so save with such a link and open files with `<input type="file">`.
 
 In Safari and Firefox the file arrives through a hidden frame in the page. If your app sets a content security policy, allow `'self'` in `frame-src`. A policy that refuses the frame doesn’t stop the download, but both browsers then end the app’s other requests, such as an upload or a streamed answer.
 
