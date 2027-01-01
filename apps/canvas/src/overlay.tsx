@@ -50,6 +50,11 @@ export function Overlay({
   const locked = picked.length > 0 && picked.every((i) => i.lock);
   const handles = canEdit && !quiet && !locked;
   const ends = single?.kind === "line" ? endsOf(single, byId) : undefined;
+  const box = one && (single ?? union(picked.map((i) => boundsOf(i, byId))));
+  // A handle reaches 11px into what is picked, and a side 6px. Too small to be taken hold of between them, it has fewer: a drag on it still moves it.
+  const [w, h] = box ? [box.w * view.k, box.h * view.k] : [0, 0];
+  const small = w < 34 && (h < 34 || single?.kind === "text");
+  const sides = single ? SIDES.filter((side) => (side === "n" || side === "s" ? h : w) >= 24) : [];
   return (
     <div className="cv-over">
       {peers.map((peer) => {
@@ -76,13 +81,13 @@ export function Overlay({
       {picked.length > 1 && picked.map((item) => <span key={item.id} className="cv-sel is-part" style={item.kind === "line" ? at(boundsOf(item, byId)) : at(item, item.rot)} />)}
       {ends
         ? handles && (["a", "b"] as const).map((end) => <span key={end} className="cv-handle" data-handle={end} style={{ left: ends[end].x * view.k + view.x, top: ends[end].y * view.k + view.y }} />)
-        : !!one && (
-            <span className={locked ? "cv-sel is-locked" : "cv-sel"} style={single ? at(single, single.rot) : at(union(picked.map((i) => boundsOf(i, byId))))}>
+        : box && (
+            <span className={locked ? "cv-sel is-locked" : "cv-sel"} style={at(box, single?.rot)}>
               {handles && (
                 <>
                   {/* A side can be dragged too, and shows nothing. Text is as tall as its words: only its width is in hand. */}
-                  {(single ? (single.kind === "text" ? ["e", "w"] : [...SIDES, ...CORNERS]) : CORNERS).map((h) => (
-                    <span key={h} className={h.length === 1 && single?.kind !== "text" ? "cv-handle cv-side" : "cv-handle"} data-handle={h} />
+                  {(single?.kind === "text" ? (small ? ["e"] : ["e", "w"]) : small ? ["se"] : [...sides, ...CORNERS]).map((h) => (
+                    <span key={h} className={h.length === 1 && single?.kind !== "text" ? "cv-handle cv-side" : small ? "cv-handle is-beside" : "cv-handle"} data-handle={h} />
                   ))}
                   <span className="cv-handle cv-rotate" data-handle="rotate">
                     <Icon name={RotateClockwiseIcon} size={12} />

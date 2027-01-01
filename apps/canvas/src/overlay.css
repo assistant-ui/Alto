@@ -66,6 +66,13 @@
 .cv-handle:is([data-handle="a"], [data-handle="b"]) {
   cursor: move;
 }
+/* The one handle of what is too small to have it over a corner. */
+.cv-handle.is-beside {
+  translate: -10% -10%;
+}
+.cv-handle.is-beside[data-handle="e"] {
+  translate: -10% -50%;
+}
 /* A side is in hand along all of it, between its corners, and shows nothing. */
 .cv-side::after {
   display: none;
