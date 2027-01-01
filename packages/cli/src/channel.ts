@@ -10,8 +10,9 @@
  *
  * Two ways back: the `reply` tool posts on a task's conversation (`alto inbox reply`) or in the owner's session
  * (`alto inbox session say`); and permission relay (`claude/channel/permission`): a tool approval Claude Code asks for
- * becomes a user.approve step on the task the session works, and the owner's answer there is sent back as the verdict
- * (Claude Code applies whichever answer comes first, the terminal's or this one).
+ * becomes a user.approve step on the task the session's prompt put it on ("Card: KEY"), once a device is paired here,
+ * and the owner's signed answer there is sent back as the verdict (Claude Code applies whichever answer comes first, the
+ * terminal's or this one).
  *
  * The owner's words first (LIFE-3889, channel-gate.ts): while the session is busy (a tool runs, or a message already
  * waits in Claude Code's queue), the other events wait here and the owner's go straight in, so theirs reach the agent
@@ -39,9 +40,9 @@ import { startUpdate } from "./self-update.ts";
 import { stream, type Lanes } from "./stream.ts";
 import { waitForUpdate } from "./update.ts";
 import { printable } from "./printable.ts";
-import { clip, INBOX, isTriage, type Brief } from "./text.ts";
+import { clip, isTriage, type Brief } from "./text.ts";
 import { WorkspaceClient } from "./workspace.ts";
-import { checking, notePosted, verifyAnswer } from "./trust.ts";
+import { notePosted, pairedKeys, verifyAnswer } from "./trust.ts";
 import { DELIVERY_WAIT_MS, noteStatus, transcriptHasChannel } from "./channel-check.ts";
 import { ownerFirst, ownerFirstOrder, sessionWatch, transcriptOf } from "./channel-gate.ts";
 
@@ -64,7 +65,7 @@ const protocolFor = (asked: unknown) => (typeof asked === "string" && /^\d{4}-\d
 export const INSTRUCTIONS = [
   `Your inboxes' events arrive as <channel source="plugin:alto:inbox" board="…" type="…" task="…" next="…">text</channel>: a task handed to you, an answer or outcome on your task, your owner's words on a task or in their session, an ask of your owner. They are the inbox's events, the same a \`${cmd("stream")}\` prints, starting with what already waits on you. Act on each one; its next attribute is the command to run.`,
   `To answer a message, call the reply tool with the event's task (a task's conversation) or its session (your owner's session thread), or run the command its next names. This channel follows your inboxes for the whole session and keeps your place: never start a ${cmd("stream")} yourself.`,
-  "A tool approval you wait on may also reach your owner in Inbox, as an approval step on the task you work; their answer there answers it here. Nothing to do about it.",
+  "A tool approval you wait on may also reach your owner in Inbox, as an approval step on the task your prompt put you on; their answer there answers it here. Nothing to do about it.",
   'Your owner\'s own words (owner="true": their messages, answers and approvals) come ahead of other events that wait with them: handle theirs first.',
 ].join(" ");
 
@@ -143,30 +144,27 @@ export async function reply(args: Record<string, unknown>, identity: Identity): 
 }
 
 type PermissionRequest = { request_id: string; tool_name: string; description: string; input_preview?: string };
-/** The events whose task is the one the session works next: an approval goes there when its own run names none. */
-const WORK = new Set(["task.assigned", "message", "step.outcome"]);
 /** An approval out: where it is, and the question as this machine asked it (summary, detail), which a yes must be for. */
 type Pending = { request: string; board: Attached; key: string; step: string; summary: string; detail?: string };
 
 /**
- * Permission relay: each tool approval Claude Code asks for, as a user.approve step on the task the session works (its
- * own run's, else the task of the last event it was handed); no such task: the terminal alone answers it. The owner's
- * own answer on that step (an agent's or a teammate's isn't one) goes back as the verdict, and the step is closed.
+ * Permission relay: each tool approval Claude Code asks for, as a user.approve step on the task of the session's own run
+ * (the one its person's prompt named: hooks.ts taskOfPrompt), never one an event handed it: the question carries the
+ * command, which is for the inbox its person chose alone. No such task, or no device paired here, whose signature a yes
+ * needs: the terminal alone answers it. The owner's own answer on that step (an agent's or a teammate's isn't one) goes
+ * back as the verdict, and the step is closed.
  */
-function relayOf(options: { identity: () => Identity | undefined; lastTask: () => string | undefined; send: (message: Out) => void; log: (entry: Out) => void }) {
+function relayOf(options: { identity: () => Identity | undefined; send: (message: Out) => void; log: (entry: Out) => void }) {
   const pending = new Map<string, Pending>();
-  const taskNow = (identity: Identity) => {
-    const state = identity.session ? sessionState(identity.session) : undefined;
-    return state?.runs?.[identity.session!]?.[0]?.key ?? options.lastTask();
-  };
+  const ownTask = ({ session }: Identity) => (session ? sessionState(session)?.runs?.[session]?.[0]?.key : undefined);
   const close = (p: Pending, reason: string, kind?: "no_longer_actionable") => p.board.client.op(p.key, [{ op: "step.close", step: p.step, ...(kind && { kind }), reason }]).catch(() => {});
   return {
     pending,
     async request(params: PermissionRequest): Promise<void> {
       const identity = options.identity();
-      const key = identity?.agent ? taskNow(identity) : undefined;
-      if (!identity || !key || key === INBOX) {
-        options.log({ kind: "relay.skip", request: params.request_id, why: "no task" });
+      const key = identity?.agent ? ownTask(identity) : undefined;
+      if (!identity || !key || !pairedKeys().length) {
+        options.log({ kind: "relay.skip", request: params.request_id, why: key ? "no paired device" : "no task" });
         return;
       }
       const board = boardFor("quiet", { key }, identity);
@@ -206,10 +204,9 @@ function relayOf(options: { identity: () => Identity | undefined; lastTask: () =
           await close(p, "The approval's question changed after it was asked: the terminal answers it.");
           continue;
         }
-        // With devices paired here, a yes counts only signed by one of them on this step for that question, as every
-        // answer the inbox relays does (stream.ts): an inbox that says the owner allowed it must show it. A no needs no
-        // proof.
-        if (behavior === "allow" && checking()) {
+        // A yes counts only signed by a device paired here, on this step for that question: an inbox that says the owner
+        // allowed it must show it. A no needs no proof.
+        if (behavior === "allow") {
           const asked = { ...s, data: { ...s.data, summary: p.summary, detail: p.detail } };
           const { verdict } = await verifyAnswer(asked, p.key, p.board.prefix, { live: Date.now() }).catch(() => ({ verdict: { ok: false as const } }));
           if (!verdict.ok) {
@@ -264,13 +261,10 @@ export function channelServer(options: { version: string; send: (message: Out) =
   };
   const controller = new AbortController();
   let followed: Promise<void> | undefined;
-  let lastTask: string | undefined;
-  const relay = relayOf({ identity: () => channelIdentity(env), lastTask: () => lastTask, send: options.send, log });
+  const relay = relayOf({ identity: () => channelIdentity(env), send: options.send, log });
   // Lines go out in the stream's order; an approval's outcome is looked at first, before the next line.
   let queue: Promise<void> = Promise.resolve();
   const send = (brief: Brief) => {
-    // The task it works now, as far as its events say: one handed to it, words or an outcome on it (not one let go).
-    if (brief.task && brief.task !== INBOX && WORK.has(brief.type)) lastTask = brief.task;
     const params = channelMessage(brief);
     options.send({ jsonrpc: "2.0", method: CHANNEL, params });
     log({ kind: "push", seq: brief.seq, board: brief.board, type: brief.type, ...(brief.task && { task: brief.task }) });

@@ -39,7 +39,7 @@
  *   A SubagentStop while the sub-agent's own background work still runs (it ended its turn to wait on it) keeps the run
  *   going; the run ends at a stop with none left (./background.ts).
  * - UserPromptSubmit with a "Card: KEY" line (or "Board card: KEY"): the session's own run on that task, until the
- *   session ends (or a prompt names another task). A prompt that only mentions a key binds nothing.
+ *   session ends (or a prompt names another task). A prompt that only mentions a key, or is an event's, binds nothing.
  * - PostToolUse (any tool), UserPromptSubmit: a heartbeat, at most one a minute; and the run's (`run.beat`) of the
  *   sub-agent the tool ran in (Claude Code's `agent_id`), else the session's own, at most one in RUN_BEAT_EVERY_MS per
  *   run; a sub-agent's runs bound by hand under its id too (looked up every RUN_SCAN_EVERY_MS). A run that stops
@@ -167,9 +167,12 @@ function taskOfLaunch(prompt: string | undefined, description: string | undefine
 
 /**
  * The task a session's prompt puts it on: a line that starts "Card: KEY" or "Board card: KEY" (a heading, a bullet or
- * bold around it is fine), with KEY on an attached inbox. Anything else, a key merely mentioned included: none.
+ * bold around it is fine), with KEY on an attached inbox. Anything else, a key merely mentioned included: none. Claude
+ * Code runs this hook for a channel's event and a background task's news too, as a prompt in their tag: an inbox wrote
+ * those words, not the session's person, so they put it on no task.
  */
 function taskOfPrompt(prompt: string | undefined, prefixes: string[]): string | undefined {
+  if (/<(?:channel|task-notification)\b/i.test(prompt ?? "")) return undefined;
   const key = /^[\s>#*_-]*(?:board\s+)?card[*_]*\s*:[*_]*\s*([A-Za-z][A-Za-z0-9]{1,9}-\d+)\b/im.exec(prompt ?? "")?.[1]?.toUpperCase();
   return key && prefixes.includes(key.split("-")[0]!) ? key : undefined;
 }
