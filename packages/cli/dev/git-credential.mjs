@@ -7,7 +7,7 @@ import { ReadStream, isatty } from "node:tty";
 import { unstoppable } from "../src/auth.ts";
 import { configDir } from "../src/config.ts";
 import { DEFAULT_SITE, OLD_SITE } from "../src/site.ts";
-import { causeMessage, printable } from "../src/printable.ts";
+import { fetchMessage, printable } from "../src/printable.ts";
 import { shellWord } from "../src/shell.ts";
 import { LOOPBACK_HOSTS, canOpenBrowser, openInBrowser, sameSecret } from "./loopback.mjs";
 import { mkdirPrivate, readJson, writePrivate } from "./private-files.mjs";
@@ -220,7 +220,7 @@ function takeOver(lock, seen) {
 const gitFetch = (url, init = {}) =>
   fetch(url, { redirect: "error", signal: AbortSignal.timeout(15_000), ...init }).catch((e) => {
     throw new GitError(
-      `Could not reach ${new URL(url).origin}: ${causeMessage(e.cause, e.message)}`,
+      `Could not reach ${new URL(url).origin}: ${fetchMessage(e)}`,
     );
   });
 
