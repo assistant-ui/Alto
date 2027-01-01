@@ -195,7 +195,7 @@ export function tabNavigation(id: string, stepKey: string, route: () => Route, k
       const doc = (push && loadedNow ? undefined : first || (loadedNow && !again) ? here?.doc : was.doc) ?? crypto.randomUUID();
       // The step's page: Alto sent it there or booted its frame again (in a new window), or the app loaded it again. One the
       // app put there itself (a link to where it is, a form, location.replace()) has its own state, and starts at its top.
-      const landed = loadedNow && here?.path === now && (next?.kind === "history" || view !== iframe.contentWindow || !(step.push || step.replaced));
+      const landed = loadedNow && here?.path === now && (next?.kind === "history" || view !== iframe.contentWindow || !(step.push || step.replaced || step.navigated));
       view = iframe.contentWindow;
       // The address named another page while the app launched: it goes there, and the address stays.
       const asked = (first || landed) && now !== undefined && active && shows(id, side) ? moveFor(id, stepNow(), { path: now, state: step.state ?? null, doc }, side) : undefined;

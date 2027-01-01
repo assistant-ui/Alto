@@ -498,6 +498,8 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       owned: shellHistory,
       loaded,
       ...(loaded && loadType === "back_forward" ? { returned: Date.now() - performance.now() } : {}),
+      // A link, a form or location made this load: without window.navigation, `replaced` doesn't say.
+      ...(loaded && loadType === "navigate" ? { navigated: true } : {}),
       // Also once it is told to stop, as its tab goes behind another: the step it comes back to is compared with it. And at
       // once after a page whose history the shell owned (it left `before`): one the app loaded again still has its step's
       // state, and the shell needn't give it that.
