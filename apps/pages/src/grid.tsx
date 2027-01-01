@@ -6,6 +6,7 @@ import { Icon, IconButton, Item, Line, Menu, Sub } from "alto-ui/kit";
 import kit from "alto-ui/kit/all.css?inline";
 import { themed } from "alto-ui/kit/theme";
 import { useRefusedCaret } from "alto-ui/refused-caret";
+import { carriedIds, newId } from "alto-ui/table-ids";
 import { useCodeText } from "alto-ui/use-code-text";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { GRID, gridText, MAX, type Cell } from "../shared/doc";
@@ -22,6 +23,14 @@ const head = (theme: "light" | "dark") =>
 const HEADS = { light: head("light"), dark: head("dark") };
 
 const EMPTY: Cell = { name: "", html: "" };
+type Keyed = Cell & { key: number };
+/** The boxes of `text`, each with the key it had in `was`, by what it says: as a table of a row each. One that can't be told from another has a new one, so nothing open on it goes on to a box that isn't it. */
+function keyed(text: string, was: Keyed[]): Keyed[][] {
+  const rows = gridIn(text);
+  const says = (cells: Cell[]) => cells.map(({ name, html }) => [name, html]);
+  const keys = was.length ? carriedIds(says(was), says(rows.flat()), { rows: was.map((cell) => cell.key), columns: [0, 1] }).rows : rows.flat().map(newId);
+  return rows.map((row) => row.map((cell) => ({ ...cell, key: keys.shift()! })));
+}
 /** A list with `gone` of it at `at` taken out, and these put there. */
 const put = <T,>(list: T[], at: number, gone: number, ...these: T[]) => [...list.slice(0, at), ...these, ...list.slice(at + gone)];
 
@@ -29,8 +38,7 @@ const put = <T,>(list: T[], at: number, gone: number, ...these: T[]) => [...list
 export function DocGrid({ text, canEdit, focus, dark, onWrite, onRemove, onProblem }: { text: string; canEdit: boolean; focus?: boolean; dark: boolean; onWrite: (text: string) => boolean; onRemove: () => void; onProblem: (text: string) => void }) {
   // What is shown is this person's own, the moment they type it; what someone else changed meanwhile replaces it. Each
   // has a key of its own here, so one that moves keeps its code open.
-  const seq = useRef(0);
-  const [rows, setRows] = useState(() => gridIn(text).map((row) => row.map((cell) => ({ ...cell, key: seq.current++ }))));
+  const [rows, setRows] = useState(() => keyed(text, []));
   /** The cells whose code shows: at first the empty ones, which have nothing else to show. */
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set(canEdit ? rows.flat().filter((cell) => !cell.html).map((cell) => cell.key) : []));
   /** The cell whose code takes the keyboard: one this person just made. */
@@ -39,8 +47,7 @@ export function DocGrid({ text, canEdit, focus, dark, onWrite, onRemove, onProbl
   useEffect(() => {
     if (text === mine.current) return;
     mine.current = text;
-    // By their places: a change of someone else's words leaves the open code open.
-    setRows((was) => gridIn(text).map((row, r) => row.map((cell, c) => ({ ...cell, key: was[r]?.[c]?.key ?? seq.current++ }))));
+    setRows((was) => keyed(text, was.flat()));
   }, [text]);
   /** Makes these its boxes; false where the page has no room for them, once the person was told why. */
   const change = (to: typeof rows) => {
@@ -57,7 +64,7 @@ export function DocGrid({ text, canEdit, focus, dark, onWrite, onRemove, onProbl
   /** Puts a new box in row `r`, before the one at `c`; with no `c`, in a row of its own before that row. */
   const add = (cell: Cell, r: number, c?: number) => {
     if (full) return onProblem(`HTML holds at most ${GRID.cells} boxes.`);
-    const made = { name: cell.name, html: cell.html, key: seq.current++ };
+    const made = { name: cell.name, html: cell.html, key: newId() };
     const kept = change(c === undefined ? put(rows, r, 0, [made]) : put(rows, r, 1, put(rows[r]!, c, 0, made)));
     if (kept && !cell.html) (show(made.key, true), setFresh(made.key));
   };
@@ -74,13 +81,21 @@ export function DocGrid({ text, canEdit, focus, dark, onWrite, onRemove, onProbl
   /** Whether it has nowhere to go that way. */
   const stuck = (r: number, by: -1 | 1) => rows[r]!.length === 1 && !rows[r + by];
   const show = (key: number, code: boolean) => setOpen((was) => new Set(code ? [...was, key] : [...was].filter((k) => k !== key)));
+  // A row keeps its name while any box of it is there, so one that comes or goes beside them leaves the others as they are.
+  const rowOf = useRef(new Map<number, number>()).current;
+  const named = new Set<number>();
+  const names = rows.map((row) => {
+    const name = row.map((cell) => rowOf.get(cell.key)).find((one) => one !== undefined && !named.has(one)) ?? newId();
+    named.add(name);
+    for (const cell of row) rowOf.set(cell.key, name);
+    return name;
+  });
 
   return (
     <div className="doc-grid">
       <div className="doc-grid-rows">
         {rows.map((row, r) => (
-          // Its oldest box names a row, so a new one beside it leaves the others as they are.
-          <div key={Math.min(...row.map((cell) => cell.key))} className="doc-grid-row">
+          <div key={names[r]} className="doc-grid-row">
             {row.map((cell, c) => (
               <GridCell key={cell.key} cell={cell} code={open.has(cell.key)} focus={cell.key === fresh} canEdit={canEdit} dark={dark} onCode={(code) => show(cell.key, code)} onChange={(to) => change(put(rows, r, 1, put(row, c, 1, { ...cell, ...to })))}>
                 <Menu label={cell.name || "Box"} width={184} trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}>

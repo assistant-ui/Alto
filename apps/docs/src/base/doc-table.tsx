@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { carried } from 'alto-ui/lay';
 import { movedCell } from 'alto-ui/lay-blocks';
-import { actedRows, carriedIds, freshIds, type TableIds } from '../table-ids';
+import { actedRows, useTableIds } from 'alto-ui/table-ids';
 import { DropdownItem, DropdownMenu } from './dropdown-menu';
 import { Icon, type IconName } from './icon';
 import { MenuSeparator } from './menu';
@@ -113,14 +113,7 @@ export function DocTable({ value, defaultValue = EMPTY, onChange, header = true,
 
   const setCell = (r: number, c: number, text: string) => setRows(rows.map((row, i) => (i === r ? row.map((cell, j) => (j === c ? text : cell)) : row)));
   /* Each row and column has an id for as long as it is there, so a cell keeps its element, and with it its Undo, wherever it goes. */
-  const [ids] = useState<TableIds>(() => ({ of: rows, now: freshIds(rows), next: null }));
-  const grid = JSON.stringify(rows);
-  const local = ids.next?.of === grid ? ids.next.now : null;
-  if (JSON.stringify(ids.of) !== grid) {
-    ids.now = local ?? carriedIds(ids.of, rows, ids.now);
-    ids.next = null;
-    ids.of = rows;
-  }
+  const { ids, local } = useTableIds(rows);
   const run = (action: DocTableAction, index: number) => {
     setRows(actedRows(ids, index, (grid) => applyDocTableAction(grid, action, index)));
   };
@@ -135,7 +128,7 @@ export function DocTable({ value, defaultValue = EMPTY, onChange, header = true,
     const was = drawn.current;
     drawn.current = rows;
     /* A menu action and its Undo keep the focused element. Text alone cannot tell identical cells apart. */
-    if (!held || local || JSON.stringify(was) === grid) return;
+    if (!held || local || JSON.stringify(was) === JSON.stringify(rows)) return;
     const to = movedCell(was, rows, held);
     const cell = to && cellAt(root.current, to);
     if (cell && cell === document.activeElement) return;

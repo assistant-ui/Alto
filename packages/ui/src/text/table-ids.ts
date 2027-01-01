@@ -1,22 +1,25 @@
-// Which row and column of a table is which, as rows and columns come, go and move: their keys, so that a cell keeps its
-// element. Its Undo and its caret belong to that element: in another cell's, Undo would write its words there.
-import { movedCell } from "alto-ui/lay-blocks";
+// Which row and column of a table is which, as rows and columns come, go and move (alto-ui/table-ids): their keys, so that a
+// cell keeps its element. Its Undo, its caret and its open menu belong to that element: in another cell's, Undo would write
+// its words there, and Delete take that one out.
+import { useState } from "react";
+import { movedCell } from "./lay-blocks";
 
 /** An id for each row and each column, in their order. */
 type Ids = { rows: number[]; columns: number[] };
 export type TableIds = { of: string[][]; now: Ids; next: { of: string; now: Ids } | null };
 
 let made = 0;
-const id = () => ++made;
+/** An id nothing else on the page has. */
+export const newId = () => ++made;
 const columnsOf = (rows: string[][]) => rows[0]!.map((_, c) => rows.map((row) => row[c]!));
 const lines = (rows: string[][]) => rows.map((row) => JSON.stringify(row));
 
-export const freshIds = (rows: string[][]): Ids => ({ rows: rows.map(id), columns: rows[0]!.map(id) });
+export const freshIds = (rows: string[][]): Ids => ({ rows: rows.map(newId), columns: rows[0]!.map(newId) });
 
 /** The ids after a change of the table's shape made here. `act` makes that change to any table of the same shape. */
 function actedIds(ids: Ids, act: (rows: string[][]) => string[][]): Ids {
   const now = act(ids.rows.map((r) => ids.columns.map((c) => `${r} ${c}`)));
-  const from = (cells: string[], i: 0 | 1) => Number(cells.find(Boolean)?.split(" ")[i]) || id();
+  const from = (cells: string[], i: 0 | 1) => Number(cells.find(Boolean)?.split(" ")[i]) || newId();
   return { rows: now.map((row) => from(row, 0)), columns: columnsOf(now).map((column) => from(column, 1)) };
 }
 
@@ -50,7 +53,7 @@ export function actedRows(table: TableIds, index: number, act: (rows: string[][]
 /** Each of `now` with the id it had, where it can be no other: it reads as before, and nothing else does. */
 function kept(was: string[], now: string[], ids: number[]): number[] {
   const at = (all: string[], line: string) => (all.indexOf(line) === all.lastIndexOf(line) ? all.indexOf(line) : -1);
-  return now.map((line) => (at(now, line) >= 0 ? ids[at(was, line)] : undefined) ?? id());
+  return now.map((line) => (at(now, line) >= 0 ? ids[at(was, line)] : undefined) ?? newId());
 }
 
 /**
@@ -74,4 +77,17 @@ export function carriedIds(was: string[][], now: string[][], ids: Ids): Ids {
     return to?.r === r && to.c === c;
   };
   return was.every((_, r) => stays(r, 0)) && was[0]!.every((_, c) => stays(0, c)) ? ids : freshIds(now);
+}
+
+/** The ids of `rows` as they are drawn now. `local`: they are so by an action made here (actedRows) or its Undo. */
+export function useTableIds(rows: string[][]): { ids: TableIds; local: boolean } {
+  const [ids] = useState<TableIds>(() => ({ of: rows, now: freshIds(rows), next: null }));
+  const grid = JSON.stringify(rows);
+  const local = ids.next?.of === grid;
+  if (JSON.stringify(ids.of) !== grid) {
+    ids.now = local ? ids.next!.now : carriedIds(ids.of, rows, ids.now);
+    ids.next = null;
+    ids.of = rows;
+  }
+  return { ids, local };
 }

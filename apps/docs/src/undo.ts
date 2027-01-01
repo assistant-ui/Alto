@@ -1,5 +1,5 @@
 import type { Block, Doc, Edit } from "../shared/doc";
-import { deletedLines, type Restore } from "./table-ids";
+import { deletedLines, type Restore } from "alto-ui/table-ids";
 
 export type Step = { list: Block[]; under: EventTarget } | { block: Block; above: string[] } | { id: string; restore: Restore };
 

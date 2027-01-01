@@ -6,6 +6,7 @@ import { commitFirst, composing, shortcutKey } from "../input/keys";
 import { carriedSelection, lay } from "../text/lay";
 import { movedCell } from "../text/lay-blocks";
 import { stretch } from "../text/rebase";
+import { actedRows, useTableIds } from "../text/table-ids";
 import { cx } from "./cx";
 import { Icon } from "./icons";
 import { Item, Line, Menu } from "./menu";
@@ -39,8 +40,11 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
   const cell = ({ r, c }: At) => node.current?.querySelector<HTMLTextAreaElement>(`[data-cell="${r}:${c}"]`);
   /** What the cell the keyboard is in shows, and where the caret is in it. */
   const shown = useRef({ words: "", from: 0, to: 0 });
+  /** Each row and column has an id for as long as it is there: a cell keeps its element, and with it its Undo and its open menu, wherever it goes. A menu closes as its cell goes, or another is the first, which has the grips. */
+  const { ids } = useTableIds(rows);
+  const key = (r: number, c: number) => `${ids.now.rows[r]} ${ids.now.columns[c]}`;
   /** The cell a word is being composed in (Japanese, an accent), and what it shows until that is done. */
-  const [composed, setComposed] = useState<At & { words: string }>();
+  const [composed, setComposed] = useState<{ key: string; words: string }>();
   const look = (field: HTMLTextAreaElement) => void (shown.current = { words: field.value, from: field.selectionStart, to: field.selectionEnd });
   /** The cell the keyboard is in, also as its field goes from the page with a row that somebody else took out. */
   const held = useRef<At | undefined>(undefined);
@@ -61,7 +65,10 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
     // Taken out itself: the cell in its place is another one, and nothing is typed into that unasked.
     if (!to) return void (mine ? cell({ r: Math.min(held.current.r, rows.length - 1), c: Math.min(held.current.c, wide - 1) })?.focus({ preventScroll: true }) : cell(held.current)?.blur());
     const there = cell(to);
-    if (!there || (there === document.activeElement && !mine)) return;
+    if (!there) return;
+    held.current = to;
+    setAt((was) => was && to);
+    if (there === document.activeElement && !mine) return;
     const { words, from, to: till } = shown.current;
     // Where an Undo changed the cell the keyboard is in, the caret goes after that.
     const end = mine && there.value !== words ? stretch(words, there.value).toB : undefined;
@@ -100,7 +107,7 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
     if (field.value === shown.current.words) return;
     // While a word is composed the cell may show less than it has by now.
     const words = lay(shown.current.words, field.value, rows[r]![c]!, true).text;
-    if (composed) setComposed({ r, c, words: field.value });
+    if (composed) setComposed({ key: key(r, c), words: field.value });
     look(field);
     change(rows.map((row, i) => (i === r ? row.map((was, j) => (j === c ? words : was)) : row)));
   };
@@ -109,12 +116,14 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
     out.splice(to, 0, ...out.splice(from, 1));
     return out;
   };
-  const addRow = (r: number) => rows.length < TABLE.rows && change([...rows.slice(0, r), Array.from({ length: wide }, () => ""), ...rows.slice(r)], { r, c: at?.c ?? 0 });
-  const addColumn = (c: number) => wide < TABLE.columns && change(rows.map((row) => [...row.slice(0, c), "", ...row.slice(c)]), { r: at?.r ?? 0, c });
-  const moveRow = (r: number, to: number) => change(moved(rows, r, to), { r: to, c: at?.c ?? 0 });
-  const moveColumn = (c: number, to: number) => change(rows.map((row) => moved(row, c, to)), { r: at?.r ?? 0, c: to });
-  const deleteRow = (r: number) => change(rows.filter((_, i) => i !== r), { r: Math.min(r, rows.length - 2), c: at?.c ?? 0 });
-  const deleteColumn = (c: number) => change(rows.map((row) => row.filter((_, j) => j !== c)), { r: at?.r ?? 0, c: Math.min(c, wide - 2) });
+  /** A change of the table's shape, at row or column `i`. */
+  const act = (i: number, make: (rows: string[][]) => string[][], to: At) => change(actedRows(ids, i, make), to);
+  const addRow = (r: number) => rows.length < TABLE.rows && act(r, (rows) => [...rows.slice(0, r), Array.from({ length: wide }, () => ""), ...rows.slice(r)], { r, c: at?.c ?? 0 });
+  const addColumn = (c: number) => wide < TABLE.columns && act(c, (rows) => rows.map((row) => [...row.slice(0, c), "", ...row.slice(c)]), { r: at?.r ?? 0, c });
+  const moveRow = (r: number, to: number) => act(r, (rows) => moved(rows, r, to), { r: to, c: at?.c ?? 0 });
+  const moveColumn = (c: number, to: number) => act(c, (rows) => rows.map((row) => moved(row, c, to)), { r: at?.r ?? 0, c: to });
+  const deleteRow = (r: number) => act(r, (rows) => rows.filter((_, i) => i !== r), { r: Math.min(r, rows.length - 2), c: at?.c ?? 0 });
+  const deleteColumn = (c: number) => act(c, (rows) => rows.map((row) => row.filter((_, j) => j !== c)), { r: at?.r ?? 0, c: Math.min(c, wide - 2) });
 
   const undo = (again: boolean) => {
     undone.current = true;
@@ -207,18 +216,18 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
         <table className="cells-grid" style={{ minWidth: wide * 96 }}>
           <tbody>
             {rows.map((row, r) => (
-              <tr key={r} className="cells-row">
+              <tr key={ids.now.rows[r]} className="cells-row">
                 {row.map((words, c) => {
-                  const Cell = r ? "td" : "th";
                   return (
-                    <Cell key={c} scope={r ? undefined : "col"} className={cx("cells-cell", !r && "is-header")}>
+                    // No th: a row that comes to be the first would lose its cells' elements.
+                    <td key={ids.now.columns[c]} role={r ? undefined : "columnheader"} className={cx("cells-cell", !r && "is-header")}>
                       {onChange && !r && grip("column", c)}
                       {onChange && !c && grip("row", r)}
                       {/* The field is as high as its words: they are written again under it, unseen, and it takes the room they do. */}
                       <div className="cells-text" data-words={`${words}\u200b`}>
-                        <textarea rows={1} data-cell={`${r}:${c}`} aria-label={`Row ${r + 1}, column ${c + 1}`} value={composed?.r === r && composed.c === c ? composed.words : words} readOnly={!onChange} spellCheck onFocus={(e) => (look(e.currentTarget), setAt((held.current = { r, c })))} onSelect={(e) => look(e.currentTarget)} onCompositionStart={(e) => setComposed({ r, c, words: e.currentTarget.value })} onCompositionEnd={(e) => (type(r, c, e.currentTarget), setComposed(undefined))} onBlur={() => (setComposed(undefined), (held.current = undefined))} onChange={(e) => type(r, c, e.currentTarget, (e.nativeEvent as InputEvent).inputType)} onKeyDown={(e) => onKeyDown(e, r, c)} />
+                        <textarea rows={1} data-cell={`${r}:${c}`} aria-label={`Row ${r + 1}, column ${c + 1}`} value={composed?.key === key(r, c) ? composed.words : words} readOnly={!onChange} spellCheck onFocus={(e) => (look(e.currentTarget), setAt((held.current = { r, c })))} onSelect={(e) => look(e.currentTarget)} onCompositionStart={(e) => setComposed({ key: key(r, c), words: e.currentTarget.value })} onCompositionEnd={(e) => (type(r, c, e.currentTarget), setComposed(undefined))} onBlur={() => (setComposed(undefined), (held.current = undefined))} onChange={(e) => type(r, c, e.currentTarget, (e.nativeEvent as InputEvent).inputType)} onKeyDown={(e) => onKeyDown(e, r, c)} />
                       </div>
-                    </Cell>
+                    </td>
                   );
                 })}
               </tr>
