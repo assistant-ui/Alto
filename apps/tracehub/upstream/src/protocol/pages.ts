@@ -1,4 +1,4 @@
-// A copy of assistant-ui/tracehub src/protocol/pages.ts at 4f66f2eb5ff8d1ece9b65dfb40a76047b5e7b69b: change it there, then pnpm tracehub:sync.
+// A copy of assistant-ui/tracehub src/protocol/pages.ts at c03cbf7318ce9a5c0817aaa8ff2ef10cb4f3df5c: change it there, then pnpm tracehub:sync.
 import type { ContextConversation } from "./context.js";
 import type { TraceUpload } from "./trace.js";
 

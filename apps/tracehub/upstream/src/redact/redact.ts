@@ -1,4 +1,4 @@
-// A copy of assistant-ui/tracehub src/redact/redact.ts at 4f66f2eb5ff8d1ece9b65dfb40a76047b5e7b69b: change it there, then pnpm tracehub:sync.
+// A copy of assistant-ui/tracehub src/redact/redact.ts at c03cbf7318ce9a5c0817aaa8ff2ef10cb4f3df5c: change it there, then pnpm tracehub:sync.
 // A redacted span becomes a placeholder that says what it was, never its
 // value: `[secret:github-token]`, `[email:@example.com]`, `[phone]`.
 export function placeholder(type: string): string {
@@ -53,6 +53,19 @@ function whole(type: string, re: RegExp, as = placeholder(type)): Detector {
         return as;
       }),
   };
+}
+
+// A key known by its start. It may begin where a word does, and right after an
+// escape whose last letter would hide that: a URL's (`%3DAKIA…`), or a line
+// break or character in JSON within JSON (`\\nAKIA…`).
+function key(type: string, re: RegExp): Detector {
+  return whole(
+    type,
+    new RegExp(
+      `(?:\\b|(?<=%[0-9A-Fa-f]{2}|\\\\[nrt]|\\\\u[0-9A-Fa-f]{4}))(?:${re.source})`,
+      re.flags,
+    ),
+  );
 }
 
 function keepPrefix(
@@ -189,54 +202,44 @@ const DETECTORS: Detector[] = [
     "pem_block",
     /-----BEGIN [A-Z ]+-----(?:[\s\S]*?-----END [A-Z ]+-----|[\s\S]*$)/g,
   ),
-  whole("anthropic_key", /\bsk-ant-[A-Za-z0-9_-]{8,}\b/g),
-  whole("openai_key", /\bsk-[A-Za-z0-9_-]{8,}\b/g),
-  whole("stripe_key", /\b[sr]k_(?:live|test)_[A-Za-z0-9]{8,}\b/g),
-  whole("webhook_secret", /\bwhsec_[A-Za-z0-9]{8,}\b/g),
-  whole("github_token", /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g),
-  whole("github_token", /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g),
-  whole("gitlab_token", /\bglpat-[A-Za-z0-9_-]{16,}\b/g),
-  whole("aws_key", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g),
-  whole("slack_token", /\bxox[abpr]-[A-Za-z0-9-]{10,}\b/g),
-  whole("google_api_key", /\bAIza[0-9A-Za-z_-]{30,}\b/g),
+  key("anthropic_key", /sk-ant-[A-Za-z0-9_-]{8,}\b/g),
+  key("openai_key", /sk-[A-Za-z0-9_-]{8,}\b/g),
+  key("stripe_key", /[sr]k_(?:live|test)_[A-Za-z0-9]{8,}\b/g),
+  key("webhook_secret", /whsec_[A-Za-z0-9]{8,}\b/g),
+  key("github_token", /gh[pousr]_[A-Za-z0-9]{20,}\b/g),
+  key("github_token", /github_pat_[A-Za-z0-9_]{20,}\b/g),
+  key("gitlab_token", /glpat-[A-Za-z0-9_-]{16,}\b/g),
+  key("aws_key", /(?:AKIA|ASIA)[0-9A-Z]{16}\b/g),
+  key("slack_token", /xox[abpr]-[A-Za-z0-9-]{10,}\b/g),
+  key("google_api_key", /AIza[0-9A-Za-z_-]{30,}\b/g),
   // What Google AI Studio makes since May 2026: about 50 characters after the
-  // dot, a length Google doesn't document. In a URL it may follow an escape
-  // (`%3DAQ.…`), whose last letter is no word's end.
-  whole("google_api_key", /(?:\b|(?<=%[0-9A-Fa-f]{2}))AQ\.[A-Za-z0-9_-]{30,}/g),
+  // dot, a length Google doesn't document.
+  key("google_api_key", /AQ\.[A-Za-z0-9_-]{30,}/g),
   // A user's or, with one more letter (`ya29.c.`), a service account's.
-  whole(
-    "google_oauth_token",
-    /(?:\b|(?<=%[0-9A-Fa-f]{2}))ya29\.(?:[a-z]\.)?[A-Za-z0-9_-]{20,}/g,
-  ),
-  whole("neon_key", /\bnpg_[A-Za-z0-9]{8,}\b/g),
-  whole("pat_token", /\bpat_[A-Za-z0-9_-]{16,}\b/g),
-  whole("square_token", /\bsq0[a-z]{3}-[A-Za-z0-9_-]{16,}\b/g),
-  whole("dotted_token", /\btoken\.[A-Za-z0-9_-]{20,}\b/g),
-  whole("npm_token", /\bnpm_[A-Za-z0-9]{36}\b/g),
-  whole("huggingface_token", /\bhf_[A-Za-z0-9]{30,}\b/g),
-  whole("pypi_token", /\bpypi-[A-Za-z0-9_-]{50,}/g),
-  whole("sendgrid_key", /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g),
-  whole("linear_key", /\blin_(?:api|oauth)_[A-Za-z0-9]{20,}\b/g),
-  whole("shopify_token", /\bshp(?:at|ss|ca|pa)_[a-fA-F0-9]{32}\b/g),
-  whole(
-    "doppler_token",
-    /\bdp\.(?:st|ct|sa|scim|audit|pt)\.[A-Za-z0-9_-]{20,}/g,
-  ),
-  whole("sentry_token", /\bsntr[ysu]_[A-Za-z0-9_=+/.-]{20,}/g),
-  whole("age_secret_key", /\bAGE-SECRET-KEY-1[0-9A-Z]{58}\b/g),
-  whole("telegram_bot_token", /\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b/g),
-  whole(
+  key("google_oauth_token", /ya29\.(?:[a-z]\.)?[A-Za-z0-9_-]{20,}/g),
+  key("neon_key", /npg_[A-Za-z0-9]{8,}\b/g),
+  key("pat_token", /pat_[A-Za-z0-9_-]{16,}\b/g),
+  key("square_token", /sq0[a-z]{3}-[A-Za-z0-9_-]{16,}\b/g),
+  key("dotted_token", /token\.[A-Za-z0-9_-]{20,}\b/g),
+  key("npm_token", /npm_[A-Za-z0-9]{36}\b/g),
+  key("huggingface_token", /hf_[A-Za-z0-9]{30,}\b/g),
+  key("pypi_token", /pypi-[A-Za-z0-9_-]{50,}/g),
+  key("sendgrid_key", /SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g),
+  key("linear_key", /lin_(?:api|oauth)_[A-Za-z0-9]{20,}\b/g),
+  key("shopify_token", /shp(?:at|ss|ca|pa)_[a-fA-F0-9]{32}\b/g),
+  key("doppler_token", /dp\.(?:st|ct|sa|scim|audit|pt)\.[A-Za-z0-9_-]{20,}/g),
+  key("sentry_token", /sntr[ysu]_[A-Za-z0-9_=+/.-]{20,}/g),
+  key("age_secret_key", /AGE-SECRET-KEY-1[0-9A-Z]{58}\b/g),
+  key("telegram_bot_token", /\d{8,10}:AA[A-Za-z0-9_-]{33}\b/g),
+  key(
     "slack_webhook",
-    /\bhttps:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9/_-]+/g,
+    /https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9/_-]+/g,
   ),
-  whole(
+  key(
     "discord_webhook",
-    /\bhttps:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+/g,
+    /https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+/g,
   ),
-  whole(
-    "jwt",
-    /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]*)?/g,
-  ),
+  key("jwt", /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]*)?/g),
   keepPrefix(
     "authorization_header",
     /(\bauthorization\s*[:=]\s*)(?:(?:bearer|basic|token)\s+)?\S+/gi,
