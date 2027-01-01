@@ -63,10 +63,10 @@ function textIn(node: Node, whole: boolean): string {
 
 /**
  * `value`: its text; `tags`: what is a tag in it, each where it says (`at`). It is as tall as its text, up to what CSS allows. `label`
- * is for a screen reader, `placeholder` what stands in it while it is empty. `onChange` and `onSelect` get the field, and it
- * is what `box` has too: its `value` and its caret are a textarea's.
+ * is for a screen reader, `placeholder` what stands in it while it is empty. `onChange` and `onSelect` get the field (and
+ * `onChange` the letters that were typed, where it was those), and it is what `box` has too: its `value` and its caret are a textarea's.
  */
-export function TagField({ box, label, placeholder, value, tags, onChange, onSelect, className, ...rest }: { box?: Ref<TagBox>; label: string; placeholder?: string; value: string; tags: Tag[]; onChange: (field: TagBox) => void; onSelect?: (field: TagBox) => void } & Omit<HTMLAttributes<HTMLDivElement>, "onChange" | "onSelect" | "children">) {
+export function TagField({ box, label, placeholder, value, tags, onChange, onSelect, className, ...rest }: { box?: Ref<TagBox>; label: string; placeholder?: string; value: string; tags: Tag[]; onChange: (field: TagBox, typed: string | null) => void; onSelect?: (field: TagBox) => void } & Omit<HTMLAttributes<HTMLDivElement>, "onChange" | "onSelect" | "children">) {
   const field = useRef<TagBox>(null);
   const drawn = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -130,7 +130,7 @@ export function TagField({ box, label, placeholder, value, tags, onChange, onSel
   }, []);
   return (
     <>
-      <div ref={field} {...rest} className={cx("tag-field", className)} role="textbox" aria-multiline aria-label={label} aria-placeholder={placeholder} data-label={value ? undefined : placeholder} contentEditable="plaintext-only" translate="no" suppressContentEditableWarning onInput={() => onChange(field.current!)} />
+      <div ref={field} {...rest} className={cx("tag-field", className)} role="textbox" aria-multiline aria-label={label} aria-placeholder={placeholder} data-label={value ? undefined : placeholder} contentEditable="plaintext-only" translate="no" suppressContentEditableWarning onInput={(e) => onChange(field.current!, (e.nativeEvent as InputEvent).data)} />
       <div ref={drawn} hidden>
         {tags.map((tag, i) => (
           <AppName key={i} media={tag.icon} color={tag.color}>{tag.name}</AppName>

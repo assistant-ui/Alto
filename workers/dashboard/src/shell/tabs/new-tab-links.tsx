@@ -46,9 +46,9 @@ export function useNewTabLinks(field: RefObject<TagBox | null>, words: string, o
     tags: named.map(tagOf),
     /** What has a tag in the field. */
     used: () => tagged(field.current!, named),
-    typed: (el: TagBox) => {
+    typed: (el: TagBox, typed: string | null) => {
       setLinked({ words: el.value, named: el.placed(named) });
-      sign.typed(el, offered);
+      sign.typed(el, offered, typed);
     },
     selected: sign.selected,
     toggle: () => sign.toggle(offered),

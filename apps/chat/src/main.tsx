@@ -1877,10 +1877,10 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
   /** Both as they are, also for one that changes them later (dictation). */
   const now = useRef({ text, named });
   /** What the person did in the field: the tags are where it has them. */
-  const written = (field: TagBox) => {
+  const written = (field: TagBox, typed: string | null) => {
     const next = field.placed(now.current.named);
     if (next.some((n, i) => String(n.at) !== String(now.current.named[i]!.at))) name(next);
-    sign.typed(field, offered);
+    sign.typed(field, offered, typed);
   };
   const link = ({ label, link }: LinkRow) => {
     if (!link) return links.ask();

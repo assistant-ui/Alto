@@ -172,14 +172,12 @@ export function useAt(field: RefObject<Field | null>, words: string, onWords: (w
       // With a finger the keyboard stays away: the menu is there to be pressed.
       if (matchMedia("(pointer: fine)").matches) field.current!.focus();
     },
-    /** The field's new words, as they are typed. */
-    typed: ({ value, selectionStart: to }: Field, offered: boolean) => {
+    /** The field's new words, as they are typed. `typed`: what was, as the browser says it: the words alone don't tell an "@" typed over others. */
+    typed: ({ value, selectionStart: to }: Field, offered: boolean, typed: string | null) => {
       moved.current = undefined;
       onWords(value);
       setCaret(to);
-      // In an empty last line it takes the place of the break with which the browser keeps that line open.
-      const one = value.length === words.length + 1 || `${value.slice(0, -1)}\n` === words;
-      if (!(sign && offered) && one && value[to - 1] === "@" && mayStart(value.slice(0, to - 1))) setSign({ from: to - 1 });
+      if (!(sign && offered) && typed === "@" && value[to - 1] === "@" && mayStart(value.slice(0, to - 1))) setSign({ from: to - 1 });
     },
     selected: (el: Field) => {
       const to = moved.current;
