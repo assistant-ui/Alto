@@ -137,7 +137,7 @@ export function Team({ worker }: { worker: LiveWorker }) {
   const say = (toast: Omit<Toast, "id">) => {
     const id = Date.now();
     setToasts([{ ...toast, id }]);
-    if (!toast.action) setTimeout(() => setToasts((now) => now.filter((t) => t.id !== id)), toast.problem ? 8000 : 4000);
+    if (!toast.action && !toast.good) setTimeout(() => setToasts((now) => now.filter((t) => t.id !== id)), toast.problem ? 8000 : 4000);
   };
 
   /** One at a time: each press asks for an address of its own. */

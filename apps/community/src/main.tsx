@@ -193,10 +193,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
   const copy = (text: string) => {
     const id = Date.now();
     copyText(text).then(
-      () => {
-        setToasts([{ id, text: "Copied", good: true }]);
-        setTimeout(() => setToasts((all) => all.filter((t) => t.id !== id)), 1500);
-      },
+      () => setToasts([{ id, text: "Copied", good: true }]),
       () => setToasts([{ id, text: "Couldn't copy", problem: true }]),
     );
   };
