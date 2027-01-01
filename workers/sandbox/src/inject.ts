@@ -9,6 +9,7 @@ import { atLinkClick } from "./link-click.ts";
 import { keepaliveScript } from "./keepalive.ts";
 import { hideWorkerScript } from "./hide-worker.ts";
 import { keepMargins } from "./observer-margins.ts";
+import { eventSourceScript } from "./event-source.ts";
 import type { EmptyMessage } from "../../../packages/protocol/src/empty-reason.ts";
 import { postToShell } from "../../../packages/protocol/src/shell-requests.ts";
 
@@ -1158,12 +1159,12 @@ function hideFileDialogs() {
 /**
  * The agent, for an origin opened for `parent` (none recorded: null), and with `companion` (the app's companion origin)
  * the companionResponder, as one script's source. The links to the app's files (downloads.ts) come with it, and before it
- * what Firefox needs for a fetch with `keepalive` (keepalive.ts) and what hides the worker (hide-worker.ts) and the file
- * dialogs from the app.
+ * what Firefox needs for a fetch with `keepalive` (keepalive.ts), what hides the worker (hide-worker.ts) and the file
+ * dialogs from the app, and what lets an EventSource connect again (event-source.ts).
  */
 export function agentSource(parent: string | null, companion?: string): string {
   const agent = `(${altoAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}), ${JSON.stringify(FRAME_TOKEN_KEY)}, ${watchSlowSpots.toString()}, ${watchPageReports.toString()}, ${watchUse.toString()}, ${watchBlank.toString()}, ${atLinkClick.toString()}, ${postToShell.toString()}, ${keepMargins.toString()});`;
   // After the agent, which throws on a page it stops: that page answers nobody.
   const responder = companion ? `(${companionResponder.toString()})(${JSON.stringify(companion)}, ${JSON.stringify(COMPANION_PATH)});` : "";
-  return keepaliveScript() + hideWorkerScript() + `(${hideFileDialogs.toString()})();` + agent + downloadsScript() + responder;
+  return keepaliveScript() + hideWorkerScript() + `(${hideFileDialogs.toString()})();` + eventSourceScript() + agent + downloadsScript() + responder;
 }

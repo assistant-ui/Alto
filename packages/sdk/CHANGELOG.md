@@ -131,6 +131,12 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   pages too. In a `<dialog>` that is open from the start, give the field `autofocus`. On a site that embeds the app, the
   field has the caret once the site gives the app the keyboard. In Firefox, `focus()` as the app opens no longer takes the
   keyboard from a field of the site's. This holds for every app, whatever version it is built with, and needs no new build.
+- An `EventSource` to your app's own server connects again after its stream broke, as on the app's own site. Before,
+  Chrome and Firefox closed it for good when the network changed, the laptop slept or the server restarted. In Chrome
+  your server now also hears `Last-Event-ID` when one connects again, and can go on from there. Offline, one keeps
+  trying in Chrome and Safari and is closed in Firefox, as on any site. It is still closed if your server can't be
+  reached at that moment while the browser is online. A `fetch` whose answer breaks is told so, as before. This holds
+  for every app, whatever version it is built with, and needs no new build.
 
 ## 0.0.19
 
