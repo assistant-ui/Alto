@@ -125,10 +125,12 @@ function PanelSize({ name, left, width, usually = USUAL, most = WIDEST, onWidth 
 
 // None on a server, which may render the kit: there no page is narrow, until the browser says.
 const NARROW = globalThis.matchMedia?.("(max-width: 720px)");
+/** One for all: React lets go of a new one and listens again at each drawing, which a long list (Library's rows) has thousands of. */
+const onNarrow = (changed: () => void) => (NARROW.addEventListener("change", changed), () => NARROW.removeEventListener("change", changed));
 /** Whether the page is too narrow for a panel beside what is on it. */
 export const useNarrow = () =>
   useSyncExternalStore(
-    (changed) => (NARROW.addEventListener("change", changed), () => NARROW.removeEventListener("change", changed)),
+    onNarrow,
     () => NARROW.matches,
     () => false,
   );
