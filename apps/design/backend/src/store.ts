@@ -119,10 +119,14 @@ export class Store {
     return { pages: JSON.parse(String(row.body)), revision, undo: previous ? String(row.author) : null, redo: next ? String(next.author) : null };
   }
 
+  /** The page the change leaves open, or nothing where it leaves the file as it was. */
   private change(pages: Sheet[], page: Sheet, changes: Exclude<Change, string>) {
     const index = pages.indexOf(page);
     if (Array.isArray(changes)) {
-      page.slot = this.write(apply(this.page(page), changes));
+      const doc = this.page(page);
+      const next = apply(doc, changes);
+      if (JSON.stringify(next) === JSON.stringify(readDesign(doc))) return;
+      page.slot = this.write(next);
       const shared = changes.filter((op) => op.type === "token" || op.type === "font");
       if (shared.length) for (const other of pages) {
         if (other !== page) other.slot = this.write(apply(this.page(other), shared));
@@ -181,8 +185,11 @@ export class Store {
       pages.splice(index, 1);
       return pages[Math.min(index, pages.length - 1)]!.id;
     }
-    if (op.type === "rename") page.name = op.name;
-    else {
+    if (op.type === "rename") {
+      if (op.name === page.name) return;
+      page.name = op.name;
+    } else {
+      if (op.index === index) return;
       if (op.index >= pages.length) throw new Error("Choose a position in this file.");
       pages.splice(index, 1);
       pages.splice(op.index, 0, page);
@@ -213,7 +220,10 @@ export class Store {
         const open = saved.pages.find((p) => p.id === id);
         page = (open && changed(open) ? open : saved.pages.find(changed) ?? open) ?? saved.pages[0]!;
       } else {
-        const target = this.change(pages, sheet({ pages }, id), changes);
+        const open = sheet({ pages }, id);
+        const target = this.change(pages, open, changes);
+        // No step for it: one would end Redo, and the next Undo would take back nothing.
+        if (!target) return { page: open.id, revision: now, inserted: [] };
         page = pages.find((p) => p.id === target)!;
         if (!now) this.sql("INSERT INTO versions VALUES (0, NULL, ?)", JSON.stringify(state.pages));
         this.sql("DELETE FROM versions WHERE step > ? OR step < ?", step, step - 29);
