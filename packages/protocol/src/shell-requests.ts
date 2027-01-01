@@ -10,7 +10,6 @@ export interface ShellRequests {
   "alto:files-links": { sender: "sdk" };
   "alto:files-new": { sender: "sdk" };
   "alto:files-save": { sender: "older builds" };
-  "alto:move-file": { sender: "older builds" };
   "alto:files-list": { sender: "sdk" };
   "alto:files-recent": { sender: "sdk" };
   "alto:files-open-address": { sender: "sdk" };

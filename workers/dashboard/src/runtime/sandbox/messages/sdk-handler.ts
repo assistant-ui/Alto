@@ -229,10 +229,6 @@ export async function cloudRequest(
       // Not `id`: that names the request its reply answers.
       return { file: made.id, kind: made.kind } satisfies Reply<"alto:new-grain">;
     }
-    case "alto:move-file":
-      // Builds of Dec 14, 2026 asked for the move the hello now makes (alto.moveLiveFile(), never released): they get
-      // where the file is, at once. Remove on Jan 14, 2027, with its line in sdk-requests.ts.
-      return (liveFile?.actor ? { actor: liveFile.actor } : {}) satisfies Reply<"alto:move-file">;
     case "alto:files-new": {
       // alto.files.create(): the shell's New dialog; only the file the user made reaches the app.
       const kind = typeof msg.kind === "string" ? msg.kind : undefined;

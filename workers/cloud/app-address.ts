@@ -1,7 +1,7 @@
 import type { CloudExports } from "./platform/rpc";
 import { appRunner, keptDid } from "./identity/did/did-alias";
 import { parseDid } from "../../packages/app-bundle/src/swbn/identity";
-import { API_PREFIX, BEARER_PROTOCOL, DPOP_PROTOCOL, type InstanceTarget } from "./routing";
+import { API_PREFIX, BEARER_PROTOCOL, type InstanceTarget } from "./routing";
 import { askedOrigin, parseResource, parseResourcePath, resourceMetadataUrl, underResource } from "./identity/oauth/oauth";
 import { toRunner } from "./runtime/runner/runner-reset";
 import { readRequestCapped } from "./platform/bodies";
@@ -108,7 +108,7 @@ export function forwardedHeaders(request: Request): Headers {
   headers.delete("dpop");
   const protocol = headers.get("sec-websocket-protocol");
   if (protocol !== null) {
-    const kept = protocol.split(",").map((s) => s.trim()).filter((p) => !p.startsWith(BEARER_PROTOCOL) && !p.startsWith(DPOP_PROTOCOL));
+    const kept = protocol.split(",").map((s) => s.trim()).filter((p) => !p.startsWith(BEARER_PROTOCOL));
     if (kept.length) headers.set("sec-websocket-protocol", kept.join(", "));
     else headers.delete("sec-websocket-protocol");
   }

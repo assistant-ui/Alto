@@ -44,7 +44,6 @@ export const SDK_REQUESTS = {
   "alto:files-links": { api: "files", readOnly: false, shellAction: "never", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
   "alto:files-new": { api: "files", readOnly: false, shellAction: "always", beforePress: false, inPicture: false, needsClick: false, wantsFile: true },
   "alto:files-save": { api: "files", readOnly: false, shellAction: "always", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
-  "alto:move-file": { api: "none", readOnly: false, shellAction: "never", beforePress: true, inPicture: false, needsClick: false, wantsFile: false },
   "alto:files-list": { api: "files", readOnly: true, shellAction: "never", beforePress: true, inPicture: true, needsClick: false, wantsFile: false },
   "alto:files-recent": { api: "files", readOnly: true, shellAction: "never", beforePress: true, inPicture: true, needsClick: false, wantsFile: false },
   "alto:files-open-address": { api: "files", readOnly: false, shellAction: "always", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },

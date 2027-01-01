@@ -5,7 +5,7 @@ import { PageToast } from "../shell/panels/said";
 import { LazyPart } from "../components/error-boundary";
 import { useAddMenu } from "../apps/new-app";
 import { Invited } from "../files/sharing/invited";
-import { useNavigate, useSearchParams } from "react-router";
+import { useNavigate } from "react-router";
 import {
   AppGrid,
   AppList,
@@ -200,12 +200,6 @@ export function Dashboard() {
   // Who has the store's icon here: whoever the catalog loads for.
   const store = useStoreAccess();
   const storePlace = useStorePlace();
-  // The store was Home's Store tab (/?tab=store) from Dec 14 to Dec 16, 2026: a link to it opens the store. This can go Jan 16, 2027.
-  const [params] = useSearchParams();
-  const wantsStore = store && params.get("tab") === "store";
-  useEffect(() => {
-    if (wantsStore) navigate(STORE_PATH, { replace: true });
-  }, [wantsStore]);
   const read = useAccount();
   const account = read.status;
   // Whose Home it is, known before the sign-in is read where this browser knew it last.

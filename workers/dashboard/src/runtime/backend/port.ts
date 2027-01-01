@@ -9,8 +9,7 @@
 //     new file's host). The frame never sees that token.
 //   - "seen": what one of the app's own calls answered (its status, the role it says, an AI call refused), for the
 //     shell's notices; an AI refusal is checked with the cloud (aiRefusedSince), never taken on the app's word.
-//   - Data calls and sockets from an app built on @assistant-ui/appos 0.0.34 or older, before the direct calls, relayed as
-//     before.
+//   - Data calls too on a host whose own page is the shell (the SDK's shellIsHome).
 //
 // The direct calls get only the build they name from the shell (uploadedBuild, the SDK handler's alto:dbat-build).
 
@@ -20,12 +19,10 @@ import type { BackendApp } from "./app";
 import { CloudError } from "../../platform/cloud/request";
 import { aiRefusedSince, type Access, accessOf, seen, type Seen } from "./access";
 import { frameRequest, type FrameRequest } from "./requests";
-import { socketRelay, type SocketMessage } from "./socket";
 
 type Message =
   | FrameRequest
   | { op: "abort"; id: number }
-  | SocketMessage
   | Seen;
 
 export interface BackendFrame {
@@ -51,8 +48,6 @@ export function serveBackend(port: MessagePort, frame: BackendFrame): () => void
   const { current, onAiRefused, onAccess } = frame;
   const aborts = new Map<number, AbortController>();
   const send = (m: unknown, transfer: Transferable[] = []) => port.postMessage(m, transfer);
-
-  const relay = socketRelay(frame, aborts, send);
 
   async function doFetch(m: FrameRequest) {
     const abort = new AbortController();
@@ -110,18 +105,12 @@ export function serveBackend(port: MessagePort, frame: BackendFrame): () => void
         aborts.get(m.id)?.abort();
         aborts.delete(m.id);
         break;
-      case "ws":
-      case "ws-send":
-      case "ws-close":
-        relay.handle(m);
-        break;
     }
   };
   port.start();
   return () => {
     for (const a of aborts.values()) a.abort();
     aborts.clear();
-    relay.close();
     port.close();
   };
 }

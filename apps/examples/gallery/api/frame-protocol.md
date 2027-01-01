@@ -107,7 +107,7 @@ The role can change while an app is open. Enforce permissions where the data is 
 - `alto:files-links` asks for names and links. The app can receive addresses without access to file contents. Check [which SDK version includes this call](#/sdk-files).
 - `alto:open-web` requests the public access flow for a supported file. This differs from sharing with a named person.
 - `alto:files-all`, `alto:files-open-in`, `alto:files-do` and `alto:files-close-open-web` support the system file manager’s index and operations. Ordinary apps can’t assume they have those privileges.
-- `alto:move-file` and `alto:files-save` serve older builds. New apps should use the published file APIs.
+- `alto:files-save` serves older builds. New apps should use the published file APIs.
 
 ### Connections and sign-in
 

@@ -61,7 +61,7 @@ export async function frameRequest(m: FrameRequest, frame: BackendFrame, signal:
     for (const [k, v] of Array.isArray(m.headers) ? m.headers : []) {
       if (typeof k === "string" && typeof v === "string" && !DROPPED.test(k) && !isPlatformHeader(k)) headers.set(k, v);
     }
-    // An older app's data call: its build's hosts are the person's to allow, as for one that asks its build first.
+    // A data call: its build's hosts are the person's to allow, as for one that asks its build first.
     if (app.network && !controlCall(path, method)) await allowBuildNetwork(app, await buildOf(app));
     const body = method === "GET" || method === "HEAD" ? undefined : m.body;
     const targetActor = method !== "GET" && method !== "HEAD" ? liveWorkerOf(path) : undefined;

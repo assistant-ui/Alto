@@ -15,7 +15,7 @@ import { sha256Hex } from "../../packages/app-bundle/src/swbn/digest";
 import { AI_REFUSED_HEADER, AI_SINCE_HEADER, ASKED_ORIGIN_HEADER, CLIENT_IP_HEADER, DEVICE_HEADER, ROLE_CAP_PARAM, SERVER_REDIRECT_HEADER, SHELL_CALL_HEADER, roleCapOf } from "../../packages/protocol/src/cloud-headers";
 import { isDisplayVersion, parseBuild } from "../../packages/app-bundle/src/swbn/release";
 import { hostsText } from "../../packages/app-bundle/src/swbn/network";
-import { APP_PROTOCOL, API_PREFIX, OriginError, bearerOf, checkShell, parseTarget, proofOf, type InstanceTarget } from "./routing";
+import { APP_PROTOCOL, API_PREFIX, OriginError, bearerOf, checkShell, parseTarget, type InstanceTarget } from "./routing";
 import { proofKey } from "./identity/auth/auth";
 import { liveWorkerId, parseLiveWorkerId, type Role } from "../../packages/protocol/src/live-workers";
 import { askedOrigin, resourceMetadataUrl, sha256B64 } from "./identity/oauth/oauth";
@@ -72,7 +72,7 @@ const COUNT_SILENT_MS = 30_000;
 /** What the shell names its browser (DEVICE_HEADER). */
 const DEVICE = /^[0-9a-f-]{36}$/;
 
-/** The shell's own query parameters on an app's WebSocket dial (src/runtime/backend/socket.ts), as the x-alto-client-* headers. */
+/** The query parameters an app's WebSocket dial names its build with (the SDK's backend.connect), as the x-alto-client-* headers. */
 const CLIENT_PARAMS = new Set(["alto_v", "alto_b", "alto_h", ROLE_CAP_PARAM]);
 
 /** What a create may send as ?once=. */
@@ -143,7 +143,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       // reaches it, on its own origin), naming this token, each good once. 401, so a shell whose clock moved asks again.
       let proofJkt: string | null = null;
       if (claims.cnf) {
-        const proof = proofOf(request);
+        const proof = request.headers.get("dpop");
         const at = shellOrigins(this.env).map((o) => `${o}/api/cloud/app${url.pathname}`);
         if (proof) proofJkt = await proofKey(proof, request.method, at, Date.now(), { accessToken: token, jkt: claims.cnf.jkt });
         if (!proofJkt) return fail("bad-proof", "This token is bound to the Alto page it was made for.", 401);

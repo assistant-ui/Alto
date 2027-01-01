@@ -29,8 +29,6 @@ export const API_PREFIX = "/v1/";
 const PLATFORM_CALLS = new Set(["_members", "_profiles", "_people", "_links", "_join", "_invitation", "_rpc", "_info", "_upgrade", "_delete", "_restore", "_purge", "_openweb", "_agents", "_storage", "_oauth", "_fork", "_export", "_blank"]);
 /** The WebSocket subprotocol prefix that carries the token (browsers can't set headers on WebSockets). */
 export const BEARER_PROTOCOL = "alto.bearer.";
-/** The same for the DPoP proof that goes with a token bound to a key. */
-export const DPOP_PROTOCOL = "alto.dpop.";
 export const APP_PROTOCOL = "alto";
 
 /** One LiveWorker: a Durable Object per class and key. */
@@ -92,16 +90,6 @@ export function bearerOf(request: Request): string | undefined {
     for (const p of protocols.split(",").map((s) => s.trim())) {
       if (p.startsWith(BEARER_PROTOCOL)) return p.slice(BEARER_PROTOCOL.length);
     }
-  }
-  return undefined;
-}
-
-/** The DPoP proof a request carries: its `DPoP` header, or the WebSocket subprotocol. */
-export function proofOf(request: Request): string | undefined {
-  const proof = request.headers.get("dpop");
-  if (proof) return proof;
-  for (const p of (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((s) => s.trim())) {
-    if (p.startsWith(DPOP_PROTOCOL)) return p.slice(DPOP_PROTOCOL.length);
   }
   return undefined;
 }

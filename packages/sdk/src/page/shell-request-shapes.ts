@@ -30,7 +30,6 @@ export type ShellRequestShapes = ForEveryName<{
   "alto:files-links": { data: { ask: boolean }; reply: { links: Linkable[] } };
   "alto:files-new": { data: { kind?: string }; reply: { actor: string } };
   "alto:files-save": { data: { name?: string }; reply: { name: string; folder: string } };
-  "alto:move-file": { data: {}; reply: { actor?: string } };
   "alto:files-list": { data: { folder?: string }; reply: { files: AppFile[] } };
   "alto:files-recent": { data: { limit?: number }; reply: { files: AppFile[] } };
   "alto:files-open-address": { data: { address: string }; reply: Record<string, never> };
