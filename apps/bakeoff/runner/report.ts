@@ -348,7 +348,8 @@ export async function copyRuns(
       continue;
     }
     if (there && !there.copying) continue;
-    const source = seedOf(listed);
+    // One that is there in part is finished, whatever became of the run it started from.
+    const source = there ? undefined : seedOf(listed);
     if (source !== undefined && conflicts.includes(source)) {
       conflicts.push(listed.id);
       tell(`Run ${listed.id}: not copied, its source run ${source} wasn't.`);
