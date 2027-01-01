@@ -65,19 +65,38 @@ export function createPinsController(deps: PinsControllerDeps) {
   /** The pins on the canvas, and each frame's count; Pins (React) reads `pins` too. */
   function drawPins() {
     const world = deps.getWorld();
-    for (const m of world.querySelectorAll(".pin")) m.remove();
+    // A pin's marker stays the same element, so a press or the keyboard focus on it outlives a read.
+    const listed = new Set(pins.map((p) => p.id));
+    const markers = new Map<string, HTMLElement>();
+    for (const m of world.querySelectorAll<HTMLElement>(".pin[data-pin]")) {
+      const id = m.dataset.pin!;
+      if (listed.has(id) && !markers.has(id)) markers.set(id, m);
+      else m.remove();
+    }
+    const last = new Map<HTMLElement, HTMLElement>();
     for (const p of pins) {
       const box = world.querySelector<HTMLElement>(`[data-frame="${CSS.escape(frameId(p.scene, p.device, p.scheme))}"]`);
       if (!box) continue;
-      const marker = deps.el("button", { type: "button", className: `pin ${p.state}`, style: `left:${p.x}px;top:${p.y}px`, title: `${p.comment}\n${p.label}` });
-      marker.dataset.pin = p.id;
-      marker.addEventListener("click", (e) => {
-        e.stopPropagation();
-        showPanel(true);
-        requestAnimationFrame(() => document.querySelector(`[data-pin-item="${CSS.escape(p.id)}"]`)?.scrollIntoView({ block: "nearest" }));
-      });
-      box.append(marker);
+      let marker = markers.get(p.id);
+      markers.delete(p.id);
+      if (!marker) {
+        marker = deps.el("button", { type: "button" });
+        marker.dataset.pin = p.id;
+        marker.addEventListener("click", (e) => {
+          e.stopPropagation();
+          showPanel(true);
+          requestAnimationFrame(() => document.querySelector(`[data-pin-item="${CSS.escape(p.id)}"]`)?.scrollIntoView({ block: "nearest" }));
+        });
+      }
+      Object.assign(marker, { className: `pin ${p.state}`, title: `${p.comment}\n${p.label}` });
+      Object.assign(marker.style, { left: `${p.x}px`, top: `${p.y}px` });
+      // In the list's order, a later one on top. One already in its place isn't moved: that would drop its focus.
+      const after = last.get(box);
+      const next = after ? after.nextSibling : box.querySelector(".pin");
+      if (marker !== next) box.insertBefore(marker, next);
+      last.set(box, marker);
     }
+    for (const m of markers.values()) m.remove();
     for (const box of world.querySelectorAll<HTMLElement>(".frame")) {
       const n = pins.filter((p) => frameId(p.scene, p.device, p.scheme) === box.dataset.frame).length;
       box.querySelector(".frame-pins")?.remove();
