@@ -140,6 +140,7 @@ export const SETTINGS = {
   signature: text(200, "How the person signs an invite."),
   calls: list(object({ name: text(40), minutes: { type: "integer", minimum: 1, maximum: 600 }, invite: text(4000, "The words that invite to it, as the person wrote them, after the greeting, and how they sign.") }, "name"), 2, "The first and the second call, as the page names them."),
   offer: text(40, "What somebody gets after the second call, as the page names it: Trial, say. Offer unless you say."),
+  sorts: { type: "boolean", description: "You sort them: only somebody with `proof` in your note, or whom you say is ready (happened), waits for the person. Without it, everybody with a note does." },
   approve: { type: "boolean", description: "Each invite and rejection waits in the Outbox for the person's OK: the page then has no button that sends by itself, and none that stops one." },
 } as const;
 
@@ -336,7 +337,7 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
         execute: ({ key, from, text: words, ...rest }, { caller }) => write(caller, key, (at) => store.message(at, from, words, rest)),
       }),
       summary: held({
-        description: "Saves your screening note, in place of the one before: who they are, the signal, the fit. Plain text. A new candidate is screened then.",
+        description: "Saves your screening note, in place of the one before: who they are, the signal, the fit. Plain text. A new candidate is screened then. `proof`: what makes them strong; with the setting `sorts`, only that brings them to the person.",
         parameters: object({ key: KEY, text: text(4000), proof: PROOF, at: HAPPENED_TIME }, "key", "text"),
         execute: ({ key, text: note, proof, at: when }, { caller }) => write(caller, key, (at) => store.summary(at, note, "agent", when, proof)),
       }),

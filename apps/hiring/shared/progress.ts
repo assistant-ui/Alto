@@ -254,13 +254,13 @@ export function reachedWords(r: Reached, settings: Pick<HiringSettings, "calls" 
 
 type Who = Pick<Candidate, "stage" | "stageAt" | "firstAt" | "summary" | "screenRequestedAt" | "rejection" | "interview" | "happened" | "receivedAt"> & { stopAt?: string; inviteAsked?: { at: string }; inviteAskedAt?: string };
 /** Where they stand, now. `timeZone`: whose clock a time is said by, the reader's own unless it is given. `dates`: no "2 days ago" or "tomorrow", for a place where the words stay. */
-export function standing(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offer">, now: number, { timeZone, dates }: { timeZone?: string; dates?: boolean } = {}): Standing {
+export function standing(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offer" | "sorts">, now: number, { timeZone, dates }: { timeZone?: string; dates?: boolean } = {}): Standing {
   const s = stands(c, settings, now, timeZone, dates);
   const call = callOf(c.happened);
   const at = s.place === "screening" ? c.receivedAt : s.place === "decided" ? (c.stage === "interviewing" || c.stage === "new" || c.stage === "screened" ? s.since : c.stageAt) : atSince(c, call);
   return { ...s, at };
 }
-function stands(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offer">, now: number, timeZone: string | undefined, dates = false): Omit<Standing, "at"> {
+function stands(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offer" | "sorts">, now: number, timeZone: string | undefined, dates = false): Omit<Standing, "at"> {
   const agent = settings.agent ?? "your agent";
   const ago = (iso: string) => (dates ? `on ${dayWords(iso, timeZone)}` : agoWords(iso, now));
   const when = (iso: string) => (dates ? `${dayWords(iso, timeZone)}, ${hourWords(iso, timeZone)}` : timeWords(iso, now, timeZone));
@@ -297,9 +297,11 @@ function stands(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offe
     if (c.screenRequestedAt) return { place, turn: "agent", line: `${agent} is looking again`, since: c.screenRequestedAt };
     if (talk?.what === "asked") return { place, turn: "them", line: `asked for proof ${ago(talk.at)}`, since: talk.at };
     if (talk?.what === "answered" && !newer(c.summary?.at, talk.at)) return { place, turn: "agent", line: `they answered, ${agent} is looking`, since: talk.at };
-    if (!c.summary && talk?.what !== "ready") return { place, turn: "agent", line: `${agent} is looking`, since: c.receivedAt };
-    const since = c.summary && !newer(talk?.at, c.summary.at) ? c.summary.at : talk!.at;
     const later = last("later");
+    // Where the agent sorts them, a note alone brings nobody to the person: what makes them strong does, or that the agent says so.
+    const theirs = talk?.what === "ready" || !!later || (!!c.summary && (!settings.sorts || !!c.summary.proof));
+    if (!theirs) return { place, turn: "agent", line: `${agent} is looking`, since: c.receivedAt };
+    const since = c.summary && !newer(talk?.at, c.summary.at) ? c.summary.at : (talk ?? later)!.at;
     if (later && newer(later.at, since) && now - Date.parse(later.at) < LATER_MS) return { place, turn: "you", line: "you decide later", since: later.at, press: "screened", later: true };
     return { place, turn: "you", line: "ready for you", since, press: "screened" };
   }
