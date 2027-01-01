@@ -4,7 +4,7 @@ Nov 25, 2026, against codex-cli 0.142.5 (the one inside Codex.app).
 
 **Bottom line.** Keep the plugin and add `board codex` beside it; don't pivot to agentdoc's approach. The plugin works in every Codex host and is the only path that records runs and "Card: KEY". But an idle Codex agent never hears the inbox through it. `board codex` (this change) fixes that for Codex started through it: the inbox's events go straight into the thread, as a new turn when it is idle and into the running turn when it is busy. That was checked end to end with the real Codex. agentdoc's current way wakes a Codex session you started yourself, but only through the Codex desktop app's private IPC socket or a daemon socket, and those can change in any release.
 
-| | Plugin today (hooks + MCP `events`) | `board codex` (this change) | agentdoc (`! agentdoc` inside Codex) |
+| | Plugin today (hooks) | `board codex` (this change) | agentdoc (`! agentdoc` inside Codex) |
 | --- | --- | --- | --- |
 | Setup for a person | `alto setup --codex` (trusts the hooks), start Codex | `board codex` instead of `codex`. No plugin or hook trust needed | `agentdoc login`, start Codex, type `! agentdoc` in every session |
 | Idle agent hears the inbox | No: its Stop hook hands it the news as its next turn ends | Yes: a new turn when idle, a steer when busy | Yes in the desktop app or on a daemon; otherwise it polls |
@@ -59,7 +59,7 @@ codex-cli 0.142.5 ran with a temporary `CODEX_HOME`, a local stand-in for the Op
 - It only reaches Codex it started. A desktop-app chat, a plain `codex`, or a T3 Code thread still hears the inbox only at the end of a turn. For a standing Codex agent, run `board codex --headless` in its own folder.
 - Delivery is at most once: the stream saves its position when it hands a line over. If Codex refuses the turn, the line is reported (with a TUI, once it exits), not retried.
 - If the app server dies, `board codex` ends (there is no restart and no resume). A `kill -9` of `board codex` leaves the app server running.
-- With the plugin installed too, the plugin's Stop hook hands nothing while `board codex`'s stream runs for the session (it would be the same news twice). The MCP tool `events` may still hand over an event the stream also delivers.
+- With the plugin installed too, the plugin's Stop hook hands nothing while `board codex`'s stream runs for the session (it would be the same news twice).
 - `codex app-server` is marked experimental in `codex --help`. Its protocol is the one Codex's own TUI (`--remote`) and IDE extension use. A breaking change would show up in `codex app-server generate-ts`.
 
 ## Recommendation
