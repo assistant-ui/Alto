@@ -50,13 +50,13 @@ const altosNamed = (env: NodeJS.ProcessEnv) => !!env.BOARD_AGENT && env.ALTO_AGE
 
 /**
  * A named agent's session that wasn't given to this CLI (altosNamed): one of an agent's own helpers, which acts under its
- * name (BOARD_AGENT) and must not take its events, or a session in a folder a standing agent registered in. It is left
- * alone, so no agent registers twice or hears through two streams.
+ * name (BOARD_AGENT) and must not take its events. It is left alone, so the agent doesn't hear through its helpers'
+ * streams too. A session in a folder a standing agent registered in isn't: it is that agent (hooks.ts register).
  */
-export const leftAlone = (env: NodeJS.ProcessEnv, cwd: string) => !altosNamed(env) && (!!env.BOARD_AGENT || !!namedFor(cwd));
+export const leftAlone = (env: NodeJS.ProcessEnv) => !altosNamed(env) && !!env.BOARD_AGENT;
 
 /** Whether a session joins by itself, with no `alto connect`: every one, but one left alone. */
-export const autoJoin = (env: NodeJS.ProcessEnv, cwd: string): "alto" | undefined => (leftAlone(env, cwd) ? undefined : "alto");
+export const autoJoin = (env: NodeJS.ProcessEnv): "alto" | undefined => (leftAlone(env) ? undefined : "alto");
 
 /** Why a session joined: by choice (`alto inbox connect`, the skill, a register command of its own), or autoJoin's reason. */
 type JoinedBy = "choice" | NonNullable<ReturnType<typeof autoJoin>>;
@@ -71,10 +71,10 @@ export const dropJoined = (session: string) => rmSync(joinedFile(session), { for
 
 /**
  * Whether the session is on the inbox, and why: it joined by choice, or by itself (undefined: it is left alone,
- * asked at each hook). `here`: where the session is now; its folder is the one it started in (startedIn).
+ * asked at each hook).
  */
-export function joinedOf(session: string, env: NodeJS.ProcessEnv, here: string): "joined" | "alto" | undefined {
-  if (leftAlone(env, startedIn(session, here))) return undefined;
+export function joinedOf(session: string, env: NodeJS.ProcessEnv): "joined" | "alto" | undefined {
+  if (leftAlone(env)) return undefined;
   return readJson<Mark | undefined>(joinedFile(session), undefined)?.by === "choice" ? "joined" : "alto";
 }
 
@@ -88,7 +88,7 @@ export const pluginOf = (session: string): PluginHere | undefined => readJson<Pl
 export const dropPlugin = (session: string) => rmSync(pluginFile(session), { force: true });
 
 /**
- * The folder a session is asked about for a standing agent's (autoJoin's "folder"): the one it started in, as its
+ * The folder a session is asked about for a standing agent's (namedFor): the one it started in, as its
  * SessionStart noted it, else where it is now (a session the plugin's hooks never started: `alto inbox codex`, `alto inbox
  * antigravity listen`). A cd moves no join (AUI-767): a standing agent's session in a subfolder is still that agent, and
  * one that moves into a standing agent's folder doesn't become it.

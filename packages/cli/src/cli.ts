@@ -1558,7 +1558,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
           ...(channelOff && { reopen: true }),
           // The inbox plugin's monitor: marked as the plugin's, so alto inbox connect knows it runs (listening.ts pluginKey),
           // and it follows the inbox while the session is on it (AUI-767: a join by itself lasts as long as its reason).
-          ...(session && { plugin: true, joined: () => !!joinedOf(session, process.env, process.cwd()) }),
+          ...(session && { plugin: true, joined: () => !!joinedOf(session, process.env) }),
           // The Alto CLI's keeps its lines for a restart in the session (replay.ts): ALTO_REPLAY=0 turns that off.
           ...(session && process.env.ALTO_REPLAY !== "0" && { replay: session }),
           // A record of the lane, not the agent hearing it (BOARD_HEARS=off: nomOS's feed while nom has the inbox's channel).
@@ -1677,7 +1677,7 @@ const REGISTER_WAIT_MS = 15_000;
  * for that too (a few seconds at most), and the stream reads as the session's agent from its first line.
  */
 async function untilJoined(session: string): Promise<boolean> {
-  if (joinedOf(session, process.env, process.cwd())) return true;
+  if (joinedOf(session, process.env)) return true;
   return new Promise((resolve) => {
     let joinedAt: number | undefined;
     const done = (joined: boolean) => {
@@ -1687,7 +1687,7 @@ async function untilJoined(session: string): Promise<boolean> {
     };
     const stop = () => done(false);
     const timer = setInterval(() => {
-      if (!joinedOf(session, process.env, process.cwd())) return;
+      if (!joinedOf(session, process.env)) return;
       joinedAt ??= Date.now();
       const state = sessionState(session);
       if ((state && !state.leftAt) || Date.now() - joinedAt > REGISTER_WAIT_MS) done(true);

@@ -170,7 +170,7 @@ export async function runListen(options: ListenOptions): Promise<number> {
     if (start.stdout) send(start.stdout, "the inbox's guide");
   }
   // On the inbox by itself once, and its reason is gone (join.ts, AUI-767): as its hooks, it follows nothing.
-  const joined = () => !!joinedOf(session, env, cwd);
+  const joined = () => !!joinedOf(session, env);
   if (!joined()) {
     options.out(`${LISTEN_COMMAND}: this conversation is out of the inbox: its join has ended, so there is nothing to follow. Only its owner puts it back in (they can run ${cmd("connect")}).`);
     return 0;

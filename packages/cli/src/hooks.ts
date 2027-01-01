@@ -556,9 +556,9 @@ export async function registerWith(board: Attached, id: string, session: string 
  * (startOf, unless `alto inbox connect` says it its own way).
  */
 export async function register(session: string, state: SessionState | undefined, boards: Attached[], cwd: string, harness: Harness, options: { wake?: Wake; env?: NodeJS.ProcessEnv; start?: (served: (Served | undefined)[]) => string }, late = false): Promise<string | undefined> {
-  // A standing agent's folder is the one the session started in (join.ts startedIn), wherever it is now.
-  const started = startedIn(session, cwd);
-  const named = state?.kind === "named" ? { id: state.agent, name: state.name, bosun: state.bosun } : namedByEnv(options.env) ?? namedFor(started);
+  // A standing agent's folder is the one the session started in (join.ts startedIn), wherever it is now. A session that
+  // was an agent of its own before the folder had one stays that.
+  const named = state?.kind === "named" ? { id: state.agent, name: state.name, bosun: state.bosun } : namedByEnv(options.env) ?? (state ? undefined : namedFor(startedIn(session, cwd)));
   const id = named?.id ?? session;
   // A new session agent's name and look (AUI-447): picked once, apart from its owner's other agents, and kept in its
   // state so every inbox has the same. A named agent keeps its name, and each inbox gives it the look its id gives.
@@ -590,7 +590,7 @@ export async function register(session: string, state: SessionState | undefined,
   });
   // A session on an inbox has joined (join.ts, AUI-489): its hooks act for it from now on, at its resumes too, by
   // itself while its reason holds, or for good when it joined by choice (`alto inbox connect`, `alto inbox codex`; AUI-767).
-  markJoined(session, autoJoin(options.env ?? process.env, started) ?? "choice");
+  markJoined(session, autoJoin(options.env ?? process.env) ?? "choice");
   // Its start: the guide once and the session on each inbox, as the inboxes serve it, or the CLI's own copy of the guide.
   return (options.start ?? startOf)(registered.map((r) => saidBy(r.served, r.board.prefix, new URL(r.board.entry.url).host)));
 }
@@ -795,7 +795,7 @@ export async function pluginHook(event: string, input: HookInput, options: HookO
       savePlugin(session, { harness, ...(root && pluginMonitor(root) && { monitor: true as const }), cwd: input.cwd ?? process.cwd() });
     } catch {}
   }
-  const joined = joinedOf(session, env, input.cwd ?? process.cwd());
+  const joined = joinedOf(session, env);
   const tidy = () => {
     if (event !== "SessionEnd") return;
     dropPlugin(session);
