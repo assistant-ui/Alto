@@ -61,6 +61,7 @@ import { fileBuilds } from "./file-builds.ts";
 import { fileMinute, holdFolder, openStore, type FileRow } from "./store.ts";
 import { checkPlace, storePath } from "./data-folder.ts";
 import { LinkedBoxDatabase } from "./sqlite-pages.ts";
+import { createMoves } from "./moved.ts";
 import { createUpdates, type NotStarted } from "./updates.ts";
 import { createWakes, type NotWoken, type WakeDetail } from "./wakes.ts";
 
@@ -198,8 +199,10 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     log,
     scheduleError,
   });
+  const moves = createMoves({ store, lookup: options.lookup ?? systemLookup, now, log });
   const updates = createUpdates({
     store,
+    moves,
     dataDir,
     now,
     ...(options.lookup ? { lookup: options.lookup } : {}),
@@ -242,7 +245,8 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   // Each app's page origins, as its tokens named them at the door: kept while this process runs, and learned again
   // from the first call after a restart, before that call starts the file's box.
   const appOrigins = new Map<string, Set<string>>();
-  const seenOrigin = (app: string, from: string) => {
+  const seenOrigin = (did: string, from: string) => {
+    const app = store.keptDid(did);
     let seen = appOrigins.get(app);
     if (!seen) appOrigins.set(app, (seen = new Set()));
     seen.add(from);
@@ -562,7 +566,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     const id = ownId(segments[1]!);
     if (!id) return answer(fail(404, "no-actor", "There's no such live file here."));
     const ended = () => (claims.exp * 1000 > now() ? undefined : fail(401, "bad-token", "This app token has expired."));
-    return answer(await actor(request, claims.aud, [id, ...segments.slice(2)], { ended, cap: claims.cap, screen: claims.screen }));
+    return answer(await actor(request, store.keptDid(claims.aud), [id, ...segments.slice(2)], { ended, cap: claims.cap, screen: claims.screen }));
   }
 
   /** This host's own id for a file named in full, host part included, as Alto names it to apps and agents. */
@@ -587,7 +591,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     const id = kind === "actor" && ownId(name ?? "");
     const asked = id ? store.file(id) : undefined;
     // Another app's file, or its own under another app's name, is no file at all to it.
-    if (!asked || asked.did !== agent.app || cliUrlApp(request.url) !== agent.app) return fail(404, "no-actor", "There's no such live file here.");
+    if (!asked || asked.did !== agent.app || store.keptDid(cliUrlApp(request.url) ?? "") !== agent.app) return fail(404, "no-actor", "There's no such live file here.");
     const path = rest.join("/");
     if (path !== "agent" && !isMcpPath(rest[0] ?? "")) return fail(404, "not-on-host", "An agent reaches a file's /agent and /mcp on this host, nothing else of it.");
     const file = await settledFile(asked.id);
@@ -618,7 +622,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   }
 
   /** A call on alto-host/v1 for the files of `app`, "" where it names none. */
-  async function api(request: Request, app: string, by: Caller): Promise<Response> {
+  async function api(request: Request, did: string, by: Caller): Promise<Response> {
     const url = new URL(request.url);
     // Raw segments: ids, classes and hashes are checked against patterns with no escapes in them.
     const segments = url.pathname.slice(HOST_API.length + 1).split("/");
@@ -637,7 +641,11 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
         return [hash, { name, src: store.build(hash)?.record.update ?? bundle, bundle }];
       }));
       return json({
-        files: rows.map((f) => ({ ...entry(f), app: { did: f.did, ...builds.get(f.build)! } })),
+        files: rows.map((f) => {
+          const did = store.newestDid(f.did);
+          const src = store.build(f.build)?.record.identity.id === did ? undefined : store.movedFeed(f.did);
+          return { ...entry(f), app: { did, ...builds.get(f.build)!, ...(src ? { src } : {}) } };
+        }),
       });
     }
     // The owner's agents (agents.ts).
@@ -645,7 +653,10 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     if (head === "logins" && segments.length === 2 && method === "DELETE")
       return agents.end(segments[1]!) ? new Response(null, { status: 204, headers: cors() }) : fail(404, "no-login", "No agent is signed in here with that id.");
 
-    if (!parseDid(app)) return fail(400, "no-app", `Send ${APP_HEADER}: the DID of the app the shell runs.`);
+    if (!parseDid(did)) return fail(400, "no-app", `Send ${APP_HEADER}: the DID of the app the shell runs.`);
+    const makes = (head === "actors" && method === "POST") || (head === "bundles" && method === "PUT");
+    const app = await moves.keptAs(did, makes);
+    if (!app) return json({ error: "try-again", message: "This host couldn't check yet where this app moved from. Try again in a moment." }, 503, { "retry-after": "10" });
 
     if (head === "actors" && segments.length === 1 && method === "GET") return json({ actors: store.files(app).map(entry) });
     if (head === "actors" && segments.length === 2 && method === "POST") {
@@ -654,6 +665,8 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
       const hash = request.headers.get("x-alto-client-hash");
       if (!hash) return fail(400, "client-version", "Send x-alto-client-hash: the hash of the build the shell runs.");
       const build = await keptBuild({ store, dataDir }, hash);
+      // The app's move was taken meanwhile: a file under the newer DID alone would be one nobody finds.
+      if (store.keptDid(app) !== app) return api(request, did, by);
       if (!build || build.did !== app) return fail(409, "bundle-unknown", "Send this build of the app first.", { hash });
       if (!build.record.backend?.classes.includes(className)) return fail(404, "no-class", `This app's backend has no class ${className}.`);
       if (url.searchParams.has("home")) {
@@ -687,6 +700,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
       const refused = ended();
       if (refused) return refused;
       try {
+        await moves.accept(app, bytes);
         const build = await keepBundle({ store, dataDir, now: now(), ...(options.lookup ? { lookup: options.lookup } : {}) }, app, hash, bytes);
         log(`kept ${app} ${build.record.version}${build.record.build !== undefined ? ` (${build.record.build})` : ""}`);
         return json({ hash, version: build.record.version, ...(build.record.build !== undefined ? { build: build.record.build } : {}) }, 201);
@@ -744,13 +758,14 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     return api(own, app, { ended: () => undefined, inProcess: true, agent, cap, screen, host });
   };
 
-  const takeFile = async ({ app, id, build: hash, home = false, created, updated }: TakenFile): Promise<void> => {
+  const takeFile = async ({ app: did, id, build: hash, home = false, created, updated }: TakenFile): Promise<void> => {
     if (!program) throw new Error("unstable_takeFile needs unstable_owner.");
     const className = parseHostLiveWorkerId(id)?.name;
     if (!className) throw new Error("A file's id is <Class>-<key>.");
     if (typeof home !== "boolean" || ![created, updated].every((at) => Number.isSafeInteger(at) && at >= 0)) throw new Error("home is true or false, and created and updated are milliseconds since 1970.");
     await alone.run(id, async () => {
       const build = BUNDLE_HASH.test(hash) ? await runnableBuild({ store, dataDir }, hash) : undefined;
+      const app = store.keptDid(did);
       if (build?.did !== app) throw new Error("That build of the app isn't kept here: send it first (PUT /bundles/<hash>).");
       if (!build.record.backend?.classes.includes(className)) throw new Error(`That build has no class ${className}.`);
       if (store.file(id) || store.pendingFileDeletions().includes(id)) throw new Error(`${id} is here already, or is being deleted.`);
@@ -771,7 +786,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   const leaveFile = async ({ app, id }: HostedFile): Promise<void> => {
     if (!program) throw new Error("unstable_leaveFile needs unstable_owner.");
     await alone.run(id, async () => {
-      if (store.file(id)?.did !== app) return;
+      if (store.file(id)?.did !== store.keptDid(app)) return;
       await updates.finish(id);
       await stopFile(id);
       store.dropFile(id);

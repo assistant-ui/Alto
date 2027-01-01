@@ -28,6 +28,8 @@ export { manifestScreens } from "../app-bundle/src/swbn/manifest";
 export { addedHosts, hostsText } from "../app-bundle/src/swbn/network";
 // Kit 85: which feed an app follows and the newest build one lists, for a host that keeps its files on it.
 export { followedFeed } from "../app-bundle/src/swbn/identity";
+// Kit 88: what a DID document says of its app, for a host that takes a move (committedMove).
+export { keysFromDidDocument, updateFeedsFromDidDocument } from "../app-bundle/src/swbn/identity";
 export { MANIFEST_MAX_BYTES as MAX_FEED_BYTES, parseUpdateManifest, pickUpdate, type UpdateEntry } from "../app-bundle/src/swbn/updates";
 
 /** Kit 41: the file at `path` in a bundle verifyStoredBundle checked (its LiveWorker module, say), or undefined. */
@@ -142,7 +144,7 @@ export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
  * Bumped when the kit's API or wire changes; a host may check it. "Kit N:" in a comment is the version whose code brought
  * what it describes (git log -S on that code), not the one that first wrote it down.
  */
-export const KIT_VERSION = 87;
+export const KIT_VERSION = 88;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

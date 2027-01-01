@@ -55,7 +55,7 @@ export interface Altod {
   unstable_leaveFile(file: HostedFile): Promise<void>;
 }
 
-/** A file here, and the app it is a file of, by its DID. */
+/** A file here, and the app it is a file of, by the DID the app's files are kept under: for one that moved to another DID, its first here. */
 export interface HostedFile {
   app: string;
   id: string;
@@ -91,7 +91,7 @@ export interface UnstableOwner {
    */
   sealKey?: (file: HostedFile) => string | Promise<string>;
   /**
-   * How an app's files follow its feed, by the app's DID: "same-hosts" (unless given) takes each new build but one that
+   * How an app's files follow its feed, by the app's DID (as in HostedFile): "same-hosts" (unless given) takes each new build but one that
    * lets its backend reach more hosts, which waits until the owner opens the file in Alto; "all" takes that too; "none"
    * leaves the files where a call put them.
    */

@@ -197,7 +197,10 @@ Anything else is refused at `start`, before altod serves.
   - altod keeps the builds its files run or may go back to, and the newest one each feed lists. Others go an hour after a
     shell last asked for them; a shell that still runs one sends it again.
   - The log says once why a file isn't on its app's newest build.
-  - An app that has moved to another DID isn't followed: its new builds are signed as the other one.
+  - **An app that moved to another DID for good** is followed there, once Alto's public list says the move is committed and
+    the old publisher's signature on it checks out. Its files and builds stay under the first DID here, both DIDs reach
+    them, and Alto lists them under the newer one. If the newer DID already has files of its own here, the two stay apart.
+    While that list can't be read, an app that isn't here yet gets `503 try-again`, as it may be one that moved.
 - **Hands each app a token of its own** (the spec's "App tokens", with the kit's broker and record). An app's frame
   asks altod's broker page, framed by the shell, for a 10-minute token. It then calls its file at
   `/api/cloud/app/v1/actor/…` itself, so its data never passes through the shell. A token names one app and the origin
@@ -387,7 +390,7 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
   `x-alto-role-cap: viewer`, which can only lower the role. Without the first, the call runs on the build the file has.
   A build sent once isn't here for good (see what altod keeps, above). On `409 bundle-unknown`, send it again, or name none.
   `caller` says the rest:
-  - `app`: the DID of the app whose files the call may reach. Another app's file is a 404.
+  - `app`: the DID of the app whose files the call may reach, its first one or the one it moved to. Another app's file is a 404.
   - `origin`: the web origin your door checked. The app sees it as `Origin`, and in `env.alto.origins`.
   - `agent`: the name of your agent it is from. The app sees `via: "cli"` and that name. An agent reaches a file, its
     `/mcp` too, and can't delete one, make one or move one to a newer build.

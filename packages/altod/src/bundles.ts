@@ -13,6 +13,7 @@ import {
   bundleFile,
   bundleManifest,
   fetchDidDocument,
+  labelForId,
   verifyDeploy,
   verifyStoredBundle,
 } from "./kit.ts";
@@ -199,7 +200,8 @@ function writeError(e: unknown): NodeJS.ErrnoException {
  * on the same request.
  */
 async function restoreFiles(dataDir: string, { hash, record, did }: BuildRow): Promise<Recovery> {
-  if (record.bundleHash !== hash || record.did !== did || record.identity?.id !== did) return false;
+  // Its identity is the DID it is signed as: a newer one than `did` for an app that moved (moved.ts).
+  if (record.bundleHash !== hash || record.did !== did || !record.identity?.id) return false;
 
   const bundle = bundlePath(dataDir, hash);
   const module = codePath(dataDir, hash);
@@ -331,7 +333,7 @@ export async function keepBundle(
   const lookup = o.lookup ?? systemLookup;
   // No `previous`, as in the cloud: a build older than another kept one is kept too, for a shell that is behind. What a
   // file may run is gate's and start's to say.
-  const { record, bundle: signed } = await verifyDeploy(bytes, undefined, {
+  const { record: checked, bundle: signed } = await verifyDeploy(bytes, undefined, {
     now: o.now,
     // A did:web app's DID document (asked as /__alto/did?id=<did>), fetched from its publisher at a public address only.
     fetcher: (url) =>
@@ -339,6 +341,8 @@ export async function keepBundle(
         checkedGet(new URL(href), lookup, { signal: init?.signal ?? null, headers: init?.headers ?? {} }),
       ),
   });
+  // Signed as a DID the app moved to, it is kept under the app's first here, where its files are.
+  const record = o.store.didsOf(did).includes(checked.did) && checked.did !== did ? { ...checked, did, label: await labelForId(did) } : checked;
   if (record.bundleHash !== hash) throw new DeployError(`That bundle's hash is ${record.bundleHash}, not the ${hash} it was sent as.`, "hash-mismatch", 422);
   if (record.did !== did) throw new DeployError(`That bundle is ${record.did}, not ${did}, the app this request is for.`, "wrong-app", 422);
   if (!record.backend) throw new DeployError("That app has no LiveWorkers (alto.actors), so it has nothing to run here.", "no-backend", 422);
@@ -346,6 +350,9 @@ export async function keepBundle(
   const current = kept ?? o.store.build(hash);
   const row = current ?? { hash, did, record, kept: o.now };
   await keepFiles(o.dataDir, row, signed, current !== undefined);
+  // The app's move was taken meanwhile: under the newer DID alone, no file would find this build.
+  const home = o.store.keptDid(did);
+  if (home !== did) return keepBundle(o, home, hash, bytes);
   if (!current) o.store.keepBuild(row);
   return row;
 }

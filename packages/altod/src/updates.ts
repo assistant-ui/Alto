@@ -1,8 +1,9 @@
 // Files stay on the newest build their app's feed lists, with no shell opening them: every few minutes altod reads the
-// feed of each app that has a file here (the cloud's rule for which: followedFeed), keeps its newest build as one a shell
+// feed of each app that has a file here (the cloud's rule for which: followedFeed; for an app that moved, moved.ts), keeps its newest build as one a shell
 // sends (keepBundle), and moves each file to it. The file's folders are copied first, with its box stopped. If the build
-// doesn't start on the file, onUpgrade included, the copy and the build before it are put back, and that build isn't
-// tried on the file again. An update that lets the app's backend reach more hosts waits for the owner, who takes it by
+// doesn't start on the file, onUpgrade included, the copy and the build before it are put back. If its own code failed, that
+// build isn't tried on the file again; after any other failure (no room, a limit, every box in use) it is, later and at
+// most 6 hours apart. An update that lets the app's backend reach more hosts waits for the owner, who takes it by
 // opening the file in Alto (file-builds.ts gate).
 import { constants, existsSync } from "node:fs";
 import { cp, mkdir, readdir, rename } from "node:fs/promises";
@@ -13,6 +14,7 @@ import { checkedGet, type Lookup } from "./egress.ts";
 import { boxDir, hostDir, removeFolder } from "./file-database.ts";
 import { readBytes } from "./http.ts";
 import { DeployError, MAX_BUNDLE_BYTES, MAX_FEED_BYTES, addedHosts, bytesHash, followedFeed, hostsText, parseUpdateManifest, pickUpdate, releaseLess, releaseOf, type UpdateEntry } from "./kit.ts";
+import type { Moves } from "./moved.ts";
 import type { UnstableOwner } from "./public.ts";
 import type { BuildRow, FileRow, Store } from "./store.ts";
 import { releaseLabel, sameRelease } from "../../app-bundle/src/swbn/release.ts";
@@ -50,6 +52,7 @@ export function createUpdates(o: {
   now: () => number;
   lookup?: Lookup;
   alone: Alone;
+  moves: Moves;
   /** Stops the file's box and closes its databases. */
   close: (id: string) => Promise<void>;
   /** Throws why the file's data can't be opened. */
@@ -118,7 +121,9 @@ export function createUpdates(o: {
     const kept = store.builds(app);
     if (!kept.length) return;
     const { record } = kept.reduce((a, b) => (releaseLess(releaseOf(a.record), releaseOf(b.record)) ? b : a));
-    const feed = followedFeed(app, record.identity, record.update);
+    // Until a build of the DID the app moved to is here, its document's word for the feed is all there is.
+    const signed = record.identity.id;
+    const feed = signed === store.newestDid(app) ? followedFeed(signed, record.identity, record.update) : store.movedFeed(app);
     if (!feed) return;
     const entries = parseUpdateManifest(JSON.parse(new TextDecoder().decode(await get(feed, MAX_FEED_BYTES, FEED_MS))), feed);
     const entry = pickUpdate(entries, undefined);
@@ -133,14 +138,15 @@ export function createUpdates(o: {
     if (before) throw before.why;
     const bytes = await get(entry.src, MAX_BUNDLE_BYTES, BUNDLE_MS);
     try {
+      await o.moves.accept(app, bytes);
       const build = await keepBundle({ store, dataDir, now: o.now(), ...(o.lookup ? { lookup: o.lookup } : {}) }, app, entry.hash ?? (await bytesHash(bytes)), bytes);
       if (!sameRelease(releaseOf(build.record), entry)) throw new DeployError(`its feed lists ${releaseLabel(entry)}, but that bundle is ${labelOf(build)}.`, "wrong-build", 422);
       o.log(`kept ${app} ${labelOf(build)}, from its feed`);
       held.delete(app);
       return build;
     } catch (e) {
-      // A check that couldn't be made (503) is no refusal, and the keys a DID lists may change; the bundle's bytes never do.
-      holdBack(app, key, e, e instanceof DeployError && e.status !== 503 && e.code !== "identity");
+      // A check that couldn't be made (503) is no refusal. The keys a DID lists may change, and an app may move to the DID that signed it; the bundle's bytes never do.
+      holdBack(app, key, e, e instanceof DeployError && e.status !== 503 && !["identity", "wrong-app"].includes(e.code));
       throw e;
     }
   }
@@ -246,6 +252,10 @@ export function createUpdates(o: {
         }
         if (mode !== "all" && mode !== "same-hosts") throw new Error(`unstable_owner.updates answered ${JSON.stringify(mode)}.`);
         all = mode === "all";
+        const was = store.newestDid(app);
+        await o.moves.round(app);
+        // What was refused as another app's may be its own now.
+        if (store.newestDid(app) !== was) held.delete(app);
         to = await newest(app);
         if (to && !(await runnableBuild({ store, dataDir }, to.hash))) throw new Error(`the files of its build ${labelOf(to)} are gone from this host.`);
         if (to) listed.set(app, to.hash);

@@ -29,7 +29,7 @@ export function fileBuilds(
    * The build the shell runs (x-alto-client-hash) against the file's: a newer one the host keeps moves the file to it.
    * Once a file has run, it never moves to a build older than its own. Only the owner's call moves it (`isOwner`): a
    * view-only one waits, since the move runs the app's onUpgrade on the file's data. What the app's feed lists, updates.ts
-   * moves it to; a build that didn't start on the file there isn't tried by a call either. `file` is settled (settle), as a row behind
+   * moves it to; a build whose own code failed on the file there isn't tried by a call either. `file` is settled (settle), as a row behind
    * its file's data would be refused for a build the file isn't on.
    */
   async function gate(

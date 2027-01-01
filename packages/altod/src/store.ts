@@ -32,7 +32,7 @@ export interface FileRow {
   ranMark: string | null;
   /** What its app knows it by, where that isn't the key of its id (files.ts attachOf). */
   instance: string | null;
-  /** The build that didn't start on it when its app's feed moved it there (updates.ts): nothing moves it there again. */
+  /** The build whose own code failed on it when its app's feed moved it there (updates.ts): nothing moves it there again. */
   failed: string | null;
   home: boolean;
   created: number;
@@ -179,6 +179,7 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
     CREATE TRIGGER IF NOT EXISTS queue_file_deletion AFTER DELETE ON files BEGIN
       INSERT INTO file_deletions (id, did) VALUES (OLD.id, OLD.did);
     END;
+    CREATE TABLE IF NOT EXISTS moves (to_did TEXT PRIMARY KEY, kept_did TEXT NOT NULL, feed TEXT);
     CREATE TABLE IF NOT EXISTS file_updates (id TEXT PRIMARY KEY, build TEXT NOT NULL, ran TEXT, ran_mark TEXT, at INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS reports (n INTEGER PRIMARY KEY, did TEXT NOT NULL, at INTEGER NOT NULL, code TEXT NOT NULL, message TEXT NOT NULL, route TEXT, count INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, secret TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL);
@@ -286,12 +287,32 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
       const r = db.prepare("SELECT * FROM builds WHERE did = ? ORDER BY kept DESC, rowid DESC LIMIT 1").get(did);
       return r ? buildOf(r) : undefined;
     },
+    /** The DID an app's files and builds are kept under: another than its own once it moved from that (moved.ts). */
+    keptDid(did: string): string {
+      return (db.prepare("SELECT kept_did FROM moves WHERE to_did = ?").get(did)?.kept_did as string | undefined) ?? did;
+    },
+    /** Every DID the app kept under `kept` had, the newest last. */
+    didsOf: (kept: string): string[] => [kept, ...db.prepare("SELECT to_did FROM moves WHERE kept_did = ? ORDER BY rowid").all(kept).map((r) => r.to_did as string)],
+    newestDid(kept: string): string {
+      return this.didsOf(kept).at(-1)!;
+    },
+    /** The feed of the newest DID, as its document named it when the move was taken. */
+    movedFeed(kept: string): string | undefined {
+      return (db.prepare("SELECT feed FROM moves WHERE kept_did = ? ORDER BY rowid DESC LIMIT 1").get(kept)?.feed as string | null | undefined) ?? undefined;
+    },
+    /** The app kept under `kept` is `to` from now on, and the builds sent for `to` before are its own. `label`: that of `kept`. */
+    takeMove(kept: string, to: string, feed: string | undefined, label: string) {
+      transaction(db, () => {
+        db.prepare("INSERT INTO moves (to_did, kept_did, feed) VALUES (?, ?, ?)").run(to, kept, feed ?? null);
+        db.prepare("UPDATE builds SET did = ?1, record = json_set(record, '$.did', ?1, '$.label', ?2) WHERE did = ?3").run(kept, label, to);
+      });
+    },
     builds(did: string): BuildRow[] {
       return db.prepare("SELECT * FROM builds WHERE did = ?").all(did).map(buildOf);
     },
     /** The apps with a build here. */
     buildApps: (): string[] => db.prepare("SELECT DISTINCT did FROM builds").all().map((r) => r.did as string),
-    /** Forgets a build unless a file runs it, last ran it, may go back to it or didn't start on it. Whether it did. */
+    /** Forgets a build unless a file runs it, last ran it, may go back to it or had it fail on it. Whether it did. */
     dropBuild: (hash: string): boolean =>
       db
         .prepare(
@@ -380,7 +401,7 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
     },
     /** The files whose last update went well before `at`, or any. */
     updatesDone: (at = Number.MAX_SAFE_INTEGER): string[] => db.prepare("SELECT id FROM file_updates WHERE done = 1 AND at < ?").all(at).map((r) => r.id as string),
-    /** The file's row as it was before the update. `failed`: the build that didn't start on it. */
+    /** The file's row as it was before the update. `failed`: the build, if its own code failed. */
     undoUpdate(id: string, failed?: string) {
       transaction(db, () => {
         db.prepare("UPDATE files SET (build, ran, ran_mark) = (SELECT build, ran, ran_mark FROM file_updates WHERE id = files.id), failed = coalesce(?, failed) WHERE id = ? AND id IN (SELECT id FROM file_updates WHERE done = 0)").run(failed ?? null, id);
