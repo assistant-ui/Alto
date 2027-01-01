@@ -20,8 +20,8 @@ interface GoogleWords {
   service: string;
   /** The Google API to turn on for one's own client ("Gmail API"). */
   api: string;
-  /** Its scope's short name ("gmail.readonly"). */
-  scope: string;
+  /** What it asks for besides, later and apart, and when ("once you let it change events"). */
+  later?: { client: OAuthClient; when: string };
   /** The person's data, in words ("your mail"). */
   yours: string;
 }
@@ -208,6 +208,9 @@ function GoogleAccounts({ worker, client, words, accounts, waiting, several, pro
   );
 }
 
+/** Google's scopes by their short names, as its console lists them. */
+const namesOf = (scopes: readonly string[]) => scopes.map((s) => s.replace("https://www.googleapis.com/auth/", "")).join(", ");
+
 type SetupProps = { worker: LiveWorker; client: GoogleClient; account?: string; problem?: Problem; words: GoogleWords; onChange: () => void; onSignedOut?: () => unknown };
 
 /**
@@ -216,7 +219,7 @@ type SetupProps = { worker: LiveWorker; client: GoogleClient; account?: string; 
  * `onChange` after a step that changes it; `onSignedOut` forgets what the page kept.
  */
 function GoogleSetup({ worker, client, account, problem: backendProblem, words, onChange, onSignedOut }: SetupProps) {
-  const { service, api, scope, yours } = words;
+  const { service, api, later, yours } = words;
   const [state, setState] = useState<OAuthState<GoogleClient>>();
   const [stepProblem, setProblem] = useState<Problem>();
   const problem = stepProblem ?? backendProblem;
@@ -269,7 +272,8 @@ function GoogleSetup({ worker, client, account, problem: backendProblem, words, 
       <section className="card">
         <h2>Google OAuth client</h2>
         <p>
-          In Google Cloud, enable the {api}. Set consent to External and Testing, then add yourself as a test user. Under Credentials, create a Web application OAuth client. <AppName /> requests only {scope}.
+          In Google Cloud, enable the {api}. Set consent to External and Testing, then add yourself as a test user. Under Credentials, create a Web application OAuth client. <AppName /> requests only {namesOf(client.scopes)}
+          {later && `, and ${namesOf(later.client.scopes.filter((s) => !client.scopes.includes(s)))} ${later.when}`}.
         </p>
         <p>
           Authorized redirect URI

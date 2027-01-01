@@ -6,14 +6,14 @@ import "./styles.css";
 import { AppName } from "alto-ui/app-name";
 import { createRoot } from "react-dom/client";
 import { callDirect } from "../../shared/direct";
-import { googleCalendar } from "../../shared/google/clients";
+import { googleCalendar, googleCalendarChanges } from "../../shared/google/clients";
 import { openGoogleApp } from "../../shared/google/sign-in";
 import type { SignedIn } from "../backend/src/index";
 import { CalendarView } from "./calendar-view";
 
 void openGoogleApp<{ accounts: SignedIn[]; waiting?: string }>({
   client: googleCalendar,
-  words: { app: "Calendar", service: "Google Calendar", api: "Google Calendar API", scope: "calendar.readonly", yours: "your calendar" },
+  words: { app: "Calendar", service: "Google Calendar", api: "Google Calendar API", later: { client: googleCalendarChanges, when: "once you let it change events" }, yours: "your calendar" },
   description: <><AppName /> shows the events of your Google calendars. It only reads them, until you let it change an account’s events.</>,
   account: (status) => status.accounts[0]?.address,
   several: {

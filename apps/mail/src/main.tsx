@@ -170,7 +170,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
 
 void openGoogleApp<Status>({
   client: gmail,
-  words: { app: "Mail", service: "Gmail", api: "Gmail API", scope: "gmail.readonly", yours: "your mail" },
+  words: { app: "Mail", service: "Gmail", api: "Gmail API", yours: "your mail" },
   description: <><AppName /> has read-only access to Gmail.</>,
   account: (status) => status.accounts?.[0]?.account,
   kept: {
