@@ -10,8 +10,9 @@ import { ErrorLine } from "alto-ui/kit/error-line";
 import { Button, confirm, Input } from "alto-ui";
 import { Notice } from "alto-ui/kit/notice";
 import { useSentWords } from "alto-ui/sent-words";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { createRoot } from "react-dom/client";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { openById, type Opened } from "../../shared/open-file";
+import { showOpened } from "../../shared/show-app";
 import type { SavedKey, Usage } from "../backend/src/index";
 import { PROVIDERS, standIn, type Provider } from "../shared/providers";
 
@@ -177,19 +178,19 @@ function Gateway() {
   );
 }
 
-function Page({ problem }: { problem?: string }) {
+function Page({ children }: { children: ReactNode }) {
   return (
     <div className="text-body">
       <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">
         <h1 className="text-title"><AppName /></h1>
       </header>
-      <main className="mx-auto max-w-3xl px-gutter pb-8">{worker ? <Gateway /> : <p className="py-6 text-center text-muted-foreground">{problem}</p>}</main>
+      <main className="mx-auto max-w-3xl px-gutter pb-8">{children}</main>
     </div>
   );
 }
 
 /** The person's home file. */
-async function start(): Promise<{ problem?: string }> {
+async function start(): Promise<Opened> {
   let id: string | undefined;
   try {
     id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Gateway" }))?.ids[0];
@@ -197,12 +198,23 @@ async function start(): Promise<{ problem?: string }> {
     return { problem: `Open AI Gateway from Alto, signed in. (${errorText(e)})` };
   }
   if (!id) return { problem: "Open AI Gateway from Alto's Home." };
-  try {
-    worker = await alto.liveWorkers.open(id);
-    return {};
-  } catch (e) {
-    return { problem: errorText(e) };
-  }
+  return openById(id);
 }
 
-void start().then((shown) => createRoot(document.getElementById("root")!).render(<Page {...shown} />));
+showOpened(
+  start(),
+  (opened) => {
+    worker = opened;
+    return (
+      <Page>
+        <Gateway />
+      </Page>
+    );
+  },
+  (why) => (
+    <Page>
+      <div className="py-6 text-center text-muted-foreground">{why}</div>
+    </Page>
+  ),
+  { Button, className: "mt-4" },
+);

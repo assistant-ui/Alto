@@ -22,7 +22,6 @@ import { useOnce } from "alto-ui/once";
 import { useMinute } from "alto-ui/use-minute";
 import { ChevronLeft, RotateCcw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import manifest from "../manifest.json";
 import type { Commands, State } from "../backend/src/host";
@@ -31,6 +30,8 @@ import { dropDraft, hasDraft, initDrafts, NewRun, useTurn } from "./composer";
 import { usePlace, type Client } from "./place";
 import { Manage, Play, RunPage, Status } from "./run-page";
 import { hostOf, makerOf, plural, titleOf } from "./words";
+import { openById, type Opened } from "../../shared/open-file";
+import { showOpened } from "../../shared/show-app";
 
 const NAME = manifest.name;
 document.title = NAME;
@@ -149,25 +150,8 @@ function Bar({ children }: { children: ReactNode }) {
   return <header className="sticky top-0 z-10 flex h-bar items-center gap-2 border-b bg-background px-gutter">{children}</header>;
 }
 
-function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
-  return (
-    <div className="text-body">
-      {worker ? (
-        <Bakeoff worker={worker} />
-      ) : (
-        <>
-          <Bar>
-            <h1 className="text-title">{NAME}</h1>
-          </Bar>
-          <p className="py-10 text-center text-muted-foreground">{problem}</p>
-        </>
-      )}
-    </div>
-  );
-}
-
 /** The file Alto opened the app on, or the person's home file. */
-async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
+async function start(): Promise<Opened> {
   let id: string | undefined;
   try {
     id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Bakeoff" }))?.ids[0];
@@ -176,12 +160,26 @@ async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
   }
   if (!id) return { problem: `Open a ${NAME} file from Alto's Home.` };
   initDrafts(id);
-  try {
-    return { worker: await alto.liveWorkers.open(id) };
-  } catch (e) {
+  return openById(id, (e) => {
     alto.reportError("file-didnt-open", e);
-    return { problem: errorText(e) };
-  }
+    return errorText(e);
+  });
 }
 
-void start().then((shown) => createRoot(document.getElementById("root")!).render(<Page {...shown} />));
+showOpened(
+  start(),
+  (worker) => (
+    <div className="text-body">
+      <Bakeoff worker={worker} />
+    </div>
+  ),
+  (why) => (
+    <div className="text-body">
+      <Bar>
+        <h1 className="text-title">{NAME}</h1>
+      </Bar>
+      <div className="py-10 text-center text-muted-foreground">{why}</div>
+    </div>
+  ),
+  { Button, className: "mt-4" },
+);

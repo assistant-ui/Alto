@@ -34,15 +34,19 @@ export async function openAppFile(
     return { problem: `Open this app from Alto. (${errorText(e)})`, retry: !found && isRetryable(e) ? () => openAppFile(kind, missing) : undefined };
   }
   if (!id) return { problem: missing };
-  // Only the open is tried again: asking Alto for the file again could show a picker, or make a second file.
-  const open = async (): Promise<Opened> => {
-    try {
-      return { worker: await alto.liveWorkers.open(id) };
-    } catch (e) {
-      return { problem: errorText(e), retry: isRetryable(e) ? open : undefined };
-    }
-  };
-  return open();
+  return openById(id);
+}
+
+/**
+ * Opens file `id`; `said` words a failure. Only the open is tried again: asking Alto for the file again could show a
+ * picker, or make a second file.
+ */
+export async function openById(id: string, said: (e: unknown) => string = errorText): Promise<Opened> {
+  try {
+    return { worker: await alto.liveWorkers.open(id) };
+  } catch (e) {
+    return { problem: said(e), retry: isRetryable(e) ? () => openById(id, said) : undefined };
+  }
 }
 
 /** The click of a failed open's Try again: the button is disabled until `retry` answers, so one open runs at a time. */

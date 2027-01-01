@@ -16,7 +16,17 @@ export function showApp(
   failed: (why: ReactNode) => ReactNode,
   kit?: { Button: typeof Button; className: string },
 ) {
-  void openAppFile(kind, missing).then((first) => {
+  showOpened(openAppFile(kind, missing), opened, failed, kit);
+}
+
+/** showApp for an app that asks Alto for its file itself, from its own first answer. */
+export function showOpened(
+  first: Promise<Opened>,
+  opened: (worker: LiveWorker) => ReactNode,
+  failed: (why: ReactNode) => ReactNode,
+  kit?: { Button: typeof Button; className: string },
+) {
+  void first.then((answer) => {
     const root = createRoot(document.getElementById("root")!);
     const show = ({ worker, problem, retry }: Opened) => {
       if (worker) return root.render(opened(worker));
@@ -35,6 +45,6 @@ export function showApp(
         ),
       );
     };
-    show(first);
+    show(answer);
   });
 }
