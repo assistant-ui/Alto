@@ -40,6 +40,8 @@ export const lists = (() => {
     finishFrame?.();
     everyone = false;
     const shown = now.order ?? now.pages;
+    const pages = now.pages && recheck(now.pages, due);
+    if (pages !== now.pages) show({ pages, order: shown });
     read(shown && new Map(shown.map((p, i) => [p.file.actor ?? p.file.address, i])));
   };
   /** Lists the files, and asks the pages that are due, new or changed. */
@@ -156,15 +158,15 @@ export const lists = (() => {
       // Read already, before it was known whose it is: that is the later one, with a page that couldn't be asked as they had it before.
       if (had.has(LISTED)) {
         const read = had.get(LISTED) as Listed[];
-        const was = before<unknown>(LISTED);
-        const pages = asLast(read, whole(was) ? was : undefined);
+        const pages = asLast(read, fromKept(before<unknown>(LISTED)));
         own.keep(LISTED, pages);
         if (now.pages === read) show({ pages });
         else if (now.order && now.pages) show({ ...now, pages: asLast(now.pages, pages) });
         return;
       }
-      const kept = own.kept<unknown>(LISTED);
-      if (whole(kept) && (!now.pages || now.order)) show({ ...now, pages: now.pages ? asLast(now.pages, kept) : kept });
+      const kept = fromKept(own.kept<unknown>(LISTED));
+      if (kept && (!now.pages || now.order))
+        show({ ...now, pages: now.pages ? asLast(now.pages, kept) : kept });
     },
   });
   try {
@@ -181,10 +183,34 @@ export const lists = (() => {
     update,
   };
 })();
-/** A list as it is kept: each page with its file. */
-const whole = (list: unknown): list is Listed[] => Array.isArray(list) && list.every((p) => typeof p?.file?.address === "string");
+/**
+ * A file's date can stand for a minute of writes. Only a request made after that minute could have seen them all.
+ * Keep the row in place while we ask again, but its parent may have changed since the last answer or edit.
+ */
+function recheck(pages: Listed[], due?: Set<string>): Listed[] {
+  let next: Listed[] | undefined;
+  for (const [i, p] of pages.entries()) {
+    const { actor, updatedAt } = p.file;
+    if (!actor) continue;
+    if (updatedAt !== undefined && p.askedAt !== undefined && p.askedAt >= updatedAt + 60_000)
+      continue;
+    due?.add(actor);
+    next ??= pages.slice();
+    next[i] = { ...p, askedAt: undefined, said: undefined };
+  }
+  return next ?? pages;
+}
+/** The saved list can arrive while a page is still answering. */
+const fromKept = (list: unknown) =>
+  Array.isArray(list) && list.every((p) => typeof p?.file?.address === "string")
+    ? recheck(list)
+    : undefined;
 /** A page's row after an edit the page took. */
-const edited = (p: Listed, edit: Pick<Edit, "parent" | "pinned">): Listed => ({ ...p, ...edit, ...(p.byName && { said: { ...p.said, ...edit } }) });
+const edited = (p: Listed, edit: Pick<Edit, "parent" | "pinned">): Listed => ({
+  ...p,
+  ...edit,
+  ...(p.askedAt === undefined && { said: { ...p.said, ...edit } }),
+});
 const unchanged = (a: Listed["file"], b: Listed["file"]) =>
   a.name === b.name && a.updatedAt === b.updatedAt;
 /**
@@ -247,7 +273,11 @@ async function listPages(known: () => Map<string | undefined, Listed>, ready: (n
       // One that can't be asked, or doesn't answer, is still listed (asLast).
       try {
         // Its own title, as its bar has it: one with none is Untitled there, whatever its file is called.
-        names[i] = { file, ...(await inTime(alto.liveWorkers.open(file.actor).then((worker) => worker.call<About>("about")))) };
+        const askedAt = Date.now();
+        const about = await inTime(
+          alto.liveWorkers.open(file.actor).then((worker) => worker.call<About>("about")),
+        );
+        names[i] = { file, ...about, askedAt };
       } catch {
         names[i] = { ...names[i]!, byName: "unavailable" };
       }

@@ -157,7 +157,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   Pages stops the Markdown import or plain-text paste and shows which line
   to edit. An emoji can count as more than one unit.
 - **Pages panel.** When you return to the window or tab, the open panel
-  picks up pages renamed, added or deleted elsewhere. New pages appear
+  picks up pages renamed, added or deleted elsewhere. It also shows
+  the latest icon, pin and parent, even if a page changed twice in one
+  minute or its host doesn't record when it changed. New pages appear
   last under their parent. Reopen the panel to sort by recency again.
   If a changed page hasn't answered yet, **Move under** waits to offer
   it as a parent.

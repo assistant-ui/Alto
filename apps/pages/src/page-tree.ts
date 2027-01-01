@@ -4,9 +4,14 @@ import type { Edit } from "../shared/doc";
 
 /**
  * One of the person's pages, as their list shows it: its file, and what the page says of itself (its name while it can't be asked).
- * `said`: what an edit it took says of one that is still by its name. The rest of that row is a guess.
+ * `askedAt`: when the current answer was requested. While it needs checking, only what an edit said (`said`) is certain.
  */
-export type Listed = About & { file: AppFile; byName?: "waiting" | "unavailable"; said?: Pick<Edit, "parent" | "pinned"> };
+export type Listed = About & {
+  file: AppFile;
+  askedAt?: number;
+  byName?: "waiting" | "unavailable";
+  said?: Pick<Edit, "parent" | "pinned">;
+};
 
 /**
  * The pages as a tree, in the order a list shows them: each page's subpages under it, a step in for each level. A page
@@ -66,7 +71,7 @@ export function ancestors(pages: Listed[] | undefined, parent: string, file: str
 }
 
 /** Whether it is known what a page is under: it said so, or took an edit that did. */
-const placed = (p: Listed) => !p.byName || p.said?.parent !== undefined;
+const placed = (p: Listed) => p.askedAt !== undefined || p.said?.parent !== undefined;
 
 /** A page that hasn't answered may be inside the one being moved. A missing parent or a page under itself ends the chain. */
 function parentCheck(list: Listed[] | undefined, page: Listed, moving?: ReadonlySet<string>) {
