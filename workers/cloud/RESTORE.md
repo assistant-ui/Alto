@@ -1,6 +1,6 @@
 # Taking a file back to an earlier moment
 
-For the worst case: a bug, a deploy or a mistake lost or broke a file's data in Alto's cloud. By hand, one file at a time, up to 30 days back: that is how long Cloudflare keeps a Durable Object's history. Nothing in Alto shows it, and no app, owner or agent on a file can do it (`restore.ts` says why). Anybody with our Cloudflare login can, an agent on a computer that has it too.
+For the worst case: a bug, a deploy or a mistake lost or broke a file's data in Alto's cloud. By hand, one file at a time, up to 30 days back: that is how long Cloudflare keeps a Durable Object's history. Nothing in Alto shows it, and no app, owner or agent on a file can do it (`restore.ts` says why). Anybody with a token that may deploy Alto's Workers can, an agent that may use one too.
 
 ## What to do
 
@@ -14,7 +14,7 @@ In an up-to-date Alto checkout with packages installed. Each command needs `CLOU
 
    **Check that it's the right one:** `name`, and `made`, when it was made. If the lost file is gone, a newer one of the same name may be there, or `plan` for `plan.pdf`. Then look in Trash.
 
-   A file in Trash or an unsaved draft has no address. `find` then says its owner's user id, and their file tree has the file:
+   A file in Trash or an unsaved draft has no address. `find` then says its owner's user id, and their file tree has the file (`cf` takes the same `CLOUDFLARE_API_TOKEN`):
 
    ```sh
    umask 077; export CLOUDFLARE_ACCOUNT_ID=5c52327048f352f85fb041947c406ab4
