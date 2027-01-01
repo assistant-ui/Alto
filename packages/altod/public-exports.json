@@ -7,6 +7,6 @@
     ]
   },
   "approvedBy": {
-    ".": "Simon's coordinator agent, Dec 31: the package's first names; what is unstable_ in their types is experimental"
+    ".": "Simon, Jan 1, LIFE-4669 step 46: createAltod, with its types Altod and AltodOptions; what is unstable_ in them is experimental"
   }
 }

@@ -76,5 +76,66 @@
     ".": "Simon, Dec 17, AUI-1052 steps 5-6: the app API's object is alto (was appos), with no appos alias; Dec 20, AUI-1161 step 2: alto.agents and its AgentSession type, approved as written; Dec 24, AUI-1223 step 7: AssistantContext, with alto.onAssistantContext",
     "./next": "Simon, Dec 18, AUI-1099: withAlto and AltoNextOptions (were withAppOS, AppOSNextOptions), with no aliases",
     "./vite": "Simon, Dec 18, AUI-1099: alto() and AltoPluginOptions (were appos(), AppOSPluginOptions), with no aliases"
+  },
+  "unrecorded": {
+    ".": [
+      "AccessChange",
+      "AppFile",
+      "Capability",
+      "CloudError",
+      "Connection",
+      "ConnectionInit",
+      "EmbeddedSelection",
+      "FileIndex",
+      "GithubPermission",
+      "IndexedFile",
+      "IndexedFolder",
+      "LanguageModel",
+      "LanguageModelAvailability",
+      "LanguageModelCallUsage",
+      "LanguageModelCreateOptions",
+      "LanguageModelInput",
+      "LanguageModelMessage",
+      "LanguageModelParams",
+      "LanguageModelPromptOptions",
+      "LanguageModelTool",
+      "LanguageModelUsage",
+      "Linkable",
+      "LiveFile",
+      "LiveText",
+      "LiveTextStatus",
+      "LiveWorker",
+      "LiveWorkerEntry",
+      "LiveWorkerInfo",
+      "LiveWorkerProfile",
+      "LiveWorkerRole",
+      "OAuthClient",
+      "OAuthState",
+      "PermissionState",
+      "Selection",
+      "StreamPart",
+      "TrashedFile",
+      "VoiceEvent",
+      "aiCall",
+      "backend",
+      "default",
+      "explain"
+    ],
+    "./next": [
+      "default"
+    ],
+    "./pack": [
+      "PackOptions",
+      "PackResult",
+      "pack"
+    ],
+    "./statewire": [
+      "FileEvents",
+      "Sql",
+      "canWrite",
+      "cloudTransport",
+      "fileEvents",
+      "statewireFile"
+    ]
   }
 }

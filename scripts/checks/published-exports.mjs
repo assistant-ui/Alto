@@ -3,10 +3,10 @@ import { parseSync } from "vite";
 
 /**
  * The names a module exports, `export *` followed (`default` excepted, as ES modules do). `read(path)` gives a
- * repo-relative file's text, or undefined. Throws for what it can't list: a file it can't read or parse, `export =`,
+ * repo-relative file's text, or undefined. Those exported as a type alone also go into `types`. Throws for what it can't list: a file it can't read or parse, `export =`,
  * or an `export *` from a package.
  */
-function moduleNames(file, read, seen = new Set()) {
+function moduleNames(file, read, types, seen = new Set()) {
   if (seen.has(file)) return new Set();
   seen.add(file);
   const text = read(file);
@@ -21,10 +21,14 @@ function moduleNames(file, read, seen = new Set()) {
     else if (node.type === "TSExportAssignment" || node.type === "TSNamespaceExportDeclaration") throw new Error(`${file}: export = and export as namespace can't be listed`);
     else if (node.type === "ExportAllDeclaration" && node.exported) names.add(name(node.exported));
     else if (node.type === "ExportAllDeclaration") {
-      for (const n of moduleNames(resolveModule(file, node.source.value, read), read, seen)) if (n !== "default") names.add(n);
+      for (const n of moduleNames(resolveModule(file, node.source.value, read), read, types, seen)) if (n !== "default") names.add(n);
     } else if (node.type === "ExportNamedDeclaration") {
-      for (const s of node.specifiers) names.add(name(s.exported));
       const d = node.declaration;
+      for (const s of node.specifiers) {
+        names.add(name(s.exported));
+        if (node.exportKind === "type" || s.exportKind === "type") types.add(name(s.exported));
+      }
+      if (d?.type === "TSInterfaceDeclaration" || d?.type === "TSTypeAliasDeclaration") types.add(name(d.id));
       if (d?.type === "VariableDeclaration") for (const v of d.declarations) for (const n of bindingNames(v.id)) names.add(n);
       else if (d?.id) names.add(name(d.id));
     }
@@ -66,7 +70,8 @@ function typesPath(target) {
   return undefined;
 }
 
-/** Each published package among `packageDirs` (repo-relative folders): `{ dir, name, entries: { ".": [names], … } }`. */
+/** Each published package among `packageDirs` (repo-relative folders): `{ dir, name, entries: { ".": [names], … }, types }`, `types` being
+ * each entry's names that are types alone. */
 export function publishedExports(read, packageDirs) {
   const packages = [];
   for (const dir of packageDirs) {
@@ -79,17 +84,19 @@ export function publishedExports(read, packageDirs) {
     if (!rootDir || !outDir) throw new Error(`${dir}/tsconfig.build.json sets no rootDir and outDir, so ${manifest.name}'s declarations can't be traced to their source`);
     const map = typeof exports === "string" || !Object.keys(exports).some((k) => k.startsWith(".")) ? { ".": exports } : exports;
     const entries = {};
+    const types = {};
     for (const [key, target] of Object.entries(map)) {
-      const types = typesPath(target);
-      if (!types) throw new Error(`${manifest.name}: exports["${key}"] names no types, so its names can't be listed`);
-      const underOut = posix.relative(posix.join(dir, outDir), posix.join(dir, types));
-      if (underOut.startsWith("..")) throw new Error(`${manifest.name}: exports["${key}"].types (${types}) isn't under ${outDir}`);
+      const declared = typesPath(target);
+      if (!declared) throw new Error(`${manifest.name}: exports["${key}"] names no types, so its names can't be listed`);
+      const underOut = posix.relative(posix.join(dir, outDir), posix.join(dir, declared));
+      if (underOut.startsWith("..")) throw new Error(`${manifest.name}: exports["${key}"].types (${declared}) isn't under ${outDir}`);
       const stem = posix.join(dir, rootDir, underOut).replace(/\.d\.ts$/, "");
       const source = [`${stem}.ts`, `${stem}.tsx`].find((f) => read(f) !== undefined);
-      if (!source) throw new Error(`${manifest.name}: exports["${key}"] (${types}) has no source at ${stem}.ts(x)`);
-      entries[key] = [...moduleNames(source, read)].sort();
+      if (!source) throw new Error(`${manifest.name}: exports["${key}"] (${declared}) has no source at ${stem}.ts(x)`);
+      types[key] = new Set();
+      entries[key] = [...moduleNames(source, read, types[key])].sort();
     }
-    packages.push({ dir, name: manifest.name, entries });
+    packages.push({ dir, name: manifest.name, entries, types });
   }
   return packages;
 }

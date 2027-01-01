@@ -11,6 +11,11 @@
 // that package has a pending name, and fails for a dir that is no published package. A pending name nothing exports
 // fails.
 //
+// `approvedBy` holds, per entry, who decided, and names what was decided. An approved name that isn't `unstable_` must stand
+// there: in a text that starts "Simon, <date>", or, for a type alone, in one that names the entry's `unstable_` name it
+// is for. Nobody else's yes counts. `unrecorded` lists the names approved before this was checked (Jan 1, 2027), with no
+// decision kept by name: it only gets shorter.
+//
 // Names are read from a commit's files (git), not the working tree, so pre-push checks what the push sends:
 // each entry's declaration file (its `types` condition) is traced back to the source tsc emits it from
 // (tsconfig.build.json's rootDir and outDir), and that source's export statements are read, `export *` followed.
@@ -39,6 +44,23 @@ function differences(entries, { approved, pending = {} }) {
     for (const n of [...ok].filter((n) => !now.has(n)).sort()) out.push(`${key} removed: ${n}`);
     for (const n of [...waiting].filter((n) => !now.has(n)).sort()) out.push(`${key} pending, not exported: ${n}`);
   }
+  return out;
+}
+
+/** The approved names that wait for Simon and whose approval by him isn't in `approvedBy`, and the `unrecorded` ones not approved. */
+function undecided(types, { approved, approvedBy = {}, unrecorded = {} }) {
+  const out = [];
+  for (const [key, names] of Object.entries(approved)) {
+    const by = approvedBy[key] ?? "";
+    const said = new Set(by.match(/[\w$]+/g));
+    const simon = /^Simon, [A-Z][a-z]{2} \d/.test(by);
+    const experiment = names.some((n) => n.startsWith("unstable_") && said.has(n));
+    for (const n of names) {
+      if (n.startsWith("unstable_") || unrecorded[key]?.includes(n)) continue;
+      if (!said.has(n) || !(simon || (experiment && types[key]?.has(n)))) out.push(`${key} ${n}`);
+    }
+  }
+  for (const [key, names] of Object.entries(unrecorded)) for (const n of names) if (!approved[key]?.includes(n)) out.push(`${key} ${n} (unrecorded, but not approved)`);
   return out;
 }
 
@@ -71,7 +93,7 @@ function check(commit, { publish } = {}) {
     failed = true;
     lines.push(`check-exports: --publish=${publish} names no published package (${packages.map((p) => p.dir).join(", ")}).`);
   }
-  for (const { dir, name, entries } of packages) {
+  for (const { dir, name, entries, types } of packages) {
     const file = `${dir}/${APPROVED}`;
     const text = at.read(file);
     if (text === undefined) {
@@ -81,6 +103,12 @@ function check(commit, { publish } = {}) {
     }
     const names = JSON.parse(text);
     const diff = differences(entries, names);
+    const open = undecided(types, names);
+    if (open.length) {
+      failed = true;
+      lines.push(`check-exports: ${file} approves names with no decision of Simon's in approvedBy:`, ...open.map((d) => `  ${d}`));
+      lines.push("Put them under pending, with where Simon is asked, or record the decision (scripts/check-exports.mjs says how).");
+    }
     const pending = pendingNames(names);
     const publishing = publish === dir;
     if (!diff.length) lines.push(`check-exports: ${name}'s exported names at ${commit} match ${file}${pending.length ? "'s approved and pending names" : ""}.`);
