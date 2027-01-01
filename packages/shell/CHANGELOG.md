@@ -7,6 +7,8 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
+## 0.0.18
+
 - App screens (experimental): a press that only unlocked a screen, or that didn't count because the screen had just moved or
   wasn't all in sight, is now said on the screen's line. So is an answer Alto can't use. Before, such a press looked as if it had worked.
 - App screens: your host can open an app's `respond` and `edit` screens unlocked with `unlocked`, so that the first press
