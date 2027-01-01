@@ -4,6 +4,16 @@ import { commitFirst, composing, escapes, radioKeys } from "alto-ui/keys";
 import { Select } from "alto-ui";
 import { typedNumber } from "alto-ui/typed-number";
 
+/**
+ * Ends typing in a field (a property's, a layer's name): blurred, its onBlur commits what was typed. For what comes while
+ * the field still has the focus and reads or changes the document or the selection: a button's click (useKeyboard cancels
+ * its mousedown) and a press on the canvas (the focus moves only after it).
+ */
+export function endTyping() {
+  const el = document.activeElement;
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.blur();
+}
+
 export function IconButton({
   icon,
   label,
