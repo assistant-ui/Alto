@@ -435,6 +435,12 @@ body {
       display: block;
       height: var(--page-height);
     }
+    &:has(> .app-frame[data-print-cut])::after {
+      content: "This page is longer than Alto prints. Its end is missing here.";
+      display: block;
+      padding: 16px;
+      font: 500 14px/20px system-ui, sans-serif;
+    }
   }
 }
 @keyframes chat-float-in {

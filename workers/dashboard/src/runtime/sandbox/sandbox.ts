@@ -93,6 +93,8 @@ const TAP_MS = 2 * 60_000;
 
 const NEEDS_SHARE_GESTURE = SDK_REQUESTS["alto:share-sheet"].needsClick;
 
+/** How high a page is printed at most, in CSS pixels: about 900 sheets. Chromium and Safari's engine print that whole in some ten seconds, and twice as much in half a minute. Preview's tables draw as many rows as fit (table.tsx PRINTED). */
+const PRINTED_PX = 1_000_000;
 /** Alto's Sheets and Slides print as they are on the screen (alto:page-size): their own paper layout isn't built. */
 const PRINTS_AS_SHOWN = new Set(["did:web:alto-os.com:apps:sheets", "did:web:alto-os.com:apps:slides"].flatMap(firstPartyDids));
 
@@ -912,7 +914,9 @@ export function launch(
         // The page's height: its frame's height on paper (tailwind.css), kept only while higher than the frame.
         const height = (data as { height?: unknown }).height;
         if (embed || PRINTS_AS_SHOWN.has(app.bundleId) || typeof height !== "number" || !Number.isFinite(height) || height <= 0) break;
-        if (height > iframe.clientHeight) iframe.style.setProperty("--page-height", `${Math.min(100_000, height)}px`);
+        // Past that the paper says that its end is missing.
+        iframe.toggleAttribute("data-print-cut", height > PRINTED_PX);
+        if (height > iframe.clientHeight) iframe.style.setProperty("--page-height", `${Math.min(PRINTED_PX, height)}px`);
         else iframe.style.removeProperty("--page-height");
         break;
       }

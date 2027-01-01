@@ -19,8 +19,8 @@ import { NotUtf8, Tools, useKeys, useWhole, type ViewerProps } from "../viewer";
 
 const ROW = 32;
 const MOST = 100 * 1024 * 1024;
-/** The rows drawn for paper, at most: Alto prints a page up to 100,000 px high, which holds this many with the names and what says there are more. */
-const PRINTED = 3100;
+/** The rows drawn for paper, at most: Alto prints a page up to 1,000,000 px high (PRINTED_PX in the shell's sandbox.ts), which holds this many with the names and what says there are more. With fewer, the sheets after them would be empty. */
+const PRINTED = 31_200;
 /** As small as a column is drawn on paper, of its size on the screen: the 13 px letters at 8 px, 6 pt. */
 const SMALLEST = 8 / 13;
 
