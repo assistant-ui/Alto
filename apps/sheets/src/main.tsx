@@ -47,6 +47,7 @@ import {
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
 import { StatewireSendError, useStatewire, type Statewire } from "statewire";
@@ -273,49 +274,77 @@ function fitNumber(text: string, width: number, widths: Record<string, number>) 
   return dot > 0 && !percent && !behind && fits(`${text.slice(0, dot + 1)}…`) ? text : "###";
 }
 
+/** What a row draws its cells from: the sheet, each column's left edge, and the widths of a number's characters. */
+type Drawn = { cells: Cells; values: Values; signOf: Signs; lefts: number[]; widths?: Record<string, number>[] };
+
 /**
- * The rows in view: each cell's text as it shows, a number to the right, an error in red with why in the footer; the row
- * numbers of the selected rows (`on`, first and last) lit.
+ * A row: each cell's text as it shows, a number to the right, an error in red with why in the footer; its number lit when
+ * it is selected (`on`). On its own, so a scroll draws only the rows that come into view, and a move of the selection only
+ * the ones it lights or leaves.
  */
-const Rows = memo(function Rows({ first, last, cells, values, signOf, lefts, on }: { first: number; last: number; cells: Cells; values: Values; signOf: Signs; lefts: number[]; on: [number, number] }) {
+const Row = memo(function Row({ r, on, cells, values, signOf, lefts, widths }: Drawn & { r: number; on: boolean }) {
+  const tds = [];
+  for (let c = 0; c < MAX_COLS; c++) {
+    const key = addr(r, c);
+    const cell = cells[key];
+    if (!cell) {
+      tds.push(<td key={c} />);
+      continue;
+    }
+    const v = values(key);
+    const error = v instanceof SheetError;
+    const text = display(cell, v, signOf(key));
+    tds.push(
+      <td
+        key={c}
+        className={cx(typeof v === "number" && "num", (typeof v === "boolean" || error) && "mid", cell.bold && "bold", error && "err")}
+        aria-description={error ? v.message : undefined}
+      >
+        {typeof v === "number" && widths ? fitNumber(text, lefts[c + 1]! - lefts[c]!, widths[cell.bold ? 1 : 0]) : text}
+      </td>,
+    );
+  }
+  return (
+    <tr data-r={r}>
+      <th scope="row" className={cx(on && "on")}>
+        {r + 1}
+      </th>
+      {tds}
+    </tr>
+  );
+});
+
+/** The rows in view in `scroller`, which it follows itself: a scroll draws nothing else. `on`: the first and last row selected. */
+const Rows = memo(function Rows({ scroller, on, ...drawn }: Drawn & { scroller: RefObject<HTMLDivElement | null>; on: [number, number] }) {
+  const [view, setView] = useState({ top: 0, height: 800 });
   const [widths, setWidths] = useState<Record<string, number>[]>();
   useLayoutEffect(() => {
     const measure = () => setWidths([numberWidths(400), numberWidths(500)]);
     measure();
     if (document.fonts.status === "loading") void document.fonts.ready.then(measure);
   }, []);
+  // The rows in view follow the scroll and the grid's size.
+  useEffect(() => {
+    const s = scroller.current!;
+    let frame = 0;
+    const measure = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => setView({ top: s.scrollTop, height: s.clientHeight }));
+    };
+    measure();
+    s.addEventListener("scroll", measure, { passive: true });
+    const sized = new ResizeObserver(measure);
+    sized.observe(s);
+    return () => {
+      cancelAnimationFrame(frame);
+      s.removeEventListener("scroll", measure);
+      sized.disconnect();
+    };
+  }, []);
+  const first = clamp(Math.floor(view.top / ROW_H) - OVERSCAN, 0, MAX_ROWS - 1);
+  const last = clamp(Math.ceil((view.top + view.height) / ROW_H) + OVERSCAN, 0, MAX_ROWS - 1);
   const rows = [];
-  for (let r = first; r <= last; r++) {
-    const tds = [];
-    for (let c = 0; c < MAX_COLS; c++) {
-      const key = addr(r, c);
-      const cell = cells[key];
-      if (!cell) {
-        tds.push(<td key={c} />);
-        continue;
-      }
-      const v = values(key);
-      const error = v instanceof SheetError;
-      const text = display(cell, v, signOf(key));
-      tds.push(
-        <td
-          key={c}
-          className={cx(typeof v === "number" && "num", (typeof v === "boolean" || error) && "mid", cell.bold && "bold", error && "err")}
-          aria-description={error ? v.message : undefined}
-        >
-          {typeof v === "number" && widths ? fitNumber(text, lefts[c + 1]! - lefts[c]!, widths[cell.bold ? 1 : 0]) : text}
-        </td>,
-      );
-    }
-    rows.push(
-      <tr key={r} data-r={r}>
-        <th scope="row" className={cx(r >= on[0] && r <= on[1] && "on")}>
-          {r + 1}
-        </th>
-        {tds}
-      </tr>,
-    );
-  }
+  for (let r = first; r <= last; r++) rows.push(<Row key={r} r={r} on={r >= on[0] && r <= on[1]} {...drawn} widths={widths} />);
   return (
     <tbody>
       {first > 0 && <tr aria-hidden style={{ height: first * ROW_H }} />}
@@ -375,7 +404,6 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   /** Whether a sort leaves what it takes for totals: each time the menu opens, yes. */
   const [leave, setLeave] = useState(true);
   const [resizing, setResizing] = useState<{ c: number; w: number }>();
-  const [view, setView] = useState({ top: 0, height: 800 });
   const scroller = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
@@ -433,30 +461,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   }, [widths, resizing]);
   const rowsOn = useMemo((): [number, number] => [sel.r1, sel.r2], [sel.r1, sel.r2]);
   const rectOf = (g: Range) => ({ left: lefts[g.c1]!, top: HEAD_H + g.r1 * ROW_H, width: lefts[g.c2 + 1]! - lefts[g.c1]!, height: (g.r2 - g.r1 + 1) * ROW_H });
-  const first = clamp(Math.floor(view.top / ROW_H) - OVERSCAN, 0, MAX_ROWS - 1);
-  const last = clamp(Math.ceil((view.top + view.height) / ROW_H) + OVERSCAN, 0, MAX_ROWS - 1);
 
   useLayoutEffect(() => (state ? keepScroll(worker.id, scroller.current!) : undefined), [!state]);
-
-  // The rows in view follow the scroll and the grid's size.
-  useEffect(() => {
-    const s = scroller.current;
-    if (!s) return;
-    let frame = 0;
-    const measure = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => setView({ top: s.scrollTop, height: s.clientHeight }));
-    };
-    measure();
-    s.addEventListener("scroll", measure, { passive: true });
-    const sized = new ResizeObserver(measure);
-    sized.observe(s);
-    return () => {
-      cancelAnimationFrame(frame);
-      s.removeEventListener("scroll", measure);
-      sized.disconnect();
-    };
-  }, [state === undefined]);
 
   // A keyboard move, or an edit that opens, scrolls its cell into view, clear of the sticky letters and numbers.
   useLayoutEffect(() => {
@@ -1066,7 +1072,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       e.preventDefault();
       return;
     }
-    const page = Math.max(1, Math.floor((view.height - HEAD_H) / ROW_H) - 1);
+    const page = Math.max(1, Math.floor((scroller.current!.clientHeight - HEAD_H) / ROW_H) - 1);
     switch (e.key) {
       case "ArrowUp":
         move(-1, 0, e.shiftKey);
@@ -1562,7 +1568,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                 ))}
               </tr>
             </thead>
-            <Rows first={first} last={last} cells={trial.cells} values={trial.values} signOf={trial.signOf} lefts={lefts} on={rowsOn} />
+            <Rows scroller={scroller} cells={trial.cells} values={trial.values} signOf={trial.signOf} lefts={lefts} on={rowsOn} />
           </table>
           {(sel.r1 !== sel.r2 || sel.c1 !== sel.c2) && <div className="sheet-sel" style={rectOf(sel)} />}
           <div className="sheet-active" style={rectOf({ r1: active.r, c1: active.c, r2: active.r, c2: active.c })} />
