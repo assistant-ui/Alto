@@ -113,7 +113,7 @@ export function samePlace(to: Readonly<Record<string, string>>, place: Place): b
 }
 
 /**
- * What `board`'s words are signed for: the MCP server of its file at `file` (its CLI URL, what `board attach` keeps), the
+ * What `board`'s words are signed for: the MCP server of its file at `file` (its CLI URL, what `alto inbox attach` keeps), the
  * inbox's or, for a session's (`workspace`), the workspace's.
  */
 export const wordsAudience = (file: string, board: string): string => `${file.replace(/\/$/, "")}/api/${board === "workspace" ? "workspace" : "board"}/mcp`;

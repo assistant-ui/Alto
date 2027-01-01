@@ -6,9 +6,9 @@
  * with there (root's file in root's folders, no link) and nowhere else from: no inbox's word adds to it, and nothing this
  * CLI or an agent runs can write it. While that file isn't there, harnessd's (`/etc/harnessd/paired-keys.json`, the same
  * format) is read the same way, for a machine still on harnessd or not paired anew yet; once it is, harnessd's counts for
- * nothing. `board pair <code>` only finds the key on the inboxes and prints the command its owner runs.
+ * nothing. `alto inbox pair <code>` only finds the key on the inboxes and prints the command its owner runs.
  *
- * Before the owner's words reach the agent (the stream's events and what waits at its start, `board thread`, `board
+ * Before the owner's words reach the agent (the stream's events and what waits at its start, `alto inbox thread`, `alto inbox
  * session`, the Stop hook's outcomes), the CLI checks each message or answer the inbox says is a person's: signed
  * (@statewire/signature, `owner.words`) by a key on that list, for this inbox's file and this place, over these words,
  * these files, its mode, the message it replies to and the step it quotes (an answer: the question it answers), at
@@ -19,7 +19,7 @@
  * paired has nothing to check against.
  *
  * What a signature can't cover: a teammate's words (they are information already), the agent's own, the inbox's lines,
- * and anything a board command prints (`board show` and the rest are the inbox's text): the owner's words count as
+ * and anything an inbox command prints (`alto inbox show` and the rest are the inbox's text): the owner's words count as
  * theirs only as this CLI hands them over.
  */
 import { createHash, randomBytes } from "node:crypto";
@@ -119,7 +119,7 @@ const fileName = (key: string) => createHash("sha256").update(key).digest("base6
 /** How long a keep half made by another process (its file there, its value not yet) is waited for (AUI-899). */
 const HALF_KEPT_WAIT_MS = 2000;
 /**
- * Keeps `value` under `key` in `dir` once: one file per key, so of two processes (the stream, a hook, board thread, the
+ * Keeps `value` under `key` in `dir` once: one file per key, so of two processes (the stream, a hook, alto inbox thread, the
  * streams of every agent on this machine, which hear the owner's words at once) only one keeps it, and the check and
  * the keep are one step. The value is written whole to a file of this process's own, then linked in under the key's
  * name: link() makes the name or fails when it is there, so no process ever reads a kept file before its value is in
@@ -194,7 +194,7 @@ export function delivered(key: string): string | undefined {
 }
 
 /**
- * The messages a board CLI on this machine posted as an agent (`board reply`, the channel's reply tool): a message the
+ * The messages a CLI on this machine posted as an agent (`alto inbox reply`, the channel's reply tool): a message the
  * inbox says one of the owner's agents wrote, that none here posted, is the inbox's word (AUI-465: the inbox can post as
  * the owner's agent, and nom instructs its builders on the inbox). One file each, as the nonces.
  */
@@ -218,7 +218,7 @@ function postedAs(board: string, id: string): string | undefined {
 }
 
 const filesFile = () => join(configDir(), "signed-files.json");
-/** The SHA-256 a signed message gave a file, for `board attachment get` to check its bytes by. */
+/** The SHA-256 a signed message gave a file, for `alto inbox attachment get` to check its bytes by. */
 export const signedFileHash = (id: string): string | undefined => readJson<Record<string, string>>(filesFile(), {})[id];
 function keepFileHashes(hashes: [string, string][]): void {
   if (!hashes.length) return;
@@ -253,7 +253,7 @@ const WHY: Record<Why, string> = {
 };
 
 /**
- * A message the inbox says one of the reader's owner's agents wrote: posted by a board CLI on this machine as it reads
+ * A message the inbox says one of the reader's owner's agents wrote: posted by a CLI on this machine as it reads
  * (these words on this task, replying to this message, quoting this step, in this mode, with these files), or else the
  * inbox's word (unposted; anything of it changed since it was posted here: reposted). Undefined: nothing to say.
  */
@@ -323,7 +323,7 @@ export async function verify(raw: unknown, expected: Expected): Promise<Verdict>
     at: expected.at,
     now,
     paired: pairedKeys(),
-    // Kept with what it belongs to: the same words read again (a reread, the stream after `board thread`) are no replay.
+    // Kept with what it belongs to: the same words read again (a reread, the stream after `alto inbox thread`) are no replay.
     seen: { seen: async (nonce, _at, id) => replayed(nonce, id ?? expected.id) },
     id: expected.id,
   });
