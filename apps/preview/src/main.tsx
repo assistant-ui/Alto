@@ -24,7 +24,10 @@ import { NoViewer, Progress, type ViewerProps } from "./viewer";
 const load = (get: () => Promise<{ default: ComponentType<ViewerProps> }>) =>
   lazy(() => get().catch(() => ({ default: Unloaded })));
 function Unloaded({ onFail }: ViewerProps) {
-  useEffect(() => onFail("Its viewer didn't load. Check your connection and open this file again."), []);
+  useEffect(
+    () => onFail("Its viewer didn't load. Check your connection and reload.", "reload"),
+    [],
+  );
   return null;
 }
 const Media = () => import("./viewers/media");
@@ -45,9 +48,13 @@ function optimistic(draft: State, { method, params }: Statewire.Command<Commands
 
 function Preview({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic });
+  const { state, commands, connection, outbox } = useStatewire<State | undefined, Commands>({
+    transport,
+    optimistic,
+  });
   const canEdit = useCanWrite(worker);
   const original = state?.original;
+  const kind = original ? kindOf(original.name, original.type) : "other";
   const reader = useMemo(() => (original ? new Reader(worker, original) : undefined), [worker, original?.id]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [sending, setSending] = useState<{ name: string; share: number; stop?: () => void }>();
@@ -133,7 +140,14 @@ function Preview({ worker }: { worker: LiveWorker }) {
       {!state ? (
         <Waiting connection={connection} worker={worker} what="file" />
       ) : original && reader ? (
-        <Shown key={original.id} reader={reader} name={original.name} onDownload={download} />
+        <Shown
+          key={`${original.id}:${kind}`}
+          kind={kind}
+          reader={reader}
+          name={original.name}
+          canReload={!sending && !outbox.entries.length}
+          onDownload={download}
+        />
       ) : (
         !sending && <Empty canEdit={canEdit} onPick={() => picker.current?.click()} />
       )}
@@ -157,7 +171,7 @@ function Preview({ worker }: { worker: LiveWorker }) {
                 label="File"
                 trigger={
                   <button type="button" className="pill is-words">
-                    <Icon name={KINDS[kindOf(original.name, original.type)].icon} />
+                    <Icon name={KINDS[kind].icon} />
                     <span>{original.name}</span>
                     <Icon name={ArrowDown01Icon} size={14} />
                   </button>
@@ -172,7 +186,7 @@ function Preview({ worker }: { worker: LiveWorker }) {
               </Menu>
             ) : (
               <h1 className="pill is-words">
-                <Icon name={original ? KINDS[kindOf(original.name, original.type)].icon : File01Icon} />
+                <Icon name={KINDS[kind].icon} />
                 <span>{original?.name ?? "Preview"}</span>
               </h1>
             )}
@@ -219,26 +233,48 @@ function Preview({ worker }: { worker: LiveWorker }) {
 }
 
 /** The original in its viewer, or why it isn't. */
-function Shown({ reader, name, onDownload }: { reader: Reader; name: string; onDownload: () => void }) {
+function Shown({
+  kind,
+  reader,
+  name,
+  canReload,
+  onDownload,
+}: {
+  kind: Kind;
+  reader: Reader;
+  name: string;
+  canReload: boolean;
+  onDownload: () => void;
+}) {
   const [ready, setReady] = useState(false);
-  const [why, setWhy] = useState<string>();
+  const [failure, setFailure] = useState<{ why: string; action?: "reload" }>();
   const [share, setShare] = useState(0);
-  const kind = kindOf(name, reader.original.type);
   const { icon, View } = KINDS[kind];
   function reopen() {
     setReady(false);
     setShare(0);
-    setWhy(undefined);
+    setFailure(undefined);
   }
-  // Another name may bring another viewer.
-  useEffect(reopen, [kind]);
-  if (!View || why)
+  const reload = failure?.action === "reload";
+  if (!View || failure)
     return (
-      <NoViewer icon={icon} name={name} why={why ?? `${formatSize(reader.original.size)}. There is no viewer for this kind of file yet.`}>
+      <NoViewer
+        icon={icon}
+        name={name}
+        why={
+          failure?.why ??
+          `${formatSize(reader.original.size)}. There is no viewer for this kind of file yet.`
+        }
+      >
         <div className="alone-do">
           {View && (
-            <button type="button" className="outline-btn" onClick={reopen}>
-              Try again
+            <button
+              type="button"
+              className="outline-btn"
+              disabled={reload && !canReload}
+              onClick={reload ? () => location.reload() : reopen}
+            >
+              {reload ? "Reload" : "Try again"}
             </button>
           )}
           <button type="button" className="solid-btn" onClick={onDownload}>
@@ -251,7 +287,13 @@ function Shown({ reader, name, onDownload }: { reader: Reader; name: string; onD
     <div className="viewer">
       <SkeletonReveal loading={!ready} skeleton={<div className={`shape is-${kind}`}><Skeleton width="100%" height="100%" radius={8} /></div>}>
         <Suspense fallback={null}>
-          <View key={kind} reader={reader} name={name} onReady={() => setReady(true)} onFail={setWhy} onProgress={setShare} />
+          <View
+            reader={reader}
+            name={name}
+            onReady={() => setReady(true)}
+            onFail={(why, action) => setFailure({ why, action })}
+            onProgress={setShare}
+          />
         </Suspense>
       </SkeletonReveal>
       {!ready && share > 0 && reader.original.size > 4 * PART && (

@@ -11,8 +11,8 @@ export type ViewerProps = {
   name: string;
   /** It shows: its skeleton goes. */
   onReady: () => void;
-  /** It can't be shown here, and why, as a sentence. */
-  onFail: (why: string) => void;
+  /** Only a failed import needs a new page: React keeps the result of a lazy load. */
+  onFail: (why: string, action?: "reload") => void;
   /** The share of it that is here, 0 to 1, for a viewer that needs all of it. */
   onProgress: (share: number) => void;
 };
