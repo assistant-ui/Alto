@@ -308,17 +308,21 @@ async function relay(asked: unknown, root: McpFile, rootTools: Tool[], meta: Rec
   );
 }
 
-/** Makes the calls of the root that a file's answer asks for (`alto/relay`), each said in a line. Never throws: what was asked of the file is done. */
-async function relayUp(asked: unknown, from: string, root: McpFile, meta: Record<string, unknown> | undefined, io: Out, o: SpanOptions): Promise<void> {
-  for (const to of Array.isArray(asked) ? (asked as { tool?: unknown; args?: object }[]) : []) {
-    try {
-      const answer = await relayed(root, to?.tool, { ...to?.args, from }, meta, o);
-      if (answer.isError) throw new Error(whyRefused(answer));
-      const said = textOf(answer);
-      if (said) io.err(said);
-    } catch (error) {
-      io.err(`${from} has done it. ${String(to?.tool).slice(0, 60)}, which goes with it, failed: ${error instanceof Error ? error.message : String(error)} Don't run this command again: ${from} would do it twice.`);
-    }
+/**
+ * Makes the call of the root that a file's answer asks for (`alto/relay`), and says its answer: one for each call that
+ * writes, with that call as it was typed (`typed`), so the root needn't take the file's word for it. Never throws: what
+ * was asked of the file is done.
+ */
+async function relayUp(asked: unknown, typed: { from: string; tool: string; args: Record<string, unknown> }, root: McpFile, meta: Record<string, unknown> | undefined, io: Out, o: SpanOptions): Promise<void> {
+  const to = Array.isArray(asked) ? (asked[0] as { tool?: unknown; args?: object } | undefined) : undefined;
+  if (!to) return;
+  try {
+    const answer = await relayed(root, to.tool, { ...to.args, ...typed }, meta, o);
+    if (answer.isError) throw new Error(whyRefused(answer));
+    const said = textOf(answer);
+    if (said) io.err(said);
+  } catch (error) {
+    io.err(`${typed.from} has done it. ${String(to.tool).slice(0, 60)}, which goes with it, failed: ${error instanceof Error ? error.message : String(error)} Don't run this command again: ${typed.from} would do it twice.`);
   }
 }
 
@@ -810,8 +814,9 @@ async function runTools(command: string, span: Span, given: readonly string[], i
             if ("one" in to) {
               let result = await once(to.one);
               if (result.isError) refused ??= toolRefusal(result);
-              else if (span.root && to.one !== span.root) await relayUp(result._meta?.["alto/relay"], to.one.name ?? command, span.root, ctx.meta, io, o);
-              else if (span.root) {
+              else if (span.root && to.one !== span.root) {
+                if (t.annotations?.readOnlyHint !== true) await relayUp(result._meta?.["alto/relay"], { from: to.one.name ?? command, tool: t.name, args }, span.root, ctx.meta, io, o);
+              } else if (span.root) {
                 const told = await relay(result._meta?.["alto/relay"], span.root!, tools, ctx.meta, o);
                 if (told.length) {
                   const missed = told.filter((x) => x.error !== undefined);
