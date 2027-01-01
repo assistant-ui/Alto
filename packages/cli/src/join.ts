@@ -33,6 +33,8 @@ export function namedByEnv(env: NodeJS.ProcessEnv = process.env): Named | undefi
   return env.BOARD_AGENT ? namedOf(env.BOARD_AGENT) : undefined;
 }
 const namedOf = (id: string): Named => namedAgents()[`agent:${id}`] ?? { id, name: id };
+/** The name a named agent has here already. */
+export const registeredName = (id: string): string | undefined => namedAgents()[`agent:${id}`]?.name;
 /** `alto inbox agent register --named <id>`: the agent as registered. */
 export const saveNamed = (named: Named) => writeJson(namedFile(), { ...namedAgents(), [`agent:${named.id}`]: named });
 /** `alto inbox rename`: the named agent `id` is called `name` now. */
@@ -64,12 +66,11 @@ type JoinedBy = "choice" | NonNullable<ReturnType<typeof autoJoin>>;
 type Mark = { at: number; by?: JoinedBy; as?: string };
 const markOf = (session: string) => readJson<Mark | undefined>(joinedFile(session), undefined);
 
-/** This session joined, and why. A choice stays until `alto inbox leave`: joining by itself later never replaces it. */
+/** This session joined, and why. A choice stays until `alto inbox leave`, or MARKS_KEPT_MS after its last start: joining by itself later never replaces it. */
 export function markJoined(session: string, by: JoinedBy, named?: string): void {
   const was = markOf(session);
-  if (by !== "choice" && was?.by === "choice") return;
   const as = named ?? was?.as;
-  writeJson(joinedFile(session), { at: Date.now(), by, ...(as && { as }) } satisfies Mark);
+  writeJson(joinedFile(session), { at: Date.now(), by: was?.by === "choice" ? "choice" : by, ...(as && { as }) } satisfies Mark);
 }
 /** The named agent a session registered as by hand, before it ended and was resumed. */
 export function markedAs(session: string): Named | undefined {
@@ -108,7 +109,7 @@ export function pluginMonitor(root: string): boolean {
   }
 }
 
-/** How long a mark outlives a session that never ended (a crash): it goes at a later session's end. */
+/** How long a mark outlives its session's last start: it goes at a later session's end. A session registered with --named is that agent no longer then (markedAs). */
 export const MARKS_KEPT_MS = 30 * 24 * 3600_000;
 
 /**
