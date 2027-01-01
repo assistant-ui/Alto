@@ -322,9 +322,9 @@ async function inBatches<T>(items: readonly T[], send: (batch: T[]) => Promise<u
  * convert run's source is there before it. Queued and running runs stay behind, and craft runs: a copy carries none of
  * their steps, cards, checks or pictures. A run `to` has partly (a copy that stopped: still copying) is copied again
  * from the start. Run ids are kept, so a run whose id `to` has for another run (another file's history) isn't copied,
- * nor is a run that started from the files of one that isn't (`seedOf`): `conflicts`. One `to` has already stays as it
- * is, and runs that started from it are copied. How a file's runs move to a file on another host
- * (`bakeoff-runner copy`).
+ * nor is a run that started from the files of one that isn't (`seedOf`), or of one removed since whose id `to` has:
+ * `conflicts`. One `to` has already stays as it is, and runs that started from it are copied. How a file's runs move to
+ * a file on another host (`bakeoff-runner copy`).
  */
 export async function copyRuns(
   from: Pick<Bakeoff, "call">,
@@ -352,6 +352,12 @@ export async function copyRuns(
     if (source !== undefined && conflicts.includes(source)) {
       conflicts.push(listed.id);
       tell(`Run ${listed.id}: not copied, its source run ${source} wasn't.`);
+      continue;
+    }
+    // Removed in `from`, so nothing tells whether `to`'s run of that id is the one this started from.
+    if (source !== undefined && have.has(source) && !runs.some((r) => r.id === source)) {
+      conflicts.push(listed.id);
+      tell(`Run ${listed.id}: not copied, its source run ${source} was removed, and ${source} there may be another run.`);
       continue;
     }
     if (listed.craft) {
