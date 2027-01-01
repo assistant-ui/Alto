@@ -11,6 +11,10 @@
 html, body, #root, .docs { height: 100%; }
 body { margin: 0; background: var(--os-surface); }
 
+/* A viewer's Select all takes the whole frame: the bar's and the outline's words aren't the document's. */
+.docs :is(.os-doc-editor-header, .os-doc-editor-aside) { -webkit-user-select: none; user-select: none; }
+.docs .os-doc-editor-header input { -webkit-user-select: text; user-select: text; }
+
 /* It has the keyboard while no block of words is left (main.tsx gap). */
 .docs:focus { outline: none; }
 .docs-outline { width: 240px; padding: var(--os-space-12); }
