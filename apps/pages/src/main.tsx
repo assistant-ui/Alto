@@ -525,8 +525,10 @@ const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
  * What says a page is a skill, under its title: the mark, the name agents call it by, and what it does and when to use
  * it, which is written here.
  */
-function Skill({ name, about, canEdit, onChange }: { name: string; about: string; canEdit: boolean; onChange: (skill: string | null, from?: string) => void }) {
-  const [draft, setDraft] = useState<string>();
+function Skill({ name, about, canEdit, onChange }: { name: string; about: string; canEdit: boolean; onChange: (skill: string | null, from?: string) => Promise<boolean> }) {
+  const taken = useRef(false);
+  // The field saves as it goes, too: made an ordinary page, only words that somebody else took away before the file had them make it a skill again.
+  const { value, ...field } = useSharedDraft(about, async (skill, from) => taken.current || skill === from || onChange(skill, from), { line: true });
   return (
     <div className="skill" role="group" aria-label="Skill">
       <p>
@@ -543,17 +545,12 @@ function Skill({ name, about, canEdit, onChange }: { name: string; about: string
           rows={1}
           maxLength={MAX.skill}
           readOnly={!canEdit}
-          value={draft ?? about}
-          onChange={(e) => {
-            const text = oneLine(e.target.value);
-            setDraft(text);
-            onChange(text, draft ?? about);
-          }}
-          onBlur={() => setDraft(undefined)}
+          value={value}
+          {...field}
           onKeyDown={(e) => !composing(e) && e.key === "Enter" && !commitFirst(e) && e.preventDefault()}
         />
       )}
-      {canEdit && <IconButton icon={Cancel01Icon} label="Make it an ordinary page" className="details-hide" onClick={() => onChange(null)} />}
+      {canEdit && <IconButton icon={Cancel01Icon} label="Make it an ordinary page" className="details-hide" onClick={() => ((taken.current = true), void onChange(null))} />}
     </div>
   );
 }
@@ -2238,7 +2235,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
               else if (e.key === "Enter" || (e.key === "ArrowDown" && end)) editor?.focus();
             }}
           />
-          <Fold open={state.skill !== null}>{state.skill !== null && <Skill name={skillName(state.title)} about={state.skill} canEdit={canEdit} onChange={(skill, from) => (skill === null ? editor?.edit({ skill }, state, "person") : send({ skill, pageFrom: { skill: from } }))} />}</Fold>
+          <Fold open={state.skill !== null}>{state.skill !== null && <Skill name={skillName(state.title)} about={state.skill} canEdit={canEdit} onChange={async (skill, from) => (skill === null ? (editor?.edit({ skill }, state, "person"), true) : (await send({ skill, pageFrom: { skill: from } })).ok)} />}</Fold>
           {/* The page's details, where it shows them: who made it and when on one quiet line, and under it its tags, which are given here. */}
           <Fold open={state.details}>
             {state.details && (
