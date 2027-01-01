@@ -1266,7 +1266,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   /**
    * A column's letter (`c`), a row's number (`r`) or the corner (neither): all of it is selected; with Shift, from the
-   * active cell's. In a formula being typed it is a reference.
+   * active cell's. In a formula being typed a column or a row is a reference, unless the formula is in it; the corner never is.
    */
   function headerCell(at: { r?: number; c?: number }, shift: boolean) {
     const edit = editingRef.current;
