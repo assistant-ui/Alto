@@ -20,6 +20,10 @@ export type Answer = "accepted" | "tentative" | "declined";
 export type Outcome = { event: CalendarEvent | null } | { not: "changed"; event: CalendarEvent; text: string } | { not: "gone" | "refused" | "unclear" | "read-only"; text: string };
 
 export interface CalendarWriter {
+  /**
+   * Makes an event. One with its id may be there, from an asking whose answer never came: then that one becomes what is
+   * asked for now (isAs), with the guests said yes to. Where somebody was invited who no longer is, it stays, which is said.
+   */
   create(account: GoogleAccount, calendar: string, event: NewEvent, tell: string[]): Promise<Outcome>;
   change(account: GoogleAccount, calendar: string, seen: CalendarEvent, change: Change, tell: string[]): Promise<Outcome>;
   /** An event as it is now: a whole series, say, by its own id, with everybody on any of it (`alsoOn`). */
@@ -54,6 +58,10 @@ export const has = (now: CalendarEvent, c: Change) =>
   (c.location === undefined || words(now.location) === words(c.location)) &&
   (c.description === undefined || words(now.description) === words(c.description)) &&
   (!c.time || sameTime(now, c.time));
+
+/** Whether an event is what was asked for of a new one. */
+export const isAs = (now: CalendarEvent, e: NewEvent) =>
+  now.summary === (e.summary || NO_TITLE) && sameTime(now, e) && words(now.location) === words(e.location) && words(now.description) === words(e.description) && sameSet(guestsOf(now), e.guests ?? []);
 
 /** Who hears of it is who the person said yes to, or it stops here. */
 export function checkTold(guests: string[], tell: string[]) {

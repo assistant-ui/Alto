@@ -4,7 +4,7 @@
 import { GoogleError, type GoogleAccount } from "../../../shared/google/account";
 import { calendarPath, ID, toEvent, type CalendarEvent, type GoogleEvent } from "./google";
 import { movedSeries } from "./series";
-import { checkTold, guestsOf, has, organizerOf, same, type CalendarWriter, type Outcome, type Time } from "./writes";
+import { checkTold, guestsOf, has, isAs, organizerOf, same, type CalendarWriter, type Outcome, type Time } from "./writes";
 
 function eventPath(calendar: string, id: unknown) {
   if (typeof id !== "string" || !ID.test(id) || id === "." || id === "..") throw new GoogleError("invalid", "Name an event.");
@@ -122,7 +122,17 @@ export const googleWriter: CalendarWriter = {
       } catch (error) {
         // Asked for before, with no answer that came.
         if (!(error instanceof GoogleError) || error.code !== "exists") throw error;
-        return { event: toEvent(await read(account, eventPath(calendar, e.id)), calendar, true) };
+        const path = eventPath(calendar, e.id);
+        const raw = await read(account, path);
+        const now = toEvent(raw, calendar, true);
+        if (isAs(now, e)) return { event: now };
+        const gone = guestsOf(now).filter((guest) => !tell.includes(guest));
+        if (gone.length) throw new GoogleError("refused", `This event was saved before, and ${gone.join(", ")} invited to it. Close this form and change it in the calendar.`);
+        const had = (Array.isArray(raw.attendees) ? raw.attendees : []) as GoogleEvent[];
+        const attendees = [...had, ...tell.filter((guest) => !guestsOf(now).includes(guest)).map((email) => ({ email }))];
+        const { id: _, ...rest } = body;
+        const changed = { ...rest, location: e.location ?? "", description: e.description ?? "", ...(attendees.length > 0 && { attendees }) };
+        return { event: toEvent(await account.send("PATCH", `${path}?${updates(tell)}`, changed, typeof raw.etag === "string" ? raw.etag : undefined), calendar, true) };
       }
     }),
 

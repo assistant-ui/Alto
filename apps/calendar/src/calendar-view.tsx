@@ -27,7 +27,7 @@ import { dayLabel, Dot, titleOf, zoneName } from "./parts";
 import { hearers, inShort, ofSeries, sendingOf, whichOf, wordsOf, type Plan } from "./propose";
 import { useSwipe } from "./swipe";
 import { TimeGrid, type Draft } from "./time-grid";
-import { useCalendar } from "./use-calendar";
+import { useCalendar, type CalendarInfo } from "./use-calendar";
 import { newId, useChanges } from "./use-changes";
 
 const VIEWS: { value: View; label: string; key: string }[] = [
@@ -77,8 +77,8 @@ const typing = (e: KeyboardEvent) => !!(e.target as Element | null)?.closest?.("
 /** A menu or the month is open over the calendar, and has its own keys. */
 const overlaid = () => !!document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]');
 
-/** The panel's form: a new event, by its own id, or the one that is changed, as the form opened on it, and as it is `now` where it changed meanwhile. */
-type Writing = { id: string; event?: CalendarEvent; now?: CalendarEvent };
+/** The panel's form: a new event, by its own id, or the one that is changed, as the form opened on it, and as it is `now` where it changed meanwhile. `sentTo`: the calendar a new one may be in already, as no answer came. */
+type Writing = { id: string; event?: CalendarEvent; now?: CalendarEvent; sentTo?: CalendarInfo };
 
 export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWorker; accounts: SignedIn[]; onAccount: () => void }) {
   const zone = deviceZone();
@@ -240,6 +240,8 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
     if (inForm) {
       // What was typed stays, and goes on what the event is now.
       if (now && !plan.series && writing?.event) setWriting({ ...writing, now });
+      // Asked for again in another calendar, there would be two.
+      if (outcome.not === "unclear" && writing && !writing.event) setWriting({ ...writing, sentTo: plan.calendar });
       return setProblem(now ? `${outcome.text} It is now ${inShort(now, zone)}. Save again to put your changes on it.` : outcome.text);
     }
     // The same once more: a series is read again first, and whoever is on it now is asked about again.
@@ -431,7 +433,7 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
             span={writing.event ? undefined : draft}
             allDay={draft?.allDay}
             zone={zone}
-            calendars={writing.event ? undefined : shownInReach.length ? shownInReach : inReach}
+            calendars={writing.event ? undefined : writing.sentTo ? [writing.sentTo] : shownInReach.length ? shownInReach : inReach}
             busy={busy}
             problem={problem}
             onSpan={(span, allDay) => setDraft({ ...span, allDay, ...(writing.event && { title: titleOf(writing.event), hue: hues.get(writing.event.calendar) }) })}
