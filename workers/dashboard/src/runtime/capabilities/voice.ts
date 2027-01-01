@@ -309,13 +309,14 @@ const elevenlabs: VoiceProvider = {
     const canConnect = () => !ctx.over() && (draining || (!stopped && !trackEnded()));
     const connect = async () => {
       if (!canConnect()) return;
-      const res = await fetch(TOKEN_URL, { method: "POST", headers: { "xi-api-key": key } }).catch(() => {
-        throw new CapabilityError("provider", UNREACHED);
-      });
+      const { res, body } = await fetch(TOKEN_URL, { method: "POST", headers: { "xi-api-key": key } })
+        .then(async (res) => ({ res, body: res.ok ? ((await res.json()) as { token: string }) : undefined }))
+        .catch(() => {
+          throw new CapabilityError("provider", UNREACHED);
+        });
       if (res.status === 401 || res.status === 403)
         throw new CapabilityError("not-configured", `ElevenLabs refused the key in ${VOICE_SETTINGS} (it needs Speech to Text access).`);
-      if (!res.ok) throw new CapabilityError("provider", `ElevenLabs didn't give a transcription token (${res.status}).`);
-      const { token } = (await res.json()) as { token: string };
+      if (!body) throw new CapabilityError("provider", `ElevenLabs didn't give a transcription token (${res.status}).`);
       if (!canConnect()) return;
       const params = new URLSearchParams({
         model_id: "scribe_v2_realtime",
@@ -324,7 +325,7 @@ const elevenlabs: VoiceProvider = {
         include_timestamps: "true",
         language_code: language.split("-")[0]!,
         vad_silence_threshold_secs: "0.8",
-        token,
+        token: body.token,
       });
       for (const t of keyterms.slice(0, 50)) params.append("keyterms", t.slice(0, 20));
       // Scribe's timestamps restart on every socket, from its first audio: the oldest waiting chunk, else what comes next.

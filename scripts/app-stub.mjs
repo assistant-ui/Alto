@@ -172,7 +172,7 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     if (op === "set-client") {
       const c = oauth.clientInput(def, input);
       if (typeof c === "string") return sendJson(res, 400, { error: "bad-request", message: c });
-      oauthClients.set(def.clientId, oauth.keptClient(def, c));
+      oauthClients.set(def.clientId, oauth.keptClient(def, c, oauthClients.get(def.clientId)));
       return state();
     }
     if (op === "forget-client" || op === "sign-out") {

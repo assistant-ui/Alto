@@ -14,7 +14,7 @@ interface OAuthFile {
   meta(): Meta | undefined;
   running(): Pick<Deployed, "network"> | undefined;
   shellOrigins(): string[];
-  store(app: StorageDid): Pick<AppStore, "setOauthConfig">;
+  store(app: StorageDid): Pick<AppStore, "oauthConfig" | "setOauthConfig">;
   /** The file's sign-ins, once those a build before kept in the app's storage are among them. */
   signIns(): Promise<KeptSignIns>;
   id(meta: Meta): string;
