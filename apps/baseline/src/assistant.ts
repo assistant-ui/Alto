@@ -8,6 +8,7 @@ import { lay, standsAt } from "alto-ui/lay";
 import { rebase } from "alto-ui/rebase";
 import type { useStatewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
+import { MAX_CHARS } from "../shared/limits";
 
 /** The most of the notes that goes with a message, in characters: from the top of the wall. */
 const ROOM = 200_000;
@@ -93,7 +94,7 @@ export function toolsOf(desk: () => Desk, readings: Readings, did: (part: Part) 
     if (!commands) throw new Error("Only the file's owner and editors change its notes.");
     return commands;
   };
-  const text = { type: "string", description: "All that the note says, as plain text, up to 2000 characters. No Markdown." };
+  const text = { type: "string", description: `All that the note says, as plain text, up to ${MAX_CHARS} characters. No Markdown.` };
   return [
     tool({
       name: "add",
