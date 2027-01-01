@@ -46,9 +46,8 @@ import { isFilesPath, isSecretsPath, isHookPath, isAgentbasePath, isStoreUploadP
 import { ALTO_ORIGIN, ALTO_ORIGINS, movedTo, APPS_SRC, sandboxesOf } from "./worker/origins";
 import { signInReady, issuerOf, sessionOf, names, authRoute, hasTokenCookie } from "./worker/sign-in/session";
 import { isWrite, isPageLoad, CLOUD_MADE } from "./worker/request";
-import { NOT_FOUND, appAnswer, withCookies } from "./worker/answers";
+import { appAnswer, withCookies } from "./worker/answers";
 import { storeFile, storeUpload } from "./worker/store/store-files";
-import { APP_TAB_SPA_ROUTE, APP_FILE } from "./worker/store/app-files";
 import { appBackend, cloud } from "./worker/cloud";
 import { cachedShell, loadShellHtml, firstPage } from "./worker/page/shell-html";
 import { miniPage, shellFile, arrived } from "./worker/page/pages";
@@ -279,11 +278,6 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     // A top-level file this deploy doesn't have (/sitemap.xml, /AGENTS.md, /favicon.ico) is a 404, never the shell's page.
     if (/^\/[^/]+\.(?:txt|xml|md|json|ico)$/i.test(pathname) && (res.headers.get("Content-Type") ?? "").startsWith("text/html")) {
       res = new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
-    }
-    // A feed, a bundle or another file of an app that isn't there (/apps/<app>/feed.json, /mint/<store>/<app>/<app>.wbn): a
-    // program reads the shell's page as a broken file. Not a path inside an app's tab, which is a page.
-    if (APP_FILE.test(normalize(pathname)) && !APP_TAB_SPA_ROUTE.test(pathname) && res.status === 200 && (res.headers.get("Content-Type") ?? "").startsWith("text/html")) {
-      res = NOT_FOUND();
     }
     // A chunk this deploy doesn't have, which the assets' page fallback answers with the page's HTML: a 404, never
     // kept, so no browser stores the page as the chunk. First from the bucket every deploy's files are in: a version newer or older than this one has it.

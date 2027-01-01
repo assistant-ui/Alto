@@ -23,17 +23,26 @@ function toBundle(did: string, hash: string): Response {
 
 /** The shell's pages. Not apps nor explore, which files are under too: those have their own checks (appFile), and Apps' page is /apps alone. */
 const KNOWN_SPA_ROUTE = new RegExp(`^/(?:${PAGE_NAMES.filter((p) => p !== "apps" && p !== "explore").join("|")})(?:/|$)`, "i");
-export const APP_TAB_SPA_ROUTE = /^\/apps\/(?:start-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/|$)/i;
+const APP_TAB_SPA_ROUTE = /^\/apps\/(?:start-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/|$)/i;
 
-/** A file's address under /apps/ and Mint's /mint/, which no page of the shell has. */
-export const APP_FILE = /^\/(?:apps|mint)\/.+\.(?:json|wbn)$/;
+/** A file's address under /apps/ and Mint's /mint/, which no page of the shell has; .swbn: a bundle's before Alto bundles, in old links. */
+const APP_FILE = /^\/(?:apps|mint)\/.+\.(?:json|s?wbn)$/;
 
 /**
  * An app's files under /apps/ from the App Store's uploads: its feed, its stable bundle
  * (the newest build), and its CLI from the newest build. Every other path is a static
  * file (DID documents, icons, the catalog).
+ * A feed, a bundle or another file of an app that isn't there (/apps/<app>/feed.json, /mint/<store>/<app>/<app>.wbn) is a
+ * 404: the assets answer it with the shell's page, which a program reads as a broken file. Not a path inside an app's tab, which is a page.
  */
 export async function appFile(request: Request, env: Env): Promise<Response> {
+  const res = await fileAt(request, env);
+  const { pathname } = new URL(request.url);
+  const page = res.status === 200 && (res.headers.get("Content-Type") ?? "").startsWith("text/html");
+  return page && APP_FILE.test(normalize(pathname)) && !APP_TAB_SPA_ROUTE.test(pathname) ? NOT_FOUND() : res;
+}
+
+async function fileAt(request: Request, env: Env): Promise<Response> {
   const { pathname } = new URL(request.url);
   const clean = new URL(normalize(pathname), "https://alto.local").pathname;
   if (
