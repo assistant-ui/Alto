@@ -1,10 +1,12 @@
-// A copy of assistant-ui/tracehub tracehub/src/storage/keys.ts at e5ddbad8f94445b78a6d579c72264dc815c64c68: change it there, then pnpm tracehub:sync.
+// A copy of assistant-ui/tracehub tracehub/src/storage/keys.ts at 3801b933de48dd5a9f38935592e7f8ce90069f4c: change it there, then pnpm tracehub:sync.
 // Where things are in the bucket.
 //
 //   <owner>/<repo>/traces/<trace id>/<name>          a session's trace at a
 //                                                    commit (JSON)
 //   <owner>/<repo>/context/<number>/<user id>        the context a user
 //                                                    attached to a PR (JSON)
+//   _sessions/<user id>/<sign-in>                    a browser's sign-in, while
+//                                                    it lasts (empty)
 //   _github/<owner>/<repo>/...                       the pull request index
 //                                                    (pull-index.ts)
 

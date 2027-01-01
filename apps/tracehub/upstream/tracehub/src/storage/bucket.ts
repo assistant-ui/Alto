@@ -1,4 +1,4 @@
-// A copy of assistant-ui/tracehub tracehub/src/storage/bucket.ts at e5ddbad8f94445b78a6d579c72264dc815c64c68: change it there, then pnpm tracehub:sync.
+// A copy of assistant-ui/tracehub tracehub/src/storage/bucket.ts at 3801b933de48dd5a9f38935592e7f8ce90069f4c: change it there, then pnpm tracehub:sync.
 // What trace storage needs of a bucket: R2 in the Worker, any store with
 // keys and prefixes elsewhere.
 export interface BucketObjectMeta {

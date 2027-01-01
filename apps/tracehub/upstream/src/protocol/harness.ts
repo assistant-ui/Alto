@@ -1,4 +1,4 @@
-// A copy of assistant-ui/tracehub src/protocol/harness.ts at e5ddbad8f94445b78a6d579c72264dc815c64c68: change it there, then pnpm tracehub:sync.
+// A copy of assistant-ui/tracehub src/protocol/harness.ts at 3801b933de48dd5a9f38935592e7f8ce90069f4c: change it there, then pnpm tracehub:sync.
 // Text an agent's harness wrote into the user's side of a session: a CI
 // event, a task notification, a reminder, a command's output. It is not
 // what the person typed, so it reads as the system's. A message counts
@@ -52,6 +52,22 @@ function summaryOf(tag: string, text: string): string {
     if (name) return [name, args].filter(Boolean).join(" ");
   }
   return oneLine(inner(text, tag) ?? text);
+}
+
+// T3 Code opens a message that one of its agents sent into another
+// agent's thread with this note: the person did not write it.
+const T3_NOTE =
+  /^\s*\[T3 Code: [^\]\n]* sent this message, not the user\.\]\s*/;
+
+// Who sent a user message through the harness, when an agent did, and the
+// message without the harness's note.
+export function relayedMessage(
+  text: string,
+): { from: string; text: string } | undefined {
+  const note = T3_NOTE.exec(text);
+  return note
+    ? { from: "T3 Code", text: text.slice(note[0].length) }
+    : undefined;
 }
 
 // The event a user message is, when the harness wrote it.
