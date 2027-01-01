@@ -14,7 +14,7 @@ type Where = {
 };
 /** One page's places. A second copy of a page, drawn for a picture of it, keeps none, and so has nothing here that could move the one being read. */
 export interface Places {
-  /** Goes to where this entry was left, for a page that is drawn now. False for a new one. */
+  /** Goes to where this entry was left, for a page that is drawn now. False for a new one; a given `scroller`, which still stands where the page before left it, starts at its top then. */
   goToPlace(): boolean;
   /** Notes where the page is, before a jump in it that isn't a click on a link. Returns the state for the entry the jump makes, which saves a write of its own. */
   leavePlace(): { entry: string };
@@ -111,7 +111,11 @@ export function keepPlaces({ key, page, scroller }: Where): Places {
   for (const event of ["click", "change"]) document.addEventListener(event, leavePlace, true);
   target.addEventListener("scroll", scrolled, { passive: true });
   return {
-    goToPlace,
+    goToPlace() {
+      const went = goToPlace();
+      if (!went) scroller?.scrollTo({ top: 0, behavior: "instant" });
+      return went;
+    },
     leavePlace,
     stop() {
       clearTimeout(soon);
