@@ -46,17 +46,18 @@ export async function whatsNewFile(request: Request, env: Env, key: string): Pro
   });
 }
 
-/** The Mac apps people download, by their folder in the site and in the bucket: Alto, and Agentbase, whose place it takes. */
-const MAC_APPS: Record<string, string> = { desktop: "Alto", agentbase: "Agentbase" };
-/** What a Mac app has there, by its ending. `altoBuild`: only a build of Alto's own address has it. */
-const MAC_KINDS: Record<string, { type: string; altoBuild: boolean }> = {
-  json: { type: "application/json", altoBuild: false }, // The manifest names the newest build.
-  zip: { type: "application/zip", altoBuild: false }, // The zip holds the app.
-  dmg: { type: "application/x-apple-diskimage", altoBuild: false }, // The disk image holds the app to drag into Applications.
-  blocks: { type: "application/octet-stream", altoBuild: true }, // Which blocks the build's zip is made of.
-  runtime: { type: "application/zip", altoBuild: true }, // The agent runtime, a zip under another name.
+/** /agentbase/*: where the Agentbase app for Mac was. */
+export const agentbaseGone = (): Response => new Response("Alto for Mac takes Agentbase's place: https://alto-os.com/mac\n", { status: 410, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+
+/** What Alto for Mac has in desktop/, by its ending. `build`: only a build's own address has it. */
+const MAC_KINDS: Record<string, { type: string; build: boolean }> = {
+  json: { type: "application/json", build: false }, // The manifest names the newest build.
+  zip: { type: "application/zip", build: false }, // The zip holds the app.
+  dmg: { type: "application/x-apple-diskimage", build: false }, // The disk image holds the app to drag into Applications.
+  blocks: { type: "application/octet-stream", build: true }, // Which blocks the build's zip is made of.
+  runtime: { type: "application/zip", build: true }, // The agent runtime, a zip under another name.
 };
-const MAC_FILE = new RegExp(`^/(desktop|agentbase)/((Alto|Agentbase)-mac(-[0-9a-f]{16})?\\.(${Object.keys(MAC_KINDS).join("|")}))$`);
+const MAC_FILE = new RegExp(`^/(desktop/Alto-mac(-[0-9a-f]{16})?\\.(${Object.keys(MAC_KINDS).join("|")}))$`);
 
 /** A build handed to a few people: in a folder of the bucket under a name of chance, which is nowhere but with them. The manifest, or a build's own file. */
 const CHANNEL_FILE = /^\/(desktop\/[0-9a-f]{32}\/app(?:\.(json)|-[0-9a-f]{16}\.(zip|blocks)))$/;
@@ -70,25 +71,25 @@ export async function macDownload(request: Request, env: Env, pathname: string):
     if (answer.ok) answer.headers.set("X-Robots-Tag", "noindex");
     return answer;
   }
-  const [, folder, name, app, build, kind] = MAC_FILE.exec(pathname) ?? [];
-  if (!folder || !name || MAC_APPS[folder] !== app || (build && kind === "json") || !env.DOWNLOADS) return notFound();
-  const { type, altoBuild } = MAC_KINDS[kind!]!;
-  if (altoBuild && (!build || app !== "Alto")) return notFound();
+  const [, key, build, kind] = MAC_FILE.exec(pathname) ?? [];
+  if (!key || (build && kind === "json") || !env.DOWNLOADS) return notFound();
+  const { type, build: ofBuild } = MAC_KINDS[kind!]!;
+  if (ofBuild && !build) return notFound();
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
   if (!build && kind !== "json") {
-    const manifest = await env.DOWNLOADS.get(`${folder}/${app}-mac.json`);
+    const manifest = await env.DOWNLOADS.get("desktop/Alto-mac.json");
     const newest = manifest && (await manifest.json<{ file?: unknown; dmg?: { file?: unknown } }>());
     // A new build is out as a zip some minutes before its disk image is: the image's address leads to that meanwhile.
     const want = kind === "dmg" && !newest?.dmg ? "zip" : kind;
     const named = want === "zip" ? newest?.file : newest?.dmg?.file;
     if (typeof named !== "string") return notFound();
-    const location = `/${folder}/${named}`;
-    const [, , , of, hash, as] = MAC_FILE.exec(location) ?? [];
-    if (!hash || of !== app || as !== want) return notFound();
+    const location = `/desktop/${named}`;
+    const [, , hash, as] = MAC_FILE.exec(location) ?? [];
+    if (!hash || as !== want) return notFound();
     return new Response(null, { status: 302, headers: { Location: location, "Cache-Control": "no-store" } });
   }
-  const answer = await bucketFile(request, env, `${folder}/${name}`, type, !!build, notFound);
-  if (answer.ok && (kind === "zip" || kind === "dmg")) answer.headers.set("Content-Disposition", `attachment; filename="${app}.${kind}"`);
+  const answer = await bucketFile(request, env, key, type, !!build, notFound);
+  if (answer.ok && (kind === "zip" || kind === "dmg")) answer.headers.set("Content-Disposition", `attachment; filename="Alto.${kind}"`);
   return answer;
 }
 

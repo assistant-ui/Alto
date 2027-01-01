@@ -53,7 +53,7 @@ import { cachedShell, loadShellHtml, firstPage } from "./worker/page/shell-html"
 import { miniPage, shellFile, arrived } from "./worker/page/pages";
 import { OAUTH_PUBLIC, RESOURCE_METADATA, oauth } from "./worker/oauth";
 import { dbatDeps } from "./worker/dbat/dbat-deps";
-import { SITE_VIDEO, siteVideo, WHATS_NEW_FILE, whatsNewFile, macDownload } from "./worker/downloads";
+import { SITE_VIDEO, siteVideo, WHATS_NEW_FILE, whatsNewFile, macDownload, agentbaseGone } from "./worker/downloads";
 import { guestErrorReports, guestTimings } from "./worker/guest-reports";
 import { keptFile, isHashed } from "./worker/built";
 export { StoreFiles } from "./worker/store/store-files";
@@ -114,7 +114,8 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   if (pathname === "/static/alto.mp4") return new Response(null, { status: 302, headers: { Location: ALTO_VIDEO, "Cache-Control": "no-store" } });
   const whatsNew = WHATS_NEW_FILE.exec(pathname)?.[1];
   if (whatsNew) return whatsNewFile(request, env, whatsNew);
-  if (pathname.startsWith("/desktop/") || pathname.startsWith("/agentbase/")) return macDownload(request, env, pathname);
+  if (pathname.startsWith("/agentbase/")) return agentbaseGone();
+  if (pathname.startsWith("/desktop/")) return macDownload(request, env, pathname);
   // A CLI before 0.1.5 asks /alto-cli.json first but takes only a package named appos-cli: 404 sends it on to
   // /appos-cli.json, the same CLI under that name. Newer ones ask with ?names=alto-cli.
   if (pathname === "/alto-cli.json" && !requestUrl.searchParams.has("names")) return Response.json({ error: "not-found" }, { status: 404 });

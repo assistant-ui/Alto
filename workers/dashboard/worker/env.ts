@@ -56,7 +56,7 @@ export interface Env {
   BUILT_FILES?: Pick<NonNullable<Env["DOWNLOADS"]>, "get">;
   /**
    * The bucket alto-downloads, which macDownload hands out: desktop/ holds Alto for Mac's builds and the manifest that
-   * names the newest, once it is released; agentbase/ keeps Agentbase's last build, which nothing updates any more.
+   * names the newest, once it is released; agentbase/ keeps Agentbase's last build, which nobody is given any more.
    * video/ holds the videos that are too large for the repository (siteVideo), and whats-new/ what changed, day by day (whatsNewFile).
    */
   DOWNLOADS?: {
