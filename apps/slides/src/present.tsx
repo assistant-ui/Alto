@@ -4,7 +4,7 @@ import { shortcutKey } from "alto-ui/keys";
 import { Markdown } from "alto-ui/markdown";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { HTML_COMMENT, isTitle, titleOf } from "../shared/deck";
-import { slideAfter } from "./merge";
+import { slideAfter, swallowed } from "./merge";
 
 type HastNode = { type: string; value?: string; children?: HastNode[] };
 
@@ -61,16 +61,18 @@ export function Slide({ text, onOverflow }: { text: string; onOverflow?: (overfl
 }
 
 /** The slides, one after another, filling the frame. Arrows, Space, Page Up and Down, Home, End; a tap on the left third goes back. */
-export function Present({ slides, start, onExit }: { slides: string[]; start: number; onExit: (at: number) => void }) {
-  const [{ slides: before, at }, setPosition] = useState({ slides, at: start });
+export function Present({ slides: heard, start, onExit }: { slides: string[]; start: number; onExit: (at: number) => void }) {
+  const [{ slides, at }, setPosition] = useState({ slides: heard, at: start });
   const stage = useRef<HTMLDivElement>(null);
   const last = slides.length - 1;
   const now = Math.min(at, last);
   const text = slides[now] ?? "";
   const go = (to: number) => setPosition({ slides, at: Math.max(0, Math.min(to, last)) });
 
-  // Someone changed the deck: the slide shown stays, whatever its number is now.
-  if (slides !== before) go(slideAfter(before, slides, at));
+  // Someone changed the deck: the slide shown stays, whatever its number is now. A code block they haven't closed yet has
+  // the slides after it in it: until then the deck stays as it was.
+  if (heard !== slides && !swallowed(slides, heard)) setPosition({ slides: heard, at: slideAfter(slides, heard, at) });
+  const exit = () => onExit(slideAfter(slides, heard, now));
 
   // A dialog with the focus: Alto takes it for a place somebody has, and waits with an update that would start the page again.
   // A focused link goes with its slide, or with an edit, and the dialog has the focus again.
@@ -124,7 +126,7 @@ export function Present({ slides, start, onExit }: { slides: string[]; start: nu
       End: last,
     };
     const next = to[e.key] ?? (e.shiftKey ? undefined : to[shortcutKey(e)]);
-    if (e.key === "Escape") onExit(now);
+    if (e.key === "Escape") exit();
     else if (next !== undefined) go(next);
     else return;
     e.preventDefault();
@@ -159,7 +161,7 @@ export function Present({ slides, start, onExit }: { slides: string[]; start: nu
       <span aria-hidden className="pointer-events-none absolute right-4 bottom-3 font-mono text-meta text-white/50 tabular-nums mix-blend-difference">
         {now + 1} / {slides.length}
       </span>
-      <Button variant="ghost" className="absolute top-2 right-2 h-11 text-white/50 mix-blend-difference hover:bg-white/10 hover:text-white dark:hover:bg-white/10 focus-visible:text-white" onClick={() => onExit(now)}>
+      <Button variant="ghost" className="absolute top-2 right-2 h-11 text-white/50 mix-blend-difference hover:bg-white/10 hover:text-white dark:hover:bg-white/10 focus-visible:text-white" onClick={exit}>
         Exit
       </Button>
     </div>

@@ -4,7 +4,7 @@ import { hunksOf, lineHunks } from "alto-ui/line-hunks";
 import { joinsOther } from "alto-ui/lay";
 import { mergeLines } from "alto-ui/merge-lines";
 import { kept, rebase as rebaseText, stretch } from "alto-ui/rebase";
-import { split } from "../shared/deck";
+import { leftOpen, split } from "../shared/deck";
 
 /**
  * The typing in the slide it was typed in, where the slides' texts are the same as before in another order. Undefined where
@@ -99,6 +99,17 @@ export function slideAfter(was: string[], now: string[], at: number): number {
   }
   return at + shift;
 }
+
+/** Whether slides of `was` are inside another one in `now`: a code block somebody is typing takes in those after it, up to the next fence, until they close it. */
+export const swallowed = (was: string[], now: string[]) =>
+  now.some(
+    (slide) =>
+      !was.includes(slide) &&
+      was.some((text) => {
+        const above = text && !now.includes(text) ? slide.slice(0, Math.max(0, slide.indexOf(text))) : "";
+        return above.trimEnd().endsWith("\n---") && leftOpen(above);
+      }),
+  );
 
 /** A stretch of the deck the page's base has (start to end), kept up to date as the base moves (shiftRanges). */
 export type Range = { from: number; to: number };
