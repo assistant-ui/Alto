@@ -28,20 +28,19 @@ export interface SelectionFrame {
   matrix: Matrix;
   width: number;
   height: number;
-  /** Set when exactly one node is selected. */
+  /** Set when the box is one node's. */
   node?: SceneNode;
   /** World-axis aligned, so edges can snap. */
   aligned: boolean;
 }
 
+/** What a handle or a drag changes of a selection: not its locked layers, nor those inside another one of it, which go with that. */
 export function unlockedIds(doc: Doc, ids: readonly string[]): string[] {
   return topLevelIds(doc, ids).filter((id) => !doc.nodes[id]?.locked);
 }
 
 export function selectionFrame(doc: Doc, ids: readonly string[]): SelectionFrame | undefined {
-  // A locked layer stays as it is, so the box and its handles are of the rest.
-  const held = ids.some((id) => doc.nodes[id]?.locked);
-  const nodes = (held ? unlockedIds(doc, ids) : ids).flatMap((id) => (doc.nodes[id] ? [doc.nodes[id] as SceneNode] : []));
+  const nodes = unlockedIds(doc, ids).flatMap((id) => (doc.nodes[id] ? [doc.nodes[id] as SceneNode] : []));
   const [only] = nodes;
   if (nodes.length === 1 && only) {
     const turn = Math.abs(worldRotation(doc, only)) % 360;
