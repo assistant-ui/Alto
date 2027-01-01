@@ -153,11 +153,16 @@ freezes the page around it. Run it only after a press, never in a list or a prev
 clipboard, and a request is at most 1 MB. `env.alto.blobs` takes that much in one `put`, so an app whose files are at
 most 1 MB sends each in one request, with no parts. A file's SQLite holds 256 MB, and what a change
 copies inside it counts twice until it is over. A model call is `alto.LanguageModel`, on the person's own key
-(`apps/code/src/language-model.ts`). Leave plain links alone. On the web, a link to another site opens in a new tab,
-as `alto.openExternal` does. The browser decides whether to pass a link like `mailto:` or `vscode:` to an installed
+(`apps/code/src/language-model.ts`). Leave plain links alone. On the web, a fixed HTTPS link to another site opens
+in a new tab without a click handler. The browser decides whether to pass a link like `mailto:` or `vscode:` to an installed
 program. Apart from web links, the iPhone app and the Mac preview ask the system to open only `mailto:`, `tel:`,
-`sms:`, `facetime:` and `maps:` links. Use `alto.openExternal` for HTTPS links. If it refuses, never open the page
-another way. The person may just have said no. The SDK's reference is `apps/examples/gallery/api/03-app-sdk/`, from `01-app-sdk.md` on.
+`sms:`, `facetime:` and `maps:` links.
+
+If a script computes an HTTPS address, have the absolute URL ready before the press and call
+`alto.openExternal(url)` directly from the person's tap, click or key press. It refuses `mailto:`, custom schemes
+and URLs with a username or password. HTTP works only on `localhost`, `127.0.0.1` and `[::1]` for development.
+If Alto refuses, never open the page another way. The person may just have said no. The SDK's reference is
+`apps/examples/gallery/api/03-app-sdk/`, from `01-app-sdk.md` on.
 
 **Code.** Less is more correct: no option nobody asked for, no dependency the repo doesn't have. Match the comments in
 `apps/baseline`. No tests in the repo: write checks in a temporary folder. A helper a second app needs goes in
