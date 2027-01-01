@@ -819,6 +819,15 @@ function openFile(o: FilesOptions) {
       // Setting a wake would also cancel the retry of a failed startup read.
       if (delivering && !stopped && !o.unarmed.has(id)) await pending.arm();
     };
+    // An update's own start (updates.ts): the box and onUpgrade, and nothing of the app's that answers calls.
+    app.post("/control/start", async () => {
+      try {
+        await withWorker(async () => {});
+        return new Response(null, { status: 204 });
+      } catch (e) {
+        return answer(e, "start-failed", 500);
+      }
+    });
     app.post("/control/wake", async () => {
       try {
         // A box that can't start is the host's trouble, not a try of the app's: its schedules wait as they are.

@@ -180,6 +180,18 @@ Anything else is refused at `start`, before altod serves.
   New calls wait for the switch and the class's `onUpgrade(from, to)`. Even an older shell then gets the newer
   build. See [Recovering an upgrade](#recovering-an-upgrade) if the switch fails. A file shown inside another app
   is never moved from there: its calls get `409 upgrade-pending` until you open the file itself.
+- **Keeps files on their app's newest build**, with no Alto open. Every 10 minutes altod reads the update feed of each app
+  that has a file here: the one the app's DID document names, else its build's `alto.update`. It fetches the newest build
+  the feed lists, checks it as one a shell sends, and moves each file of the app that has run to it. Feeds and builds are
+  read from public https addresses only.
+  - The file's folders are copied to `updates/<id>/` first, and that copy stays until the next update. Calls to the file
+    wait meanwhile. Open streams end, and their pages connect again.
+  - If the build doesn't start on the file, its `onUpgrade` included, altod puts the copy and the build before it back and
+    doesn't try that build on the file again, for a shell that runs it neither. What the app did outside its file by then,
+    such as a request it sent, can't be undone. If altod stops in the middle, its next start puts the copy back.
+  - A build whose backend may reach hosts the file's own build may not waits for you: open the file in Alto to take it.
+  - The log says once why a file isn't on its app's newest build.
+  - An app that has moved to another DID isn't followed: its new builds are signed as the other one.
 - **Hands each app a token of its own** (the spec's "App tokens", with the kit's broker and record). An app's frame
   asks altod's broker page, framed by the shell, for a 10-minute token. It then calls its file at
   `/api/cloud/app/v1/actor/…` itself, so its data never passes through the shell. A token names one app and the origin
@@ -198,6 +210,7 @@ an agent ──/api/cloud/cli/app (its login's token)─▶ ┘
                                          │                                       └─ boxes/Doc-…/  (its SQLite)
                                          ├─ altod.sqlite  (owner, sign-ins, app token record and key, builds, files)
                                          ├─ builds/        (kept signed bundles, their LiveWorker modules)
+                                         ├─ updates/Doc-…/ (its two folders as they were before its last update)
                                          └─ host/Doc-…/    (its blobs, sealing key and schedules: never the box's)
 ```
 
@@ -269,6 +282,7 @@ the folder's place.** Each part holds what no other does:
   `blobs/` (the attachments' bytes) and `seal-key`, without which the app can't read what it sealed. Restore
   `host.sqlite` and `blobs/` together, from the same copy. A schedule that was pending in the backup is pending again,
   and runs at the next start if it is past due.
+- `updates/<id>/`: a file's two folders (`box` and `host`) as they were before its last update.
 - `builds/`: the apps' code. Without it, a file opens again once a shell sends its build, or a newer one.
 
 If an existing host's database (`altod.sqlite` or, on older hosts, `apposd.sqlite`) is shorter than 512 bytes,
@@ -383,6 +397,14 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
   sealed. What you throw goes to altod's log, so never put the key in an error. Back the key up apart: without it nothing does. altod refuses a file that has a `seal-key` of its own as well
   (`two-seal-keys`, 409), and, should you later leave `sealKey` out, a file that ran without one (`seal-key-missing`, 409; give `sealKey` again).
   Without `sealKey`, altod makes each file a key and keeps it in the data folder.
+- **`updates(app)`** says how an app's files follow its feed: `"same-hosts"` as above, `"all"` for a publisher you trust
+  (a build that reaches more hosts is taken too), or `"none"`, which leaves them where a call puts them.
+  **`onUpdateProblem({ app, id, message })`** hears what the log says about updates, with `id` when it is about one file.
+- **`altod.unstable_takeFile({ app, id, build, home, created, updated })`** takes over a file from another host. Put its
+  folders in place first, `boxes/<id>/` and `host/<id>/` with their databases, and send its build (`PUT /bundles/<hash>`).
+  If it throws, the file isn't here and the folders are as you put them.
+  **`altod.unstable_leaveFile({ app, id })`** gives a file up and leaves both folders, for you to move away. altod runs on
+  for its other files in both.
 - `storageBytes` (256 MB) and `attachmentBytes` (1 GB) say how much each file's database and its attachments may take.
 - The data folder is made at the first start. A folder that belongs to another user id, or that has files and no
   database, is refused. Without the program, `altod passwd` gives the folder a password.

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { createWorker } from "@assistant-ui/pinboard";
 import { SandboxError } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
+import { createAlone } from "./alone.ts";
 import { createAgents, signInEnded } from "./agents.ts";
 import { boxRequests, INTERNAL, SIGN_IN_ENDED, whileValid, type Caller } from "./box-requests.ts";
 import { buildName, bundleForDownload, keepBundle, keptBuild, runnableBuild } from "./bundles.ts";
@@ -50,7 +51,7 @@ import {
   withAppCors,
   type DbatClaims,
 } from "./kit.ts";
-import type { AltodOptions, UnstableCaller } from "./public.ts";
+import type { AltodOptions, HostedFile, TakenFile, UnstableCaller } from "./public.ts";
 import { createAppLog, printable, printableError, type FileLog } from "./log.ts";
 import { AUTHORIZE_PATH, DEVICE_PATH, statusPage } from "./pages.ts";
 import { createSessions } from "./session.ts";
@@ -60,6 +61,7 @@ import { fileBuilds } from "./file-builds.ts";
 import { fileMinute, holdFolder, openStore, type FileRow } from "./store.ts";
 import { checkPlace, storePath } from "./data-folder.ts";
 import { LinkedBoxDatabase } from "./sqlite-pages.ts";
+import { createUpdates } from "./updates.ts";
 import { createWakes, type NotWoken, type WakeDetail } from "./wakes.ts";
 
 /** What the published options leave out (index.ts): for `altod start`, and for trying altod. */
@@ -67,6 +69,7 @@ interface StartOptions extends AltodOptions {
   /** `altod start` runs an empty box after taking the folder lock, before the store runs migrations. */
   checkBoxes?: (limits: BoxLimits) => Promise<void>;
   sweepIntervalMs?: number;
+  followMs?: number;
   lookup?: Lookup;
   now?: () => number;
 }
@@ -179,11 +182,13 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   const activeFiles = new Map<string, ActiveFile>();
   const deletions = new Map<string, Promise<void>>();
   const unarmed = new Set<string>();
+  const alone = createAlone(limits.callMs);
   const restores: FilesOptions["restores"] = new Map();
   const wakes = createWakes({
     now,
     atOnce: Math.max(1, Math.min(WAKES_AT_ONCE, maxBoxes - 1)),
     read: async (id) => {
+      await alone.free(id);
       const file = store.file(id);
       // A retry runs while serving. Waiting for a SQLite lock would hold up every request.
       if (file && unarmed.has(id)) return readSchedules(file, 0);
@@ -192,12 +197,33 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     log,
     scheduleError,
   });
-  async function finishDeletion(id: string) {
-    if (!parseHostLiveWorkerId(id)) throw new Error("Invalid file id in the deletion queue.");
+  const updates = createUpdates({
+    store,
+    dataDir,
+    now,
+    ...(options.lookup ? { lookup: options.lookup } : {}),
+    alone,
+    close: async (id) => activeFiles.get(id)?.close(),
+    check: (file) => checkColdData(openOptions, file),
+    start: startUpdated,
+    changed: reread,
+    mode: program?.updates,
+    onProblem: program?.onUpdateProblem,
+    log,
+    everyMs: options.followMs,
+  });
+  /** Takes a file out of what runs: its box, its wakes and what altod notes of it while it runs. */
+  async function stopFile(id: string) {
     wakes.gone(id);
     unarmed.delete(id);
     restores.delete(id);
     await activeFiles.get(id)?.close();
+    await updates.forget(id);
+  }
+  const finishDeletion = (id: string) => alone.run(id, () => removeFile(id), true);
+  async function removeFile(id: string) {
+    if (!parseHostLiveWorkerId(id)) throw new Error("Invalid file id in the deletion queue.");
+    await stopFile(id);
     await rm(boxDir(dataDir, id), { recursive: true, force: true });
     await rm(hostDir(dataDir, id), { recursive: true, force: true });
     store.finishFileDeletion(id);
@@ -280,14 +306,36 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   startup.defer(() => worker.close());
   worker.start();
   const scheduleOptions = { store, dataDir, now, setWake: wakes.set, unarmed, restores };
-  const { readSchedules, classGone, settle, settledFile, checkCall } = fileBuilds(scheduleOptions, wakes);
-  for (const file of store.files()) {
-    unarmed.add(file.id);
-    wakes.readEnded(file.id, await readSchedules(file));
+  const { readSchedules, classGone, settle, settledFile, checkCall } = fileBuilds(scheduleOptions, wakes, alone);
+  await updates.settle();
+  for (const { id } of store.files()) await reread(id);
+
+  /** Reads which build a file's data is from and its next schedule again. */
+  async function reread(id: string) {
+    const file = store.file(id);
+    if (!file) return;
+    unarmed.add(id);
+    const failed = await readSchedules(file);
+    wakes.readEnded(id, failed);
+    return failed;
+  }
+
+  /** An update's start of a file on its new build, while every other call waits. */
+  async function startUpdated(id: string) {
+    const res = await sendToFile(id, new Request(`${INTERNAL}/${id}/control/start`, { method: "POST" }), { ended: () => undefined });
+    if (res.ok) return;
+    const { message } = (await res.json().catch(() => ({}))) as { message?: string };
+    return { why: message ?? `its box answered ${res.status}.`, busy: res.headers.get(REFUSAL_HEADER) === CAPACITY_REFUSAL };
   }
 
   /** Every call to a file. One whose answer breaks off midway says so in the file's log. */
-  async function callFile(id: string, request: Request, { ended, host }: Caller): Promise<Response> {
+  const callFile = (id: string, request: Request, by: Caller): Promise<Response> =>
+    alone.call(id, async () => {
+      if (!store.updateUnderWay(id)) return sendToFile(id, request, by);
+      return fail(503, "update-unfinished", "An update of this file failed, and altod couldn't put it back as it was yet; its log says why.");
+    });
+
+  async function sendToFile(id: string, request: Request, { ended, host }: Caller): Promise<Response> {
     // The sign-in can end and the file can change while we check its build or read the body, which can take minutes.
     // Recheck both before Pinboard takes a slot.
     const refused = ended();
@@ -318,7 +366,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     return whileValid(new Response(readable, res), ended, request.method);
   }
 
-  /** Runs a file's due schedules, on the build it has: only the owner's own call moves a file to a newer one (gate). */
+  /** Runs a file's due schedules, on the build it has. */
   async function wakeFile(id: string): Promise<NotWoken | undefined> {
     const file = await settledFile(id);
     const refused = file instanceof Response;
@@ -606,6 +654,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
         ran: null,
         ranMark: null,
         instance: null,
+        failed: null,
         home: url.searchParams.has("home"),
         created: at,
         updated: at,
@@ -678,6 +727,40 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     return api(own, app, { ended: () => undefined, inProcess: true, agent, cap, host });
   };
 
+  const takeFile = async ({ app, id, build: hash, home = false, created, updated }: TakenFile): Promise<void> => {
+    if (!program) throw new Error("unstable_takeFile needs unstable_owner.");
+    const className = parseHostLiveWorkerId(id)?.name;
+    if (!className) throw new Error("A file's id is <Class>-<key>.");
+    if (typeof home !== "boolean" || ![created, updated].every((at) => Number.isSafeInteger(at) && at >= 0)) throw new Error("home is true or false, and created and updated are milliseconds since 1970.");
+    await alone.run(id, async () => {
+      const build = BUNDLE_HASH.test(hash) ? await runnableBuild({ store, dataDir }, hash) : undefined;
+      if (build?.did !== app) throw new Error("That build of the app isn't kept here: send it first (PUT /bundles/<hash>).");
+      if (!build.record.backend?.classes.includes(className)) throw new Error(`That build has no class ${className}.`);
+      if (store.file(id) || store.pendingFileDeletions().includes(id)) throw new Error(`${id} is here already, or is being deleted.`);
+      if (home && store.homeFile(app)) throw new Error("The app has a home file here already.");
+      const file: FileRow = { id, did: app, className, build: hash, ran: hash, ranMark: null, instance: null, failed: null, home, created, updated };
+      checkColdData(openOptions, file);
+      store.addFile(file);
+      const failed = await reread(id);
+      if (failed) {
+        await stopFile(id);
+        store.dropFile(id);
+        throw new Error(failed.why);
+      }
+      log(`took over ${id} (${app})`);
+    });
+  };
+
+  const leaveFile = async ({ app, id }: HostedFile): Promise<void> => {
+    if (!program) throw new Error("unstable_leaveFile needs unstable_owner.");
+    await alone.run(id, async () => {
+      if (store.file(id)?.did !== app) return;
+      await stopFile(id);
+      store.dropFile(id);
+      log(`gave up ${id} (${app}); its folders stay`);
+    });
+  };
+
   const http = new Hono();
   // The program's own doors are the only ones: altod's would take a password nobody has.
   if (program) http.all("*", () => fail(404, "not-found", "Not a route of this host."));
@@ -720,8 +803,13 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     worker,
     fetch: withPlainCookies(origin, (request) => http.fetch(atOrigin(request, origin))),
     unstable_asOwner: asOwner,
-    /** Wakes files for their schedules from now on: call it once the host is serving. */
-    start: () => wakes.start(),
+    unstable_takeFile: takeFile,
+    unstable_leaveFile: leaveFile,
+    /** Wakes files for their schedules and follows their apps' feeds from now on: call it once the host is serving. */
+    start() {
+      wakes.start();
+      updates.start();
+    },
     /** For the server in front: an answer that failed, unless its sign-in ended or its box did (callFile logs that). */
     log: {
       error(line: string, e: unknown) {
@@ -732,8 +820,8 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
       const remaining = [appLog, store, hold];
       try {
         // Its boxes stop under the handlers that run now; those schedules are tried again at the next start.
-        const woken = wakes.stop();
-        const stopped = await Promise.allSettled([worker.close(), woken]);
+        const ending = [updates.stop(), wakes.stop()];
+        const stopped = await Promise.allSettled([worker.close(), ...ending]);
         // A deletion still needs the store after removing both folders. Its callers get any error.
         while (deletions.size) await Promise.allSettled(deletions.values());
         for (const result of stopped) {

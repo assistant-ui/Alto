@@ -1,3 +1,4 @@
+import type { Alone } from "./alone.ts";
 import { keptBuild, runnableBuild } from "./bundles.ts";
 import { armSchedules, hostDir } from "./file-database.ts";
 import { fail } from "./http.ts";
@@ -9,6 +10,7 @@ import { releaseLabel } from "../../app-bundle/src/swbn/release.ts";
 export function fileBuilds(
   scheduleOptions: Parameters<typeof armSchedules>[0],
   wakes: Pick<ReturnType<typeof createWakes>, "readEnded">,
+  alone: Alone,
 ) {
   const { store, dataDir, unarmed, restores } = scheduleOptions;
 
@@ -26,8 +28,8 @@ export function fileBuilds(
   /**
    * The build the shell runs (x-alto-client-hash) against the file's: a newer one the host keeps moves the file to it.
    * Once a file has run, it never moves to a build older than its own. Only the owner's call moves it (`isOwner`): a
-   * view-only one waits, since the move runs the app's onUpgrade on the file's data. The cloud also moves a file, on
-   * anyone's call, to a build its trusted feed lists; altod reads no feeds. `file` is settled (settle), as a row behind
+   * view-only one waits, since the move runs the app's onUpgrade on the file's data. What the app's feed lists, updates.ts
+   * moves it to; a build that didn't start on the file there isn't tried by a call either. `file` is settled (settle), as a row behind
    * its file's data would be refused for a build the file isn't on.
    */
   async function gate(
@@ -42,11 +44,11 @@ export function fileBuilds(
     const running = store.build(file.build);
     // The owner's own newer client is the owner's approval, as in the cloud; an older one is served by the newer build.
     const newer = running && releaseLess(releaseOf(running.record), releaseOf(build.record));
-    if (!newer && running && (await runnableBuild({ store, dataDir }, file.build))) return;
+    if ((!newer || file.failed === hash) && running && (await runnableBuild({ store, dataDir }, file.build))) return;
     // Recovery can take long enough for another call to switch builds or delete the file.
     const current = store.file(file.id);
     if (!current) return fail(404, "no-actor", "There's no such live file here.");
-    if (current.build !== file.build) return gate(current, hash, isOwner);
+    if (current.build !== file.build || current.failed !== file.failed) return gate(current, hash, isOwner);
     // The file's build can't run here (its files are gone). The shell's own build takes over unless it's older and the
     // file has run: older code never runs on data a newer build's onUpgrade changed, and one that failed or was cut
     // short may have changed some with file.ran still naming the build before it.
@@ -54,6 +56,11 @@ export function fileBuilds(
       return fail(409, "build-gone", "This file is on a newer build of the app than this one, and that build's files are gone from this host. Open it from an Alto that runs that build; it sends the build again.", { hash: file.build });
     if (!isOwner)
       return fail(409, "upgrade-pending", `This file isn't on version ${releaseLabel(releaseOf(build.record))} of the app yet. Open the file itself to update it.`);
+    if (alone.held(file.id)) {
+      await alone.free(file.id);
+      const then = store.file(file.id);
+      return then ? gate(then, hash, isOwner) : fail(404, "no-actor", "There's no such live file here.");
+    }
     store.setBuild(file.id, hash);
   }
 
@@ -79,6 +86,7 @@ export function fileBuilds(
    * lock. A file's start calls settleBuild too, in its own database.
    */
   async function settle(id: string): Promise<FileRow | undefined> {
+    await alone.free(id);
     const file = store.file(id);
     if (file && unarmed.has(id)) {
       const failed = await readSchedules(file, 0);

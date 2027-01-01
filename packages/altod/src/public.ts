@@ -44,12 +44,31 @@ export interface Altod {
    * that names no build in x-alto-client-hash runs on the one the file has. Needs unstable_owner.
    */
   unstable_asOwner(request: Request, caller?: UnstableCaller): Promise<Response>;
+  /**
+   * Takes over a file whose folders the program has put in place: boxes/<id>/liveworker.sqlite, and host.sqlite and blobs/
+   * in host/<id>/. Its app's `build` is kept here already (PUT /bundles/<hash>). Throws why not, and then the file isn't
+   * here and its folders stay. Needs unstable_owner.
+   */
+  unstable_takeFile(file: TakenFile): Promise<void>;
+  /** Gives a file up: its box stops and altod knows it no more, but both its folders stay. Nothing happens for one that isn't here. Needs unstable_owner. */
+  unstable_leaveFile(file: HostedFile): Promise<void>;
 }
 
 /** A file here, and the app it is a file of, by its DID. */
 export interface HostedFile {
   app: string;
   id: string;
+}
+
+/** A file from another host, as unstable_takeFile takes it over. */
+export interface TakenFile extends HostedFile {
+  /** The hash of the build its data is from: the one that ran on it last. */
+  build: string;
+  /** Its app's home file, of which an app has one. */
+  home?: boolean;
+  /** When it was made and last changed, in milliseconds since 1970. */
+  created: number;
+  updated: number;
 }
 
 /** The program altod runs in, which answers for who its owner is. With it, altod has no password and serves no door of its own. */
@@ -70,6 +89,14 @@ export interface UnstableOwner {
    * at each call; altod keeps it nowhere. Without it altod makes each file a key of its own and keeps it in the data folder.
    */
   sealKey?: (file: HostedFile) => string | Promise<string>;
+  /**
+   * How an app's files follow its feed, by the app's DID: "same-hosts" (unless given) takes each new build but one that
+   * lets its backend reach more hosts, which waits until the owner opens the file in Alto; "all" takes that too; "none"
+   * leaves the files where a call put them.
+   */
+  updates?: (app: string) => "all" | "same-hosts" | "none";
+  /** Hears why an app's files, or one of them (`id`), aren't on its feed's newest build. Once for each reason, as the log does. */
+  onUpdateProblem?: (problem: { app: string; id?: string; message: string }) => void;
 }
 
 /** Who a call in process is from: the owner, whom the calling program checked itself. */
