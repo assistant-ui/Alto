@@ -141,6 +141,11 @@ const FROM_FILES = `name IN ('file.event', 'session.called')`;
  */
 const ON_OPEN = "alto/onOpen";
 const MAX_ON_OPEN = 5;
+/**
+ * The `_meta` mark on an events/list of a file that is open already (#relistEvents). Without it the file is being opened
+ * in the session, and an app may start anew with the session then (Inbox takes back the name its person gave it).
+ */
+const AGAIN = "alto/again";
 /** Where the last event relayed of an open file's event is kept (its cursor): the next one's `after`. */
 const AFTER = "after:";
 /** Where an agent's place is kept, by its grant: the lane's seq as it first came, and under each event it listened to, the last cursor it sent. */
@@ -663,10 +668,10 @@ export class SessionCore {
    * any other answer is none. A refusal in words, Alto's (the file was deleted) or the app's (its owner let
    * nobody in yet), is passed on as it is.
    */
-  async #askEvents(f: OpenFile, so = "it isn't open in this session"): Promise<ListedEvent[]> {
+  async #askEvents(f: OpenFile, so = "it isn't open in this session", again = false): Promise<ListedEvent[]> {
     let answer: { events?: ListedEvent[] };
     try {
-      answer = (await this.#rpc(f, "events/list", {})) as { events?: ListedEvent[] };
+      answer = (await this.#rpc(f, "events/list", again ? { _meta: { [AGAIN]: true } } : {})) as { events?: ListedEvent[] };
     } catch (e) {
       if (f.kind || (e instanceof UpstreamError && e.code === NO_METHOD)) return [];
       throw e instanceof UpstreamError && e.refused ? e : new UpstreamError(`${f.name} didn't answer, so ${so}. Try again.`);
@@ -956,7 +961,9 @@ export class SessionCore {
 
   /** What `f` offers to hear now, asked of it and kept. */
   async #relistEvents(f: OpenFile): Promise<OpenFile> {
-    const events = (await this.#askEvents(f, "what it offers isn't known")).map(({ _meta: _, ...e }) => e);
+    // Back from Trash and not asked since, this is its opening.
+    const again = !f.kind && !this.#file(f.alias)?.unasked;
+    const events = (await this.#askEvents(f, "what it offers isn't known", again)).map(({ _meta: _, ...e }) => e);
     const now = this.#file(f.alias);
     if (!now || now.at !== f.at) throw new UpstreamError(`${f.alias} was closed meanwhile.`);
     // A connection that didn't answer says none: what it listed before stays.
