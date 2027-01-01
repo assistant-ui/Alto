@@ -75,7 +75,7 @@ function keyHelpers(ast) {
 
 const isFunction = (node) => /^(ArrowFunctionExpression|Function(Expression|Declaration))$/.test(node?.type);
 
-/** Finds a function of the file by its name: the nearest around its use, else the last of that name anywhere (a hook's, called as hook.fn). */
+/** Finds a function of the file by its name: the nearest one in scope at `use`, else, for a handler that is `elsewhere` (a hook's, as hook.fn), the last of that name. */
 function localFunctions(ast) {
   const all = [];
   walk(ast, (n) => {
@@ -89,10 +89,10 @@ function localFunctions(ast) {
   const size = (n) => n.end - n.start;
   const holds = (n, at) => n.start <= at.start && n.end >= at.end;
   for (const one of all) one.scope = around.filter((n) => n !== one.fn && holds(n, one.fn)).sort((a, b) => size(a) - size(b))[0] ?? ast;
-  return (name, use) => {
+  return (name, use, elsewhere = false) => {
     const named = all.filter((one) => one.name === name);
-    const near = named.filter((one) => use && holds(one.scope, use)).sort((a, b) => size(a.scope) - size(b.scope))[0];
-    return (near ?? named.at(-1))?.fn;
+    const near = named.filter((one) => holds(one.scope, use)).sort((a, b) => size(a.scope) - size(b.scope))[0];
+    return (near ?? (elsewhere ? named.at(-1) : undefined))?.fn;
   };
 }
 
@@ -105,50 +105,71 @@ function calledName(node) {
 
 /** The functions an onKeyDown of `here` may be, each with its file: both sides of a condition. `undefined`: one that can't be told. */
 function handlersOf(node, here) {
-  if (isFunction(node)) return [{ fn: node, from: here }];
+  if (isFunction(node)) {
+    // One that only hands its event on is the function it calls, where that is found.
+    const only = node.body.type === "BlockStatement" ? node.body.body.length === 1 && (node.body.body[0].expression ?? node.body.body[0].argument) : node.body;
+    const on = only?.type === "CallExpression" && handsOn(only, node.params) ? handlersOf(only, here) : [];
+    return on[0] ? on : [{ fn: node, from: here }];
+  }
   if (node.type === "ConditionalExpression") return [node.consequent, node.alternate].flatMap((side) => handlersOf(side, here));
   if (node.type === "LogicalExpression") return (node.operator === "&&" ? [node.right] : [node.left, node.right]).flatMap((side) => handlersOf(side, here));
   if (node.type === "Literal" || (node.type === "Identifier" && node.name === "undefined")) return [];
   const name = calledName(node);
   for (const from of name ? [here, ...imported(here)] : []) {
-    const fn = from.find(name, from === here ? node : undefined);
+    const fn = from.find(name, from === here ? node : from.ast, true);
     if (fn) return [{ fn, from }];
   }
   return [undefined];
 }
 
-/** A handler and the file's own functions it hands its event to, and they on. */
-function withCalled(handler, find) {
-  const all = new Set([handler]);
-  for (const fn of all) {
-    const event = new Set();
-    walk(fn, (n) => isFunction(n) && n.params.length && n.params.at(-1).type === "Identifier" && event.add(n.params.at(-1).name));
-    for (const p of fn.params) if (p.type === "Identifier") event.add(p.name);
-    walk(fn, (n) => {
-      if (n.type !== "CallExpression" || !n.arguments.some((a) => a.type === "Identifier" && event.has(a.name))) return;
-      const name = calledName(n.callee);
-      const to = name && find(name, n);
-      if (to) all.add(to);
-    });
-  }
-  return [...all];
+const handsOn = (call, params) => call.arguments.some((a) => a.type === "Identifier" && params.some((p) => p.name === a.name));
+
+/** What of alto-ui/keys a function asks itself, and through a helper that does nothing else (Sheets' composes). */
+function guardsOf(fn, { helpers, find }, deep = true) {
+  const asked = new Set();
+  walk(fn, (n) => {
+    if (n.type !== "CallExpression" || n.callee.type !== "Identifier") return;
+    const guard = Object.keys(helpers).find((name) => helpers[name].has(n.callee.name));
+    if (guard) asked.add(guard);
+    const helper = deep && !guard && find(n.callee.name, n);
+    if (helper && onlyAsks(helper, helpers)) for (const one of guardsOf(helper, { helpers, find }, false)) asked.add(one);
+  });
+  return asked;
+}
+/** Whether all a function calls is alto-ui/keys, or the event's own (e.key.startsWith). */
+function onlyAsks(fn, helpers) {
+  let only = true;
+  walk(fn, (n) => {
+    if (n.type !== "CallExpression") return;
+    let root = n.callee;
+    while (root.type === "MemberExpression") root = root.object;
+    const known = n.callee.type === "Identifier" ? Object.values(helpers).some((names) => names.has(root.name)) : fn.params.some((p) => p.name === root.name);
+    if (!known) only = false;
+  });
+  return only;
 }
 
-function checkHandler(fns, file, source, helpers, errors) {
+/** Checks a handler by what it asks, then the file's functions it hands its event to: by what they ask and what was asked before them, never the other way round. */
+function checkWithCalled(fn, from, before, errors, above = []) {
+  if (above.includes(fn)) return;
+  const asked = new Set([...before, ...guardsOf(fn, from)]);
+  checkHandler(fn, from, asked, errors);
+  const params = [];
+  walk(fn, (n) => isFunction(n) && params.push(...n.params));
+  walk(fn, (n) => {
+    if (n.type !== "CallExpression" || n.callee.type === "MemberExpression" || !handsOn(n, params)) return;
+    const called = from.find(calledName(n.callee), n);
+    if (called) checkWithCalled(called, from, asked, errors, [...above, fn]);
+  });
+}
+
+function checkHandler(fn, { file, source }, asked, errors) {
   let rawEscapePos = -1;
   let rawEnterPos = -1;
-  let hasEscapes = false;
-  let hasComposing = false;
-  let hasCommitFirst = false;
 
   const parents = new Map();
-  walk(fns, (n, p) => {
+  walk(fn, (n, p) => {
     parents.set(n, p);
-    if (n.type === "CallExpression" && n.callee?.type === "Identifier") {
-      if (helpers.escapes.has(n.callee.name)) hasEscapes = true;
-      else if (helpers.composing.has(n.callee.name)) hasComposing = true;
-      else if (helpers.commitFirst.has(n.callee.name)) hasCommitFirst = true;
-    }
     if (n.type === "SwitchStatement" && isKeyProp(n.discriminant)) {
       for (const c of n.cases ?? []) {
         if (c.test?.type === "Literal" && c.test.value === "Escape" && rawEscapePos < 0) rawEscapePos = c.test.start;
@@ -165,12 +186,12 @@ function checkHandler(fns, file, source, helpers, errors) {
     }
   });
 
-  if (rawEscapePos >= 0 && !hasEscapes) {
-    errors.push(`${file}:${lineOf(source, rawEscapePos)}: raw Escape check on a text field; use escapes(e) from alto-ui/keys`);
+  if (rawEscapePos >= 0 && !asked.has("escapes")) {
+    errors.add(`${file}:${lineOf(source, rawEscapePos)}: raw Escape check on a text field; use escapes(e) from alto-ui/keys`);
   }
-  if (rawEnterPos >= 0 && (!hasComposing || !hasCommitFirst)) {
-    const missing = [!hasComposing && "composing(e)", !hasCommitFirst && "commitFirst(e)"].filter(Boolean).join(" and ");
-    errors.push(`${file}:${lineOf(source, rawEnterPos)}: raw Enter check on a text field is missing ${missing} from alto-ui/keys`);
+  if (rawEnterPos >= 0 && (!asked.has("composing") || !asked.has("commitFirst"))) {
+    const missing = ["composing", "commitFirst"].filter((guard) => !asked.has(guard)).map((guard) => `${guard}(e)`).join(" and ");
+    errors.add(`${file}:${lineOf(source, rawEnterPos)}: raw Enter check on a text field is missing ${missing} from alto-ui/keys`);
   }
 }
 
@@ -187,7 +208,7 @@ function parse(file) {
 const imported = ({ file, ast }) =>
   ast.body.flatMap((n) => (n.type === "ImportDeclaration" && n.source.value.startsWith(".") ? [`${posix.join(posix.dirname(file), n.source.value)}.tsx`] : [])).filter((f) => sources.has(f)).map(parse);
 
-const errors = [];
+const errors = new Set();
 const checked = new Set();
 for (const [file, source] of sources) {
   if (!source.includes("onKeyDown")) continue;
@@ -199,18 +220,17 @@ for (const [file, source] of sources) {
     for (const attr of n.attributes) {
       const expr = attr.name?.name === "onKeyDown" && attr.value?.expression;
       for (const handler of expr ? handlersOf(expr, here) : []) {
-        if (!handler) errors.push(`${file}:${lineOf(source, attr.start)}: can't tell what this onKeyDown is; write it in this file or one it imports from beside it`);
+        if (!handler) errors.add(`${file}:${lineOf(source, attr.start)}: can't tell what this onKeyDown is; write it in this file or one it imports from beside it`);
         else if (!checked.has(handler.fn)) {
           checked.add(handler.fn);
-          const { fn, from } = handler;
-          checkHandler(withCalled(fn, from.find), from.file, from.source, from.helpers, errors);
+          checkWithCalled(handler.fn, handler.from, [], errors);
         }
       }
     }
   });
 }
 
-if (errors.length) {
+if (errors.size) {
   console.error("pre-push: text field key handlers must guard Escape/Enter with alto-ui/keys:");
   for (const e of errors) console.error(e);
   process.exit(1);
