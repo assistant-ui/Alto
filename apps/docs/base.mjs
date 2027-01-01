@@ -234,7 +234,7 @@ import { actedRows, useTableIds, type TableIds } from 'alto-ui/table-ids';
   const { ids, local } = useTableIds(rows, known.get(id));
   known.set(id, ids);
   const run = (action: DocTableAction, index: number) => {
-    setRows(actedRows(ids, index, (grid) => applyDocTableAction(grid, action, index)));
+    setRows(actedRows(ids, (grid) => applyDocTableAction(grid, action, index)));
   };
   /* A menu is its row's or column's, whatever its number is now. It closes with the one somebody else took out. */
   if (menu !== null && !ids.now.rows.includes(menu) && !ids.now.columns.includes(menu)) setMenu(null);

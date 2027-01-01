@@ -117,7 +117,7 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
     return out;
   };
   /** A change of the table's shape, at row or column `i`. */
-  const act = (i: number, make: (rows: string[][]) => string[][], to: At) => change(actedRows(ids, i, make), to);
+  const act = (i: number, make: (rows: string[][]) => string[][], to: At) => change(actedRows(ids, make), to);
   const addRow = (r: number) => rows.length < TABLE.rows && act(r, (rows) => [...rows.slice(0, r), Array.from({ length: wide }, () => ""), ...rows.slice(r)], { r, c: at?.c ?? 0 });
   const addColumn = (c: number) => wide < TABLE.columns && act(c, (rows) => rows.map((row) => [...row.slice(0, c), "", ...row.slice(c)]), { r: at?.r ?? 0, c });
   const moveRow = (r: number, to: number) => act(r, (rows) => moved(rows, r, to), { r: to, c: at?.c ?? 0 });

@@ -1,13 +1,13 @@
 import { MARKS, type Block, type Doc, type Edit } from "../shared/doc";
 import { gapAfter, gapOf } from "alto-ui/gap";
-import { deletedLines, type Restore } from "alto-ui/table-ids";
+import { restores, type Restore } from "alto-ui/table-ids";
 
 export type Step = { list: Block[] } | { block: Block; before: string[] } | { id: string; restore: Restore } | { was: Block; is: Block; line?: string } | { swapped: [string, string] } | { split: Block; rest: Block };
 
 /** What a block is besides its words. */
 const look = (b?: Block) => b && JSON.stringify([b.type, !!b.checked, MARKS.filter((mark) => b.marks?.includes(mark))]);
 
-/** What Undo takes back of an edit made in `blocks`: a delete, a move, a tick, a "/" pick, a change of kind or style, or a block added or split. Typing has its own steps (alto-ui/own-undo). */
+/** What Undo takes back of an edit made in `blocks`: a delete, a move, a table's row or column added, moved or deleted, a tick, a "/" pick, a change of kind or style, or a block added or split. Typing has its own steps (alto-ui/own-undo). */
 export function stepOf(blocks: Block[], edit: Edit): Step | undefined {
   const removed = edit.remove?.[0];
   if (removed) {
@@ -23,7 +23,7 @@ export function stepOf(blocks: Block[], edit: Edit): Step | undefined {
     const i = blocks.findIndex((b) => b.id === placed.id);
     if (blocks[i + 1]?.id === placed.after) return { swapped: [placed.id, placed.after] };
   }
-  const restore = put?.rows && deletedLines.get(put.rows);
+  const restore = put?.rows && restores.get(put.rows);
   if (restore) return { id: put.id, restore };
   const was = put && blocks.find((b) => b.id === put.id);
   if (!was) return put && { list: edit.put! };
