@@ -391,6 +391,9 @@ function toWire(messages: readonly Message[], here?: InFile): LoopMessage[] {
   return wire;
 }
 
+/** Whether a part of an answer says or did something: blank text alone is no answer. */
+export const isSomething = (p: Part) => p.type === "step" || !!p.text.trim();
+
 /** What an answer is so far. `doing`: the tool being called now, whose input may still be on its way. `stepped`: a step just ended. */
 export interface Progress {
   parts: Part[];
@@ -458,7 +461,7 @@ export async function answer({ chat, turn, id, messages, model, work, front, fil
   });
   if (full) throw new CloudError("cut", "The answer ran out of room before it was done.");
   // A change can speak for itself. A read needs an answer after it.
-  const last = now.findLast((p) => p.type === "step" || p.text.trim());
+  const last = now.findLast(isSomething);
   const changed = last?.type === "step" && last.error === undefined && (CHANGES.has(last.name) || file?.tools.some((t) => IN_FILE + t.name === last.name && t.writes !== "nothing"));
   if (last?.type !== "text" && !changed) throw new CloudError("empty", "The model ended without an answer.");
 }

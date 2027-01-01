@@ -45,7 +45,7 @@ import type { Commands } from "../backend/src/host";
 import type { Place } from "./pick";
 import { markOf } from "alto-ui/as-seen";
 import { agents, askRefusedAgain, failed, useAgents, useHosts, useRemote, useRefused, type Host, type Remote } from "./agents";
-import { answer, CHANGES, inFileName, isCut, workedInFiles, type InFile, type Progress } from "./assistant";
+import { answer, CHANGES, inFileName, isCut, isSomething, workedInFiles, type InFile, type Progress } from "./assistant";
 import { SAID_NO, type FrontOffer } from "../../../packages/sdk/src/experimental-assistant.ts";
 import { ACCEPT, attach } from "alto-ui/attach";
 import { fromTable } from "alto-ui/from-table";
@@ -421,7 +421,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     };
     const message = (extra: Partial<Answer>): Answer => {
       const { parts, model: answered } = progress.get();
-      if (!parts.length && again?.parts.length) {
+      if (!parts.some(isSomething) && again?.parts.length) {
         const { stop, going, ...was } = again;
         // One that was never finished ends as this does.
         return { ...was, ...(extra.going || going ? extra : stop && { stop }) };
