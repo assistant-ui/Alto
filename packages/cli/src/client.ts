@@ -37,6 +37,8 @@ export class Refused extends Error {
 /** Whether a refusal is the caller's to act on (exit 2, not logged): exit.ts's rule. */
 export const refusedByCaller = (error: Refused) => callersMistake(error.status, !error.uncoded);
 
+/** How long one that is away is asked again for what can be had elsewhere or asked anew: one of several, a read. */
+export const LOOK_WAIT_MS = 15_000;
 /** How long a write whose outcome is unknown is tried again: an inbox's or its host's restart, with room. */
 export const WRITE_RETRY_MS = 120_000;
 
@@ -47,6 +49,32 @@ export const WRITE_RETRY_MS = 120_000;
  */
 let writesUntil = Infinity;
 export const retryWritesUntil = (at: number) => void (writesUntil = at);
+/** A connection that a restarting host refuses or drops. Being offline (no name, no route) is none: waiting doesn't help there. */
+const DROPPED = new Set(["ECONNREFUSED", "ECONNRESET", "EPIPE", "ETIMEDOUT", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"]);
+/** An error and what caused it: the MCP client wraps a failed fetch, whose own cause has the code, more than once. */
+export const causes = (error: unknown): Error[] => {
+  const found: Error[] = [];
+  for (let e = error; e instanceof Error && found.length < 8; e = e.cause) found.push(e);
+  return found;
+};
+/** Whether a request failed because nothing took it or the connection broke, as while a host restarts. */
+export const dropped = (error: unknown) => causes(error).some((e) => DROPPED.has(String((e as NodeJS.ErrnoException).code)));
+
+/** Where a command says that it waits for an inbox that doesn't answer (none: nowhere, as a hook's or a stream's). */
+let waits: ((line: string) => void) | undefined;
+export const sayWaits = (say: (line: string) => void) => void (waits = say);
+/** When a wait is worth a line, so that nobody takes it for a hang. */
+export const SAY_WAIT_MS = 3_000;
+/** Says once, when a write has waited a few seconds, that it still does. */
+function waiting(entry: BoardEntry, budgetMs: number) {
+  const start = Date.now();
+  let said = false;
+  return () => {
+    if (said || Date.now() - start < SAY_WAIT_MS) return;
+    said = true;
+    waits?.(`${entry.name || "The inbox"} doesn't answer. Asking again, for up to ${Math.round(budgetMs / 1000)} s.`);
+  };
+}
 /** Answers that mean the inbox (or the host in front of it) is restarting: the write's outcome is unknown. */
 export const RESTARTING = new Set([502, 503, 504]);
 
@@ -323,6 +351,7 @@ export class BoardClient {
    */
   async #untilAnswered(send: () => Promise<Response>, unlessUnsent = false): Promise<Response> {
     const end = Math.min(Date.now() + this.retry.budgetMs, writesUntil);
+    const say = waiting(this.entry, this.retry.budgetMs);
     for (let wait = 500; ; wait = Math.min(wait * 2, 8_000)) {
       let lost: unknown;
       try {
@@ -335,6 +364,27 @@ export class BoardClient {
         lost = error;
       }
       if (Date.now() + wait > end) throw new WriteUnknown(lost);
+      say();
+      await this.retry.sleep(wait);
+    }
+  }
+
+  /**
+   * A command's read while its inbox restarts, for up to LOOK_WAIT_MS: then its last answer or error. A hook's or a
+   * stream's (`waits` unset) is sent once: each has its own time.
+   */
+  async #whileAway(send: () => Promise<Response>): Promise<Response> {
+    const end = waits ? Date.now() + LOOK_WAIT_MS : 0;
+    const say = waiting(this.entry, LOOK_WAIT_MS);
+    for (let wait = 500; ; wait = Math.min(wait * 2, 4_000)) {
+      try {
+        const response = await send();
+        if (!RESTARTING.has(response.status) || Date.now() >= end) return response;
+        await response.body?.cancel().catch(() => {});
+      } catch (error) {
+        if (!dropped(error) || Date.now() >= end) throw error;
+      }
+      say();
       await this.retry.sleep(wait);
     }
   }
@@ -346,7 +396,7 @@ export class BoardClient {
 
   /**
    * One request. A write (anything but GET) carries one `Idempotency-Key` for all its tries and is sent until the inbox
-   * answers it (#untilAnswered); a read is sent once. `signal` ends the request's own fetch only: headers()' token
+   * answers it (#untilAnswered); a read is sent once, a command's again while its inbox is away (#whileAway). `signal` ends the request's own fetch only: headers()' token
    * renewal runs to its end (auth.ts: a rotation cut midway can lose the new refresh token), so a caller that can't wait
    * for it stops waiting on its own.
    */
@@ -358,7 +408,7 @@ export class BoardClient {
         headers: await this.headers({ ...(body !== undefined && { "content-type": "application/json" }), ...(key && { "idempotency-key": key }) }),
         ...(body !== undefined && { body: JSON.stringify(body) }),
       });
-    const response = key ? await this.#untilAnswered(send) : await send();
+    const response = key ? await this.#untilAnswered(send) : await this.#whileAway(send);
     if (response.status === 401 && !retried && this.entry.dev === undefined) {
       forgetToken(this.entry);
       return this.request(method, path, body, true, key, signal);
@@ -522,10 +572,12 @@ export class BoardClient {
    */
   async #directUntilAnswered(name: string, args: Record<string, unknown>): Promise<unknown> {
     const end = Math.min(Date.now() + this.retry.budgetMs, writesUntil);
+    const say = waiting(this.entry, this.retry.budgetMs);
     for (let wait = 500; ; wait = Math.min(wait * 2, 8_000)) {
       const value = await toolCaller!.direct!(this, name, args);
       if (value !== "unanswered") return value;
       if (Date.now() + wait > end) throw new WriteUnknown(new Error(`${name}: no answer`));
+      say();
       await this.retry.sleep(wait);
     }
   }

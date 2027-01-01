@@ -6,7 +6,7 @@
  *
  * What isn't a tool yet runs in the Inbox module as before: the commands it has itself (its LOCAL: stream,
  * hook, session, thread, triage, agent, …) and `add --message`, told from their words alone, so they
- * never touch the network to be routed. While the workspace can't be reached (kept a minute, spanToolNames) the inboxes
+ * never touch the network to be routed. While the workspace can't be reached (asked for 15 s, then for a minute without a wait: spanToolNames) the inboxes
  * attached here are asked directly. `alto inbox --help` lists the tools.
  *
  * Until those are tools, three things the module did around an inbox's command are done here too: a named date given to
@@ -16,7 +16,7 @@
 import { BOOLEANS, Usage, flag, parseArgs } from "../args.ts";
 import { NONE, sameBoardUrl, type Attached } from "../boards.ts";
 import { boards, sessionState } from "../config.ts";
-import { BoardClient, WRITE_RETRY_MS } from "../client.ts";
+import { BoardClient, LOOK_WAIT_MS, WRITE_RETRY_MS } from "../client.ts";
 import { main as boardModule, LOCAL } from "../cli.ts";
 import { withNamedDates } from "../dates.ts";
 import { envSession, identityOf } from "../identity.ts";
@@ -195,11 +195,11 @@ const FOOTER = "\nOn this machine too: alto inbox help lists every command, the 
 
 const UNREACHABLE = "None of your inboxes can be reached now, so nothing was sent. Try again in a minute.";
 
-async function reachable(span: Span, io?: Out) {
-  const wait = { ms: WRITE_RETRY_MS, ...(io && { say: io.err }) };
+async function reachable(span: Span, io: Out) {
+  const wait = { ms: WRITE_RETRY_MS, say: io.err };
   const direct = span.root && Object.keys(boards()).length > 0;
   let workspaceError: unknown;
-  let tools = await spanToolNames(span, { ...OPTIONS, wait: direct ? { ms: 0 } : wait }).catch((error) => {
+  let tools = await spanToolNames(span, { ...OPTIONS, ...(direct ? { fallback: true as const, wait: { ...wait, ms: LOOK_WAIT_MS } } : { wait }) }).catch((error) => {
     if (!span.root) throw error;
     workspaceError = error;
   });
@@ -208,10 +208,10 @@ async function reachable(span: Span, io?: Out) {
   return tools && { span, tools };
 }
 
-export async function messageAt(message: string, board?: string, going?: string): Promise<{ prefix: string; task: string }> {
-  const span = (await reachable(boardSpan()))?.span;
+export async function messageAt(io: Out, message: string, board?: string, going?: string): Promise<{ prefix: string; task: string }> {
+  const span = (await reachable(boardSpan(), io))?.span;
   if (!span) throw new Error(UNREACHABLE);
-  const found = await fileThatHas(span, "find", { message }, OPTIONS, board, going);
+  const found = await fileThatHas(span, "find", { message }, { ...OPTIONS, wait: { ms: LOOK_WAIT_MS, say: io.err } }, board, going);
   if (!found) throw new Usage(NONE);
   const task = (found.structuredContent as { task?: unknown } | undefined)?.task;
   if (typeof task !== "string") throw new Usage(`The inbox gave no task for ${message}. Nothing was sent.`);
@@ -306,7 +306,7 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
       const message = tool === "reply" && /^m_/i.test(String(args.key));
       if (!message && tool !== "views.check") return undefined;
       const board = named ?? onlyInbox();
-      if (message) ({ task } = await messageAt(String(args.key), board));
+      if (message) ({ task } = await messageAt(io, String(args.key), board));
       return board;
     },
     before(file, { tool, args, once }) {

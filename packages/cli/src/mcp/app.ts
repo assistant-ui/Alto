@@ -29,7 +29,7 @@ import { runCli, type CliIo } from "toolport/cli";
 import { ToolError, tool, toolResult, type McpToolResult } from "toolport";
 import { Usage } from "../args.ts";
 import { SignedOut, bearer, forgetToken, isLoopback } from "../auth.ts";
-import { RESTARTING, Refused, WRITE_RETRY_MS } from "../client.ts";
+import { LOOK_WAIT_MS, RESTARTING, SAY_WAIT_MS, Refused, WRITE_RETRY_MS, causes, dropped } from "../client.ts";
 import { configDir, readJson, writeJson, type BoardEntry } from "../config.ts";
 import { savedName, sentAs } from "../file-name.ts";
 import { causeMessage } from "../printable.ts";
@@ -61,18 +61,10 @@ const entryOf = (file: McpFile): BoardEntry => ({ url: file.url, name: file.comm
 type Refusal = { code: string; message: string; status?: number; data?: unknown; said?: string; next?: string };
 /** The answer of a host whose file restarts (502, 503, 504), thrown by the MCP client or as a Refused: whether the call was done is unknown. */
 const restarting = (error: unknown) => [error, (error as Error)?.cause].find((e): e is { status: number } => RESTARTING.has((e as { status: number })?.status));
-/** A connection that a restarting host refuses or drops. Being offline (no name, no route) is none: waiting doesn't help there. */
-const DROPPED = new Set(["ECONNREFUSED", "ECONNRESET", "EPIPE", "ETIMEDOUT", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"]);
-/** An error and what caused it: the MCP client wraps a failed fetch, whose own cause has the code, more than once. */
-const causes = (error: unknown): Error[] => {
-  const found: Error[] = [];
-  for (let e = error; e instanceof Error && found.length < 8; e = e.cause) found.push(e);
-  return found;
-};
 /** Whether a file's host is away for now, so that asking again in a moment may work. */
 const away = (error: unknown) =>
   // Token failures can carry the status only in their message.
-  !!restarting(error) || causes(error).some((e) => DROPPED.has(String((e as NodeJS.ErrnoException).code))) || (error instanceof Error && !("status" in error) && /\b50[234]\b/.test(error.message));
+  !!restarting(error) || dropped(error) || (error instanceof Error && !("status" in error) && /\b50[234]\b/.test(error.message));
 /** A refusal that was thrown; the MCP client's own errors look like one, so only the class says so. */
 const refusalIn = (error: unknown) => error instanceof Refused && !restarting(error) ? error : undefined;
 /** A refusal a tool answered, as JSON in its text. */
@@ -95,11 +87,9 @@ async function connectOnce(file: McpFile, caller: McpCaller, headers: Record<str
 /** Whether a failed connect was the server refusing the token (401, 403), not the server or the network failing. */
 const tokenRefused = (error: unknown) => /\b(401|403)\b|unauthori[sz]ed|forbidden/i.test(error instanceof Error ? `${error.message} ${String((error as { code?: unknown }).code ?? "")}` : String(error));
 
-/** How long a file that is away is asked again before anything is sent to it: a look at one of several, and the one a command is for. */
-const LOOK_WAIT_MS = 15_000;
-/** When a wait for a file that is away is worth a line, so that nobody takes it for a hang. */
-const SAY_WAIT_MS = 5_000;
-type Wait = { ms: number; say?: (line: string) => void };
+export type Wait = { ms: number; say?: (line: string) => void };
+/** What a file is called in what is said of it: its name in a span (an inbox's prefix), else its command. */
+const called = (file: McpFile & { name?: string }) => file.name || file.command;
 
 /**
  * A connected client of the file's MCP server, signed in as this CLI is; the harvest CLI's too.
@@ -117,12 +107,12 @@ export async function connect(file: McpFile, caller: McpCaller, headers: Record<
       return await connecting(file, caller, headers, send);
     } catch (error) {
       const waited = Date.now() - start;
-      if (!away(error) || waited + pause > wait.ms) throw error;
+      if (!away(error) || waited >= wait.ms) throw error;
       if (!said && waited > SAY_WAIT_MS) {
         said = true;
         wait.say?.(`${(error as Error).message.replace(", so nothing was sent.", ".")} Asking again, for up to ${Math.round(wait.ms / 1000)} s.`);
       }
-      await new Promise((r) => setTimeout(r, pause));
+      await new Promise((r) => setTimeout(r, Math.min(pause, wait.ms - waited)));
     }
   }
 }
@@ -145,7 +135,7 @@ async function connecting(file: McpFile, caller: McpCaller, headers: Record<stri
     }
     const restart = restarting(error);
     const why = restart ? `HTTP ${restart.status}` : causeMessage(causes(error).at(-1), String(error));
-    throw new Error(`${file.command}'s MCP server didn't answer (${why}), so nothing was sent.`, { cause: restart ?? error });
+    throw new Error(`${called(file)}'s MCP server didn't answer (${why}), so nothing was sent.`, { cause: restart ?? error });
   }
 }
 
@@ -158,6 +148,8 @@ export type SpanOptions = {
   headers?: (file: McpFile) => Record<string, string>;
   /** How long a file that is away is asked again before the call is sent, and where a long wait is said (connect). */
   wait?: Wait;
+  /** The caller has another way than this span: one that failed within the last minute is asked without a wait. */
+  fallback?: true;
   /** How a file's requests go out, in place of the sign-in here and `headers` (connect's `send`). */
   send?: (file: McpFile) => typeof fetch;
   /** No answer's file is saved: the caller has a command of its own for that. */
@@ -178,7 +170,7 @@ export type SpanOptions = {
 
 /** How long a server's tools/list (and a root's list of files) is kept here before it is read again. */
 const TOOLS_KEPT_MS = 10 * 60_000;
-/** How long a span whose tools couldn't be listed is taken to have none (its commands run in their app's fallback). */
+/** How long a span whose tools couldn't be listed isn't waited for again, where there is another way (`fallback`). */
 const FAILED_KEPT_MS = 60_000;
 const cacheFile = (endpoint: string) => join(configDir(), "mcp-tools", `${createHash("sha256").update(endpoint).digest("hex").slice(0, 32)}.json`);
 
@@ -218,6 +210,7 @@ async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "n
   if (marked) meta = { ...meta, "alto/once": once ?? onceKey() };
   const end = Date.now() + WRITE_RETRY_MS;
   let lost: Error | undefined;
+  let said = false;
   for (let wait = 500; ; wait = Math.min(wait * 2, 8_000)) {
     let client: Client | undefined;
     let answered = false;
@@ -244,6 +237,10 @@ async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "n
       await client?.close().catch(() => {});
     }
     if (!marked || answered || Date.now() + wait > end) break;
+    if (!said && Date.now() - (end - WRITE_RETRY_MS) > SAY_WAIT_MS) {
+      said = true;
+      o.wait?.say?.(`${called(file)} doesn't answer. Sending it again, for up to ${WRITE_RETRY_MS / 1000} s: it is done once.`);
+    }
     await new Promise((r) => setTimeout(r, wait));
   }
   throw lost;
@@ -509,20 +506,19 @@ export function toolNamed<T extends { name: string }>(argv: readonly string[], t
 }
 
 /**
- * The names of a span's tools; undefined when they can't be listed. Asked without a wait (`wait.ms` 0: the caller has
- * another way), a failure is kept a minute, and the span isn't asked again until then. Throws on sign-out or refusal.
+ * The names of a span's tools; undefined when they can't be listed. With `fallback` a failure is kept a minute, so that
+ * only the first command of several waits for it. Throws on sign-out or refusal.
  */
 export async function spanToolNames(span: Span, o: SpanOptions): Promise<Set<string> | undefined> {
   const failed = cacheFile(`${span.root?.endpoint ?? span.parts.map((p) => p.endpoint).join(" ")}#failed`);
-  const quick = o.wait?.ms === 0;
-  const at = quick ? readJson<{ at?: number }>(failed, {}).at : undefined;
-  if (typeof at === "number" && Date.now() - at < FAILED_KEPT_MS) return undefined;
+  const at = o.fallback && readJson<{ at?: number }>(failed, {}).at;
+  const lately = typeof at === "number" && Date.now() - at < FAILED_KEPT_MS;
   try {
-    return new Set((await spanTools(span, o)).tools.map((t) => t.name));
+    return new Set((await spanTools(span, lately ? { ...o, wait: { ms: 0 } } : o)).tools.map((t) => t.name));
   } catch (error) {
     if (error instanceof SignedOut || refusalIn(error)) throw error;
     try {
-      if (quick) writeJson(failed, { at: Date.now() });
+      if (o.fallback) writeJson(failed, { at: Date.now() });
     } catch {}
     return undefined;
   }
@@ -678,7 +674,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
               const key = t._meta?.["alto/once"] === true ? onceKey() : undefined;
               if (key) o.before?.(file, { tool: t.name, args, once: key });
               // One of several files that is away holds the others' answers up for a while only.
-              const answer = await callOn(file, t, args, ctx.meta, across ? { ...o, wait: { ms: LOOK_WAIT_MS } } : o, key).catch((error: unknown): Result => {
+              const answer = await callOn(file, t, args, ctx.meta, across ? { ...o, wait: { ms: LOOK_WAIT_MS, say: io.err } } : o, key).catch((error: unknown): Result => {
                 const r = refusalIn(error);
                 if (!r || across === "merge" || across === "lines") throw error;
                 refused = r;

@@ -7,7 +7,7 @@ import { BOOLEANS, Usage, flag, has, parseArgs, refuseUnknownFlags, usageIn, typ
 import { textFromStdin } from "./stdin-text.ts";
 import { SignedOut, auth, bearer, hostOf, isLoopback, loginCommand, saveToken, signIn, signIns, signInAt, userName } from "./auth.ts";
 import { NONE, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, type Attached } from "./boards.ts";
-import { BoardClient, Refused, agentAt, agentSays, refusedByCaller, type TaskRead } from "./client.ts";
+import { BoardClient, Refused, agentAt, sayWaits, agentSays, refusedByCaller, type TaskRead } from "./client.ts";
 import { boards, configDir, dropSessionState, forgetPositions, position, readJson, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
 import { register, registerWith, runHook } from "./hooks.ts";
 import { shellFlag, shellWord } from "./shell.ts";
@@ -1570,7 +1570,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const target = need(args._[1], `the task it goes to: ${cmd("place")} <message id> <KEY> (new work: ${cmd("add")} '<title>' first)`);
       // Another attached inbox's task: the message goes there with copies of its files (placeAcross).
       const there = !/^\d+$/.test(target) && TASK_KEY_PATTERN.test(target.toUpperCase()) ? boardFor({ key: target }) : undefined;
-      const found = await messageAt(id, flag(args, "board"), there?.prefix).catch(async (error) => {
+      const found = await messageAt(io, id, flag(args, "board"), there?.prefix).catch(async (error) => {
         if (!(error instanceof NotFound)) throw error;
         // Gone from every inbox here: placed there already (a retry after it was let go here).
         if (there && (await there.client.conversation(fullKey(target, there)).catch(() => null))?.messages.some((m) => m.id === id)) return undefined;
@@ -1937,6 +1937,9 @@ export const agentSetup: Setup = {
   login: (host, io) => main(["login", host], io),
 };
 
+/** The commands whose stderr is a program's, or that say themselves what they wait for. */
+const SAYS_NO_WAIT = new Set(["hook", "channel", "stream", "monitor", "codex", "antigravity"]);
+
 /** The commands that read stdin themselves (a hook's input, a server's messages): a `-` among their arguments is theirs. */
 const OWN_STDIN = new Set(["hook", "channel"]);
 
@@ -1967,6 +1970,7 @@ export async function main(given: string[], io: Out = std): Promise<number> {
     }
   }
   const [command = "help", ...rest] = argv;
+  if (!SAYS_NO_WAIT.has(command)) sayWaits(io.err);
   const args = parseArgs(rest, BOOLEANS);
   if (has(args, "help")) {
     io.out(HELP);
