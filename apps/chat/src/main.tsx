@@ -162,6 +162,8 @@ type Streamed = ReturnType<typeof streamed>;
 interface Run {
   stop(): void;
   now: Streamed;
+  /** It has ended, and is being saved: it shows as any other, and nothing else is asked until it is. */
+  over?: true;
   /** For one written here: the conversation's newest turn, each time it may be another. */
   hear?(turn?: string): void;
 }
@@ -462,6 +464,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     }
     const last = message(ended ? { stop: ended } : {});
     put(chat, last);
+    setRuns((all) => ({ ...all, [chat]: { ...all[chat]!, over: true } }));
     await writing.catch(() => {});
     await save(chat, last, how).catch((e: unknown) => {
       // What stays is shown.
@@ -1114,12 +1117,12 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
               chat={open!}
               held={shown}
               original={head?.original !== undefined && covers?.of === `${head.id} ${head.original}` ? { has: covers.messages, of: (id) => originalOf(worker, open!, id), onProblem: problem } : undefined}
-              running={running}
+              running={running?.over ? undefined : running}
               made={head?.made}
               onProblem={problem}
               onLink={(link) => (link.kind !== "chat" ? void alto.openExternal(link.to).catch(problem) : loading || state.chats.some((c) => c.id === link.to) ? go(link.to) : setToasts([{ id: Date.now(), text: "That conversation was deleted." }]))}
               at={head?.at ?? Date.now()}
-              canEdit={canEdit}
+              canEdit={canEdit && !running}
               onRetry={() => void withKey(retry)}
               onGoOn={() => void withKey(goOn)}
               onReload={() => (setHeld((all) => ({ ...all, [open!]: { ...all[open!]!, rev: -1, failed: undefined } })), setAgain((n) => n + 1))}
@@ -2022,7 +2025,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
         held={!ready}
         listening={listening}
         onSend={() => void submit()}
-        onStop={running && onStop}
+        onStop={running && !running.over ? onStop : undefined}
         // An agent on a computer takes the words alone: nothing else is offered for it, and what is selected in front isn't shown as going along.
         onFiles={host ? undefined : (list) => void add(list)}
         onRemoveFile={(id) => (id === "quote" ? onQuoted(true) : change(files.filter((_, i) => String(i) !== id)))}
