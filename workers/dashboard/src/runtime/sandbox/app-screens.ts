@@ -47,7 +47,7 @@ async function fileAt(address: string) {
   const { appForLink } = await import("../../pages/share-open");
   const got = await appForLink(at.app, at.hash, address, alreadyOffered(at), !!at.hash);
   const app = await appForLaunch(got.id);
-  return app && trusted(app) ? { app: ready(app), file: at.id } : undefined;
+  return app && trusted(app) ? { app: ready(app), file: at.id, theirs: at.role !== "owner" } : undefined;
 }
 /** Pin URL installs too. A newer bundle may no longer list this path, type and action. */
 const ready = (app: InstalledApp) => ({ ...app, screens: appManifest(app).screens, followsUrl: undefined, onlyNamed: onlyNamed(app) });

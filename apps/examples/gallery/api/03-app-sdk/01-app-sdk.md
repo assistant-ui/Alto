@@ -171,7 +171,7 @@ alto.embedData(slot, { type: "candidate", action: "respond", data: candidate, fi
 
 `file` is the file’s address or its link, `https://alto-os.com/a/<DID>/<id>`. A link stays the same when the file is renamed or moved, and it’s the only one for a file on the person’s own host. Alto ignores a page after `/-` and anything after `?` or `#`.
 
-The screen runs on exactly that file, in the app the file is of, with the person’s own access to it. Alto doesn’t ask which app to use, and the file isn’t in the person’s recent files afterwards. If it can’t be opened, the slot says “This can’t be opened here.” and `onUnavailable` runs. The reason stays with Alto: not found, not shared with them, signed out and no screen for this type all look the same.
+The screen runs on exactly that file, in the app the file is of, with the person’s own access to it. Alto doesn’t ask which app to use, and the file isn’t in the person’s recent files afterwards. For a file they don’t own, the line above the screen says “Someone else’s file”. If it can’t be opened, the slot says “This can’t be opened here.” and `onUnavailable` runs. The reason stays with Alto: not found, not shared with them, signed out and no screen for this type all look the same.
 
 In the screen, `alto.liveFile()` is that file. A screen can be opened on any of the app’s files the person can open, by whoever wrote the entry. So don’t trust `data` to fit the file: let the file check what it’s asked for. Until it’s unlocked, a screen can’t read a file on the person’s own host.
 

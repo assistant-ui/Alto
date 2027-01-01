@@ -22,8 +22,9 @@ export type ScreenHost<App extends ScreenApp = ScreenApp, Loaded extends App = A
   /** Undefined until known, null for a local account. Notify on sign-out and account switches. */
   personNow(): string | null | undefined;
   /** The file at an address, for the person here, and the app that opens it, ready to run. Undefined for every other case alike:
-   * nothing there, not theirs to open, no answer, an app this host doesn't trust for screens. Bring its app here if needed. */
-  fileAt?(address: string): Promise<{ app: Loaded; file: string } | undefined>;
+   * nothing there, not theirs to open, no answer, an app this host doesn't trust for screens. Bring its app here if needed.
+   * `theirs`: somebody else owns it. */
+  fileAt?(address: string): Promise<{ app: Loaded; file: string; theirs: boolean } | undefined>;
   signOutUnderWay(): boolean;
   onAccount(fn: () => void): () => void;
   /** Opaque, scoped by person, showing app, type and action. Omit the value to forget. */
@@ -84,6 +85,7 @@ function styleSlot(box: HTMLElement) {
 .alto-screen .as-name, .alto-screen .as-maker { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .alto-screen .as-launch .as-name { font-weight: 500; color: var(--ink) }
 .alto-screen .as-maker { color: var(--sub); margin-right: auto }
+.alto-screen .as-theirs { flex: none }
 .alto-screen .as-status { min-width: 72px; text-align: right; color: var(--sub) }
 .alto-screen .as-body { position: absolute; inset: 28px 0 0; overflow: hidden }
 .alto-screen .as-pages, .alto-screen .as-frame, .alto-screen .as-cover { position: absolute; inset: 0 }
@@ -112,10 +114,11 @@ function part<K extends keyof HTMLElementTagNameMap>(tag: K, classes: string, te
 }
 
 const nothing = "Nothing here opens this yet.";
+const opening = "Opening…";
 const pressToUse = "Press to use";
 /** All that is ever said of a named file that doesn't open. Which case it is, neither the person's screen nor the page around it says. */
 const noFile = "This can't be opened here.";
-/** That is said no sooner than this after the ask, so how long it took says nothing either. */
+/** That is said no sooner than this after the ask, also where its app doesn't start, so how long it took says nothing either. */
 const NO_FILE_MS = 1500;
 const STEADY_MS = 600;
 
@@ -263,7 +266,8 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
     let handled: Handled | undefined;
     /** The address of the file the screen is to run on, and that file. */
     let address: string | undefined;
-    let named: { did: string; file: string } | undefined;
+    let named: { did: string; file: string; theirs: boolean } | undefined;
+    let soonest: Promise<unknown> | undefined;
     let revision: number | undefined;
     let generation = 0;
     let key = "";
@@ -306,14 +310,18 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
       post({ type: "alto:embed-unavailable", revision });
     };
     /** The same words, height and message for every named file that doesn't open. */
-    const notHere = () => {
+    const notHere = async () => {
       reset();
-      box.style.visibility = "visible";
-      panelInBox().textContent = noFile;
+      const turn = generation;
+      const panel = panelInBox();
+      panel.textContent = opening;
+      await soonest;
+      if (turn !== generation) return;
+      panel.textContent = noFile;
       post({ type: "alto:embed-unavailable", revision });
     };
     const failed = () => {
-      if (fixed()) return handled ? unavailable() : notHere();
+      if (fixed()) return handled ? unavailable() : void notHere();
       reset();
       panelInBox().textContent = "Can't open this screen.";
     };
@@ -364,7 +372,10 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
       const locked = "Locked";
       // Moving off the cover mustn't resize the button and restart its steady check.
       const status = part("span", "as-status", views ? "View" : locked);
-      line.append(launch, part("span", "as-maker", maker(app)), status);
+      line.append(launch);
+      // The card may say one thing and a stranger's file another.
+      if (named?.theirs && !handled) line.append(part("span", "as-theirs", "Someone else's file"));
+      line.append(part("span", "as-maker", maker(app)), status);
       if (!fixed()) line.append(button("Open with…", () => refresh(true)));
       const body = part("div", "as-body");
       box.append(line, body);
@@ -567,17 +578,16 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
         viewing = named = undefined;
         key = accountKey();
         const fresh = () => turn === generation && key === accountKey() && !signOutUnderWay();
-        const soonest = new Promise((done) => setTimeout(done, NO_FILE_MS));
+        soonest = new Promise((done) => setTimeout(done, NO_FILE_MS));
         box.style.visibility = "visible";
-        panelInBox().textContent = "Opening…";
-        void (personNow() ? Promise.resolve(host.fileAt?.(address)) : Promise.resolve(undefined)).catch(() => undefined).then(async (found) => {
+        panelInBox().textContent = opening;
+        void (personNow() ? Promise.resolve(host.fileAt?.(address)) : Promise.resolve(undefined)).catch(() => undefined).then((found) => {
           if (!fresh()) return;
           if (found && screenFor(found.app, name, requested)) {
-            named = { did: found.app.bundleId, file: found.file };
+            named = { did: found.app.bundleId, file: found.file, theirs: found.theirs };
             return open(found.app, false);
           }
-          await soonest;
-          if (fresh()) notHere();
+          void notHere();
         });
         return;
       }
