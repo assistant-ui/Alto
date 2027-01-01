@@ -1,7 +1,7 @@
 // Per-tool option bars shown inside Dock: markup, comments, background removal, erase, and resize.
 import { ArrowMoveUpRightIcon, CircleIcon, Cursor02Icon, Delete02Icon, HighlighterIcon, PencilIcon, SolidLine01Icon, SquareIcon, SquareLock02Icon, SquareUnlock02Icon, TextIcon } from "@hugeicons/core-free-icons";
 import { Icon, IconButton, Item, Menu, NumberField, Pop, Scrubber, Segments, Switch, Tip, useNarrow, type AnyIcon } from "alto-ui/kit";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { fitted, MAX_PIXELS, MAX_SIDE, natural, type Cut, type Look, type Mark, type Size, type Stroke } from "../shared/picture";
 import { Colors, Done, Dot, inkName } from "./dock";
 import type { Pen } from "./marks";
@@ -134,16 +134,24 @@ const PARTS = [0.25, 0.5, 0.75, 1, 1.5, 2];
 export function ResizeOptions({ look, full, size, onSize, onDone, onCancel }: { look: Look; full: Size; size: Size; onSize: (size: Size | null) => void; onDone: () => void; onCancel: () => void }) {
   const [locked, setLocked] = useState(true);
   const is = natural(look, full);
+  /** The last size that was made in a shape that is kept. Whole pixels are a little off it, and would be farther off with each size made of the one before. */
+  const last = useRef<{ size: Size; shape: Size }>(undefined);
+  const like = (Math.abs((size.w * is.h) / is.w - size.h) < 1 || Math.abs((size.h * is.w) / is.h - size.w) < 1) && is;
+  const shape = last.current?.size.w === size.w && last.current.size.h === size.h ? last.current.shape : like || size;
   /** No larger than a picture may be, with its shape kept where it is locked. */
-  const put = (to: Size) => onSize(fitted(to));
+  const put = (to: Size) => {
+    const next = fitted(to);
+    last.current = locked ? { size: next, shape } : undefined;
+    onSize(next);
+  };
   return (
     <>
       <div className="dock-number">
-        <NumberField label="Width" before="W" value={size.w} min={1} max={MAX_SIDE} onChange={(w) => put({ w: Math.round(w), h: locked ? Math.max(1, Math.round((w * size.h) / size.w)) : size.h })} />
+        <NumberField label="Width" before="W" value={size.w} min={1} max={MAX_SIDE} onChange={(w) => put({ w: Math.round(w), h: locked ? Math.max(1, Math.round((w * shape.h) / shape.w)) : size.h })} />
       </div>
       <IconButton icon={locked ? SquareLock02Icon : SquareUnlock02Icon} label={locked ? "Its shape is kept" : "Width and height by themselves"} side="top" swap on={locked} onClick={() => setLocked(!locked)} />
       <div className="dock-number">
-        <NumberField label="Height" before="H" value={size.h} min={1} max={MAX_SIDE} onChange={(h) => put({ h: Math.round(h), w: locked ? Math.max(1, Math.round((h * size.w) / size.h)) : size.w })} />
+        <NumberField label="Height" before="H" value={size.h} min={1} max={MAX_SIDE} onChange={(h) => put({ h: Math.round(h), w: locked ? Math.max(1, Math.round((h * shape.w) / shape.h)) : size.w })} />
       </div>
       <Menu
         label="Size"
