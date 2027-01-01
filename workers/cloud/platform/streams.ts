@@ -1,6 +1,7 @@
 // An event stream an app answers with, as one the platform can end (AppRunner #track): when its person's access
-// ends, when an agent's token expires, when a signed URL does and when its file is closed to the web. Pure; worker.ts
+// ends, when an agent's token expires, when a signed URL does and when its file is closed to the web. worker.ts
 // keeps the cuts by person.
+import { REFUSAL_PROTOCOL, refusalOf } from "../../../packages/protocol/src/socket-refusal";
 
 /** Whether an answer is an event stream: the answers endable() can end. */
 function isStream(res: Response): boolean {
@@ -27,6 +28,16 @@ export function drop(res: Response): void {
     }
   }
   res.body?.cancel().catch(() => {});
+}
+
+/** An answer that refuses a page's dial, said on the socket instead: it opens, hears why and closes (socket-refusal.ts). */
+export async function saidOnSocket(res: Response): Promise<Response> {
+  const { packet, close } = await refusalOf(res);
+  const { 0: client, 1: server } = new WebSocketPair();
+  server.accept();
+  server.send(packet);
+  server.close(close, "refused");
+  return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": REFUSAL_PROTOCOL } } as ResponseInit);
 }
 
 /**

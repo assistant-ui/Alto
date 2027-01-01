@@ -28,6 +28,8 @@ import { sealAnswer } from "./identity/auth/signed-url";
 import { withoutCookies } from "./identity/auth/cookies";
 import { FILE_TOKEN_TYPE, TokenError, peekTokenType, verifyFileToken, verifyAppToken } from "./identity/auth/token";
 import { NO_STORE, draftFail, fail, json } from "./answers";
+import { SAYS_WHY_PARAM, hearsWhy } from "../../packages/protocol/src/socket-refusal";
+import { saidOnSocket } from "./platform/streams";
 import type { AppPerson } from "./identity/accounts/people";
 import type { KeysRefusal } from "./apps/store/app-builds";
 import { heldAnswer, sessionOfPath, sessionPath, sessionTokenFits } from "./agents/sessions/protocol";
@@ -73,7 +75,7 @@ const COUNT_SILENT_MS = 30_000;
 const DEVICE = /^[0-9a-f-]{36}$/;
 
 /** The query parameters an app's WebSocket dial names its build with (the SDK's backend.connect), as the x-alto-client-* headers. */
-const CLIENT_PARAMS = new Set(["alto_v", "alto_b", "alto_h", ROLE_CAP_PARAM]);
+const CLIENT_PARAMS = new Set(["alto_v", "alto_b", "alto_h", ROLE_CAP_PARAM, SAYS_WHY_PARAM]);
 
 /** What a create may send as ?once=. */
 const ONCE = /^[A-Za-z0-9_-]{16,128}$/;
@@ -81,11 +83,13 @@ const ONCE = /^[A-Za-z0-9_-]{16,128}$/;
 export class AppEntry extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
     // Every answer here is app code's or carries it: none sets a cookie at Alto's origin (cookies.ts).
-    const answer = () =>
-      this.#answer(request).catch((e: unknown) => {
+    const answer = async () => {
+      const res = await this.#answer(request).catch((e: unknown) => {
         if (!isOldObject(e)) throw e;
         return fail("try-again", "Alto is being updated. Try again in a moment.", 503);
       });
+      return res.status !== 101 && hearsWhy(request) ? saidOnSocket(res) : res;
+    };
     return withoutCookies(await leaving(request, answer, () => wasStreamed(request)));
   }
 

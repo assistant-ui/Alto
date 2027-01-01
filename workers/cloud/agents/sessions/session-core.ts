@@ -43,7 +43,8 @@ import { cut } from "../../../../packages/protocol/src/cut";
 import { noticeText } from "../../push";
 import { AGENT_CALL_MS, noAnswer, type ConnectionAnswer } from "../../integrations/connections/connections";
 import { AGENT_REFUSED } from "../../names";
-import { MCP_VERSIONS, POSITIONALS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, MAX_FILES, PAIR_MARK, closesWith, listerOf, logDetail, occurrenceFor, passedOn, plainNames, rpcAnswerOf, heldAnswer, seqOf, splitTool, sseStream, textUpTo, toolFilter, everyPage, ListOver, readableTool, type EndedWhy, type LaneRow } from "./protocol";
+import { textUpTo } from "../../../../packages/protocol/src/text-up-to";
+import { MCP_VERSIONS, POSITIONALS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, MAX_FILES, PAIR_MARK, closesWith, listerOf, logDetail, occurrenceFor, passedOn, plainNames, rpcAnswerOf, heldAnswer, seqOf, splitTool, sseStream, toolFilter, everyPage, ListOver, readableTool, type EndedWhy, type LaneRow } from "./protocol";
 
 /** A Durable Object's SQLite as the session uses it (ctx.storage.sql; on Node, the host kit's durable-sql.ts). */
 export interface SessionSql {

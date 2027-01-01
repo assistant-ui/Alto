@@ -3,6 +3,7 @@
 // resource), and open their files in it: each open file's own MCP server (alto.mcp, its /mcp) is relayed, its tools as
 // <alias>.<tool> and its events into the session's one lane, so one cursor orders them all.
 
+import { textUpTo } from "../../../../packages/protocol/src/text-up-to";
 import { parseLiveWorkerId } from "../../../../packages/protocol/src/live-workers";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
 import { noAnswer } from "../../integrations/connections/connections";
@@ -500,32 +501,6 @@ export function readableTool(t: { title?: unknown; inputSchema?: unknown; output
     ...(positional && Array.isArray(args) && args.length ? { _meta: { [POSITIONALS]: args } } : {}),
     faults,
   };
-}
-
-/** An answer's text, at most `max` bytes of it as they arrive (its length may not be declared); undefined past that. `signal`: stops an answer that never ends, which throws. */
-export async function textUpTo(res: Response, max: number, signal?: AbortSignal): Promise<string | undefined> {
-  if (!res.body) return "";
-  const reader = res.body.getReader();
-  const dec = new TextDecoder();
-  let text = "";
-  // Cancelled, a read that waits says it is done: the signal tells that from an end.
-  const stop = () => void reader.cancel().catch(() => {});
-  if (signal?.aborted) stop();
-  signal?.addEventListener("abort", stop, { once: true });
-  for (let n = 0; ; ) {
-    signal?.throwIfAborted();
-    const { value, done } = await reader.read();
-    signal?.throwIfAborted();
-    if (done) {
-      signal?.removeEventListener("abort", stop);
-      return text + dec.decode();
-    }
-    if ((n += value.length) > max) {
-      await reader.cancel().catch(() => {});
-      return undefined;
-    }
-    text += dec.decode(value, { stream: true });
-  }
 }
 
 /** A cursor's seq in this session's lane (`<epoch>.<seq>`), or null when it isn't one of its cursors. */

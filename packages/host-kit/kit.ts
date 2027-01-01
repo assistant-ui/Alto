@@ -155,7 +155,8 @@ export { BUILD_CHANGED, SCREEN_ONLY, screenRefusal, screenRoute } from "../proto
 export * from "../../workers/cloud/for-hosts/sessions";
 // Kit 95: a file's own tool calls, for a host agents call directly: how long one may run, and its answer kept alive.
 // Kit 97: textUpTo and toolCallOf. Look there before writing a helper in altod for what the cloud does too.
-export { heldAnswer, rpcAnswerOf, textUpTo, toolCallOf } from "../../workers/cloud/agents/sessions/protocol";
+export { heldAnswer, rpcAnswerOf, toolCallOf } from "../../workers/cloud/agents/sessions/protocol";
+export { textUpTo } from "../protocol/src/text-up-to";
 export { AGENT_CALL_MS, MAX_ANSWER } from "../../workers/cloud/integrations/connections/connections";
 
 /** The web shim apps run on (ALTO_SANDBOXES' default): `{key}` is an app's label. */
