@@ -2,7 +2,8 @@
 // every write is now and the agent's, can't say. For its owner in person alone (index.ts).
 //
 //   GET  /export   { hiring: 1, candidates, refs, github, roles, settings, … } (store.ts Whole)
-//   POST /import   takes the same into an empty file, whole or not at all. Gzipped too: a host takes 1 MB at a time
+//   POST /import   takes the same into an empty file, whole or not at all. Gzipped too: a host takes 1 MB at a time,
+//                  some 1,500 candidates then, and an export that is longer can't come back as it is
 //
 // The bytes of the files candidates sent go one by one: GET /files/<attachment>, and after the import PUT /files/<attachment>.
 // What comes in may be anybody's making, so it is held to what the tools let in.

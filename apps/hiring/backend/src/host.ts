@@ -56,7 +56,7 @@ const no = (message: string, code: string) => new StatewireReject(message, { cod
 export const text = (maxLength: number, description?: string) => ({ type: "string", maxLength, ...(description && { description }) }) as const;
 const WEB = "^https?://[^\\s]+$";
 export const url = (description?: string) => ({ type: "string", maxLength: 2000, pattern: WEB, ...(description && { description }) }) as const;
-export const time = (description: string) => ({ type: "string", maxLength: 40, pattern: "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d+)?Z$", description: `${description} In UTC, as 2027-01-31T09:00:00Z.` }) as const;
+export const time = (description: string) => ({ type: "string", format: "date-time", maxLength: 40, pattern: "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d+)?Z$", description: `${description} In UTC, as 2027-01-31T09:00:00Z.` }) as const;
 export const object = <P extends Record<string, unknown>, R extends (keyof P & string)[]>(properties: P, ...required: R) => ({ type: "object", properties, required, additionalProperties: false }) as const;
 export const list = <I>(items: I, maxItems: number, description?: string) => ({ type: "array", items, maxItems, ...(description && { description }) }) as const;
 

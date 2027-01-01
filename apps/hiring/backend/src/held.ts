@@ -8,6 +8,7 @@ export type Schema = {
   enum?: readonly unknown[];
   maxLength?: number;
   pattern?: string;
+  format?: string;
   minimum?: number;
   maximum?: number;
   items?: Schema;
@@ -27,6 +28,7 @@ export function wrong(schema: Schema, v: unknown, at: string): string | undefine
   if (typeof v === "string") {
     if (v.length > (schema.maxLength ?? Infinity)) return `${at} is at most ${schema.maxLength} characters`;
     if (schema.pattern && !new RegExp(schema.pattern).test(v)) return `${at} has to look like ${schema.pattern}`;
+    if (schema.format === "date-time" && Number.isNaN(Date.parse(v))) return `${at} is no time there is`;
   }
   if (typeof v === "number" && !(v >= (schema.minimum ?? -Infinity) && v <= (schema.maximum ?? Infinity))) return `${at} is out of range`;
   if (Array.isArray(v)) {
