@@ -759,13 +759,14 @@ function partsOf(address: string): { handle: string; names: string[] } | undefin
 }
 
 /**
- * Every file an address may lead a person to: the one that is there now, and those that had it before they were renamed,
- * moved or handed over, the last first. It is the first of them that they have a role in, which the caller looks up for
- * each: none is left out for another here, where nobody knows yet which they may hear of. `under`: what follows a file's
- * address may be a page of its app, as a program finds it there ("…/TraceHub/t/ada/plans/1f", atAddress), which each says
- * as `page` ("/t/ada/plans/1f"). A longer start of the address that a file had goes first: "…/plan/notes" is where notes
- * was, before it is a page of the file that took the name of its folder. Only for a person who opens it, in Alto or with
- * its command line: an agent's token and git name an address for the file that is there now.
+ * The files an address may lead a person to. It is the first of them that they have a role in, which the caller looks up
+ * for each: only that chooses, as nobody knows here which they may hear of. A file that is there now under the whole
+ * address comes alone (MOVED). Else those that had it before they were renamed, moved or handed over, the last first.
+ * `under`: what follows a file's address may be a page of its app, as a program finds it there
+ * ("…/TraceHub/t/ada/plans/1f", atAddress), which each says as `page` ("/t/ada/plans/1f"). Then come those that had a
+ * longer start of the address than the file there now, the longest first, and that file after them: "…/plan/notes" is where
+ * notes was, before it is a page of the file that took the name of its folder. Only for a person who opens it, in Alto or
+ * with its command line: an agent's token and git name an address for the file that is there now.
  */
 export async function filesToOpenAt(exports: CloudExports, address: string, under: boolean): Promise<{ app: string; id: string; ref: LiveWorkerRef; page?: string }[]> {
   const at = partsOf(address);
