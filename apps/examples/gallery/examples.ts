@@ -90,8 +90,6 @@ const sources = import.meta.glob<string>(
   ],
   { query: "?raw", import: "default" },
 );
-// Until a package ships, the Code tab and download can use the same small adapter for npm.
-const released = import.meta.glob<string>("../examples/*/*/published/{app,host}/**/*.{ts,tsx}", { query: "?raw", import: "default" });
 const images = import.meta.glob<string>(
   [
     "../examples/*/*/{app,host}/**/*.{png,jpg,webp}",
@@ -150,7 +148,7 @@ function build(): Example[] {
           const path = k.slice(`${PREFIX}${folder}/`.length);
           return {
             path,
-            load: path.endsWith("package.json") ? () => load().then(published) : (released[`${PREFIX}${folder}/published/${path}`] ?? load),
+            load: path.endsWith("package.json") ? () => load().then(published) : load,
             image: k in images,
             highlight: k in images ? undefined : highlight(path),
           };

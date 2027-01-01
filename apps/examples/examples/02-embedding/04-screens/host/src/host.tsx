@@ -28,7 +28,7 @@ function ReplyEditor({ threadId, reply }: { threadId: string; reply: Reply }) {
 
   if (!task) return null;
   const { to, page, readOnly } = task;
-  const current = !allowSave && readOnly ? readOnly : page;
+  const current = allowSave ? page : readOnly;
   return (
     <section style={{ minWidth: 0 }}>
       {result ? (
@@ -43,7 +43,7 @@ function ReplyEditor({ threadId, reply }: { threadId: string; reply: Reply }) {
       )}
       <details style={{ paddingInline: 16 }}>
         <summary style={{ cursor: "pointer", lineHeight: "44px" }}>View reply {result ? "result" : "request"}</summary>
-        {!result && readOnly && (
+        {!result && (
           <label style={{ display: "flex", alignItems: "center", gap: 6, minHeight: 44 }}>
             <input type="checkbox" checked={allowSave} onChange={(event) => setAllowSave(event.target.checked)} />
             Allow saving {to}’s draft

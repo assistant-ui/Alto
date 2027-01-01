@@ -60,9 +60,9 @@ To hear which week the person picks, pass `onAnswer` to the embed (experimental)
 
 [Try Mail](#/screens). Inbox requests a reply with a thread ID. Mail’s adapter chooses its editor page, binds a save to the draft and returns a promise for the outcome. Save one draft and cancel the other.
 
-In the workspace, [the shell](#/shell-api/choose-a-screen) opens `/reply.html` with the message and `canSave` in `data`. Mail [checks the input](#/app-sdk/receive-data) and shows Save when `canSave` is true. For read-only access, Inbox also removes the `writeBody` tool and keeps `finishReply` for cancellation. Open **View reply request** and turn off saving for one editor. Its unsaved text stays in place and the other editor can still save. The saved list is a separate page that takes only summaries.
+Inbox [sets `path`](#/shell-api/choose-a-screen) to `/reply.html` and passes the message and `canSave` in `data`. Mail [checks each update](#/app-sdk/receive-data) in `alto.onData` and shows **Save draft** when `canSave` is true. The saved list at `/drafts.html` takes only summaries.
 
-The Code tab and download use published packages. They read the page request once through a site tool called `readView`.
+Open **View reply request** and turn off saving for one editor. Its unsaved text stays in place and the other editor can still save. Inbox removes the `writeBody` tool to prevent writes and keeps `finishReply` so you can cancel.
 
 ## Handle permissions
 

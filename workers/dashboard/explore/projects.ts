@@ -33,9 +33,9 @@ export function exampleProject(slug: string, dir: string, read: (path: string) =
   for (const [folder, names] of [["app", APP], ["host", HOST]] as const) {
     for (const name of names) {
       const path = `${folder}/${name}`;
-      if (!existsSync(join(dir, path))) continue;
-      const released = join(dir, "published", path);
-      const text = read(existsSync(released) ? released : join(dir, path));
+      const file = join(dir, path);
+      if (!existsSync(file)) continue;
+      const text = read(file);
       files[path] = name === "package.json" ? published(text) : text;
       if (name === "package.json" && files[path].includes("workspace:")) throw new Error(`docs: unpublished dependency in ${slug}/${path}`);
     }
