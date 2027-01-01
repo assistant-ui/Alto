@@ -29,7 +29,7 @@ import { ReviewScreen } from "./review-detail";
 import { ReviewRow, ReviewsScreen } from "./review-list";
 import type { Listed, Shown, Summary } from "./routes";
 import { currentShown, initKept, onShown, openRoutes, refresh, show } from "./state";
-import { openById, type Opened } from "../../shared/open-file";
+import { openById, openFound, type Opened } from "../../shared/open-file";
 import { showOpened } from "../../shared/show-app";
 
 /** A change's tag in a list: what kind of decision it asks for (an edit, the common case, has none). */
@@ -204,16 +204,10 @@ async function start(): Promise<Opened> {
   } catch {
     setMarkSpace(0);
   }
-  let id: string | undefined;
-  try {
-    id = (await alto.liveFile())?.actor;
-    if (!id) id = (await alto.files.open({ kind: "Blueprints" }))?.ids[0];
-  } catch (e) {
-    return { problem: `Open Blueprints from Alto. (${errorText(e)})` };
-  }
-  if (!id) return { problem: "Open a Blueprints file from Alto's Home." };
-  initKept(id);
-  return openById(id);
+  return openFound("Blueprints", "Open a Blueprints file from Alto's Home.", (e) => `Open Blueprints from Alto. (${errorText(e)})`, (id) => {
+    initKept(id);
+    return openById(id);
+  });
 }
 
 showOpened(

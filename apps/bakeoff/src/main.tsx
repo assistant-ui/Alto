@@ -30,7 +30,7 @@ import { dropDraft, hasDraft, initDrafts, NewRun, useTurn } from "./composer";
 import { usePlace, type Client } from "./place";
 import { Manage, Play, RunPage, Status } from "./run-page";
 import { hostOf, makerOf, plural, titleOf } from "./words";
-import { openById, type Opened } from "../../shared/open-file";
+import { openById, openFound, type Opened } from "../../shared/open-file";
 import { showOpened } from "../../shared/show-app";
 
 const NAME = manifest.name;
@@ -151,18 +151,13 @@ function Bar({ children }: { children: ReactNode }) {
 }
 
 /** The file Alto opened the app on, or the person's home file. */
-async function start(): Promise<Opened> {
-  let id: string | undefined;
-  try {
-    id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Bakeoff" }))?.ids[0];
-  } catch (e) {
-    return { problem: `Open ${NAME} from Alto. (${errorText(e)})` };
-  }
-  if (!id) return { problem: `Open a ${NAME} file from Alto's Home.` };
-  initDrafts(id);
-  return openById(id, (e) => {
-    alto.reportError("file-didnt-open", e);
-    return errorText(e);
+function start(): Promise<Opened> {
+  return openFound("Bakeoff", `Open a ${NAME} file from Alto's Home.`, (e) => `Open ${NAME} from Alto. (${errorText(e)})`, (id) => {
+    initDrafts(id);
+    return openById(id, (e) => {
+      alto.reportError("file-didnt-open", e);
+      return errorText(e);
+    });
   });
 }
 

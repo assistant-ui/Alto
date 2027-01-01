@@ -31,7 +31,7 @@ import { fontRules } from "../shared/output";
 import { importPicture } from "./pictures";
 import { Editor } from "./editor";
 import { apply, checkSize, drawing, layers, readDesign, shownText, uid, type Design, type Op } from "../shared/model";
-import { openById, type Opened } from "../../shared/open-file";
+import { openFound, type Opened } from "../../shared/open-file";
 import { showOpened } from "../../shared/show-app";
 
 type Detail = { slot: number; doc: Design };
@@ -267,15 +267,8 @@ function File({ worker }: { worker: LiveWorker }) {
   </>;
 }
 
-async function start(): Promise<Opened> {
-  let id: string | undefined;
-  try {
-    id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Design" }))?.ids[0];
-  } catch (e) {
-    return { problem: errorText(e) };
-  }
-  if (!id) return { problem: "Open a Design file from Alto." };
-  return openById(id);
+function start(): Promise<Opened> {
+  return openFound("Design", "Open a Design file from Alto.", errorText);
 }
 
 showOpened(

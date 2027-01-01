@@ -3,7 +3,7 @@
 // Becoming the person's AI gateway is Alto's choice, in its Settings under Roles: the page only says so. Drawn with
 // alto-ui: quiet, no spinners, nothing moves.
 import "./styles.css";
-import { alto, type LiveWorker } from "@alto-os/sdk";
+import type { LiveWorker } from "@alto-os/sdk";
 import { AppName } from "alto-ui/app-name";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
@@ -11,7 +11,7 @@ import { Button, confirm, Input } from "alto-ui";
 import { Notice } from "alto-ui/kit/notice";
 import { useSentWords } from "alto-ui/sent-words";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { openById, type Opened } from "../../shared/open-file";
+import { openFound, type Opened } from "../../shared/open-file";
 import { showOpened } from "../../shared/show-app";
 import type { SavedKey, Usage } from "../backend/src/index";
 import { PROVIDERS, standIn, type Provider } from "../shared/providers";
@@ -190,15 +190,8 @@ function Page({ children }: { children: ReactNode }) {
 }
 
 /** The person's home file. */
-async function start(): Promise<Opened> {
-  let id: string | undefined;
-  try {
-    id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Gateway" }))?.ids[0];
-  } catch (e) {
-    return { problem: `Open AI Gateway from Alto, signed in. (${errorText(e)})` };
-  }
-  if (!id) return { problem: "Open AI Gateway from Alto's Home." };
-  return openById(id);
+function start(): Promise<Opened> {
+  return openFound("Gateway", "Open AI Gateway from Alto's Home.", (e) => `Open AI Gateway from Alto, signed in. (${errorText(e)})`);
 }
 
 showOpened(
