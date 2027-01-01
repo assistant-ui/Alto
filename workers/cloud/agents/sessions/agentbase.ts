@@ -611,10 +611,13 @@ export class AgentbaseHost extends DurableObject<Env> {
   #noteEnded(s: HostSession | undefined) {
     if (!isConversation(s?.conversation)) return;
     if (this.#isApart(s!)) this.#kv.put(`private:${s!.conversation!}`, true);
-    // The newest last, also one that had ended before.
-    const { [s!.id]: _, ...ended } = this.#kv.get<Record<string, { conversation: string; at: number }>>("ended") ?? {};
-    const kept = Object.entries({ ...ended, [s!.id]: { conversation: s!.conversation!, at: Date.now() } }).filter(([, e]) => e.at > Date.now() - ENDED_KEPT_MS);
-    this.#kv.put("ended", Object.fromEntries(kept.slice(-ENDED_KEPT)));
+    // One that didn't go on hasn't ended anew: its conversation may have gone on in another session since.
+    if (!s!.failed) {
+      // The newest last, also one that had ended before.
+      const { [s!.id]: _, ...ended } = this.#kv.get<Record<string, { conversation: string; at: number }>>("ended") ?? {};
+      const kept = Object.entries({ ...ended, [s!.id]: { conversation: s!.conversation!, at: Date.now() } }).filter(([, e]) => e.at > Date.now() - ENDED_KEPT_MS);
+      this.#kv.put("ended", Object.fromEntries(kept.slice(-ENDED_KEPT)));
+    }
     // It was taken out of Chat while its agent ran.
     this.#hideAgain.delete(s!.conversation!);
     this.#hide(s!.conversation!);
