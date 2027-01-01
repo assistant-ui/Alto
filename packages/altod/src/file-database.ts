@@ -187,6 +187,23 @@ export function noteData(db: DatabaseSync, store: Store, build: string): DataNot
 }
 
 /**
+ * Readies a file for an older build than it runs. An update that was begun on it is given up, which would ask for its
+ * build again. With `build`, the data is said to be from that one as it is: the start then runs no onUpgrade, and a later
+ * move up starts from there. Its box is stopped and its row settled.
+ */
+export function goBack(dataDir: string, store: Store, id: string, build: string | undefined) {
+  const db = openHostDb(join(hostDir(dataDir, id), HOST_DATABASE));
+  try {
+    db.exec(NOTE_TABLES);
+    makeUpdateRoom(db);
+    db.exec("DELETE FROM update_room");
+    if (build) store.setRan(id, build, noteData(db, store, build).mark);
+  } finally {
+    db.close();
+  }
+}
+
+/**
  * Settles which build a file's data is from, in both databases, before anything runs on it. The note is written first and
  * then the file's row, with the note's mark. So when the marks differ, the row's write failed or the file's folders are
  * from another time or host, and the note is right. When they are the same but the builds aren't, the row was changed by

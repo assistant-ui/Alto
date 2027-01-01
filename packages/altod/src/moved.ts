@@ -5,8 +5,9 @@
 // own, it would get files here beside the old ones. Where it has files of its own already, the two stay apart.
 import { checkedGet, type Lookup } from "./egress.ts";
 import { readCapped } from "./http.ts";
-import { DeployError, committedMove, fetchDidDocument, keysFromDidDocument, labelForId, parseDid, releaseLess, releaseOf, signedBundleId, updateFeedsFromDidDocument } from "./kit.ts";
-import type { Store } from "./store.ts";
+import { DeployError, buildFloorFromDidDocument, committedMove, fetchDidDocument, keysFromDidDocument, labelForId, parseDid, releaseLess, releaseOf, signedBundleId, updateFeedsFromDidDocument } from "./kit.ts";
+import type { BuildRow, Store } from "./store.ts";
+import { releaseLabel } from "../../app-bundle/src/swbn/release.ts";
 
 /** committedMove's own default. */
 const MOVES_URL = "https://alto-os.com/api/cloud/did-moves";
@@ -49,8 +50,9 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
     return text;
   }
 
+  const askDocument = (did: string) => fetchDidDocument(new URL(`https://did.invalid/__alto/did?id=${encodeURIComponent(did)}`), (href, init) => get(href, init?.signal));
   async function didDocument(did: string): Promise<unknown> {
-    const res = await fetchDidDocument(new URL(`https://did.invalid/__alto/did?id=${encodeURIComponent(did)}`), (href, init) => get(href, init?.signal));
+    const res = await askDocument(did);
     if (!res.ok) throw new Error(`the DID document of ${did} couldn't be read (${res.status}).`);
     return res.json();
   }
@@ -100,6 +102,33 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
   }
 
   return {
+    /**
+     * Whether a build kept here may still be put under a file, as its publisher says now: a key that signed it is listed,
+     * and it isn't below the lowest build allowed, the DID document's or one a kept build states (alto.minimumBuild). Throws
+     * why not. Answers what couldn't be read, when that is so: then it goes by what was last read.
+     */
+    async stillAllowed(build: BuildRow): Promise<string | undefined> {
+      const { id, method, signers } = build.record.identity;
+      const name = `Version ${releaseLabel(releaseOf(build.record))} of the app`;
+      const kept = store.builds(build.did).filter((b) => b.record.identity.id === id);
+      const last = kept.reduce((a, b) => (b.record.identity.verifiedAt > a.record.identity.verifiedAt ? b : a), build).record.identity;
+      let { keys, floor = 0 } = last;
+      let unread: string | undefined;
+      if (method !== "key") {
+        const res = await askDocument(id).catch((e: unknown) => String((e as Error)?.message ?? e));
+        if (typeof res === "string" || res.status >= 500) unread = `Its publisher couldn't be asked now whether that build is withdrawn (${typeof res === "string" ? res : res.status})`;
+        else {
+          // No document is an answer too: nobody stands behind the app.
+          const doc: unknown = res.ok ? await res.json() : undefined;
+          keys = keysFromDidDocument(doc, id);
+          floor = buildFloorFromDidDocument(doc, id) ?? 0;
+        }
+      }
+      if (!signers.some((k) => keys.includes(k))) throw new Error(`${name} is withdrawn: its publisher no longer lists the key it is signed with.`);
+      for (const { record } of kept) if (record.minimumBuild && record.identity.signers.some((k) => keys.includes(k))) floor = Math.max(floor, record.minimumBuild);
+      if ((build.record.build ?? 0) < floor) throw new Error(`${name} is withdrawn: its publisher allows none below build ${floor}.`);
+      return unread;
+    },
     /**
      * The DID an app is kept under here, or undefined when that can't be told now: Alto's list is out of reach, or names a
      * move from an app with files here that doesn't check out. `makes`: the call may keep something new, so the list is read again.

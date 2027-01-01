@@ -13,6 +13,7 @@ import {
   type Deployed,
   type ErrorReport,
 } from "./kit.ts";
+import type { Release } from "../../app-bundle/src/swbn/release.ts";
 import type { FileLog } from "./log.ts";
 import { signInRecords } from "./signin-records.ts";
 import { SQLITE_BUSY, diskFull, openingFailed, transaction } from "./sqlite.ts";
@@ -34,6 +35,8 @@ export interface FileRow {
   instance: string | null;
   /** The build whose own code failed on it when its app's feed moved it there (updates.ts): nothing moves it there again. */
   failed: string | null;
+  /** Set by unstable_runBuild on a build that isn't the newest: what was the newest then, and when. heldBack (updates.ts) reads it. */
+  held: { upTo: Release; at: number } | null;
   home: boolean;
   created: number;
   updated: number;
@@ -143,6 +146,7 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE files ADD COLUMN instance TEXT;
    UPDATE files SET instance = id WHERE (SELECT json_extract(v, '$.password') FROM meta WHERE k = 'owner') <> ''`,
   "ALTER TABLE files ADD COLUMN failed TEXT",
+  "ALTER TABLE files ADD COLUMN held TEXT",
 ];
 
 function migrate(db: DatabaseSync) {
@@ -181,6 +185,7 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
     END;
     CREATE TABLE IF NOT EXISTS moves (to_did TEXT PRIMARY KEY, kept_did TEXT NOT NULL, feed TEXT);
     CREATE TABLE IF NOT EXISTS file_updates (id TEXT PRIMARY KEY, build TEXT NOT NULL, ran TEXT, ran_mark TEXT, at INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS updates_begun (id TEXT PRIMARY KEY, build TEXT NOT NULL, ran TEXT, ran_mark TEXT, ended INTEGER);
     CREATE TABLE IF NOT EXISTS reports (n INTEGER PRIMARY KEY, did TEXT NOT NULL, at INTEGER NOT NULL, code TEXT NOT NULL, message TEXT NOT NULL, route TEXT, count INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, secret TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL);
   `);
@@ -198,6 +203,7 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
     ranMark: (r.ran_mark as string | null) ?? null,
     instance: (r.instance as string | null) ?? null,
     failed: (r.failed as string | null) ?? null,
+    held: r.held ? (JSON.parse(r.held as string) as NonNullable<FileRow["held"]>) : null,
     home: r.home === 1,
     created: r.created as number,
     updated: r.updated as number,
@@ -317,7 +323,7 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
       db
         .prepare(
           `DELETE FROM builds WHERE hash = ?1 AND NOT EXISTS (SELECT 1 FROM files WHERE ?1 IN (build, ran, failed))
-           AND NOT EXISTS (SELECT 1 FROM file_updates WHERE ?1 IN (build, ran))`,
+           AND NOT EXISTS (SELECT 1 FROM file_updates WHERE ?1 IN (build, ran)) AND NOT EXISTS (SELECT 1 FROM updates_begun WHERE ?1 IN (build, ran))`,
         )
         .run(hash).changes === 1,
     build(hash: string): BuildRow | undefined {
@@ -385,40 +391,68 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
     },
     /**
      * Moves a file to `build`, noting what it ran: until endUpdate or undoUpdate, only the update's own start reaches it.
-     * The note then stays beside the copy of its folders (updates.ts), which is of that build, until dropUpdate.
+     * The note is of the copy of its folders made for this update (updates.ts undoDir). file_updates has one of the copy
+     * from before its last update that went well (copyDir), until dropCopyNote.
      */
-    beginUpdate({ id, build: from, ran, ranMark }: FileRow, build: string, at: number) {
+    beginUpdate({ id, build: from, ran, ranMark }: FileRow, build: string) {
       transaction(db, () => {
-        db.prepare("INSERT OR REPLACE INTO file_updates (id, build, ran, ran_mark, at) VALUES (?, ?, ?, ?, ?)").run(id, from, ran, ranMark, at);
+        db.prepare("INSERT INTO updates_begun (id, build, ran, ran_mark) VALUES (?, ?, ?, ?)").run(id, from, ran, ranMark);
         this.setBuild(id, build);
       });
     },
-    endUpdate(id: string) {
-      db.prepare("UPDATE file_updates SET done = 1 WHERE id = ?").run(id);
+    /** The update went well. `at`: its copy is to take the place of the one before (copyMoved); without, it is of no more use. */
+    endUpdate(id: string, at?: number) {
+      if (at === undefined) db.prepare("DELETE FROM updates_begun WHERE id = ?").run(id);
+      else db.prepare("UPDATE updates_begun SET ended = ? WHERE id = ?").run(at, id);
     },
-    dropUpdate(id: string) {
+    /** The updates that went well and whose copy isn't in its place yet. */
+    updatesEnded: (): string[] => db.prepare("SELECT id FROM updates_begun WHERE ended IS NOT NULL").all().map((r) => r.id as string),
+    copyMoved(id: string) {
+      transaction(db, () => {
+        db.prepare("INSERT OR REPLACE INTO file_updates (id, build, ran, ran_mark, at, done) SELECT id, build, ran, ran_mark, ended, 1 FROM updates_begun WHERE id = ?").run(id);
+        this.endUpdate(id);
+      });
+    },
+    dropCopyNote(id: string) {
       db.prepare("DELETE FROM file_updates WHERE id = ?").run(id);
     },
-    /** The files whose last update went well before `at`, or any. */
+    /** All that is noted of a file's updates: it is going. */
+    dropUpdates(id: string) {
+      this.dropCopyNote(id);
+      this.endUpdate(id);
+    },
+    setHeld(id: string, held: FileRow["held"]) {
+      db.prepare("UPDATE files SET held = ? WHERE id = ?").run(held && JSON.stringify(held), id);
+    },
+    atomic: (fn: () => void) => transaction(db, fn),
+    /** The files with a copy from before an update that went well before `at`, or ever. */
     updatesDone: (at = Number.MAX_SAFE_INTEGER): string[] => db.prepare("SELECT id FROM file_updates WHERE done = 1 AND at < ?").all(at).map((r) => r.id as string),
     /** The file's row as it was before the update. `failed`: the build, if its own code failed. */
     undoUpdate(id: string, failed?: string) {
       transaction(db, () => {
-        db.prepare("UPDATE files SET (build, ran, ran_mark) = (SELECT build, ran, ran_mark FROM file_updates WHERE id = files.id), failed = coalesce(?, failed) WHERE id = ? AND id IN (SELECT id FROM file_updates WHERE done = 0)").run(failed ?? null, id);
-        this.dropUpdate(id);
+        db.prepare("UPDATE files SET (build, ran, ran_mark) = (SELECT build, ran, ran_mark FROM updates_begun WHERE id = files.id), failed = coalesce(?, failed) WHERE id = ? AND id IN (SELECT id FROM updates_begun WHERE ended IS NULL)").run(failed ?? null, id);
+        this.endUpdate(id);
       });
     },
     updatesUnderWay(): string[] {
-      return db.prepare("SELECT id FROM file_updates WHERE done = 0").all().map((r) => r.id as string);
+      return db.prepare("SELECT id FROM updates_begun WHERE ended IS NULL").all().map((r) => r.id as string);
     },
-    updateUnderWay: (id: string): boolean => db.prepare("SELECT 1 FROM file_updates WHERE id = ? AND done = 0").get(id) !== undefined,
+    updateUnderWay: (id: string): boolean => db.prepare("SELECT 1 FROM updates_begun WHERE id = ? AND ended IS NULL").get(id) !== undefined,
+    /** An altod before 0.0.3 noted an update under way in file_updates, and had its copy where the last one's is: those, for settle. */
+    oldUnderWay: (): string[] => db.prepare("SELECT id FROM file_updates WHERE done = 0").all().map((r) => r.id as string),
+    takeOldUnderWay(id: string) {
+      transaction(db, () => {
+        db.prepare("INSERT OR REPLACE INTO updates_begun (id, build, ran, ran_mark) SELECT id, build, ran, ran_mark FROM file_updates WHERE id = ?").run(id);
+        this.dropCopyNote(id);
+      });
+    },
     touch,
     /** Takes a file's row away and leaves its folders: past the trigger, which would have them removed. */
     dropFile(id: string) {
       transaction(db, () => {
         db.prepare("DELETE FROM files WHERE id = ?").run(id);
         db.prepare("DELETE FROM file_deletions WHERE id = ?").run(id);
-        this.dropUpdate(id);
+        this.dropUpdates(id);
       });
       pendingEdits.delete(id);
     },
@@ -447,7 +481,7 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
       // The box may have reported a last edit as it stopped, after the row went away.
       pendingEdits.delete(id);
       db.prepare("DELETE FROM file_deletions WHERE id = ?").run(id);
-      this.dropUpdate(id);
+      this.dropUpdates(id);
     },
 
     addReports(did: string, at: number, reports: ErrorReport[]) {

@@ -441,6 +441,25 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
   If it throws, the file isn't here and the folders are as you put them.
   **`altod.unstable_leaveFile({ app, id })`** gives a file up and leaves both folders, for you to move away. altod runs on
   for its other files in both.
+- **`altod.unstable_runBuild({ app, id, build })`** puts a file on a build that is kept here, an older one too, and answers
+  `{ build }`. It is the way back from a bad build, for your program alone: no page, app or agent can ask for it.
+  - The data stays as it is, also what the newer build changed in it. An older build gets no `onUpgrade`. When the file moves up
+    again, `onUpgrade` runs again, from that older build.
+  - The data from before the bad build is still in `updates/<id>/`, for what is left of its 14 days: going back leaves that copy
+    alone (where `keepsUpdateCopy` is `false` there is none). The file's next update replaces it, so take it out before a repaired build
+    arrives if you need it.
+  - Each newer build altod has at that moment is held back: a page on one is served by the build the file runs, and the feed doesn't
+    bring it, until you name one. One that is sent later is held too when it isn't newer than all of those. A build newer than
+    all of them isn't held, so a repaired one reaches the file by itself.
+  - While a file is held, its `_info` says so beside `running`: `held: { upTo, since }`, the newest build held back and since when. The
+    log and `onUpdateProblem` say it each time the feed's newest build is one of them, once per start of altod.
+  - A build its publisher withdrew is refused: one below the lowest build its DID document or a build kept here allows
+    (`minimumBuild`), or signed with a key the document no longer lists. If the document can't be read, altod goes by what it read
+    last, and says so in the log and in the answer (`unchecked`).
+  - A build that reaches hosts the file's own build doesn't is run all the same, as you named it. The log names those hosts.
+  - The folders are copied first. If the build doesn't start on the file, they are put back and the call throws.
+  - It throws for a build signed as a DID the app moved from.
+  - An altod before 0.0.3 on the same data folder knows no holds: a page or the feed moves the file up there.
 - `storageBytes` sets each file's SQLite limit (256 MB by default). The attachment limits are fixed at 10,000 blobs
   and 1 GB in total per file. Existing attachments stay readable even if a file exceeds either limit.
 - The data folder is made at the first start. A folder that belongs to another user id, or that has files and no

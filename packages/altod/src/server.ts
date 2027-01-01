@@ -64,7 +64,7 @@ import { fileMinute, holdFolder, openStore, type FileRow } from "./store.ts";
 import { checkPlace, storePath } from "./data-folder.ts";
 import { LinkedBoxDatabase } from "./sqlite-pages.ts";
 import { createMoves } from "./moved.ts";
-import { createUpdates, type NotStarted } from "./updates.ts";
+import { createUpdates, holdOf, type NotStarted } from "./updates.ts";
 import { createWakes, type NotWoken, type WakeDetail } from "./wakes.ts";
 
 /** What the published options leave out (index.ts): for `altod start`, and for trying altod. */
@@ -459,6 +459,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
           const file = await settle(id);
           if (!file) return fail(404, "no-actor", "There's no such live file here.");
           const running = store.build(file.build)?.record;
+          const hold = holdOf(store, file);
           return json({
             id: file.id,
             className: file.className,
@@ -473,6 +474,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
               most: BLOB_LIMITS.totalBytes,
             },
             ...(running ? { running: { version: running.version, ...(running.build !== undefined ? { build: running.build } : {}), hash: file.build } } : {}),
+            ...(hold ? { held: { upTo: hold.upTo, since: hold.at } } : {}),
           });
         }
         case "_profiles":
@@ -691,6 +693,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
         ranMark: null,
         instance: null,
         failed: null,
+        held: null,
         home: url.searchParams.has("home"),
         created: at,
         updated: at,
@@ -778,7 +781,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
       if (!build.record.backend?.classes.includes(className)) throw new Error(`That build has no class ${className}.`);
       if (store.file(id) || store.pendingFileDeletions().includes(id)) throw new Error(`${id} is here already, or is being deleted.`);
       if (home && store.homeFile(app)) throw new Error("The app has a home file here already.");
-      const file: FileRow = { id, did: app, className, build: hash, ran: hash, ranMark: null, instance: null, failed: null, home, created, updated };
+      const file: FileRow = { id, did: app, className, build: hash, ran: hash, ranMark: null, instance: null, failed: null, held: null, home, created, updated };
       checkColdData(openOptions, file);
       store.addFile(file);
       const failed = await reread(id);
@@ -790,6 +793,38 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
       log(`took over ${id} (${app})`);
     });
   };
+
+  /** The program's calls to unstable_runBuild that haven't ended: altod's end waits for them. */
+  const puttingBack = new Set<Promise<unknown>>();
+  const runBuild = (file: HostedFile & { build: string }): Promise<{ build: string; unchecked?: string }> => {
+    const work = putOnBuild(file).finally(() => puttingBack.delete(work));
+    puttingBack.add(work);
+    return work;
+  };
+  async function putOnBuild({ app: did, id, build: hash }: HostedFile & { build: string }): Promise<{ build: string; unchecked?: string }> {
+    if (!program) throw new Error("unstable_runBuild needs unstable_owner.");
+    const app = store.keptDid(did);
+    const noFile = () => new Error("There's no such file of the app here.");
+    if (!parseHostLiveWorkerId(id) || store.file(id)?.did !== app) throw noFile();
+    const build = BUNDLE_HASH.test(hash) ? await keptBuild({ store, dataDir }, hash) : undefined;
+    if (build?.did !== app) throw new Error("That build of the app isn't kept here: send it first (PUT /bundles/<hash>).");
+    // Before the file is taken for it, as calls to it wait then.
+    const unread = await moves.stillAllowed(build);
+    await alone.run(id, async () => {
+      // Looked at here, as a move may have been taken meanwhile.
+      const moved = movedSince(build.record, store.didsOf(app));
+      if (moved) throw new Error(`That build is signed as a DID the app moved from, and ${moved} is its own now.`);
+      await updates.finish(id);
+      if (store.file(id)?.did !== app) throw noFile();
+      const failed = await reread(id);
+      if (failed) throw new Error(failed.why);
+      const file = store.file(id);
+      if (!file) throw noFile();
+      if (!build.record.backend?.classes.includes(file.className)) throw new Error(`That build has no class ${file.className}.`);
+      await updates.runBuild(id, build, unread);
+    });
+    return { build: hash, ...(unread ? { unchecked: unread } : {}) };
+  }
 
   const leaveFile = async ({ app, id }: HostedFile): Promise<void> => {
     if (!program) throw new Error("unstable_leaveFile needs unstable_owner.");
@@ -846,6 +881,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     unstable_asOwner: asOwner,
     unstable_takeFile: takeFile,
     unstable_leaveFile: leaveFile,
+    unstable_runBuild: runBuild,
     /** Wakes files for their schedules and follows their apps' feeds from now on: call it once the host is serving. */
     start() {
       wakes.start();
@@ -861,7 +897,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
       const remaining = [appLog, store, hold];
       try {
         // Its boxes stop under the handlers that run now; those schedules are tried again at the next start.
-        const ending = [updates.stop(), wakes.stop()];
+        const ending = [updates.stop(), wakes.stop(), Promise.allSettled([...puttingBack])];
         const stopped = await Promise.allSettled([worker.close(), ...ending]);
         // A deletion still needs the store after removing both folders. Its callers get any error.
         while (deletions.size) await Promise.allSettled(deletions.values());

@@ -51,6 +51,14 @@ export interface Altod {
   /** Gives a file up: its box stops and altod knows it no more, but both its folders stay. Nothing happens for one that isn't here. Throws
    * when an update of it failed and couldn't be undone yet. Needs unstable_owner. */
   unstable_leaveFile(file: HostedFile): Promise<void>;
+  /**
+   * Puts a file on a build of its app that is kept here, an older one too, with its data as it is: the way back from a bad
+   * build. An older build gets no onUpgrade. The next move up runs it again, from that build. Every build that is newer and here
+   * now is held back: no page and no feed moves the file to it, until the program names it. One newer than all of those isn't.
+   * Answers the build the file runs; throws why not, as for a build its publisher withdrew, and then the file is as it was.
+   * `unchecked`: the publisher couldn't be asked about that, and why. Needs unstable_owner.
+   */
+  unstable_runBuild(file: HostedFile & { build: string }): Promise<{ build: string; unchecked?: string }>;
 }
 
 /** A file here, and the app it is a file of, by the DID the app's files are kept under: for one that moved to another DID, its first here. */

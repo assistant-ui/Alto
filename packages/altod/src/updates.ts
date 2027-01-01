@@ -7,13 +7,13 @@
 // opening the file in Alto (file-builds.ts gate).
 import { constants, existsSync } from "node:fs";
 import { cp, mkdir, readdir, rename } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Alone } from "./alone.ts";
 import { keepBundle, pruneBuilds, runnableBuild } from "./bundles.ts";
 import { checkedGet, type Lookup } from "./egress.ts";
-import { boxDir, hostDir, removeFolder } from "./file-database.ts";
+import { boxDir, goBack, hostDir, removeFolder } from "./file-database.ts";
 import { readBytes } from "./http.ts";
-import { DeployError, MAX_BUNDLE_BYTES, MAX_FEED_BYTES, addedHosts, bytesHash, followedFeed, hostsText, movedSince, parseUpdateManifest, pickUpdate, releaseLess, releaseOf, type UpdateEntry } from "./kit.ts";
+import { DeployError, MAX_BUNDLE_BYTES, MAX_FEED_BYTES, addedHosts, bytesHash, followedFeed, hostsText, movedSince, parseUpdateManifest, pickUpdate, releaseLess, releaseOf, type Deployed, type UpdateEntry } from "./kit.ts";
 import type { Moves } from "./moved.ts";
 import type { UnstableOwner } from "./public.ts";
 import type { BuildRow, FileRow, Store } from "./store.ts";
@@ -32,8 +32,10 @@ const BUILD_IDLE_MS = 60 * 60_000;
 /** The longest until what failed for no fault of the build's is tried again: each try copies the file, or fetches the build. */
 const AGAIN_MS = 6 * 60 * 60_000;
 
-/** A file's folders as they were before its last update. */
+/** A file's folders as they were before its last update that went well. */
 const copyDir = (dataDir: string, id: string) => join(dataDir, "updates", id);
+/** As they were before the one under way, to undo it with: apart, so that one that fails, or a way back, leaves the copy from before. */
+const undoDir = (dataDir: string, id: string) => `${copyDir(dataDir, id)}.undo`;
 /** The same while it is being made: of no use when that is cut off. */
 const MAKING = ".making";
 
@@ -42,6 +44,19 @@ const copy = (from: string, to: string) => cp(from, to, { recursive: true, verba
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const labelOf = (build: BuildRow) => releaseLabel(releaseOf(build.record));
+
+/**
+ * Whether the program holds `record`'s build back from the file (unstable_runBuild): one no newer than
+ * the newest that was there when the file was put on an older one. A build newer than that isn't, so a repaired one arrives by itself, and with it the hold is over.
+ */
+export function heldBack(store: Store, file: FileRow, record: Deployed): boolean {
+  return holdOf(store, file) !== undefined && !releaseLess(file.held!.upTo, releaseOf(record));
+}
+/** The hold on a file, while it runs an older build than it is held back from. */
+export function holdOf(store: Store, file: FileRow): FileRow["held"] | undefined {
+  const running = store.build(file.build);
+  return file.held && running && releaseLess(releaseOf(running.record), file.held.upTo) ? file.held : undefined;
+}
 
 /**
  * Why a file didn't start on a build. `bad`: the build's own code failed, so it would again, and it isn't tried on that
@@ -81,17 +96,17 @@ export function createUpdates(o: {
   /** What was last said of an app or a file, until it is over: each is said once. */
   const said = new Map<string, string>();
   /** The build that failed last, by file (its start) or by app (its bundle), and when it is tried again. altod's end forgets them. */
-  const held = new Map<string, { build: string; why: unknown; tries: number; until: number }>();
+  const waitsFor = new Map<string, { build: string; why: unknown; tries: number; until: number }>();
   const everyMs = o.everyMs ?? FOLLOW_MS;
-  const heldBack = (about: string, build: string) => {
-    const last = held.get(about);
+  const waiting = (about: string, build: string) => {
+    const last = waitsFor.get(about);
     return last?.build === build && o.now() < last.until ? last : undefined;
   };
   /** Holds a build back: for good when it is `bad`, else twice as long each time. Whether it failed here before. */
   function holdBack(about: string, build: string, why: unknown, bad: boolean): boolean {
-    const last = held.get(about);
+    const last = waitsFor.get(about);
     const tries = last?.build === build ? last.tries + 1 : 0;
-    held.set(about, { build, why, tries, until: bad ? Infinity : o.now() + Math.min(everyMs * 2 ** tries, AGAIN_MS) });
+    waitsFor.set(about, { build, why, tries, until: bad ? Infinity : o.now() + Math.min(everyMs * 2 ** tries, AGAIN_MS) });
     return tries > 0;
   }
 
@@ -141,7 +156,7 @@ export function createUpdates(o: {
 
   async function keep(app: string, entry: UpdateEntry): Promise<BuildRow> {
     const key = `${entry.build ?? ""}:${entry.hash ?? entry.src}`;
-    const before = heldBack(app, key);
+    const before = waiting(app, key);
     if (before) throw before.why;
     const bytes = await get(entry.src, MAX_BUNDLE_BYTES, BUNDLE_MS);
     try {
@@ -151,7 +166,7 @@ export function createUpdates(o: {
       const moved = movedSince(build.record, store.didsOf(app));
       if (moved) throw new DeployError(`its feed lists version ${labelOf(build)}, which is signed as a DID the app moved from, and ${moved} is its own now.`, "moved", 422);
       o.log(`kept ${app} ${labelOf(build)}, from its feed`);
-      held.delete(app);
+      waitsFor.delete(app);
       return build;
     } catch (e) {
       // A check that couldn't be made (503) is no refusal. The keys a DID lists may change, and an app may move to the DID that signed it; the bundle's bytes never do.
@@ -165,8 +180,9 @@ export function createUpdates(o: {
     const running = store.build(file.build);
     // One that never ran starts on the build of the shell that made it.
     if (!running || !file.ran || !releaseLess(releaseOf(running.record), releaseOf(to.record))) return "";
+    if (heldBack(store, file, to.record)) return `it is held on version ${labelOf(running)} of its app by the program altod runs in, so version ${labelOf(to)} doesn't reach it. A newer one will.`;
     // Said when it failed.
-    if (file.failed === to.hash || heldBack(file.id, to.hash)) return said.get(file.id) ?? "";
+    if (file.failed === to.hash || waiting(file.id, to.hash)) return said.get(file.id) ?? "";
     if (!to.record.backend?.classes.includes(file.className)) return `version ${labelOf(to)} of its app has no class ${file.className}, so it stays on ${labelOf(running)}.`;
     const hosts = all ? [] : addedHosts(running.record.network, to.record.network);
     if (hosts.length) return `version ${labelOf(to)} of its app also reaches ${hostsText(hosts)}. Open the file in Alto to take it.`;
@@ -186,6 +202,62 @@ export function createUpdates(o: {
       // Its own trouble, which a call to it hears too: no build is to blame.
       return problem(file.did, id, `it can't be updated, as it can't open: ${messageOf(e)}`);
     }
+    try {
+      await copyFirst(id);
+    } catch (e) {
+      return later(file, to, messageOf(e));
+    }
+    if (!on || !store.file(id)) return;
+    // Its move may have been taken while the folders were copied.
+    if (movedSince(to.record, store.didsOf(file.did))) return removeFolder(undoDir(dataDir, id));
+    await begin(file, to);
+    let failed = await o.start(id);
+    // Deleted meanwhile: its deletion waits for this to end.
+    if (!store.file(id)) return;
+    if (failed?.bad && on) failed = await o.start(id);
+    if (!failed) {
+      store.endUpdate(id, o.now());
+      waitsFor.delete(id);
+      problem(file.did, id, undefined);
+      o.log(`${id}: updated to ${labelOf(to)}`);
+      return moveCopy(id);
+    }
+    // altod is stopping, which ends a box too: the copy is put back at the next start.
+    if (!on) return;
+    await putBack(id, failed.bad ? to.hash : undefined);
+    if (failed.bad) problem(file.did, id, `version ${labelOf(to)} of its app didn't start on it, so it is back as it was before: ${failed.why}`);
+    else later(file, to, failed.why);
+  }
+
+  async function begin(file: FileRow, to: BuildRow) {
+    try {
+      store.beginUpdate(file, to.hash);
+    } catch (e) {
+      // No update names the copy, so nothing else would remove it.
+      await removeFolder(undoDir(dataDir, file.id));
+      throw e;
+    }
+  }
+
+  /** Puts the copy from before an update that went well in the place of the one before, or removes both where the app keeps none. What fails is tried again in the next round. */
+  async function moveCopy(id: string) {
+    const [from, to] = [undoDir(dataDir, id), copyDir(dataDir, id)];
+    try {
+      const keeps = keepsCopy(id);
+      if (!keeps) await removeFolder(from);
+      if (!keeps || existsSync(from)) await removeFolder(to);
+      if (existsSync(from)) await rename(from, to);
+      if (keeps) store.copyMoved(id);
+      else store.dropUpdates(id);
+    } catch (e) {
+      o.log(`${id}: could not put the copy from before its last update in its place: ${messageOf(e)}`);
+    }
+  }
+
+  /** Copies the file's folders as they are, its box stopped. */
+  async function copyFirst(id: string) {
+    if (store.updatesEnded().includes(id)) await moveCopy(id);
+    if (store.updatesEnded().includes(id)) throw new Error("the copy from before its last update isn't in its place yet; the log says why.");
     // Another altod's round can't be here: one holds the folder.
     const making = copyDir(dataDir, id) + MAKING;
     try {
@@ -193,39 +265,70 @@ export function createUpdates(o: {
       await mkdir(making, { recursive: true, mode: 0o700 });
       await copy(boxDir(dataDir, id), join(making, "box"));
       await copy(hostDir(dataDir, id), join(making, "host"));
-      await removeFolder(copyDir(dataDir, id));
-      await rename(making, copyDir(dataDir, id));
+      await removeFolder(undoDir(dataDir, id));
+      await rename(making, undoDir(dataDir, id));
     } catch (e) {
       await removeFolder(making);
-      return later(file, to, `it couldn't be copied first: ${messageOf(e)}`);
+      throw new Error(`it couldn't be copied first: ${messageOf(e)}`);
     }
-    if (!on || !store.file(id)) return;
-    // Its move may have been taken while the folders were copied.
-    if (movedSince(to.record, store.didsOf(file.did))) return removeFolder(copyDir(dataDir, id));
+  }
+
+  /**
+   * Puts the file on a build its program names, with its data as it is, and holds back what is newer here. An older build
+   * gets no onUpgrade, as there is none for the way back. `unread`: what couldn't be checked, for the log. Throws why not, and then the file is as it was. Alone with the file, which is settled.
+   */
+  async function runBuild(id: string, to: BuildRow, unread: string | undefined): Promise<void> {
+    const file = store.file(id)!;
+    const running = store.build(file.build);
+    const back = !running || releaseLess(releaseOf(to.record), releaseOf(running.record));
+    const newest = [to, ...store.builds(file.did)].map((b) => releaseOf(b.record)).reduce((a, b) => (releaseLess(a, b) ? b : a));
+    const held = releaseLess(releaseOf(to.record), newest) ? { upTo: newest, at: o.now() } : null;
+    const say = () => {
+      said.delete(id);
+      waitsFor.delete(id);
+      const hosts = running ? addedHosts(running.record.network, to.record.network) : [];
+      o.log(`${id}: the program put it on ${labelOf(to)}${hosts.length ? `, which also reaches ${hostsText(hosts)}` : ""}${held ? `, and holds back what is newer here, up to ${releaseLabel(newest)}` : ""}${unread ? `. ${unread}.` : ""}`);
+    };
+    if (file.build === to.hash || !file.ran) {
+      store.atomic(() => {
+        store.setBuild(id, to.hash);
+        store.setHeld(id, held);
+      });
+      return say();
+    }
+    if (!on) throw new Error("altod isn't started, or is stopping.");
+    await o.close(id);
+    o.check(file);
+    await copyFirst(id);
+    if (!on || !store.file(id)) throw new Error("altod is stopping, or the file was deleted.");
+    await begin(file, to);
+    let why: string | undefined;
     try {
-      store.beginUpdate(file, to.hash, o.now());
+      if (back) {
+        // Data from before an update that never ended is older than the build the row names, and may be older than this one.
+        const data = store.build(file.ran);
+        goBack(dataDir, store, id, data && releaseLess(releaseOf(data.record), releaseOf(to.record)) ? undefined : to.hash);
+      }
+      why = (await o.start(id))?.why;
     } catch (e) {
-      // No update names the copy, so nothing else would remove it.
-      await removeFolder(copyDir(dataDir, id));
-      throw e;
+      why = messageOf(e);
     }
-    let failed = await o.start(id);
-    // Deleted meanwhile: its deletion waits for this to end.
-    if (!store.file(id)) return;
-    if (failed?.bad && on) failed = await o.start(id);
-    if (!failed) {
-      store.endUpdate(id);
-      held.delete(id);
-      problem(file.did, id, undefined);
-      o.log(`${id}: updated to ${labelOf(to)}`);
+    if (!store.file(id)) throw new Error("The file was deleted.");
+    if (why === undefined) {
+      // A way back is no update: the copy worth having is the one from before the build it goes back from.
+      store.atomic(() => {
+        store.endUpdate(id, back ? undefined : o.now());
+        store.setHeld(id, held);
+      });
+      say();
+      if (!back) return moveCopy(id);
+      await removeFolder(undoDir(dataDir, id)).catch((e: unknown) => o.log(`${id}: could not remove the copy made for its way back; altod's next start does: ${messageOf(e)}`));
       if (!keepsCopy(id)) await dropCopy(id);
       return;
     }
     // altod is stopping, which ends a box too: the copy is put back at the next start.
-    if (!on) return;
-    await putBack(id, failed.bad ? to.hash : undefined);
-    if (failed.bad) problem(file.did, id, `version ${labelOf(to)} of its app didn't start on it, so it is back as it was before: ${failed.why}`);
-    else later(file, to, failed.why);
+    if (on) await putBack(id);
+    throw new Error(`Version ${labelOf(to)} of its app didn't start on it, so it ${on ? "is" : "will be, at altod's next start,"} as it was before: ${why}`);
   }
 
   /** Said once for each build: what differs from try to try, such as the memory it took, is no news. */
@@ -239,25 +342,35 @@ export function createUpdates(o: {
    */
   async function putBack(id: string, failed?: string): Promise<void> {
     await o.close(id);
-    if (!["box", "host"].every((part) => existsSync(join(copyDir(dataDir, id), part)))) {
+    const undo = undoDir(dataDir, id);
+    if (!["box", "host"].every((part) => existsSync(join(undo, part)))) {
       // What is there is all there is.
-      store.dropUpdate(id);
-      throw new Error(`its copy from before the update is gone from ${copyDir(dataDir, id)}, so it stays as the update left it.`);
+      store.endUpdate(id);
+      throw new Error(`its copy from before the update is gone from ${undo}, so it stays as the update left it.`);
     }
     for (const [part, to] of [["box", boxDir(dataDir, id)], ["host", hostDir(dataDir, id)]] as const) {
-      const from = join(copyDir(dataDir, id), part);
+      const from = join(undo, part);
       await removeFolder(to);
       await copy(from, to);
     }
     store.undoUpdate(id, failed);
     await o.changed(id);
-    await removeFolder(copyDir(dataDir, id));
+    await removeFolder(undo);
+  }
+
+  /**
+   * Undoes an update of the file that didn't end, if there is one. Alone with the file, and asked only then: one that runs
+   * (runBuild) looks the same until its end, and would be undone after it.
+   */
+  async function finish(id: string) {
+    if (store.updateUnderWay(id)) await putBack(id);
   }
 
   async function follow(): Promise<void> {
-    for (const id of store.updatesUnderWay()) if (on) await alone.run(id, () => putBack(id)).catch((e: unknown) => o.log(`${id}: could not undo its update: ${messageOf(e)}`));
-    const old = new Set(store.updatesDone(o.now() - COPY_MS));
-    for (const id of store.updatesDone()) if (on && (old.has(id) || !keepsCopy(id))) await alone.run(id, () => dropCopy(id));
+    for (const id of store.updatesUnderWay()) if (on) await alone.run(id, () => finish(id)).catch((e: unknown) => o.log(`${id}: could not undo its update: ${messageOf(e)}`));
+    for (const id of store.updatesEnded()) if (on) await alone.run(id, async () => void (store.updatesEnded().includes(id) && (await moveCopy(id))));
+    const goes = (id: string) => store.updatesDone(keepsCopy(id) ? o.now() - COPY_MS : undefined).includes(id);
+    for (const id of store.updatesDone()) if (on && goes(id)) await alone.run(id, async () => void (goes(id) && (await dropCopy(id))));
     const apps = Map.groupBy(store.files(), (f) => f.did);
     for (const app of store.buildApps()) if (!apps.has(app)) await prune(app, undefined);
     for (const [app, files] of apps) {
@@ -269,7 +382,7 @@ export function createUpdates(o: {
         const was = store.newestDid(app);
         await o.moves.round(app);
         // What was refused as another app's may be its own now.
-        if (store.newestDid(app) !== was) held.delete(app);
+        if (store.newestDid(app) !== was) waitsFor.delete(app);
         const mode = o.mode?.(app) ?? "same-hosts";
         if (mode === "none") {
           await prune(app, undefined);
@@ -315,7 +428,7 @@ export function createUpdates(o: {
     if (store.updateUnderWay(id)) return;
     try {
       await removeFolder(copyDir(dataDir, id));
-      store.dropUpdate(id);
+      store.dropCopyNote(id);
     } catch (e) {
       o.log(`${id}: could not remove the copy from before its last update: ${messageOf(e)}`);
     }
@@ -329,11 +442,17 @@ export function createUpdates(o: {
   }
 
   return {
+    runBuild,
     /** Before the host serves: an update that altod's end cut off is undone, and tried again in the next round. */
     async settle() {
       const kept = join(dataDir, "updates");
+      for (const id of store.oldUnderWay()) {
+        if (!existsSync(undoDir(dataDir, id)) && existsSync(copyDir(dataDir, id))) await rename(copyDir(dataDir, id), undoDir(dataDir, id));
+        store.takeOldUnderWay(id);
+      }
+      for (const id of store.updatesEnded()) await moveCopy(id);
       // A copy that was being made, or that no update names: of no use to anyone.
-      const named = new Set([...store.updatesUnderWay(), ...store.updatesDone()]);
+      const named = new Set([...store.updatesDone(), ...[...store.updatesUnderWay(), ...store.updatesEnded()].flatMap((id) => [id, basename(undoDir(dataDir, id))])]);
       for (const name of existsSync(kept) ? await readdir(kept) : []) if (!named.has(name)) await removeFolder(join(kept, name));
       for (const id of store.updatesUnderWay()) {
         try {
@@ -354,15 +473,13 @@ export function createUpdates(o: {
       stopping.abort(new Error("altod is stopping."));
       await round;
     },
-    /** Undoes an update of the file that is still under way, before its folders are given to someone. Alone with the file. */
-    async finish(id: string) {
-      if (store.updateUnderWay(id)) await putBack(id);
-    },
+    finish,
     /** What an update kept of a file that is going. */
     async forget(id: string) {
       said.delete(id);
-      held.delete(id);
+      waitsFor.delete(id);
       await removeFolder(copyDir(dataDir, id));
+      await removeFolder(undoDir(dataDir, id));
       await removeFolder(copyDir(dataDir, id) + MAKING);
     },
   };

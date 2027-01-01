@@ -92,6 +92,8 @@ export declare function followedFeed(did: string, identity: Pick<VerifiedIdentit
 export declare function movedSince(build: { identity: { id: string } }, dids: readonly string[]): string | undefined;
 /** Kit 88: the keys a DID's document lists, for committedMove. */
 export declare function keysFromDidDocument(doc: unknown, did: string): string[];
+/** Kit 90: the lowest build a DID's document allows (`minimumBuild` of its updates entries), or undefined. */
+export declare function buildFloorFromDidDocument(doc: unknown, did: string): number | undefined;
 /** Kit 88: the update feeds a DID's document names: the first is the one its app follows. */
 export declare function updateFeedsFromDidDocument(doc: unknown, did: string): string[];
 /** Kit 85: a build a feed lists, at an https address. */
