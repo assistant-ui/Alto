@@ -27,6 +27,10 @@ export type ScreenHost<App extends ScreenApp = ScreenApp, Loaded extends App = A
   open(app: Loaded, current: () => boolean, file?: string): void;
   /** The person pressed to use this app, as good as a press in it. */
   used?(app: Loaded): void;
+  /** Whether an edit or respond screen of this app opens unlocked: the first press in it reaches the app. An answer counts only
+   * once the screen has stood still for a moment. Say yes only where your host gives the app no more than a viewer's calls, and
+   * the page around it acts on this app's answers by itself. Otherwise a press unlocks it first. */
+  unlocked?(app: Loaded): boolean;
   offer?(did: string): { name: string; get(): void } | undefined;
   warn(id: string, message: string): void;
   count?(event: "screen-press/control" | "screen-press/other"): void;
@@ -200,6 +204,11 @@ function steady(box: HTMLElement, scroll: (dy: number) => void) {
   watch();
   return {
     check, reset,
+    /** Whether what is in sight of the box has stood still long enough for a press in it to be meant. */
+    still() {
+      check();
+      return performance.now() - since >= STEADY_MS;
+    },
     placed(rect: DOMRectInit | null, y: number) {
       seen = rect ? DOMRectReadOnly.fromRect(rect) : undefined;
       slotY = y;
@@ -353,6 +362,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
       const current = () => session === generation && key === accountKey() && !signOutUnderWay() && mayOpen(app);
       // A view or an answered card has no cover and stays a viewer for the whole frame.
       const views = screen.action === "view" || !!handled;
+      const unlocked = !views && !!host.unlocked?.(app);
       const line = part("div", "as-line");
       const icon = part("span", "as-tile");
       const name = nameOf(app);
@@ -370,7 +380,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
       launch.append(icon, part("bdi", "as-name", name));
       const locked = "Locked";
       // Moving off the cover mustn't resize the button and restart its steady check.
-      const status = part("span", "as-status", views ? "View" : locked);
+      const status = part("span", "as-status", views ? "View" : unlocked ? "" : locked);
       status.setAttribute("role", "status");
       // A press that did nothing in the app is always said, and stays said until one does. On the line: under or over the
       // screen it would move what the person is about to press again.
@@ -394,7 +404,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
       const pages = part("div", "as-pages");
       pages.onscroll = guard.reset;
       body.append(pages);
-      const cover = views ? undefined : coverIn(body, (dy) => {
+      const cover = views || unlocked ? undefined : coverIn(body, (dy) => {
         const before = pages.scrollTop;
         pages.scrollTop += dy;
         const rest = dy - (pages.scrollTop - before);
@@ -412,7 +422,8 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
           return;
         }
         ready();
-        cover?.remove();
+        if (!cover) return;
+        cover.remove();
         say(screen.action === "respond" ? "Only unlocked. Press again to answer" : "Only unlocked. Press again");
       };
       stops.add(() => clearTimeout(timer));
@@ -421,7 +432,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
         uncover();
       };
       const start = async (replace?: () => void) => {
-        const viewer = views || !replace;
+        const viewer = views || (!unlocked && !replace);
         const frame = part("div", "as-frame");
         frame.style.visibility = "hidden";
         frame.inert = !!cover;
@@ -491,6 +502,8 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
                 host.count?.(msg.control ? "screen-press/control" : "screen-press/other");
               }
               if (msg.type !== "alto:answer" || viewer || frame.inert || !loaded || views) return;
+              // Without a cover, nothing else holds a press back that was meant for what stood here before.
+              if (unlocked && !guard.still()) return say(`${notDone}. Press again`);
               const value = json(msg.data);
               const answer = screen.action === "respond" ? readAnswer(screen.type, data, value)?.answer : value;
               if (!answer || typeof answer !== "object" || Array.isArray(answer)) {
@@ -554,6 +567,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
               } else if (on) {
                 replace?.();
                 replace = undefined;
+                if (unlocked) requestAnimationFrame(() => { if (live() && reported === undefined) size(null); });
                 ready = () => {
                   frame.inert = false;
                   fit();
