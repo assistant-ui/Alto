@@ -150,6 +150,28 @@ function markTodos(list: HTMLElement) {
   return null;
 }
 
+/**
+ * A row of a list as Word and Outlook copy it: a paragraph whose style says how deep it is, with its dot or its number written
+ * before its words. One with any other mark ("Step 1:") stays a paragraph, and keeps it.
+ */
+function wordRow(p: HTMLElement) {
+  const style = (el: Element) => el.getAttribute("style") ?? "";
+  const depth = Number(/mso-list:[^;]*\blevel(\d)/.exec(style(p))?.[1] ?? 0);
+  const mark = depth ? [...p.querySelectorAll("span")].find((span) => /mso-list:\s*ignore/i.test(style(span))) : undefined;
+  if (!mark) return null;
+  const said = mark.textContent.trim();
+  const counts = /^\(?(?:[\da-z]+\.)*(?:\d+|[a-z]+[.)])[.)]?$/i.test(said);
+  if (!counts && [...said].length > 1) return null;
+  mark.remove();
+  const list = () => $createListNode(counts ? "number" : "bullet", Number(/\d+(?=\W*$)/.exec(said)?.[0] ?? 1));
+  const after = (words: LexicalNode[]) => {
+    let row = $createListItemNode().append(...words);
+    for (let d = 1; d < depth; d++) row = $createListItemNode().append(list().append(row));
+    return [row];
+  };
+  return { priority: 1 as const, conversion: () => ({ node: list(), after }) };
+}
+
 /** Gives a table's heading a block of its own for Lexical, which knows <td> as one but not <th> ("TaskOwner"). */
 function apartHeading(th: HTMLElement) {
   const line = document.createElement("div");
@@ -810,7 +832,7 @@ export class Editor {
       nodes: [HeadingNode, QuoteNode, CalloutNode, ListNode, ListItemNode, LinkNode, CodeNode, HorizontalRuleNode, TableNode],
       // Underline and strike are classes on Lexical's spans; bold, italic and code are elements of their own.
       theme: { text: { underline: "u", strikethrough: "s", underlineStrikethrough: "u s" } },
-      html: { import: { del: struck, strike: struck, ul: markTodos, th: apartHeading, br: endsLine } },
+      html: { import: { del: struck, strike: struck, ul: markTodos, th: apartHeading, br: endsLine, p: wordRow } },
       onError: (e) => console.error(e),
     }));
     const stop = new AbortController();
