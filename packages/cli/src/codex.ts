@@ -3,7 +3,7 @@
  * Codex runs a plugin's hooks only once a person trusts them, and the only place to do that is `/hooks` in its TUI, so a
  * harness that drives Codex headless (`codex app-server`) never ran them. This does what `/hooks` does:
  *
- * 1. `codex plugin marketplace add <checkout>` and `codex plugin add board@agentbase`: the marketplace, and the plugin
+ * 1. `codex plugin marketplace add <root>` and `codex plugin add alto@alto`: the marketplace, and the plugin
  *    copied into Codex's cache and turned on. Again on a later run, so the cache takes a new version's hooks. Trust
  *    only follows a marketplace this call added from `root`: one of the same name Codex has from another source (another
  *    checkout, GitHub, anything) is refused, with the command that removes it, and nothing is trusted. Its hooks are
@@ -22,7 +22,6 @@ import { chmodSync, existsSync, readFileSync, realpathSync, renameSync, statSync
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { executable, onPath, run } from "./proc.ts";
-import { fileURLToPath } from "node:url";
 import { trustedHash, withTrustedHooks } from "./codex-toml.ts";
 
 const CODEX_APP = "/Applications/Codex.app/Contents/Resources/codex";
@@ -41,13 +40,6 @@ export function findCodex(env: NodeJS.ProcessEnv = process.env, app: string | un
   if (found) return found;
   if (app && executable(app)) return app;
   throw new CodexError("Codex isn't installed here: no codex on your PATH. Install it (npm install -g @openai/codex, or the Codex app), then run this again.");
-}
-
-/** The checkout this CLI runs from: its root holds the marketplace (`.agents/plugins/marketplace.json`). */
-function checkoutRoot(): string {
-  const root = fileURLToPath(new URL("../../..", import.meta.url));
-  if (!existsSync(join(root, ".agents", "plugins", "marketplace.json"))) throw new CodexError(`This inbox CLI isn't running from a checkout of assistant-ui/inbox (no .agents/plugins/marketplace.json in ${root}).`);
-  return resolve(root);
 }
 
 type CodexHook = { key: string; eventName?: string; currentHash: string; trustStatus: string; pluginId?: string | null };
@@ -138,14 +130,14 @@ async function earlierRelease(bin: string, env: NodeJS.ProcessEnv, market: strin
 }
 
 /**
- * `root`: the marketplace's folder (the checkout's; the Alto CLI's package); `plugin`: the plugin's id there
+ * `root`: the marketplace's folder (the Alto CLI's package); `plugin`: the plugin's id there
  * (alto@alto), whose hooks are the ones trusted.
  */
-export async function installCodex(options: { home?: string; cwd?: string; env?: NodeJS.ProcessEnv; root?: string; plugin: string }): Promise<CodexInstall> {
+export async function installCodex(options: { home?: string; cwd?: string; env?: NodeJS.ProcessEnv; root: string; plugin: string }): Promise<CodexInstall> {
   const id = options.plugin;
   const env = { ...(options.env ?? process.env), ...(options.home && { CODEX_HOME: resolve(options.home) }) };
   const bin = findCodex(env);
-  const root = options.root ?? checkoutRoot();
+  const { root } = options;
   const cwd = options.cwd ?? process.cwd();
 
   const market = id.split("@")[1] ?? id;
