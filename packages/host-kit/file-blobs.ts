@@ -25,13 +25,14 @@ export function fileBlobObjects(dir: string): BlobObjects {
     return inside(resolve(root, cut < 0 ? `_${encoded(name)}` : `_${encoded(name.slice(0, cut))}${name.slice(cut)}`));
   };
 
-  // Whole or not at all: written beside, then moved into place; a failed write leaves no .tmp file behind.
+  // Whole or not at all, after a power cut too, as a replace then deletes the parts before it: written beside and flushed,
+  // then moved into place; a failed write leaves no .tmp file behind.
   const write = async (file: string, bytes: Uint8Array) => {
     const once = async () => {
       await mkdir(dirname(file), { recursive: true, mode: 0o700 });
       const tmp = join(dirname(file), `.${Math.random().toString(36).slice(2)}.tmp`);
       try {
-        await writeFile(tmp, bytes, { mode: 0o600 });
+        await writeFile(tmp, bytes, { mode: 0o600, flush: true });
         await rename(tmp, file);
       } catch (e) {
         await rm(tmp, { force: true });
