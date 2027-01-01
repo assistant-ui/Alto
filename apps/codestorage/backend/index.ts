@@ -432,6 +432,8 @@ export class Repo extends DurableObject<Env> {
         changes.set(p, v === null ? null : { oid: v });
       }
       const expect = body.expect === null || typeof body.expect === "string" ? (body.expect as string | null) : undefined;
+      // A push to another branch can start the repository while the page uploads its first files.
+      if (expect === null && (await repo.branches()).some((b) => b !== body.branch)) return error(409, "not-empty", "Not committed: the repository has other branches now. Reload it and try again.");
       // An older page sends none. No zone is more than 14 hours from UTC.
       const zone = body.timezoneOffset;
       const timezoneOffset = typeof zone === "number" && Number.isInteger(zone) && Math.abs(zone) <= 14 * 60 ? zone : undefined;
