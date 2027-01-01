@@ -5,7 +5,7 @@ import { lay } from "alto-ui/lay";
 import { behind, onPageAway } from "alto-ui/on-page-away";
 import { ownKept } from "alto-ui/own-kept";
 import { BOX, ownUndo } from "alto-ui/own-undo";
-import { useCallback, useEffect, useRef, useState, type CompositionEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CompositionEvent, type Dispatch, type SetStateAction } from "react";
 import type { State, Wrote } from "../backend/src/host";
 import { MAX_CHARS, type Source } from "./local";
 
@@ -40,7 +40,7 @@ export function useDumpSync({
   file: string;
   state: State | undefined;
   commands: Source["commands"];
-  onProblem: (problem: string | undefined) => void;
+  onProblem: Dispatch<SetStateAction<string | undefined>>;
 }) {
   /** What is in the box (`typed`), and the phrases said that wait to go in after it (`said`), as `waits` has them. */
   const [{ typed, said }, draw] = useState({ typed: "", said: "" });
@@ -85,6 +85,8 @@ export function useDumpSync({
   const held = useRef<{ text: string; rev?: number }>(undefined);
   const problemRef = useRef(onProblem);
   problemRef.current = onProblem;
+  /** What a failed save put there: the one thing a save that goes through takes away, as the rest says of Format, Clear or the microphone. */
+  const failed = useRef<string>(undefined);
 
   /**
    * Puts `next` in the box: all that isn't typed there goes in through this. `move` takes an offset in the box to the new
@@ -172,7 +174,9 @@ export function useDumpSync({
       answer.then(
         ({ rev, text: theirs }) => {
           unsure.current = undefined;
-          problemRef.current(undefined);
+          const said = failed.current;
+          failed.current = undefined;
+          if (said) problemRef.current((now) => (now === said ? undefined : now));
           if (theirs !== undefined) return hear(theirs, rev);
           base.current = { text: save.text, rev };
           again = latest.current !== save.text;
@@ -180,7 +184,7 @@ export function useDumpSync({
         (e: unknown) => {
           // Not in the file for sure: the box keeps it, and the next change, or the file's next text, saves it again.
           unsure.current = carriedOut(e) ? save : undefined;
-          problemRef.current(errorText(e));
+          problemRef.current((failed.current = errorText(e)));
         },
       );
     saving.current = answered(save, commands.write(save.text, save.over.rev, page, save.n, save.after) as Promise<Wrote>);
