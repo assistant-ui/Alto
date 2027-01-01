@@ -338,8 +338,11 @@ function newestPictures(messages: readonly LoopMessage[]): LoopMessage[] {
   const lastFirst = <T, U>(all: readonly T[], of: (one: T) => U): U[] => [...all].reverse().map(of).reverse();
   const fit = (part: any): unknown => {
     if (part.type === "tool-result" && part.output.type === "content") return { ...part, output: { ...part.output, value: lastFirst(part.output.value, fit) } };
-    if (part.type !== "file" || (room -= part.data.data.length) >= 0) return part;
-    return { type: "text", text: part.filename ? `[A picture was here: ${part.filename}. It is no longer sent along; ask for it again if you need it.]` : "[A picture was here. It is no longer sent along: to see it as it is now, look again.]" };
+    if (part.type !== "file") return part;
+    // Its name is for the line in its place alone.
+    const { filename, ...picture } = part;
+    if ((room -= picture.data.data.length) >= 0) return picture;
+    return { type: "text", text: filename ? `[A picture was here: ${filename}. It is no longer sent along; ask for it again if you need it.]` : "[A picture was here. It is no longer sent along: to see it as it is now, look again.]" };
   };
   return lastFirst(messages, (m) => (Array.isArray(m.content) ? { ...m, content: lastFirst(m.content, fit) } : m));
 }
