@@ -5,6 +5,11 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 `/__appos/` paths. Their entries below use Alto's names for the same things. 0.0.1 still had `<AppOSApp>`
 (`AppOSAppProps`) and the `appos:` messages, `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
+## 0.0.17
+
+Nothing in this package changed. This version is for hosts that build their parts from the commit a version came from: there,
+a file can now sign in to several accounts of one provider.
+
 ## 0.0.16
 
 What changes:
