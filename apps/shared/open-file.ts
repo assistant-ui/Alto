@@ -24,10 +24,14 @@ export async function openAppFile(
   missing = "Open this app from Alto's Home.",
 ): Promise<Opened> {
   let id: string | undefined;
+  let found = false;
   try {
-    id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind }))?.ids[0];
+    const file = await alto.liveFile();
+    found = true;
+    id = file?.actor ?? (await alto.files.open({ kind }))?.ids[0];
   } catch (e) {
-    return { problem: `Open this app from Alto. (${errorText(e)})` };
+    // Only a failed lookup runs it all again: nothing was picked or made yet.
+    return { problem: `Open this app from Alto. (${errorText(e)})`, retry: !found && isRetryable(e) ? () => openAppFile(kind, missing) : undefined };
   }
   if (!id) return { problem: missing };
   // Only the open is tried again: asking Alto for the file again could show a picker, or make a second file.
