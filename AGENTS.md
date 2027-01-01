@@ -6,10 +6,8 @@
 ## How we build
 - Minimalism: Less is more correct.
 - Agent maintained: People give you direction, but will not supervise the implementation.
-- Optimistic development: Ship as soon as you believe it works; review and telemetry prove you wrong. Develop in main and push to prod.
-- No tests in the repo (Simon, AUI-852): write a test locally to check your work if it helps, but never commit it. Review and telemetry catch what's left.
+- Ship to main as soon as you believe it works. No tests in the repo. Review and production telemetry find what is wrong, as GitHub issues, and agents fix it forward.
 - A breaking change moves its callers in the same change.
-- Eventual correctness: Async review of code changes and prod telemetry flag problems. Bugs, mistakes, build errors, type errors get filed as GitHub issues and agents fix the issues forward.
 - One-way doors (a public API many people already use, data people own, npm releases other than 0.0.x patches) wait for a person. Everything else ships; a new API ships first as highly experimental and is corrected afterwards.
 - If the person you work for is a code owner of everything you changed (`.github/CODEOWNERS`), push to main with `pnpm land`. Otherwise open a PR.
 

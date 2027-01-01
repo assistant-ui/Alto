@@ -9,7 +9,8 @@
 # tailwind.css, gives a toast a class toasts.css lacks, leaves a kit stylesheet out of all.css or imports it twice, or sets the kit's dark tokens apart for a dark device and the
 # shell's dark (scripts/checks/check-kit-tokens.mjs), or writes a Tailwind utility against a template's ${…} where Tailwind
 # can't read it (scripts/checks/check-class-words.mjs), or changes the kit with a piece a server can't render (apps/registry/check.ts), or reads a key's isComposing outside alto-ui/keys, or looks for the kit's dialogs by dialog[open], or calls in an app's backend what only the cloud has, or lists an app (catalog.json, unlisted-apps.ts) whose DID no longer
-# parses, or whose manifest names a DID its move isn't committed to, or whose catalog disagrees with the apps or with public-apps.ts (scripts/checks/catalog.mjs).
+# parses, or whose manifest names a DID its move isn't committed to, or whose catalog disagrees with the apps or with public-apps.ts (scripts/checks/catalog.mjs),
+# or whose AGENTS.md files name a path that isn't there (scripts/checks/agents-paths.mjs).
 # No typecheck (Simon, Dec 12): a build error is caught when the release builds.
 # A push to Alto's main that passes tells this Mac's deploy runner (infra/deploy-runner) its commit, so it deploys it
 # the moment GitHub has it; never waited on, and a runner that isn't there changes nothing.
@@ -72,6 +73,8 @@ while read -r _ local_sha remote_ref remote_sha; do
   node scripts/check-exports.mjs "$local_sha" & track_check
   node scripts/checks/boundaries.mjs "$local_sha" & track_check
   node scripts/checks/file-names.mjs "$local_sha" & track_check
+  # Every path an AGENTS.md names is there.
+  node scripts/checks/agents-paths.mjs "$local_sha" & track_check
   # The lockfile has one copy of Statewire, toolport and tap: with two, what a page gives one never reaches the other.
   node scripts/checks/one-copy.mjs "$local_sha" & track_check
   # No name an app, a file or a person chose is put between quotation marks by hand in the dashboard.

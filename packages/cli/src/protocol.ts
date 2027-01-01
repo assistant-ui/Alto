@@ -6,8 +6,8 @@ export const BOARD_PROTOCOL = { name: "board", version: "2026-11-22" } as const;
 
 /**
  * The CLI contract this CLI speaks (x-board-cli-contract): an inbox refuses a CLI below its own, and nothing else locks a
- * CLI out. The inbox's copy, and when to bump it (both together): CLI_CONTRACT in packages/inbox-engine's
- * protocol/inbox.ts. Keep them the same; update.ts reads this line from dist/protocol.js on disk.
+ * CLI out. The inbox's own, and when to bump them: CLI_CONTRACT in packages/inbox-engine's protocol/inbox.ts. This one is
+ * bumped first, so it may be ahead of the inbox's, never behind. update.ts reads this line from dist/protocol.js on disk.
  */
 export const CLI_CONTRACT = 2;
 
