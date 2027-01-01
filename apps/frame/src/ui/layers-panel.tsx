@@ -80,7 +80,9 @@ export function LayersPanel() {
   const zoneFor = (e: DragEvent, node: SceneNode): DropZone => {
     const r = e.currentTarget.getBoundingClientRect();
     const f = (e.clientY - r.top) / r.height;
-    if (isContainer(node) && f > 0.25 && f < 0.75) return "into";
+    // Under an open container's row its children begin: a line there would promise a place inside it, not under it.
+    const open = !collapsed.has(node.id) && childrenOf(doc, node.id).length > 0;
+    if (isContainer(node) && f > 0.25 && (open || f < 0.75)) return "into";
     return f < 0.5 ? "above" : "below";
   };
 
@@ -150,7 +152,7 @@ export function LayersPanel() {
                 }}
                 className={`group relative flex h-7 cursor-default items-center gap-1 pr-1 text-[12px] outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-mark ${
                   selected ? "bg-mark-soft" : "hover:bg-hover"
-                } ${zone === "into" ? "outline-2 -outline-offset-2 outline-mark" : ""} ${node.visible ? "" : "text-dim"}`}
+                } ${zone === "into" ? "outline-2 -outline-offset-2 outline-solid outline-mark" : ""} ${node.visible ? "" : "text-dim"}`}
                 style={{ paddingLeft: 4 + depth * 12 }}
               >
                 {zone === "above" && <span className="absolute inset-x-0 top-0 h-0.5 bg-mark" />}
