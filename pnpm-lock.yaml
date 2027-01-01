@@ -8,7 +8,6 @@ overrides:
   ws: 8.23.4
 
 patchedDependencies:
-  authical@0.0.5: 361b3dc73e65539a9dbcdb960d1c4a20047eb4587de4b12894240725d96b5b44
   unkernel: df128ae41e968e259976845fb04f076456603d0861ba7b17bfcc48bbdf551268
 
 importers:
@@ -76,8 +75,8 @@ importers:
         specifier: workspace:*
         version: link:packages/ui
       aui-auth:
-        specifier: 0.5.5
-        version: 0.5.5(hono@4.13.28)(next@16.5.3(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        specifier: 0.5.6
+        version: 0.5.6(hono@4.13.28)(next@16.5.3(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       diagrammatic:
         specifier: 0.0.4
         version: 0.0.4(@types/react@19.3.4)(react@19.3.1)
@@ -1923,8 +1922,8 @@ importers:
         specifier: 0.3.0
         version: 0.3.0
       aui-auth:
-        specifier: 0.5.5
-        version: 0.5.5(hono@4.13.28)(next@16.5.3(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        specifier: 0.5.6
+        version: 0.5.6(hono@4.13.28)(next@16.5.3(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       toolport:
         specifier: 0.4.7
         version: 0.4.7
@@ -4507,8 +4506,8 @@ packages:
   asynckit@0.4.0:
     resolution: {integrity: sha512-Oei9OH4tRh0YqU3GxhX79dM/mwVgvbZJaSNaRk+bshkj0S5cfHcgYakreBjrHwatXKbz+IoIdYLxrKim2MjW0Q==}
 
-  aui-auth@0.5.5:
-    resolution: {integrity: sha512-5+vXu+CH8NbxtM6xMCfkxNf8aU3i8aq7Slq4tKen5cBbkRjD77vs+a7qg0WLNzhnIMfiyM6QKSZREyP4fXNbJQ==}
+  aui-auth@0.5.6:
+    resolution: {integrity: sha512-+gAvvN7eKD4oBrBHDVPb8Ip12AhoLbCcyH8hCaTkdolrI9n9GBjf0xg8akqSjz3bNenei7xMkDWaSKa543Xs8Q==}
     peerDependencies:
       hono: '>=4'
       next: '>=16.3'
@@ -4521,8 +4520,8 @@ packages:
       react:
         optional: true
 
-  authical@0.0.5:
-    resolution: {integrity: sha512-mttPf5S25MkcbAAQs2FjT/PzUAGL6EhlDL/CLOKby/O7mDYVtD8s4OyjxV3p/WsdR2i0o9VAFiP85wW4Hdvh3g==}
+  authical@0.0.6:
+    resolution: {integrity: sha512-2QyerO9B9iCtH2P836Y8lrAxNSUAcuUjJjo3SeTOy0sUA732gumHhsLXC8Ye0bPTDf1r16ogFpqAhu6WnKpAaA==}
 
   bail@2.0.2:
     resolution: {integrity: sha512-0xO6mYd7JB2YesxDKplafRpsiOzPt9V02ddPCLbY1xYGPOX24NTyN50qnUxgCPcSoYMhKpAuBTjQoRZCAkUDRw==}
@@ -8244,15 +8243,15 @@ snapshots:
 
   asynckit@0.4.0: {}
 
-  aui-auth@0.5.5(hono@4.13.28)(next@16.5.3(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1):
+  aui-auth@0.5.6(hono@4.13.28)(next@16.5.3(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1):
     dependencies:
-      authical: 0.0.5(patch_hash=361b3dc73e65539a9dbcdb960d1c4a20047eb4587de4b12894240725d96b5b44)
+      authical: 0.0.6
     optionalDependencies:
       hono: 4.13.28
       next: 16.5.3(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react: 19.3.1
 
-  authical@0.0.5(patch_hash=361b3dc73e65539a9dbcdb960d1c4a20047eb4587de4b12894240725d96b5b44): {}
+  authical@0.0.6: {}
 
   bail@2.0.2: {}
 

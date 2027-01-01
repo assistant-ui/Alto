@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Before a deploy (deploy.mjs build): a key accounts withdrew is good for ten minutes from when accounts last gave it,
 // also from the kept copy (workers/cloud/identity/auth/accounts-keys.ts). That rests on aui-auth's verifier counting the
-// copy's age, which authical does from 0.0.6 on, and 0.0.5 with patches/authical.patch: without either, a withdrawn
-// key would be good for longer, and nothing else would say so. Here through aui-auth's own verifier, as the Workers use it.
+// copy's age, which authical does from 0.0.6 on: with an older one, a withdrawn key would
+// be good for longer, and nothing else would say so. Here through aui-auth's own verifier, as the Workers use it.
 import { importRuntime } from "./checks/runtime.mjs";
 
 const { createVerifier, withKeptKeys } = await importRuntime({
@@ -37,7 +37,7 @@ const wrong = [
   !(await taken(9 * MIN, MIN)) || "a withdrawn key is taken ten minutes after accounts gave it, by an instance that read the copy before",
 ].filter((said) => said !== true);
 if (wrong.length) {
-  console.error(`accounts' keys: ${wrong.join("; ")}. Is authical under aui-auth older than 0.0.6, without patches/authical.patch?`);
+  console.error(`accounts' keys: ${wrong.join("; ")}. Is authical under aui-auth older than 0.0.6?`);
   process.exit(1);
 }
 console.log("accounts' keys: a withdrawn one ends ten minutes after accounts gave it");
