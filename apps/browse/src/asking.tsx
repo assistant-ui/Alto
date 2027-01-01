@@ -1,8 +1,9 @@
 import { showMarks } from "alto-ui/hidden-marks";
 import { ChoiceField, Confirm, Dialog, ErrorShake } from "alto-ui/kit";
-import { useId, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from "react";
+import { useId, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { type FolderLook } from "alto-ui/folder";
 import { LookFields, LookPicture } from "alto-ui/kit/folder-look";
+import { type Say } from "./use-browse-index";
 
 export type NameField =
   | { kind: "plain" }
@@ -13,7 +14,7 @@ export type NameField =
 
 /** A question over the page: a name to type, a folder to pick, or a yes before something is gone. */
 export type Ask = { n: number } & (
-  | { kind: "name"; title: string; value: string; field: NameField; action: string; done: (name: string, look?: FolderLook) => Promise<string | undefined> }
+  | { kind: "name"; title: string; value: string; field: NameField; action: string; failing: string; done: (name: string, look?: FolderLook) => Promise<string | undefined> }
   | { kind: "move"; title: string; value: string; draft?: boolean; targets: { value: string; label: string; media: ReactNode }[]; done: (folder: string) => void }
   | { kind: "confirm"; title: string; text: string; action: string; harmless?: true; done: () => unknown }
 );
@@ -36,13 +37,15 @@ function inputProps(field: NameField): InputHTMLAttributes<HTMLInputElement> {
 
 // --- The questions
 
-function NameDialog({ ask, open, onClose }: { ask: AskOf<"name">; open: boolean; onClose: () => void }) {
+function NameDialog({ ask, open, onClose, say }: { ask: AskOf<"name">; open: boolean; onClose: () => void; say: Say }) {
   const form = useId();
   const [name, setName] = useState(ask.value);
   const [look, setLook] = useState(ask.field.kind === "folder" ? ask.field.look : undefined);
   const [error, setError] = useState<string>();
   const [tries, setTries] = useState(0);
   const [busy, setBusy] = useState(false);
+  const stillOpen = useRef(open);
+  stillOpen.current = open;
   async function submit(e: FormEvent) {
     e.preventDefault();
     const next = name.replace(/\s+/g, " ").trim();
@@ -51,6 +54,8 @@ function NameDialog({ ask, open, onClose }: { ask: AskOf<"name">; open: boolean;
     const problem = await ask.done(next, look);
     setBusy(false);
     if (problem === undefined) return onClose();
+    // Closed while it was under way: the dialog has nowhere to say it, the page does.
+    if (!stillOpen.current) return say(`${ask.failing} ${problem}`, true);
     // The name stays, with why it wasn't taken.
     setError(problem);
     setTries((n) => n + 1);
@@ -108,7 +113,7 @@ function MoveDialog({ ask, open, onClose }: { ask: AskOf<"move">; open: boolean;
   );
 }
 
-export function Asking({ ask, onClose }: { ask: Ask | undefined; onClose: () => void }) {
+export function Asking({ ask, onClose, say }: { ask: Ask | undefined; onClose: () => void; say: Say }) {
   // What it asked last stays in it while it closes.
   const [last, setLast] = useState(ask);
   if (ask && ask !== last) setLast(ask);
@@ -119,7 +124,7 @@ export function Asking({ ask, onClose }: { ask: Ask | undefined; onClose: () => 
   const confirm = of("confirm");
   return (
     <>
-      {name && <NameDialog key={name.n} ask={name} open={ask === name} onClose={onClose} />}
+      {name && <NameDialog key={name.n} ask={name} open={ask === name} onClose={onClose} say={say} />}
       {move && <MoveDialog key={move.n} ask={move} open={ask === move} onClose={onClose} />}
       {confirm && (
         <Confirm key={confirm.n} open={ask === confirm} onOpenChange={(next) => next || onClose()} title={showMarks(confirm.title)} action={confirm.action} harmless={confirm.harmless} onAction={confirm.done}>
