@@ -3,7 +3,7 @@
 //   node scripts/sealing.mjs count   how many values name each secret. Changes nothing, opens nothing
 //   node scripts/sealing.mjs move    asks, then seals again whatever the current secret didn't. Safe to stop and start over
 //
-// It talks to the cloud's Operator entrypoint with this machine's wrangler sign-in (operator.mjs). It sees counts and
+// It talks to the cloud's Operator entrypoint with CLOUDFLARE_API_TOKEN (operator.mjs). It sees counts and
 // objects' ids, never a value or a secret. --local: to the cloud `pnpm dev` runs here instead.
 import { createInterface } from "node:readline/promises";
 import { operator } from "./operator.mjs";

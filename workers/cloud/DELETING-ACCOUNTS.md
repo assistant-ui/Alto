@@ -6,8 +6,9 @@ restore of a handed-over file (RESTORE.md).
 Whoever does them takes this paragraph out.**
 
 Someone asks, by email to privacy@assistant-ui.com, for their Alto account to be deleted. An operator does it with
-`scripts/account.mjs`, which talks to the cloud's `Operator` entrypoint (`operator.ts`). It needs a wrangler sign-in that
-may deploy to our Cloudflare account. Add `--local` to try it on the cloud `pnpm dev` runs.
+`scripts/account.mjs`, which talks to the cloud's `Operator` entrypoint (`operator.ts`). It needs
+`CLOUDFLARE_API_TOKEN`, a token that may deploy Alto's Workers: on the owner's Mac,
+`nomos secret run ALTO_DEPLOY_CLOUDFLARE_TOKEN:CLOUDFLARE_API_TOKEN -- node scripts/account.mjs …`. Add `--local` to try it on the cloud `pnpm dev` runs.
 
 GDPR gives us one month from the request to act, and the wait is 30 days: ask the script the day the email comes, and
 delete on the day it is due. `node scripts/account.mjs due` lists the dates; nothing runs by itself.

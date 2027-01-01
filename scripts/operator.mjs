@@ -1,8 +1,8 @@
 // Reaches the cloud's Operator entrypoint, which has no address, for scripts/account.mjs and
 // scripts/sealing.mjs: this starts a Worker on this machine (wrangler dev, at a random port, for this run's key only)
-// bound to the deployed one, so it takes a wrangler sign-in that may deploy to the account. The same sign-in lists every
+// bound to the deployed one, so CLOUDFLARE_API_TOKEN must be a token that may deploy to the account. It also lists every
 // object the cloud has. `local`: to the cloud `pnpm dev` runs here instead.
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -12,6 +12,11 @@ import { dirname, join } from "node:path";
 import { readJsonc } from "./deploy/jsonc.mjs";
 
 export async function operator({ local }) {
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  if (!local && !token) {
+    console.error("Set CLOUDFLARE_API_TOKEN to a Cloudflare token that may deploy Alto's Workers: nothing was done.");
+    process.exit(2);
+  }
   const root = join(import.meta.dirname, "..");
   const cloud = readJsonc(readFileSync(join(root, "workers/cloud/wrangler.jsonc"), "utf8"));
   const port = await new Promise((resolve) => {
@@ -75,11 +80,10 @@ export async function operator({ local }) {
       }
       return all;
     }
-    const token = execFileSync(process.execPath, [wrangler, "auth", "token"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n").at(-1).trim();
     const get = async (path) => {
       const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${cloud.account_id}/workers/durable_objects/namespaces${path}`, { headers: { authorization: `Bearer ${token}` } });
       const answer = await res.json().catch(() => null);
-      if (!answer?.success) throw new Error(`Cloudflare didn't list the cloud's objects (${res.status}): sign in again with wrangler login.`);
+      if (!answer?.success) throw new Error(`Cloudflare didn't list the cloud's objects (${res.status}): see what CLOUDFLARE_API_TOKEN may do.`);
       return answer;
     };
     const classes = [];

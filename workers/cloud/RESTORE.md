@@ -4,7 +4,7 @@ For the worst case: a bug, a deploy or a mistake lost or broke a file's data in 
 
 ## What to do
 
-In an up-to-date Alto checkout with packages installed, signed in to Cloudflare (`npx wrangler login`).
+In an up-to-date Alto checkout with packages installed. Each command needs `CLOUDFLARE_API_TOKEN`, a token that may deploy Alto's Workers: on the owner's Mac, `nomos secret run ALTO_DEPLOY_CLOUDFLARE_TOKEN:CLOUDFLARE_API_TOKEN -- node scripts/restore.mjs …`.
 
 1. **Find the file:** `run` needs its app's DID and its id (`cloud-<Class>-<key>`). Its address in Alto, or its URL, gives both:
 

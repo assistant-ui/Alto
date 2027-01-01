@@ -7,8 +7,8 @@
 //   node scripts/restore.mjs cancel <restore id>                 gives up one that broke off before the rewind
 // <file id>: cloud-<Class>-<key>. <time>: with its zone, 2026-12-20T17:30:00Z.
 //
-// It calls RestoreEntry through a remote service binding, with the Cloudflare login wrangler
-// has. --local reaches a `wrangler dev` of the cloud Worker instead, where Cloudflare has no history to restore from.
+// It calls RestoreEntry through a remote service binding, with CLOUDFLARE_API_TOKEN, a token that may deploy
+// Alto's Workers. --local reaches a `wrangler dev` of the cloud Worker instead, where Cloudflare has no history to restore from.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,10 @@ const local = process.argv.includes("--local");
 const [what, ...args] = process.argv.slice(2).filter((a) => a !== "--local");
 if (args.length !== { find: 1, run: 3, undo: 1, finish: 1, cancel: 1 }[what]) {
   console.error("usage: restore.mjs find <address>, run <app DID> <file id> <time>, or undo|finish|cancel <restore id>");
+  process.exit(2);
+}
+if (!local && !process.env.CLOUDFLARE_API_TOKEN) {
+  console.error("Set CLOUDFLARE_API_TOKEN to a Cloudflare token that may deploy Alto's Workers: nothing was done.");
   process.exit(2);
 }
 // As a link from Share has it: did%3Aweb%3A….

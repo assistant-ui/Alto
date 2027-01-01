@@ -16,7 +16,7 @@
 //   node scripts/account.mjs reopen <who>                           lets a deleted account in again, empty
 //   node scripts/account.mjs wake <app DID>                         starts every file of an app once (onUpgrade runs)
 //
-// It talks to the cloud's Operator entrypoint with this machine's wrangler sign-in (operator.mjs), which also lists every
+// It talks to the cloud's Operator entrypoint with CLOUDFLARE_API_TOKEN (operator.mjs), which also lists every
 // object the cloud has (`all`), so no app that knows the person is missed. --local: to the cloud `pnpm dev` runs here instead.
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
