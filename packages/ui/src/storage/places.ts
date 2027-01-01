@@ -194,6 +194,7 @@ export function keepScroll(key: string, box: Element = document.scrollingElement
   window.addEventListener("beforeprint", printing);
   window.addEventListener("afterprint", onScreen);
   return () => {
+    clearTimeout(late);
     if (soon) save();
     grown.disconnect();
     target.removeEventListener("scroll", scrolled);
