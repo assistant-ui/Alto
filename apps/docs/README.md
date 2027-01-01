@@ -57,6 +57,9 @@ menu, and a row or column added or moved.
 Edits by others stay. If somebody changed the same kind, tick, style or place since, or Docs can no longer tell which
 cells go where, Undo leaves the document alone.
 
+If you undo a row or column deletion and the table changes, Redo leaves the table alone. The same goes for Undo
+after Redo. Undo puts a deleted block after the nearest block above it that still exists, or at the start if none remain.
+
 Limits: the editor is Base's
 light stand-in, so marks are on a whole block, and there are no links or nested lists yet. A document
 holds 2000 blocks of 20,000 characters, and 2,000,000 characters in all; the page puts back an edit past a limit and

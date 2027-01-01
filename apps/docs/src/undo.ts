@@ -1,4 +1,5 @@
 import { MARKS, type Block, type Doc, type Edit } from "../shared/doc";
+import { gapAfter } from "alto-ui/gap";
 import { deletedLines, type Restore } from "alto-ui/table-ids";
 
 export type Step = { list: Block[] } | { block: Block; above: string[] } | { id: string; restore: Restore } | { was: Block; is: Block; line?: string } | { swapped: [string, string] };
@@ -47,7 +48,7 @@ export function undoEdit(step: Step, { blocks, order }: Doc): Edit | undefined {
   } else if ("is" in step) {
     const { was, is, line } = step;
     const now = blocks[is.id];
-    if (!now || look(now) !== look(is) || JSON.stringify(now.rows) !== JSON.stringify(is.rows)) return;
+    if (!matches(now, is)) return;
     // The line a pick brought goes too, unless it has been used since.
     const added = line ? blocks[line] : undefined;
     const unused = added?.type === "paragraph" && !added.text && !added.marks ? [added] : [];
@@ -59,6 +60,31 @@ export function undoEdit(step: Step, { blocks, order }: Doc): Edit | undefined {
   }
 }
 
+/** Words can merge with later typing. Replaying a table change needs the same cells in the same places. */
+const matches = (now: Block | undefined, was: Block) =>
+  look(now) === look(was) && JSON.stringify(now?.rows) === JSON.stringify(was.rows);
+
 /** Whether `edit`, which Undo or Redo made before, still fits: what somebody else has changed, moved or taken away since stays so. */
-export const fits = ({ put, place, from }: Edit, { blocks, order }: Doc): boolean =>
-  !from?.some((b) => look(blocks[b.id]) !== look(b)) && !place?.some(({ id, after }) => !put?.some((b) => b.id === id) && order[order.indexOf(id) + 1] !== after);
+export function fits({ put, place = [], from }: Edit, { blocks, order }: Doc): boolean {
+  if (from?.some((b) => !matches(blocks[b.id], b))) return false;
+  return place.every(({ id, after }) => {
+    if (put?.some((b) => b.id === id)) return !blocks[id];
+    const i = order.indexOf(id);
+    return i >= 0 && order[i + 1] === after;
+  });
+}
+
+/** The order before Undo or Redo removed blocks, kept only for the edit that puts them back. */
+export const beforeRemoval = new WeakMap<Edit, string[]>();
+
+export function placeRestored(edit: Edit, doc: Doc): Edit {
+  if (!edit.place?.length) return edit;
+  const before = beforeRemoval.get(edit);
+  if (!before) return edit;
+  // A pasted item can follow another one coming back in the same edit.
+  const here = doc.order.concat(edit.place.map(({ id }) => id));
+  return {
+    ...edit,
+    place: edit.place.map(({ id, after }) => ({ id, ...gapAfter({ after }, before, here) })),
+  };
+}

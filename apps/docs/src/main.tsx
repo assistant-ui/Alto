@@ -34,7 +34,7 @@ import { DocOutline, type DocOutlineHeading } from "./base/doc-outline";
 import { DocTopBar } from "./base/doc-top-bar";
 import { caretIn, wordsIn } from "./base/shared/doc-editable";
 import { pasteList } from "./paste-list";
-import { fits, stepOf, undoEdit, type Step } from "./undo";
+import { beforeRemoval, fits, placeRestored, stepOf, undoEdit, type Step } from "./undo";
 
 /** This page's edits the file hasn't answered yet, made in the document as the file has it. */
 function optimistic(draft: State, command: Statewire.Command<Commands>, sent: StatewireClient.OptimisticContext) {
@@ -146,6 +146,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
     const back = diff(now.order.flatMap((id) => now.blocks[id] ?? []), blocks);
     // A divider or a table came or went: what is typed next goes in the line that was it, or in the one after it.
     const [put] = edit.put ?? [];
+    if (edit.remove?.length && "place" in back) beforeRemoval.set(back, state.order);
     if (put && state.blocks[put.id] && (state.blocks[put.id]!.text === undefined) !== (now.blocks[put.id]?.text === undefined)) {
       const next = now.order.slice(now.order.indexOf(put.id)).find((id) => now.blocks[id]?.text !== undefined);
       gap.current = undefined;
@@ -179,7 +180,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
   function send(raw: Edit, step?: Step) {
     let edit: Edit;
     try {
-      edit = readEdit(raw, state!);
+      edit = readEdit(placeRestored(raw, state!), state!);
     } catch (e) {
       setRefused(({ times }) => ({ times: times + 1, block: raw.put?.[0]?.id ?? "" }));
       return setProblem(errorText(e));
