@@ -1295,8 +1295,10 @@ export class SessionCore {
   async #rpc(f: OpenFile, method: string, params: Record<string, unknown>, by?: { grant: string; client: string; name: string }, sent?: () => void): Promise<unknown> {
     if (f.kind === "connection") return this.#connRpc(f, method, params, by, sent);
     const call = method === "tools/call";
-    const res = await this.#upstream(f, { jsonrpc: "2.0", id: 1, method, params }, AbortSignal.timeout(call ? AGENT_CALL_MS : 60_000), by, sent);
-    const text = await textUpTo(res, MAX_ANSWER);
+    const signal = AbortSignal.timeout(call ? AGENT_CALL_MS : 60_000);
+    const res = await this.#upstream(f, { jsonrpc: "2.0", id: 1, method, params }, signal, by, sent);
+    // By the same limit: on a host the answer may have begun long before it is there.
+    const text = await textUpTo(res, MAX_ANSWER, signal);
     // Shared while it answered: others' words may be in it.
     await this.#mine(f);
     if (text === undefined) throw new UpstreamError(`The file's answer is too large.${call ? " The call itself went through." : ""}`);
