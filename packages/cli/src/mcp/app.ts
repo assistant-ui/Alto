@@ -19,9 +19,7 @@
  * written to a file here (this CLI's `--out` and `--force` say where, SAVE_FLAGS), never printed. Only by a command
  * that asks for one (FILE_TOOLS): another's answer that carries a file writes nothing, and says so.
  *
- * A root can't reach a file on another host, but this CLI can. What such a file is to be told comes in the root's answer
- * as `_meta["alto/relay"]`: `[{ name, url, tool, args }]`, files it lists. Each tool is called there and its answer
- * printed after the root's, but only one whose own server says that it takes such a call (`_meta["alto/relayed"]`).
+ * A root's answer can ask this CLI to call its files' tools (`alto/relay`, `alto/relayed`): the rule is in docs/contract.md.
  */
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -123,6 +121,8 @@ export async function connect(file: McpFile, caller: McpCaller, wait: Wait, head
 
 /** A file that took no connection, so the call it was for never went to it. */
 class NotReached extends Error {}
+/** The failure of a command before anything went out (`sent`: something did), which then says so. */
+const unsent = (error: unknown, sent = false) => (error instanceof NotReached && !sent ? new Error(`${error.message} Nothing was sent.`, { cause: error }) : error);
 
 async function connecting(file: McpFile, caller: McpCaller, headers: Record<string, string>, send?: typeof fetch): Promise<Client> {
   try {
@@ -268,7 +268,7 @@ export async function ask<T>(file: McpFile, name: string, args: Record<string, u
 }
 
 type Told = { name: string; text?: string; error?: string; value?: unknown };
-/** Tells the files a root's answer names (`alto/relay`) what it asks to, at the address the root lists each under. */
+/** Makes the calls a root's answer asks for (`alto/relay`: docs/contract.md). Never throws: what was asked of the root is done. */
 async function relay(asked: unknown, root: McpFile, rootTools: Tool[], meta: Record<string, unknown> | undefined, o: SpanOptions): Promise<Told[]> {
   if (!Array.isArray(asked) || !asked.length) return [];
   // What was asked of the root is done: a list that can't be read only leaves each of these untold.
@@ -630,9 +630,9 @@ export async function runSpan(command: string, span: Span, given: readonly strin
   try {
     return await runTools(command, span, given, io, o);
   } catch (error) {
-    // The file refused before it listed its tools.
+    // The file refused, or wasn't reached, before it listed its tools: a tool's own failure is said in runTools.
     const refused = refusalIn(error);
-    if (!refused) throw error;
+    if (!refused) throw unsent(error);
     return sayRefusal(refused, given, io, o);
   }
 }
@@ -688,8 +688,13 @@ async function runTools(command: string, span: Span, given: readonly string[], i
   };
 
   let called = false;
+  let sent = false;
   let untold = false;
   let refused: Refusal | undefined;
+
+  const saysUnsent = <A extends unknown[]>(run: (...args: A) => Promise<McpToolResult>) => (...args: A) => run(...args).catch((error: unknown): never => {
+    throw unsent(error, sent);
+  });
 
   const kit = {
     name: `alto ${command}`,
@@ -704,7 +709,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
           parameters: parameters(t) as never,
           ...(t.annotations && { annotations: t.annotations as never }),
           ...(t._meta && { _meta: t._meta }),
-          execute: async (given: Record<string, unknown>, ctx: { meta?: Record<string, unknown> }) => {
+          execute: saysUnsent(async (given: Record<string, unknown>, ctx: { meta?: Record<string, unknown> }) => {
             called = true;
             const own = (key: string) => FILE_TOOLS.has(t.name) && Object.hasOwn(SAVE_FLAGS, key) && !Object.hasOwn(t.inputSchema.properties ?? {}, key);
             const args = Object.fromEntries(Object.entries(given).filter(([key]) => key !== "uploaded" && !own(key)));
@@ -724,6 +729,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
             if (uploads.length) {
               if (!o.upload) throw new ToolError("This command can't upload files.", "invalid_args");
               if (places.length !== 1) throw new ToolError(`Name one ${flag ?? "file"} with --${flag ?? "file"} to upload files${args.key ? ` for ${args.key}` : ""}.`, "invalid_args");
+              sent = true;
               args.uploaded = await o.upload(places[0]!, uploads);
             }
             const once = async (file: McpFile & { name?: string }): Promise<Result> => {
@@ -732,12 +738,12 @@ async function runTools(command: string, span: Span, given: readonly string[], i
               // One of several files that is away holds the others' answers up for a while only.
               const answer = await callOn(file, t, args, ctx.meta, across ? { ...o, wait: { ...o.wait, ms: LOOK_WAIT_MS } } : o, key).catch((error: unknown): Result => {
                 const r = refusalIn(error);
-                // True only of a write that is the command's one call, with no file uploaded for it before.
-                if (error instanceof NotReached && !across && !uploads.length && t.annotations?.readOnlyHint !== true) throw new Error(`${error.message} Nothing was sent.`, { cause: error });
+                if (!(error instanceof NotReached)) sent = true;
                 if (!r || across === "merge" || across === "lines") throw error;
                 refused = r;
                 return { content: [{ type: "text", text: refused.message }], isError: true };
               });
+              sent = true;
               const result = FILE_TOOLS.has(t.name) && !o.noFiles ? answer : withoutFiles(answer, t.name);
               if (!result.isError) await o.after?.(file, result, io);
               return result;
@@ -777,7 +783,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
             }
             const answers = await Promise.all(parts.map(async (p) => ({ name: p.name, ...(await once(p).then((result) => ({ result }), (error: unknown) => ({ error })))})));
             return joined(to.across, answers, args.json === true);
-          },
+          }),
         }),
       ]),
     ),

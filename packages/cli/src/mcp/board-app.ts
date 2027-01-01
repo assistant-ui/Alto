@@ -9,7 +9,7 @@
  * never touch the network to be routed. While the workspace can't be reached (asked for 15 s, then for a minute without a wait: spanToolNames) the inboxes
  * attached here are asked directly. `alto inbox --help` lists the tools.
  *
- * Until those are tools, three things the module did around an inbox's command are done here too: a named date given to
+ * Three things the module did around an inbox's command are done here too: a named date given to
  * `--until` (the workspace's), an agent's ending that names another inbox's task, and a
  * task the inbox filed into its person's session (the tool's `_meta["board/session"]`, as the module's session line).
  */
@@ -203,7 +203,7 @@ function moduleOnly(argv: readonly string[]): boolean {
   return LOCAL.has(first) || (first === "add" && argv.some((a) => a === "--message" || a.startsWith("--message=")));
 }
 
-const FOOTER = "\nOn this machine too: alto inbox help lists every command, the ones that aren't tools yet (stream, hook, session, thread, triage, agent, …) with them.";
+const FOOTER = "\nOn this machine too: alto inbox help lists every command, the ones that aren't tools (stream, hook, session, thread, triage, agent, …) with them.";
 
 const UNREACHABLE = "None of your inboxes can be reached now, so nothing was sent. Try again in a minute.";
 

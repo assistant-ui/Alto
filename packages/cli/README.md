@@ -5,7 +5,7 @@ Claude Code, Codex and Antigravity's CLI (`alto agent [--claude | --codex | --an
 `alto inbox antigravity`). Only Claude Code gets the plugin, so only it gets permission prompts in Inbox and the
 inbox check before a session stops.
 
-Its Inbox commands are `alto inbox <command>`: Inbox's tools over MCP (below, "Other apps"), and the Inbox module for what isn't a tool yet. The commands every app shares (sign-in, attach, the
+Its Inbox commands are `alto inbox <command>`: Inbox's tools over MCP (below, "Other apps"), and the Inbox module for what isn't a tool. The commands every app shares (sign-in, attach, the
 stream, the hooks, pairing, presence, names, updates) are `alto <command>`, and each runs in the Inbox module, since
 Inbox is the one app with events and hooks here (`src/edition.ts` names them).
 
@@ -73,9 +73,8 @@ in to one (harness-launcher's `headersCommand`).
 A command can span several files of one app: a root file whose MCP server lists the others with a tool marked
 `_meta["alto/files"]` (its value is the flag that names one). A tool goes to the file that flag names, to the root
 when only the root has it, by `_meta["alto/routeBy"]` (the file whose name prefixes that argument: `AUI-12` is AUI),
-to every file by `_meta["alto/across"]` (`merge`, `lines`, or `first` until one answers), else to the only one. What a root
-can't tell a file on another host itself, its answer asks the CLI to (`_meta["alto/relay"]`), and the CLI does where that
-file's tool takes it (`_meta["alto/relayed"]`). A result
+to every file by `_meta["alto/across"]` (`merge`, `lines`, or `first` until one answers), else to the only one. A root's answer
+can ask the CLI to call its files' tools (`alto/relay`, `alto/relayed`: the rule is in `docs/contract.md`). A result
 with a file's bytes (an embedded resource) is written to disk (`--out`, `--force`), never printed, by a tool named
 `file`; any other's writes nothing, and says so. (An inbox's files: `alto inbox attachment get`, the CLI's own command.) Without `--out`, a picture, sound, film,
 PDF, CSV or zip keeps its name and any other file is saved as `file`, with its ending where it is a text's or a document's
@@ -83,7 +82,7 @@ PDF, CSV or zip keeps its name and any other file is saved as `file`, with its e
 
 `alto inbox` is Inbox's tools this way: your workspace (attached by `alto inbox workspace attach`, or found by
 `alto attach`) at `<workspace>/mcp`, and each inbox it links at `<board>/mcp`; with no workspace, the inboxes attached
-here (`src/mcp/board-app.ts`). A command that isn't a tool yet, and every command while the inboxes serve no MCP, runs in the
+here (`src/mcp/board-app.ts`). A command that isn't a tool, and every command while the inboxes serve no MCP, runs in the
 Inbox module as before.
 
 `alto inbox attachment get <id>` looks in your workspace first, then in the inboxes attached on this machine, then in
