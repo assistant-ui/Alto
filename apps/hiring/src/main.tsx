@@ -2,13 +2,13 @@
 // and the commands are the file's Statewire host's (backend/src/host.ts). The one open is in the address (#HC-7), so a link
 // opens it and Back closes it.
 import "./styles.css";
-import type { LiveWorker } from "@alto-os/sdk";
+import { CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { TooltipProvider } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
 import { Toasts, type Toast } from "alto-ui/kit/toasts";
 import "alto-ui/kit/mark-space";
-import { useCanWrite, Waiting } from "alto-ui/live";
+import { canWrite, useCanWrite, Waiting } from "alto-ui/live";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
@@ -44,9 +44,22 @@ const Alone = ({ children }: { children?: string }) => (
   </p>
 );
 
-function Hiring({ worker }: { worker: LiveWorker }) {
+/** `onBarred`: this person may not see the candidates any more. */
+function Hiring({ worker, onBarred }: { worker: LiveWorker; onBarred: () => void }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic });
+  // Alto cuts the line of somebody whose role changed, and the file refuses a viewer the next one. What is on the page would
+  // stay there, under "Offline": so their role is asked for as soon as the line is cut.
+  const { degraded } = connection;
+  useEffect(() => {
+    if (!degraded) return;
+    let gone = false;
+    worker.info().then(
+      ({ roles }) => !gone && !canWrite(roles) && onBarred(),
+      (e: unknown) => !gone && e instanceof CloudError && e.status === 403 && onBarred(),
+    );
+    return () => void (gone = true);
+  }, [degraded, worker, onBarred]);
   const [filter, setFilter] = useState<Filter>({ stage: "open", role: null });
   const [toasts, setToasts] = useState<Toast[]>([]);
   const top = useRef(0);
@@ -116,10 +129,12 @@ function Hiring({ worker }: { worker: LiveWorker }) {
 }
 
 function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
-  const canWrite = useCanWrite(worker);
+  const mayWrite = useCanWrite(worker);
+  const [barred, setBarred] = useState(false);
+  const bar = useCallback(() => setBarred(true), []);
   if (!worker) return <Alone>{problem}</Alone>;
   // A viewer's connection is refused (backend/src/index.ts), so none is made.
-  return canWrite ? <Hiring worker={worker} /> : <Alone>Only the owner and editors of this file see its candidates.</Alone>;
+  return mayWrite && !barred ? <Hiring worker={worker} onBarred={bar} /> : <Alone>Only the owner and editors of this file see its candidates.</Alone>;
 }
 
 void openAppFile("Hiring", "Open a Hiring file from Alto's Home.").then((shown) =>
