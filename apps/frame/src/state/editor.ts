@@ -86,12 +86,12 @@ export interface EditorState {
 
 type Listener = () => void;
 
-/** Where a shared file's editor sends each batch that changed its document (sync.ts). */
+/** Where an editor sends each batch that changed its document: to the file (sync.ts). */
 type Send = (ops: readonly Op[]) => void | Promise<{ gone: string[] } | undefined>;
 
 /**
  * Editor state outside React. Every document change of its own goes through `commit` or a history step, and each
- * batch goes to `send` too when the file is shared; `receive` takes the shared document back.
+ * batch goes to `send` too, none in Alto's Preview of the app (main.tsx); `receive` takes the file's document back.
  */
 export class Editor {
   private state: EditorState;
@@ -135,11 +135,6 @@ export class Editor {
     return this.state.preview ?? this.state.doc;
   }
 
-  /** Whether its changes go to a file others may have open. */
-  get shared() {
-    return !!this.send;
-  }
-
   set(patch: Partial<EditorState>) {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
@@ -153,8 +148,7 @@ export class Editor {
       return;
     }
     const result = transact(this.state.doc, ops);
-    // A batch that would break the tree (a node under a parent that is gone) is refused, as the shared file's host
-    // refuses it: saved, it would keep the file from opening.
+    // A batch that would break the tree (a node under a parent that is gone) is refused, as the file's host refuses it.
     const broken = treeError(result.doc.nodes);
     if (broken) {
       this.set({ ...cleared, notice: "That change wasn't made: it would leave a layer without its frame." });
@@ -220,7 +214,7 @@ export class Editor {
   private step(result: ReturnType<typeof undo>) {
     if (!result || this.state.readOnly) return;
     const { nodes } = result.doc;
-    // As a commit is refused (above): saved, a broken tree would keep the file from opening. The step goes, or it would stand in the way of those before it, and isn't there to do again.
+    // As a commit is refused (above). The step goes, or it would stand in the way of those before it, and isn't there to do again.
     if (treeError(nodes)) {
       const { undo: taken, redo: made } = this.state.history;
       const { undo, redo } = result.history;

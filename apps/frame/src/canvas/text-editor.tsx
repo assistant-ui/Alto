@@ -43,12 +43,11 @@ function TextArea() {
     written.current = value;
     // Not as the input comes: the field would be drawn again with the words it had.
     see.current();
-    if (!editor.shared) return saveTextEdit(editor, value);
     const timer = setTimeout(() => saveTextEdit(editor, value), PAUSE_MS);
     return () => clearTimeout(timer);
   }, [editor, value]);
   useEffect(() => {
-    // Before the page's own last save (app.tsx useAutosave), and what a shared file still sends.
+    // Before what the file is still sent.
     return onPageAway(() => saveTextEdit(editor, written.current), undefined, true);
   }, [editor]);
   if (!textEdit) return null;

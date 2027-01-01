@@ -1,10 +1,12 @@
-// A design made on this device, moved into its file's LiveWorker once Alto moved the file to the person's host
-// (main.tsx). This origin's IndexedDB is only a cache (Safari wipes it at every quit), so the
-// design goes to the file and then leaves here.
+// A design from before January 1, 2027, when one made signed out was kept in this browser only. It goes into its file's
+// LiveWorker once Alto has made the file in the person's account (the manifest's alto.movesIn), and then leaves here; until
+// then left-here.tsx shows that it is still here. No page makes such a design any more, so this may go from April 1, 2027,
+// with left-here.tsx, movesIn, forgetDesign (storage.ts) and parseDoc.
 import { markOf } from "alto-ui/as-seen";
 import { type MoveIn, type MoveWords, type Part } from "alto-ui/move-in";
 import { localMatrix, transformPoint } from "../shared/model/geometry";
 import { parseDoc } from "../shared/model/serialize";
+import { forgetDesign, load } from "./storage";
 import type { Op, SceneNode, Vec, Viewport } from "../shared/model/types";
 
 const utf8 = new TextEncoder();
@@ -85,14 +87,11 @@ function shiftOf(group: string, kept: ReadonlyMap<string, SceneNode>, file: Read
   return [...votes.values()].reduce((most, vote) => (vote.n > most.n ? vote : most), { by: { x: 0, y: 0 }, n: 0 }).by;
 }
 
-/** A design this device kept for the file before it moved to a host: how to read it, and how to delete it here once moved, if it is still `json`. */
-export type Kept = { id: string; load: () => Promise<string | undefined>; forget: (json: string) => Promise<boolean> };
-
 /**
- * How it moves into the file `to` (alto-ui/move-in): the nodes the file doesn't have yet, a batch at a time, through the
- * file's own `apply`, and first the viewport, which this device keeps (`look`).
+ * How what this device kept for the live file `id` moves into the file `to` (alto-ui/move-in): the nodes the file doesn't
+ * have yet, a batch at a time, through the file's own `apply`, and first the viewport, which this device keeps (`look`).
  */
-export function moveOf({ id, load, forget }: Kept, to: string, file: () => Readonly<Record<string, SceneNode>>, apply: (ops: Op[]) => Promise<unknown>, look: (viewport: Viewport) => Promise<unknown>): MoveIn {
+export function moveOf(id: string, to: string, file: () => Readonly<Record<string, SceneNode>>, apply: (ops: Op[]) => Promise<unknown>, look: (viewport: Viewport) => Promise<unknown>): MoveIn {
   /** As it was read last: another tab may still change it. */
   let json: string | undefined;
   let design: ReturnType<typeof designToMove>;
@@ -122,7 +121,7 @@ export function moveOf({ id, load, forget }: Kept, to: string, file: () => Reado
     key: `frame:${id}`,
     to,
     async read() {
-      const now = await load();
+      const now = await load(id);
       if (now !== json) {
         json = now;
         design = json === undefined ? undefined : designToMove(json);
@@ -152,7 +151,7 @@ export function moveOf({ id, load, forget }: Kept, to: string, file: () => Reado
       });
     },
     addOwn: (viewport) => look(viewport as Viewport),
-    drop: () => forget(json!),
+    drop: () => forgetDesign(id, json!),
   };
 }
 

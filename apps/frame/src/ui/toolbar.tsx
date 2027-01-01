@@ -1,5 +1,4 @@
 import { AppName } from "alto-ui/app-name";
-import { ErrorLine } from "alto-ui/kit/error-line";
 import { keys, MAC } from "alto-ui/kit/tip";
 import { useEffect, useRef, useState } from "react";
 import { selectTool, step } from "../canvas/tools";
@@ -91,8 +90,7 @@ export function HistoryButtons() {
   );
 }
 
-/** `saveError`: the last change isn't saved on this device; the next one tries again. */
-export function Toolbar({ sheet, onSheet, isPhone, saveError }: { sheet: Sheet; onSheet: (sheet: Sheet) => void; isPhone: boolean; saveError: boolean }) {
+export function Toolbar({ sheet, onSheet, isPhone }: { sheet: Sheet; onSheet: (sheet: Sheet) => void; isPhone: boolean }) {
   const editor = useEditor();
   const tool = useEditorState((s) => s.tool);
   const readOnly = useEditorState((s) => s.readOnly);
@@ -107,11 +105,6 @@ export function Toolbar({ sheet, onSheet, isPhone, saveError }: { sheet: Sheet; 
           <IconButton key={t.tool} icon={t.tool} label={`${t.label} (${t.key})`} pressed={tool === t.tool} onClick={() => selectTool(editor, t.tool)} />
         ))}
       </nav>
-      {saveError && (
-        <ErrorLine className="shrink-0 px-1 text-[11px]">
-          Couldn't save
-        </ErrorLine>
-      )}
       {!isPhone && <HistoryButtons />}
       <ZoomMenu />
       {isPhone && (

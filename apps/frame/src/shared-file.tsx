@@ -1,6 +1,6 @@
-// A cloud file's page: the design is the file's LiveWorker's (backend/src/host.ts), live for everyone on the file over
-// Statewire, and only the viewport stays on this device. The editor is the local one with the sync hooked in (sync.ts):
-// its batches go out as `apply` commands, and the shared nodes, with its own unanswered batches on top, come back
+// A file's page: the design is its LiveWorker's (backend/src/host.ts), live for everyone on the file over Statewire, and
+// only the viewport stays on this device. The editor knows nothing of the wire, and the sync is hooked in (sync.ts): its
+// batches go out as `apply` commands, and the shared nodes, with its own unanswered batches on top, come back
 // through editor.receive. Where this person points and what they selected go out as the page's context.
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
@@ -9,39 +9,71 @@ import { shownInside } from "alto-ui/here";
 import { useCanWrite, Waiting } from "alto-ui/live";
 import { useMoveIn, useMoveSend } from "alto-ui/move-in";
 import { MoveNotes } from "alto-ui/move-notes";
-import { Sending } from "alto-ui/on-page-away";
+import { onPageAway, Sending } from "alto-ui/on-page-away";
 import { RefusedWords } from "alto-ui/unsaved";
 import { useRefusedWords } from "alto-ui/use-refused-words";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useStatewire } from "statewire";
 import type { Commands, Presence, State } from "../backend/src/host";
 import { useKeepUnsent } from "../../shared/use-keep-unsent";
-import { Opening, typing, Workspace, type Kept } from "./app";
+import { Opening, typing, Workspace } from "./app";
 import { Peers } from "./canvas/peers";
 import { emptyDoc } from "../shared/model/nodes";
 import { parseViewport } from "../shared/model/serialize";
 import type { Op, Vec, Viewport } from "../shared/model/types";
 import { Editor, VIEW_ONLY } from "./state/editor";
-import type { Storage } from "./storage";
-import { MOVE_WORDS, moveOf, type Kept as KeptDesign } from "./move";
+import { MOVE_WORDS, moveOf } from "./move";
+import { load, save } from "./storage";
 import { HEARTBEAT_MS, newest, optimistic, peers, PRESENCE_MS, STALE_MS, track, type Seen } from "./sync";
 
-/** A cloud file keeps only its viewport on this device: its nodes are the LiveWorker's. */
-const keepViewport: Kept = ({ viewport: { x, y, zoom } }) => ({ x, y, zoom });
+/** Quiet time after the last move of the canvas before the viewport is saved. */
+const SAVE_DEBOUNCE_MS = 500;
 
 /** The viewport this device last had on the file: undefined while it loads, null when there is none. */
-function useSavedViewport(storage: Storage): Viewport | null | undefined {
+function useSavedViewport(key: string): Viewport | null | undefined {
   const [viewport, setViewport] = useState<Viewport | null>();
   useEffect(() => {
-    storage.load().then(
+    load(key).then(
       (json) => setViewport((json !== undefined && parseViewport(json)) || null),
       (error: unknown) => {
         console.error("[frame] couldn't read the saved viewport:", error);
         setViewport(null);
       },
     );
-  }, [storage]);
+  }, [key]);
   return viewport;
+}
+
+/** Keeps the editor's viewport on this device, a moment after each move and as the page goes. */
+function useKeepViewport(editor: Editor | undefined, key: string) {
+  useEffect(() => {
+    if (!editor) return;
+    let saved = editor.getState().viewport;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const flush = (leaving = false) => {
+      clearTimeout(timer);
+      const { viewport } = editor.getState();
+      if (viewport === saved) return;
+      save(key, JSON.stringify(viewport), leaving).then(
+        () => (saved = viewport),
+        (error: unknown) => console.error("[frame] couldn't save the viewport:", error),
+      );
+    };
+    let seen = saved;
+    const unsubscribe = editor.subscribe(() => {
+      const { viewport } = editor.getState();
+      if (viewport === seen) return;
+      seen = viewport;
+      clearTimeout(timer);
+      timer = setTimeout(flush, SAVE_DEBOUNCE_MS);
+    });
+    const offAway = onPageAway(() => flush(), () => flush(true));
+    return () => {
+      flush();
+      unsubscribe();
+      offAway();
+    };
+  }, [editor, key]);
 }
 
 /** The people on the file in their Alto names, fetched again when someone new shows up. */
@@ -83,7 +115,9 @@ function PresenceLayer({ worker, onCursor }: { worker: LiveWorker; onCursor: (cu
 const writtenIn = (ops: readonly Op[]): Record<string, string> =>
   Object.fromEntries(ops.flatMap((op) => (op.type === "create" && op.node.type === "text" ? [[op.node.id, op.node.content]] : op.type === "set" && op.props.content !== undefined ? [[op.id, op.props.content]] : [])));
 
-export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; viewport: Storage; kept?: KeptDesign }) {
+/** `id`: the live file's, for what this device keeps of it. `kept`: it has a design to move in (move.ts). */
+export function SharedFile({ worker, id, kept }: { worker: LiveWorker; id: string; kept: boolean }) {
+  const viewportKey = `${id}:viewport`;
   const unsent = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => {
     if (method !== "apply") return undefined;
     const written = Object.entries(writtenIn(params[0]));
@@ -92,16 +126,17 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
   });
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, getState, commands, invoke, outbox, connection, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic, ...unsent.keeps });
-  const saved = useSavedViewport(viewport);
+  const saved = useSavedViewport(viewportKey);
 
   const sendMove = useMoveSend({ invoke, outbox, connection });
   // This device's design goes into the file (move.ts); the copy here goes once all of it is in.
   const moved = useMoveIn(
-    state !== undefined && !!kept,
-    () => [moveOf(kept!, worker.id, () => getState()!.nodes, (ops) => sendMove("apply", ops), ({ x, y, zoom }) => viewport.save(JSON.stringify({ x, y, zoom })))],
+    state !== undefined && kept,
+    () => [moveOf(id, worker.id, () => getState()!.nodes, (ops) => sendMove("apply", ops), (viewport) => save(viewportKey, JSON.stringify(viewport)))],
     MOVE_WORDS,
   );
   const [editor, setEditor] = useState<Editor>();
+  useKeepViewport(editor, viewportKey);
   const [me, setMe] = useState<string>();
   const [tab] = useState(() => crypto.randomUUID());
   // Nothing changes in a page that is only shown inside another.
@@ -196,8 +231,8 @@ export function SharedFile({ worker, viewport, kept }: { worker: LiveWorker; vie
       mine.current.cursor = cursor;
       tell();
     };
-    return <Workspace editor={editor} storage={viewport} kept={keepViewport} layer={<PresenceLayer worker={worker} onCursor={onCursor} />} />;
-  }, [editor, viewport, worker, tell]);
+    return <Workspace editor={editor} layer={<PresenceLayer worker={worker} onCursor={onCursor} />} />;
+  }, [editor, worker, tell]);
   const presence = useMemo(() => ({ presence: state?.presence ?? {}, me: me ?? said }), [state?.presence, said, me]);
   if (!workspace) {
     return (
