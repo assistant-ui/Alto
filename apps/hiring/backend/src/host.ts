@@ -337,7 +337,7 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
       }),
       roles: held({
         description: "Saves the open roles as the job pages list them now, all of them: one that is left out is closed. Without `roles`, they stay, and `error` says why they couldn't be read.",
-        parameters: object({ roles: list(object({ id: { type: "string", maxLength: 100, pattern: "^[a-z0-9][a-z0-9-]*$" }, title: text(200), url: url(), summary: text(600), location: text(200), type: text(100), comp: text(200) }, "id", "title", "url", "summary"), 100), error: text(300) }),
+        parameters: object({ roles: list(object({ id: { type: "string", maxLength: 100, pattern: "^[a-z0-9][a-z0-9-]*$" }, title: text(200), url: url(), summary: text(600), location: text(200), type: text(100), comp: text(200), words: list(text(40), 30, "Other words for it in what people write, as full stack. Left out, they stay.") }, "id", "title", "url", "summary"), 100), error: text(300) }),
         execute: ({ roles: found, error }, { caller }) => {
           if (!found && !error) throw no("Give the roles, or the error.", "invalid");
           return as(caller, "roles", found as Parameters<Store["setRoles"]>[0], error);

@@ -63,6 +63,8 @@ const MAX_FILES = 40;
 const no = (message: string, code: string) => new StatewireReject(message, { code });
 const clean = (s: string | undefined, max = 300) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 const norm = (email: string | undefined) => email?.trim().toLowerCase() || undefined;
+/** What is given, with their words cut to what is kept: a stranger wrote them, and all that looks through them here has that bound. */
+const bounded = (input: CandidateInput): CandidateInput => ({ ...input, ...(input.message !== undefined && { message: input.message.slice(0, MAX_TEXT) }) });
 /** Which file one is, among a candidate's: its attachment, else its mail and name (two mails may each bring a resume.pdf). */
 const fileId = (f: HiringFile) => f.attachment ?? (f.mailId ? `${f.mailId}/${f.name}` : f.name);
 
@@ -190,7 +192,7 @@ export class Store {
 
   #message(input: CandidateInput, at: string): HiringMessage | undefined {
     if (!input.message?.trim()) return undefined;
-    return { at: input.receivedAt ?? at, from: "candidate", text: input.message.slice(0, MAX_TEXT), ...(input.subject && { subject: clean(input.subject) }), ...(input.mailId && { mailId: input.mailId }), ...(input.link && { link: input.link }) };
+    return { at: input.receivedAt ?? at, from: "candidate", text: input.message, ...(input.subject && { subject: clean(input.subject) }), ...(input.mailId && { mailId: input.mailId }), ...(input.link && { link: input.link }) };
   }
 
   /** A role as somebody names it: a listed one's id or title, or a bucket. */
@@ -205,7 +207,7 @@ export class Store {
 
   /** Adds a candidate, or, where the same mail, chat or address is here, brings that one up to date. */
   add(sent: CandidateInput, by: HiringActor): { candidate: Candidate; created: boolean } {
-    const input = { ...sent, role: this.#role(sent.role) };
+    const input = { ...bounded(sent), role: this.#role(sent.role) };
     const name = clean(input.name, 120);
     const at = new Date().toISOString();
     const was = this.#known(input);
@@ -216,13 +218,12 @@ export class Store {
       return { candidate: this.#save(c), created: false };
     }
     if (!name && !norm(input.email)) throw no("A candidate needs a name or an address.", "invalid");
-    const text = `${input.subject ?? ""}\n${input.aim ?? ""}\n${input.message ?? ""}`;
     const c: Candidate = {
       key: this.#nextKey(),
       name,
       ...(norm(input.email) && { email: norm(input.email) }),
       ...(input.contact && { contact: clean(input.contact, 200) }),
-      role: input.role ?? roleFor(text, this.roles()),
+      role: input.role ?? roleFor(`${input.subject ?? ""}\n${input.aim ?? ""}`, input.message ?? "", this.roles()),
       aim: clean(input.aim ?? input.subject ?? (input.message ? askLine(input.message) : ""), 200) || "Asked about a role",
       source: input.source ?? (input.mailId?.startsWith("microsoft") ? "outlook" : input.mailId ? "gmail" : input.chatId ? "beeper" : "other"),
       ...(input.account && { account: input.account }),
@@ -282,8 +283,9 @@ export class Store {
   }
 
   update(key: string, sent: CandidateInput, by: HiringActor): Candidate {
-    const c = this.#patched(this.get(key), { ...sent, role: this.#role(sent.role) }, by);
-    const message = this.#message(sent, new Date().toISOString());
+    const input = { ...bounded(sent), role: this.#role(sent.role) };
+    const c = this.#patched(this.get(key), input, by);
+    const message = this.#message(input, new Date().toISOString());
     if (message) c.messages = addMessage(c.messages, message);
     return this.#save(c);
   }
@@ -331,7 +333,7 @@ export class Store {
     const at = new Date().toISOString();
     const before = new Map(this.roles().map((r) => [r.id, r]));
     for (const r of listed ?? [])
-      this.#sql(`INSERT INTO hiring_roles (id, data, open, first_at) VALUES (?, ?, 1, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, open = 1`, r.id, JSON.stringify({ ...r, syncedAt: at }), before.get(r.id)?.firstSeenAt ?? at);
+      this.#sql(`INSERT INTO hiring_roles (id, data, open, first_at) VALUES (?, ?, 1, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, open = 1`, r.id, JSON.stringify({ ...r, words: r.words ?? before.get(r.id)?.words, syncedAt: at }), before.get(r.id)?.firstSeenAt ?? at);
     const now = new Set((listed ?? [...before.values()].filter((r) => r.open)).map((r) => r.id));
     const closed = [...before.values()].filter((r) => r.open && !now.has(r.id)).map((r) => r.id);
     for (const id of closed) this.#sql(`UPDATE hiring_roles SET open = 0 WHERE id = ?`, id);

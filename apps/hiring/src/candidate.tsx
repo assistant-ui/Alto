@@ -191,8 +191,8 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
             </Button>
             {c.interview?.outbox ? (
               <span className={IN_OUTBOX} data-hiring-invited>
-                Invite in Outbox
-                <span className="text-muted-foreground tabular-nums">{c.interview.outbox}</span>
+                {c.interview.sentAt ? "Invite sent" : "Invite in Outbox"}
+                <span className="text-muted-foreground tabular-nums">{c.interview.sentAt ? day(c.interview.sentAt) : c.interview.outbox}</span>
               </span>
             ) : c.inviteAskedAt ? (
               <span className="px-1 text-xs text-muted-foreground" data-hiring-invite-pending>
@@ -208,8 +208,8 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
             )}
             {c.rejection?.outbox ? (
               <span className={IN_OUTBOX} data-hiring-rejection>
-                Rejection in Outbox
-                <span className="text-muted-foreground tabular-nums">{c.rejection.outbox}</span>
+                {c.rejection.sentAt ? "Rejection sent" : "Rejection in Outbox"}
+                <span className="text-muted-foreground tabular-nums">{c.rejection.sentAt ? day(c.rejection.sentAt) : c.rejection.outbox}</span>
               </span>
             ) : c.rejection?.requestedAt ? (
               <span className="px-1 text-xs text-muted-foreground" data-hiring-rejection-pending>

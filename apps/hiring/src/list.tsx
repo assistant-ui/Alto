@@ -256,7 +256,7 @@ function CandidateCard({ c, roles, ask, onOpen }: { c: Listed; roles: readonly H
           <span className="mt-1.5 text-11 font-medium text-amber-700 dark:text-amber-400">{waiting ?? "Not screened"}</span>
         )}
         {c.summary && waiting && <span className="mt-1 text-11 font-medium text-amber-700 dark:text-amber-400">{waiting}</span>}
-        {c.rejection?.outbox && <span className="mt-1 text-11 text-muted-foreground">Rejection in Outbox · {c.rejection.outbox}</span>}
+        {c.rejection?.outbox && <span className="mt-1 text-11 text-muted-foreground">{c.rejection.sentAt ? `Rejection sent · ${day(c.rejection.sentAt)}` : `Rejection in Outbox · ${c.rejection.outbox}`}</span>}
       </button>
     </li>
   );

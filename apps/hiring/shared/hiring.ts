@@ -38,6 +38,8 @@ export type HiringRole = {
   location?: string;
   type?: string;
   comp?: string;
+  /** Other words for it in what people write: "full stack". */
+  words?: string[];
   /** Still listed when the roles were last read. */
   open: boolean;
   firstSeenAt: string;
@@ -181,25 +183,34 @@ const ASKS: readonly RegExp[] = [
   /\b(?:positions?|roles?) (?:and|or) internships?\b/i,
 ];
 
-/** Which role an ask is for: a listed role when its words say so, an internship, else an open application. */
-export function roleFor(text: string, roles: readonly Pick<HiringRole, "id" | "title" | "open">[]): string {
-  const has = (id: string) => roles.some((r) => r.id === id && r.open);
-  if (/\bintern(?:ship)?s?\b/i.test(text)) return "internship";
-  if (has("developer-relations") && /\b(?:dev ?rel|developer relations|developer advoca|community)\b/i.test(text)) return "developer-relations";
-  if (has("design-engineer") && /\b(?:design engineer|designer|design|ui\/ux|ux)\b/i.test(text)) return "design-engineer";
-  if (has("software-engineer") && /\b(?:engineer(?:ing)?|developer|swe|full[- ]?stack|front[- ]?end|back[- ]?end|ml|ai|software)\b/i.test(text)) return "software-engineer";
-  // A role named by its title.
-  for (const r of roles) if (r.open && text.toLowerCase().includes(r.title.toLowerCase())) return r.id;
-  return "general";
+const sentences = (text: string) => text.split(/\r?\n\r?\n/).flatMap((part) => part.replace(/\s+/g, " ").trim().split(/(?<=[.!?]) /)).filter(Boolean);
+const asksIn = (text: string) => sentences(text).filter((s) => ASKS.some((r) => r.test(s)));
+/** Whether `text` has these words, as words. */
+const says = (text: string, words: string) => new RegExp(`(?<![\\p{L}\\d])${words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\d])`, "iu").test(text);
+
+/**
+ * Which role an ask is for. What they ask for says it first (`aim`: a subject, a line), then the sentences that ask in
+ * what they wrote: an internship, a listed role by its title, or by another word for it. Elsewhere in it only a title
+ * counts: many were an intern once, or write of AI. Else it is an open application.
+ */
+export function roleFor(aim: string, message: string, roles: readonly Pick<HiringRole, "id" | "title" | "open" | "words">[]): string {
+  const open = roles.filter((r) => r.open);
+  const titled = (text: string) => open.find((r) => says(text, r.title))?.id;
+  for (const text of [aim, asksIn(message).join("\n")]) {
+    const hit = /\bintern(?:ship)?s?\b/i.test(text) ? "internship" : (titled(text) ?? open.find((r) => r.words?.some((w) => says(text, w)))?.id);
+    if (hit) return hit;
+  }
+  return titled(message) ?? "general";
 }
 
 /** The sentence an ask is in (for chats, which have no subject), trimmed. */
 export function askLine(text: string): string {
-  const sentences = text.replace(/\s+/g, " ").split(/(?<=[.!?])\s+/);
-  const hit = sentences.find((s) => ASKS.some((r) => r.test(s))) ?? sentences[0] ?? "";
+  const hit = asksIn(text)[0] ?? sentences(text)[0] ?? "";
   return hit.length > 140 ? `${hit.slice(0, 139).trimEnd()}…` : hit;
 }
 
+/** A name that may be a page of theirs, with what ends a sentence after it. */
+const HOST = /\.(?:com|io|dev|me|ai|app|co|org|net|in|sh|xyz|tech|site|page|so)[.-]*$/i;
 const SKIP_HOSTS = /(?:^|\.)(?:google\.com|gmail\.com|googleusercontent\.com|outlook\.com|live\.com|office\.com|microsoft\.com|aka\.ms|calendly\.com|cal\.com|zoom\.us|w3\.org|schema\.org|gstatic\.com|apple\.com|icloud\.com)$/i;
 
 /** A Google redirect's target (`google.com/url?q=…`), else the link as is. */
@@ -215,9 +226,13 @@ function unwrap(url: string) {
 export function linksIn(text: string, ours: readonly string[] = []): HiringLink[] {
   const found: HiringLink[] = [];
   const seen = new Set<string>();
-  const raw = text.match(/\b(?:https?:\/\/)?(?:www\.)?[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:com|io|dev|me|ai|app|co|org|net|in|sh|xyz|tech|site|page|so|vercel\.app|github\.io)(?:\/[^\s<>()"'\],]*)?/gi) ?? [];
-  for (const r of raw) {
-    let url = unwrap(r.replace(/[.,;:!?)\]]+$/, ""));
+  for (const m of text.matchAll(/(?:https?:\/\/)?([a-z0-9][a-z0-9.-]*)(\/[^\s<>()"'\],]*)?/gi)) {
+    const [whole, name, path = ""] = m;
+    // A mail address has a host in it, too, and a path with an @ is somebody's name somewhere.
+    if (whole.length > 2000 || text[m.index - 1] === "@" || text[m.index + whole.length] === "@" || path.includes("@") || !HOST.test(name!)) continue;
+    let end = whole.length;
+    while (".,;:!?-".includes(whole[end - 1]!)) end--;
+    let url = unwrap(whole.slice(0, end));
     if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
     let u: URL;
     try {
@@ -226,12 +241,11 @@ export function linksIn(text: string, ours: readonly string[] = []): HiringLink[
       continue;
     }
     const host = u.hostname.replace(/^www\./, "").toLowerCase();
-    if (r.includes("@") || /@/.test(text.slice(Math.max(0, text.indexOf(r) - 1), text.indexOf(r)))) continue;
     let kind: HiringLinkKind;
     if (host === "github.com") {
       if (!/^\/[\w.-]+/.test(u.pathname)) continue;
       kind = "github";
-    } else if (host.endsWith("linkedin.com")) {
+    } else if (host === "linkedin.com" || host.endsWith(".linkedin.com")) {
       if (!/^\/(?:in|pub)\//.test(u.pathname)) continue;
       kind = "linkedin";
     } else if (host === "x.com" || host === "twitter.com") {
