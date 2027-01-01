@@ -11,9 +11,9 @@
  *   1. the file `--<flag>` names (the flag is the `alto/files` value: `--board AUI`), taken out before the tool sees it;
  *   2. the root, for a tool only the root has;
  *   3. for a tool marked `alto/routeBy: "<arg>"`, the file whose name prefixes that argument's value (`AUI-12`: AUI);
- *   4. for one marked `alto/across`, every file: `merge` (their answers a blank line apart, --json one object, arrays
- *      joined), `lines` (one after another, --json one list), `first` (only a tool that
- *      reads: the root, then each file, until one answers);
+ *   4. for one that only reads and that every file marks `alto/across`, every file: `merge` (their answers a blank line
+ *      apart, --json one object, arrays joined), `lines` (one after another, --json one list), `first` (the root, then
+ *      each file, until one answers);
  *   5. the only file; with several, none: a usage error naming them.
  * A result's file, a link (`resource_link` on the answering file's origin) or a small one's bytes (`resource.blob`), is
  * written to a file here (this CLI's `--out` and `--force` say where, SAVE_FLAGS), never printed. Only by a command
@@ -580,6 +580,16 @@ async function spanTools(span: Span, o: SpanOptions, fresh = false): Promise<{ t
   return { tools, rootTools: names, rootNames: listed?.names ?? [], parts, ...(flag && { flag }), ...(instructions !== undefined && { instructions }) };
 }
 
+/**
+ * Whether every file says that its tool `name` reads and goes across in this way (`alto/across`). The tools of a span are
+ * the first file's that answers, and its word alone mustn't send what was typed to the others, or to itself. A file that
+ * can't be asked is taken by its list as last kept; one never listed here says nothing.
+ */
+async function allSay(parts: Span["parts"], name: string, across: unknown, o: SpanOptions): Promise<boolean> {
+  const lists = await Promise.all(parts.map((p) => toolsOf(p, { ...o, wait: { ...o.wait, ms: 0 } }).then((l) => l.tools, () => readJson<{ tools?: Tool[] }>(cacheFile(p.endpoint), {}).tools)));
+  return lists.every((tools) => !tools || tools.some((t) => t.name === name && t._meta?.["alto/across"] === across && t.annotations?.readOnlyHint === true));
+}
+
 /** A tool that other programs call (`alto/hook`: a hook or a command of this CLI's, `alto/relayed`: relay) is no command. */
 const isCommand = (t: Tool) => t._meta?.["alto/hook"] === undefined && t._meta?.["alto/relayed"] === undefined;
 
@@ -721,9 +731,9 @@ async function runTools(command: string, span: Span, given: readonly string[], i
       return { one: part };
     }
     if (named !== undefined) return { one: root ? span.root! : (await byName(named))! };
+    // Only a tool that reads goes to several files, and only where each of them says so.
     const declared = t._meta?.["alto/across"];
-    // A write is never tried at one file after another: its answer lost, it may have happened at the first.
-    const across = declared === "first" && t.annotations?.readOnlyHint !== true ? undefined : declared;
+    const across = declared !== undefined && (await allSay(parts, t.name, declared, o)) ? declared : undefined;
     if (span.root && rootTools.has(t.name) && across !== "first") return { one: span.root };
     const by = t._meta?.["alto/routeBy"];
     const value = typeof by === "string" ? args[by] : undefined;
