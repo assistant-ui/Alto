@@ -172,7 +172,7 @@ onPageBack(() => {
 });
 
 // ⌘S held on in an editor: the first press closed it, and the browser would save the page with the next.
-addEventListener("keydown", (e) => e.repeat && (e.metaKey || e.ctrlKey) && shortcutKey(e) === "s" && e.preventDefault());
+addEventListener("keydown", (e: KeyboardEvent) => e.repeat && (e.metaKey || e.ctrlKey) && shortcutKey(e) === "s" && e.preventDefault());
 
 createRoot(document.getElementById("root")!).render(<Forge />);
 openRepository();
