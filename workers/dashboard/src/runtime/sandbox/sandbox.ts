@@ -93,7 +93,7 @@ const TAP_MS = 2 * 60_000;
 
 const NEEDS_SHARE_GESTURE = SDK_REQUESTS["alto:share-sheet"].needsClick;
 
-/** How high a page is printed at most, in CSS pixels: about 900 sheets. Chromium and Safari's engine print that whole in some ten seconds, and twice as much in half a minute. Preview's tables draw as many rows as fit (table.tsx PRINTED). */
+/** How high a page is printed at most, in CSS pixels: about 900 sheets. Chromium and Safari's engine print that whole in some ten seconds, and twice as much in half a minute. */
 const PRINTED_PX = 1_000_000;
 /** Alto's Sheets and Slides print as they are on the screen (alto:page-size): their own paper layout isn't built. */
 const PRINTS_AS_SHOWN = new Set(["did:web:alto-os.com:apps:sheets", "did:web:alto-os.com:apps:slides"].flatMap(firstPartyDids));

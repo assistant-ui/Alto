@@ -1,5 +1,5 @@
 // Tables (CSV, TSV): the first row names the columns, and a press on a name sorts by it. Only the rows in sight are
-// drawn, so a long table scrolls as a short one does; for paper, every row up to PRINTED is. A cell that is cut short
+// drawn, so a long table scrolls as a short one does; for paper, every row up to printedRows is. A cell that is cut short
 // is whole at the foot once it is pressed, or chosen from the keyboard: Enter chooses one, and the arrows go on from it.
 import "alto-ui/print.css";
 import "./table.css";
@@ -19,8 +19,13 @@ import { NotUtf8, Tools, useKeys, useWhole, type ViewerProps } from "../viewer";
 
 const ROW = 32;
 const MOST = 100 * 1024 * 1024;
-/** The rows drawn for paper, at most: Alto prints a page up to 1,000,000 px high (PRINTED_PX in the shell's sandbox.ts), which holds this many with the names and what says there are more. With fewer, the sheets after them would be empty. */
-const PRINTED = 31_200;
+/**
+ * How many rows are drawn for paper, at most: a print waits for all their cells, some seconds for this many. Never more than
+ * Alto prints (PRINTED_PX in the shell's sandbox.ts: 1,000,000 px), nor fewer than a table of any width draws in a few seconds.
+ */
+const printedRows = (columns: number) => Math.min(31_200, Math.max(3_100, Math.floor(60_000 / columns)));
+/** What is above the rows on paper: the names, and what says that there are more. */
+const ABOVE = 200;
 /** As small as a column is drawn on paper, of its size on the screen: the 13 px letters at 8 px, 6 pt. */
 const SMALLEST = 8 / 13;
 
@@ -191,8 +196,9 @@ export default function Table(props: ViewerProps) {
     return () => document.removeEventListener("copy", onCopy);
   }, [rows, body]);
 
+  const printed = printedRows(columns.length);
   const from = paper ? 0 : Math.max(0, Math.floor(view.top / ROW) - 10);
-  const to = Math.min(body.length, paper ? PRINTED : Math.ceil((view.top + view.height) / ROW) + 10);
+  const to = Math.min(body.length, paper ? printed : Math.ceil((view.top + view.height) / ROW) + 10);
   // --px is a screen pixel, but on paper too narrow for the columns, where it is smaller (table.css).
   const grid = { gridTemplateColumns: columns.map((c) => `calc(${c.width} * var(--px, 1px))`).join(" ") };
   /** Where each column ends, with the 8 px at both sides of a row. */
@@ -229,11 +235,11 @@ export default function Table(props: ViewerProps) {
   });
   return (
     <div className="table">
-      <main ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length} aria-keyshortcuts="Enter" style={{ "--wide": ends.at(-1) } as CSSProperties}>
+      <main ref={scroller} className="table-scroll" data-paper-most={printed * ROW + ABOVE} tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length} aria-keyshortcuts="Enter" style={{ "--wide": ends.at(-1) } as CSSProperties}>
         {/* Above the rows: the table's last child is them (onCopy), and an end that Alto cuts off doesn't take it. */}
-        {paper && body.length > PRINTED && (
+        {paper && body.length > printed && (
           <p className="table-cut">
-            Only the first {PRINTED.toLocaleString()} of {body.length.toLocaleString()} rows are printed. Download the file for the rest.
+            Only the first {printed.toLocaleString()} of {body.length.toLocaleString()} rows are printed. Download the file for the rest.
           </p>
         )}
         {/* The paper's width isn't known here, so the stylesheet counts the columns that don't fit it at their smallest. The narrower the paper, the later the rule that says so. */}

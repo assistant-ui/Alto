@@ -962,7 +962,8 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // The page's height with what scrolls in it, in CSS pixels, for the shell's print styles. Said ahead: a browser can lay
   // the shell out for paper before a page asked at `beforeprint` has answered. Counted: the document, <main>, what holds
   // it, and a text box in <main> more than half the window high; or <main> on paper (paper-height.ts), where that is
-  // higher. Measured half a second after the last added or removed node, input, size change or font.
+  // higher. At most what <main> says in data-paper-most, where an app draws less for paper than it scrolls: no empty
+  // sheets come after that. Measured half a second after the last added or removed node, input, size change or font.
   let measuring: ReturnType<typeof setTimeout> | undefined;
   const measured = new WeakSet<Element>();
   const paper = onPaper();
@@ -978,7 +979,8 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       for (let el: Element | null = main ?? document.documentElement; el; el = el.parentElement) boxes.push(el);
       // The copy it measured is no change of the page's.
       nodes.takeRecords();
-      post({ type: "alto:page-size", height: Math.max(sheet, innerHeight + Math.max(...boxes.map((el) => el.scrollHeight - el.clientHeight))) });
+      const most = Number(main?.dataset.paperMost) || Infinity;
+      post({ type: "alto:page-size", height: Math.min(most, Math.max(sheet, innerHeight + Math.max(...boxes.map((el) => el.scrollHeight - el.clientHeight)))) });
       for (const el of [document.documentElement, document.body, main, ...(main?.children ?? [])])
         if (el && !measured.has(el)) sizes.observe((measured.add(el), el));
     }, 500);
