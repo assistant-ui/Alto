@@ -139,17 +139,18 @@ Anything else is refused at `start`, before altod serves.
   - `ctx.storage.kv` lives in a table named `_cf_KV`, from the first `kv.put()` on. As in the cloud, an app's SQL that
     reads, changes or makes anything named `_cf_…` fails with `not authorized: SQLITE_AUTH`, though `sqlite_master`
     lists the table. An app that goes over every table there must skip those names. An empty `_cf_KV`, which an older
-    altod made in every file, may be read and dropped; the next `kv.put()` makes it again. On Node 24.0 to 24.9, altod
-    can't refuse such SQL: after a drop, the kv data is gone and each kv call fails until the file's box starts again.
+    altod made in every file, may be read and dropped; the next `kv.put()` makes it again.
   - What an app deletes is overwritten in the file, not only unlinked from its tables (SQLite's `secure_delete`), and so are
-    altod's own notes of a file, such as a schedule's data and an attachment's name. `PRAGMA secure_delete` is refused, as in
-    the cloud. What was deleted under an
-    altod before 0.0.4 stays in a file's free space until SQLite uses that again. To clear it at once, stop altod and run
+    altod's own notes of a file, such as a schedule's data and an attachment's name. `PRAGMA secure_delete` is refused the
+    same way. What was deleted under an altod before 0.0.4 stays in a file's free space until SQLite uses that again. To clear it at once, stop altod and run
     `VACUUM` on the file's `liveworker.sqlite` and `host.sqlite`; an app can't. Copies and backups keep what was in them.
     A full-text table (FTS5) keeps a deleted row's words until the app runs its `optimize`, unless the app set FTS5's own
     `secure-delete` before.
   - `PRAGMA journal_mode` is refused the same way. At startup, the box tries to switch a file from write-ahead logging
     (WAL) back to SQLite's default mode, but another reader can keep it in WAL mode.
+  - On Node 24.0 to 24.9, altod can't refuse any of this SQL, so run it on Node 24.10 or later. On an older one an app can
+    turn `secure_delete` off for its own file, or change its journal mode. If it drops `_cf_KV`, its kv data is gone and
+    each kv call fails until the file's box starts again.
   - It has no sockets, and its `fetch()` goes through altod, which sends only https to hosts the app's
     `alto.network` lists. Every address must be public, and altod connects only to
     addresses it checked. It asks the machine's DNS servers for them and doesn't read `/etc/hosts`. When a redirect crosses origins, altod
