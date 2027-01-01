@@ -23,7 +23,7 @@ export const NO_WORKSPACE = `No workspace of yours is attached here. Run: ${cmd(
 
 const endpointOf = (workspace: BoardEntry) => `${workspace.url.replace(/\/+$/, "")}/mcp`;
 const keptOf = (workspace: BoardEntry) => keptOfRoot(endpointOf(workspace));
-/** The links a workspace answered with (`links`), kept for clashOf until they are read as a command's files. */
+/** The links a workspace answered with (`links`), kept for linkOf until they are read as a command's files. */
 export const keepLinks = (workspace: BoardEntry, links: readonly { prefix: string; url: string }[]): void => keepFiles(endpointOf(workspace), links.filter((l) => URL.canParse(l.url)).map((l) => ({ name: l.prefix, url: l.url })));
 /** The workspace's link of `prefix` changed here: it goes from those kept, and all are read again before they are next used. */
 export function forgetLink(prefix: string): void {
@@ -39,7 +39,10 @@ export async function readLinks(identity = identityOf(), waitMs = LINKS_MS): Pro
     noWorkspace = error instanceof Refused && error.status === 404;
     return undefined;
   });
-  const answer = await Promise.race([info, new Promise<undefined>((done) => setTimeout(done, waitMs, undefined))]);
+  // Its timer goes with the answer: one left running keeps a command from ending.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((done) => void (timer = setTimeout(done, waitMs, undefined)));
+  const answer = await Promise.race([info, late]).finally(() => clearTimeout(timer));
   if (Array.isArray(answer?.boards)) keepLinks(workspace, answer.boards);
 }
 const LINKS_MS = 5000;
