@@ -1,0 +1,10 @@
+.view-problem {
+  max-width: 320px;
+  padding: 16px;
+  color: var(--ink-2);
+  text-align: center;
+  text-wrap: pretty;
+}
+.view-problem > .outline-btn {
+  margin-top: 12px;
+}

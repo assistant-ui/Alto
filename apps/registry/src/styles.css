@@ -3,6 +3,7 @@
 @import "alto-ui/kit.css";
 @import "../../kit/src/styles/layout.css";
 @import "../../kit/src/styles/pieces.css";
+@import "../../shared/sandbox/view-problem.css";
 
 @media (max-width: 720px) {
   /* On a phone the sides are sheets, so the main part needs less room. */
@@ -201,16 +202,6 @@
 }
 .cell .stage:has(> .view) {
   padding: 0;
-}
-.view-problem {
-  max-width: 320px;
-  padding: 16px;
-  color: var(--ink-2);
-  text-align: center;
-  text-wrap: pretty;
-}
-.view-problem > .outline-btn {
-  margin-top: 12px;
 }
 /* One over the whole page, Ask Alto's corner too, and under the toasts. */
 .full {

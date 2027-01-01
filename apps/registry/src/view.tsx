@@ -6,6 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useEffectEvent, useR
 import geistUrl from "../../../packages/ui/fonts/geist-latin-wght-normal.woff2?url";
 import { componentsOf, examplePage } from "../../shared/sandbox/react";
 import { Frame } from "../../shared/sandbox/frame";
+import { ViewProblem } from "../../shared/sandbox/view-problem";
 import { EXAMPLE, type SandboxFile } from "../shared/item";
 import type { GlassNote } from "./frame-glass";
 import { useGlass } from "./glass";
@@ -73,16 +74,6 @@ export function View({ id, files, dark, title, runs, fill }: { id?: string; file
     setHeight(next);
     tell();
   }, [heights, id]);
-  if (problem)
-    return (
-      <div className="view-problem" role="alert">
-        <p>{problem}</p>
-        {problem !== NONE && (
-          <button type="button" className="outline-btn" onClick={() => setTries((n) => n + 1)}>
-            Try again
-          </button>
-        )}
-      </div>
-    );
+  if (problem) return <ViewProblem problem={problem} onRetry={problem === NONE ? undefined : () => setTries((n) => n + 1)} />;
   return <div ref={box} className="view" style={{ height: fill ? "100%" : height }}>{html && <Frame className="view-frame" title={title} html={html} running runs={runs} dark={dark} onHeight={tall} />}</div>;
 }

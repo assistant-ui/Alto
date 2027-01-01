@@ -1,3 +1,5 @@
+@import "../../shared/sandbox/view-problem.css";
+
 /* An example (example.tsx): a card as high as the component it shows. The block is only the room it takes, which the
    card drawn over it says. */
 .blk[data-kind="example"],

@@ -21,11 +21,15 @@ export const waiting = (app: SandboxFile) => `${BASE}<p class="sandbox-said">Pre
 /** Asked for once, and again only after it failed. */
 const once = <T>(ask: () => Promise<T>) => {
   let got: Promise<T> | undefined;
-  return () => (got ??= ask().catch((e) => ((got = undefined), Promise.reject(e))));
+  return () =>
+    (got ??= ask().catch(() => {
+      got = undefined;
+      throw new Error("React couldn't be loaded.");
+    }));
 };
 const ours = async (path: string) => {
-  const answer = await fetch(path).catch(() => undefined);
-  if (!answer?.ok) throw new Error("React couldn't be loaded.");
+  const answer = await fetch(path);
+  if (!answer.ok) throw new Error(answer.statusText);
   return answer;
 };
 const packages = once(async () => (await ours("/sandbox-packages.js")).text());
