@@ -23,7 +23,8 @@ const USAGE = 'node scripts/admin-share.mjs add|remove <app DID | file\'s addres
 async function cloud(path, body) {
   const url = `${MINT_HOST}/api/cloud/cli/admin/${path}`;
   const method = body ? "POST" : "GET";
-  const headers = { ...(await mintHeaders(MINT_HOST, method, url)), ...(body ? { "content-type": "application/json" } : {}) };
+  const auth = await mintHeaders(MINT_HOST, method, url).catch((error) => die(error.message));
+  const headers = { ...auth, ...(body ? { "content-type": "application/json" } : {}) };
   const res = await fetch(url, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
   const answer = (await res.json().catch(() => null));
   return res.ok ? answer : die(answer?.message ?? `Alto answered ${res.status}.`);
