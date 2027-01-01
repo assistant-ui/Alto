@@ -4,6 +4,7 @@ import { childrenOf } from "../../shared/model/tree";
 import type { TextNode } from "../../shared/model/types";
 import { ZOOM_STEP } from "../../../shared/viewport";
 import {
+  COPIED,
   copySelection,
   deleteSelection,
   duplicateSelection,
@@ -108,9 +109,10 @@ export function useKeyboard(editor: Editor) {
 
     function onCopy(e: ClipboardEvent) {
       if (isTyping(e.target)) return;
-      const text = copySelection(editor);
-      if (!text || !e.clipboardData) return;
-      e.clipboardData.setData("text/plain", text);
+      const copy = copySelection(editor);
+      if (!copy || !e.clipboardData) return;
+      e.clipboardData.setData("text/plain", copy.words.trim() ? copy.words : copy.layers);
+      e.clipboardData.setData(COPIED, copy.layers);
       e.preventDefault();
     }
 
@@ -124,7 +126,7 @@ export function useKeyboard(editor: Editor) {
       const text = e.clipboardData?.getData("text/plain");
       if (!text?.trim()) return;
       e.preventDefault();
-      if (!pasteText(editor, text)) pasteWords(editor, text);
+      if (!pasteText(editor, e.clipboardData!.getData(COPIED) || text)) pasteWords(editor, text);
     }
 
     // A mouse click on a button shouldn't keep focus there, or Space would press it again instead of panning.
