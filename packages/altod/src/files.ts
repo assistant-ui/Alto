@@ -19,7 +19,7 @@ import { Hono } from "hono";
 import { codePath, runnableBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { HOP, boxOutbound, type Lookup } from "./egress.ts";
-import { BOX_PLATFORM, FILE_STORAGE_BYTES, NoMethodError, NotReached, boxModules, boxPlatform, boxedLiveWorker, parseHostLiveWorkerId, type BoxCaller, type BoxPlatform, type BoxedLiveWorker, type Deployed, type ScheduleRuntime, type Schedules } from "./kit.ts";
+import { BOX_PLATFORM, FILE_STORAGE_BYTES, NoMethodError, NotReached, boxModules, boxPlatform, boxedLiveWorker, parseHostLiveWorkerId, type BlobRoom, type BoxCaller, type BoxPlatform, type BoxedLiveWorker, type Deployed, type ScheduleRuntime, type Schedules } from "./kit.ts";
 import {
   BOX_DATABASE,
   HOST_DATABASE,
@@ -81,6 +81,8 @@ export interface FilesOptions {
   limits: BoxLimits;
   /** The most a file's own SQLite may hold. */
   storageBytes: number;
+  /** What a file's attachments may take. */
+  room: BlobRoom;
   lookup?: Lookup;
   /** altod's own lines about a file. */
   onLog?: FileLog;
@@ -321,7 +323,7 @@ function openFile(o: FilesOptions) {
     if (!opened.ran) makeUpdateRoom(db);
     /** The databases open here, by dataAt: the box's once it has started one. */
     const inUse: DatabaseIdentities = { host: dataAt(hostDb) };
-    const blobs = fileBlobs(getDb, join(own, "blobs"), (line) => o.onLog?.(id, line));
+    const blobs = fileBlobs(getDb, join(own, "blobs"), o.room, (line) => o.onLog?.(id, line));
     // Write access can return during an RPC or a stream, after withWorker checked it.
     function hostWrite<T>(operation: () => Promise<T>) {
       try {

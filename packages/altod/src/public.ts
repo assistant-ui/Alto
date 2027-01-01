@@ -15,6 +15,8 @@ export interface AltodOptions {
   limits?: { callMs?: number; memoryMb?: number };
   /** The most each file's own SQLite may hold: the cloud's 256 MB unless given. */
   storageBytes?: number;
+  /** The most each file's attachments (env.alto.blobs) may take together: the cloud's 1 GB unless given. One is at most 1 GB. */
+  attachmentBytes?: number;
   /** How long a file's box stays up with no requests. */
   idleTimeoutMs?: number;
   /** The most files whose boxes run at once; past it a call to another file stops the one idle longest, or gets 503 host-busy when none is idle. */

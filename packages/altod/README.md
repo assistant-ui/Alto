@@ -376,6 +376,7 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
   payload)`; without it the file has no `env.alto.host`. Name and payload are the app's word, so check both. A viewer's
   or an agent's call can set off a host call too, and altod doesn't say whose it was: never take one as the person's wish. What you
   return goes to the app, and what you throw only to altod's log.
+- `storageBytes` (256 MB) and `attachmentBytes` (1 GB) say how much each file's database and its attachments may take.
 - The data folder is made at the first start. A folder that belongs to another user id, or that has files and no
   database, is refused. Without the program, `altod passwd` gives the folder a password.
 

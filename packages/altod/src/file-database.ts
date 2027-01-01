@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import type { FilesOptions } from "./files.ts";
-import { Blobs, Schedules, fileBlobObjects, releaseLess, releaseOf, type Deployed, type ScheduleRuntime } from "./kit.ts";
+import { BLOB_LIMITS, Blobs, Schedules, fileBlobObjects, releaseLess, releaseOf, type BlobRoom, type Deployed, type ScheduleRuntime } from "./kit.ts";
 import { isDisplayVersion, parseBuild, releaseLabel } from "../../app-bundle/src/swbn/release.ts";
 import { SQLITE_BUSY, transaction } from "./sqlite.ts";
 import type { FileRow, Store } from "./store.ts";
@@ -294,15 +294,33 @@ export class FileError extends Error {
   }
 }
 
+/** Room for `bytes` of attachments in each file: the cloud's 1 GB and 10,000 of them unless given, and as many more for each GB more. */
+export function attachmentRoom(bytes: number = BLOB_LIMITS.totalBytes): BlobRoom {
+  // Nothing is over NaN, so it would be no limit at all.
+  if (!Number.isSafeInteger(bytes) || bytes <= 0) throw new Error("attachmentBytes is a positive whole number.");
+  return { bytes, blobs: Math.max(BLOB_LIMITS.count, Math.floor((BLOB_LIMITS.count * bytes) / BLOB_LIMITS.totalBytes)), most: bytes };
+}
+
+/** The host's owner sets every file's room alike, so there are no grants for one. */
+class FileBlobs extends Blobs {
+  private readonly all: BlobRoom;
+  constructor(all: BlobRoom, runtime: ConstructorParameters<typeof Blobs>[0]) {
+    super(runtime);
+    this.all = all;
+  }
+  override room(): BlobRoom {
+    return this.all;
+  }
+}
+
 /**
  * A file's blobs: Blobs over its host SQLite and a folder of plain files. altod's builds of Dec 17 staged a replace's
  * first part as <key>/staged until it was copied to <key>/0, keeping what was left to do in blob_cleanup; that becomes
  * Blobs' own record once (a staged part not yet copied is the blob's first part, the rest is trash).
  */
-export function fileBlobs(getDb: () => DatabaseSync, dir: string, log: (line: string) => void): Blobs {
+export function fileBlobs(getDb: () => DatabaseSync, dir: string, room: BlobRoom, log: (line: string) => void): Blobs {
   const atomic = (fn: () => void) => transaction(getDb(), fn);
-  // Without `most`, Blobs caps even a stored grant at the base room. That lets _info report it without starting this instance.
-  const blobs = new Blobs({
+  const blobs = new FileBlobs(room, {
     exec: (q, ...a) =>
       getDb()
         .prepare(q)

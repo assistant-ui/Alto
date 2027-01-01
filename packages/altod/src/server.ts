@@ -26,12 +26,11 @@ import {
   type BoxLimits,
   type FilesOptions,
 } from "./files.ts";
-import { FileError, boxDir, hostDir } from "./file-database.ts";
+import { FileError, attachmentRoom, boxDir, hostDir } from "./file-database.ts";
 import { AGENT_HEADER, CAPACITY_REFUSAL, HOST_CALL_HEADER, REFUSAL_HEADER, atOrigin, cors, fail, json, preflight, readBytes } from "./http.ts";
 import {
   AGENT_NAME,
   APP_HEADER,
-  BLOB_LIMITS,
   BUNDLE_HASH,
   DISCOVERY_PATH,
   DeployError,
@@ -140,6 +139,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     memoryMb: options.limits?.memoryMb ?? DEFAULT_LIMITS.memoryMb,
     callMs: options.limits?.callMs ?? DEFAULT_LIMITS.callMs,
   };
+  const room = attachmentRoom(options.attachmentBytes);
   const now = options.now ?? Date.now;
   const print = options.log ?? ((line: string) => console.error(`[altod] ${line}`));
   // All of altod's and Pinboard's log lines go through here, as any of them may quote an app, a page or a site.
@@ -249,6 +249,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
           origin,
           now,
           limits,
+          room,
           storageBytes: options.storageBytes ?? DEFAULT_STORAGE_MB * 1024 * 1024,
           ...(options.lookup ? { lookup: options.lookup } : {}),
           onAppLog,
@@ -406,11 +407,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
             me: store.owner()!.id,
             roles: [cap ?? "owner"],
             openWeb: null,
-            storage: {
-              bytes: BLOB_LIMITS.totalBytes,
-              blobs: BLOB_LIMITS.count,
-              most: BLOB_LIMITS.totalBytes,
-            },
+            storage: room,
             ...(running ? { running: { version: running.version, ...(running.build !== undefined ? { build: running.build } : {}), hash: file.build } } : {}),
           });
         }
