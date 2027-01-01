@@ -91,7 +91,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
   const [refused, setRefused] = useState({ times: 0, block: "" });
   const [outline, setOutline] = useState(true);
   const roomy = useWide();
-  /** A pasted list, or consecutive deletes, ticks, "/" picks and changes of kind or style, until the next other edit here. Typing has its own Undo in the fields. */
+  /** A pasted list, or consecutive deletes, moves, ticks, "/" picks and changes of kind or style, until the next other edit here. Typing has its own Undo in the fields. */
   const steps = useRef<Step[]>([]);
   useLayoutEffect(() => (state ? keepScroll(worker.id, document.querySelector(".os-doc-page")!) : undefined), [!state, refused.times]);
   useLayoutEffect(() => {
@@ -148,7 +148,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
     // Consume even a stale delete. Falling through to the field would take back earlier typing.
     event.preventDefault();
     steps.current.pop();
-    const edit = undoEdit(last, state.blocks);
+    const edit = undoEdit(last, state);
     if (!edit) return;
     flushSync(() => send(edit, steps.current));
     // A divider or a table that is a line again: what is typed next goes in it.
