@@ -1,6 +1,7 @@
 import { alto } from "@alto-os/sdk";
 import { Button } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { isRetryable } from "alto-ui/retry";
 import { type ReactNode } from "react";
 import { showMarks } from "alto-ui/hidden-marks";
 import { branchesView } from "./branches-view";
@@ -18,20 +19,24 @@ import { NewFile } from "./new-file";
 import { reposView } from "./repos-view";
 import { repo } from "./repository";
 import { say } from "./say";
-import { branch, creating, editing, isFile, meta, path, redraw, setBar, setBranchNames, setDefaultBranch, setDescription, setPage, shownCommit, started, view } from "./state";
+import { branch, creating, editing, isFile, meta, page, path, redraw, setBar, setBranchNames, setDefaultBranch, setDescription, setPage, shownCommit, started, view } from "./state";
 import { Empty, NOTE, PAGE, PAGE_TITLE } from "./ui";
 
-async function codeView(): Promise<ReactNode> {
+async function codeView(unasked: boolean): Promise<ReactNode> {
   if (!head && !changes.size && creating === undefined) return <Start />;
   if (creating !== undefined) return <NewFile dir={creating} />;
-  return isFile ? fileView(path) : folderView(path);
+  return isFile ? fileView(path) : folderView(path, unasked);
 }
 
 // --- Rendering
 
 let renderSeq = 0;
-/** Makes the page for where it is, then shows it, unless a newer render started meanwhile. */
-export async function render() {
+const here = () => JSON.stringify([view, branch, path, isFile, creating, editing, shownCommit, historyPath, historyIsFile]);
+/**
+ * Makes the page for where it is, then shows it, unless a newer render started meanwhile. `unasked`: a read the person
+ * didn't ask for; where it fails but may work later, the page they have of this place stays, with what they typed.
+ */
+export async function render(unasked = false) {
   // Until it opens, there's no page to make: a Code tab clicked meanwhile would offer to start a repository with history.
   if (!started) return;
   const mine = ++renderSeq;
@@ -45,7 +50,7 @@ export async function render() {
   let node: ReactNode;
   try {
     node = await (view === "code"
-      ? codeView()
+      ? codeView(unasked)
       : view === "history"
         ? historyView()
         : view === "branches"
@@ -56,10 +61,12 @@ export async function render() {
               ? cloneView()
               : reposView());
   } catch (e) {
+    // The header and the bar, read above, are still drawn.
+    if (unasked && isRetryable(e) && page.place === here()) return redraw();
     node = <Broken why={errorText(e)} />;
   }
   if (mine === renderSeq) {
-    setPage({ place: JSON.stringify([view, branch, path, isFile, creating, editing, shownCommit, historyPath, historyIsFile]), node });
+    setPage({ place: here(), node });
     redraw();
   }
 }

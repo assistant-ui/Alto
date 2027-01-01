@@ -142,20 +142,20 @@ channel.addEventListener("message", async (e: MessageEvent<{ type: string; id: s
     local.fs.load(await loadFiles(id));
     local.reset();
     await showAgain();
-    await render();
+    await render(true);
   } else if (e.data?.type === "draft" && started && e.data.at === slot()) {
     // Another window kept or committed this person's changes: they come here, beside what this one hasn't kept yet.
-    if (await saveStaged()) await render();
+    if (await saveStaged()) await render(true);
   } else if (e.data?.id === id && e.data.type === "meta") {
     setMeta((await getMeta(id)) ?? meta);
     void nameFile();
-    if (meta.movedTo) await render();
-  } else if (view === "repos" && e.data?.type === "meta") await render();
+    if (meta.movedTo) await render(true);
+  } else if (view === "repos" && e.data?.type === "meta") await render(true);
 });
 
 // Back to a repository on the server: git pushes and other people may have moved it.
 onPageBack(() => {
-  if (view === "repos") return void render();
+  if (view === "repos") return void render(true);
   if (!server) return;
   server.reset();
   togetherSoon();
@@ -164,7 +164,7 @@ onPageBack(() => {
     const on = branch;
     const moved = await movedUnder(head);
     if (moved.size) say(`${named([...moved.keys()])} changed on ${on} since your edit.`, 0);
-    await render();
+    await render(true);
   })().catch(() => {});
 });
 

@@ -2,6 +2,7 @@ import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, Dropdo
 import { BookOpen, ChevronDown, Download, File as FileIcon, FilePlus, Folder, FolderUp, GitBranch, Pencil, Plus, Upload } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { asText } from "../shared/content";
+import { isRetryable } from "alto-ui/retry";
 import { Boundary } from "alto-ui/boundary";
 import { hasMarks, showMarks } from "alto-ui/hidden-marks";
 import { When } from "./ui";
@@ -158,7 +159,7 @@ function Files({ dir, rows }: { dir: string; rows: Row[] }) {
   );
 }
 
-export async function folderView(dir: string): Promise<ReactNode> {
+export async function folderView(dir: string, unasked = false): Promise<ReactNode> {
   const at = head;
   const rows = await listing(dir);
   const root = !dir;
@@ -203,7 +204,13 @@ export async function folderView(dir: string): Promise<ReactNode> {
           <Files dir={dir} rows={rows} />
         </Boundary>
       </Box>
-      {readme ? await readmeBox(readme.path).catch(() => <Box label="README" head={<span className="font-medium">README</span>}>{hint("This couldn't be read.")}</Box>) : root && canWrite && <AddReadme at={at} />}
+      {readme
+        ? await readmeBox(readme.path).catch((e) => {
+            // The README they are reading stays (render()).
+            if (unasked && isRetryable(e)) throw e;
+            return <Box label="README" head={<span className="font-medium">README</span>}>{hint("This couldn't be read.")}</Box>;
+          })
+        : root && canWrite && <AddReadme at={at} />}
     </div>
   );
   if (!root) return <div className={PAGE}>{content}</div>;
