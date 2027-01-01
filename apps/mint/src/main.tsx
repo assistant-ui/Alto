@@ -11,8 +11,7 @@ import { keep, kept } from "alto-ui/kept";
 import { Bar, Icon, Notice, SkeletonReveal, Toasts, type Toast } from "alto-ui/kit";
 import { Strip } from "alto-ui/kit/strip";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
-import { openAppFile } from "../../shared/open-file";
+import { showApp } from "../../shared/show-app";
 import { Apps, AppsWaiting, type Say } from "./apps";
 import { AddApp, MakeStore } from "./start";
 import { askOf, type App, type Store } from "./store";
@@ -138,16 +137,13 @@ function Mint({ worker }: { worker: LiveWorker }) {
   );
 }
 
-void openAppFile("Mint").then(({ worker, problem }) =>
-  createRoot(document.getElementById("root")!).render(
-    worker ? (
-      <Mint worker={worker} />
-    ) : (
-      <Page>
-        <div className="alone">
-          <p>{problem}</p>
-        </div>
-      </Page>
-    ),
+showApp(
+  "Mint",
+  undefined,
+  (worker) => <Mint worker={worker} />,
+  (why) => (
+    <Page>
+      <div className="alone">{why}</div>
+    </Page>
   ),
 );

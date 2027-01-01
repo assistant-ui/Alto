@@ -49,10 +49,9 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { StatewireSendError, useStatewire, type Statewire } from "statewire";
 import { formatRows } from "../../shared/format-rows";
-import { openAppFile, tryAgain, type Opened } from "../../shared/open-file";
+import { showApp } from "../../shared/show-app";
 import type { Commands, State } from "../backend/src/host";
 import {
   addr,
@@ -1572,20 +1571,14 @@ function sortLabel(g: Range, totals: number, col: number): string {
   return totals === 1 ? `${rows}; the total in row ${g.r2 + 2} stays` : `${rows}; the totals in rows ${g.r2 + 2}–${g.r2 + 1 + totals} stay`;
 }
 
-function Page({ worker, problem, retry }: Opened) {
-  if (worker) return <Sheet worker={worker} />;
-  return (
+showApp(
+  "Sheets",
+  "Open a sheet from Alto's Home, or make one with New file.",
+  (worker) => <Sheet worker={worker} />,
+  (why) => (
     <>
       <FileBar />
-      <div className="alone" role="alert">
-        <p>{problem}</p>
-        {retry && <button type="button" className="outline-btn" onClick={tryAgain(retry, show)}>Try again</button>}
-      </div>
+      <div className="alone" role="alert">{why}</div>
     </>
-  );
-}
-
-const root = createRoot(document.getElementById("root")!);
-const show = (shown: Opened) => root.render(<Page {...shown} />);
-
-void openAppFile("Sheets", "Open a sheet from Alto's Home, or make one with New file.").then(show);
+  ),
+);

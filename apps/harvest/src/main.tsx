@@ -16,11 +16,10 @@ import { Button, CommandLine } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
 import { Toasts } from "alto-ui/kit/toasts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
 import { useCanWrite } from "alto-ui/live";
 import { useStatewire } from "statewire";
 import { useCliLogin } from "../../shared/cli-login";
-import { openAppFile } from "../../shared/open-file";
+import { showApp } from "../../shared/show-app";
 import type { Dashboard, Item, Page, Source, State } from "../backend/src/model";
 import { ItemRow, type Asking } from "./item-row";
 import { FILTERS, Overview, savedView, saveView, ViewHeader, type View } from "./views";
@@ -43,7 +42,7 @@ const listsOf = ({ open, back, parked }: Dashboard) => [open, back, parked];
 const placeIn = (list: Item[], id: string) => list.findIndex((item) => item.id === id);
 const fieldOf = (to: State) => (to === "fixed" ? "link" : "reason");
 
-function Harvest({ startProblem }: { startProblem?: string }) {
+function Harvest({ noFile }: { noFile?: ReactNode }) {
   const [start] = useState(savedView);
   const [source, setSource] = useState<Source>(start.source);
   const [view, setView] = useState<View>(start.view);
@@ -52,7 +51,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   const [board, setBoard] = useState<Dashboard>();
   /** The source and view that `page` or `board` was read for: another's stays on screen while this one's comes. */
   const [readFor, setReadFor] = useState<string>();
-  const [problem, setProblem] = useState(startProblem);
+  const [problem, setProblem] = useState<string>();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   /** Items read whole (their whole text and history), on opening one. */
   const [whole, setWhole] = useState<ReadonlyMap<string, Item>>(new Map());
@@ -259,7 +258,9 @@ function Harvest({ startProblem }: { startProblem?: string }) {
 
   const note = (text: ReactNode) => <p className="py-6 text-center text-muted-foreground">{text}</p>;
   let body: ReactNode = null;
-  if (problem && readFor !== `${source} ${view}`) body = note(problem);
+  // With no file, why not is the open's answer, which a Try again changes.
+  if (!worker) body = <div className="py-6 text-center text-muted-foreground">{noFile}</div>;
+  else if (problem && readFor !== `${source} ${view}`) body = note(problem);
   else if (view === "overview" && board) {
     const [open, back, parked] = rowStays(listsOf(board)) as [Item[], Item[], Item[]];
     body = <Overview dashboard={{ ...board, open, back, parked }} onShow={(s, v) => void show(s, v)} renderItem={renderItem} />;
@@ -334,7 +335,13 @@ function HowAgentsPost({ worker }: { worker: LiveWorker }) {
   );
 }
 
-void openAppFile("Harvest", "Open a Harvest file from Alto's Home.").then((shown) => {
-  worker = shown.worker;
-  createRoot(document.getElementById("root")!).render(<Harvest startProblem={shown.problem} />);
-});
+showApp(
+  "Harvest",
+  "Open a Harvest file from Alto's Home.",
+  (opened) => {
+    worker = opened;
+    return <Harvest key="file" />;
+  },
+  (why) => <Harvest noFile={why} />,
+  { Button, className: "mt-4" },
+);

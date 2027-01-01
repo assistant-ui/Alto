@@ -22,10 +22,9 @@ import { useOnce } from "alto-ui/once";
 import { useRemovedWords } from "alto-ui/removed-words";
 import { mayRestart, onRestart } from "alto-ui/restart";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import { firstWithDial } from "../../../packages/sdk/src/statewire/statewire-socket.ts";
-import { openAppFile } from "../../shared/open-file";
+import { showApp } from "../../shared/show-app";
 import { notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import type { Commands, State } from "../backend/src/host";
 import { sameNote, type Saw } from "../shared/saw";
@@ -352,16 +351,14 @@ const NotesWait = () => (
   </div>
 );
 
-function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
-  if (worker) return <Notes worker={worker} />;
-  return (
+showApp(
+  "Baseline",
+  "Open a Baseline file from Alto's Home.",
+  (worker) => <Notes worker={worker} />,
+  (why) => (
     <>
       <Bar />
-      <div className="alone" role="alert">
-        <p>{problem}</p>
-      </div>
+      <div className="alone" role="alert">{why}</div>
     </>
-  );
-}
-
-void openAppFile("Baseline", "Open a Baseline file from Alto's Home.").then((shown) => createRoot(document.getElementById("root")!).render(<Page {...shown} />));
+  ),
+);

@@ -6,14 +6,13 @@ import "./styles.css";
 import { ArrowDown01Icon, Download04Icon, File01Icon, Image01Icon, MusicNote01Icon, Pdf01Icon, PencilEdit02Icon, SourceCodeIcon, TableIcon, Upload04Icon, Video01Icon } from "@hugeicons/core-free-icons";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
-import { openAppFile } from "../../shared/open-file";
+import { showApp } from "../../shared/show-app";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { Bar, Confirm, Dialog, Icon, IconButton, Item, Menu, Skeleton, SkeletonReveal, Toasts, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
 import { kindOf, type Kind } from "alto-ui/file-kinds";
 import { formatSize } from "alto-ui/files";
 import { useCanWrite } from "alto-ui/live";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type FormEvent } from "react";
-import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { BAD_NAME, isName, MAX_BYTES, mayRename, PART, type Original, type Saw } from "alto-ui/original";
@@ -357,13 +356,9 @@ function Rename({ open, original, onOpenChange, onRename }: { open: boolean; ori
   );
 }
 
-function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
-  if (worker) return <Preview worker={worker} />;
-  return (
-    <div className="alone" role="alert">
-      <p>{problem}</p>
-    </div>
-  );
-}
-
-void openAppFile("Preview", "Open a Preview file from Alto's Home.").then((shown) => createRoot(document.getElementById("root")!).render(<Page {...shown} />));
+showApp(
+  "Preview",
+  "Open a Preview file from Alto's Home.",
+  (worker) => <Preview worker={worker} />,
+  (why) => <div className="alone" role="alert">{why}</div>,
+);

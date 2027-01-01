@@ -19,9 +19,8 @@ import { Panels } from "alto-ui/kit/panels";
 import { useCanWrite } from "alto-ui/live";
 import { Unsaved } from "alto-ui/unsaved";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
-import { openAppFile } from "../../shared/open-file";
+import { showApp } from "../../shared/show-app";
 import type { Commands, State } from "../backend/src/host";
 import { Editor, MAX_COLORED } from "./editor";
 import { FileMenu, nameOf, Rows, tree, type File } from "./files-tree";
@@ -382,13 +381,9 @@ function Project({ worker }: { worker: LiveWorker }) {
   );
 }
 
-function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
-  if (worker) return <Project worker={worker} />;
-  return (
-    <div className="alone" role="alert">
-      <p>{problem}</p>
-    </div>
-  );
-}
-
-void openAppFile("IDE", "Open an IDE file from Alto's Home.").then((shown) => createRoot(document.getElementById("root")!).render(<Page {...shown} />));
+showApp(
+  "IDE",
+  "Open an IDE file from Alto's Home.",
+  (worker) => <Project worker={worker} />,
+  (why) => <div className="alone" role="alert">{why}</div>,
+);

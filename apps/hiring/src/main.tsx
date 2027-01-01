@@ -4,16 +4,15 @@
 import "./styles.css";
 import type { LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { TooltipProvider } from "alto-ui";
+import { Button, TooltipProvider } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
 import { Toasts, type Toast } from "alto-ui/kit/toasts";
 import "alto-ui/kit/mark-space";
 import { useCanWrite, Waiting } from "alto-ui/live";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createRoot } from "react-dom/client";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useStatewire, type Statewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
-import { openAppFile } from "../../shared/open-file";
+import { showApp } from "../../shared/show-app";
 import { candidateLabel, stageLabel, type HiringStage, type Listed } from "../shared/hiring";
 import { CandidatePage } from "./candidate";
 import { List, type Filter } from "./list";
@@ -38,10 +37,10 @@ const useAddress = () =>
     () => /^#(HC-\d+)$/.exec(location.hash)?.[1],
   );
 
-const Alone = ({ children }: { children?: string }) => (
-  <p role="alert" className="mx-auto max-w-sm px-6 py-16 text-center text-sm text-balance text-muted-foreground">
+const Alone = ({ children }: { children?: ReactNode }) => (
+  <div role="alert" className="mx-auto max-w-sm px-6 py-16 text-center text-sm text-balance text-muted-foreground">
     {children}
-  </p>
+  </div>
 );
 
 function Hiring({ worker }: { worker: LiveWorker }) {
@@ -115,17 +114,20 @@ function Hiring({ worker }: { worker: LiveWorker }) {
   );
 }
 
-function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
+function Page({ worker }: { worker: LiveWorker }) {
   const canWrite = useCanWrite(worker);
-  if (!worker) return <Alone>{problem}</Alone>;
   // A viewer's connection is refused (backend/src/index.ts), so none is made.
   return canWrite ? <Hiring worker={worker} /> : <Alone>Only the owner and editors of this file see its candidates.</Alone>;
 }
 
-void openAppFile("Hiring", "Open a Hiring file from Alto's Home.").then((shown) =>
-  createRoot(document.getElementById("root")!).render(
+showApp(
+  "Hiring",
+  "Open a Hiring file from Alto's Home.",
+  (worker) => (
     <TooltipProvider>
-      <Page {...shown} />
-    </TooltipProvider>,
+      <Page worker={worker} />
+    </TooltipProvider>
   ),
+  (why) => <Alone>{why}</Alone>,
+  { Button, className: "mt-4" },
 );

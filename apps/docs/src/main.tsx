@@ -22,11 +22,10 @@ import { useRefusedWords } from "alto-ui/use-refused-words";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire, type StatewireClient } from "statewire";
 import { cut } from "../../../packages/protocol/src/cut";
 import { isFromBefore, joinTyping, useKeepUnsent } from "../../shared/use-keep-unsent";
-import { openAppFile, tryAgain, type Opened } from "../../shared/open-file";
+import { showApp } from "../../shared/show-app";
 import { typedName } from "../../shared/typed-name";
 import { apply, BLOCKS, diff, MAX, readEdit, type Block, type Edit } from "../shared/doc";
 import type { Commands, State } from "../backend/src/host";
@@ -275,19 +274,13 @@ function Doc({ worker }: { worker: LiveWorker }) {
   );
 }
 
-function Page({ worker, problem, retry }: Opened) {
-  if (worker) return <Doc worker={worker} />;
-  return (
+showApp(
+  "Docs",
+  "Open a document from Alto's Home, or make one with New file.",
+  (worker) => <Doc worker={worker} />,
+  (why) => (
     <div className="os-root docs">
-      <div className="docs-problem" role="alert">
-        <p>{problem}</p>
-        {retry && <button type="button" className="outline-btn" onClick={tryAgain(retry, show)}>Try again</button>}
-      </div>
+      <div className="docs-problem" role="alert">{why}</div>
     </div>
-  );
-}
-
-const root = createRoot(document.getElementById("root")!);
-const show = (shown: Opened) => root.render(<Page {...shown} />);
-
-void openAppFile("Docs", "Open a document from Alto's Home, or make one with New file.").then(show);
+  ),
+);
