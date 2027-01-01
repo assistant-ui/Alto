@@ -213,6 +213,7 @@ const ASKED: { [K in keyof Required<Edit>]: (to: Required<Edit>[K], before: Page
   words: () => ({ lines: [], loses: false }),
   filesFrom: () => ({ lines: [], loses: false }),
   titleFrom: () => ({ lines: [], loses: false }),
+  pageFrom: () => ({ lines: [], loses: false }),
 };
 const both = ([before, after]: [Page, Page], said: (page: Page) => string): [string, string] => [said(before), said(after)];
 

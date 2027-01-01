@@ -116,7 +116,7 @@ import { useStatewire, type Statewire } from "statewire";
 import { isFromBefore, joinTyping, notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import { useFirstContent } from "../../shared/first-content";
 import type { SandboxFile } from "../../shared/sandbox/files";
-import { addComment, answeredSince, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, gridText, MAX, mediaText, numbered, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
+import { addComment, answeredSince, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, fromPage, gridText, MAX, mediaText, numbered, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
 import type { Commands, State } from "../backend/src/host";
 import { isSeen, type Named, type Seen } from "../shared/named";
 import { GLYPHS } from "../shared/glyphs";
@@ -525,7 +525,7 @@ const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
  * What says a page is a skill, under its title: the mark, the name agents call it by, and what it does and when to use
  * it, which is written here.
  */
-function Skill({ name, about, canEdit, onChange }: { name: string; about: string; canEdit: boolean; onChange: (skill: string | null) => void }) {
+function Skill({ name, about, canEdit, onChange }: { name: string; about: string; canEdit: boolean; onChange: (skill: string | null, from?: string) => void }) {
   const [draft, setDraft] = useState<string>();
   return (
     <div className="skill" role="group" aria-label="Skill">
@@ -547,7 +547,7 @@ function Skill({ name, about, canEdit, onChange }: { name: string; about: string
           onChange={(e) => {
             const text = oneLine(e.target.value);
             setDraft(text);
-            onChange(text);
+            onChange(text, draft ?? about);
           }}
           onBlur={() => setDraft(undefined)}
           onKeyDown={(e) => !composing(e) && e.key === "Enter" && !commitFirst(e) && e.preventDefault()}
@@ -2238,7 +2238,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
               else if (e.key === "Enter" || (e.key === "ArrowDown" && end)) editor?.focus();
             }}
           />
-          <Fold open={state.skill !== null}>{state.skill !== null && <Skill name={skillName(state.title)} about={state.skill} canEdit={canEdit} onChange={(skill) => (skill === null ? editor?.edit({ skill }, state, "person") : send({ skill }))} />}</Fold>
+          <Fold open={state.skill !== null}>{state.skill !== null && <Skill name={skillName(state.title)} about={state.skill} canEdit={canEdit} onChange={(skill, from) => (skill === null ? editor?.edit({ skill }, state, "person") : send({ skill, pageFrom: { skill: from } }))} />}</Fold>
           {/* The page's details, where it shows them: who made it and when on one quiet line, and under it its tags, which are given here. */}
           <Fold open={state.details}>
             {state.details && (
@@ -2782,8 +2782,8 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
     if (answer || method === "named") return undefined;
     if (method === "comment" || method === "recomment") return { [params[0].id]: params[0].text };
     if (method !== "edit") return {};
-    const { title, put = [], files = {} } = params[0];
-    return { title, ...Object.fromEntries([...put.map(({ id, text }) => [id, text]), ...Object.entries(files).map(([path, text]) => [path, text ?? undefined])]) };
+    const { title, skill, put = [], files = {} } = params[0];
+    return { title, skill: skill ?? undefined, ...Object.fromEntries([...put.map(({ id, text }) => [id, text]), ...Object.entries(files).map(([path, text]) => [path, text ?? undefined])]) };
   }, joinTyping);
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const [files] = useState(() => new PageFiles(worker));
@@ -2914,7 +2914,7 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
     if (!now) return none;
     let edit: Edit;
     try {
-      edit = readEdit(raw, now);
+      edit = readEdit(assistant ? raw : fromPage(raw, now), now);
     } catch (e) {
       editor.current?.set(now.order.flatMap((id) => now.blocks[id] ?? []), true);
       said(errorText(e));
@@ -2959,7 +2959,7 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   };
   /** An edit to one of the person's pages by its file: this one through its own connection, another through one opened for it. */
   const change = async (actor: string, edit: Edit) => {
-    if (actor === worker.id) return commands.edit(edit);
+    if (actor === worker.id) return commands.edit(page.current ? fromPage(edit, page.current) : edit);
     return reach(actor, (_, theirs) => theirs.edit(edit));
   };
   /** Another file of the person's that starts as `edit`, opened in its own tab. None is made for an edit it would refuse. */

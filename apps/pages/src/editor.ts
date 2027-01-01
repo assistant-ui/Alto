@@ -78,7 +78,7 @@ import {
   type TextFormatType,
 } from "lexical";
 import { withoutBom } from "../../shared/bom";
-import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, numbered, readEdit, same, sameLook, SOLIDS, startOf, tableApart, tableText, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
+import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, numbered, readEdit, same, sameLook, SOLIDS, startOf, tableApart, tableText, tagsAfter, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
 import { firstNumbers, fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
 import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "../shared/inline";
 
@@ -672,10 +672,7 @@ function turned({ tags: left, files: held, look: wore, ...from }: Edit, { tags: 
     back.filesFrom = { ...Object.fromEntries(files.flatMap(([path, text]) => (text === null ? [] : [[path, over?.[path] ?? text]]))), ...filesFrom(back.files, now.files) };
   }
   if (!left || !aim) return back;
-  if (now.tags.join("\n") === left.join("\n")) return { ...back, tags: aim };
-  const tags = now.tags.filter((t) => aim.includes(t) || !left.includes(t));
-  tags.push(...aim.filter((t) => !left.includes(t) && !tags.includes(t)));
-  return { ...back, tags: tags.slice(0, MAX.tags) };
+  return { ...back, tags: tagsAfter(aim, now.tags, left).slice(0, MAX.tags) };
 }
 
 /**
