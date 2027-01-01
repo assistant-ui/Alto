@@ -18,7 +18,6 @@ import { Panels } from "alto-ui/kit/panels";
 import { useCanWrite } from "alto-ui/live";
 import { useOnce } from "alto-ui/once";
 import { useEffect, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
 import { useStatewire, type StatewireClient } from "statewire";
 import { cut } from "../../../packages/protocol/src/cut";
 import { typedName } from "../../shared/typed-name";
@@ -40,6 +39,8 @@ import { StreamView } from "./stream";
 import { openDrafts, unsent, type Answered } from "./unsent";
 import { useMentions } from "./use-mentions";
 import { useSend } from "./use-send";
+import { openById, type Opened } from "../../shared/open-file";
+import { showOpened } from "../../shared/show-app";
 
 export type Send = { [K in keyof Commands]: (...args: Parameters<Commands[K]>) => Promise<Awaited<ReturnType<Commands[K]>>> };
 
@@ -451,18 +452,28 @@ function Alone({ children }: { children: string }) {
   );
 }
 
+/** Why a community didn't open. */
+const said = (e: unknown) => (e instanceof CloudError && e.code === "signed-out" ? "Sign in to open a community: it lives in your account, with its members." : errorText(e));
+
 /** The community Alto opened the app on, or one picked or made in Alto's file sheet. */
-async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
+async function start(): Promise<Opened> {
+  let id: string | undefined;
   try {
-    const id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Community" }))?.ids[0];
-    if (!id) return { problem: "Open a community from Alto's Home." };
-    const worker = await alto.liveWorkers.open(id);
-    openDrafts(worker.id);
-    return { worker };
+    id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Community" }))?.ids[0];
   } catch (e) {
-    if (e instanceof CloudError && e.code === "signed-out") return { problem: "Sign in to open a community: it lives in your account, with its members." };
-    return { problem: errorText(e) };
+    return { problem: said(e) };
   }
+  if (!id) return { problem: "Open a community from Alto's Home." };
+  return openById(id, said);
 }
 
-void start().then(({ worker, problem }) => createRoot(document.getElementById("root")!).render(worker ? <LiveCommunity worker={worker} /> : <Alone>{problem ?? ""}</Alone>));
+showOpened(
+  start(),
+  (worker) => {
+    openDrafts(worker.id);
+    return <LiveCommunity worker={worker} />;
+  },
+  (why) => (
+    <div className="alone" role="alert">{why}</div>
+  ),
+);

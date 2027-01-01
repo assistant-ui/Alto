@@ -14,7 +14,6 @@ import { Sending } from "alto-ui/on-page-away";
 import { RefusedWords } from "alto-ui/unsaved";
 import { useRefusedWords } from "alto-ui/use-refused-words";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import type { Commands, State, Wire } from "../backend/src/host";
 import { unpack, type Snapshot } from "../shared/snapshot";
@@ -32,6 +31,8 @@ import { fontRules } from "../shared/output";
 import { importPicture } from "./pictures";
 import { Editor } from "./editor";
 import { apply, checkSize, drawing, layers, readDesign, shownText, uid, type Design, type Op } from "../shared/model";
+import { openById, type Opened } from "../../shared/open-file";
+import { showOpened } from "../../shared/show-app";
 
 type Detail = { slot: number; doc: Design };
 
@@ -266,14 +267,24 @@ function File({ worker }: { worker: LiveWorker }) {
   </>;
 }
 
-async function start() {
-  const root = createRoot(document.getElementById("root")!);
+async function start(): Promise<Opened> {
+  let id: string | undefined;
   try {
-    const id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Design" }))?.ids[0];
-    if (!id) throw new Error("Open a Design file from Alto.");
-    root.render(<File worker={await alto.liveWorkers.open(id)} />);
+    id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Design" }))?.ids[0];
   } catch (e) {
-    root.render(<><FileBar /><div className="alone" role="alert">{errorText(e)}</div></>);
+    return { problem: errorText(e) };
   }
+  if (!id) return { problem: "Open a Design file from Alto." };
+  return openById(id);
 }
-void start();
+
+showOpened(
+  start(),
+  (worker) => <File worker={worker} />,
+  (why) => (
+    <>
+      <FileBar />
+      <div className="alone" role="alert">{why}</div>
+    </>
+  ),
+);

@@ -19,8 +19,8 @@ import { AppName } from "alto-ui/app-name";
 import { errorText } from "alto-ui/error-text";
 import { Notice } from "alto-ui/kit/notice";
 import { Toasts } from "alto-ui/kit/toasts";
+import { Button } from "alto-ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import { BlueprintScreen } from "./blueprint-screen";
 import { HistoryScreen, VersionScreen } from "./history-screen";
@@ -29,6 +29,8 @@ import { ReviewScreen } from "./review-detail";
 import { ReviewRow, ReviewsScreen } from "./review-list";
 import type { Listed, Shown, Summary } from "./routes";
 import { currentShown, initKept, onShown, openRoutes, refresh, show } from "./state";
+import { openById, type Opened } from "../../shared/open-file";
+import { showOpened } from "../../shared/show-app";
 
 /** A change's tag in a list: what kind of decision it asks for (an edit, the common case, has none). */
 function tagOf(p: Summary): string | undefined {
@@ -189,15 +191,13 @@ function screenOf(s: Shown) {
   }
 }
 
-const Problem = ({ text }: { text: string }) => (
+const Problem = ({ why }: { why: ReactNode }) => (
   <Screen header={<Header title={<AppName />} />}>
-    <Quiet>{text}</Quiet>
+    <div className="text-muted-foreground">{why}</div>
   </Screen>
 );
 
-async function start() {
-  const reactRoot = createRoot(document.getElementById("root")!);
-  const root = { render: (node: ReactNode) => reactRoot.render(<Page>{node}</Page>) };
+async function start(): Promise<Opened> {
   reportSelection();
   try {
     setMarkSpace(await alto.markSpace());
@@ -209,17 +209,28 @@ async function start() {
     id = (await alto.liveFile())?.actor;
     if (!id) id = (await alto.files.open({ kind: "Blueprints" }))?.ids[0];
   } catch (e) {
-    return root.render(<Problem text={`Open Blueprints from Alto. (${errorText(e)})`} />);
+    return { problem: `Open Blueprints from Alto. (${errorText(e)})` };
   }
-  if (!id) return root.render(<Problem text="Open a Blueprints file from Alto's Home." />);
+  if (!id) return { problem: "Open a Blueprints file from Alto's Home." };
   initKept(id);
-  try {
-    setWorker(await alto.liveWorkers.open(id));
-  } catch (e) {
-    return root.render(<Problem text={errorText(e)} />);
-  }
-  openRoutes();
-  root.render(<App />);
+  return openById(id);
 }
 
-void start();
+showOpened(
+  start(),
+  (worker) => {
+    setWorker(worker);
+    openRoutes();
+    return (
+      <Page>
+        <App />
+      </Page>
+    );
+  },
+  (why) => (
+    <Page>
+      <Problem why={why} />
+    </Page>
+  ),
+  { Button, className: "mt-4" },
+);
