@@ -22,6 +22,7 @@ import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { mayGo, notDone } from "alto-ui/as-seen";
 import { revOf, sameNote, samePicture, type Saw } from "../../shared/saw";
+import { MAX_CHARS } from "../../shared/limits";
 import { place } from "../../shared/order";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
@@ -48,8 +49,7 @@ export type Commands = {
   remove(id: number, saw?: Partial<Saw>): { removed: number };
 };
 
-/** The longest note, in characters, and the most notes a file keeps: the page holds them all. */
-const MAX_CHARS = 2000;
+/** The most notes a file keeps: the page holds them all. */
 const MAX_NOTES = 500;
 /** The longest picture, as a data: address: the page makes it small first. */
 const MAX_PICTURE = 200_000;

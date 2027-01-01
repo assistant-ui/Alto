@@ -100,6 +100,10 @@
 .note > textarea:focus {
   max-height: 384px;
 }
+.note > .too-long {
+  flex: none;
+  padding: 0 18px 4px;
+}
 .note > footer {
   margin-top: auto;
   display: flex;
