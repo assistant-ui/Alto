@@ -50,8 +50,9 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 - `alto inbox <command>` runs what `alto board <command>` does. `alto inbox` alone still lists what waits on the agent.
 - What came in and is on no task yet is called Triage: `alto board triage` lists it, and `alto board thread TRIAGE` shows
   the board's, and `--board TRIAGE` names your workspace. It was called Inbox; `INBOX` goes on working.
-- `alto push`, `alto secrets` and the Git credential helper show the connection error code, such as `ECONNREFUSED`,
-  when Node gives no message for the cause.
+- `alto push`, `alto secrets` (including its request to Mint without `--key`) and the Git credential helper show why
+  a connection failed. So do checks of update feeds and DID documents. When Node gives no message for the cause,
+  the CLI shows its error code, such as `ECONNREFUSED`.
 - `alto pack`, `sign`, `push`, `publish` and `dev` stop for a site built for a sub-path, such as `/repo/` on GitHub
   Pages: they name the path that `index.html` loads, and say to build the site with `/` as its base path. `alto dev`
   keeps the last good build and goes on watching. Any other script or stylesheet that a page loads and the bundle

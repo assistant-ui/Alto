@@ -15,5 +15,11 @@ export function causeMessage(cause: NodeJS.ErrnoException | undefined, fallback 
   return cause?.message || cause?.code || fallback;
 }
 
+/** Node's fetch often says only "fetch failed" and leaves the reason in the cause. */
+export function fetchMessage(error: unknown) {
+  if (!(error instanceof Error)) return String(error);
+  return causeMessage(error.cause as NodeJS.ErrnoException | undefined, error.message);
+}
+
 /** What a refusal or an error says, on one line, so that it reads as one thing said. Long enough for the inbox's longest. */
 export const saidLine = (text: string, max = 600): string => printable(clip(text, max));
