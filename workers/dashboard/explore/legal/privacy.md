@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated December 31, 2026
+Last updated January 1, 2027
 
 Alto is made by AgentbaseAI Inc., a Delaware company in San Francisco. This page says what Alto keeps about you, who else gets it, and what you can do about it. It covers alto-os.com, Alto for Mac, the Alto cloud and Alto's command line tools. Questions: [privacy@assistant-ui.com](mailto:privacy@assistant-ui.com).
 
@@ -87,9 +87,9 @@ An app can send what it reads to its own servers or to others. App info shows wh
 
 ## Google data
 
-Alto's Mail and Calendar apps can read your Gmail and your main Google Calendar, if you connect them. Mail only reads. Calendar only reads too, until you let it change an account's events; then it changes them only when you press for it.
+Alto's Mail and Calendar apps can read your Gmail and the calendars of the Google accounts you connect. Mail only reads. Calendar only reads too, until you let it change an account's events; then it changes them only when you press for it.
 
-- **What is used:** your messages and labels, or your events, and your Google email address. They are used only to show you your mail and calendar, and to search them.
+- **What is used:** your messages and labels, or your events, and your Google email address. They are used only to show you your mail and calendar, to search them, and to change an event when you press for it.
 - **What is stored:** Google's access tokens, encrypted, in your Mail or Calendar file. Mail also keeps up to 500 messages and 40 lists you opened, encrypted, so they open fast and offline. Some of it is kept in your browser as well. Calendar doesn't keep your events on our servers.
 - **Who sees it:** only you, in the app. Agents can't read it. It passes through Cloudflare, which hosts Alto, and goes to no one else.
 - **How to end it:** sign out in the app. That asks Google to end the access, and deletes the mail kept on our servers. Deleting the file for good does the same. Removing Alto in your Google account ends the access, but doesn't delete the kept mail.
