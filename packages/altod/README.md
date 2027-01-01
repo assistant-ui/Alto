@@ -68,6 +68,7 @@ Anything else is refused at `start`, before altod serves.
   the signature, and the app's DID and its keys (did:key, or did:web fetched from its publisher). A build older than
   one altod already keeps is kept too, so a device that still has an older version of the app can open its files.
   The no-downgrade rule is each file's: once a file has run, it never moves to an older build.
+  Only a program that runs altod can put it on one ([`unstable_runBuild`](#inside-another-program-experimental)).
   altod runs the LiveWorker module out of a kept build, and nothing else. A download tries `<hash>.wbn` first.
   If it's missing, damaged, oversized, a link or unreadable due to permissions, the same request tries `<hash>.swbn`,
   the signed copy earlier hosts kept.
@@ -141,6 +142,8 @@ Anything else is refused at `start`, before altod serves.
     the cloud. What was deleted under an
     altod before 0.0.4 stays in a file's free space until SQLite uses that again. To clear it at once, stop altod and run
     `VACUUM` on the file's `liveworker.sqlite` and `host.sqlite`; an app can't. Copies and backups keep what was in them.
+    A full-text table (FTS5) keeps a deleted row's words until the app runs its `optimize`, unless the app set FTS5's own
+    `secure-delete` before.
   - `PRAGMA journal_mode` is refused the same way. At startup, the box tries to switch a file from write-ahead logging
     (WAL) back to SQLite's default mode, but another reader can keep it in WAL mode.
   - It has no sockets, and its `fetch()` goes through altod, which sends only https to hosts the app's
@@ -205,7 +208,8 @@ Anything else is refused at `start`, before altod serves.
   that has a file here: the one the app's DID document names, else its build's `alto.update`. It fetches the newest build
   the feed lists, checks it as one a shell sends, and moves each file of the app that has run to it. Feeds and builds are
   read from public https addresses only.
-  - The file's folders are copied to `updates/<id>/` first, and that copy stays for 14 days, or until the next
+  - The file's folders are copied to `updates/<id>.undo/` first. Once the update went well, that copy takes the place of the one
+    from the update before, in `updates/<id>/`, and stays there for 14 days, or until the next
     update or the file's deletion. Calls to the file
     wait meanwhile. Open streams end, and their pages connect again.
   - If the build doesn't start on the file, its `onUpgrade` included, altod puts the copy and the build before it back and
@@ -241,7 +245,7 @@ an agent ──/api/cloud/cli/app (its login's token)─▶ ┘
                                          │                                       └─ boxes/Doc-…/  (its SQLite)
                                          ├─ altod.sqlite  (owner, sign-ins, app token record and key, builds, files)
                                          ├─ builds/        (kept signed bundles, their LiveWorker modules)
-                                         ├─ updates/Doc-…/ (its two folders as they were before its last update)
+                                         ├─ updates/Doc-…/ (its two folders as they were before its last update; Doc-….undo/ while one runs)
                                          └─ host/Doc-…/    (its blobs, sealing key and schedules: never the box's)
 ```
 
@@ -313,7 +317,8 @@ the folder's place.** Each part holds what no other does:
   `blobs/` (the attachments' bytes) and `seal-key`, without which the app can't read what it sealed. Restore
   `host.sqlite` and `blobs/` together, from the same copy. A schedule that was pending in the backup is pending again,
   and runs at the next start if it is past due.
-- `updates/<id>/`: a file's two folders (`box` and `host`) as they were before its last update, for 14 days.
+- `updates/<id>/`: a file's two folders (`box` and `host`) as they were before its last update, for 14 days. While an update
+  runs, or if altod was cut off in one, `updates/<id>.undo/` has them as they were before that one, and altod's next start puts them back.
 - `builds/`: the apps' code. Without it, a file opens again once a shell sends its build, or a newer one.
 
 If an existing host's database (`altod.sqlite` or, on older hosts, `apposd.sqlite`) is shorter than 512 bytes,
@@ -413,6 +418,8 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
   A call to a file's MCP server, `/mcp`, runs on the build the file has too, whatever it names. Your program's own calls and
   its owner's reach it, and the app sees who is calling as on its other paths. One that only shows a file
   (`cap`, `x-alto-role-cap: viewer`) doesn't unless it is an agent's, and a screen's never does.
+  Name the `agent` when you pass on an agent's call: without it the app takes the call for its owner's own, and can't tell
+  that no person made it.
   A build sent once isn't here for good (see what altod keeps, above). On `409 bundle-unknown`, send it again, or name none.
   `caller` says the rest:
   - `app`: the DID of the app whose files the call may reach, its first one or the one it moved to. Another app's file is a 404.
@@ -468,6 +475,8 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
   - The folders are copied first. If the build doesn't start on the file, they are put back and the call throws.
   - It throws for a build signed as a DID the app moved from.
   - An altod before 0.0.3 on the same data folder knows no holds: a page or the feed moves the file up there.
+    After a crash, start 0.0.3 or later on the folder once before you go back to such an altod: it removes the copy that an update cut
+    off in the middle is undone with.
 - `storageBytes` sets each file's SQLite limit (256 MB by default). The attachment limits are fixed at 10,000 blobs
   and 1 GB in total per file. Existing attachments stay readable even if a file exceeds either limit.
 - The data folder is made at the first start. A folder that belongs to another user id, or that has files and no
