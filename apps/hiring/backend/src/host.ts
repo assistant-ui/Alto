@@ -14,7 +14,7 @@ import { useEffect, useState } from "react";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer } from "statewire/mcp";
 import type { HiringGithub } from "../../shared/github";
-import { HIRING_ASKS, HIRING_LEVELS, isStage, MAX_URL, OPEN_STAGES, STAGE_IDS, type Candidate, type HiringActor, type HiringProfile, type HiringRole, type HiringSettings, type HiringStage, type Listed } from "../../shared/hiring";
+import { HIRING_ASKS, HIRING_LEVELS, isStage, MAX_URL, OPEN_STAGES, STAGE_IDS, type Candidate, type HiringActor, type HiringRole, type HiringSettings, type HiringStage, type Listed } from "../../shared/hiring";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 import type { Files } from "./files";
@@ -319,7 +319,7 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
       profile: held({
         description: "Saves who they are at a glance, as you read it in what they sent, in place of the one before. Leave out what isn't there: never guess.",
         parameters: object({ key: KEY, profile: PROFILE, at: HAPPENED }, "key", "profile"),
-        execute: ({ key, profile, at: when }, { caller }) => write(caller, key, (at) => store.setProfile(at, profile as Omit<HiringProfile, "at">, when)),
+        execute: ({ key, profile, at: when }, { caller }) => write(caller, key, (at) => store.setProfile(at, profile, when)),
       }),
       github: held({
         description: "Saves their GitHub as you found it. `login` null: none was found. `how`: named by them, or found by their email. `maybe`: accounts of which only the name fits, each with why.",
@@ -376,7 +376,7 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
         parameters: object({ roles: list(object({ ...ROLE }, "id", "title", "url", "summary"), 100), error: text(300), at: time("When they were read, now unless it says.") }),
         execute: ({ roles: found, error, at }, { caller }) => {
           if (!found && !error) throw no("Give the roles, or the error.", "invalid");
-          return as(caller, "roles", found as Parameters<Store["setRoles"]>[0], error, at);
+          return as(caller, "roles", found, error, at);
         },
       }),
       settings: held({
