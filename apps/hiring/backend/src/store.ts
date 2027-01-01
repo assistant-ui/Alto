@@ -508,11 +508,15 @@ export class Store {
 
   /** An item that was theirs was taken back, or dropped, before it went: another can be asked for. None: what was asked for and never got there is off. `past`: an invite that went, and counts no more. */
   withdrawn(key: string, outbox?: string, past = false): Candidate {
-    if (!outbox && !this.get(key).stopAt) return this.get(key);
     const { rejection, interview, inviteAsked, stopAt, ...c } = this.get(key);
+    if (!outbox && !stopAt) return this.get(key);
     const off = (r: { outbox?: string; sentAt?: string } | undefined) => !!r && r.outbox === outbox && !r.sentAt;
-    const over = past && interview?.outbox === outbox;
-    return this.#save({ ...c, ...(rejection && !off(rejection) && { rejection }), ...(interview && !off(interview) && !over && { interview }), ...(past && stopAt && { stopAt }), ...(outbox ? inviteAsked && { inviteAsked } : keepWords(inviteAsked)) });
+    const no = past || !off(rejection) ? rejection : undefined;
+    const invite = (past && interview?.outbox === outbox) || off(interview) ? undefined : interview;
+    const asked = outbox ? inviteAsked : undefined;
+    // The stop stands while something is left that it was for.
+    const stop = outbox && ((asked && stopAt && asked.at < stopAt && { stopAt }) || { ...stopFor(no, stopAt), ...stopFor(invite, stopAt) });
+    return this.#save({ ...c, ...(no && { rejection: no }), ...(invite && { interview: invite }), ...stop, ...(outbox ? asked && { inviteAsked: asked } : keepWords(inviteAsked)) });
   }
 
   // ── All of it ──

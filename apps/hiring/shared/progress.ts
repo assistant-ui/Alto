@@ -32,11 +32,11 @@ export function withHappened(list: readonly Happened[] | undefined, more: readon
   return all.sort((a, b) => a.at.localeCompare(b.at) || HAPPENED.indexOf(a.what) - HAPPENED.indexOf(b.what) || (a.ref ?? "").localeCompare(b.ref ?? "") || (a.start ?? "").localeCompare(b.start ?? "")).slice(-MAX_HAPPENED);
 }
 
-/** None later than `now` (ISO): one told with a time to come would hold off every move until then. Told again, the last of its kind stands. */
+/** None later than `now` (ISO): one told with a time to come would hold off every move until then. Told again, with nothing else since, it is there. */
 export const notAhead = (list: readonly Happened[] | undefined, more: readonly Happened[], now: string): Happened[] =>
   more.flatMap((h) => {
     if (Date.parse(h.at) <= Date.parse(now)) return [h];
-    const last = list?.findLast((x) => x.what === h.what);
+    const last = list?.at(-1);
     return last && sameEvent({ ...last, at: h.at }, h) ? [] : [{ ...h, at: now }];
   });
 
