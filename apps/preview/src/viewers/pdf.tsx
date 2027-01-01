@@ -10,7 +10,7 @@ import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { Icon, IconButton, Pop } from "alto-ui/kit";
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { EventBus, PDFFindController, PDFLinkService, PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
+import { EventBus, FindState, PDFFindController, PDFLinkService, PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Tools, useKeys, Zoom, zoomBy, type ViewerProps } from "../viewer";
 
@@ -92,9 +92,11 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
     bus.on("pagechanging", (e: { pageNumber: number }) => setPage(e.pageNumber));
     bus.on("updateviewarea", ({ location }: { location: { pageNumber: number; left: number; top: number } }) => there && keepPlace(reader.original.id, { page: location.pageNumber, left: location.left, top: location.top }));
     bus.on("scalechanging", (e: { scale: number }) => setScale(e.scale));
-    const count = (e: { matchesCount: Found }) => setFound(e.matchesCount);
-    bus.on("updatefindmatchescount", count);
-    bus.on("updatefindcontrolstate", count);
+    // PDF.js counts 0 while it still searches: only its verdict says there is none.
+    bus.on("updatefindmatchescount", (e: { matchesCount: Found }) => e.matchesCount.total && setFound(e.matchesCount));
+    bus.on("updatefindcontrolstate", (e: { state: number; matchesCount: Found }) => {
+      if (e.state !== FindState.PENDING && (e.matchesCount.total || e.state === FindState.NOT_FOUND)) setFound(e.matchesCount);
+    });
     const sizes = new ResizeObserver(() => {
       if (viewer.pagesCount && fitting.current) viewer.currentScaleValue = "auto";
     });
@@ -150,6 +152,8 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
   const query = useRef("");
   const find = (text: string, again?: "next" | "previous") => {
     query.current = text;
+    // Another search: the last one's count isn't this one's.
+    if (!again) setFound(undefined);
     shown.current?.bus.dispatch("find", { type: again ? "again" : "", query: text, caseSensitive: false, entireWord: false, highlightAll: true, findPrevious: again === "previous", matchDiacritics: false });
   };
   const search = useRef<HTMLButtonElement>(null);
@@ -193,7 +197,7 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
             focus="auto"
             tip="Find"
             className="find"
-            onOpenChange={(open) => !open && (find(""), setFound(undefined))}
+            onOpenChange={(open) => !open && find("")}
             trigger={
               <button ref={search} type="button" className="ib" aria-label="Find">
                 <Icon name={Search01Icon} />
