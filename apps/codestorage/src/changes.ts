@@ -13,7 +13,7 @@ import { named } from "alto-ui/named";
 import { plural } from "./ui";
 import { baseName, committed, going, head, isCommitted, oidAt, parentDir, show, showAt, treeAt } from "./committed";
 import { type Began, changeEdits, editKey, isOf, type KeptEdits, listOf, reopen } from "./kept-edits";
-import { openPath } from "./navigation";
+import { openPath, showAgain } from "./navigation";
 import { render } from "./render";
 import { id, local, repo, server } from "./repository";
 import { fail, say } from "./say";
@@ -395,6 +395,13 @@ export async function commit(at: string, typed?: { name: HTMLInputElement; email
     // The changes go on `tip` only (expect): a path a commit since changed under them stops the commit, once. It then
     // counts as changed on `tip`, so committing again puts this version over theirs.
     let tip = await repo.head(at);
+    // Deleted elsewhere: a commit would start it again with no history, holding the changed files alone.
+    if (!tip && (await repo.branches()).length) {
+      await showAgain();
+      say(`Not committed: ${at} was deleted.`, 0);
+      // Not moved (an editor is open on it): the page stays as it is.
+      return void (branch === at || (await render()));
+    }
     const staged = new Map(changes);
     let moved = await movedUnder(tip, staged);
     const on = new Map(bases);
