@@ -57,8 +57,9 @@ Edits by others stay. If somebody changed the same kind, tick, style or place si
 cells go where, Undo leaves the document alone. An added block, or the lower half of a split one, stays once
 somebody else has written in it, and so does an added row or column.
 
-If you undo a row or column deletion and the table changes, Redo leaves the table alone. The same goes for Undo
-after Redo. Undo puts a deleted block after the nearest block above it that still exists, or at the start if none remain.
+Redo of a table change, and Undo after it, follow the same rules: what was written in other cells since stays, and a row
+or column that was written in isn't taken out. Undo puts a deleted block after the nearest block above it that still
+exists, or at the start if none remain.
 
 Limits: the editor is Base's
 light stand-in, so marks are on a whole block, and there are no links or nested lists yet. A document
