@@ -107,6 +107,7 @@ import { onPageBack, Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
 import { useTemplateAsked } from "alto-ui/templates";
 import { useMinute } from "alto-ui/use-minute";
+import { useUnsaved } from "alto-ui/use-unsaved";
 import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useSyncExternalStore } from "react";
 import { useStatewire, type Statewire, type StatewireClient } from "statewire";
 import { isFromBefore, joinTyping, notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
@@ -1571,6 +1572,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   /** The files as last drawn: a field that goes saves from the draw before, which still has the file that was taken away. */
   const there = useRef(state.files);
   there.current = state.files;
+  /** What was typed in them that the page refuses. */
+  const words = useUnsaved(`pages:code:${file}:`);
   /** Saves what was typed in one of its files, over `from`. */
   const retype = async (path: string, text: string, from: string) => {
     if (taken.has(path) && !(path in there.current)) return true;
@@ -1590,7 +1593,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       say(errorText(e), true);
       return false;
     }
-    for (const [path, text] of Object.entries(changed)) text === null ? taken.add(path) : taken.delete(path);
+    for (const [path, text] of Object.entries(changed)) text === null ? (taken.add(path), words.of(path).keep(undefined)) : taken.delete(path);
     // Undo brings one back with what was typed in it last, which may not have been sent yet.
     const typed = Object.fromEntries([...unsaved].flatMap(([path, { text }]) => (changed[path] === null ? [[path, text]] : [])));
     const was = { ...state.files, ...typed };
@@ -2055,7 +2058,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           {project && annotating && <Annotate onPick={annotate} onClose={() => setAnnotating(false)} />}
           {coding && (
             <div className="project-code">
-              <FileEditor name={file} files={files} most={PROJECT.files} canEdit={canEdit} dark={dark} onChange={rewrite} onText={retype} onProblem={(text) => say(text, true)} />
+              <FileEditor name={file} files={files} most={PROJECT.files} canEdit={canEdit} dark={dark} onChange={rewrite} onText={retype} words={words} onProblem={(text) => say(text, true)} />
             </div>
           )}
           {/* Each folds open as it comes and shut as it goes (the kit's Fold), so the title under them never jumps. */}

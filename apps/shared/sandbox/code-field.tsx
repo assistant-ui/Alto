@@ -4,6 +4,7 @@ import { languageOf, readerOf, readTo, runsOf, type Colors } from "alto-ui/code-
 import { useRefusedCaret } from "alto-ui/refused-caret";
 import { useSharedDraft } from "alto-ui/shared-draft";
 import { codeKey, useCodeText } from "alto-ui/use-code-text";
+import type { UnsavedWords } from "alto-ui/use-unsaved";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 
 /** A text with its colors, as far as they are known. */
@@ -34,11 +35,12 @@ export const unsaved = new Map<string, { text: string; from: () => string }>();
 
 /**
  * One that others may type in too: what they write shows in it, and what is typed is saved in a pause, over what it was
- * changed from (alto-ui/shared-draft).
+ * changed from (alto-ui/shared-draft). `kept`: keeps what the file refuses.
  */
-export function SharedCode({ text, onSave, ...props }: { path: string; text: string; dark: boolean; canEdit: boolean; onSave: (text: string, from: string) => Promise<boolean> }) {
+export function SharedCode({ text, onSave, kept, ...props }: { kept?: UnsavedWords; path: string; text: string; dark: boolean; canEdit: boolean; onSave: (text: string, from: string) => Promise<boolean> }) {
   const from = useRef<() => string>(undefined);
-  const draft = useSharedDraft(text, onSave, { code: true, over: from });
+  const keeps = useMemo(() => (props.canEdit ? kept?.of(props.path) : undefined), [props.canEdit, kept, props.path]);
+  const draft = useSharedDraft(text, onSave, { code: true, over: from, unsaved: keeps });
   useLayoutEffect(() => {
     if (draft.value !== text) unsaved.set(props.path, { text: draft.value, from: from.current! });
     return () => void unsaved.delete(props.path);

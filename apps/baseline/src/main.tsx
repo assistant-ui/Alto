@@ -1,7 +1,7 @@
 // Baseline's page: the file's notes, live for everyone on the file. The state and the commands are the file's
 // Statewire host's (backend/src/host.ts), over cloudTransport; an agent's note shows the moment it is added. Nothing
 // is kept here but what the file hasn't answered: a change made without a connection stays in this browser for a day and is
-// sent when the same person opens the file again (unstable_keepUnsent), the next note as it is typed, and what a note is too short for (draft.ts). Drawn with the kit (alto-ui/kit, .claude/skills/alto-app/design.md): a wall of cards to write in, and
+// sent when the same person opens the file again (unstable_keepUnsent), the next note as it is typed (draft.ts), and what a note is too short for (alto-ui/use-unsaved). Drawn with the kit (alto-ui/kit, .claude/skills/alto-app/design.md): a wall of cards to write in, and
 // one place to add another, floating over them, with Alto's eyes in the corner where available.
 import "./styles.css";
 import { CloudError, type LiveWorker } from "@alto-os/sdk";
@@ -15,6 +15,7 @@ import { useHere, useProfiles } from "alto-ui/here";
 import { AskBar, Confirm, Skeleton, SkeletonReveal, Toasts, Waiting, type Toast } from "alto-ui/kit";
 import { lay, type Kept } from "alto-ui/lay";
 import { useCanWrite } from "alto-ui/live";
+import { useUnsaved } from "alto-ui/use-unsaved";
 import { useOnce } from "alto-ui/once";
 import { useRemovedWords } from "alto-ui/removed-words";
 import { mayRestart, onRestart } from "alto-ui/restart";
@@ -28,7 +29,7 @@ import { sameNote, type Saw } from "../shared/saw";
 import { place } from "../shared/order";
 import { takenBack, type Desk, type Wrote } from "./assistant";
 import { Bar } from "./bar";
-import { useDraft, useUnsaved } from "./draft";
+import { useDraft } from "./draft";
 import { useMoves } from "./moves";
 import { offerNotes } from "./offer";
 import { filesOf, NoteCard, PictureButton, small, type Note, type Pick } from "./note";
@@ -81,11 +82,11 @@ function Notes({ worker }: { worker: LiveWorker }) {
     },
   });
   const canEdit = useCanWrite(worker);
-  const unsaved = useUnsaved(worker.id);
+  const unsaved = useUnsaved(`baseline:unsaved:${worker.id}:`);
   // Words for a note that somebody removed meanwhile have no place on the wall: they are there to copy until their person closes that.
   useEffect(() => {
     if (!state || !canEdit) return;
-    for (const id of unsaved.ids()) {
+    for (const id of unsaved.ids().map(Number)) {
       const words = state.notes.some((note) => note.id === id) ? undefined : unsaved.of(id).read();
       if (words) removed.say({ problem: true, text: "Someone removed a note you wrote in, and your words weren't saved." }, words.text, -id);
     }

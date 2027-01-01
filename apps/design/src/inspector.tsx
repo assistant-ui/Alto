@@ -4,7 +4,8 @@ import { ArrowDown01Icon, ArrowDown02Icon, ArrowUp02Icon, Copy01Icon, Delete02Ic
 import { ChoiceField, ColorPicker, Field, Fold, IconButton, Item, Menu, useNarrow, NumberField, Panel, Segments, SettingsRow, SettingsSection, Switch, TextField, useDraft } from "alto-ui/kit";
 import { lay } from "alto-ui/lay";
 import { useSharedDraft } from "alto-ui/shared-draft";
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import type { UnsavedWords } from "alto-ui/use-unsaved";
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { resolve } from "../shared/output";
 import type { LibrarySection } from "./layers";
 import { parts, type Shape } from "../shared/vector";
@@ -17,6 +18,8 @@ type Props = {
   canEdit: boolean; selected: Layer[]; lock?: Layer; width: number; size: (width: number) => void;
   group: () => void; ungroup: () => void; savePng: () => void; code: () => void; picture: () => void;
   doc: Design; node: Layer; edit: Save; editTo: (ops: Op[], to: string[]) => Promise<void>; close: () => void;
+  /** The texts the file refused. */
+  unsaved: UnsavedWords;
   duplicate: () => void; remove: () => void; library: (section: LibrarySection) => void; select: (id: string) => void;
 };
 
@@ -99,11 +102,11 @@ export function Inspector(props: Props) {
       <IconButton label="Duplicate" icon={Copy01Icon} shortcut="mod+d" onClick={duplicate} />
       <IconButton label="Delete layer" icon={Delete02Icon} className="is-danger" onClick={remove} />
     </>}>
-    <Fields key={id + " " + props.asked} panel={panel} {...props} />
+    <Fields key={id + " " + props.asked + " " + props.unsaved.left} panel={panel} {...props} />
   </Panel>;
 }
 
-function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, library, select, group, ungroup, savePng, code, picture }: Props & { panel: RefObject<HTMLElement | null> }) {
+function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, library, select, group, ungroup, savePng, code, picture, unsaved }: Props & { panel: RefObject<HTMLElement | null> }) {
   const { id, frame, kind, style } = node;
   const { index, parent } = locate(doc, id);
   const many = selected.length > 1;
@@ -128,11 +131,12 @@ function Fields({ panel, doc, node, selected, canEdit, lock, edit, editTo, libra
   const set = (fields: Extract<Op, { type: "set" }>["fields"]) => edit([{ type: "set", id, fields }]);
   const patch = (style: Record<string, string | number | null>) => edit(selected.map((n) => ({ type: "style", id: n.id, style })));
   const paint = (key: string, value: string | number | null) => patch({ [key]: value });
+  const keeps = useMemo(() => (writable ? unsaved.of(id) : undefined), [writable, unsaved, id]);
   // While a syllable is composed the field hasn't heard what somebody else wrote since.
   const text = useSharedDraft(node.text, async (text, from) => {
     const both = lay(from, text, node.text);
     return await set({ text: both.text }) && (both.below ? "below" : true);
-  }, { code: true });
+  }, { code: true, unsaved: keeps });
   const [range, mark] = useState<{ start: number; end: number; value: string }>();
   async function splitText() {
     if (!range || !parent || node.text !== range.value || text.value !== node.text) return;

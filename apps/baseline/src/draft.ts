@@ -1,8 +1,7 @@
-// The next note as it is typed, until it is added, and what was written in a note and isn't in the file, as where it is too
-// long: kept in this browser for its person alone (alto-ui/own-kept), so a page that starts again has it.
+// The next note as it is typed, until it is added: kept in this browser for its person alone (alto-ui/own-kept), so a
+// page that starts again has it.
 import { ownKept } from "alto-ui/own-kept";
-import type { KeepsUnsaved, Unsaved } from "alto-ui/shared-draft";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /** Words that were sent and not answered, the id they went under, and the newest note there was. */
 type Tried = { text: string; id: string; after: number };
@@ -62,20 +61,4 @@ export function useDraft(file: string, notes: { id: number; text: string }[] | u
       return false;
     },
   };
-}
-
-/** What the person wrote in the notes of `file` that it doesn't have. Another one each time it is known whose words are here. `left` counts the times they signed out: no note shows theirs then. */
-export function useUnsaved(file: string) {
-  const prefix = `baseline:unsaved:${file}:`;
-  const [known, hear] = useState(0);
-  const [left, leave] = useState(0);
-  const [own] = useState(() => ownKept({ left: () => leave((n) => n + 1), known: () => hear((n) => n + 1) }));
-  return useMemo(
-    () => ({
-      left,
-      of: (id: number): KeepsUnsaved => ({ read: () => own.kept<Unsaved>(prefix + id), keep: (words) => own.keep(prefix + id, words) }),
-      ids: () => own.keys(prefix).map(Number),
-    }),
-    [own, prefix, known, left],
-  );
 }

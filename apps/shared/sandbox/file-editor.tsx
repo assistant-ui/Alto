@@ -4,6 +4,7 @@ import { FilesSplit, type FilesAt } from "alto-ui/kit/code-files";
 import { FolderIcon, KindIcon } from "alto-ui/kit/file-kind";
 import { keep, kept } from "alto-ui/kept";
 import { escapes } from "alto-ui/keys";
+import type { UnsavedWords } from "alto-ui/use-unsaved";
 import { useRef, useState, type KeyboardEvent } from "react";
 import { pathProblem, SANDBOX, type SandboxFile } from "./files";
 import { CodeField, SharedCode, unsaved } from "./code-field";
@@ -62,8 +63,9 @@ function PathField({ was, onDone }: { was?: string; onDone: (path?: string) => v
  * this person's divider is kept under. `most`: how many files there is room for. `onChange`: the files as they were
  * just made; false where they can't be kept, once the person was told why. `onText`: what is typed in one goes there
  * instead, for files that others may type in at the same time, with the text it was changed from.
+ * `words` keeps what the file refuses of it.
  */
-export function FileEditor({ name, files, most, canEdit, dark, onChange, onText, onProblem }: { onText?: (path: string, text: string, from: string) => Promise<boolean>; name: string; files: SandboxFile[]; most: number; canEdit: boolean; dark: boolean; onChange: (files: SandboxFile[]) => boolean; onProblem: (text: string) => void }) {
+export function FileEditor({ name, files, most, canEdit, dark, onChange, onText, words, onProblem }: { words?: UnsavedWords; onText?: (path: string, text: string, from: string) => Promise<boolean>; name: string; files: SandboxFile[]; most: number; canEdit: boolean; dark: boolean; onChange: (files: SandboxFile[]) => boolean; onProblem: (text: string) => void }) {
   /** The file whose text shows: the one picked, or the page itself until one is, and again once that one is gone. */
   const [picked, setPicked] = useState<string>();
   /** The one last shown. Until one is picked it stays while it is there: an index.html added meanwhile doesn't take the field from under the person typing. */
@@ -164,7 +166,7 @@ export function FileEditor({ name, files, most, canEdit, dark, onChange, onText,
         )}
       </div>
       {onText ? (
-        <SharedCode key={open.path} path={open.path} text={open.text} dark={dark} canEdit={canEdit} onSave={(text, from) => onText(open.path, text, from)} />
+        <SharedCode key={`${open.path} ${words?.left}`} kept={words} path={open.path} text={open.text} dark={dark} canEdit={canEdit} onSave={(text, from) => onText(open.path, text, from)} />
       ) : (
         <CodeField key={open.path} path={open.path} text={open.text} dark={dark} canEdit={canEdit} onType={type} />
       )}
